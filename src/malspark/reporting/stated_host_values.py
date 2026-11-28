@@ -990,7 +990,7 @@ def identifier_answers(report: Any) -> list[tuple[StatedHostValue, str]]:
     sandbox is asked under each kind the vocabulary declares a value of the
     row's kind recorded under (``HostKind.sandbox_kinds``): a registry value
     the sandbox holds as a key is the same value. Only where the answer still
-    publishes is a file value named by a name the platform gave refused
+    publishes is a file or stream value named by a name the platform gave refused
     (``platform_names.platform_given_refusal``, the row's cited holders its
     citations), so a row the placement refuses keeps its words.
     """

@@ -902,7 +902,8 @@ of the run that holds the name whole outside the reads of the detonations whose
 archive holds it, outside what an entry's own call asked for and with a call
 not given their launch text (`MalwareReport.platform_given_names`, nothing on a
 run that submitted no such archive). Where the publish rule's own answer
-publishes a file value whose file name, read without case, is such a name or
+publishes a file or stream value (a file's path followed by `:` and the
+stream's name) whose file name, read without case, is such a name or
 begins with it followed by `.` or `:`, the value is refused on every surface
 (the IOC table, `/iocs`, the STIX export, MISP, the drafted rules and the Sigma
 selections, a sandbox row's admission to a selection among them) where the

@@ -2531,10 +2531,10 @@ class MalwareReport(BaseModel):
     # submitted, read from the run's upload records, with the entries of the
     # run that hold it beside the reads of the detonations the archives were
     # submitted for, built from the ledger at build time
-    # (``reporting.platform_names``): what the publish rule asks where it
-    # would publish a file value of that name. Empty, and left out of the
-    # dump, on a run that submitted no such archive and on a report stored
-    # before it existed, of which the rule says nothing.
+    # (``reporting.platform_names``), in detonation order: what the publish
+    # rule asks where it would publish a file or stream value of that name.
+    # Empty, and left out of the dump, on a run that submitted no such archive
+    # and on a report stored before it existed, of which the rule says nothing.
     platform_given_names: list[PlatformGivenName] = Field(
         default_factory=list, exclude_if=lambda value: not value
     )

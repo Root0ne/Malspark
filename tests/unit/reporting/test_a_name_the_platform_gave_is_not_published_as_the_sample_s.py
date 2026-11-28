@@ -2,17 +2,19 @@
 
 To start a sample with launch arguments the platform's launcher writes an
 archive: the sample under a member name the platform chose, and the launch
-script under another. The run's upload records hold both names. A file value
-whose file name, read without case, is such a name, or begins with it followed
-by ``.`` or ``:``, is refused where the publish rule would publish it, where
-all of these hold: the submitted file's own name is not that name; a mark of a
-detonation the archive was submitted for stands on the row or on a read it
-cites; no row of another detonation holds the value; and outside the reads of
-those detonations, the entries whose call was given their launch text and the
-entries holding the name only in their own call's echo, the run's search found
-the name whole in no entry. The job's own detonation counts where its upload
-carried the launcher. The words state the name, whom the platform gave it, the
-detonations and what the search left out.
+script under another. The run's upload records hold both names. A value that
+names a file (a file's path or name, or a stream: a file's path followed by
+``:`` and the stream's name; not a folder) whose file name, read without case,
+is such a name, or begins with it followed by ``.`` or ``:``, is refused where
+the publish rule would publish it, where all of these hold: the submitted
+file's own name is not that name; a mark of a detonation the archive was
+submitted for stands on the row or on a read it cites; no row of another
+detonation holds the value; and outside the reads of those detonations, the
+entries whose call was given their launch text and the entries holding the name
+only in their own call's echo, the run's search found the name whole in no
+entry. The job's own detonation counts where its upload carried the launcher.
+The words state the name, whom the platform gave it, the detonations and what
+the search left out.
 
 On the analysis's route the rule is asked after the placement check, so a row
 that check refuses keeps its words. A row the rule refuses leaves the published
@@ -212,6 +214,92 @@ class TestTheNameItsFileNameIsOrBeginsWith:
         )
 
 
+STREAM_PUBLISHED = (
+    "yes: stated by the analysis (alternate data stream, creates/writes), found whole in "
+    "ev_0020; no STIX object for this kind; carried by /iocs, MISP and Sigma"
+)
+
+
+def _on_no_surface(report: MalwareReport, value: str) -> bool:
+    """Neither a published row, ``/iocs``, MISP, STIX, a drafted rule (a YARA string, a Sigma
+    selection) nor ``sigma_admits`` carries ``value`` or the member name."""
+    bundle = ExtendedSTIXRenderer().render(report, base_bundle=None)
+    patterns = " ".join(o.pattern for o in bundle.objects if isinstance(o, Indicator))
+    bodies = " ".join(rule.body for rule in build_detection_rules(report))
+    return (
+        not [r for r in report.consolidated_iocs if r.value == value]
+        and all(value not in str(a.get("value")) for a in build_misp_attributes(report, owner="t"))
+        and MEMBER not in patterns
+        and MEMBER.lower() not in bodies.lower()
+        and value.lower() not in sigma_admits(report)
+    )
+
+
+class TestAStreamRowNamesAFileToo:
+    @pytest.mark.parametrize(
+        "value", ["C:\\Stage\\ExampleMember.exe:Zone.Identifier", "ExampleMember.exe:payload"]
+    )
+    def test_a_stream_of_the_member_name_is_refused_on_every_surface(self, value: str) -> None:
+        report = _copy_run(value, kind="alternate data stream")
+        assert _answer(report, value) == (
+            "no: a name the platform gave is not published as the sample's: its file name, read "
+            "without case, begins with `ExampleMember.exe` followed by `:`, the name the platform "
+            "gave the sample in the archive it submitted for detonation 2, and outside the reads "
+            "of detonation 2, entries whose call was given that detonation's launch text and "
+            "entries holding that name only where their answer repeats their own call, the run's "
+            "search found it whole in no entry"
+        )
+        assert _on_no_surface(report, value)
+
+    @pytest.mark.parametrize("value", [":ExampleMember.exe", "C:\\Stage\\ExampleMember.exe\\:x"])
+    def test_a_stream_with_no_file_name_before_the_colon_is_not_answered(self, value: str) -> None:
+        with_launcher = _answer(_copy_run(value, kind="alternate data stream"), value)
+        without = _answer(
+            _copy_run(value, kind="alternate data stream", uploads=[_upload(launcher=False)]),
+            value,
+        )
+        assert with_launcher == without
+        assert publishes(with_launcher)
+
+    def test_a_stream_row_without_a_launcher_record_publishes_as_before(self) -> None:
+        value = "C:\\Stage\\ExampleMember.exe:Zone.Identifier"
+        report = _copy_run(value, kind="alternate data stream", uploads=[_upload(launcher=False)])
+        assert _answer(report, value) == STREAM_PUBLISHED
+        assert [r.value for r in report.consolidated_iocs if r.value == value] == [value]
+        assert value.lower() in sigma_admits(report)
+        bodies = " ".join(rule.body for rule in build_detection_rules(report))
+        assert ":Zone.Identifier" in bodies
+
+    @pytest.mark.parametrize(
+        ("kind", "value", "answer"),
+        [
+            (
+                "folder",
+                COPY,
+                "yes: stated by the analysis (folder, creates/writes), found whole in ev_0020",
+            ),
+            (
+                "mutex",
+                MEMBER,
+                "yes: stated by the analysis (mutex, creates/writes), found whole in ev_0020",
+            ),
+        ],
+    )
+    def test_a_row_of_a_kind_that_names_no_file_keeps_its_answer(
+        self, kind: str, value: str, answer: str
+    ) -> None:
+        assert _answer(_copy_run(value, kind=kind), value) == answer
+        without = _copy_run(value, kind=kind, uploads=[_upload(launcher=False)])
+        assert _answer(without, value) == answer
+
+    def test_the_kinds_the_rule_answers_are_stated_once(self) -> None:
+        from malspark.reporting import platform_names
+
+        assert platform_names.NAMES_A_FILE == frozenset({"path", "ads"})
+        source = Path(platform_names.__file__).read_text(encoding="utf-8")
+        assert source.count('"ads"') == 1
+
+
 class TestTheConditions:
     def test_the_submitted_file_named_like_the_member_is_published_as_today(self) -> None:
         assert _published_as_today(_answer(_copy_run(file_name=f"C:\\in\\{MEMBER}"), COPY))
@@ -346,6 +434,23 @@ class TestTheRecord:
                 "launched_with": LAUNCH,
                 "held_by": [],
             },
+        ]
+
+    def test_a_live_build_and_a_rebuild_dump_the_same_record(self) -> None:
+        # The job's own upload and a further detonation's, on hosts the stored
+        # summary orders the other way round.
+        from malspark.analysis.disclosure import _ordered, _sandbox_uploads
+
+        raw = [_upload("d1"), {**_upload(), "host": "a.example.org"}]
+        stored = json.loads(json.dumps(_ordered(_sandbox_uploads(raw))))
+        live = _copy_run(uploads=raw).model_dump(mode="json")["platform_given_names"]
+        rebuilt = _copy_run(uploads=stored, from_summary=True).model_dump(mode="json")
+        assert rebuilt["platform_given_names"] == live
+        assert [(row["detonation"], row["given_to"]) for row in live] == [
+            ("d1", "sample"),
+            ("d1", "launch script"),
+            ("d2", "sample"),
+            ("d2", "launch script"),
         ]
 
     def test_the_record_survives_storage(self) -> None:

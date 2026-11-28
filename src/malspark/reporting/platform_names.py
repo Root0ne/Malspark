@@ -16,8 +16,9 @@ for a further detonation's upload and for the job's own.
   launch text: the holder search of ``launch_echo`` (:func:`given_names_record`,
   ``MalwareReport.platform_given_names``). A run that submitted no such
   archive records nothing.
-* **The rule.** Where the publish rule's own answer publishes a file value
-  whose file name, read without case, is such a name or begins with it
+* **The rule.** Where the publish rule's own answer publishes a value that
+  names a file (a file's path or name, or a stream written after a file's
+  path) whose file name, read without case, is such a name or begins with it
   followed by ``.`` or ``:``, it is refused where the submitted file's own name
   is not that name, a mark of a detonation the archive was submitted for
   stands on the value's row or on a read it cites, no row of another
@@ -41,6 +42,10 @@ PLATFORM_GAVE = "a name the platform gave is not published as the sample's"
 _MEMBERS = (("sample_member", "sample"), ("launcher_member", "launch script"))
 # Whom each member is, as the refusal says it.
 _WHOM = {"sample": "the sample", "launch script": "the sample's launch script"}
+# The row kinds whose value names a file, which the rule answers: a file's
+# path or own name, and a stream, a file's path followed by ``:`` and the
+# stream's name. A folder names no file.
+NAMES_A_FILE = frozenset({"path", "ads"})
 # What may follow a member name in a file name that begins with it: an
 # extension, or a stream.
 _AFTER_THE_NAME = ".:"
@@ -54,9 +59,24 @@ def uploads_of(run_summary: Any) -> list[Mapping[str, Any]]:
     return [row for row in rows or () if isinstance(row, Mapping)]
 
 
+def _in_detonation_order(name: str) -> tuple[int, str]:
+    """The key detonations are ordered by: ``d2`` before ``d10``."""
+    return (len(name), name)
+
+
+def _record_order(held: tuple[str, str, str, str]) -> tuple[Any, ...]:
+    """The key the record's rows are ordered by: the detonation, then whom the name was given
+    (the sample before its launch script), then the name and the launch text. Neither the
+    order nor the shape of the upload records read (the run's own, or a stored summary's
+    rows, one per host) moves it."""
+    name, given_to, detonation, launch = held
+    whom = [member for _, member in _MEMBERS].index(given_to)
+    return (_in_detonation_order(detonation), whom, name, launch)
+
+
 def _given(uploads: Iterable[Any]) -> list[tuple[str, str, str, str]]:
     """``(name, given to, detonation, launch text)`` for each member an upload record's launcher
-    record names, once each, in the records' order; an upload naming no detonation is the
+    record names, once each, in :func:`_record_order`; an upload naming no detonation is the
     job's own."""
     from malspark.reporting.ledger_projection import FIRST_DETONATION
 
@@ -72,7 +92,7 @@ def _given(uploads: Iterable[Any]) -> list[tuple[str, str, str, str]]:
             held = (name, given_to, detonation, launch)
             if name and held not in out:
                 out.append(held)
-    return out
+    return sorted(out, key=_record_order)
 
 
 def given_names_record(
@@ -157,9 +177,10 @@ def platform_given_refusal(
 
     Asked of a value the publish rule's own answer publishes, read off the
     build's record (``MalwareReport.platform_given_names``,
-    :func:`given_names_record`). A file value (kind ``path``) is refused where
-    its file name, read without case, is a name of the record or begins with
-    it followed by ``.`` or ``:``, and all of these hold:
+    :func:`given_names_record`). A value that names a file (a kind of
+    :data:`NAMES_A_FILE`) is refused where its file name, read without case,
+    is a name of the record or begins with it followed by ``.`` or ``:``, and
+    all of these hold:
 
     * the last part of the submitted file's own name
       (``identity.file_name``), read without case, is not that name;
@@ -176,7 +197,7 @@ def platform_given_refusal(
     which archives, and what the search left out.
     """
     record = list(getattr(report, "platform_given_names", None) or ())
-    if not record or kind != "path":
+    if not record or kind not in NAMES_A_FILE:
         return ""
     file_name = file_name_of(value).casefold()
     identity = getattr(report, "identity", None)
@@ -228,7 +249,7 @@ def _listed(names: Iterable[str]) -> tuple[str, int]:
     """``detonation N`` or ``detonations N and M``, in detonation order, and how many."""
     from malspark.reporting.launch_echo import _number
 
-    ordered = sorted(dict.fromkeys(names), key=lambda name: (len(name), name))
+    ordered = sorted(dict.fromkeys(names), key=_in_detonation_order)
     numbers = [_number(name) for name in ordered]
     if not numbers:
         return "", 0

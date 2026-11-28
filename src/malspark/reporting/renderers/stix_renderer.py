@@ -5968,7 +5968,7 @@ def publish_answer(
     recorded or named it (``launch_echo.launch_supplied_refusal``, read off
     ``report``, the report the row is of, which every call site passes; an
     analysis row's cited holders, ``stated.held_in``, are its citations); then
-    a file value named by a name the platform gave a member of an archive it
+    a file or stream value named by a name the platform gave a member of an archive it
     submitted is refused (``platform_names.platform_given_refusal``), which
     the analysis's route asks after its placement check instead. A row that
     answer refuses keeps its own reason, and the sample's own digests are not

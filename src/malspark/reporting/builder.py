@@ -394,7 +394,7 @@ class MalwareReportBuilder:
         # Each name the platform's launcher gave a member of an archive the run
         # submitted, with the entries that hold it beside the reads of the
         # detonations the archives were for: what the publish rule asks before
-        # it publishes a file value of that name. Nothing on a run that
+        # it publishes a file or stream value of that name. Nothing on a run that
         # submitted no such archive.
         from malspark.reporting.platform_names import given_names_record
 
