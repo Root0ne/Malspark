@@ -480,6 +480,11 @@ def _deterministic_report(state: dict[str, Any], container: Any) -> dict[str, An
         sample_platform=state.get("platform"),
         sample_file_type=state.get("file_type"),
         evidence_ledger=ledger,
+        # The run's upload records of the sample, as the finished run's build
+        # is handed them: the names the platform's launcher gave.
+        sample_uploads=[
+            row for row in getattr(container, "sample_uploads", None) or [] if isinstance(row, dict)
+        ],
     )
     report = builder.build_deterministic()
     if not judge_ran(state):

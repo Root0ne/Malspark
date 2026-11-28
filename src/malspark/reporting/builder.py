@@ -132,6 +132,7 @@ class MalwareReportBuilder:
         job_id: str | None = None,
         evidence_corpus: Any = None,
         sandbox_normalised_by: Sequence[str] | None = None,
+        sample_uploads: Sequence[Mapping[str, Any]] | None = None,
     ) -> None:
         self.file_hash = file_hash
         self.file_name = file_name
@@ -177,6 +178,11 @@ class MalwareReportBuilder:
         # entry stands to a value taken from the file's text reads it where
         # the stored answer is gone. ``None``: the stored answers alone.
         self.evidence_corpus = evidence_corpus
+        # The run's upload records of the sample (``container.sample_uploads``),
+        # which name the members of an archive the platform's launcher wrote.
+        # ``None``: read from the run summary's disclosure, as a rebuild from a
+        # stored run does.
+        self.sample_uploads = None if sample_uploads is None else list(sample_uploads)
 
     # ------------------------------------------------------------------
     # Deterministic build
@@ -385,6 +391,16 @@ class MalwareReportBuilder:
         from malspark.reporting.launch_echo import launch_record
 
         report.launch_values = launch_record(report, self.evidence_ledger, self.evidence_corpus)
+        # Each name the platform's launcher gave a member of an archive the run
+        # submitted, with the entries that hold it beside the reads of the
+        # detonations the archives were for: what the publish rule asks before
+        # it publishes a file or stream value of that name. Nothing on a run that
+        # submitted no such archive.
+        from malspark.reporting.platform_names import given_names_record
+
+        report.platform_given_names = given_names_record(
+            report, self.evidence_ledger, self.evidence_corpus, self.sample_uploads
+        )
 
         # Deterministic front-matter, version history,
         # and consolidated IOC table (the professional-report scaffolding the

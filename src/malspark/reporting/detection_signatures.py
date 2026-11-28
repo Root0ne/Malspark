@@ -1510,9 +1510,12 @@ def sigma_admits(report: MalwareReport) -> frozenset[str]:
     Sigma rule over process and registry events describes. Nothing else — a
     string sweep's row, an ``analyst`` row the table refuses, a sandbox row
     whose value a further detonation's launch text supplied
-    (``launch_echo.launch_supplied_refusal``) — reaches a selection.
+    (``launch_echo.launch_supplied_refusal``), a sandbox row named by a name
+    the platform gave a member of an archive it submitted
+    (``platform_names.platform_given_refusal``) — reaches a selection.
     """
     from malspark.reporting.launch_echo import launch_supplied_refusal
+    from malspark.reporting.platform_names import platform_given_refusal
     from malspark.reporting.renderers.stix_renderer import publishes
 
     rows = list(getattr(report, "consolidated_iocs", None) or [])
@@ -1532,6 +1535,7 @@ def sigma_admits(report: MalwareReport) -> frozenset[str]:
             str(row.source or "") == "sandbox"
             and row.kind not in _DRAFT_NETWORK_KINDS
             and not launch_supplied_refusal(report, str(row.kind or ""), row.value)
+            and not platform_given_refusal(report, str(row.kind or ""), row.value)
         )
     )
 

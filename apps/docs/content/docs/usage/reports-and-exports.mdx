@@ -211,7 +211,20 @@ with the rule's refusal and its `type`, where the end of this section says):
 - it is not a service: a service row every check above lets through is
   refused, since the statement does not tell a service the sample installed
   from one that already existed — a service is not published on the
-  analysis's statement alone. Section 9 prints it with that refusal.
+  analysis's statement alone. Section 9 prints it with that refusal;
+- where every check above, the placement among them, lets a file or stream
+  value through, its file name is not a name the platform gave: a file name
+  that, read without case, is a member name of an archive the platform's
+  launcher wrote and the run submitted (the sample's or the launch script's,
+  read from the run's upload records), or begins with it followed by `.` or
+  `:`, is refused where the submitted file's own name is another, a mark of
+  the detonation the archive was for stands on the row or on a read it cites,
+  no row of another detonation holds the value, and outside that detonation's
+  reads the run's search found the name in no entry — a name the platform gave
+  is not published as the sample's (see
+  [through a launcher](/docs/tools/sandboxes/#through-a-launcher)). The
+  same rule refuses such a value on every other route, and keeps a sandbox
+  row of it out of every Sigma selection.
 
 An exported row carries the entries that hold the value in `evidence_ids` and
 its reason in `publish_answer`, for example `yes: stated by the analysis

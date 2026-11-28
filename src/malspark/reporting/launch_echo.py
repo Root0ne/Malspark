@@ -578,48 +578,91 @@ def _own_values(report: Any) -> frozenset[str]:
     agent and TLS fingerprint, which the build reads from the job's own
     detonation only. Each field that holds a value counts, whole.
     """
+    from malspark.reporting.ledger_projection import FIRST_DETONATION
+    from malspark.reporting.renderers.stix_renderer import _memo
+
+    def _build() -> frozenset[str]:
+        return frozenset(
+            value
+            for value, detonations in row_detonations(report).items()
+            if FIRST_DETONATION in detonations
+        )
+
+    return cast("frozenset[str]", _memo(report, "launch_own_values", _build))
+
+
+def row_detonations(report: Any) -> dict[str, frozenset[str]]:
+    """Each value a row of the report's network or dynamic block holds, folded
+    (:func:`launch_form`), with the detonations the rows holding it came from, read once per
+    reading.
+
+    By kind, as the build records it (``ledger_projection``): a domain,
+    address or URL row of the sandbox's, a file-operation row and a sandbox
+    signature came from the detonations its marks name (``observed_in``; none:
+    the job's own); every row of the process tree, of the registry
+    modifications and of the notable API calls, and every user agent and TLS
+    fingerprint came from the job's own detonation, which the build reads them
+    from alone. Each field that holds a value counts, whole.
+    """
     from malspark.reporting.ledger_projection import FIRST_DETONATION, marks_of
     from malspark.reporting.renderers.stix_renderer import _memo
 
-    def _own(row: Any) -> bool:
-        return any(mark.detonation == FIRST_DETONATION for mark in marks_of(row))
+    def _build() -> dict[str, frozenset[str]]:
+        held: list[tuple[list[str], Any]] = []
+        own = [FIRST_DETONATION]
 
-    def _build() -> frozenset[str]:
-        held: list[Any] = []
+        def _of(row: Any) -> list[str]:
+            return [mark.detonation for mark in marks_of(row)]
+
         network = getattr(report, "network", None)
         if network is not None:
             for domain in network.domains:
-                if domain.source == "sandbox" and _own(domain):
-                    held.append(domain.fqdn)
+                if domain.source == "sandbox":
+                    held.append((_of(domain), domain.fqdn))
             for ip in network.ips:
-                if ip.source == "sandbox" and _own(ip):
-                    held.append(ip.address)
+                if ip.source == "sandbox":
+                    held.append((_of(ip), ip.address))
             for url in network.urls:
-                if url.source == "sandbox" and _own(url):
-                    held.append(url.url)
-            held += [*network.user_agents, *network.ja3_fingerprints, *network.ja3s_fingerprints]
+                if url.source == "sandbox":
+                    held.append((_of(url), url.url))
+            held += [
+                (own, text)
+                for text in [
+                    *network.user_agents,
+                    *network.ja3_fingerprints,
+                    *network.ja3s_fingerprints,
+                ]
+            ]
         dynamic = getattr(report, "dynamic", None)
         if dynamic is not None:
             nodes = list(dynamic.process_tree)
             while nodes:
                 node = nodes.pop()
-                held += [node.name, node.command_line]
+                held += [(own, node.name), (own, node.command_line)]
                 nodes.extend(node.children)
             for mod in dynamic.registry_mods:
-                held += [mod.key, mod.value_name, mod.new_value]
+                held += [(own, mod.key), (own, mod.value_name), (own, mod.new_value)]
             for api in dynamic.notable_apis:
-                held += list(api.values()) if isinstance(api, Mapping) else []
+                held += [(own, item) for item in api.values()] if isinstance(api, Mapping) else []
             for operation in dynamic.file_operations:
-                if isinstance(operation, Mapping) and _own(operation):
-                    held += [item for key, item in operation.items() if key != "observed_in"]
+                if isinstance(operation, Mapping):
+                    names = _of(operation)
+                    held += [
+                        (names, item) for key, item in operation.items() if key != "observed_in"
+                    ]
             for signature in dynamic.sandbox_signatures:
-                if _own(signature):
-                    held += [signature.name, signature.description, *signature.marks]
-        return frozenset(
-            launch_form(text) for text in held if isinstance(text, str) and text.strip()
-        )
+                names = _of(signature)
+                held += [
+                    (names, text)
+                    for text in [signature.name, signature.description, *signature.marks]
+                ]
+        out: dict[str, set[str]] = {}
+        for names, text in held:
+            if isinstance(text, str) and text.strip():
+                out.setdefault(launch_form(text), set()).update(names)
+        return {value: frozenset(names) for value, names in out.items()}
 
-    return cast("frozenset[str]", _memo(report, "launch_own_values", _build))
+    return cast("dict[str, frozenset[str]]", _memo(report, "row_detonations", _build))
 
 
 def _number(name: str) -> str:

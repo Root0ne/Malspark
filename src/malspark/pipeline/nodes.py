@@ -8584,6 +8584,14 @@ def make_report_node(
                 # budget blanked: the record every surface reads a string
                 # row's second source from is read entry by entry from it.
                 evidence_corpus=container.get_evidence_corpus(),
+                # The run's upload records of the sample, which the summary's
+                # disclosure is written from only after the build: the names
+                # the platform's launcher gave the members of an archive.
+                sample_uploads=[
+                    row
+                    for row in getattr(container, "sample_uploads", None) or []
+                    if isinstance(row, dict)
+                ],
             )
             # Deterministic and self-contained — every input is already in the
             # builder — so a thread changes when it runs, never what it

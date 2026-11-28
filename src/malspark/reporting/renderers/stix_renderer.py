@@ -5967,9 +5967,12 @@ def publish_answer(
     with it observed, which their launch text supplies, is refused, whoever
     recorded or named it (``launch_echo.launch_supplied_refusal``, read off
     ``report``, the report the row is of, which every call site passes; an
-    analysis row's cited holders, ``stated.held_in``, are its citations). A
-    row that answer refuses keeps its own reason, and the sample's own
-    digests are not asked.
+    analysis row's cited holders, ``stated.held_in``, are its citations); then
+    a file or stream value named by a name the platform gave a member of an archive it
+    submitted is refused (``platform_names.platform_given_refusal``), which
+    the analysis's route asks after its placement check instead. A row that
+    answer refuses keeps its own reason, and the sample's own digests are not
+    asked.
     """
     answer = _evidence_answer(
         kind,
@@ -6009,7 +6012,16 @@ def publish_answer(
         str(value or "").strip(),
         cited=getattr(stated, "held_in", None) if stated is not None else None,
     )
-    return refused(supplied) if supplied else answer
+    if supplied:
+        return refused(supplied)
+    if stated is not None:
+        # The analysis's route asks the next rule after its placement check
+        # (``stated_host_values.identifier_answers``).
+        return answer
+    from malspark.reporting.platform_names import platform_given_refusal
+
+    given = platform_given_refusal(report, kind, str(value or "").strip())
+    return refused(given) if given else answer
 
 
 def _evidence_answer(

@@ -1013,6 +1013,14 @@ NOT_PRINTED = frozenset(
         "network.urls[].unplaced.placed.unlisted[]",
         "network.urls[].unplaced.processes[]",
         "network.urls[].unplaced.views[]",
+        # The build's record of each name the platform's launcher gave a member
+        # of an archive the run submitted: a refusal prints the name as a launch
+        # text is written, and a payload names no row's file.
+        "platform_given_names[].detonation",
+        "platform_given_names[].given_to",
+        "platform_given_names[].held_by[]",
+        "platform_given_names[].launched_with",
+        "platform_given_names[].name",
         "reputation[].detections[]",
         "reputation[].entry_id",
         "reputation[].first_seen",
