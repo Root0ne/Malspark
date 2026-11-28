@@ -1835,6 +1835,29 @@ class LaunchedDetonation(BaseModel):
     values: list[LaunchValue] = Field(default_factory=list)
 
 
+class PlatformGivenName(BaseModel):
+    """A name the platform's launcher gave a member of an archive the run submitted.
+
+    Read from the run's own upload record (``launch_launcher``,
+    ``providers.launcher.build_launcher_archive``): ``name`` as the record
+    writes it, ``given_to`` the member it names (``sample`` or ``launch
+    script``), ``detonation`` the detonation the archive was submitted for
+    (``d1``: the job's own) and ``launched_with`` the launch text the upload
+    record states. ``held_by`` lists each entry of the run that holds the name
+    whole outside the reads of the detonations whose archive holds it,
+    outside what its own call asked for and with a call not given their launch
+    text: the search ran, and found these.
+    """
+
+    model_config = _STRICT_CONFIG
+
+    name: str
+    given_to: str
+    detonation: str
+    launched_with: str = Field(default="", exclude_if=lambda value: not value)
+    held_by: list[str] = Field(default_factory=list)
+
+
 class CodeConstant(BaseModel):
     """A 32-bit value the sample stores in its own bytes that a tool read and named.
 
@@ -2502,6 +2525,17 @@ class MalwareReport(BaseModel):
     # of the dump, on a run with one detonation and on a report stored before
     # it existed.
     launch_values: list[LaunchedDetonation] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
+    # Each name the platform's launcher gave a member of an archive the run
+    # submitted, read from the run's upload records, with the entries of the
+    # run that hold it beside the reads of the detonations the archives were
+    # submitted for, built from the ledger at build time
+    # (``reporting.platform_names``): what the publish rule asks where it
+    # would publish a file value of that name. Empty, and left out of the
+    # dump, on a run that submitted no such archive and on a report stored
+    # before it existed, of which the rule says nothing.
+    platform_given_names: list[PlatformGivenName] = Field(
         default_factory=list, exclude_if=lambda value: not value
     )
     # Each decoded text the code passes whole to an API argument of a known

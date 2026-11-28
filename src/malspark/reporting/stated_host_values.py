@@ -989,8 +989,13 @@ def identifier_answers(report: Any) -> list[tuple[StatedHostValue, str]]:
     with that refusal, here, so every surface reads the one answer. The
     sandbox is asked under each kind the vocabulary declares a value of the
     row's kind recorded under (``HostKind.sandbox_kinds``): a registry value
-    the sandbox holds as a key is the same value.
+    the sandbox holds as a key is the same value. Only where the answer still
+    publishes is a file value named by a name the platform gave refused
+    (``platform_names.platform_given_refusal``, the row's cited holders its
+    citations), so a row the placement refuses keeps its words.
     """
+    from malspark.reporting.platform_names import platform_given_refusal
+    from malspark.reporting.publish_parts import refused as refused_because
     from malspark.reporting.renderers.stix_renderer import (
         publish_answer,
         publishes,
@@ -1016,6 +1021,12 @@ def identifier_answers(report: Any) -> list[tuple[StatedHostValue, str]]:
                 )
                 if not publishes(refused):
                     answer = refused
+        if publishes(answer):
+            given = platform_given_refusal(
+                report, stated.table_kind, stated.value, cited=stated.held_in
+            )
+            if given:
+                answer = refused_because(given)
         out.append((stated, answer))
     return out
 

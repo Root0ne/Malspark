@@ -1,0 +1,57 @@
+{
+ "entries": [
+  {
+   "constant": "malspark.reporting.platform_names:PLATFORM_GAVE",
+   "condition": "the first words of the refusal of a file value the publish rule's own answer would publish, whose file name, read without case, is a member name of an archive the platform's launcher wrote and the run submitted or begins with it followed by . or :, where the submitted file's own name is another, a mark of a detonation the archive was for stands on its row or on a read it cites, no row of another detonation holds the value and the run's search found the name in no entry outside the reads of those detonations, what an entry's own call asked for and a call given their launch text; on every surface the publish answer reaches",
+   "basis": [
+    "MalwareReport.platform_given_names, written by platform_names.given_names_record at build time from the run's upload records (launch_launcher: sample_member, launcher_member)",
+    "the rows of the report's network and dynamic blocks of the value's kind and value, the row's cited holders, and identity.file_name"
+   ],
+   "test": [
+    "tests/unit/reporting/test_a_name_the_platform_gave_is_not_published_as_the_sample_s.py::TestTheNameItsFileNameIsOrBeginsWith::test_the_member_name_is_refused_with_the_rule_s_words",
+    "tests/unit/reporting/test_a_name_the_platform_gave_is_not_published_as_the_sample_s.py::TestEverySurfaceFollows::test_every_other_route_asks_it_where_the_evidence_would_publish"
+   ],
+   "text_digest": "f9928256b1dc02cb61ed25fafa7c26ef50fa728bf532c4fd61bf6756ac0c04ea"
+  },
+  {
+   "constant": "malspark.reporting.platform_names:_WHOM",
+   "condition": "in that refusal, whom the platform gave the name: the sample, or the sample's launch script, by the upload record's key the name was read from",
+   "basis": [
+    "PlatformGivenName.given_to"
+   ],
+   "test": [
+    "tests/unit/reporting/test_a_name_the_platform_gave_is_not_published_as_the_sample_s.py::TestTheNameItsFileNameIsOrBeginsWith::test_the_member_name_is_refused_with_the_rule_s_words",
+    "tests/unit/reporting/test_a_name_the_platform_gave_is_not_published_as_the_sample_s.py::TestTheNameItsFileNameIsOrBeginsWith::test_the_launch_script_s_member_name"
+   ],
+   "text_digest": "3119ac9af8cd75f386109dfe235368f1cb8776714ee5832e106a7657e64087a6"
+  },
+  {
+   "function": "malspark.reporting.platform_names:_listed",
+   "condition": "in that refusal, the detonations the archives holding the name were submitted for, in detonation order: one, or several joined with and",
+   "basis": [
+    "PlatformGivenName.detonation of every record row of the name"
+   ],
+   "test": [
+    "tests/unit/reporting/test_a_name_the_platform_gave_is_not_published_as_the_sample_s.py::TestWhichDetonations::test_two_launcher_detonations_give_the_plural_words",
+    "tests/unit/reporting/test_a_name_the_platform_gave_is_not_published_as_the_sample_s.py::TestWhichDetonations::test_the_job_s_own_detonation_as_the_launcher_detonation"
+   ],
+   "text_digest": "370fcad58ef07034b7c267697d15ae54008efde2834931342e73306e9ef312dd"
+  },
+  {
+   "function": "malspark.reporting.platform_names:_refusal_words",
+   "condition": "the refusal of a file value named by a name the platform gave: whether its file name, read without case, is the name or begins with it followed by . or :, the name as the upload record writes it, whom the platform gave it in the archive(s) it submitted for which detonation(s), and what the run's search left out (the reads of those detonations, named; the entries whose call was given their launch text, where an upload record states one; the entries holding the name only where their answer repeats their own call) before it says the search found it whole in no entry",
+   "basis": [
+    "the record rows of the name: name, given_to, detonation, launched_with and held_by (empty)",
+    "the value's file name, its last part after a separator"
+   ],
+   "test": [
+    "tests/unit/reporting/test_a_name_the_platform_gave_is_not_published_as_the_sample_s.py::TestTheNameItsFileNameIsOrBeginsWith::test_the_member_name_is_refused_with_the_rule_s_words",
+    "tests/unit/reporting/test_a_name_the_platform_gave_is_not_published_as_the_sample_s.py::TestTheNameItsFileNameIsOrBeginsWith::test_the_name_followed_by_an_extension",
+    "tests/unit/reporting/test_a_name_the_platform_gave_is_not_published_as_the_sample_s.py::TestTheNameItsFileNameIsOrBeginsWith::test_the_name_followed_by_a_stream",
+    "tests/unit/reporting/test_a_name_the_platform_gave_is_not_published_as_the_sample_s.py::TestWhichDetonations::test_two_launcher_detonations_give_the_plural_words",
+    "tests/unit/reporting/test_a_name_the_platform_gave_is_not_published_as_the_sample_s.py::TestTheConditions::test_with_no_launch_text_the_words_name_no_call_given_one"
+   ],
+   "text_digest": "34d00f8c7b6a45555224289c096bbddafdd14cf57cdbd01ab25d5c3e5970c06f"
+  }
+ ]
+}
