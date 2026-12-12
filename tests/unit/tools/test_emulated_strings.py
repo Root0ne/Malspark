@@ -696,6 +696,21 @@ class TestTheChild:
         # The run's own directory goes with the run.
         assert list(scratch.iterdir()) == []
 
+    def test_the_child_is_told_the_account_name(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """FLOSS calls getpass.getuser(), which a uid with no passwd entry answers from USER."""
+        import sys
+
+        monkeypatch.setenv("USER", "malspark")
+        monkeypatch.setenv("LOGNAME", "malspark")
+        script = (
+            "import json, os; "
+            "print(json.dumps([os.environ.get('USER'), os.environ.get('LOGNAME')]))"
+        )
+
+        finished = tool._run([sys.executable, "-c", script], 30)
+
+        assert json.loads(finished.stdout) == ["malspark", "malspark"]
+
     def test_a_scratch_directory_handed_in_holds_the_run(self, tmp_path: Path) -> None:
         """The triage pack's run goes in the job directory it opened."""
         import sys

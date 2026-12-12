@@ -576,6 +576,11 @@ def _spawn(
         "TMPDIR": workdir,
         "FLOSS_SAVE_WORKSPACE": "0",
     }
+    # The standalone build calls getpass.getuser(), which stops on a uid with
+    # no passwd entry unless USER or LOGNAME names the account.
+    for name in ("USER", "LOGNAME"):
+        if os.environ.get(name):
+            env[name] = os.environ[name]
     # Both streams go to files in the run's directory, not to pipes: the
     # result document is read once from its file, and of the error stream only
     # its tail, which is all an answer quotes. ``communicate`` held each
