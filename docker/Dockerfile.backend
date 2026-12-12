@@ -197,7 +197,14 @@ RUN groupadd --system --gid 10001 malspark && \
         --no-create-home --shell /usr/sbin/nologin malspark && \
     mkdir -p /home/malspark/.cache/malspark && \
     chmod 1777 /home/malspark /home/malspark/.cache /home/malspark/.cache/malspark
+# USER and LOGNAME name the account for a process whose uid has no passwd
+# entry (MALSPARK_UID set to the host user's id, say): Python's
+# getpass.getuser() reads them before it asks pwd, and capa and the FLOSS
+# binary both call it, so without them they stop with "No username set in
+# the environment" or "getpwuid(): uid not found".
 ENV HOME=/home/malspark \
+    USER=malspark \
+    LOGNAME=malspark \
     UV_NO_SYNC=1 \
     UV_CACHE_DIR=/tmp/uv-cache \
     PYTHONDONTWRITEBYTECODE=1
