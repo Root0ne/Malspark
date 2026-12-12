@@ -736,7 +736,11 @@ services:
     restart: unless-stopped
     read_only: true
     tmpfs:
-      - /tmp:size=${ANALYSIS_TMPFS_SIZE:-2g}
+      # exec: FLOSS is a PyInstaller build that unpacks its libraries into
+      # TMPDIR (the run's directory here) and maps them executable, and its
+      # verified copy runs from there too; Docker mounts a tmpfs noexec unless
+      # told otherwise, and FLOSS then stops with "failed to map segment".
+      - /tmp:size=${ANALYSIS_TMPFS_SIZE:-2g},exec
     pids_limit: 512
     working_dir: /app/services/analysis-mcp
     command: ["python", "server.py", "--http"]
