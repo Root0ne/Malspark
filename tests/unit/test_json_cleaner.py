@@ -114,3 +114,11 @@ class TestSafeParseJson:
         assert result is not None
         assert result["type"] == "bundle"
         assert len(result["objects"]) == 1
+
+
+def test_the_judge_says_how_an_unread_answer_is_built_without_quoting_it() -> None:
+    from malspark.agents.judge_agent import _not_json_shape
+
+    said = _not_json_shape('The bundle follows. {"type": "bundle", "objects": [secret-value}')
+    assert "first opener at 20" in said and "decoder:" in said
+    assert "secret-value" not in said and "bundle follows" not in said

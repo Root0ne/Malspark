@@ -502,6 +502,26 @@ def _is_not_json(answer: Any) -> bool:
     return not isinstance(safe_parse_json(text), dict)
 
 
+def _not_json_shape(text: str) -> str:
+    """How an answer that is not a bundle is built, said without a word of it.
+
+    For the log: where the first opener is, whether a fence opens the answer,
+    how many objects open, and what the decoder said of the span the reader
+    took and at which position. No text of the answer is quoted, since a
+    verdict can hold a sample's credentials or a victim's data.
+    """
+    from malspark.utils.json_cleaner import json_decode_error
+
+    body = text.lstrip()
+    first = min((i for i in (body.find("{"), body.find("[")) if i >= 0), default=-1)
+    said = json_decode_error(text)
+    decoded = f"decoder: {said[0]} at {said[1]} of {len(said[2])}" if said else "decoder: none"
+    return (
+        f"first opener at {first}, fenced: {body.startswith('```')}, "
+        f"objects opened: {body.count('{')}, {decoded}"
+    )
+
+
 # Consensus threshold: mediator confidence must reach this to stop negotiation early
 CONSENSUS_THRESHOLD = 0.85
 
@@ -4952,9 +4972,10 @@ class JudgeAgent(BudgetMeter):
             if not_json:
                 self.logger.warning(
                     "Judge verdict: the model answered with %d character(s) that are not a JSON "
-                    "bundle%s; asking once more before falling back to text extraction.",
+                    "bundle%s; asking once more before falling back to text extraction (%s).",
                     len(_answer_text(answer)),
                     f", cut off at its {cap}-token output limit" if cut_at is not None else "",
+                    _not_json_shape(_answer_text(answer)),
                 )
                 if attempts <= _VERDICT_RETRIES:
                     # A retry is coming and this bundle would be thrown away.
