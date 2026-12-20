@@ -1,0 +1,58 @@
+---
+title: "Architecture"
+sidebarTitle: "Overview"
+description: "Malspark's architecture: the API, worker and console over Postgres, Redis, MinIO and Qdrant, and a reference page for each part of a run."
+---
+
+Malspark is a FastAPI service, an arq worker and a Next.js console over Postgres,
+Redis and MinIO. The service owns requests and state; the worker owns analysis
+runs and everything an analysis talks to — language models, static analysis
+tools, sandboxes, long-term memory and threat-intelligence lookups. This
+document describes the components, what happens during a run, and the pieces an
+operator can reconfigure.
+
+![Malspark runtime components](/assets/architecture.svg)
+
+<Callout title="This is the full reference">
+
+It describes every rule the pipeline applies, in detail. For the ideas first,
+read the concept pages: [Pipeline](/docs/concepts/pipeline/), [Evidence
+ledger](/docs/concepts/ledger/), [Debate and
+judge](/docs/concepts/debate-and-judge/) and [Report](/docs/concepts/report/).
+
+</Callout>
+
+## Components
+
+| Component | Role |
+| :-- | :-- |
+| Console (`apps/web`) | Next.js interface: dashboard, analyses, samples, settings. Talks HTTP to the API and subscribes to the job WebSocket. |
+| API (`apps/api/app`) | FastAPI application. Authentication, samples, jobs, reports, the audit trail, the settings store and the probes. |
+| Worker (`apps/api/app/worker`) | arq process. Takes an analysis job, runs the pipeline, writes the report and publishes progress events. One job at a time. |
+| Enrichment worker (`apps/api/app/worker/enrich_worker.py`) | A second arq process on a queue of its own, for the post-verdict reputation lookups. Two at a time by default, and off unless the deployment turns it on (see below). |
+| Core (`src/malspark`) | The analysis package: agents, the LangGraph pipeline, the deterministic evidence layers, the provider layer, memory and reporting. |
+| Postgres | Users, samples, jobs, reports, audit rows and the settings store. |
+| Redis | The arq queue, the per-job event stream, and rate-limit counters. |
+| MinIO | Sample bytes, in the bucket named by `MINIO_BUCKET`. |
+| Qdrant | Long-term memory: past analyses and family fingerprints as vectors. |
+| Tool servers (`services/`) | stdio MCP sidecars bound to one agent each: PCAP tooling for the network analyst, VirusTotal and AbuseIPDB for the judge. |
+
+## The parts of this reference
+
+Each part has a page of its own:
+
+- [Request and job lifecycle](/docs/architecture/lifecycle/): from upload to a finished job, the two worker processes, who owns a running job, and format routing.
+- [The pipeline](/docs/architecture/pipeline/): the LangGraph graph a run walks, from the triage pack to the report node.
+- [The triage pack](/docs/architecture/triage-pack/): the deterministic tools the pipeline runs on every sample before any analyst starts.
+- [Validation loops](/docs/architecture/validation-loops/): how a wrong answer is fed back, the judge's verdict, file extensions and the published ids.
+- [The technique check](/docs/architecture/technique-check/): how every ATT&CK technique id an analyst writes is checked and challenged.
+- [Agents and teams](/docs/architecture/agents-and-teams/): the built-in agents, the teams that ship, delegation and the stage graph.
+- [Built-in tool servers](/docs/architecture/tool-servers/): the stdio MCP sidecars that ship with the platform and the agents they are bound to.
+- [Providers](/docs/architecture/providers/): the provider layer, which agents open a static provider, and what happens when one fails.
+- [Memory](/docs/architecture/memory/): past analyses and family fingerprints in Qdrant.
+- [The evidence ledger](/docs/architecture/evidence-ledger/): the record of every tool call, and the loop budgets around it.
+- [Events](/docs/architecture/events/): what a running analysis emits and the console draws.
+- [The findings block](/docs/architecture/findings-block/): the analysts' optional JSON block of artifacts and findings.
+- [Reporting](/docs/architecture/reporting/): how the structured report is assembled from the ledger.
+- [The rendered report](/docs/architecture/rendered-report/): the layout and voices of the rendered report, its IOC table and drafted rules.
+- [Renderings and the indicator export](/docs/architecture/report-export/): the Markdown, HTML, PDF and STIX renderings, the IOC feed and the publish rule.

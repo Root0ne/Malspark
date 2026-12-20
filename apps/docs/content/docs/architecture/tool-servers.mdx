@@ -1,0 +1,168 @@
+---
+title: "Built-in tool servers"
+description: "The built-in stdio MCP tool servers under services/, the agent each is bound to, the tools they offer, and the VirusTotal server reached over HTTP."
+---
+
+Every analysis capability the pipeline runs in-process is also a tool an
+agent may call. Four stdio sidecars ship built in, each a single-file `FastMCP`
+server under `services/`, launched with the same interpreter the worker runs on
+and registered in `_builtin_servers()`. A fifth entry is registered there
+without being a process of this deployment at all: VirusTotal's own server,
+reached over HTTP and off until an operator registers an agent token.
+
+| Server | Bound to | How | Offers |
+| :-- | :-- | :-- | :-- |
+| `analysis` | `static` | definition `tools` | Identity and hashes, strings and typed IOCs, PE/ELF/Mach-O/APK structure, archive and document inspection, payload carving, YARA, Sigma, capa and emulated string decoding (FLOSS). |
+| `knowledge` | every analyst and the judge | definition `tools` | ATT&CK lookup, validation and ranking, the API-behaviour catalog, the LOLBin table, family and prior-case retrieval. |
+| `network` | `network` | role binding | DNS, HTTP and packet views of a capture, plus the whole-capture summary. |
+| `threatintel` | `judge` | role binding | VirusTotal and AbuseIPDB reputation lookups over their REST APIs. |
+| `virustotal` | `network`, `judge`, `triage` | definition `tools` | VirusTotal's own MCP server over streamable-HTTP: file, URL, domain, IP, analysis and submission reports. Disabled until an agent token is registered. |
+
+The two tool sidecars carry `agents: []` and are bound only by the `ToolRef`s
+in the agent definitions, so the definition's tool list is the single binding
+and a clone that drops a reference really loses those tools. Both bindings are
+composed the same way for every agent, under one collision rule that keeps the
+agent's own tool names bare: its static provider's and sandbox's tools first,
+then the built-in servers bound to its role, then the servers its definition
+references, and only then an operator's server bound to the role by `agents`.
+Where an operator's server offers a tool under a name one of those already
+holds, it is the operator's tool that is offered as `<server>__<tool>`, beside
+the agent's own, never in its place.
+
+The implementations live in `src/malspark/tools/` as plain functions — explicit
+arguments, JSON-serialisable returns, no `Settings` access — so the sidecar is
+a `@mcp.tool()` wrapper and nothing more, and the same code backs an in-process
+caller. Two rules hold across all of them: they report facts rather than
+verdicts (a packer section name is a match, not "packed"), and an optional
+dependency that is missing costs one tool's answer, never the server.
+
+Each sidecar also answers `capabilities`: which of its tools need an optional
+library, a binary or a setting, and which of those are present on its host,
+probed when the server starts. The registry keeps the manifest on the server's
+entry when it attaches, the settings probe returns it so the console's server
+card names the unavailable tools before a run, and each tool the manifest
+marks unavailable is recorded as
+`server.<key>.<tool>_unavailable(<reason>); <remedy>`. A tool marked
+unavailable is also kept out of the list the model is given, because offering
+one is offering a step that can only fail — unless the manifest says what the
+tool still answers without its library, in which case it is offered and the
+reason says what is missing from its answer. A tool that cannot answer
+returns an error with a code and an authored remediation
+(`malspark.tools.errors`) rather than raising, and the sidecars' guards rewrite
+an implementation's flat error into that shape. See *Writing a tool server* in
+[Configuration](/docs/configuration/).
+
+The `dynamic` analyst's tools are the exception: its sandbox report is already
+in the worker's memory, so `ToolRef(kind="sandbox")` resolves to in-process
+tools over that report (`src/malspark/providers/sandbox_tools.py`) with no
+transport to open — the process tree, the network activity, the sandbox's own
+signatures, the files written, the registry keys touched, the API-call
+histogram, the mutexes held, the services and scheduled tasks arranged, the
+platform channels, and a bounded reader for any section the rest do not model.
+Each of them takes an optional `detonation` argument: empty (or `d1`) reads the
+job's own detonation, `d2`, `d3` and so on a further detonation an agent asked
+for, whose answers name the launch arguments it was started with and who asked,
+and whose item ids are qualified by it (`d2/proc:84`). The argument is part of
+the call, so the ledger records which detonation a read was of. Where the job's
+sandbox can pass launch arguments (a field of its own or a generated launcher),
+the same source also holds `request_detonation`, by which any agent whose
+definition holds the source asks for a further detonation with launch
+arguments, citing the ledger entries they rest on, whichever call filed them; see [further detonations](/docs/tools/sandboxes/#further-detonations).
+
+A tool server reached over HTTP does not share the worker's filesystem, so it
+is handed the sample rather than a path to it; a stdio sidecar is handed the
+path. See the remote-delivery section of
+[Configuration](/docs/configuration/).
+
+**The sample's path is not the model's to give.** On the three built-in
+sidecars, an argument whose name means the file under analysis — `path`,
+`file`, `file_path`, `binary`, `sample`, `target` and the rest of
+`tool_pinning.SAMPLE_ARG_NAMES` — is taken out of the schema the model binds to
+and filled by `pin_paths` with the path that server can open. `program` is not
+a path argument on any server: a decompiler names a program in its project with
+it (Ghidra: "Program name (default: current program)"), so the name the model
+gives reaches the server as it was written. The sidecar's own
+signature is unchanged; only the model-facing copy is narrowed, and the
+platform's own calls still pass the argument. A *qualified* path argument —
+`pcap_path` for a capture, a rule file, a member inside an archive or an APK —
+names something other than the sample, which is a choice, and stays where it
+is. A server an operator added is theirs: this project does not narrow what its
+tools advertise.
+
+A correction also applies to those arguments, but it is not enough on its own: it recognises the spellings the model was shown and the sample's own basename under a directory that holds no such file, and a sample path with characters missing from the sha256 in its name matches none of them. An argument the model cannot see is an argument it cannot mistype.
+
+`put_sample`, `put_sample_begin`, `put_sample_chunk` and `put_sample_finish`
+are the platform's delivery primitive and never an analysis step, so they are
+not in the toolbox the model is shown. A model that calls `put_sample` with `{"sha256": "null", "content_b64": ""}` is told that the empty string's digest is not the sample's.
+
+**A file an earlier call produced is still the model's to name.** Hiding the sample's path would otherwise take the carved payloads with it: `carve_payloads` writes each embedded payload under the staging directory and returns the paths, and with `path` hidden there would be nothing left to pass one to.
+`carved_path` is the qualified argument that gives that back, on the fifteen
+analysis tools that read a file — `identify_file`, `hashes`, `signing_info`,
+`strings`, `iocs_from_file`, `pe_info`, `elf_info`, `macho_info`, `apk_info`,
+`carve_payloads`, `archive_list`, `document_info`, `yara_scan`, `capa` and
+`floss`. It
+is held to **the carved tree of the file this call is pinned to, and that file
+itself** — `<staging>/job-<id>/carved/<the sample's sha256>/`, which is exactly
+the key `carve_payloads` writes under and which the sidecar derives from the
+bytes it was handed. Not the staging base: a base-wide bound let a run read
+another run's payload and another run's upload. A sample is adversary-authored
+content this model reads, and it can carry another sample's digest in its own
+bytes beside one instruction to point a tool at it; samples are not only
+malware, either, since an operator submits a suspicious document that may hold
+somebody's data.
+
+**Staging is per job, and that is what makes the bound the directory rather
+than the tree.** `MALSPARK_STAGING_DIR` stays the operator's base; the process
+that spawns a sidecar composes one leaf inside it per job and passes it as
+`MALSPARK_STAGING_JOB`, which the sidecar joins to the base itself — two
+variables, because `child_env` applies a server's own `env` map last and a
+composed path would either lose to the operator's value or overwrite it. The
+job's owner removes that directory on every way out of the run, and the TTL
+sweep prunes whatever a killed worker left. So `put_sample` uploads are not
+nameable across jobs either, and two runs of the same sample never share a
+tree.
+
+Both spellings a model writes are understood — the absolute path
+`carve_payloads` returned, and the tail of it relative to this job's staging
+directory or to the tree — and whichever it is, the resolved path must land
+inside the tree
+or on the sample. Symlinks are followed on both sides first, so a link planted
+under staging and a climb out of it land where they really point and meet the
+existing remediation-bearing refusal. The value must resolve onto a **regular
+file**: a directory, a FIFO, a device or a socket is refused with its own
+sentence, because a reader that opened a FIFO with no writer would wait for one
+forever. Given, the file is read in place of the sample and the answer carries
+`read_path` saying which; left out, the sample is read.
+
+**A quoted search is the same search.** A model writes a search the way a
+person types one, between quotes, and a quoted needle matches nothing the bare
+one would. Every argument a sidecar tool searches for or looks up by is read
+without the pair of `"`, `'` or `` ` `` that encloses the whole value (the same
+character at both ends and nowhere between) — `pattern` on `strings` and
+`floss`; `text`, `technique_id`, `ids`, `api_names` and `query` on the
+knowledge lookups; `ip_address`, `domain` and `file_hash` on `threatintel` —
+by `malspark.tools.arguments`, with nothing else rewritten and a value without a
+surrounding pair passed through exactly. The repair is recorded the way
+`carved_path`'s is: the ledger keeps the arguments as the model wrote them, and
+a structured answer carries `read_as` first, the value each argument was read
+as (a `threatintel` answer is prose and names the value it looked up). Each
+such tool's description says to give the argument the value itself, and that
+a value that is only the parameter's name is asked about, not run — so a
+search for that literal word cannot be made. A call whose argument is nothing but its own
+parameter's name — bare, quoted or in a placeholder bracket — is not run and
+is filed as the guard's answer, which holds nothing to cite: the model is told which argument named its
+parameter and asked for the value it meant, the value is never rewritten, the
+question is counted under `tool.argument_names_its_parameter` in
+`run_summary.validation.by_code`, and asking the same again counts as a repeat. Content arguments — the text `iocs_from_text` and `yara_scan` scan,
+the command lines `lolbin_lookup` matches — are left as they arrive, because a
+command line can begin and end with a quote that belongs to it.
+
+`pin_paths` needs no rule for it — a qualified name is not in
+`SAMPLE_ARG_NAMES`, which is what the naming rule was built for. A payload
+carved out of a carved payload nests under the sample's own tree rather than
+opening one of its own, so everything a run produces is the one tree it may
+read back and the one tree the staging sweep prunes, directories included, so
+carved payloads a level down expire like any other file. No tool extracts an
+archive member anywhere today, so a member stays the business of the tools that
+already take a member name; when one does, it writes into the same tree and the
+same argument serves it.

@@ -1,0 +1,166 @@
+---
+title: "Run events"
+sidebarTitle: "Events"
+description: "The events a running analysis emits through one sink, which node or wrapper emits each, their payloads, and how the console draws a run from them."
+---
+
+A run narrates itself. Every node, every tool wrapper and every retry loop
+emits events through one sink (`src/malspark/pipeline/events.py`), the worker
+publishes them (`_publish_event` in `apps/api/app/worker/analysis_worker.py`),
+and the console draws the running analysis from them.
+
+| Event | Emitted by | Payload |
+|---|---|---|
+| `status_change` | the worker | `status` |
+| `pipeline_started` | the worker | `agents`, `sample_filename`, `sha256` |
+| `roster` | the worker, once, before anybody speaks | `agents[{key, label, role, stages, via}]`, `stages[{key, label, kind, agents}]`, and `servers{key: label}` for each tool server whose label is not its key (left out when none has one) |
+| `agent_progress` | the worker and the analyst nodes | `agent`, `phase` |
+| `phase_change` | the worker | `phase` |
+| `stage_started` / `stage_skipped` / `stage_finished` | the stage nodes | `stage`, `kind`, and `agents` / `reason` / `ran`, `duration_ms` |
+| `agent_message` | every speaking node | `speaker`, `role`, `round`, `status`, `text`, `kind`, and optionally `stage`, `addressed_to`, `display_name`, `confidence`, `claims`, `dissent`, `report`, `report_truncated` |
+| `agent_message_delta` | the analyst loop, behind `core.events.stream_deltas` | `stage`, `agent`, `text_delta`, and `model` (the model that gave the turn) and `tokens` (what the turn spent, when the provider reported it); a turn that only asked for tools is published with an empty `text_delta` when it carries tokens |
+| `model_fallback` | an agent, on the turn its model list moved on — published whether or not deltas stream | `stage`, `agent`, `model` (the model that answers from here), `reason` |
+| `tool_call_started` | the evidence recorder | `stage`, `agent`, `tool`, `server`, `args_summary` |
+| `tool_call_finished` | the evidence recorder, as each entry is written | `stage`, `agent`, `tool`, `server`, `evidence_id`, `ok`, `duration_ms`, `summary` |
+| `validation_feedback` | `pipeline/validation.retry_with_feedback` | `stage`, `agent`, `code`, `message`, `retry_index`, `state`, `path`; `answer_kept` on an unread answer's question: one sentence saying where the answer is kept (`run_summary.validation.unparsed_answers`, one masked row per answer with its analyst and round), never the answer |
+| `judge_question` | the judge's ReAct loop | `stage`, `text`, `addressed_to` |
+| `budget_tick` / `stage_ended_at_cap` | the budget meter | see *The evidence ledger* |
+| `tool_answers_cleared` | an analyst's tool loop, on each clear of its oldest tool answers | `stage`, `agent`, `turn`, `answers`, `chars_before`, `chars_after`, `why` (`refused`, `window` or `tier`) |
+| `tool_server_rested` | a tool server's guard, when its breaker opens | `server`, `failures`, `cooldown_s`, `reason`, and `label` where the server's block has a label other than its key |
+| `enrichment_complete` | the enrichment worker, after the run | `report_id`, `domains_enriched`, `ips_enriched`, `similar_samples` |
+| `completed` / `error` / `cancelled` | the worker | the outcome |
+
+`agent_message.kind` is one of `says`, `tool_call`, `tool_result`,
+`validation_feedback`, `judge_question`, `verdict`, `system`,
+`delegation_ask`, `delegation_answer`. An ask and its answer are the last two,
+with `addressed_to` naming the other side, which is what draws a delegated
+exchange as an arrow between two participants rather than as two lines to the
+room.
+
+A violation is published as `retried` where the producer is shown it and again
+as `resolved` or `survived` once the loop knows which; one the retry introduced
+is published once. `(agent, code, path)` is the key those two lines share, so a
+reader that draws one line per violation folds on it, and two violations of one
+code on different claims stay apart. A finding the producer was never shown —
+the judge appends its timeout, its fallback and its two verdict checks after
+the loop — is published once, as `survived`. A question the producer answered
+as the question allows (which unread callees it chose to read,
+`isr.callees_not_read`) is published as `answered`, its message saying what it
+chose; the console draws it apart from a fix and from a failure.
+
+**Sequence.** The publisher stamps every event with `seq`, a per-job counter
+taken from a Redis `INCR`. Nothing in `src/malspark` numbers anything: the core
+does not know which job it is running under, and a second counter would order
+one conversation two ways. `seq` is the ordering key, the dedupe identity and
+the cursor a client resumes from — `?since=<seq>` on `/ws/analysis/{id}` and
+on `GET /api/v1/jobs/{id}/events` return only what is newer, in order.
+
+The stored transcript row carries the payload its event carried: its `kind`,
+the `stage` it was said in, the addressee of a delegated line and the
+`display_name` its speaker was known by. A replay therefore groups by stage and
+keeps the arrow between an ask and its answer, rather than re-deriving a kind
+that cannot distinguish the two. A run recorded without those columns carries none of them, and the console falls back to deriving what it can.
+
+The stored transcript row is written with the number its event went out under,
+so a live message and its replayed twin are one message.
+`agent_messages.seq` is the publisher's run-wide count, not the message's
+position within the report, so it is **monotonic and sparse** — a conversation of twelve lines in a run that
+published four hundred events has twelve numbers scattered through 1..400.
+Ordering is unchanged, and `ORDER BY seq` is still exactly the order the
+messages were said in, but the numbers are neither contiguous nor started at
+zero. A stored run whose rows are numbered by position (`0, 1, 2, …`) keeps
+those numbers, which sort correctly among themselves; because they are a
+*different* number from the same run's live events, the report endpoint sends
+them as `null` rather than let a client mistake one for a publisher number. It
+tells the two apart from the rows themselves: a publisher-numbered run's
+largest `seq` is at least its row count, and a positional numbering's is
+exactly one less.
+
+**Two stores.** Events go to the PubSub channel `analysis:{job_id}` for the
+live fan-out, to the Redis stream `analysis:{job_id}:events` (1 000 entries,
+24 h), and to `job_events` against the job, written in batches of fifty events
+or two seconds. The table is what makes a failed or cancelled run readable: no
+report is written for one, so before it the whole conversation vanished with
+the stream. Both readers ask Redis first and the table second — when the
+stream has expired, and when the cursor is older than the capped stream
+reaches. `core.events.retention_days` (default 30) bounds the table; the
+analysis worker sweeps it nightly (an arq cron at 03:17) and once as it starts,
+beside its job slot: a cron fires only in a process alive at its minute, and
+arq does not run a window it missed while no worker was up. The sweep reads the
+retention from the stored settings or skips. The transcript, the agent findings
+and the evidence ledger are kept by the report and the job and are not touched
+by the sweep.
+
+**The count is the last number.** Every event takes a sequence number from the
+run's counter, so the rows stored for a job equal the last number issued for
+it — that is what the events endpoint pages by and what the console checks its
+history against. `enrichment_complete` is published after the run has ended,
+by the other worker, so the enrichment task opens the job's feed for that one
+line and closes it again; otherwise the number would be issued and the row
+never written, which is what one measured run's 71 published and 70 stored
+was. The console already tolerates an event that arrives after the run.
+
+The counter itself is a Redis key with the stream's 24-hour life, and the rows
+outlive it by `core.events.retention_days`. So before that late event is
+numbered, the counter is seeded from the table — the highest `seq` the job
+holds, set only when Redis has none — and the number continues where the run
+left off instead of starting again at 1 and colliding with the row that has it
+(`uq_job_events_job_seq`). Enriching a month-old report is exactly that case.
+
+**What never travels.** Tool arguments and results go out as short summaries,
+and every string of every event — a message's text and its report, a
+correction, a cap's detail, a summary — is scrubbed once by the publisher, for
+all three sinks at once: anything shaped like a credential is replaced, a URL
+keeps its scheme and host only, and every path is cut to its file name. A
+Windows function name the vendored export-name catalogue holds, one this
+job's hash resolution on the analysis server read, or a hash-algorithm id of
+the vendored algorithm catalogue, is a name and travels as written, as it does in the
+report ([Configuration](/docs/configuration/#long-agent-keys-in-the-conversation), "Long agent keys in the conversation"). A
+producer may scrub as well; the publisher is what makes it a guarantee rather
+than a habit, and the transcript's copy is scrubbed as it is taken, so a
+replayed run reads exactly as the live one did.
+
+The fields that *name* something rather than say something are exempt, by
+field name (`analysis_worker.IDENTITY_FIELDS`): the ids this system issues
+(`report_id`, `job_id`, `sample_id`, `error_id`, `evidence_id`,
+`technique_id`), the agent, stage, server and tool keys (`speaker`, `agent`,
+`agents`, `addressed_to`, `stage`, `stages`, `via`, `server`, `tool`, `key`,
+`profile`), the labels an operator typed (`label`, `display_name`) and the
+words the console switches on (`role`, `kind`, `status`, `phase`, `cap`,
+`code`, `verdict`). They are exempt from the shape rules only: a value the
+operator configured as a secret, a short one as a whole word, is masked in
+them as everywhere else.
+
+The model that answered (`model`, `models`, and each key of a `models`
+mapping; `analysis_worker.MODEL_FIELDS`) is not exempt, because the whole
+scrub reads `anthropic/claude-haiku-5-5` as a key by its length. It is
+scrubbed as a model label (`events.scrub_model_label`): configured values are
+masked and a URL loses its userinfo and its credential-named query values.
+Then each side of ` @ ` is kept as written only when it is an endpoint label
+(a scheme and a host, nothing else) or a provider and a model id split at the
+first `/`, each written as a model id is: parts between `-`, `.`, `_`, `:` and
+`/` that are words in one case (`claude`, `Llama`, `UD`), numbers of up to
+eight digits, or letter-and-digit runs of up to six characters in one case
+(`35b`, `Q4`), fewer than three of the last, and no vendor key prefix
+(`claude-sonnet-4-20250514`, `meta-llama/Llama-3.1-8B-Instruct`). Any other
+side is given the whole scrub. A process that has
+registered no configured values, or whose registration failed, holds the label
+to the whole scrub instead, as it holds a finding row; the API process
+registers none, so a model label it writes itself (a follow-up's usage rows)
+can still read `***`.
+
+Nothing is exempt for the *shape* of its value beyond a digest and a canonical
+UUID, because a credential does not become safe by being lowercase.
+
+A failed call travels as the remedy the tool offered, not as its error text,
+and a failed node travels as the class of its exception, never its message.
+The arguments and the output as they were are on the ledger entry, behind the
+same ownership check as the report.
+
+**Names.** `roster` carries the label an operator gave each agent, and `GET
+/api/v1/jobs/{id}` carries the same roster, so a reader who is not an admin —
+and cannot read the agent definitions through the settings endpoint — still
+sees "Lead analyst" rather than `lead`, on a live run and on a finished one.
+Its `servers` names each tool server by the `label` its block gives it, so a
+server's own tab is drawn under that label; its key stays the id everywhere
+(the tab's route, the ledger, the events).

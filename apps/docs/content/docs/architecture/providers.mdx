@@ -1,0 +1,273 @@
+---
+title: "Providers at run time"
+sidebarTitle: "Providers"
+description: "The provider layer behind LLM, static analysis and sandbox backends, which agents open a static provider, and what a run does when a provider fails."
+---
+
+The provider layer (`src/malspark/providers/`) puts one interface in front of
+each class of external tool, so the choice is configuration rather than code.
+
+- **LLM** — `openai`, `anthropic`, `ollama`, `gemini`. Each has its own
+  credentials, endpoint and model names; only the selected provider is used.
+  Separate model choices exist for the analysts and for the judge.
+- **Static** — `ghidra` (Ghidra MCP), `r2` (radare2 MCP), `capa_yara`,
+  `generic_mcp` for a server of your own, and `none`.
+- **Sandbox** — `mock` (the default), `cape2`, `triage`, `upload` for a report
+  produced elsewhere, and `rest`, a mapping-driven adapter for a sandbox
+  Malspark has never heard of.
+- **Tool servers (MCP)** — additional servers declared in the settings store,
+  each with the tools it is allowed to expose and the agents allowed to call
+  it.
+
+**No sandbox observation where no sandbox ran.** `mock` executes nothing: it
+returns a recorded fixture for a sample it has one for (marked
+`recorded_fixture`), and an empty stand-in marked `synthetic` for any other.
+The marks are the platform's (`sandbox_document.PLATFORM_MARKS`): only the
+mock's reader sets them (`ReportReader.platform_marks`), and at the intake of
+every report a provider hands the run, live or attached, a mark its reader did
+not set — a sandbox's own top-level `synthetic` or `recorded_fixture` key — is
+taken out with a warning, so a live report always reads as *observed*.
+`pipeline.sandbox_status` reads the run's report once — no report or a
+stand-in is *not run*, a fixture is *recorded fixture*, anything else is
+*observed* — and every reader says the same thing. Where no sandbox ran, the
+triage pack writes one `sandbox_status` entry with the sentence that says so
+(`[ev_0010] sandbox: No sandbox ran for this sample: …`) and none of the
+sandbox views, `sigma_match_sandbox` or `lolbin_lookup`, so a stand-in's empty
+sections are never rendered as "0 processes"; the in-process sandbox tools
+answer the stand-in with the same sentence; the dynamic and network analysts
+are skipped; the run carries the degradation reason `no sandbox ran …` (or, with no report at all, its own degradation reason); `run_summary.sandbox` holds
+`{status, statement}` and the report's run summary prints it; and the entry
+becomes the report's *Sandbox* section, which the console files on the dynamic
+tab. A recorded fixture is said to be one — the same entry, then the sandbox views.
+
+Every provider that can be reached over the network has a probe behind a Test
+button in the console; see [Configuration](/docs/configuration/).
+
+## Which agents open a static provider
+
+Two kinds, and only two (`composition.reads_static_provider`): the `static`
+role, whose class opens its provider when it runs, and a `generic` or `lead`
+agent whose tool list holds a `provider` reference, whose providers are opened
+when it is resolved. A reference with no `provider` stands for the agent's own
+provider — the team's forced one, else its definition's `static_provider`,
+else the global one; a reference with `provider: "<id>"` stands for that
+provider, so a `generic` or `lead` agent may hold several, in reference order
+(`composition.static_provider_ids_for`; a team that forces a provider forces
+it on every reference). The `static` role reads its own provider only. The
+container keeps one provider object per id.
+
+An agent holding several providers is offered each one's tools under the
+servers' collision rule: the first provider keeps its tools' names, a later
+provider's tool whose name is taken is offered as `<provider id>__<tool>`
+(`provider__<provider id>__<tool>` where that name is taken too), its declared
+name kept beside it, and each tool is marked with the provider it came from.
+Each provider's tools are given that provider's own path to the sample
+(`composition.provider_sample_paths`, read by `tool_pinning.pin_paths`): its
+own mirror, the host's path for a provider that needs no mirror
+(`capabilities.needs_sample_mirror`), and for one that needs a mirror and has
+none, no path: its tools keep what the model gave and answer as they do for a
+sample that is not mirrored, never with another provider's mirror. The agent is
+told its first provider's mirror, and that path and the sample's bare name are
+corrected to the path of the provider whose tool is called. Each provider opens
+the sample on its own path before the loop; one with no path is not asked to. A provider that
+does not open is left out of the agent's tools and named in the run's
+degradation reasons as `static provider '<id>' did not open`; one that cannot
+open the sample while another could is told to the agent in its hint as the
+failure's cause (`SampleNotOpened.cause`, one sentence, without the operator's
+remedy), its calls answer with its failure as failed calls, and the run's
+limitations carry `agent '<agent>': static provider '<id>' could not open the
+sample` followed by the cause and the operator's remedy (`SampleNotOpened.fix`)
+in brackets.
+Only when every provider fails to open the sample is the loop not started.
+Each call's ledger entry carries its provider's source, `provider:<id>`; the
+run summary's `environment.agents.<agent>.static_providers` lists, for an agent
+holding several, each provider whose tools the agent was offered, in reference
+order (an agent holding one provider is read through its entries' `provider:<id>`
+source); and the `tools` part credits a call of a provider's own server to that
+server by its entry's `provider:<id>` source, for every agent, when the entry
+names no server itself. The agent probe's answer carries `details.static_providers`,
+one row per provider. Everything that depends on the provider follows
+the agent rather than `core.static.provider`: the worker mirrors the sample
+once per provider any such agent of the team (or any agent they or the
+mediator can ask) opens, so a reverser on Ghidra under another global provider has a path the
+Ghidra container can read; the open of the sample and the sink-reachability
+pre-pass (`providers.base.prepare_sample`) run for every such agent through
+its own provider object: the provider opens the sample where its session needs
+it (`open_sample`; Ghidra over http loads, switches and analyses it, radare2
+opens its mirror), and a provider that reads a call graph (`call_graph`, in
+the neutral `analysis.sink_reachability.CallGraph`; Ghidra over http does)
+gets the ranked priority functions, followed by its own sentence on what to
+do with them (`priority_follow_up`), while one that reads none gets no hint;
+and submitting a job checks every such
+provider that does not degrade (*A team that needs Ghidra waits for it* in
+[Configuration](/docs/configuration/)). A provider that degrades and does not
+attach — an r2mcp that is nowhere to be found — lets the static analyst run
+without it, and the run summary names it as `static provider '<id>'
+unavailable: …` with the remedy.
+
+## When a provider fails
+
+**A Ghidra that cannot open the job's sample.** Before an agent on Ghidra
+over http starts its loop, the load of its sample is made once, and the sink
+pre-pass reads the program it opened. Ghidra answers a load it could not make
+with HTTP 200 and `{"error": "File not found: ..."}` — the path is one its
+container cannot see, most often a `sample_mount` set to a host directory —
+and every call after it answers "No program loaded". So a load that opens
+nothing raises `SampleNotOpened` with "Ghidra could not open the job's sample:
+\<the server's words>; check core.static.ghidra.sample_mount / the container
+mount", before any model turn. The same holds inside a loop over
+stdio, or on a later load: the pinned `load_program` of the held path that
+answers with an error is filed on the ledger as a failed call with the
+server's words, and the exception ends the loop at once, with nothing
+salvaged from calls made against no program. The provider remembers the path,
+so no later loop of the job (another chunk, an ask) calls Ghidra for it. The
+stage records the agent as failed with the sentence, the run's degradation
+reasons name the analyst failure, and the rest of the team runs. An agent that
+asked the stopped one reads a failed ask and carries on. Any Ghidra reply of
+the shape `{"error": ...}`, a bare "No program loaded" answer and an HTTP
+error are failed calls on the ledger in the server's words.
+
+A load that got no answer from Ghidra at all is a different failure and says
+so: "Ghidra at \<scheme://host:port> did not answer the load of the job's
+sample (\<the error or HTTP status>); check the Ghidra container is running at
+that address and core.static.ghidra.auth_token matches its
+GHIDRA_MCP_AUTH_TOKEN". A connection that failed is asked once more first; an
+HTTP error (a 5xx, a refused token) is not. Such a failure stops the agent the
+same way but is not remembered, so a Ghidra that comes back is asked again by
+the next loop. The failed ledger entry of a pinned load records the path the
+platform sent, not the one the model wrote. An agent stopped this way is
+recorded once, by its stage, with the reason "stopped: its static provider
+could not open the job's sample", and is left out of the debate's rounds.
+
+Ghidra closes no program a load replaces, so each import past the first
+leaves one more copy of the program in the container's memory for the life of
+its process. The note below keeps that to at most one import per sample per
+job (none beyond the triage pass's when it ran).
+
+A load imports the file afresh, in the place of any program of the same name,
+and an import is not analysed: its functions come from the file's tables and
+no call or code reference is recorded, so callers, callees and
+cross-references read empty for every function, which read as "nothing calls it". Left alone, a model's `load_program` would replace the program the triage pass analysed with one whose cross-references read empty. The answer is not Ghidra's alone: any server whose
+open resets its analysis declares, as data in its settings block
+(`sample_open`), which tool opens a sample and optionally which selects one
+already open and which runs its analysis, and the general opener
+(`malspark.providers.sample_open`) keeps a note per job and per server of each
+path opened. A later open of the same path, by a model, the load before the
+loop, the triage pass or the function-hash pass, is answered from the note
+after the declared select; a select the server refuses opens and analyses the
+path afresh. Ghidra's block ships declaring `load_program`, `switch_program`
+and `run_analysis` (*A server whose open resets its analysis* in
+[Configuration](/docs/configuration/)).
+
+What stays in the Ghidra adapter is Ghidra's own transport and its own
+failures: the REST client (each tool is an endpoint, and the client makes a
+loaded program current, since Ghidra sets its current program only when none
+is), the path pin that replaces a model's path with the job's mirror (the mount
+Ghidra's container reads, kept even with no declaration), and the stop with a
+sentence naming that mount when the job's own sample does not open. Ghidra's
+answers are handed on as they came; the ledger entry beside an answer holds the
+arguments the call sent.
+
+**A model that fails as a provider.** An agent's entry under `llm.agents` may
+name an ordered list of models (`fallbacks`), held as one model object
+(`malspark.llm.fallback.FallbackChatModel`). The next model is asked only when
+the one before failed *as a provider* — a refused or dropped connection, a
+timeout, an HTTP 5xx, 408 or 429, a model the server does not have, a refused
+credential, or a refusal the provider reports as an error. A timeout is real
+because every model on a list but the last has its own turn deadline:
+`core.llm.fallback_turn_share` (a half by default) of what is *left*, at that
+turn, of the budget the loop runs under — an ask's ceiling included, so an
+agent asked for help under a shorter clock gets a shorter deadline — never less
+than one second. Worked out per turn, so a model that stalls late in a loop is
+still replaced before the loop's clock cancels it. The reporter's list starts
+over twice per report stage, measured against the narrative round's 600 s and
+then against one composer section's `core.reporting.composer_per_section_timeout`. A model that stops answering raises
+inside the list rather than being cancelled with the whole loop (on the
+blocking path the abandoned call is left in a daemon thread, so it never holds
+up the process's exit); and every provider's client has a request
+timeout (1800 s, `PROVIDER_REQUEST_TIMEOUT_SECONDS` — Ollama's had none) until
+the model's pace is measured; then an OpenAI-compatible, Anthropic or Gemini
+request whose output cap takes longer at the measured pace carries that time
+as its own (`generation_rate.with_sized_request_timeout`; Gemini's fixed 90 s
+is gone). httpx reads a client's timeout as the longest silence, so it only
+ever ended an answer on a server that sends nothing until done. Malspark's own
+whole-call deadline starts from the same values; where nothing is measured it
+bounds only the silence before a call's first generated piece. A call whose
+pieces arrive is held to its output cap (or its window's room after the
+prompt) at the pace they show from the first to the last
+(`generation_rate._CallDeadline`), and that pace is recorded for the model if
+the call does not complete. A llama.cpp server's answer is read as a stream
+for this. A 429
+or 503 that asks, in `Retry-After` (seconds or an HTTP date), for at most thirty seconds is waited out on
+the same model once before the list moves on. The switch is **sticky for the
+loop**: the model that took over answers the rest of that loop, so a stalled
+first model costs one turn deadline rather than one per turn, and the next loop
+(the next stage, the next chunk) starts at the first model again. Only the
+explicit cause chain of an exception is read, and an HTTP status only from the
+provider SDKs' own exception types. A turn a model *answered* is never moved: an answer the
+validation loop rejects goes back, with the feedback, to the model that wrote
+it, because asking another model would be the platform choosing a different
+answer (`tests/unit/test_no_silent_overrides.py` holds a case for exactly
+this). Every answer carries the model that gave it in `response_metadata`
+(`malspark_model`) and, when a fallback gave it, the reason in words
+(`malspark_fallback`) — on the turn the list moved, once per switch; that is what
+the ledger entry, the `model_fallback` event and the run summary read. Every model on the list passes the probe gate the first one
+does, and the context-window budget counts every model on every list — the
+smallest window governs.
+
+**What a run spent.** Every model call's usage, as the provider reported it —
+prompt and completion tokens, and the cost an OpenAI-compatible router reports
+where it reports one — is added to the run's `TokenLedger` under the agent that
+made the call and the model that answered. Every path that asks a model
+records: an analyst's tool loop (including the turns of a loop its hard cap or
+a failure stopped), its revision rounds, a delegated ask, the forced synthesis
+and the final-answer nudge under the analyst; the mediator's fast path, tool
+loop, reasoning salvage and structured extraction, and the verdict with its
+retry, under `judge` (the mediator's against its own model, `llm.agents.mediator`
+or else the expert model); the narrative and every composer section, on the
+structured path as well as the manual one, under `reporter`; and the function
+summariser under `summarizer`, against its own model.
+A structured call asks for the raw turn beside the parsed answer, because the
+parser hides the usage. A call whose answer names no model is recorded under
+the model its caller was built on. `run_summary.tokens` holds the sums
+for the run and per agent, and `run_summary.models` the per-agent model count
+and the fallbacks with their reasons. A call whose provider reported no usage
+is counted as *not reported*: its tokens are not estimated, and a figure the
+report prints as a count is always a count a provider gave. Each such call is
+recorded by the agent that made it, the call it was (`tool loop turn`,
+`verdict`, `mediation`, `report section`, …) and the model that answered, in
+`run_summary.tokens.unreported`, and the token sentence names them beside the
+count. Two parts of a
+call are recorded where the provider reports them: the input read from its
+prompt cache (`cached_input_tokens`, from the client's `cache_read` or
+DeepSeek's `prompt_cache_hit_tokens`) and the output spent reasoning
+(`reasoning_tokens`). Each is part of the input or output count, not added to
+it, carries the number of calls that reported it, and is absent where no call
+did. There is no price table; a cost appears only where the provider reported
+one.
+
+**A tool server that keeps failing.** Each tool server the job's registry
+attaches — the built-in sidecars and every operator-configured server — has one
+guard (`malspark.providers.server_guard`), shared by every handle the registry
+opens for it. The Ghidra static provider and the CAPE sandbox provider build
+their own toolkits outside the registry and are not guarded; bringing them
+under it is a recorded follow-up. `core.mcp.breaker.failures_to_open` calls in a row the server
+did not answer — a timeout, a refused connection, the server's process gone, or
+a call that did not finish within its caller's budget — rest the server
+for `core.mcp.breaker.cooldown_seconds`. A call made while it rests is not
+sent; the platform answers it with a tool error in the structured shape
+(`malspark.tools.errors`, code `server_resting`) naming the server, that it is
+resting and when it will be tried again. A timeout counts: every call is sent
+with a deadline — the larger of the tool's budget in the server's own
+`capabilities` manifest and the server's own budget (`call_timeout_seconds`
+on its block; for a block that declares none, every built-in, the longest budget configured, capa's; or `core.mcp.breaker.call_timeout_seconds`
+for every server where set), plus thirty seconds —
+and a call still waiting when its caller's own budget runs out counts too.
+After the cooldown one call is let through, and a success ends the rest; that
+call's own failure is the only one that starts another rest, and only while the
+rest it was let through for is still on. A tool that answers with its own error —
+a bad argument, a missing file — has answered, and never counts.
+`core.mcp.breaker.max_concurrent_calls` caps how many calls one server has in
+flight for one job, so parallel analysts queue rather than pile onto one slow
+sidecar. Each rest is published as `tool_server_rested` and kept in
+`run_summary.server_rests`.

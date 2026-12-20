@@ -594,7 +594,7 @@ leave it out and the sample is read. A payload carved out of a carved payload
 nests under the sample's own tree rather than opening one of its own.
 
 It exists because `path` itself is not advertised to the model on this server
-(see *The sample's path is not the model's to give* in `apps/docs/content/docs/architecture.mdx`):
+(see *The sample's path is not the model's to give* in `apps/docs/content/docs/architecture/tool-servers.mdx`):
 the sample is the platform's to supply, and which of the payloads
 `carve_payloads` wrote is worth reading is an analysis decision. A refusal is `{"error": {"code":
 "path_outside_roots", ...}}` and names no host path. The worker exports the

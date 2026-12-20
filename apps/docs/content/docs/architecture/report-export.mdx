@@ -1,0 +1,454 @@
+---
+title: "Renderings and the indicator export"
+sidebarTitle: "Renderings and export"
+description: "Report renderings and exports: Markdown, HTML, PDF and STIX 2.1 made on request, the IOC feed, the network publish rule and STIX pattern checks."
+---
+
+The API renders the report as Markdown, HTML and PDF, and exposes the STIX 2.1
+bundle, a MITRE view, the extracted indicators, the detection signatures that
+fired and a timeline. Post-hoc enrichment fills VirusTotal, AbuseIPDB, WHOIS and
+GeoIP reputation into the indicator set after the verdict has shipped.
+
+**Every rendering is made on request from the stored report**, and nothing is
+kept beside it: there is one source of truth and no second copy to go stale.
+The report node renders its own markdown too — the CLI writes that one to a
+file — but it renders it from the same object, after the last field the
+renderer reads has been written, so the two agree at the moment the run ends.
+They are not promised to agree forever, and should not be: the enrichment job
+rewrites the stored report afterwards, the served rendering follows it because
+it is made on request, and the file the CLI wrote stays what the run itself
+produced. The run summary's last fields — the validation block, the corroboration's published marks, the stage rollup and the elapsed time — are written *before* both the render and the snapshot the worker stores, so the report the API serves and the column the console reads carry the same figures. A stored report keeps the figures it was stored with; nothing is backfilled.
+
+`/reports/{id}/iocs` is a feed another system acts on, so by default it returns
+what **the publish rule would publish** — the same rule the STIX bundle is
+built with, asked of the same values, so a name only the sample's own byte
+image knows is not offered to something that would block on it. `include=all`
+returns everything and `include=unpublished` only the withheld rows. Every row
+carries its `source` and a `published` flag; `IOCEntry` declared neither, so
+FastAPI dropped the source the service had always attached and the distinction
+never reached a consumer. A value a judge indicator names is a row whose
+source is `judge`, with the one publish rule's answer — the answer the export
+acted on — and may be of a kind the network block has no rows of (`email`,
+`path`, `registry`, `mutex`, `command`, or a `hash` of another file).
+
+Every row in the network block — a domain, an address and a URL alike —
+records where it came from: `sandbox` for something the sample resolved,
+reached or requested, `analyst` for something an agent put in an artefact,
+`strings` for a run of bytes in the file that has the shape of one. A row that
+records nothing is read as `strings`, because that is the weakest claim and
+reading "unrecorded" two ways is how one reading publishes what the other ranks
+as noise. The last is the weakest claim there is, so a `strings` domain is
+printed in the report — in its own Source column in the Markdown table and as
+a badge on the console's domain card — and left out of the STIX indicator set
+and out of the reputation lookups unless a record the rule reads admits it: the
+lookups take a `strings` name only when a reputation record already counts a
+malicious or suspicious mark against it, and the indicator set takes it on such
+a record or on a recovering tool's recovery of it. Neither asks which tool
+answers hold the same name; a refused row's answer says what the publish rule
+read and names each holder an analyst section cites.
+One predicate decides that, and both paths that mint a domain indicator ask
+it: the network block's own, and the string rows that reach the bundle
+through `static.interesting_strings`. A Tor address is corroborated by its own
+syntax, because `.onion` never resolves and no sandbox can confirm one; the
+indicator it mints carries the reason it was admitted.
+
+Addresses go through the same predicate (`ip_corroboration_reason`), so a run
+of digits the string sweep reads as an address, such as a version number
+`6.0.0.0` out of the strings table, is not published or charged to a
+reputation provider on that alone. `address_is_publishable` answers the question no source can
+answer for:
+
+| addresses | published |
+|---|---|
+| loopback, unspecified, link-local, multicast, `255.255.255.255`, registry-reserved, and the documentation ranges `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32` | never, whoever recorded them |
+| private (`10/8`, `172.16/12`, `192.168/16`, `fc00::/7`) and the shared address space `100.64.0.0/10` | only when a sandbox, an analyst or the judge observed them — that is lateral movement; out of a string sweep it is a version number typed with dots in it |
+| everything else | when the corroboration rule admits it, like a domain or a URL |
+
+`100.64.0.0/10` is named rather than reached through `is_private`, which
+answers False for it.
+
+URLs record their source the same way and go through the same predicate, asked
+of the URL's host (`url_corroboration_reason`), plus one question no source can
+answer for: whether the host could exist at all (`host_is_public`). One bundle
+published `http://localho`, `http://schq`, `https://q`, `http://3271` and
+`https://fs01n5.sends` as `url:value` indicators.
+
+The host question is syntax, and deliberately the weakest question in the
+chain. A valid Tor address passes it first and on its own checksum, for the
+reason the domains have that carve-out: `.onion` never resolves, so nothing can
+ever be its second source, and a name merely ending in `.onion` is not a host
+either. An address literal passes unless it is loopback, unspecified or
+link-local. A name passes when it is not a reserved name or suffix, every label
+is a label, and its last label is a suffix rather than a word — two or more
+letters, or a punycode label. It also refuses the suffixes that name a private
+network's own machines — `.internal`, `.alt` and `.home.arpa`, which are
+reserved for it, and `.lan`, `.home`, `.corp` and `.intranet`, which are not
+reserved by anybody, have never been delegated and are used for it anyway.
+Publishing one is a low-value indicator in a shared bundle and a small
+disclosure of how the analysis network is named.
+
+One list answers that, `host_is_private_use`, and the enrichment's lookup gate reads the same one, so a name a sandbox resolved, such as `x.alt` or `localhost.localdomain`, is never held out of the bundle and posted to a public reputation provider in the same run. The one name the two answer differently is a Tor
+address, and deliberately: the export carries it on its own checksum, and no
+provider can resolve a hidden service.
+
+That is an **export** decision, and it is made where an indicator is minted,
+not at the projection, where it would erase the observation: a sandbox-observed
+`fileserver.corp.internal` reaches `report.network.domains`, so an analyst
+reading a lateral-movement case sees which internal host the sample resolved.
+Nothing a sandbox, an analyst or the judge observed is dropped at the
+projection: the row keeps its place in the
+network block with the source that saw it, and the export records
+`stix.unpublishable_endpoint` — *a name that does not resolve outside the
+analysed network*. A name only the string sweep produced is unchanged, held
+back by `_is_emittable_domain` at the projection and silent, because a run of
+bytes ending in `.local` is not an observation of anything. The last label's rule is not membership in a list of TLDs somebody wrote down, which would omit TLDs such as `gov`, `edu`, `mobi`, the punycode TLDs and many ccTLDs. Four of
+the five above fail this question; `fs01n5.sends` passes it and is held back by
+the corroboration rule instead, which is the true reason and the one recorded.
+
+One function writes a STIX pattern for anything this platform mints —
+`stix_renderer.indicator_pattern` — and one answers whether this run may
+publish it: `indicator_publish_reason`. Every minting path asks it: the network
+block's own rows and the string rows that reach the bundle through
+`static.interesting_strings`, a `StringIOC` of kind `ip` from the deterministic IOC extractor included, so a value the network block refuses is never exported by the string scan.
+
+**The rule answers for every kind the sweep produces**, not only the three
+network ones: `url`, `domain`, `ip`, `email`, `path`, `registry`, `mutex`,
+`command`, `secret`, `crypto_wallet` and `other` — the set `STRING_IOC_KINDS`
+names, which mirrors `StringIOC.kind`. No kind is exported with nothing asked,
+so a benign utility's SSH algorithm identifiers are not published as e-mail
+indicators, nor a third party's address lifted out of embedded library source.
+Two halves, in this order:
+
+* **Could it be the thing it claims to be.** A host that could exist
+  (`host_is_public`); a mailbox whose syntax is an address and whose domain part
+  passes that same host rule (`email_is_publishable`); a path that names a file
+  rather than a directory or a root (`path_names_a_file`). `secret` and
+  `crypto_wallet` have no STIX object and so no pattern; they stay in the
+  consolidated IOC table.
+* **Does anything but the sample's own byte image know it.** A `domain` asks the
+  network block's own answer; every other kind asks the run's second-source
+  record (`stix_renderer.SecondSources`, asked by `second_source` alone) for
+  an observation independent of the file's text, holding the value whole:
+  what a sandbox watched (the process tree, the registry modifications, the
+  file operations, the notable APIs), what a persistence mechanism names, and
+  the answer of an entry an analyst cites in an artefact or a finding whose
+  declaration says it watched the sample or recovered the value — a tool
+  whose declaration states `observes`, the platform's own sandbox and
+  capture kinds, a rule over their events, an emulator, a decoder, a hash
+  resolver (`core.builtin_declarations.OBSERVING_KINDS`), and a transform
+  whose entry ran at least one step (`STEPPED_KINDS`), all read by
+  `tool_kinds.second_source_standing`. Every other declared kind — the string
+  sweep, a listing, a string search, a decompile, a disassembly, a byte read
+  without a step, an extractor — reads the same bytes again and confirms
+  nothing. A tool that declares no kind is used at full strength: its cited
+  entry confirms as an observing tool's does, the reason says the tool
+  declares no kind, and the run summary counts such values
+  (`undeclared_confirmations`), so an operator sees what an undeclared tool
+  confirmed and can declare it. An entry of one of the platform's own servers
+  stored with no kind is read by the kind that server's shipped declaration
+  (`data/own_server_tool_facts_v1.json`) gives its tool, a tool it does not
+  know reads as undeclared, and no other server's entry is read this way. The
+  decision is per entry and is made once,
+  at build time (`stix_renderer.second_source_reads`, stored as
+  `MalwareReport.second_source_reads`): each entry's answer, read from the
+  run's corpus where the byte budget blanked the stored one, is asked for
+  each value, and the IOC table, the feed and the export read that one
+  record; a report stored before it reads its sections, where a section that
+  prints a cited entry beside an uncited one confirms nothing. A path or a
+  registry key the sweep cut out of a longer token of the sample
+  (`StringIOC.cut_from`, recorded by the build from the sample's own text,
+  never in a tool's answer) is confirmed only where an observation holds it
+  as a whole token of its own, by the sweep's token test; a fragment the
+  observation also holds only inside a longer token stays refused. A path is
+  held only as a whole value: a record that holds it only as the leading
+  directory of a longer path (`C:\Temp` inside `C:\Temp\x.exe`) does not
+  hold it, while a file name that is a recorded path's last component is
+  held. A further component is whatever follows the separator, unless it is
+  white space or one of `"` `'` `<` `>` `|` `*` `?` `;` `,` `)` `]` `}` (a
+  directory written as itself before a closing bracket, `(C:\Temp\)`, is
+  held), so a component opening with a brace, a dollar sign, an opening
+  bracket or a letter outside ASCII makes the path a leading directory like
+  any other; the refusal's clauses
+  on the sections that hold a path read it the same way. A value of another
+  kind keeps the boundary rule. A refusal
+  names what held the value and confirms nothing — a re-reading, an entry no
+  claim cites — and a cut's refusal says so in its first clause and quotes
+  the token after it.
+
+**Validity removes what cannot be the thing; corroboration decides the rest.**
+For a string-derived value the second question is the one that carries the
+weight, and it is meant to. The validity questions are deliberately shallow —
+could anything answer for this host, is this syntax a mailbox, does this name a
+file — because a string sweep produces values nothing can tell apart from the
+real thing by looking. `z@d.setdefault` is a fragment of Python written
+entirely in lower case, and there is no honest rule that separates it from a
+mailbox at a two-label name: the last-label test is a shape rather than a list
+of TLDs for the reason given above, and a list of language keywords or method
+names would be a guess dressed as a check, wrong for every language nobody
+wrote down and wrong the day one of them names a real host. So it is not
+written. Such a value is published only when a second source records it, and a
+reader who finds one in the report's own string table and not in the bundle is
+looking at the rule working.
+
+**What a minted indicator claims** is one function, `minted_indicator_type`,
+for every kind. The sample's own hash indicator is the verdict's word exactly
+(`indicator_type_for`); everything else is `anomalous-activity` unless the row
+itself was flagged suspicious *and* the run's verdict is Malware, in which case
+it is `malicious-activity`. `benign` is the sample's own word and is not lent
+to anything else — a host a benign sample talked to is not thereby a benign
+host. So a corroborated string-derived artefact is `anomalous-activity` under
+Malware, under Suspicious and under Benign alike. Nothing is
+`malicious-activity` by default, a URL included, whatever the run concluded.
+
+**An address a person owns never leaves the report.** A string-derived e-mail
+row that nothing corroborates is in the report's own indicator-strings table
+and in the consolidated IOC table, and in nothing else: not the STIX bundle,
+not `/reports/{id}/iocs` (which serves the hashes and the network block), not
+an enrichment lookup (which reads the network block's domains and addresses),
+and not an event — a string sweep's row is declined silently, because a report
+carrying forty unresolved findings nobody can act on buries the ones somebody
+can.
+
+`tests/unit/reporting/test_one_network_publish_rule.py` walks the tree for a
+literal that *builds* any of those patterns and fails if a second place starts
+doing it.
+
+The judge does not mint patterns, it writes them, and its own indicator
+objects are asked the host question and not the corroboration one. The judge's
+assertion *is* the source, so the corroboration half would answer trivially,
+and letting "the judge said so" count as a second source is a claim this code
+should not make on the judge's behalf. The host question is the half that does
+not depend on who wrote the row down, so all three kinds are asked it:
+`host_is_public` for a name and for a URL's host, `address_is_publishable`
+with the judge as an observing source for an address — which is why a private
+address the judge cites out of the sandbox's evidence stays and loopback never
+does. Asking it of URLs alone exported `[domain-name:value = 'localhost']` and
+`[ipv4-addr:value = '127.0.0.1']` from a judge bundle while every other path
+in the tree refused the same two values. A pattern is not one comparison, so
+every value in it is asked — `[a] OR [b]`, an `AND` of two object paths, an
+`IN` list — and an indicator with one unpublishable endpoint in it is declined
+whole, and a value reached through a reference is one of them:
+`network-traffic:dst_ref.value` and `domain-name:resolves_to_refs[*].value`
+carry an endpoint and are asked whichever of the two questions fits what is
+written there. The object type is read whatever case it is written in. A
+comparison whose right-hand side is not an endpoint at all — `MATCHES`,
+`LIKE`, `ISSUBSET` — is declined too, with the reason that is true of it: it
+names every endpoint that fits it rather than one, so this export could not ask
+whether it may carry the endpoint; a comparison the reader cannot read at all is
+declined as one whose endpoint the pipeline could not read, rather than guessed
+at. A shape over a kind the publish rule answers for that is not an endpoint — a
+command line, a registry key, a mutex, a digest — is declined for the same
+reason under `stix.indicator_not_published`: the rule answers for a value, and
+`LIKE '%whoami%'` is not the value `whoami`. The IOC table and `/iocs` read a
+value only from an `=` comparison, so a `LIKE` indicator lists no row there.
+
+**A pattern is kept whatever its operator, and one the grammar refuses is
+asked about.** The judge's integrity pass drops an indicator only when its
+pattern is empty, so a judge that writes its command-and-control hosts as
+`[url:value LIKE '%host%']` keeps those indicators and their relationships for
+the rules to read. Whether a
+pattern is one the official validator accepts is
+`schemas.stix_pattern.pattern_refusal`: the STIX 2.1 pattern grammar read over
+the one reader's quoted values — observation expressions, `AND`/`OR`/
+`FOLLOWEDBY`, the three qualifiers, every comparison operator, `IN` lists,
+`EXISTS`, the typed literals — and the official validator
+(`stix2-patterns`, pinned in the runtime dependencies). Where the validator can
+be imported, which is every install from the lock, its verdict is the whole
+answer, acceptance and refusal — `[file:name == 'x']` and
+`[NOT EXISTS file:name]` are the grammar's own. The grammar reader answers only
+where the package cannot be imported, and agrees with the validator on
+acceptance for every pattern the tests hold it to except a digest of the wrong
+length written as a hex literal (`h'…'`). A pattern the grammar refuses — cut short, `[file:name]`,
+`[file:name =]`, a value in double quotes, text after the expression closed —
+is asked once (`stix.pattern_refused`, in the grammar's words, when no more
+specific pattern question named it) and, kept, declined as
+`stix.unpublishable_pattern`; it is never exported invalid. A trailing
+backslash that escapes a value's closing quote is asked, not dropped.
+
+The publish rule answers for every value a pattern names over a kind it
+covers, whatever the operator: `=`, each member of an `IN` list, and the
+operand of `!=`, `<`, `>`, `<=` and `>=` (`stix_renderer.rule_values`), so a
+value refused as `=` is not published inside an `IN` list or a `!=`. The IOC table and `/iocs` still list `=`
+values alone.
+
+A `LIKE` or `MATCHES` over an endpoint or a kind the rule covers whose fixed
+text — the text between a `LIKE`'s wildcards, or a `MATCHES` expression that is
+only its text (`matches_fixed_text`) — is one run the evidence holds as a value
+of its own, or one another of the judge's indicators writes with `=`, is asked
+once (`stix.shape_names_a_value`) whether the judge means that value: "write
+`domain-name:value = 'host'`, or keep the LIKE and it is not exported". The
+suggestion names a form the one publish rule answers for: a host a `url` shape
+was written around is suggested as `domain-name:value` (an address as its
+family), because `url:value = 'host'` is not a URL and the export declines it as
+one before the rule is asked; a whole URL stays `url:value`. A `MATCHES` is
+grounded by its text where it is only that, and otherwise neither grounds nor
+refuses; a URL with no scheme is declined as not a URL. What
+the judge keeps is declined with the record. The grounding check reads a `LIKE` value for the text between its
+wildcards (`like_fixed_text`): each run of it must appear in the evidence, and
+an absence names that text, never the wildcards; fixed text shorter than four
+characters grounds nothing, because it is found in any evidence. A quoted value that writes a
+backslash the grammar cannot read — STIX escapes only the quote and the
+backslash, so `'Software\Microsoft'` with one backslash is refused whole by the
+official validator — is asked `stix.unescaped_backslash` and, kept, declined as
+`stix.unpublishable_pattern`; the reader still reads it as the backslash it
+means, for the other questions.
+
+One reader answers what a pattern says, for the export and for the grounding
+check both: `schemas.stix_pattern.read_comparisons`, which returns the object
+path, the operator and the literal of every quoted value in it. It reads an escaped quote, so `[file:name = 'it\'s.exe']` is read as the value `it's.exe`, never as `it\`. A quote that opens where the object path is
+still being written is a key (`file:hashes.'MD5'`, `file:extensions['pe']`);
+a qualifier's own literal (`START '…' STOP '…'`) belongs to the qualifier and
+is not credited to the comparison before it. A syntactically routable address
+the judge invented passes this question by design; whether any evidence holds
+it up is `stix.ungrounded_indicator`'s question, and that check is asked of every
+indicator the judge writes.
+
+The same validity questions reach the judge's other kinds. An `email-addr`
+pattern is asked whether it is a mailbox at all and whether its domain part
+could exist; a `file:name` pattern is asked whether it names a file rather than
+a directory or a root — both declined as `stix.unpublishable_artefact` when
+they are not. A `directory:path` comparison is asked two questions of its own,
+and told which one it failed. The first is validity — could this be a place on
+a machine: it has a root (a POSIX slash, a drive with either separator, a
+share, an environment variable, a home tilde, a registry hive) and at least one
+named step under it, and every step is written the way a name is, not empty,
+not whitespace, not a format specifier a sample was compiled with, with at
+least one of them carrying two characters running. `/tmp` is a directory; `/`
+and `C:\` are roots with nothing under them, and `/%s/%s` and `/ /` are what a
+strings table produces by the dozen. The second is grounding: the literal is
+asked the corpus question every other literal is asked, as a whole value and
+under the spellings that mean the same location (`reporting.dedupe`'s own path
+normalisation), because a path is written with whichever separator its writer's
+platform uses. A directory is not refused with the file-name sentence, which
+would tell the judge its own directory row *has no file extension*. A `file:hashes` comparison is
+asked whether the literal is a digest of the algorithm it is written under, by
+length and alphabet
+(`HASH_HEX_LENGTHS`), and declined as `stix.malformed_hash` when it is not: one
+run exported sixteen of the thirty-two characters of an MD5, a value a consumer
+matching on MD5 can never match. The grounding check asks the same question
+first and then matches a digest as a *whole token*, never as the prefix of a
+longer run of hexadecimal, because a truncated digest is not "present in the
+evidence" however the substring search answers. An algorithm the table does not
+name is left alone.
+
+Before any of that, the object type. A pattern compares a property of a STIX
+Cyber-observable (`schemas.stix_pattern.CYBER_OBSERVABLE_TYPES`) or of a custom
+`x-` type. A misspelt type such as `[ipv-addr:value = '82.157.13[.]47']` is
+one no consumer holds objects of, and the endpoint table above lists only the
+paths it knows, so it would escape the host question. The judge
+is asked `stix.unknown_observable_type`, with the type the value is named when
+the value or the spelling says (`82.157.13[.]47` is an `ipv4-addr`) and the list
+of types when neither does; nothing rewrites the pattern. An indicator that
+keeps the type is declined as `stix.unpublishable_pattern`. A type is read as
+written — STIX types are lower case, so `IPv4-Addr` is not one — and the path
+after it must be one the type defines (`SCO_PROPERTIES`, `SCO_EXTENSIONS`):
+`[file:extensions['pe'].pe_imphash = …]` names an extension a file does not
+have, is asked `stix.unknown_object_path` and, kept, is declined the same way.
+Its `indicator_types` is asked about under `stix.indicator_type_vocabulary` when a
+value is outside STIX's vocabulary — a judge may type an address `ip-addr` and a file name `file`, the kind of value where the vocabulary says what the
+value indicates — and, the vocabulary being open, what the judge keeps is
+published as written.
+
+**What the corpus is.** The grounding checks search what the run *saw*, not
+what its ledger kept. `reporting.evidence_budget_bytes` blanks an entry's
+output once an agent's answers pass it — after the model has read them — so a corpus built from stored entries would tell a judge that a C2 a tool really returned appears nowhere, and drop the indicator. The container keeps
+every tool answer as the model received it (after the output shortener, before
+the budget) in memory, for the length of the job, never in the graph state and
+never persisted, bounded by `reporting.evidence_corpus_bytes`. The judge's
+grounding corpus and the export's second-source test both read it; the stored
+entries are the fallback for a run whose corpus is gone.
+
+**And what an absence may say.** Past the ceiling, with no corpus at all, or
+over stored entries of which any was blanked, the evidence searched is not the
+run's whole record — and the platform does not assert an absence over evidence
+it knows is partial. The finding is then **advisory**: the judge is told once,
+in a sentence naming how many answers were not kept and from which tools, and
+nothing drops its object for it. `drop_ungrounded_indicators` reads the flag,
+and a source guard fails any other consumer that decides a removal from an
+ungrounded row without asking.
+
+**And what it held.** Beside the loss, `run_summary.truncation` carries
+`evidence_corpus_answers`, `evidence_corpus_bytes_held` and
+`evidence_corpus_bytes_ceiling`, read off the corpus while the container still
+has one. The three are **absent** on a run that recorded none of them — a summary stored without them, a run resumed without its corpus — because
+zero would say the corpus held nothing. The run summary's Bounds Hit section,
+the report's limitations section and the console's "what the run spent" print
+them only where they tell a reader
+something: a corpus that went partial, or one past half its ceiling. Otherwise
+the record carries them and both surfaces stay quiet.
+
+Two rows that mean one path are one row. `reporting.dedupe.canonical_path`
+normalises the separators, collapses runs of them, drops a trailing one and
+folds the case of a Windows path — Windows filesystems are case-insensitive, a
+POSIX one is not — and `pattern_fingerprint` uses it for `file:name`,
+`directory:path` and `windows-registry-key:key`. The first row is kept with the
+union of the sources, as every merge in this project works. One recorded bundle
+carried the same directory twice, once with the trailing slash and once
+without.
+
+Two STIX indicators are one when each comparison they make is the same
+comparison. `pattern_fingerprint` reads the pattern with the one pattern reader
+(`stix_pattern.canonical_pattern`): the syntax around the values is folded and
+its whitespace closed up, and each value is folded by the kind of its own
+object path — a digest or a host name folds its case, a path follows the path
+rule, a URL or any other property keeps its case, and defanging is undone. A
+space at a value's edge is dropped only for a digest, an address, a host, a
+mailbox or a URL; a mutex or a file name keeps it. A `LIKE` value folds only
+its case, for a case-blind kind or a Windows path, and is never refanged. A
+`MATCHES` value, a value the reader cannot read and a pattern in another
+language are kept as written, so a doubt leaves two rows rather than one.
+
+Whether an endpoint that *could* exist is published stays
+`corroboration_reason`'s decision. A URL, a name or an address the host
+question refuses is recorded as `stix.unpublishable_endpoint` when a sandbox,
+an analyst or the judge is the one that recorded it — the report's own network
+block and the judge's own bundle both left unchanged. One question, one code,
+and the sentence beside it names the kind. A stored row filed under
+`stix.unpublishable_url` or `stix.unpublishable_domain` keeps what it wrote, and
+the console reads all three as the export's own decision. A row
+held back only for want of a second source is the rule working and is not a
+finding, and neither is a string sweep's own cut-off: a report carries up to
+forty of them, and forty unresolved findings nobody can act on bury the ones
+somebody can.
+
+Every model-written value on this path — a URL echoed into a decline, the
+judge's own verdict word, the category it invented, the type of an object the
+bundle cannot hold — goes through `pipeline.events.safe_finding_value`. A
+validation row, a degradation reason and an export decline are report text.
+With the operator's configured values registered (the worker registers them
+per job), a row keeps the evidence's words and loses every operator
+credential: each configured value by value (a short one as a whole word, one
+under four characters only as the word after `Bearer`, `Basic` or `token`), a
+URL's userinfo and each credential-named query value. Registration reads a
+configured URL's password of any length, a token in its username slot and its
+`api_key`, `apikey`, `access_token`, `token` and `key` values. With nothing
+registered, or a scope whose values could not be read, a row is held to the
+whole event scrub; outside the worker (the test suite, the command line, the
+`MalsparkApp` facade before it registers) rows therefore keep the event scrub's
+masking. The scrub never masks a technique or tactic name of the vendored
+ATT&CK table: after `Bearer`, `Basic` or `token` it keeps the next word of such
+a name as written ("Access Token Manipulation"), each alternative of a
+slash-joined one ("Token Impersonation" and "Token Theft" of "Token
+Impersonation/Theft") and a technique or tactic id of the table ("Make and
+Impersonate Token (T1134.003)"), and it reads a one-token name standing as a
+whole run ("SyncAppvPublishingServer") as a name, not a key, unless a
+credential label stands right before it (`password=`), as for a family name.
+Anything else after those words is masked. A
+configured URL's username without a password is registered only when it has a
+credential's shape by the scrub's own rules, so a user name such as
+`administrator` stays a word in events and rows; rows still lose every URL's
+userinfo, and a credential-named key in a URL's query or fragment. The bound never leaves the head of a value the scrub masks,
+and the event that carries a row is scrubbed by the publisher like every
+other.
+
+No count bounds the indicators the export carries: it carries every value the
+one publish rule publishes, which is every `yes` row of the IOC table, and no
+band ranking drops any of them, so the table and `/iocs` never say `yes` for
+a value the bundle does not carry. The integrity pass runs over the assembled bundle, deduplicating an indicator written twice (a
+corroborated string row and the network row that corroborated it; the queue
+order makes the observation the one that survives). Two constants, a total of
+fifteen (`MAX_TOTAL_INDICATORS`) and ten file names, are the report linter's
+counts: its C4 warning states how many file names and how
+many indicators a bundle carries when it passes them, and drops nothing. The
+run summary's "STIX indicators over the cap" row reads 0 for a run exported
+this way.

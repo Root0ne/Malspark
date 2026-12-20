@@ -104,7 +104,7 @@ A sentence the answer left out on a passage of the judge's decision, the one end
 
 - **Raised at** `malspark.reporting.section_agreement:apply_rows`
 - **Constant** `malspark.reporting.section_agreement:JUDGE_LEFT_OUT_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Validation loops](/docs/architecture/validation-loops/)
 
 ### `agreement.keep_unquoted`
 
@@ -226,7 +226,7 @@ No comment names its meaning; the message at `malspark.pipeline.validation:absen
 
 - **Raised at** `malspark.pipeline.validation:absence_claim_violation`
 - **Constant** `malspark.pipeline.validation:ABSENCE_CLAIM_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [The technique check](/docs/architecture/technique-check/)
 
 ### `attck.claim_does_not_describe`
 
@@ -234,7 +234,7 @@ A claim whose sentence shares no term with the technique it carries. It opens no
 
 - **Raised at** `malspark.pipeline.validation:claim_does_not_describe_violation`
 - **Constant** `malspark.pipeline.validation:CLAIM_DOES_NOT_DESCRIBE_CODE`
-- **Docs** [Architecture](/docs/architecture/), [Validation and feedback](/docs/concepts/validation/)
+- **Docs** [The technique check](/docs/architecture/technique-check/), [Validation and feedback](/docs/concepts/validation/)
 
 ### `attck.map_rests_on_its_lookup`
 
@@ -242,7 +242,7 @@ A map that cites only entries in which the technique's id was written in a call'
 
 - **Raised at** `malspark.pipeline.validation:mapped_technique_violations`
 - **Constant** `malspark.pipeline.validation:MAP_RESTS_ON_ITS_LOOKUP_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Report assembly](/docs/architecture/reporting/)
 
 ### `attck.missing_id`
 
@@ -250,7 +250,7 @@ A technique named with no id. Its own code because the answer is different from 
 
 - **Raised at** `malspark.pipeline.validation:validate_verdict_bundle`
 - **Constant** `malspark.pipeline.validation:MISSING_ID_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Report assembly](/docs/architecture/reporting/), [Validation loops](/docs/architecture/validation-loops/)
 
 ### `attck.parent_of_a_published_sub_technique`
 
@@ -258,7 +258,7 @@ A parent technique beside its published sub-technique says nothing the sub-techn
 
 - **Raised at** `malspark.pipeline.validation:parent_beside_sub_technique_violation`
 - **Constant** `malspark.pipeline.validation:PARENT_OF_A_PUBLISHED_SUB_TECHNIQUE_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Report assembly](/docs/architecture/reporting/)
 
 ### `attck.platform_mismatch`
 
@@ -266,7 +266,7 @@ No comment names its meaning; the message at `malspark.pipeline.validation:sente
 
 - **Raised at** `malspark.pipeline.validation:sentence_technique_violations`, `malspark.pipeline.validation:validate_isr`, `malspark.pipeline.validation:validate_verdict_bundle`
 - **Constant** `malspark.pipeline.validation:PLATFORM_MISMATCH_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Report assembly](/docs/architecture/reporting/), [The technique check](/docs/architecture/technique-check/), [Validation loops](/docs/architecture/validation-loops/)
 
 ### `attck.unknown_id`
 
@@ -275,7 +275,7 @@ No comment names its meaning; the message at `malspark.pipeline.validation:sente
 - **Raised at** `malspark.pipeline.validation:sentence_technique_violations`, `malspark.pipeline.validation:validate_isr`
 - **Passes on** `malspark.agents.base_agent:BaseAnalyst._validation_turn`, `malspark.pipeline.nodes:make_judge_node.node_fn`
 - **Constant** `malspark.pipeline.validation:VALIDITY_CODE`
-- **Docs** [Architecture](/docs/architecture/), [Validation and feedback](/docs/concepts/validation/)
+- **Docs** [The rendered report](/docs/architecture/rendered-report/), [The technique check](/docs/architecture/technique-check/), [Validation loops](/docs/architecture/validation-loops/), [Validation and feedback](/docs/concepts/validation/)
 
 ### `attck.weak_alignment`
 
@@ -283,7 +283,7 @@ No comment names its meaning; the message at `malspark.pipeline.validation:valid
 
 - **Raised at** `malspark.pipeline.validation:validate_isr`
 - **Constant** `malspark.pipeline.validation:WEAK_ALIGNMENT_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [The technique check](/docs/architecture/technique-check/)
 
 ## attribution
 
@@ -303,7 +303,7 @@ A command table whose numbered ids leave out a value the code it was shown compa
 
 - **Raised at** `malspark.pipeline.validation:command_value_violations`
 - **Constant** `malspark.pipeline.validation:COMMAND_VALUES_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [The rendered report](/docs/architecture/rendered-report/)
 
 ### `composer.cut_at_output_cap`
 
@@ -311,7 +311,7 @@ A report section answer the output cap ended. Its JSON is cut before it closes, 
 
 - **Raised at** `malspark.pipeline.validation:section_cut_violation`
 - **Constant** `malspark.pipeline.validation:SECTION_CUT_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [The rendered report](/docs/architecture/rendered-report/)
 
 ### `composer.repeated_items`
 
@@ -319,7 +319,7 @@ A report section answer that writes one item again. Every list section's contrac
 
 - **Raised at** `malspark.pipeline.validation:repeated_item_violations`
 - **Constant** `malspark.pipeline.validation:REPEATED_ITEMS_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [The rendered report](/docs/architecture/rendered-report/)
 
 ### `composer.schema`
 
@@ -337,7 +337,7 @@ An analyst reading code stopped on its own with the main-path callees of routine
 
 - **Raised at** `malspark.agents.callees_question:callees_asked_record`, `malspark.agents.callees_question:unread_callees_violation`
 - **Constant** `malspark.agents.callees_question:UNREAD_CALLEES_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Run events](/docs/architecture/events/), [The technique check](/docs/architecture/technique-check/)
 
 ### `isr.claim_without_confidence`
 
@@ -345,7 +345,7 @@ No comment names its meaning; the message at `malspark.pipeline.validation:confi
 
 - **Raised at** `malspark.pipeline.validation:confidence_violation`
 - **Constant** `malspark.pipeline.validation:CLAIM_WITHOUT_CONFIDENCE_CODE`
-- **Docs** [Architecture](/docs/architecture/), [Validation and feedback](/docs/concepts/validation/)
+- **Docs** [The technique check](/docs/architecture/technique-check/), [Validation and feedback](/docs/concepts/validation/)
 
 ### `isr.claims_repeated`
 
@@ -353,7 +353,7 @@ An analyst's answer that writes the same claims again and again: the same whole-
 
 - **Raised at** `malspark.pipeline.validation:analyst_repeated_violation`
 - **Constant** `malspark.pipeline.validation:ANALYST_REPEATED_CODE`
-- **Docs** [Architecture](/docs/architecture/), [Configuration](/docs/configuration/)
+- **Docs** [The technique check](/docs/architecture/technique-check/), [Configuration](/docs/configuration/)
 
 ### `isr.claims_under_disputes`
 
@@ -361,7 +361,7 @@ Claim headings under the DISPUTES section, beside the analyst's own claims. Not 
 
 - **Raised at** `malspark.pipeline.validation:claims_kept_under_disputes_finding`, `malspark.pipeline.validation:claims_under_disputes_violation`
 - **Constant** `malspark.pipeline.validation:CLAIMS_UNDER_DISPUTES_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [The technique check](/docs/architecture/technique-check/)
 
 ### `isr.confidence_range`
 
@@ -377,7 +377,7 @@ An analyst's answer the output cap ended. The judge and the composer were asked 
 
 - **Raised at** `malspark.pipeline.validation:analyst_cut_violation`
 - **Constant** `malspark.pipeline.validation:ANALYST_CUT_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [The technique check](/docs/architecture/technique-check/)
 
 ### `isr.decompiled_not_described`
 
@@ -385,7 +385,7 @@ A reverser decompiled two routines that held half of what the analysis needed, k
 
 - **Raised at** `malspark.pipeline.validation:decompiled_not_described_violation`
 - **Constant** `malspark.pipeline.validation:DECOMPILED_NOT_DESCRIBED_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [The technique check](/docs/architecture/technique-check/)
 
 ### `isr.empty_evidence`
 
@@ -401,7 +401,7 @@ A claim naming a call or a string for a function whose own facts hold none.
 
 - **Raised at** `malspark.pipeline.function_claims:_question`
 - **Constant** `malspark.pipeline.function_claims:FUNCTION_CLAIM_UNHELD_CODE`, `malspark.pipeline.validation:FUNCTION_CLAIM_UNHELD`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [The technique check](/docs/architecture/technique-check/)
 
 ### `isr.library_only_claims`
 
@@ -409,7 +409,7 @@ A reverser's answer was mostly one-line claims of the form "uses `x.dll` APIs fo
 
 - **Raised at** `malspark.pipeline.validation:library_only_claims_violation`
 - **Constant** `malspark.pipeline.validation:LIBRARY_ONLY_CLAIMS_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [The technique check](/docs/architecture/technique-check/)
 
 ### `isr.retry_dropped`
 
@@ -417,7 +417,7 @@ A retry kept as the analyst's answer that no longer states claims or findings it
 
 - **Raised at** `malspark.agents.base_agent:BaseAnalyst._ask_retry_drops._emit`, `malspark.pipeline.events:emit_validation_feedback`
 - **Constant** `malspark.pipeline.validation:RETRY_DROPPED_CODE`
-- **Docs** [Architecture](/docs/architecture/), [Replaying a stored run](/docs/replay/)
+- **Docs** [The technique check](/docs/architecture/technique-check/), [Replaying a stored run](/docs/replay/)
 
 ### `isr.retry_restated_few`
 
@@ -425,7 +425,7 @@ A whole retry that restates fewer of the first answer's claims than it leaves ou
 
 - **Raised at** `malspark.agents.base_agent:BaseAnalyst._ask_retry_drops._emit`, `malspark.pipeline.events:emit_validation_feedback`
 - **Constant** `malspark.pipeline.validation:RETRY_RESTATED_FEW_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [The technique check](/docs/architecture/technique-check/)
 
 ### `isr.technique_line_unread`
 
@@ -433,7 +433,7 @@ A claim whose TECHNIQUE line is more than ids or NONE. No id is read from it, an
 
 - **Raised at** `malspark.pipeline.validation:technique_line_violation`
 - **Constant** `malspark.pipeline.validation:TECHNIQUE_LINE_UNREAD_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [The technique check](/docs/architecture/technique-check/)
 
 ### `isr.ungrounded_technique`
 
@@ -441,7 +441,7 @@ A technique nothing in the run establishes: a claim's technique cites no ledger 
 
 - **Raised at** `malspark.pipeline.validation:mapped_technique_violations`, `malspark.pipeline.validation:validate_isr`
 - **Constant** `malspark.pipeline.validation:UNGROUNDED_TECHNIQUE_CODE`
-- **Docs** [Architecture](/docs/architecture/), [Evidence ledger](/docs/concepts/ledger/)
+- **Docs** [Report assembly](/docs/architecture/reporting/), [The technique check](/docs/architecture/technique-check/), [The triage pack](/docs/architecture/triage-pack/), [Validation loops](/docs/architecture/validation-loops/), [Evidence ledger](/docs/concepts/ledger/)
 
 ### `isr.unissued_evidence`
 
@@ -449,7 +449,7 @@ A claim's EVIDENCE line names an entry id the job never issued: past the count o
 
 - **Raised at** `malspark.pipeline.validation:unissued_evidence_violation`
 - **Constant** `malspark.pipeline.validation:UNISSUED_EVIDENCE_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Validation loops](/docs/architecture/validation-loops/)
 
 ### `isr.unparsed_answer`
 
@@ -457,7 +457,7 @@ No comment names its meaning, and `malspark.pipeline.validation:parse_violations
 
 - **Raised at** `malspark.pipeline.validation:parse_violations`
 - **Constant** `malspark.pipeline.validation:UNPARSED_ANSWER_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [The technique check](/docs/architecture/technique-check/)
 
 ## narrative
 
@@ -475,7 +475,7 @@ No comment names its meaning; the message at `malspark.pipeline.validation:ungro
 
 - **Raised at** `malspark.pipeline.validation:section_capability_violations`, `malspark.pipeline.validation:ungrounded_capabilities`
 - **Constant** `malspark.pipeline.validation:UNGROUNDED_CAPABILITY_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [The rendered report](/docs/architecture/rendered-report/), [Validation loops](/docs/architecture/validation-loops/)
 
 ### `narrative.ungrounded_finding`
 
@@ -483,7 +483,7 @@ No comment names its meaning; the message at `malspark.pipeline.validation:key_f
 
 - **Raised at** `malspark.pipeline.validation:key_finding_citation_violations`
 - **Constant** `malspark.pipeline.validation:UNGROUNDED_FINDING_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [The rendered report](/docs/architecture/rendered-report/), [Validation loops](/docs/architecture/validation-loops/)
 
 ### `narrative.unpublished_indicator`
 
@@ -491,7 +491,7 @@ A recommendation or hunting note that acts on a value this run does not publish.
 
 - **Raised at** `malspark.pipeline.validation:recommendation_indicator_violations`
 - **Constant** `malspark.pipeline.validation:UNPUBLISHED_RECOMMENDATION_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [The rendered report](/docs/architecture/rendered-report/)
 
 ### `narrative.unpublished_technique`
 
@@ -499,7 +499,7 @@ No comment names its meaning; the message at `malspark.pipeline.validation:recom
 
 - **Raised at** `malspark.pipeline.validation:recommendation_technique_violations`
 - **Constant** `malspark.pipeline.validation:UNPUBLISHED_RECOMMENDATION_TECHNIQUE_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [The rendered report](/docs/architecture/rendered-report/)
 
 ## question
 
@@ -583,7 +583,7 @@ A report sentence that says a routine was not read (or its decompile not obtaine
 
 - **Raised at** `malspark.pipeline.validation:ledger_absence_contradictions`
 - **Constant** `malspark.pipeline.validation:ABSENCE_CONTRADICTS_LEDGER_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Validation loops](/docs/architecture/validation-loops/)
 
 ### `report.category_type_unstated`
 
@@ -607,7 +607,7 @@ No comment names its meaning; the message at `malspark.pipeline.validation:citat
 
 - **Raised at** `malspark.pipeline.validation:citation_violations`
 - **Constant** `malspark.pipeline.validation:CITATION_NOT_EVIDENCE_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Validation loops](/docs/architecture/validation-loops/)
 
 ### `report.citation_wrong_entry`
 
@@ -615,7 +615,7 @@ No comment names its meaning, and `malspark.pipeline.validation:wrong_entry_cita
 
 - **Raised at** `malspark.pipeline.validation:wrong_entry_citations`
 - **Constant** `malspark.pipeline.validation:CITATION_WRONG_ENTRY_CODE`
-- **Docs** [Architecture](/docs/architecture/), [Evidence ledger](/docs/concepts/ledger/)
+- **Docs** [Validation loops](/docs/architecture/validation-loops/), [Evidence ledger](/docs/concepts/ledger/)
 
 ### `report.configuration_uncited`
 
@@ -623,7 +623,7 @@ No comment names its meaning; the message at `malspark.pipeline.validation:confi
 
 - **Raised at** `malspark.pipeline.validation:configuration_citation_violations`
 - **Constant** `malspark.pipeline.validation:UNCITED_CONFIGURATION_CODE`
-- **Docs** [Architecture](/docs/architecture/), [The console](/docs/console/)
+- **Docs** [The rendered report](/docs/architecture/rendered-report/), [The console](/docs/console/)
 
 ### `report.entry_contents_misstated`
 
@@ -631,7 +631,7 @@ No comment names its meaning; the message at `malspark.pipeline.validation:misst
 
 - **Raised at** `malspark.pipeline.validation:misstated_entry_contents`
 - **Constant** `malspark.pipeline.validation:ENTRY_CONTENTS_MISSTATED_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Validation loops](/docs/architecture/validation-loops/)
 
 ### `report.flow_voice`
 
@@ -639,7 +639,7 @@ No comment names its meaning, and `malspark.pipeline.validation:flow_voice_viola
 
 - **Raised at** `malspark.pipeline.validation:flow_voice_violations`, `malspark.pipeline.validation:persistence_not_observed_violations`
 - **Constant** `malspark.pipeline.validation:FLOW_VOICE_CODE`
-- **Docs** [Architecture](/docs/architecture/), [The console](/docs/console/)
+- **Docs** [The rendered report](/docs/architecture/rendered-report/), [The console](/docs/console/)
 
 ### `report.id_not_in_cited_entry`
 
@@ -647,7 +647,7 @@ A table row whose id none of the entries it cites holds, while another entry of 
 
 - **Raised at** `malspark.pipeline.validation:cited_id_violations`
 - **Constant** `malspark.pipeline.validation:ID_NOT_IN_CITED_ENTRY_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [The rendered report](/docs/architecture/rendered-report/)
 
 ### `report.identifier_uncited`
 
@@ -655,7 +655,7 @@ No comment names its meaning; the message at `malspark.pipeline.validation:ident
 
 - **Raised at** `malspark.pipeline.validation:identifier_citation_violations`
 - **Constant** `malspark.pipeline.validation:UNCITED_IDENTIFIER_CODE`
-- **Docs** [Architecture](/docs/architecture/), [The console](/docs/console/)
+- **Docs** [The rendered report](/docs/architecture/rendered-report/), [The console](/docs/console/)
 
 ### `report.numeric_confidence`
 
@@ -679,7 +679,7 @@ A section's prose states persistence where the sandbox, watching the registry an
 
 - **Raised at** `malspark.pipeline.validation:persistence_not_observed_violations`
 - **Constant** `malspark.pipeline.validation:PERSISTENCE_NOT_OBSERVED_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [The rendered report](/docs/architecture/rendered-report/)
 
 ### `report.process_words`
 
@@ -711,7 +711,7 @@ No comment names its meaning; the message at `malspark.pipeline.validation:rule_
 
 - **Raised at** `malspark.pipeline.validation:rule_match_statement_violations`
 - **Constant** `malspark.pipeline.validation:RULE_MATCH_AS_ACTION_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [The rendered report](/docs/architecture/rendered-report/)
 
 ### `report.sandbox_start_path_as_value`
 
@@ -719,7 +719,7 @@ A configuration or identifier row whose value is the path the sandbox started th
 
 - **Raised at** `malspark.pipeline.validation:start_path_value_violations`
 - **Constant** `malspark.pipeline.validation:SANDBOX_START_PATH_VALUE_CODE`
-- **Docs** [Architecture](/docs/architecture/), [Sandboxes](/docs/tools/sandboxes/)
+- **Docs** [The rendered report](/docs/architecture/rendered-report/), [Sandboxes](/docs/tools/sandboxes/)
 
 ### `report.technique_name`
 
@@ -727,7 +727,7 @@ No comment names its meaning; the message at `malspark.pipeline.validation:techn
 
 - **Raised at** `malspark.pipeline.validation:technique_name_violations`
 - **Constant** `malspark.pipeline.validation:TECHNIQUE_NAME_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Validation loops](/docs/architecture/validation-loops/)
 
 ### `report.unpublished_value`
 
@@ -735,7 +735,7 @@ No comment names its meaning; the message at `malspark.pipeline.validation:unpub
 
 - **Raised at** `malspark.pipeline.validation:unpublished_value_violations`
 - **Constant** `malspark.pipeline.validation:UNPUBLISHED_VALUE_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [The rendered report](/docs/architecture/rendered-report/)
 
 ### `report.value_inside_a_longer_token`
 
@@ -743,7 +743,7 @@ A table row whose value a cited entry holds only inside a longer run of letters 
 
 - **Raised at** `malspark.pipeline.validation:stated_value_violations`
 - **Constant** `malspark.pipeline.validation:STATED_VALUE_INSIDE_A_TOKEN_CODE`, `malspark.reporting.renderers.markdown:_INSIDE_A_TOKEN_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [The rendered report](/docs/architecture/rendered-report/)
 
 ### `report.value_not_carried`
 
@@ -759,7 +759,7 @@ A table row whose whole value none of the entries it cites holds, as text or as 
 
 - **Raised at** `malspark.pipeline.validation:stated_value_violations`
 - **Constant** `malspark.pipeline.validation:STATED_VALUE_UNHELD_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [The rendered report](/docs/architecture/rendered-report/)
 
 ### `report.value_only_in_call_arguments`
 
@@ -777,7 +777,7 @@ No comment names its meaning; the message at `malspark.pipeline.validation:annot
 
 - **Raised at** `malspark.pipeline.validation:annotation_out_of_schema_violations`
 - **Constant** `malspark.pipeline.validation:ANNOTATION_OUT_OF_SCHEMA_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Report assembly](/docs/architecture/reporting/)
 
 ### `stix.credit_without_claim`
 
@@ -785,7 +785,7 @@ No comment names its meaning; the message at `malspark.pipeline.validation:credi
 
 - **Raised at** `malspark.pipeline.validation:credit_without_claim_violations`
 - **Constant** `malspark.pipeline.validation:CREDIT_WITHOUT_CLAIM_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [The rendered report](/docs/architecture/rendered-report/), [Report assembly](/docs/architecture/reporting/), [Validation loops](/docs/architecture/validation-loops/)
 
 ### `stix.duplicate_label`
 
@@ -793,7 +793,7 @@ No comment names its meaning; the message at `malspark.agents.judge_postprocess:
 
 - **Raised at** `malspark.agents.judge_postprocess:duplicate_label_violations`
 - **Constant** `malspark.agents.judge_postprocess:DUPLICATE_LABEL_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Validation loops](/docs/architecture/validation-loops/)
 
 ### `stix.evidence_ref_not_in_ledger`
 
@@ -801,7 +801,7 @@ A ledger id the run's record cites for an exported object that the run's ledger 
 
 - **Raised at** `malspark.reporting.renderers.stix_renderer:ExtendedSTIXRenderer._family_refs`
 - **Constant** `malspark.reporting.renderers.stix_renderer:EVIDENCE_REF_NOT_IN_LEDGER_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Validation loops](/docs/architecture/validation-loops/)
 
 ### `stix.file_unidentified`
 
@@ -817,7 +817,7 @@ A judge indicator naming a value the one publish rule refuses — a host only th
 
 - **Raised at** `malspark.reporting.renderers.stix_renderer:_judge_indicator_unpublished`
 - **Constant** `malspark.reporting.renderers.stix_renderer:UNPUBLISHED_VALUE_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [The rendered report](/docs/architecture/rendered-report/), [Renderings and the indicator export](/docs/architecture/report-export/)
 
 ### `stix.indicator_type_contradicts_verdict`
 
@@ -825,7 +825,7 @@ No comment names its meaning; the message at `malspark.pipeline.validation:indic
 
 - **Raised at** `malspark.pipeline.validation:indicator_type_contradicts_verdict`
 - **Constant** `malspark.pipeline.validation:INDICATOR_TYPE_CONTRADICTS_VERDICT_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Validation loops](/docs/architecture/validation-loops/)
 
 ### `stix.indicator_type_vocabulary`
 
@@ -833,7 +833,7 @@ No comment names its meaning; the message at `malspark.pipeline.validation:indic
 
 - **Raised at** `malspark.pipeline.validation:indicator_type_vocabulary_violations`
 - **Constant** `malspark.pipeline.validation:INDICATOR_TYPE_VOCABULARY_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Renderings and the indicator export](/docs/architecture/report-export/)
 
 ### `stix.indicator_unattributed_flow`
 
@@ -841,7 +841,7 @@ A judge indicator naming a value the sandbox recorded and attributes no flow, or
 
 - **Raised at** `malspark.pipeline.validation:unattributed_indicator_violations`
 - **Constant** `malspark.pipeline.validation:UNATTRIBUTED_INDICATOR_CODE`
-- **Docs** [HTTP API](/docs/api/), [Architecture](/docs/architecture/)
+- **Docs** [HTTP API](/docs/api/), [The rendered report](/docs/architecture/rendered-report/)
 
 ### `stix.is_family_contradicts_family`
 
@@ -849,7 +849,7 @@ No comment names its meaning; the message at `malspark.pipeline.validation:malwa
 
 - **Raised at** `malspark.pipeline.validation:malware_object_violations`
 - **Constant** `malspark.pipeline.validation:IS_FAMILY_CONTRADICTS_FAMILY_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Validation loops](/docs/architecture/validation-loops/)
 
 ### `stix.is_family_missing`
 
@@ -857,7 +857,7 @@ No comment names its meaning; the message at `malspark.pipeline.validation:valid
 
 - **Raised at** `malspark.pipeline.validation:validate_verdict_bundle`
 - **Constant** `malspark.pipeline.validation:IS_FAMILY_MISSING_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Validation loops](/docs/architecture/validation-loops/)
 
 ### `stix.malformed_hash`
 
@@ -865,7 +865,7 @@ A digest literal that is not a digest of the algorithm it is written under.
 
 - **Raised at** `malspark.reporting.renderers.stix_renderer:pattern_problem`
 - **Constant** `malspark.reporting.renderers.stix_renderer:MALFORMED_HASH_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Renderings and the indicator export](/docs/architecture/report-export/)
 
 ### `stix.malware_object_under_benign`
 
@@ -873,7 +873,7 @@ No comment names its meaning; the message at `malspark.reporting.renderers.stix_
 
 - **Raised at** `malspark.reporting.renderers.stix_renderer:ExtendedSTIXRenderer._render`
 - **Constant** `malspark.reporting.renderers.stix_renderer:MALWARE_UNDER_BENIGN_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Validation loops](/docs/architecture/validation-loops/)
 
 ### `stix.malware_type_vocabulary`
 
@@ -881,7 +881,7 @@ No comment names its meaning, and `malspark.pipeline.validation:malware_object_v
 
 - **Raised at** `malspark.pipeline.validation:malware_object_violations`
 - **Constant** `malspark.pipeline.validation:MALWARE_TYPE_VOCABULARY_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Validation loops](/docs/architecture/validation-loops/)
 
 ### `stix.pattern_refused`
 
@@ -889,7 +889,7 @@ No comment names its meaning; the message at `malspark.pipeline.validation:unkno
 
 - **Raised at** `malspark.pipeline.validation:unknown_observable_type_violations`
 - **Constant** `malspark.pipeline.validation:PATTERN_REFUSED_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Renderings and the indicator export](/docs/architecture/report-export/)
 
 ### `stix.property_not_carried`
 
@@ -897,7 +897,7 @@ A property of a judge object that the platform's model for its type does not dec
 
 - **Raised at** `malspark.agents.judge_postprocess:lift_misplaced_extensions`, `malspark.reporting.renderers.stix_renderer:ExtendedSTIXRenderer._normalize_judge_timestamps`
 - **Constant** `malspark.agents.judge_postprocess:PROPERTY_NOT_CARRIED_CODE`, `malspark.schemas.stix_models:PROPERTY_NOT_CARRIED_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Validation loops](/docs/architecture/validation-loops/)
 
 ### `stix.shape_names_a_value`
 
@@ -905,7 +905,7 @@ No comment names its meaning; the message at `malspark.pipeline.validation:shape
 
 - **Raised at** `malspark.pipeline.validation:shape_names_a_value_violations`
 - **Constant** `malspark.pipeline.validation:SHAPE_NAMES_A_VALUE_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Renderings and the indicator export](/docs/architecture/report-export/)
 
 ### `stix.unescaped_backslash`
 
@@ -913,7 +913,7 @@ No comment names its meaning; the message at `malspark.pipeline.validation:unkno
 
 - **Raised at** `malspark.pipeline.validation:unknown_observable_type_violations`
 - **Constant** `malspark.pipeline.validation:STRAY_BACKSLASH_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Renderings and the indicator export](/docs/architecture/report-export/)
 
 ### `stix.ungrounded_indicator`
 
@@ -921,7 +921,7 @@ No comment names its meaning; the message at `malspark.pipeline.validation:valid
 
 - **Raised at** `malspark.pipeline.validation:validate_verdict_bundle`
 - **Constant** none: the code is written as a literal
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Renderings and the indicator export](/docs/architecture/report-export/)
 
 ### `stix.unknown_object`
 
@@ -929,7 +929,7 @@ An object inside `objects` that no STIX type in the bundle's union matches. Set 
 
 - **Raised at** `malspark.agents.judge_postprocess:lift_misplaced_extensions`
 - **Constant** `malspark.agents.judge_postprocess:UNKNOWN_OBJECT_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Validation loops](/docs/architecture/validation-loops/)
 
 ### `stix.unknown_object_path`
 
@@ -937,7 +937,7 @@ No comment names its meaning; the message at `malspark.pipeline.validation:unkno
 
 - **Raised at** `malspark.pipeline.validation:unknown_observable_type_violations`
 - **Constant** `malspark.pipeline.validation:UNKNOWN_OBJECT_PATH_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Renderings and the indicator export](/docs/architecture/report-export/)
 
 ### `stix.unknown_observable_type`
 
@@ -945,7 +945,7 @@ No comment names its meaning; the message at `malspark.pipeline.validation:unkno
 
 - **Raised at** `malspark.pipeline.validation:unknown_observable_type_violations`
 - **Constant** `malspark.pipeline.validation:UNKNOWN_OBSERVABLE_TYPE_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Renderings and the indicator export](/docs/architecture/report-export/)
 
 ### `stix.unknown_technique`
 
@@ -961,7 +961,7 @@ What the run summary calls a judge annotation whose technique did not survive va
 
 - **Raised at** `malspark.pipeline.nodes:_note_unlinked_techniques`
 - **Constant** `malspark.pipeline.nodes:UNLINKED_TECHNIQUE_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Report assembly](/docs/architecture/reporting/)
 
 ### `stix.unpublishable_artefact`
 
@@ -969,7 +969,7 @@ An indicator over something that is not an endpoint: a mailbox that is not one, 
 
 - **Raised at** `malspark.reporting.renderers.stix_renderer:pattern_problem`
 - **Constant** `malspark.reporting.renderers.stix_renderer:UNPUBLISHABLE_ARTEFACT_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Renderings and the indicator export](/docs/architecture/report-export/)
 
 ### `stix.unpublishable_credit`
 
@@ -977,7 +977,7 @@ A judge credit naming an agent that did not name the technique, which the judge 
 
 - **Raised at** `malspark.reporting.renderers.stix_renderer:_without_unconfirmed_credit`
 - **Constant** `malspark.reporting.renderers.stix_renderer:UNPUBLISHABLE_CREDIT_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Report assembly](/docs/architecture/reporting/)
 
 ### `stix.unpublishable_domain`
 
@@ -985,7 +985,7 @@ No comment of its own names its meaning; the comment over the group of constants
 
 - **Raised at** nothing: kept for stored runs, as `malspark.reporting.renderers.stix_renderer:LEGACY_UNPUBLISHABLE_CODES` says
 - **Listed in** `malspark.reporting.renderers.stix_renderer:LEGACY_UNPUBLISHABLE_CODES`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Renderings and the indicator export](/docs/architecture/report-export/)
 
 ### `stix.unpublishable_endpoint`
 
@@ -993,7 +993,7 @@ One endpoint question, one code. A URL, a name and an address that fail the same
 
 - **Raised at** `malspark.reporting.renderers.stix_renderer:_unpublishable_endpoints`, `malspark.reporting.renderers.stix_renderer:pattern_problem`
 - **Constant** `malspark.reporting.renderers.stix_renderer:UNPUBLISHABLE_ENDPOINT_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Renderings and the indicator export](/docs/architecture/report-export/)
 
 ### `stix.unpublishable_object`
 
@@ -1009,7 +1009,7 @@ A pattern over an object type STIX does not have, which the judge was asked abou
 
 - **Raised at** `malspark.reporting.renderers.stix_renderer:pattern_problem`
 - **Constant** `malspark.reporting.renderers.stix_renderer:UNPUBLISHABLE_PATTERN_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Renderings and the indicator export](/docs/architecture/report-export/)
 
 ### `stix.unpublishable_producer`
 
@@ -1025,7 +1025,7 @@ No comment of its own names its meaning; the comment over the group of constants
 
 - **Raised at** nothing: kept for stored runs, as `malspark.reporting.renderers.stix_renderer:LEGACY_UNPUBLISHABLE_CODES` says
 - **Listed in** `malspark.reporting.renderers.stix_renderer:LEGACY_UNPUBLISHABLE_CODES`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Renderings and the indicator export](/docs/architecture/report-export/)
 
 ## tool
 
@@ -1035,7 +1035,7 @@ The question a call is answered with when an argument's value is the name of its
 
 - **Raised at** `malspark.agents.evidence_recorder:_record_tool._names_its_own_parameter`
 - **Constant** `malspark.agents.evidence_recorder:SELF_NAMED_ARGUMENT_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Built-in tool servers](/docs/architecture/tool-servers/)
 
 ## validation
 
@@ -1064,7 +1064,7 @@ No comment names its meaning, and `malspark.pipeline.validation:assessment_confl
 
 - **Raised at** `malspark.pipeline.validation:assessment_conflict_violations`
 - **Constant** `malspark.pipeline.validation:ASSESSMENT_CONFLICT_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Validation loops](/docs/architecture/validation-loops/)
 
 ### `verdict.assessment_missing`
 
@@ -1088,7 +1088,7 @@ No comment names its meaning; the message at `malspark.agents.judge_postprocess:
 
 - **Raised at** `malspark.agents.judge_postprocess:lift_misplaced_extensions`
 - **Constant** `malspark.agents.judge_postprocess:ASSESSMENT_RELOCATED_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Validation loops](/docs/architecture/validation-loops/)
 
 ### `verdict.assessment_unreadable`
 
@@ -1104,7 +1104,7 @@ The correction for an answer the output cap cut off. A bundle that stops at the 
 
 - **Raised at** `malspark.agents.judge_agent:verdict_cut_violation`
 - **Constant** `malspark.agents.judge_agent:VERDICT_CUT_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [The technique check](/docs/architecture/technique-check/)
 
 ### `verdict.fallback`
 
@@ -1113,7 +1113,7 @@ What is recorded when even the retry was not a bundle. The code lands in `run_su
 - **Raised at** `malspark.agents.judge_agent:JudgeAgent.give_verdict`, `malspark.pipeline.nodes:with_verdict_fallback`
 - **Passes on** `malspark.pipeline.nodes:make_judge_node.node_fn`
 - **Constant** `malspark.agents.judge_agent:VERDICT_FALLBACK_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [The technique check](/docs/architecture/technique-check/)
 
 ### `verdict.not_json`
 
@@ -1146,7 +1146,7 @@ What is recorded when the judge never answered at all. A retry would cost a seco
 - **Raised at** `malspark.agents.judge_agent:JudgeAgent.give_verdict`
 - **Passes on** `malspark.pipeline.nodes:make_judge_node.node_fn`
 - **Constant** `malspark.agents.judge_agent:VERDICT_TIMEOUT_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [The technique check](/docs/architecture/technique-check/)
 
 ### `verdict.unissued_evidence`
 
@@ -1154,7 +1154,7 @@ An entry id the judge's verdict names, in its assessment or any object, that the
 
 - **Raised at** `malspark.pipeline.validation:unissued_verdict_citations`
 - **Constant** `malspark.pipeline.validation:UNISSUED_VERDICT_EVIDENCE_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Validation loops](/docs/architecture/validation-loops/)
 
 ### `verdict.unrecognised`
 
@@ -1162,7 +1162,7 @@ No comment names its meaning; the message at `malspark.pipeline.validation:state
 
 - **Raised at** `malspark.pipeline.validation:stated_verdict_violations`
 - **Constant** `malspark.pipeline.validation:UNRECOGNISED_VERDICT_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Validation loops](/docs/architecture/validation-loops/)
 
 ### `verdict.unstated`
 
@@ -1170,7 +1170,7 @@ No comment names its meaning; the message at `malspark.pipeline.validation:state
 
 - **Raised at** `malspark.pipeline.validation:stated_verdict_violations`
 - **Constant** `malspark.pipeline.validation:UNSTATED_VERDICT_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Validation loops](/docs/architecture/validation-loops/)
 
 ### `verdict.unsupported_benign`
 
@@ -1178,7 +1178,7 @@ No comment names its meaning; the message at `malspark.pipeline.validation:unsup
 
 - **Raised at** `malspark.pipeline.validation:unsupported_benign_violations`
 - **Constant** `malspark.pipeline.validation:UNSUPPORTED_BENIGN_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Validation loops](/docs/architecture/validation-loops/)
 
 ### `verdict.unsupported_malware`
 
@@ -1186,7 +1186,7 @@ No comment names its meaning; the message at `malspark.pipeline.validation:unsup
 
 - **Raised at** `malspark.pipeline.validation:unsupported_malware_violations`
 - **Constant** `malspark.pipeline.validation:UNSUPPORTED_MALWARE_CODE`
-- **Docs** [Architecture](/docs/architecture/)
+- **Docs** [Validation loops](/docs/architecture/validation-loops/)
 
 ## Unresolved code positions
 
