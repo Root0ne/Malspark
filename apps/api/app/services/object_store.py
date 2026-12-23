@@ -217,10 +217,11 @@ def bounded_client(
 ) -> Any:
     """A client with the evidence writers' timeouts and one retry, or the ones given.
 
-    The evidence writers use it, and so does the audit chain's object-store
-    anchor (``audit_anchor``, with a shorter read and no retry, so its threads
-    end within its own bound): neither may be held for minutes by a store that
-    does not answer.
+    The evidence writers use it, and so do the read of a job's sample
+    (``analysis_worker.download_the_sample``) and the audit chain's
+    object-store anchor (``audit_anchor``, with a shorter read and no retry, so
+    its threads end within its own bound): none of them may be held for minutes
+    by a store that does not answer.
     """
     import urllib3
 
@@ -257,6 +258,38 @@ def _unreachable(exc: BaseException) -> bool:
     if isinstance(exc, urllib3.exceptions.MaxRetryError):
         return isinstance(exc.reason, causes)
     return isinstance(exc, causes)
+
+
+# The codes the store answers a read of an object that is not there with.
+_MISSING_CODES = frozenset({"NoSuchKey", "NoSuchObject", "NoSuchBucket"})
+
+
+def missing(exc: BaseException) -> bool:
+    """Whether ``exc`` is the store's answer that the object asked for is not in it."""
+    return getattr(exc, "code", None) in _MISSING_CODES
+
+
+def passing(exc: BaseException) -> bool:
+    """Whether the same read may succeed a moment later.
+
+    The store was out of reach or answered with a server error (its restart,
+    its "slow down"), as apart from an object that is not there, a refusal, and
+    a failure on this host's own side.
+    """
+    import urllib3
+    from minio.error import InvalidResponseError, S3Error, ServerError
+
+    if _unreachable(exc) or isinstance(exc, urllib3.exceptions.MaxRetryError):
+        return True
+    if isinstance(exc, S3Error):
+        status = getattr(exc.response, "status", None)
+    elif isinstance(exc, ServerError):
+        status = exc.status_code
+    elif isinstance(exc, InvalidResponseError):
+        status = getattr(exc, "_code", None)
+    else:
+        return False
+    return isinstance(status, int) and status >= 500
 
 
 class JobEvidenceSpill(EvidenceSpill):

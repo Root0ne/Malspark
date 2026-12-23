@@ -19,8 +19,9 @@ import threading
 import time
 import traceback
 import uuid
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Coroutine, Iterable, Iterator, Mapping
 from contextlib import suppress
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -55,6 +56,12 @@ from app.runtime_config import runtime_config
 from app.services.job_events import STREAM_TTL_SECONDS, stream_key
 from app.worker.job_memory import isolated as memory_is_isolated
 from app.worker.job_memory import job_memory_owner
+from app.worker.lasting_store import (
+    STORE_RETRY_PAUSES,
+    connection_lost,
+    store_through_an_outage,
+    through_a_shutdown,
+)
 from app.worker.queues import ANALYSIS_QUEUE, build_redis_settings
 from app.worker.sample_integrity import (
     SampleIntegrity,
@@ -1695,11 +1702,15 @@ async def await_the_pipeline(task: asyncio.Task[Any], cancellation: Cancellation
     arq's shutdown waited on it. Now the job's cancellation is set first, which
     stops every model call the job has in flight and every one it would make
     next, the pipeline task is cancelled, and it is waited for at most
-    ``PIPELINE_STOP_GRACE`` before the cancellation carries on.
+    ``PIPELINE_STOP_GRACE`` before the cancellation carries on. A pipeline that
+    had already returned when the stop arrived is a finished run, whose result
+    is handed over to be stored.
     """
     try:
         await asyncio.wait({task})
     except asyncio.CancelledError:
+        if task.done() and not task.cancelled() and task.exception() is None:
+            return task.result()
         cancellation.cancel("the worker is shutting down")
         task.cancel()
         await asyncio.wait({task}, timeout=PIPELINE_STOP_GRACE)
@@ -2329,6 +2340,16 @@ async def job_status_now(db_session: async_sessionmaker, job_uuid: uuid.UUID) ->
         return None
 
 
+async def report_row_in(db: Any, report_id: uuid.UUID | None) -> bool:
+    """Whether ``db`` reads the report row with ``report_id``."""
+    from app.models.report import AnalysisReport
+
+    if report_id is None:
+        return False
+    result = await db.execute(select(AnalysisReport.id).where(AnalysisReport.id == report_id))
+    return bool(result.scalar_one_or_none() == report_id)
+
+
 async def report_row_exists(db_session: async_sessionmaker, report_id: uuid.UUID) -> bool:
     """Whether the report row with ``report_id`` is stored.
 
@@ -2336,13 +2357,8 @@ async def report_row_exists(db_session: async_sessionmaker, report_id: uuid.UUID
     Never raises; a read that fails decides nothing (``False``).
     """
     try:
-        from app.models.report import AnalysisReport
-
         async with db_session() as db:
-            result = await db.execute(
-                select(AnalysisReport.id).where(AnalysisReport.id == report_id)
-            )
-            return bool(result.scalar_one_or_none() == report_id)
+            return await report_row_in(db, report_id)
     except Exception as exc:  # noqa: BLE001 — a read that fails decides nothing
         logger.warning(
             "Could not read the stored report %s (%s).",
@@ -2362,6 +2378,44 @@ def completion_missed(result: Any) -> bool:
     return isinstance(count, int) and count == 0
 
 
+async def _store_a_kept_report(
+    db_session: async_sessionmaker,
+    *,
+    what: str,
+    pauses: Iterator[float] | None,
+    job_id: str,
+    **stored: Any,
+) -> Any:
+    """Commit the report of a run that did not complete, through a short outage; its id.
+
+    ``stored`` is what :func:`_store_the_report` takes. ``pauses`` is the run's
+    own budget (``_RunInHand.pauses``), a new one when the caller has none.
+    """
+    attempts: list[uuid.UUID] = []
+
+    async def _store() -> Any:
+        async with db_session() as db:
+            report = await _store_the_report(db, job_id=job_id, **stored)
+            attempts.append(report.id)
+            await db.commit()
+            return report.id
+
+    async def _landed() -> Any:
+        async with db_session() as db:
+            for report_id in reversed(attempts):
+                if await report_row_in(db, report_id):
+                    return report_id
+        return None
+
+    return await store_through_an_outage(
+        _store,
+        _landed,
+        what=what,
+        pauses=iter(STORE_RETRY_PAUSES) if pauses is None else pauses,
+        job_id=job_id,
+    )
+
+
 async def keep_the_built_report(
     db_session: async_sessionmaker,
     *,
@@ -2376,6 +2430,7 @@ async def keep_the_built_report(
     scale_record: Mapping[str, Any] | None = None,
     container: Any = None,
     sample_integrity: Any = None,
+    pauses: Iterator[float] | None = None,
 ) -> bool:
     """Store a report a failed run built, marked incomplete. Never raises.
 
@@ -2418,22 +2473,21 @@ async def keep_the_built_report(
             note,
         ]
         techniques = await _technique_column(state)
-        async with db_session() as db:
-            report = await _store_the_report(
-                db,
-                job_uuid=job_uuid,
-                job_id=job_id,
-                pipeline_result=state,
-                stix_bundle=stix_bundle,
-                run_summary=run_summary,
-                transcript=transcript,
-                incomplete_reason=note,
-                core_settings=core_settings,
-                spill=_job_spill(container),
-                technique_column=techniques,
-            )
-            await db.commit()
-            report_id = report.id
+        report_id = await _store_a_kept_report(
+            db_session,
+            what="Keeping the report the failed run built",
+            pauses=pauses,
+            job_uuid=job_uuid,
+            job_id=job_id,
+            pipeline_result=state,
+            stix_bundle=stix_bundle,
+            run_summary=run_summary,
+            transcript=transcript,
+            incomplete_reason=note,
+            core_settings=core_settings,
+            spill=_job_spill(container),
+            technique_column=techniques,
+        )
         logger.warning(
             "Kept the report the failed run built: report=%s job=%s. %s",
             report_id,
@@ -2462,6 +2516,9 @@ STOP_SHUTDOWN = "shutdown"
 # A cancellation that reached the pipeline while nobody stopped the job: no
 # timeout, no cancel flag, and the job's own task not being cancelled.
 STOP_UNEXPLAINED = "unexplained"
+# The graph raised: the job is failed with that error, and what the steps
+# before it produced is kept.
+STOP_ERROR = "error"
 
 # The clock a job's timeout is measured on, from the moment the job starts. A
 # name rather than a call written inline, so a test can move it hours
@@ -2477,12 +2534,16 @@ def job_timeout_reached(limit: int | None, started: float, now: float) -> bool:
     return limit is not None and now - started >= limit
 
 
-def stop_note(kind: str, *, seconds: float, where: str, limit: int | None = None) -> str:
+def stop_note(
+    kind: str, *, seconds: float, where: str, limit: int | None = None, error: str = ""
+) -> str:
     """What a stopped job and its partial report say about the stop.
 
     Why it stopped, how far into the run, and where the pipeline was, in words
-    this module wrote: ``where`` is ``Cancellation.where_stopped``, which names
-    graph nodes and nothing a model or a tool wrote.
+    this module wrote: ``where`` is ``Cancellation.where_stopped``, or the step
+    that raised (``MalsparkApp.failed_step``), which name graph nodes and nothing
+    a model or a tool wrote. ``error`` is that error's class and the id its log
+    entries are filed under, never its message.
     """
     if kind == STOP_TIMEOUT:
         why = f"Stopped by the job timeout ({limit} s, core.job_timeout)"
@@ -2490,6 +2551,8 @@ def stop_note(kind: str, *, seconds: float, where: str, limit: int | None = None
         why = "Cancelled by the operator"
     elif kind == STOP_SHUTDOWN:
         why = "Stopped because the worker running it shut down"
+    elif kind == STOP_ERROR:
+        why = f"Stopped by an error ({error})"
     else:
         why = (
             "Stopped by a cancellation inside the pipeline that neither the operator, the "
@@ -2514,6 +2577,7 @@ async def keep_the_stopped_run(
     override_keys: Any,
     hash_mismatch_reason: str | None,
     sample_integrity: Any = None,
+    pauses: Iterator[float] | None = None,
 ) -> bool:
     """Store what a stopped run produced: its run summary and a partial report. Never raises.
 
@@ -2557,22 +2621,21 @@ async def keep_the_stopped_run(
         )
         _end_the_token_ledger(container)
         techniques = await _technique_column(state)
-        async with db_session() as db:
-            report = await _store_the_report(
-                db,
-                job_uuid=job_uuid,
-                job_id=job_id,
-                pipeline_result=state,
-                stix_bundle=stix_bundle,
-                run_summary=run_summary,
-                transcript=transcript,
-                incomplete_reason=note,
-                core_settings=core_settings,
-                spill=_job_spill(container),
-                technique_column=techniques,
-            )
-            await db.commit()
-            report_id = report.id
+        report_id = await _store_a_kept_report(
+            db_session,
+            what="Keeping what the stopped run produced",
+            pauses=pauses,
+            job_uuid=job_uuid,
+            job_id=job_id,
+            pipeline_result=state,
+            stix_bundle=stix_bundle,
+            run_summary=run_summary,
+            transcript=transcript,
+            incomplete_reason=note,
+            core_settings=core_settings,
+            spill=_job_spill(container),
+            technique_column=techniques,
+        )
         logger.warning(
             "Kept what the stopped run produced: report=%s job=%s. %s",
             report_id,
@@ -2654,6 +2717,16 @@ async def mark_job_failed(
             extra={"job_id": str(job_uuid), "error_id": error_id},
         )
         return False
+
+
+async def mark_job_stopped(
+    db_session: async_sessionmaker, job_uuid: uuid.UUID, *, kind: str, note: str
+) -> None:
+    """Record how a stopped run ended: cancelled by the operator's cancel, failed by any other."""
+    if kind == STOP_CANCEL:
+        await mark_job_cancelled(db_session, job_uuid, reason=note)
+    else:
+        await mark_job_failed(db_session, job_uuid, reason=note, error_id=uuid.uuid4().hex)
 
 
 # How long a worker waits for a job row it was handed but cannot read yet, as
@@ -2741,6 +2814,695 @@ async def fail_unread_job(
     return marked
 
 
+# The pauses between attempts to read a job's sample from the object store when
+# the store is out of reach or busy: long enough for its restart to answer, and
+# nothing beside the analysis they save.
+SAMPLE_READ_PAUSES: tuple[float, ...] = (1.0, 2.0, 4.0)
+
+
+async def download_the_sample(dest: Path, object_path: str, *, job_id: str) -> None:
+    """Copy the job's sample to ``dest``, or fail the job saying why it could not be read.
+
+    Tried again after each of ``SAMPLE_READ_PAUSES`` when the store may answer
+    a moment later (``object_store.passing``); an object that is not there and
+    a refusal are said at once.
+    """
+    from app.services import object_store
+    from app.worker import sample_files
+
+    pauses = iter(SAMPLE_READ_PAUSES)
+    while True:
+        try:
+            # The client that gives up on a silent store within a minute, so
+            # the attempts here are short ones too.
+            store = object_store.bounded_client()
+            # In a thread: the client is synchronous, and this loop is also
+            # carrying the job's heartbeat, its cancellation poller and every
+            # event the pipeline publishes. A slow store would stop all three
+            # for the length of the download.
+            # 0o600 on the file (``object_store.download``); the parent dir
+            # is already 0o700 (owner-only) via ``sample_files.temp_dir()``,
+            # so this file is unreachable to anyone but the worker's own user
+            # either way.
+            # Held for this job (``sample_files.hold_copy``): the name is the
+            # sample's, so a second job on the same sample reaches it too, and
+            # neither job's end may take it from the other.
+            await asyncio.to_thread(
+                sample_files.hold_copy,
+                dest,
+                canonical_job_id(job_id),
+                functools.partial(_download_to, store, object_path),
+            )
+            return
+        except object_store.StoreNotPrivate:
+            # A bucket anyone can read: the job stops here, said, rather than
+            # running on without its sample (``object_store.require_private``).
+            raise StatedFailure(object_store.StoreNotPrivate.detail) from None
+        except Exception as exc:
+            pause = next(pauses, None) if object_store.passing(exc) else None
+            logger.warning(
+                "Failed to download sample from MinIO: %s%s",
+                exc,
+                "." if pause is None else f"; trying again in {pause:.0f} s.",
+                extra={"job_id": job_id, "component": "minio"},
+            )
+            if pause is None:
+                if object_store.missing(exc):
+                    raise StatedFailure(
+                        "The sample is not in the object store, so there is nothing to "
+                        "analyse. Upload it again and re-submit it."
+                    ) from exc
+                raise StatedFailure(
+                    "The sample could not be read from the object store "
+                    f"({type(exc).__name__}), so the job did not run without it. Run it "
+                    "again once the store answers."
+                ) from exc
+        await asyncio.sleep(pause)
+
+
+def _download_to(store: Any, object_path: str, target: Path) -> None:
+    from app.services import object_store
+
+    object_store.download(store, object_path, str(target))
+
+
+# ── How a run ends ──────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class _StoredRun:
+    """What one attempt to store a finished run wrote, as the steps after the store need it."""
+
+    report_id: uuid.UUID
+    verdict: str | None
+    confidence: float | None
+    has_malware_report: bool
+    # Set, with the job row's status, on a report stored under a job that was
+    # no longer running (``stored_after_note``).
+    note: str | None
+    row_status: str | None
+
+
+@dataclass
+class _RunInHand:
+    """What the code that ends a run needs of it, filled in as ``run_analysis`` learns it.
+
+    A finished run is stored, and a failed one recorded, in a task of its own
+    that a shutdown waits for (``through_a_shutdown``), so what they work on is
+    held here rather than in the locals of the task that is being cancelled.
+    """
+
+    ctx: dict
+    job_id: str
+    job_uuid: uuid.UUID | None = None
+    # When the job started, on ``job_clock``, and when its pipeline did.
+    started: float = 0.0
+    start_time: float = 0.0
+    app: Any = None
+    core_settings: Any = None
+    overrides: Any = None
+    transcript: list[dict[str, Any]] = field(default_factory=list)
+    registered_agents: list[str] = field(default_factory=list)
+    # An attached sandbox report's own claimed hash disagreed with the sample
+    # at upload time, or the report was accepted unread: stated in both the run
+    # summary and the report, though nothing in the pipeline reads the flag.
+    hash_mismatch_reason: str | None = None
+    # The copies' readings against the intake digest (``sample_integrity``).
+    integrity: SampleIntegrity | None = None
+    # The graph's result once it returned, so a failure on the way to the
+    # store keeps the report rather than discarding it (``storable_after_graph``).
+    result: dict[str, Any] | None = None
+    # The pauses left while the database cannot be reached: one budget for
+    # every store of this run (``store_through_an_outage``).
+    pauses: Iterator[float] = field(default_factory=lambda: iter(STORE_RETRY_PAUSES))
+    # Each attempt that reached its commit, recorded before it, so a commit
+    # whose acknowledgement is lost can be told from one that never landed.
+    attempts: list[_StoredRun] = field(default_factory=list)
+    # Set once the completion is committed: from then on nothing may record
+    # this job as failed.
+    completion_recorded: bool = False
+    # Why the run failed and the id its log entries are filed under.
+    failure: tuple[str, str] | None = None
+
+
+class AlreadyStored(RuntimeError):
+    """The job is completed by an attempt of this run whose answer had been lost."""
+
+
+# What a job says whose finished run a shutdown did not leave time to store.
+NOT_STORED_BY_SHUTDOWN = (
+    "The run finished, but the worker shut down before its result could be stored, so there "
+    "is no report. Re-submit the sample if it is still wanted."
+)
+
+
+async def _kept_through_a_shutdown(
+    run: _RunInHand, unit: Coroutine[Any, Any, dict[str, Any]], what: str
+) -> dict[str, Any]:
+    """``unit``'s result, waited for within ``STOP_KEEP_GRACE`` when the worker shuts down.
+
+    Abandoned past it, the job's row says so within the grace the pipeline did
+    not use, so the two stay inside ``shutdown_budget_seconds``.
+    """
+    return await through_a_shutdown(
+        unit,
+        grace=STOP_KEEP_GRACE,
+        what=what,
+        job_id=run.job_id,
+        abandoned=functools.partial(_record_the_abandoned, run),
+        abandon_grace=PIPELINE_STOP_GRACE,
+    )
+
+
+async def _record_the_abandoned(run: _RunInHand) -> None:
+    """Mark a run a shutdown cut short on its way to the store as failed, with why.
+
+    A row its last attempt completed after all is left as it is
+    (``mark_job_failed``). The database may be what the store was waiting for:
+    a row that cannot be written now is repaired by the orphan sweep.
+    """
+    if run.completion_recorded or run.job_uuid is None:
+        return
+    reason, error_id = run.failure or (NOT_STORED_BY_SHUTDOWN, uuid.uuid4().hex)
+    await mark_job_failed(run.ctx["db_session"], run.job_uuid, reason=reason, error_id=error_id)
+    await _publish_event(
+        run.ctx["redis"],
+        run.job_id,
+        "error",
+        {"status": "failed", "stopped_by": STOP_SHUTDOWN, "message": reason},
+    )
+
+
+async def _end_the_finished_run(run: _RunInHand) -> dict[str, Any]:
+    """Store the result the graph returned; on a failure, record it as the job's own."""
+    try:
+        return await _store_the_finished_run(run)
+    except Exception as exc:  # noqa: BLE001 — recorded, never raised past the job
+        return await _end_the_failed_run(run, exc)
+
+
+async def _store_the_finished_run(run: _RunInHand) -> dict[str, Any]:
+    """Store what the graph returned, complete the job and say so.
+
+    The checks, the report's inputs, the one transaction that stores the report
+    with the completion (``_store_the_completion``, tried again through a
+    database outage), and what follows a stored report.
+    """
+    redis_conn, job_id = run.ctx["redis"], run.job_id
+    app, core_settings = run.app, run.core_settings
+    pipeline_result = run.result or {}
+
+    # Announce that all analysts have finished (pipeline -> negotiation phase)
+    for agent_name in run.registered_agents:
+        await _publish_event(
+            redis_conn,
+            job_id,
+            "agent_progress",
+            {"agent": agent_name, "phase": "done"},
+        )
+    await _publish_event(redis_conn, job_id, "phase_change", {"phase": "negotiation"})
+
+    elapsed = time.time() - run.start_time
+    logger.info(
+        f"Pipeline completed in {elapsed:.1f}s: job={job_id}",
+        extra={"job_id": job_id, "duration_ms": round(elapsed * 1000)},
+    )
+
+    # A run in which no analyst answered and the judge never answered
+    # is not a degraded analysis, it is an absent one. Saving a report
+    # for it would publish a verdict and a confidence drawn from
+    # nothing, which is what a provider that refused every request
+    # produced: "completed", Suspicious, 0.0, no evidence and no error
+    # for the operator to act on. Raised rather than handled here so
+    # the one failure path below marks the job, records the message and
+    # persists nothing.
+    absent = absent_analysis_message(pipeline_result)
+    if absent:
+        raise AbsentAnalysisError(absent)
+
+    # Persistence phase begins — the worker is about to insert
+    # the report and findings into Postgres. Live consumers use
+    # this to switch the UI into a "saving results" state.
+    await _publish_event(redis_conn, job_id, "phase_change", {"phase": "reporting"})
+
+    # ── 4. Build the report ──────────────────────────────
+    # Every entry the job's counter issued is on the ledger that is
+    # stored, including what no node drained (``with_undrained_evidence``);
+    # gathered before the run summary below counts the ledger.
+    from malspark.pipeline.state import with_undrained_evidence
+
+    pipeline_result = with_undrained_evidence(pipeline_result, getattr(app, "container", None))
+    run.result = pipeline_result
+    # The enrichment job queued after a stored report is named in its
+    # disclosure block, with what it may reach, so that block never says
+    # nothing left the machine while a lookup is still to come.
+    stix_bundle_for_persist, _run_summary = _report_inputs(
+        pipeline_result,
+        core_settings=core_settings,
+        override_keys=run.overrides,
+        hash_mismatch_reason=run.hash_mismatch_reason,
+        scale_record=_recorded(getattr(app, "container", None), pipeline_result),
+        sample_integrity=await ended_record(run.integrity),
+        sandbox_target=sandbox_target_of(getattr(app, "container", None)),
+        isolated_memory=getattr(getattr(app, "container", None), "isolated_memory", False) is True,
+        enrichment=(
+            await enrichment_plan(core_settings) if pipeline_result.get("malware_report") else None
+        ),
+    )
+    _end_the_token_ledger(getattr(app, "container", None))
+
+    # A pipeline that produced no report is a failed run, not a
+    # completed one with nothing in it (L15, security hardening):
+    # ``report_node`` returns ``{"report_error": "<type>: <msg>"}``
+    # instead of a ``malware_report`` when the deterministic build
+    # raised. Surface that message through the same failure path
+    # every other pipeline exception takes, below.
+    #
+    # A missing ``malware_report`` is not on its own evidence of a
+    # failure, though: with ``reporting.enabled = False`` the graph
+    # routes judge -> END and never runs the report node at all
+    # (``pipeline/builder.py``, ``pipeline/state.py``), so
+    # ``malware_report`` stays ``None`` by design on every run. Only
+    # fail the job when the report node actually raised
+    # (``report_error`` present) or reporting was expected to run
+    # for this job and did not produce one.
+    _report_error = pipeline_result.get("report_error")
+    if _report_error or (
+        core_settings.reporting.enabled and not pipeline_result.get("malware_report")
+    ):
+        logger.error(
+            "Pipeline produced no report: job=%s report_error=%s",
+            job_id,
+            _report_error,
+            extra={"job_id": job_id},
+        )
+        raise RuntimeError(_report_error or "pipeline produced no report")
+
+    # The technique column is read off a render of the report before the
+    # transaction opens, on a worker thread (``_technique_column``).
+    _techniques = await _technique_column(pipeline_result)
+    stored = await store_through_an_outage(
+        functools.partial(
+            _store_the_completion,
+            run,
+            elapsed=elapsed,
+            stix_bundle=stix_bundle_for_persist,
+            run_summary=_run_summary,
+            technique_column=_techniques,
+        ),
+        functools.partial(_landed_attempt, run),
+        what="Storing the finished run",
+        pauses=run.pauses,
+        job_id=job_id,
+    )
+
+    if stored.note is not None:
+        # Not announced as completed, nor remembered, nor enriched: the
+        # job is what its row says. The feed is told where the report went.
+        logger.warning(
+            "Job %s was %s when its report was stored (report=%s); its status was "
+            "left as it was and the run is not announced as completed.",
+            job_id,
+            stored.row_status or "gone",
+            stored.report_id,
+            extra={"job_id": job_id, "component": "lifecycle"},
+        )
+        await _publish_event(
+            redis_conn,
+            job_id,
+            "status_change",
+            {"status": stored.row_status, "report_id": str(stored.report_id), "note": stored.note},
+        )
+        return {
+            "status": "not_running_at_completion",
+            "row_status": stored.row_status,
+            "job_id": job_id,
+            "report_id": str(stored.report_id),
+        }
+    run.completion_recorded = True
+
+    await _publish_event(
+        redis_conn,
+        job_id,
+        "completed",
+        {
+            "status": "completed",
+            "verdict": stored.verdict,
+            "confidence": stored.confidence,
+            "duration_seconds": int(elapsed),
+            "report_id": str(stored.report_id),
+        },
+    )
+
+    logger.info(
+        f"Job completed: job={job_id} verdict={stored.verdict} duration={int(elapsed)}s",
+        extra={"job_id": job_id, "component": "lifecycle"},
+    )
+
+    # The job is recorded as completed and announced: the long-term-memory
+    # case its judge built, and the function hashes it filed under the
+    # judge's family, may now teach the next run. Written here and not by
+    # the judge, so a job that fails after its judge leaves neither behind;
+    # after the ``completed`` event, so a slow store never holds the
+    # console's completion back. Off the loop: the store may be Qdrant.
+    await asyncio.to_thread(app.remember_the_run)
+
+    # ── 6. Auto-enqueue threat-intel enrichment ───────────────
+    # The enrichment job is post-hoc; pipeline latency is unaffected.
+    # ARQ enforces the unique ``_job_id`` so duplicate triggers
+    # (e.g. operator also calling /enrich manually) are coalesced.
+    if await runtime_config.get("enrichment_enabled") and stored.has_malware_report:
+        try:
+            arq_pool = run.ctx.get("arq_pool")
+            if arq_pool is None:
+                from arq.connections import ArqRedis
+
+                arq_pool = ArqRedis(connection_pool=redis_conn.connection_pool)
+            from app.worker.enrich_worker import enqueue_enrichment
+
+            await enqueue_enrichment(arq_pool, stored.report_id)
+            logger.info(
+                "enrich: queued report=%s",
+                stored.report_id,
+                extra={"job_id": job_id, "component": "enrich"},
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("enrich: enqueue failed (%s).", exc)
+
+    return {
+        "status": "completed",
+        "verdict": stored.verdict,
+        "confidence": stored.confidence,
+        "duration_seconds": int(elapsed),
+    }
+
+
+async def _landed_attempt(run: _RunInHand) -> _StoredRun | None:
+    """The attempt of ``run`` whose commit reached the table, or ``None``. Raises when unread.
+
+    A completion is known by the job row, which only this run's own
+    transaction completes; a report stored under a row that had moved on, by
+    that report's id, never by what another report of the job says.
+    """
+    if not run.attempts or run.job_uuid is None:
+        return None
+    async with run.ctx["db_session"]() as db:
+        completed = await job_status_in(db, run.job_uuid) == "completed"
+        for attempt in reversed(run.attempts):
+            if attempt.note is None:
+                if completed:
+                    return attempt
+                continue
+            if await report_row_in(db, attempt.report_id):
+                return attempt
+    return None
+
+
+async def _store_the_completion(
+    run: _RunInHand,
+    *,
+    elapsed: float,
+    stix_bundle: dict | None,
+    run_summary: dict[str, Any],
+    technique_column: tuple[list | None, str | None],
+) -> _StoredRun:
+    """One attempt at the transaction that stores a finished run, on a session of its own."""
+    from app.models.job import AnalysisJob
+
+    job_uuid = run.job_uuid
+    assert job_uuid is not None  # a run whose id did not parse has no result to store
+
+    # ── 4a. Save the report and everything that cites it ─
+    # The run's own writes, in one short transaction of their own,
+    # opened only now that the models have stopped. The report, the
+    # per-agent findings, the evidence ledger, the transcript and the
+    # completion go together because the report's sections cite the
+    # ledger's ids and a reader who is told the job completed then goes
+    # looking for them: a report whose citations resolve to nothing, or
+    # a "completed" row with no report under it, is worse than one more
+    # run of the analysis.
+    async with run.ctx["db_session"]() as db:
+        # ── 5. Mark job complete ─────────────────────────────
+        # First in the transaction, so the row is held until the report
+        # under it commits: a cancel that arrives meanwhile waits for the
+        # commit and then finds the job completed, instead of the two
+        # overwriting each other.
+        # Use Python ``datetime.now(UTC)`` instead of Postgres ``NOW()``.
+        # ``func.now()`` resolves to ``transaction_timestamp()`` which is
+        # the START of the current transaction — that equals
+        # ``started_at`` and produces a 0-second ``completed_at`` even
+        # for a 20-minute pipeline. ``duration_seconds`` is computed in
+        # Python anyway so a single clock source is correct.
+        now = datetime.now(UTC)
+        # The status travels in the statement rather than on a loaded
+        # row: this session has never seen the job row, and the one that
+        # read it was closed before the pipeline started. Only a row this
+        # run still owns is completed: its running row, or the one the
+        # orphan sweep took from it (``swept_while_running``). An
+        # operator's cancel that landed first stands.
+        done: dict[str, Any] = dict(
+            status="completed",
+            completed_at=now,
+            # Round to one decimal so sub-second jobs (~0.7s) don't
+            # collapse to zero; the column is ``Numeric(10,2)`` so
+            # fractional values survive the round-trip.
+            duration_seconds=round(float(elapsed), 1),
+        )
+        completion = await db.execute(
+            update(AnalysisJob)
+            .where(AnalysisJob.id == job_uuid, AnalysisJob.status == "running")
+            .values(**done)
+        )
+        if completion_missed(completion):
+            # The sweep's message goes with its ``failed``.
+            completion = await db.execute(
+                update(AnalysisJob)
+                .where(AnalysisJob.id == job_uuid, swept_while_running())
+                .values(**done, error_message=None)
+            )
+            if not completion_missed(completion):
+                logger.warning(
+                    "Job %s had been marked failed by the orphan sweep while it ran "
+                    "(its owner heartbeat lapsed); its finished run completes it.",
+                    run.job_id,
+                    extra={"job_id": run.job_id, "component": "lifecycle"},
+                )
+        row_status: str | None = None
+        stored_note: str | None = None
+        if completion_missed(completion):
+            # The row moved on while the report was being built: an
+            # operator's cancel, most likely. Its status stands, and the
+            # report the run finished is stored under it saying so.
+            row_status = await job_status_in(db, job_uuid)
+            if row_status == "completed" and run.attempts:
+                # Only this run completes its job: an attempt taken for lost
+                # was committed after it was looked for.
+                raise AlreadyStored
+            stored_note = stored_after_note(row_status)
+            run_summary = {
+                **run_summary,
+                "degraded_mode": True,
+                "degradation_reasons": [
+                    *(run_summary.get("degradation_reasons") or []),
+                    stored_note,
+                ],
+            }
+        report = await _store_the_report(
+            db,
+            job_uuid=job_uuid,
+            job_id=run.job_id,
+            pipeline_result=run.result or {},
+            stix_bundle=stix_bundle,
+            run_summary=run_summary,
+            transcript=run.transcript,
+            incomplete_reason=stored_note,
+            core_settings=run.core_settings,
+            spill=_job_spill(run.app.container),
+            technique_column=technique_column,
+        )
+        # Read off the report while its session is still open, so nothing after
+        # it can send this run back to the database for a value; recorded before
+        # the commit, so one whose answer is lost can be looked for.
+        stored = _StoredRun(
+            report_id=report.id,
+            verdict=report.verdict,
+            confidence=report.overall_confidence,
+            has_malware_report=bool(report.malware_report),
+            note=stored_note,
+            row_status=row_status,
+        )
+        run.attempts.append(stored)
+        await db.commit()
+    return stored
+
+
+async def _end_the_failed_run(run: _RunInHand, exc: Exception) -> dict[str, Any]:
+    """Record a failed run: what it had produced, then its row and its feed."""
+    redis_conn, db_session = run.ctx["redis"], run.ctx["db_session"]
+    job_id, job_uuid = run.job_id, run.job_uuid
+    app, core_settings = run.app, run.core_settings
+    # ── Error handling ────────────────────────────────────
+    # The error id is minted first: it is what the job row, the event and
+    # the log entry below are joined on, and it is the only handle a
+    # reader of any of the three is given.
+    error_id = uuid.uuid4().hex
+    tb = "".join(traceback.format_exception(exc))
+
+    logger.error(
+        "Analysis failed: job=%s error=%s: %s error_id=%s",
+        job_id,
+        type(exc).__name__,
+        exc,
+        error_id,
+        exc_info=exc,
+        extra={"job_id": job_id, "component": "pipeline", "error_id": error_id},
+    )
+    logger.error(
+        "Pipeline failure error_id=%s job=%s traceback=%s",
+        error_id,
+        job_id,
+        tb,
+        extra={"job_id": job_id, "error_id": error_id},
+    )
+
+    reason = failure_reason(exc, error_id)
+    run.failure = reason, error_id
+    if (
+        not run.completion_recorded
+        and run.result is not None
+        and job_uuid is not None
+        and await job_status_now(db_session, job_uuid) == "completed"
+    ):
+        # The completion committed and only its acknowledgement was lost:
+        # the complete report is stored, and an incomplete copy kept now
+        # would supersede it.
+        run.completion_recorded = True
+    noted = next((a.report_id for a in reversed(run.attempts) if a.note is not None), None)
+    if (
+        not run.completion_recorded
+        and noted is not None
+        and job_uuid is not None
+        and await report_row_exists(db_session, noted)
+    ):
+        # The job was no longer running and its report was stored under
+        # that note; only the commit's acknowledgement was lost. The report
+        # stands: an incomplete copy kept now would supersede it, and the
+        # row's own status (the operator's cancel) is not a failure to mark.
+        row_now = await job_status_now(db_session, job_uuid)
+        logger.error(
+            "Job %s: the report stored under its %s row is committed and only the "
+            "acknowledgement was lost (error_id=%s); it is kept as it is.",
+            job_id,
+            row_now,
+            error_id,
+            extra={"job_id": job_id, "error_id": error_id},
+        )
+        return {
+            "status": "not_running_at_completion",
+            "row_status": row_now,
+            "job_id": job_id,
+            "error_after_store": reason,
+        }
+    if run.completion_recorded:
+        # The report is stored and the row says ``completed``; a step after
+        # that (remembering the run, say) failed. The completion stands.
+        logger.error(
+            "Job %s failed after its completion was recorded (error_id=%s); the job "
+            "stays completed.",
+            job_id,
+            error_id,
+            extra={"job_id": job_id, "error_id": error_id},
+        )
+        return {"status": "completed", "job_id": job_id, "error_after_completion": reason}
+    if job_uuid is not None:
+        # A session of its own, always. The session this job read through
+        # was closed before the pipeline started, and the one that was
+        # writing when a failure happened is exactly the session that may
+        # be unusable — a backend killed under it leaves every statement
+        # on it raising ``PendingRollbackError``, which is how a run that
+        # failed came to publish its ``error`` event and still leave the
+        # row saying ``running``, with no error and no ``completed_at``,
+        # for as long as the worker stayed up.
+        # A report the report node finished is not lost because a later
+        # step failed: it is stored against this failed job, marked
+        # incomplete with where the run failed. Only when the graph itself
+        # raised — a report a finished run produced and the worker then
+        # refused (an absent analysis) is not a report to keep. Stored
+        # before the row turns ``failed``: a console that sees the terminal
+        # status fetches the report once, and must find it there. The keep
+        # never raises, so the row below is always marked.
+        built = getattr(app, "built_report", None) if app is not None else None
+        failed_step = getattr(app, "failed_step", None) if app is not None else None
+        # The graph returned and the worker failed on its way to the store:
+        # the result the graph returned is the report to keep, when it is
+        # one the completed path would have stored.
+        if (
+            not (built and failed_step)
+            and run.result is not None
+            and storable_after_graph(run.result, core_settings)
+        ):
+            built, failed_step = run.result, POST_GRAPH_STEP
+        if built and failed_step:
+            await keep_the_built_report(
+                db_session,
+                job_uuid=job_uuid,
+                job_id=job_id,
+                built=built,
+                container=getattr(app, "container", None),
+                note=kept_report_note(failed_step, exc, error_id),
+                transcript=run.transcript,
+                core_settings=core_settings,
+                override_keys=run.overrides,
+                hash_mismatch_reason=run.hash_mismatch_reason,
+                scale_record=_recorded(getattr(app, "container", None)),
+                sample_integrity=run.integrity,
+                pauses=run.pauses,
+            )
+        elif run.result is None and getattr(app, "latest_state", None):
+            # The graph raised part-way: what its completed steps produced is
+            # kept the way a stopped run's is, saying an error stopped it.
+            await keep_the_stopped_run(
+                db_session,
+                job_uuid=job_uuid,
+                job_id=job_id,
+                app=app,
+                note=stop_note(
+                    STOP_ERROR,
+                    seconds=max(0.0, job_clock() - run.started),
+                    where=f"in {failed_step or 'the graph'}",
+                    error=f"{type(exc).__name__}, error id {error_id}",
+                ),
+                transcript=run.transcript,
+                core_settings=core_settings,
+                override_keys=run.overrides,
+                hash_mismatch_reason=run.hash_mismatch_reason,
+                sample_integrity=run.integrity,
+                pauses=run.pauses,
+            )
+        await mark_job_failed(db_session, job_uuid, reason=reason, error_id=error_id)
+    else:
+        logger.warning(
+            "Cannot update job status: the job id did not parse (job_id=%s).",
+            job_id,
+            extra={"job_id": job_id},
+        )
+
+    # Do not leak tracebacks to clients — only emit an opaque error id
+    # that maps back to the structured log entries above.
+    await _publish_event(
+        redis_conn,
+        job_id,
+        "error",
+        {
+            "status": "failed",
+            "error_id": error_id,
+            "message": "Analysis failed. See server logs for details.",
+        },
+    )
+
+    return {"status": "failed", "error": reason}
+
+
 # ── Main analysis task ──────────────────────────────────────────
 
 
@@ -2772,6 +3534,8 @@ async def run_analysis(ctx: dict, job_id: str) -> dict[str, Any]:
     db_session: async_sessionmaker = ctx["db_session"]
 
     job_uuid: uuid.UUID | None = None  # set once the id parses; read by the failure path
+    # What the code ending this run needs of it, set below as it becomes known.
+    run = _RunInHand(ctx=ctx, job_id=job_id)
     app: Any = None  # released in the finally below, whichever way we leave
     # Declared here (rather than at the download site further down) so the
     # outer ``finally`` can always remove them, including on every early
@@ -2784,13 +3548,6 @@ async def run_analysis(ctx: dict, job_id: str) -> dict[str, Any]:
     # below removes every one of them, symmetric with today's single-path
     # cleanup.
     host_mirrors: list[Path] = []
-    # The copies' readings against the intake digest (``sample_integrity``).
-    _integrity: SampleIntegrity | None = None
-    # L2 (live-run finding): set below when an attached sandbox report's
-    # own claimed hash disagreed with the sample at upload time, so the
-    # degradation makes it into both run_summary and the report banner
-    # even though nothing in the pipeline itself reads the stored flag.
-    _report_hash_mismatch_reason: str | None = None
     # The task that keeps this job's owner heartbeat alive, cancelled by the
     # ``finally`` below so it cannot outlive the run it speaks for.
     owner_task: asyncio.Task | None = None
@@ -2799,17 +3556,7 @@ async def run_analysis(ctx: dict, job_id: str) -> dict[str, Any]:
     # the pipeline — and a stop note's "seconds into the run" is read off the
     # same clock from the same instant, so the two numbers cannot disagree.
     job_started = job_clock()
-    # The graph's result once it returned, so a failure on the way to the
-    # store keeps the report rather than discarding it (``storable_after_graph``).
-    post_graph_result: dict[str, Any] | None = None
-    # Set once the completion is committed: from then on nothing may record
-    # this job as failed.
-    completion_recorded = False
-    # The id of a report being stored under a job that was no longer running
-    # (``stored_after_note``): set before that store's commit, so a commit
-    # whose acknowledgement is lost can be told from one that never landed,
-    # by that report's own row and never by what a report of the job says.
-    stored_report_id: uuid.UUID | None = None
+    run.started = job_started
     # Registered here rather than above the session: this is the statement
     # before the ``try`` whose ``finally`` unregisters it, so there is no
     # window in which a raise leaves a buffer in the module-global map for
@@ -2823,7 +3570,7 @@ async def run_analysis(ctx: dict, job_id: str) -> dict[str, Any]:
         from app.models.sample import Sample
 
         try:
-            job_uuid = uuid.UUID(job_id)
+            job_uuid = run.job_uuid = uuid.UUID(job_id)
         except ValueError as exc:
             logger.error(f"Invalid job_id UUID: {job_id}", extra={"job_id": job_id})
             await _publish_event(redis_conn, job_id, "error", {"message": "Invalid job ID"})
@@ -3043,7 +3790,7 @@ async def run_analysis(ctx: dict, job_id: str) -> dict[str, Any]:
         logger.info(f"Job status -> running: {job_id}", extra={"job_id": job_id})
 
         # ── 3. Run the pipeline ──────────────────────────────
-        start_time = time.time()
+        start_time = run.start_time = time.time()
 
         from malspark.app import MalsparkApp
 
@@ -3057,6 +3804,7 @@ async def run_analysis(ctx: dict, job_id: str) -> dict[str, Any]:
         # The plugin set this job runs with: the stored list read with its
         # settings, loaded off the event loop before the settings are built.
         await asyncio.to_thread(take_the_job_plugin_set, overrides)
+        run.overrides = overrides
 
         # Settings the model refuses fail the job, loudly and before any
         # pipeline starts. This used to retry on all shipped defaults, which
@@ -3116,6 +3864,7 @@ async def run_analysis(ctx: dict, job_id: str) -> dict[str, Any]:
         # ``runtime_config`` today; if it ever needs core config it must
         # install its own.
         install_settings(core_settings)
+        run.core_settings = core_settings
         remember_configured_secrets(core_settings)
         # What each server declared of its tools, kept, read before anything
         # decides by it, and a block pointed elsewhere forgets the last one's
@@ -3189,7 +3938,7 @@ async def run_analysis(ctx: dict, job_id: str) -> dict[str, Any]:
         # so they can be written to ``agent_messages`` when the run
         # finishes — the live feed and the permanent record are one list,
         # not two derivations that can drift.
-        transcript: list[dict[str, Any]] = []
+        transcript = run.transcript
         from malspark.core import memprobe
 
         memprobe.reset()
@@ -3222,6 +3971,7 @@ async def run_analysis(ctx: dict, job_id: str) -> dict[str, Any]:
                 recorder=transcript,
             ),
         )
+        run.app = app
         # Listed above, where a listing was due: the run lists nothing again.
         app.servers_listed = True
         # What the run shortens, blanks or drops from a ledger entry's answer
@@ -3249,9 +3999,9 @@ async def run_analysis(ctx: dict, job_id: str) -> dict[str, Any]:
             # report accepted unread claims no target to compare: the run says
             # it was read unread instead.
             if _attached_format == UNREAD_FORMAT:
-                _report_hash_mismatch_reason = UNREAD_RUN_REASON
+                run.hash_mismatch_reason = UNREAD_RUN_REASON
             elif _attached_hash_matches is False:
-                _report_hash_mismatch_reason = (
+                run.hash_mismatch_reason = (
                     "uploaded sandbox report's target hash differs from the sample"
                 )
                 logger.warning(
@@ -3309,7 +4059,7 @@ async def run_analysis(ctx: dict, job_id: str) -> dict[str, Any]:
         # Announce which analysts are about to run so the frontend can show
         # them. The active profile, not the class registry: a job that runs
         # four analysts must not announce three.
-        registered_agents = app.container.analyst_keys()
+        registered_agents = run.registered_agents = app.container.analyst_keys()
         await _publish_event(
             redis_conn,
             job_id,
@@ -3338,149 +4088,113 @@ async def run_analysis(ctx: dict, job_id: str) -> dict[str, Any]:
                 {"agent": agent_name, "phase": "waiting"},
             )
 
-        # Download sample from MinIO for sandbox submission
+        # Download sample from MinIO: nothing runs without it, so a sample that
+        # cannot be read fails the job here, before any model is called.
         # (temp_path / host_mirrors are declared above, before the early
         # returns, so the outer finally can always find them)
         static_sample_path: str | None = None
         static_sample_paths: dict[str, str] = {}
         server_sample_paths: dict[str, str] = {}
-        try:
-            from app.services import object_store
-
-            minio_client = object_store.client()
-            # Re-derive the storage path from the sha256 instead of trusting
-            # the value in the DB row (defence in depth against tampering).
-            derived_path = f"samples/{sample_sha256[:2]}/{sample_sha256}"
-            if sample_storage_path != derived_path:
-                logger.warning(
-                    "Sample storage_path drift detected: db=%s expected=%s",
-                    sample_storage_path,
-                    derived_path,
-                )
-            # Preserve the original filename extension so the sandbox
-            # backend can pick the right VM profile from the suffix
-            # (``.elf`` → Linux, ``.exe`` → Windows, etc.). Otherwise
-            # the bare sha256 would be treated as an unknown blob.
-            # The suffix only where it is plain (``sample_files.safe_suffix``):
-            # it names every copy a tool is handed.
-            from app.worker.sample_files import safe_suffix
-
-            _orig_ext = safe_suffix(sample_filename)
-            # Use the Defender-excluded upload tmp dir instead of the
-            # system temp dir. See ``APISettings.upload_temp_dir``.
-            # ``.resolve()`` is critical here — an ELF smoke test
-            # produced a relative ``data\uploads\.tmp\<sha>.elf`` path
-            # which then broke the sandbox client's submit path with
-            # ``[Errno 22] Invalid argument`` when its httpx coroutine
-            # opened the path from a different CWD. The fix is to
-            # resolve once at use-site so every downstream consumer
-            # (sandbox submit, Ghidra container path map, sandbox
-            # uploader) receives an absolute path.
-            from app.worker import sample_files
-
-            _worker_tmp = sample_files.temp_dir()
-            temp_path = str(_worker_tmp / f"{sample_sha256}{_orig_ext}")
-            # In a thread: the client is synchronous, and this loop is also
-            # carrying the job's heartbeat, its cancellation poller and every
-            # event the pipeline publishes. A slow store would stop all three
-            # for the length of the download.
-            # 0o600 on the file (``object_store.download``); the parent dir
-            # is already 0o700 (owner-only) via ``sample_files.temp_dir()``,
-            # so this file is unreachable to anyone but the worker's own user
-            # either way.
-            # Held for this job (``sample_files.hold_copy``): the name is the
-            # sample's, so a second job on the same sample reaches it too, and
-            # neither job's end may take it from the other.
-            await asyncio.to_thread(
-                sample_files.hold_copy,
-                Path(temp_path),
-                canonical_job_id(job_id),
-                lambda target: object_store.download(minio_client, derived_path, str(target)),
-            )
-            logger.info(
-                "Downloaded sample from MinIO: %s -> %s",
-                sample_storage_path,
-                temp_path,
-                extra={"job_id": job_id, "component": "minio"},
-            )
-
-            # Every sample used to be mirrored into
-            # ``<samples_dir>/.work/<sha256><ext>`` for the Ghidra
-            # container unconditionally. Provider capabilities turned
-            # that into a capability read: a
-            # capa/YARA or radare2 provider reads the bytes in place and
-            # needs no copy at all, so ``mirror_target_for`` asks the
-            # configured static provider first and returns None when it
-            # has nothing to mirror. When it does, the container-visible
-            # path still mirrors the bind mount in
-            # docker/docker-compose.yml (``../data/samples:/data/samples``).
-            #
-            # The mirror is a private
-            # 0o600 copy under a 0o700 ``.work`` subdirectory of
-            # ``samples_dir`` — never the operator's own corpus directory
-            # itself — and is removed by the ``finally`` below when the
-            # job ends, whichever way it ends.
-            # The mirror runs once per distinct static provider host path;
-            # ``mirror_static_samples`` is the tested unit for that loop,
-            # including the dedup that keeps two providers sharing one
-            # host path (e.g. Ghidra and a co-located r2mcp) from copying
-            # the sample twice — see test_worker_profile_mirror.py.
-            # Off the loop: a copy of a large sample onto a slow volume stopped
-            # the heartbeat and every other coroutine of this worker.
-            new_mirrors, new_sample_paths = await asyncio.to_thread(
-                functools.partial(
-                    mirror_static_samples,
-                    app.container,
-                    temp_path=temp_path,
-                    sha256=sample_sha256,
-                    extension=_orig_ext,
-                    copy_fn=functools.partial(
-                        sample_files.held_copy, job_id=canonical_job_id(job_id)
-                    ),
-                    job_id=job_id,
-                )
-            )
-            host_mirrors.extend(new_mirrors)
-            static_sample_paths.update(new_sample_paths)
-            # And for each tool server that declares a mount of its own, a
-            # copy under it, whichever agent its tools are bound to.
-            server_mirrors, server_sample_paths = await asyncio.to_thread(
-                functools.partial(
-                    mirror_server_samples,
-                    app.container,
-                    temp_path=temp_path,
-                    sha256=sample_sha256,
-                    extension=_orig_ext,
-                    copy_fn=functools.partial(
-                        sample_files.held_copy, job_id=canonical_job_id(job_id)
-                    ),
-                    job_id=job_id,
-                    already=host_mirrors,
-                )
-            )
-            host_mirrors.extend(server_mirrors)
-            static_sample_path = global_mirror_path(
-                static_sample_paths, app.container.config.static
-            )
-        except object_store.StoreNotPrivate:
-            # A bucket anyone can read: the job stops here, said, rather than
-            # running on without its sample (``object_store.require_private``).
-            raise StatedFailure(object_store.StoreNotPrivate.detail) from None
-        except Exception as exc:
+        # Re-derive the storage path from the sha256 instead of trusting
+        # the value in the DB row (defence in depth against tampering).
+        derived_path = f"samples/{sample_sha256[:2]}/{sample_sha256}"
+        if sample_storage_path != derived_path:
             logger.warning(
-                "Failed to download sample from MinIO: %s. Sandbox submission skipped.",
-                exc,
-                extra={"job_id": job_id, "component": "minio"},
+                "Sample storage_path drift detected: db=%s expected=%s",
+                sample_storage_path,
+                derived_path,
             )
-            temp_path = None
+        # Preserve the original filename extension so the sandbox
+        # backend can pick the right VM profile from the suffix
+        # (``.elf`` → Linux, ``.exe`` → Windows, etc.). Otherwise
+        # the bare sha256 would be treated as an unknown blob.
+        # The suffix only where it is plain (``sample_files.safe_suffix``):
+        # it names every copy a tool is handed.
+        from app.worker.sample_files import safe_suffix
+
+        _orig_ext = safe_suffix(sample_filename)
+        # Use the Defender-excluded upload tmp dir instead of the
+        # system temp dir. See ``APISettings.upload_temp_dir``.
+        # ``.resolve()`` is critical here — an ELF smoke test
+        # produced a relative ``data\uploads\.tmp\<sha>.elf`` path
+        # which then broke the sandbox client's submit path with
+        # ``[Errno 22] Invalid argument`` when its httpx coroutine
+        # opened the path from a different CWD. The fix is to
+        # resolve once at use-site so every downstream consumer
+        # (sandbox submit, Ghidra container path map, sandbox
+        # uploader) receives an absolute path.
+        from app.worker import sample_files
+
+        _worker_tmp = sample_files.temp_dir()
+        temp_path = str(_worker_tmp / f"{sample_sha256}{_orig_ext}")
+        await download_the_sample(Path(temp_path), derived_path, job_id=job_id)
+        logger.info(
+            "Downloaded sample from MinIO: %s -> %s",
+            sample_storage_path,
+            temp_path,
+            extra={"job_id": job_id, "component": "minio"},
+        )
+
+        # Every sample used to be mirrored into
+        # ``<samples_dir>/.work/<sha256><ext>`` for the Ghidra
+        # container unconditionally. Provider capabilities turned
+        # that into a capability read: a
+        # capa/YARA or radare2 provider reads the bytes in place and
+        # needs no copy at all, so ``mirror_target_for`` asks the
+        # configured static provider first and returns None when it
+        # has nothing to mirror. When it does, the container-visible
+        # path still mirrors the bind mount in
+        # docker/docker-compose.yml (``../data/samples:/data/samples``).
+        #
+        # The mirror is a private
+        # 0o600 copy under a 0o700 ``.work`` subdirectory of
+        # ``samples_dir`` — never the operator's own corpus directory
+        # itself — and is removed by the ``finally`` below when the
+        # job ends, whichever way it ends.
+        # The mirror runs once per distinct static provider host path;
+        # ``mirror_static_samples`` is the tested unit for that loop,
+        # including the dedup that keeps two providers sharing one
+        # host path (e.g. Ghidra and a co-located r2mcp) from copying
+        # the sample twice — see test_worker_profile_mirror.py.
+        # Off the loop: a copy of a large sample onto a slow volume stopped
+        # the heartbeat and every other coroutine of this worker.
+        new_mirrors, new_sample_paths = await asyncio.to_thread(
+            functools.partial(
+                mirror_static_samples,
+                app.container,
+                temp_path=temp_path,
+                sha256=sample_sha256,
+                extension=_orig_ext,
+                copy_fn=functools.partial(sample_files.held_copy, job_id=canonical_job_id(job_id)),
+                job_id=job_id,
+            )
+        )
+        host_mirrors.extend(new_mirrors)
+        static_sample_paths.update(new_sample_paths)
+        # And for each tool server that declares a mount of its own, a
+        # copy under it, whichever agent its tools are bound to.
+        server_mirrors, server_sample_paths = await asyncio.to_thread(
+            functools.partial(
+                mirror_server_samples,
+                app.container,
+                temp_path=temp_path,
+                sha256=sample_sha256,
+                extension=_orig_ext,
+                copy_fn=functools.partial(sample_files.held_copy, job_id=canonical_job_id(job_id)),
+                job_id=job_id,
+                already=host_mirrors,
+            )
+        )
+        host_mirrors.extend(server_mirrors)
+        static_sample_path = global_mirror_path(static_sample_paths, app.container.config.static)
         if temp_path:
-            _integrity = SampleIntegrity(
+            run.integrity = SampleIntegrity(
                 sample_sha256,
                 copies_of(temp_path, host_mirrors),
                 size=sample_size,
                 job_id=job_id,
             )
-            await _integrity.started()
+            await run.integrity.started()
 
         # Execute the asynchronous pipeline natively to
         # avoid "Event loop is closed" errors caused by threading mismatches.
@@ -3640,8 +4354,9 @@ async def run_analysis(ctx: dict, job_id: str) -> dict[str, Any]:
                     transcript=transcript,
                     core_settings=core_settings,
                     override_keys=overrides,
-                    hash_mismatch_reason=_report_hash_mismatch_reason,
-                    sample_integrity=_integrity,
+                    hash_mismatch_reason=run.hash_mismatch_reason,
+                    sample_integrity=run.integrity,
+                    pauses=run.pauses,
                 )
                 if _kind == STOP_SHUTDOWN:
                     # A shutdown is waited on by ``docker stop``, whose grace
@@ -3657,7 +4372,18 @@ async def run_analysis(ctx: dict, job_id: str) -> dict[str, Any]:
                             extra={"job_id": job_id, "component": "report"},
                         )
                 else:
-                    await _keep
+                    # A shutdown that arrives now waits for it, as it does for
+                    # a finished run's store.
+                    await through_a_shutdown(
+                        _keep,
+                        grace=STOP_KEEP_GRACE,
+                        what="Keeping the stopped run",
+                        job_id=job_id,
+                        abandoned=functools.partial(
+                            mark_job_stopped, db_session, job_uuid, kind=_kind, note=_note
+                        ),
+                        abandon_grace=PIPELINE_STOP_GRACE,
+                    )
             if _kind == STOP_CANCEL:
                 await _publish_event(
                     redis_conn,
@@ -3665,8 +4391,6 @@ async def run_analysis(ctx: dict, job_id: str) -> dict[str, Any]:
                     "cancelled",
                     {"stopped": _stopped, "seconds_into_run": round(_into, 1)},
                 )
-                if job_uuid is not None:
-                    await mark_job_cancelled(db_session, job_uuid, reason=_note)
             else:
                 await _publish_event(
                     redis_conn,
@@ -3680,10 +4404,8 @@ async def run_analysis(ctx: dict, job_id: str) -> dict[str, Any]:
                         "message": _note,
                     },
                 )
-                if job_uuid is not None:
-                    await mark_job_failed(
-                        db_session, job_uuid, reason=_note, error_id=uuid.uuid4().hex
-                    )
+            if job_uuid is not None:
+                await mark_job_stopped(db_session, job_uuid, kind=_kind, note=_note)
             # How this job ends depends on who stopped what. The operator's
             # cancel, the job timeout and an unexplained cancellation reach the
             # pipeline task, not this one: nothing outside is waiting for a ``CancelledError`` here,
@@ -3714,411 +4436,17 @@ async def run_analysis(ctx: dict, job_id: str) -> dict[str, Any]:
                 await heartbeat_task
             except asyncio.CancelledError:
                 pass
-        post_graph_result = pipeline_result
-
-        # Announce that all analysts have finished (pipeline -> negotiation phase)
-        for agent_name in registered_agents:
-            await _publish_event(
-                redis_conn,
-                job_id,
-                "agent_progress",
-                {"agent": agent_name, "phase": "done"},
-            )
-        await _publish_event(redis_conn, job_id, "phase_change", {"phase": "negotiation"})
-
-        elapsed = time.time() - start_time
-        logger.info(
-            f"Pipeline completed in {elapsed:.1f}s: job={job_id}",
-            extra={"job_id": job_id, "duration_ms": round(elapsed * 1000)},
+        # From here the run is paid for: storing its result is one unit that a
+        # shutdown waits for (``_kept_through_a_shutdown``).
+        run.result = pipeline_result
+        return await _kept_through_a_shutdown(
+            run, _end_the_finished_run(run), "Storing the finished run"
         )
-
-        # A run in which no analyst answered and the judge never answered
-        # is not a degraded analysis, it is an absent one. Saving a report
-        # for it would publish a verdict and a confidence drawn from
-        # nothing, which is what a provider that refused every request
-        # produced: "completed", Suspicious, 0.0, no evidence and no error
-        # for the operator to act on. Raised rather than handled here so
-        # the one failure path below marks the job, records the message and
-        # persists nothing.
-        absent = absent_analysis_message(pipeline_result)
-        if absent:
-            raise AbsentAnalysisError(absent)
-
-        # Persistence phase begins — the worker is about to insert
-        # the report and findings into Postgres. Live consumers use
-        # this to switch the UI into a "saving results" state.
-        await _publish_event(redis_conn, job_id, "phase_change", {"phase": "reporting"})
-
-        # ── 4. Build the report ──────────────────────────────
-        # Every entry the job's counter issued is on the ledger that is
-        # stored, including what no node drained (``with_undrained_evidence``);
-        # gathered before the run summary below counts the ledger.
-        from malspark.pipeline.state import with_undrained_evidence
-
-        pipeline_result = with_undrained_evidence(pipeline_result, getattr(app, "container", None))
-        post_graph_result = pipeline_result
-        # The enrichment job queued after a stored report is named in its
-        # disclosure block, with what it may reach, so that block never says
-        # nothing left the machine while a lookup is still to come.
-        stix_bundle_for_persist, _run_summary = _report_inputs(
-            pipeline_result,
-            core_settings=core_settings,
-            override_keys=overrides,
-            hash_mismatch_reason=_report_hash_mismatch_reason,
-            scale_record=_recorded(getattr(app, "container", None), pipeline_result),
-            sample_integrity=await ended_record(_integrity),
-            sandbox_target=sandbox_target_of(getattr(app, "container", None)),
-            isolated_memory=getattr(getattr(app, "container", None), "isolated_memory", False)
-            is True,
-            enrichment=(
-                await enrichment_plan(core_settings)
-                if pipeline_result.get("malware_report")
-                else None
-            ),
-        )
-        _end_the_token_ledger(getattr(app, "container", None))
-
-        # A pipeline that produced no report is a failed run, not a
-        # completed one with nothing in it (L15, security hardening):
-        # ``report_node`` returns ``{"report_error": "<type>: <msg>"}``
-        # instead of a ``malware_report`` when the deterministic build
-        # raised. Surface that message through the same failure path
-        # every other pipeline exception takes, below.
-        #
-        # A missing ``malware_report`` is not on its own evidence of a
-        # failure, though: with ``reporting.enabled = False`` the graph
-        # routes judge -> END and never runs the report node at all
-        # (``pipeline/builder.py``, ``pipeline/state.py``), so
-        # ``malware_report`` stays ``None`` by design on every run. Only
-        # fail the job when the report node actually raised
-        # (``report_error`` present) or reporting was expected to run
-        # for this job and did not produce one.
-        _report_error = pipeline_result.get("report_error")
-        if _report_error or (
-            core_settings.reporting.enabled and not pipeline_result.get("malware_report")
-        ):
-            logger.error(
-                "Pipeline produced no report: job=%s report_error=%s",
-                job_id,
-                _report_error,
-                extra={"job_id": job_id},
-            )
-            raise RuntimeError(_report_error or "pipeline produced no report")
-
-        # ── 4a. Save the report and everything that cites it ─
-        # The run's own writes, in one short transaction of their own,
-        # opened only now that the models have stopped. The report, the
-        # per-agent findings, the evidence ledger, the transcript and the
-        # completion go together because the report's sections cite the
-        # ledger's ids and a reader who is told the job completed then goes
-        # looking for them: a report whose citations resolve to nothing, or
-        # a "completed" row with no report under it, is worse than one more
-        # run of the analysis.
-        # The technique column is read off a render of the report before the
-        # transaction opens, on a worker thread (``_technique_column``).
-        _techniques = await _technique_column(pipeline_result)
-        async with db_session() as db:
-            # ── 5. Mark job complete ─────────────────────────────
-            # First in the transaction, so the row is held until the report
-            # under it commits: a cancel that arrives meanwhile waits for the
-            # commit and then finds the job completed, instead of the two
-            # overwriting each other.
-            # Use Python ``datetime.now(UTC)`` instead of Postgres ``NOW()``.
-            # ``func.now()`` resolves to ``transaction_timestamp()`` which is
-            # the START of the current transaction — that equals
-            # ``started_at`` and produces a 0-second ``completed_at`` even
-            # for a 20-minute pipeline. ``duration_seconds`` is computed in
-            # Python anyway so a single clock source is correct.
-            now = datetime.now(UTC)
-            # The status travels in the statement rather than on a loaded
-            # row: this session has never seen the job row, and the one that
-            # read it was closed before the pipeline started. Only a row this
-            # run still owns is completed: its running row, or the one the
-            # orphan sweep took from it (``swept_while_running``). An
-            # operator's cancel that landed first stands.
-            done: dict[str, Any] = dict(
-                status="completed",
-                completed_at=now,
-                # Round to one decimal so sub-second jobs (~0.7s) don't
-                # collapse to zero; the column is ``Numeric(10,2)`` so
-                # fractional values survive the round-trip.
-                duration_seconds=round(float(elapsed), 1),
-            )
-            completion = await db.execute(
-                update(AnalysisJob)
-                .where(AnalysisJob.id == job_uuid, AnalysisJob.status == "running")
-                .values(**done)
-            )
-            if completion_missed(completion):
-                # The sweep's message goes with its ``failed``.
-                completion = await db.execute(
-                    update(AnalysisJob)
-                    .where(AnalysisJob.id == job_uuid, swept_while_running())
-                    .values(**done, error_message=None)
-                )
-                if not completion_missed(completion):
-                    logger.warning(
-                        "Job %s had been marked failed by the orphan sweep while it ran "
-                        "(its owner heartbeat lapsed); its finished run completes it.",
-                        job_id,
-                        extra={"job_id": job_id, "component": "lifecycle"},
-                    )
-            row_status: str | None = None
-            stored_note: str | None = None
-            if completion_missed(completion):
-                # The row moved on while the report was being built: an
-                # operator's cancel, most likely. Its status stands, and the
-                # report the run finished is stored under it saying so.
-                row_status = await job_status_in(db, job_uuid)
-                stored_note = stored_after_note(row_status)
-                _run_summary = {
-                    **_run_summary,
-                    "degraded_mode": True,
-                    "degradation_reasons": [
-                        *(_run_summary.get("degradation_reasons") or []),
-                        stored_note,
-                    ],
-                }
-            report = await _store_the_report(
-                db,
-                job_uuid=job_uuid,
-                job_id=job_id,
-                pipeline_result=pipeline_result,
-                stix_bundle=stix_bundle_for_persist,
-                run_summary=_run_summary,
-                transcript=transcript,
-                incomplete_reason=stored_note,
-                core_settings=core_settings,
-                spill=_job_spill(app.container),
-                technique_column=_techniques,
-            )
-            if stored_note is not None:
-                stored_report_id = report.id
-            await db.commit()
-            # Read off the report while its session is still open, so nothing
-            # below can send this function back to the database for a value.
-            report_uuid = report.id
-            report_verdict = report.verdict
-            report_confidence = report.overall_confidence
-            report_has_malware_report = bool(report.malware_report)
-
-        if stored_note is not None:
-            # Not announced as completed, nor remembered, nor enriched: the
-            # job is what its row says. The feed is told where the report went.
-            logger.warning(
-                "Job %s was %s when its report was stored (report=%s); its status was "
-                "left as it was and the run is not announced as completed.",
-                job_id,
-                row_status or "gone",
-                report_uuid,
-                extra={"job_id": job_id, "component": "lifecycle"},
-            )
-            await _publish_event(
-                redis_conn,
-                job_id,
-                "status_change",
-                {"status": row_status, "report_id": str(report_uuid), "note": stored_note},
-            )
-            return {
-                "status": "not_running_at_completion",
-                "row_status": row_status,
-                "job_id": job_id,
-                "report_id": str(report_uuid),
-            }
-        completion_recorded = True
-
-        await _publish_event(
-            redis_conn,
-            job_id,
-            "completed",
-            {
-                "status": "completed",
-                "verdict": report_verdict,
-                "confidence": report_confidence,
-                "duration_seconds": int(elapsed),
-                "report_id": str(report_uuid),
-            },
-        )
-
-        logger.info(
-            f"Job completed: job={job_id} verdict={report_verdict} duration={int(elapsed)}s",
-            extra={"job_id": job_id, "component": "lifecycle"},
-        )
-
-        # The job is recorded as completed and announced: the long-term-memory
-        # case its judge built, and the function hashes it filed under the
-        # judge's family, may now teach the next run. Written here and not by
-        # the judge, so a job that fails after its judge leaves neither behind;
-        # after the ``completed`` event, so a slow store never holds the
-        # console's completion back. Off the loop: the store may be Qdrant.
-        await asyncio.to_thread(app.remember_the_run)
-
-        # ── 6. Auto-enqueue threat-intel enrichment ───────────────
-        # The enrichment job is post-hoc; pipeline latency is unaffected.
-        # ARQ enforces the unique ``_job_id`` so duplicate triggers
-        # (e.g. operator also calling /enrich manually) are coalesced.
-        if await runtime_config.get("enrichment_enabled") and report_has_malware_report:
-            try:
-                arq_pool = ctx.get("arq_pool")
-                if arq_pool is None:
-                    from arq.connections import ArqRedis
-
-                    arq_pool = ArqRedis(connection_pool=redis_conn.connection_pool)
-                from app.worker.enrich_worker import enqueue_enrichment
-
-                await enqueue_enrichment(arq_pool, report_uuid)
-                logger.info(
-                    "enrich: queued report=%s",
-                    report_uuid,
-                    extra={"job_id": job_id, "component": "enrich"},
-                )
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("enrich: enqueue failed (%s).", exc)
-
-        return {
-            "status": "completed",
-            "verdict": report_verdict,
-            "confidence": report_confidence,
-            "duration_seconds": int(elapsed),
-        }
 
     except Exception as exc:
-        # ── Error handling ────────────────────────────────────
-        # The error id is minted first: it is what the job row, the event and
-        # the log entry below are joined on, and it is the only handle a
-        # reader of any of the three is given.
-        error_id = uuid.uuid4().hex
-        tb = traceback.format_exc()
-
-        logger.error(
-            "Analysis failed: job=%s error=%s: %s error_id=%s",
-            job_id,
-            type(exc).__name__,
-            exc,
-            error_id,
-            exc_info=True,
-            extra={"job_id": job_id, "component": "pipeline", "error_id": error_id},
+        return await _kept_through_a_shutdown(
+            run, _end_the_failed_run(run, exc), "Recording the failed run"
         )
-        logger.error(
-            "Pipeline failure error_id=%s job=%s traceback=%s",
-            error_id,
-            job_id,
-            tb,
-            extra={"job_id": job_id, "error_id": error_id},
-        )
-
-        reason = failure_reason(exc, error_id)
-        if (
-            not completion_recorded
-            and post_graph_result is not None
-            and job_uuid is not None
-            and await job_status_now(db_session, job_uuid) == "completed"
-        ):
-            # The completion committed and only its acknowledgement was lost:
-            # the complete report is stored, and an incomplete copy kept now
-            # would supersede it.
-            completion_recorded = True
-        if (
-            not completion_recorded
-            and stored_report_id is not None
-            and job_uuid is not None
-            and await report_row_exists(db_session, stored_report_id)
-        ):
-            # The job was no longer running and its report was stored under
-            # that note; only the commit's acknowledgement was lost. The report
-            # stands: an incomplete copy kept now would supersede it, and the
-            # row's own status (the operator's cancel) is not a failure to mark.
-            row_now = await job_status_now(db_session, job_uuid)
-            logger.error(
-                "Job %s: the report stored under its %s row is committed and only the "
-                "acknowledgement was lost (error_id=%s); it is kept as it is.",
-                job_id,
-                row_now,
-                error_id,
-                extra={"job_id": job_id, "error_id": error_id},
-            )
-            return {
-                "status": "not_running_at_completion",
-                "row_status": row_now,
-                "job_id": job_id,
-                "error_after_store": reason,
-            }
-        if completion_recorded:
-            # The report is stored and the row says ``completed``; a step after
-            # that (remembering the run, say) failed. The completion stands.
-            logger.error(
-                "Job %s failed after its completion was recorded (error_id=%s); the job "
-                "stays completed.",
-                job_id,
-                error_id,
-                extra={"job_id": job_id, "error_id": error_id},
-            )
-            return {"status": "completed", "job_id": job_id, "error_after_completion": reason}
-        if job_uuid is not None:
-            # A session of its own, always. The session this job read through
-            # was closed before the pipeline started, and the one that was
-            # writing when a failure happened is exactly the session that may
-            # be unusable — a backend killed under it leaves every statement
-            # on it raising ``PendingRollbackError``, which is how a run that
-            # failed came to publish its ``error`` event and still leave the
-            # row saying ``running``, with no error and no ``completed_at``,
-            # for as long as the worker stayed up.
-            # A report the report node finished is not lost because a later
-            # step failed: it is stored against this failed job, marked
-            # incomplete with where the run failed. Only when the graph itself
-            # raised — a report a finished run produced and the worker then
-            # refused (an absent analysis) is not a report to keep. Stored
-            # before the row turns ``failed``: a console that sees the terminal
-            # status fetches the report once, and must find it there. The keep
-            # never raises, so the row below is always marked.
-            built = getattr(app, "built_report", None) if app is not None else None
-            failed_step = getattr(app, "failed_step", None) if app is not None else None
-            # The graph returned and the worker failed on its way to the store:
-            # the result the graph returned is the report to keep, when it is
-            # one the completed path would have stored.
-            if (
-                not (built and failed_step)
-                and post_graph_result is not None
-                and storable_after_graph(post_graph_result, core_settings)
-            ):
-                built, failed_step = post_graph_result, POST_GRAPH_STEP
-            if built and failed_step:
-                await keep_the_built_report(
-                    db_session,
-                    job_uuid=job_uuid,
-                    job_id=job_id,
-                    built=built,
-                    container=getattr(app, "container", None),
-                    note=kept_report_note(failed_step, exc, error_id),
-                    transcript=transcript,
-                    core_settings=core_settings,
-                    override_keys=overrides,
-                    hash_mismatch_reason=_report_hash_mismatch_reason,
-                    scale_record=_recorded(getattr(app, "container", None)),
-                    sample_integrity=_integrity,
-                )
-            await mark_job_failed(db_session, job_uuid, reason=reason, error_id=error_id)
-        else:
-            logger.warning(
-                "Cannot update job status: the job id did not parse (job_id=%s).",
-                job_id,
-                extra={"job_id": job_id},
-            )
-
-        # Do not leak tracebacks to clients — only emit an opaque error id
-        # that maps back to the structured log entries above.
-        await _publish_event(
-            redis_conn,
-            job_id,
-            "error",
-            {
-                "status": "failed",
-                "error_id": error_id,
-                "message": "Analysis failed. See server logs for details.",
-            },
-        )
-
-        return {"status": "failed", "error": reason}
 
     finally:
         # Everything this block does is wrapped again, because the one
@@ -4860,6 +5188,9 @@ async def startup(ctx: dict) -> None:
         settings.database_url,
         pool_size=5,
         max_overflow=10,
+        # A connection the server closed while it sat in the pool is replaced
+        # before a statement is sent on it, not after one is lost.
+        pool_pre_ping=True,
     )
     ctx["db_session"] = async_sessionmaker(engine, expire_on_commit=False)
     # An empty audit anchor is given the current head, beside the start.
@@ -5116,9 +5447,11 @@ async def _supersede_previous_report(db: Any, job_id: Any) -> None:
     one flush puts two rows with the same ``job_id`` in the same statement
     batch and collides exactly as before.
 
-    Never raises. The analysis is already finished by the time this runs, and a
-    failed pre-check must not be the thing that loses its result — the insert
-    below will surface any real problem on its own.
+    Raises only a lost connection, which the caller waits out before it stores
+    anything (``store_through_an_outage``). The analysis is already finished by
+    the time this runs, and any other failed pre-check must not be the thing
+    that loses its result — the insert below will surface any real problem on
+    its own.
     """
     try:
         from app.models.evidence import EvidenceEntry
@@ -5154,6 +5487,8 @@ async def _supersede_previous_report(db: Any, job_id: Any) -> None:
         await db.delete(existing)
         await db.flush()
     except Exception as exc:  # noqa: BLE001
+        if connection_lost(exc):
+            raise
         logger.warning("Could not check for a previous report on job %s (%s).", job_id, exc)
 
 

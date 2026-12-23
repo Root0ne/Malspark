@@ -17,7 +17,6 @@ the download went.
 from __future__ import annotations
 
 import asyncio
-import logging
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -27,6 +26,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 import pytest_asyncio
 
+from app.worker import analysis_worker as worker_module
 from app.worker.analysis_worker import (
     _OWNED_JOBS,
     JOB_OWNER_TTL_SECONDS,
@@ -70,9 +70,9 @@ def _object_store(tmp_path: Path):
 
     Every path below runs the download for real, so it is stubbed here rather
     than left to whatever is listening on the host: on this machine MinIO is
-    up and the download succeeds, in CI it is not and the run takes its
-    "Sandbox submission skipped" path, and the two differ by a session. A test
-    that depends on which one it got is a test of the deployment it ran on.
+    up and the download succeeds, in CI it is not and the job fails for want of
+    its sample. A test that depends on which one it got is a test of the
+    deployment it ran on.
     """
     from app import config as api_config
 
@@ -93,7 +93,7 @@ def _object_store(tmp_path: Path):
 
 
 def _unreachable_object_store():
-    """The CI shape: nothing is listening, and the run says so and carries on."""
+    """Nothing is listening where the object store should be."""
     return patch("minio.Minio", side_effect=ConnectionError("no object store here"))
 
 
@@ -231,24 +231,45 @@ async def test_the_reads_are_settled_before_the_pipeline(redis_stub: MagicMock) 
 
 
 @pytest.mark.asyncio
-async def test_the_reads_are_settled_when_the_object_store_is_unreachable(
+async def test_the_reads_are_settled_when_the_download_had_to_be_retried(
     redis_stub: MagicMock,
-    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The path CI takes: no object store, so the run skips the download.
+    """A store that answers late costs a wait, and no session is held open through it."""
 
-    It opens a session more or fewer than the reachable case — which is what
-    made a count fail there and pass here — and the invariant is the same.
-    """
-    with _unreachable_object_store(), caplog.at_level(logging.WARNING):
+    class _AnswersLate(_FakeMinioClient):
+        refused = 0
+
+        def fget_object(self, bucket: str, object_name: str, file_path: str) -> None:
+            if self.refused < 2:
+                self.refused += 1
+                raise ConnectionError("no object store here yet")
+            super().fget_object(bucket, object_name, file_path)
+
+    store = _AnswersLate()
+    monkeypatch.setattr(worker_module, "SAMPLE_READ_PAUSES", (0.0, 0.0, 0.0))
+    with patch("minio.Minio", return_value=store):
         result, factory, at_pipeline_time = await _run_and_watch_the_boundary(redis_stub)
 
-    # The run really did take the other path, rather than quietly finding an
-    # object store somewhere.
-    assert any("Sandbox submission skipped" in record.message for record in caplog.records)
+    assert store.refused == 2, "the run really did take the other path"
     assert result["status"] == "completed"
     assert at_pipeline_time and at_pipeline_time[0] >= 1
     assert len(factory.sessions) > at_pipeline_time[0]
+    assert_every_session_has_ended(factory)
+
+
+@pytest.mark.asyncio
+async def test_every_session_is_settled_when_the_object_store_is_unreachable(
+    redis_stub: MagicMock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No sample, no run: the job fails before the pipeline, holding nothing open."""
+    monkeypatch.setattr(worker_module, "SAMPLE_READ_PAUSES", (0.0, 0.0, 0.0))
+    with _unreachable_object_store():
+        result, factory, at_pipeline_time = await _run_and_watch_the_boundary(redis_stub)
+
+    assert result["status"] == "failed"
+    assert at_pipeline_time == [], "the pipeline never started"
     assert_every_session_has_ended(factory)
 
 
@@ -359,8 +380,6 @@ async def test_a_cancelled_run_still_flushes_its_feed(redis_stub: MagicMock) -> 
     factory = SessionFactory(rows_for(job, sample))
     flushed: list[str] = []
 
-    from app.worker import analysis_worker as worker_module
-
     real_stop = worker_module._stop_event_feed
 
     async def _record_stop(job_id: str) -> None:
@@ -404,8 +423,6 @@ async def test_the_operators_cancellation_writes_the_cancelled_row(
     async def _wait_to_be_cancelled(*args: Any, **kwargs: Any) -> dict[str, Any]:
         await asyncio.sleep(3600)
         return _pipeline_result()
-
-    from app.worker import analysis_worker as worker_module
 
     # The heartbeat is the cancellation poller; the flag it reads is already
     # set, so the only thing to shorten is the wait between polls.

@@ -931,7 +931,14 @@ async def enrich_startup(ctx: dict) -> None:
         logger.critical(str(exc))
         raise
 
-    engine = create_async_engine(settings.database_url, pool_size=5, max_overflow=10)
+    engine = create_async_engine(
+        settings.database_url,
+        pool_size=5,
+        max_overflow=10,
+        # A connection the server closed while it sat in the pool is replaced
+        # before a statement is sent on it.
+        pool_pre_ping=True,
+    )
     ctx["db_session"] = async_sessionmaker(engine, expire_on_commit=False)
     ctx["redis"] = aioredis.from_url(settings.redis_url)
     # Which queue this process reads. The task asks, because the same task runs

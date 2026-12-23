@@ -424,5 +424,5 @@ def test_every_store_reads_the_sandbox_target() -> None:
     source = inspect.getsource(analysis_worker)
     # The completed run, the stopped run and the report kept after a failure.
     assert source.count("sandbox_target=sandbox_target_of(") == 3
-    completed = inspect.getsource(analysis_worker.run_analysis)
+    completed = inspect.getsource(analysis_worker._store_the_finished_run)
     assert 'sandbox_target=sandbox_target_of(getattr(app, "container", None))' in completed

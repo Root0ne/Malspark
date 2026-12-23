@@ -16,7 +16,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import yaml
-from tests.integration._session_probe import SessionFactory, fake_job, fake_sample, rows_for
+from tests.integration._session_probe import (
+    ReachableStore,
+    SessionFactory,
+    fake_job,
+    fake_sample,
+    rows_for,
+)
 
 from app.worker import analysis_worker as worker_module
 
@@ -47,7 +53,7 @@ def _isolated(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     monkeypatch.setattr(rc.runtime_config, "_overrides", _allowed)
     api_config._settings = None
     with (
-        patch("minio.Minio", side_effect=ConnectionError("no object store here")),
+        patch("minio.Minio", return_value=ReachableStore()),
         patch.dict(
             "os.environ",
             {"MALSPARK_MOCK_MODE": "true", "UPLOAD_TEMP_DIR": str(tmp_path / "tmp")},

@@ -53,6 +53,7 @@ from malspark.core.config import Settings
 from malspark.schemas.evidence import LedgerEntry
 from tests.integration._session_probe import (
     JobRow,
+    ReachableStore,
     Recorded,
     SessionFactory,
     fake_job,
@@ -83,12 +84,12 @@ def _isolated_runtime_settings(monkeypatch: pytest.MonkeyPatch):
 
 
 @pytest.fixture(autouse=True)
-def _no_object_store(tmp_path: Path):
+def _object_store(tmp_path: Path):
     from app import config as api_config
 
     api_config._settings = None
     with (
-        patch("minio.Minio", side_effect=ConnectionError("no object store here")),
+        patch("minio.Minio", return_value=ReachableStore()),
         patch.dict(
             "os.environ",
             {
@@ -101,6 +102,11 @@ def _no_object_store(tmp_path: Path):
     ):
         yield
     api_config._settings = None
+
+
+@pytest.fixture(autouse=True)
+def _no_real_pauses(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(worker_module, "STORE_RETRY_PAUSES", (0.0,) * 3)
 
 
 @pytest_asyncio.fixture
@@ -480,7 +486,8 @@ async def _lost_commit_under_a_cancelled_row(
         result = answer(statement)
         descriptions = getattr(statement, "column_descriptions", None) or []
         if descriptions and descriptions[0].get("entity") is AnalysisReport:
-            if readback == "raises":
+            # The read by id is the readback; the one by job is the store's own.
+            if readback == "raises" and statement.whereclause.left.name == "id":
                 raise ConnectionError("the read failed")
             wanted = statement.whereclause.right.value
             result.scalar_one_or_none.return_value = wanted if wanted in table else None
@@ -541,13 +548,19 @@ async def test_a_lost_acknowledgement_under_a_cancelled_row_keeps_the_stored_rep
 async def test_an_earlier_report_with_the_same_note_does_not_stand_for_this_run(
     redis_stub: MagicMock, monkeypatch: Any
 ) -> None:
-    """The store did not land (a report of the job with the same note exists already)."""
+    """The store did not land (a report of the job with the same note exists already).
+
+    The report found is another attempt's, so this run's is written again,
+    whole and under the same note.
+    """
     result, factory, _row, _table = await _lost_commit_under_a_cancelled_row(
         redis_stub, monkeypatch, landed=False
     )
-    assert result["status"] == "failed"
-    assert len(_stored(factory, AnalysisReport)) == 2, "the keep path stored its copy"
-    assert "error" in _published_types(redis_stub)
+    assert result["status"] == "not_running_at_completion"
+    _lost, again = _stored(factory, AnalysisReport)
+    assert result["report_id"] == str(again.id)
+    assert again.incomplete_reason == worker_module.stored_after_note("cancelled")
+    assert "error" not in _published_types(redis_stub)
 
 
 @pytest.mark.asyncio
