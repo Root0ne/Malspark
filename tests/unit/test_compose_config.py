@@ -984,7 +984,10 @@ def test_each_sample_reader_is_held_as_the_sidecars_are(
     assert server["read_only"] is True
     assert int(server["mem_limit"]) == int(server["memswap_limit"]) == gib * GIB
     size = f"{mib // 1024}g" if mib % 1024 == 0 else f"{mib}m"
-    assert server["tmpfs"] == [f"/tmp:size={size}"]
+    # Only the analysis sidecar's is mounted exec: FLOSS's standalone build maps
+    # the libraries it unpacks there executable.
+    mode = ",exec" if profile == "analysis" else ""
+    assert server["tmpfs"] == [f"/tmp:size={size}{mode}"]
     assert mib * 1024 * 1024 <= gib * GIB // 4
     lighter = _render_with(tmp_path, *files, profiles=(profile,), env={variable: "1g"})
     held = lighter["services"][server_name]
