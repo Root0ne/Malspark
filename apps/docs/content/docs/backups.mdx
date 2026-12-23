@@ -78,9 +78,9 @@ when its command succeeded, so a file still called `.part` is a failed dump:
 
 ```bash
 dc exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
-  > "$backup/malspark.sql.part" && mv "$backup/malspark.sql.part" "$backup/malspark.sql"
+  < /dev/null > "$backup/malspark.sql.part" && mv "$backup/malspark.sql.part" "$backup/malspark.sql"
 dc exec -T postgres sh -c 'pg_dumpall -U "$POSTGRES_USER" --roles-only' \
-  > "$backup/roles.sql.part" && mv "$backup/roles.sql.part" "$backup/roles.sql"
+  < /dev/null > "$backup/roles.sql.part" && mv "$backup/roles.sql.part" "$backup/roles.sql"
 ```
 
 `pg_dump` leaves roles out. A database audit anchor depends on its own
@@ -97,7 +97,7 @@ that database and its roles there as well.
 ```bash
 dc stop minio
 dc run --rm --no-deps -T --entrypoint tar minio -C /data -cf - . \
-  > "$backup/minio_data.tar.part" && mv "$backup/minio_data.tar.part" "$backup/minio_data.tar"
+  < /dev/null > "$backup/minio_data.tar.part" && mv "$backup/minio_data.tar.part" "$backup/minio_data.tar"
 ```
 
 This copies the volume as it is on disk, every bucket with its versions, object
@@ -111,7 +111,8 @@ lock, retention, legal holds and policy.
 
 ```bash
 ls -l "$backup"
-tail -n 10 "$backup/malspark.sql" | grep 'dump complete'
+tail -n 10 "$backup/malspark.sql" | grep 'database dump complete'
+tail -n 10 "$backup/roles.sql" | grep 'database cluster dump complete'
 tar -tf "$backup/minio_data.tar" > /dev/null && echo "archive readable"
 dc exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At' <<'SQL' | tee "$backup/counts"
 SELECT 'samples', count(*) FROM samples
@@ -121,8 +122,8 @@ ORDER BY 1;
 SQL
 ```
 
-No file may be called `.part`, and the second and third command must each print a
-line.
+No file may be called `.part`, and the second, third and fourth command must each
+print a line.
 
 </Step>
 
@@ -168,7 +169,19 @@ the `migrate` service brings the dump up to date at the end.
 ```bash
 dc() { docker compose -f docker/docker-compose.yml "$@"; }
 backup="$HOME/malspark-backup-20261106-101500"   # your backup's directory
+whole() {
+  tail -n 10 "$backup/malspark.sql" | grep -qx -e '-- PostgreSQL database dump complete' &&
+    tail -n 10 "$backup/roles.sql" | grep -qx -e '-- PostgreSQL database cluster dump complete' &&
+    return
+  echo "malspark.sql or roles.sql is missing or cut short: this step changed nothing" >&2
+  return 1
+}
+whole && echo "dumps complete"
 ```
+
+Go on only if `dumps complete` is printed. A dump cut short loads without an
+error and leaves rows out. Its own last line shows that it is whole, so every
+step below that deletes or loads something looks for it again.
 
 ```bash
 git checkout "$(cat "$backup/release")"
@@ -209,12 +222,12 @@ dc up -d --wait postgres
 
 **Recreate the database.** A dump loads only into an empty one: over existing
 tables its rows are refused and the old ones stay. This deletes the database
-the stack holds now.
+the stack holds now, and only once both dumps proved complete.
 
 ```bash
-test -s "$backup/malspark.sql" && dc exec -T postgres sh -c '
+whole && dc exec -T postgres sh -c '
   dropdb -U "$POSTGRES_USER" --maintenance-db=postgres --if-exists --force "$POSTGRES_DB" &&
-  createdb -U "$POSTGRES_USER" --maintenance-db=postgres --template=template0 "$POSTGRES_DB"'
+  createdb -U "$POSTGRES_USER" --maintenance-db=postgres --template=template0 "$POSTGRES_DB"' < /dev/null
 ```
 
 </Step>
@@ -224,14 +237,15 @@ test -s "$backup/malspark.sql" && dc exec -T postgres sh -c '
 **Load the roles, then the dump.**
 
 ```bash
-dc exec -T postgres sh -c 'psql -q -U "$POSTGRES_USER" -d postgres' < "$backup/roles.sql"
+whole &&
+  dc exec -T postgres sh -c 'psql -q -U "$POSTGRES_USER" -d postgres' < "$backup/roles.sql"
 ```
 
 `role "..." already exists` is expected here for each role the server already
 has; any other error is not.
 
 ```bash
-dc exec -T postgres sh -c \
+whole && dc exec -T postgres sh -c \
   'psql -q -v ON_ERROR_STOP=1 --single-transaction -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
   < "$backup/malspark.sql" > /dev/null && echo "dump loaded"
 ```
@@ -245,10 +259,10 @@ the command again.
 <Step>
 
 **Put the object store back.** This deletes the objects the stack holds now, and
-only once the archive proved readable:
+only once both dumps proved complete and the archive readable:
 
 ```bash
-tar -tf "$backup/minio_data.tar" > /dev/null &&
+whole && tar -tf "$backup/minio_data.tar" > /dev/null &&
   dc run --rm --no-deps -T --entrypoint sh minio -c 'cd /data && rm -rf -- * .[!.]*' < /dev/null &&
   dc run --rm --no-deps -T --entrypoint tar minio -C /data -xf - < "$backup/minio_data.tar" &&
   echo "objects restored"
@@ -282,11 +296,23 @@ UNION ALL SELECT 'jobs', count(*) FROM analysis_jobs
 UNION ALL SELECT 'reports', count(*) FROM analysis_reports
 ORDER BY 1;
 SQL
-dc logs --since 15m backend-api backend-worker | grep 'cannot be decrypted' || echo "every secret opens"
+for service in backend-api backend-worker; do
+  logged="$(dc logs --since 15m "$service")"
+  if [ -z "$(dc ps -q --status running "$service")" ] || [ -z "$logged" ]; then
+    echo "$service: not running or nothing logged, so not checked"
+  elif ! grep 'cannot be decrypted' <<< "$logged"; then
+    echo "$service: no decryption failure logged"
+  fi
+done
 ```
 
 `migrate` must have exited with code 0. A line saying that a stored value cannot
-be decrypted means `SETTINGS_ENCRYPTION_KEY` is not the backup's.
+be decrypted means `SETTINGS_ENCRYPTION_KEY` is not the backup's. The log shows
+only what has been read so far. The real check is the settings answer,
+`GET /api/v1/settings` as an administrator: `unreadable` on `core.mcp.servers`
+names each tool server whose variables the key does not open, and a secret
+setting it does not open has `is_set: true` with `hint: null`. A credential
+inside another map is named only in the log.
 
 Then sign in, open a stored report, and check its ledger seal with
 `GET /api/v1/jobs/{job_id}/evidence/verify`. `scripts.ledger.verify
