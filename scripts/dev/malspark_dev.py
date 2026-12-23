@@ -1349,7 +1349,7 @@ def still_the_example(bootstrap_text: str, example_text: str) -> set[str]:
     }
 
 
-def secrets_to_take(
+def taken_and_unsettled(
     docker_text: str, bootstrap_text: str, example_text: str
 ) -> tuple[dict[str, str], list[Unsettled]]:
     """What docker/.env lacks and bootstrap.env holds, and what only the operator can settle.
@@ -1561,7 +1561,7 @@ def _env_init(root: Path, environ: Mapping[str, str], force: bool) -> int:
     keeps every assignment it had, empty ones included. A secret docker/.env
     does not hold is taken from bootstrap.env, and generated only where
     neither file holds one on any line. Where that would take a guess
-    (``secrets_to_take``) nothing is written. When docker/.env gets a secret
+    (``taken_and_unsettled``) nothing is written. When docker/.env gets a secret
     either way, every bootstrap.env value that carries it is derived again, so
     the two files never disagree; a bootstrap.env value is otherwise kept
     unless it is empty or belongs to a login that is still the example's. A file
@@ -1594,7 +1594,7 @@ def _env_init(root: Path, environ: Mapping[str, str], force: bool) -> int:
     old_text = _read_text(bootstrap_path) or ""
     old = parse_env(old_text)
     example_text = _read_text(root / "bootstrap.env.example", required=True) or ""
-    taken, stops = secrets_to_take(_read_text(docker_env_path) or "", old_text, example_text)
+    taken, stops = taken_and_unsettled(_read_text(docker_env_path) or "", old_text, example_text)
     untouched = still_the_example(old_text, example_text)
     replaced: list[tuple[Path, str, str]] = []
     if not (_present(docker_env_path) and not force):
@@ -1863,7 +1863,7 @@ def doctor_report(
     else:
         # An unreadable bootstrap.env is said below; env init stops on it too.
         example = tolerant(root / "bootstrap.env.example", "bootstrap.env.example")
-        taken, unsettled = secrets_to_take(
+        taken, unsettled = taken_and_unsettled(
             _read_text(root / "docker" / ".env") or "",
             "" if bootstrap_read is None else _read_text(root / "bootstrap.env") or "",
             "" if example is None else _read_text(root / "bootstrap.env.example") or "",

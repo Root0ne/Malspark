@@ -200,8 +200,11 @@ def test_a_copy_that_could_not_be_recorded_as_complete_is_removed_too(host: Host
     assert host.files(PG) is None and ADVICE not in done.stdout
 
 
-@pytest.mark.parametrize("sent", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])
-def test_an_interrupted_copy_is_removed_again(host: Host, sent: signal.Signals) -> None:
+# By name: the file is imported where a skip of all its tests is all that is left
+# to do, and Windows has no SIGHUP.
+@pytest.mark.parametrize("name", ["SIGINT", "SIGTERM", "SIGHUP"])
+def test_an_interrupted_copy_is_removed_again(host: Host, name: str) -> None:
+    sent = signal.Signals[name]
     process = subprocess.Popen(
         host.argv("--apply"),
         stdout=subprocess.PIPE,

@@ -1078,7 +1078,7 @@ def _ends_the_stop(login: tuple[str, ...], values: tuple[str, ...], state: State
         at = slice(numbers[-1], numbers[-1] + 1) if numbers else slice(len(lines), None)
         lines[at] = [f"{name}={value}"]
     edited = "".join(f"{text}\n" for text in lines)
-    return bool(dev.secrets_to_take(edited, _text([*read, *own]), EXAMPLE_TEXT) == ({}, []))
+    return bool(dev.taken_and_unsettled(edited, _text([*read, *own]), EXAMPLE_TEXT) == ({}, []))
 
 
 def _user_is_lost(login: tuple[str, ...], state: State, result: dict[str, str]) -> bool:
@@ -1113,7 +1113,7 @@ def _problem(login: tuple[str, ...], state: State) -> str:
     """What is wrong with the decision for a state, or nothing."""
     docker, read, own = state
     bootstrap = _text([*read, *own])
-    taken, stops = dev.secrets_to_take(_text(docker), bootstrap, EXAMPLE_TEXT)
+    taken, stops = dev.taken_and_unsettled(_text(docker), bootstrap, EXAMPLE_TEXT)
     wanted, held = _outcome(login, state), _last(docker)
     if not stops:
         secret = login[1] if len(login) > 1 else login[0]
