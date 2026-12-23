@@ -88,6 +88,201 @@ def controls_written_out(text: str) -> str:
     return "".join(ch if ch.isprintable() else _escape(ch) for ch in text)
 
 
+# Format characters (Unicode ``Cf``) that are seen: the Arabic, Syriac and Kaithi
+# signs that stand over or before a number or a verse.
+_SEEN_FORMATS = frozenset(
+    chr(code)
+    for code in (
+        *range(0x0600, 0x0606),
+        *(0x06DD, 0x070F, 0x0890, 0x0891, 0x08E2, 0x110BD, 0x110CD),
+    )
+)
+# Characters of other kinds that are not: the line and paragraph separators, the
+# grapheme joiner, the Hangul fillers and two Khmer vowels no text is written with.
+_UNSEEN_OTHERS = "\u2028\u2029\u034f\u115f\u1160\u3164\uffa0\u17b4\u17b5"
+# The characters that choose a form of the one before them and show nothing themselves.
+_MONGOLIAN_SELECTORS = "\u180b\u180c\u180d\u180f"
+_VARIATIONS = [*range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0)]
+_SELECTORS = frozenset([*map(chr, _VARIATIONS), *_MONGOLIAN_SELECTORS])
+# Braille cells side by side, over the spaces and line breaks between them, and the
+# cell without a dot, which is their blank.
+_CELLS = "[\u2800-\u28ff]+(?:[ \n]+[\u2800-\u28ff]+)*"
+_EMPTY_CELL = "\u2800"
+
+
+@functools.lru_cache(maxsize=1)
+def _unseen() -> re.Pattern[str]:
+    """The characters that show nothing, one at a time, but the newline, the tab and the
+    carriage return of a ``\\r\\n``; Braille cells as one run."""
+    held = [
+        chr(code)
+        for code in range(sys.maxunicode + 1)
+        if unicodedata.category(chr(code)) in ("Cc", "Cf")
+        and chr(code) not in "\n\t\r"
+        and chr(code) not in _SEEN_FORMATS
+    ]
+    unseen = "".join(map(re.escape, [*held, *_UNSEEN_OTHERS, *_SELECTORS]))
+    return re.compile(f"{_CELLS}|[{unseen}]|\r(?!\n)")
+
+
+_NON_JOINER, _JOINER = "\u200c", "\u200d"
+# The scripts whose words are spelled with a joiner or a non-joiner, by their code
+# points: Arabic, then the Indic scripts from Devanagari to Sinhala.
+_JOINING_SCRIPTS: tuple[tuple[tuple[int, int], ...], ...] = (
+    ((0x0600, 0x06FF), (0x0750, 0x077F), (0x0870, 0x08FF), (0xFB50, 0xFDFF), (0xFE70, 0xFEFE)),
+    ((0x0900, 0x097F), (0xA8E0, 0xA8FF)),
+    *(((first, first + 0x7F),) for first in range(0x0980, 0x0E00, 0x80)),
+)
+# Where the pictographs a joiner makes one emoji of stand, and what may follow one
+# before the joiner: a skin tone, the selector of its coloured form.
+_PICTOGRAPHS = (
+    *((ord(ch), ord(ch)) for ch in "\u00a9\u00ae\u2122\u24c2\u3297\u3299"),
+    *((0x2190, 0x21FF), (0x2300, 0x23FF), (0x25A0, 0x27BF), (0x2900, 0x297F)),
+    *((0x2B00, 0x2BFF), (0x1F000, 0x1FAFF)),
+)
+_SKIN_TONES = "\U0001f3fb\U0001f3fc\U0001f3fd\U0001f3fe\U0001f3ff"
+_COLOURED = "\ufe0f"
+# Signs of other kinds that have a coloured form too, and those a keycap is made of.
+_COLOURED_SIGNS = "\u203c\u2049\u2139\u3030\u303d"
+_KEYS, _KEYCAP = "0123456789#*", "\u20e3"
+_IDEOGRAPHS = ((0x3400, 0x4DBF), (0x4E00, 0x9FFF), (0xF900, 0xFAFF), (0x20000, 0x3FFFF))
+_MONGOLIAN = ((0x1800, 0x18AF),)
+# What else the first selector, or the first two, choose a form of: the dotted letters
+# of Khamti and Aiton, a sign of mathematics, a stop or comma's place in its square.
+_MYANMAR = ((0x1000, 0x109F), (0xA9E0, 0xA9FF), (0xAA60, 0xAA7F))
+_MATHEMATICAL = ((0x2200, 0x22FF), (0x2A00, 0x2AFF))
+_CJK_STOPS = "\u3001\u3002\uff01\uff0c\uff0e\uff1a\uff1b\uff1f"
+# The sign that splits a last vowel off a Mongolian word.
+_VOWEL_SEPARATOR = "\u180e"
+# A black flag, the letters and digits of a region in tags, and the tag that ends them.
+_BLACK_FLAG = "\U0001f3f4"
+_TAGS = "\U000e0030-\U000e0039\U000e0061-\U000e007a"
+_FLAG = re.compile(f"{_BLACK_FLAG}[{_TAGS}]{{2,6}}\U000e007f")
+
+
+def _within(ch: str, ranges: tuple[tuple[int, int], ...]) -> bool:
+    return any(first <= ord(ch) <= last for first, last in ranges)
+
+
+def _letter_of(text: str, at: int, step: int) -> int | None:
+    """The joining script of the letter next to ``at`` on one side, past its marks, or ``None``."""
+    at += step
+    while 0 <= at < len(text):
+        script = next((n for n, s in enumerate(_JOINING_SCRIPTS) if _within(text[at], s)), None)
+        kind = unicodedata.category(text[at])[0]
+        if script is None or kind != "M":
+            return script if kind == "L" else None
+        at += step
+    return None
+
+
+def _pictograph(ch: str) -> bool:
+    return _within(ch, _PICTOGRAPHS) and unicodedata.category(ch) in ("So", "Sm")
+
+
+def _belongs(text: str, at: int) -> bool:
+    """Whether the joiner or non-joiner at ``at`` is spelling, not a character put in to hide.
+
+    Between two letters of one script that is written with it, or, a joiner,
+    between two pictographs it makes one emoji of. Each mark beside a letter is
+    read for the one joiner on its either side at most, so a text's joiners are
+    read in linear time.
+    """
+    script = _letter_of(text, at, -1)
+    if script is not None and script == _letter_of(text, at, 1):
+        return True
+    if text[at] != _JOINER or at + 1 >= len(text) or not _pictograph(text[at + 1]):
+        return False
+    before = text[max(at - 3, 0) : at].removesuffix(_COLOURED)
+    if before and before[-1] in _SKIN_TONES:
+        before = before[:-1]
+    return bool(before) and _pictograph(before[-1])
+
+
+def _selects(text: str, at: int) -> bool:
+    """Whether the selector at ``at`` stands behind a character of the kind it has a form of.
+
+    The two of the plain and the coloured form behind a pictograph or in a keycap,
+    the first three and the ideographic ones behind an ideograph, the Mongolian ones
+    behind a Mongolian letter; the first also behind a Myanmar letter or a sign of
+    mathematics, and the first two behind a CJK stop or comma. No other has a
+    character it belongs to here.
+    """
+    ch, before = text[at], text[at - 1 : at]
+    if not before:
+        return False
+    if ch in "\ufe0e\ufe0f":
+        if before in _KEYS:
+            return text[at + 1 : at + 2] == _KEYCAP
+        return _pictograph(before) or before in _SKIN_TONES or before in _COLOURED_SIGNS
+    kind = unicodedata.category(before)
+    letter = kind[0] == "L"
+    if ch in _MONGOLIAN_SELECTORS:
+        return letter and _within(before, _MONGOLIAN)
+    if ch == "\ufe00" and letter and _within(before, _MYANMAR):
+        return True
+    if ch == "\ufe00" and kind == "Sm" and _within(before, _MATHEMATICAL):
+        return True
+    if ch in "\ufe00\ufe01" and before in _CJK_STOPS:
+        return True
+    chosen = ch <= "\ufe02" or ch >= "\U000e0100"
+    return letter and chosen and _within(before, _IDEOGRAPHS)
+
+
+def _separates(text: str, at: int) -> bool:
+    """Whether the vowel separator at ``at`` stands between two Mongolian letters."""
+    beside = text[at - 1 : at] + text[at + 1 : at + 2]
+    return len(beside) == 2 and all(
+        _within(ch, _MONGOLIAN) and unicodedata.category(ch)[0] == "L" for ch in beside
+    )
+
+
+def _in_a_flag(text: str, at: int) -> bool:
+    """Whether the tag character at ``at`` is one of a flag's, which holds seven at most."""
+    start = text.rfind(_BLACK_FLAG, max(at - 7, 0), at)
+    flag = _FLAG.match(text, start) if start >= 0 else None
+    return flag is not None and at < flag.end()
+
+
+def _needed(text: str, at: int) -> bool:
+    """Whether the character at ``at``, which shows nothing, is part of how the text is written."""
+    ch = text[at]
+    if ch in (_NON_JOINER, _JOINER):
+        return _belongs(text, at)
+    if ch in _SELECTORS:
+        return _selects(text, at)
+    if ch == _VOWEL_SEPARATOR:
+        return _separates(text, at)
+    return "\U000e0020" <= ch <= "\U000e007f" and _in_a_flag(text, at)
+
+
+def _unseen_written(found: re.Match[str]) -> str:
+    ch = found.group()
+    if "\u2800" <= ch[0] <= "\u28ff":
+        # Beside a cell with dots the empty one is seen for what it is: its blank.
+        blank = not ch.strip(f"{_EMPTY_CELL} \n")
+        return ch.replace(_EMPTY_CELL, f"\\x{ord(_EMPTY_CELL):02x}") if blank else ch
+    if _needed(found.string, found.start()):
+        return ch
+    return _escape(ch) if not ch.isprintable() else f"\\x{ord(ch):02x}"
+
+
+def unseen_written_out(text: str) -> str:
+    """A text of several lines with every character a reader cannot see written out.
+
+    A direction override shows ``inv\\u202efdp.exe`` as another name, and a
+    zero-width or blank character splits one that looks whole: each is written as
+    ``pack_escaped`` writes it (``\\x202e``), never dropped, so what the reader
+    sees says it is there. Line breaks and tabs stand, and so does a joiner or a
+    non-joiner where the writing needs it (:func:`_belongs`): in a Persian or a
+    Hindi word, in an emoji made of several; a selector behind a character it
+    chooses the form of (:func:`_selects`), a vowel separator inside a Mongolian
+    word, the tags of a flag and an empty Braille cell among cells with dots.
+    Idempotent, linear.
+    """
+    return _unseen().sub(_unseen_written, text)
+
+
 # How ``ids_written_out`` writes the underscore it takes out of an id, in the
 # form a control character takes.
 ENTRY_ID_JOIN_ESCAPE = f"\\x{ord('_'):02x}"

@@ -162,6 +162,7 @@ from malspark.reporting.technique_evidence import (
 from malspark.schemas.evidence import is_guard_answer
 from malspark.schemas.isr_models import ABSENCE_TECHNIQUE_MARKER, UNVERIFIED_TECHNIQUE_MARKER
 from malspark.utils.marked_cut import CUT_MARK
+from malspark.utils.written_forms import unseen_written_out
 
 # ---------------------------------------------------------------------------
 # Voices
@@ -500,7 +501,10 @@ class MarkdownRenderer:
             looked.read_for_html(text)
         scan = _ReferenceScan(reads_code=looked.reads_code)
         read = [ctx.restore(_escaped_references(text, scan)) for text in defanged]
-        return "\n\n".join(text.rstrip() for text in read if text).rstrip() + "\n"
+        closed = "\n\n".join(text.rstrip() for text in read if text).rstrip() + "\n"
+        # Last, over what was set aside too: a character that shows nothing or
+        # turns the text round it is written out wherever a section printed it.
+        return unseen_written_out(closed)
 
     def _inert(self, text: str, ctx: _Context) -> str:
         """One section with every address in it inert: by its kind, else by the strict rule.
