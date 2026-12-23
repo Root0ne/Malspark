@@ -146,6 +146,32 @@ def _skip_reasons(tree: ast.AST) -> list[str]:
     return found
 
 
+# A skip that names a stored run, and the ones that say something else than that it is not here.
+NAMES_A_STORED_RUN = re.compile(r"\b(?:stored|kept|recorded)\b.*\bruns?\b", re.S)
+NOT_AN_ABSENT_RUN = {
+    # The runs are read; none of them holds the case.
+    "no stored run states hashes of this kind",
+    # The variable that asks for the replay is not set.
+    "no stored run named (MALSPARK_REPLAY_RUN)",
+    # The run is read; its export is empty.
+    "the recorded run's export carries no indicator",
+}
+
+
+def test_every_skip_that_names_a_stored_run_says_its_absence_in_the_counted_words() -> None:
+    root = Path(__file__).resolve().parents[1]
+    named = [
+        (path.relative_to(root).as_posix(), reason)
+        for path in sorted(root.rglob("test_*.py"))
+        if path.name != Path(__file__).name and "skip" in (text := path.read_text(encoding="utf-8"))
+        for reason in _skip_reasons(ast.parse(text))
+        if NAMES_A_STORED_RUN.search(reason)
+    ]
+    uncounted = [(path, said) for path, said in named if not ABSENT_RUN_REASON.search(said)]
+    assert len(named) > 10
+    assert {said for _, said in uncounted} == NOT_AN_ABSENT_RUN, uncounted
+
+
 def test_every_test_that_reads_the_stored_runs_says_their_absence_in_the_counted_words() -> None:
     read = 0
     unread: list[str] = []

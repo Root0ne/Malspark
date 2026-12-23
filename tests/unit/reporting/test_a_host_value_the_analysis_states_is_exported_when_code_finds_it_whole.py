@@ -438,16 +438,19 @@ class TestTheReadersOfModelTextAreLinear:
         assert_scales(lambda n: ("\\custom_update" * n + "x", "custom_update" * n), 50_000, read)
 
     @pytest.mark.parametrize(
-        ("kind", "text_of"),
+        ("kind", "text_of", "small"),
         [
-            ("file path", lambda n: "\\a" * (2 * n) + "\\cmd.exe"),
-            ("registry key", lambda n: "HKLM\\" * n),
+            ("file path", lambda n: "\\a" * (2 * n) + "\\cmd.exe", 50_000),
+            # Under 200,000 repeats a key costs less for its length: both sizes lie above.
+            ("registry key", lambda n: "HKLM\\" * n, 200_000),
         ],
         ids=["file path", "registry key"],
     )
-    def test_the_catalogue_reader(self, kind: str, text_of: Callable[[int], str]) -> None:
+    def test_the_catalogue_reader(
+        self, kind: str, text_of: Callable[[int], str], small: int
+    ) -> None:
         typed = typed_kind(kind)
-        assert_scales(text_of, 50_000, lambda text: benign_reason(typed, text))
+        assert_scales(text_of, small, lambda text: benign_reason(typed, text))
 
     def test_the_whole_value_check(self) -> None:
         """A hundred rows against one entry, and the entry eight times as long."""

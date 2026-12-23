@@ -95,16 +95,22 @@ def test_the_postgres_job_runs_the_server_compose_pins_and_refuses_a_skip() -> N
     (step,) = [step for step in job["steps"] if "pytest" in step.get("run", "")]
     env = step["env"]
     assert env["MALSPARK_REQUIRE_POSTGRES"] == "1"
-    assert env["DATABASE_URL"] == env["MALSPARK_TEST_POSTGRES_URL"]
+    assert "MALSPARK_TEST_POSTGRES_URL" in env
+    # The tests name their own server; the platform's variable would be read by none of them.
+    assert "DATABASE_URL" not in env
     assert "tests/postgres" in step["run"].split()
-    # Every test file that reads a real server is in the job.
-    probing = {
+    # Every test file that takes a database on a real server is in the job.
+    named = step["run"].split()
+    taking = {
         path
-        for path in _tracked("tests/unit/*.py", "tests/api/*.py", "tests/integration/*.py")
-        if "no PostgreSQL reachable" in (ROOT / path).read_text(encoding="utf-8")
+        for path in _tracked("tests/*.py")
+        if Path(path).name.startswith("test_")
         and path != Path(__file__).relative_to(ROOT).as_posix()
+        and "tests.postgres_database import" in (ROOT / path).read_text(encoding="utf-8")
     }
-    assert probing <= set(step["run"].split())
+    outside = {path for path in taking if not path.startswith("tests/postgres/")}
+    assert outside and taking - outside, "the tests are no longer found by what they import"
+    assert outside <= set(named)
 
 
 # ---------------------------------------------------------------- cancelled runs

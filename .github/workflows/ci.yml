@@ -298,7 +298,6 @@ jobs:
       # into a failure; without it they skip, as they do in the shards.
       - name: Run PostgreSQL live tests
         env:
-          DATABASE_URL: postgresql+asyncpg://malspark@127.0.0.1:5432/malspark
           MALSPARK_TEST_POSTGRES_URL: postgresql+asyncpg://malspark@127.0.0.1:5432/malspark
           MALSPARK_REQUIRE_POSTGRES: "1"
         run: >-
