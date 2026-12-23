@@ -14,7 +14,7 @@ under a verdict that publishes. A row that passes is exported as source
 from __future__ import annotations
 
 import json
-import time
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -44,6 +44,7 @@ from malspark.reporting.stated_host_values import (
     typed_kind,
     with_held_in,
 )
+from tests.linear_cost import assert_scales
 
 SHA256 = "6" * 64
 # A decoder's entry as a run's ledger holds it: each decoded text a JSON string.
@@ -413,33 +414,52 @@ class TestTheBounds:
 
 class TestTheReadersOfModelTextAreLinear:
     @pytest.mark.parametrize(
-        "text",
-        ["%" * 200_000, "%1." * 70_000, "{1:" * 70_000, "%" + "0" * 200_000, "%" + "-" * 200_000],
+        ("text_of", "small"),
+        [
+            (lambda n: "%" * n, 100_000),
+            (lambda n: "%1." * (n // 3), 100_000),
+            (lambda n: "{1:" * (n // 3), 400_000),
+            (lambda n: "%" + "0" * n, 2_000_000),
+            (lambda n: "%" + "-" * n, 2_000_000),
+        ],
+        ids=["percents", "positions", "braces", "zeros", "dashes"],
     )
-    def test_the_template_reader(self, text: str) -> None:
-        started = time.perf_counter()
-        is_template(text)
-        assert time.perf_counter() - started < 2.0
+    def test_the_template_reader(self, text_of: Callable[[int], str], small: int) -> None:
+        assert_scales(text_of, small, is_template)
 
     def test_the_component_reader(self) -> None:
-        text = "\\custom_update" * 50_000 + "x"
-        started = time.perf_counter()
-        assert component_in("custom_update", text)
-        component_in("custom_update\\", "custom_update" * 50_000)
-        assert time.perf_counter() - started < 2.0
+        def read(texts: tuple[str, str]) -> None:
+            path, run_on = texts
+            # One read is too short to time.
+            for _ in range(40):
+                assert component_in("custom_update", path)
+                component_in("custom_update\\", run_on)
 
-    def test_the_catalogue_reader(self) -> None:
-        kind = typed_kind("file path")
-        started = time.perf_counter()
-        benign_reason(kind, "\\a" * 100_000 + "\\cmd.exe")
-        benign_reason(typed_kind("registry key"), "HKLM\\" * 50_000)
-        assert time.perf_counter() - started < 2.0
+        assert_scales(lambda n: ("\\custom_update" * n + "x", "custom_update" * n), 50_000, read)
+
+    @pytest.mark.parametrize(
+        ("kind", "text_of"),
+        [
+            ("file path", lambda n: "\\a" * (2 * n) + "\\cmd.exe"),
+            ("registry key", lambda n: "HKLM\\" * n),
+        ],
+        ids=["file path", "registry key"],
+    )
+    def test_the_catalogue_reader(self, kind: str, text_of: Callable[[int], str]) -> None:
+        typed = typed_kind(kind)
+        assert_scales(text_of, 50_000, lambda text: benign_reason(typed, text))
 
     def test_the_whole_value_check(self) -> None:
-        big = json.dumps({"results": [{"text": f"value{i}"} for i in range(50_000)]}).lower()
-        entries = EntryTexts(texts={"ev_0001": big})
-        rows = [_row("mutex", f"value{i}", cites=["ev_0001"]) for i in range(0, 50_000, 500)]
-        started = time.perf_counter()
-        with_held_in(rows, entries)
-        assert all(row.held_in == ["ev_0001"] for row in rows)
-        assert time.perf_counter() - started < 10.0
+        """A hundred rows against one entry, and the entry eight times as long."""
+
+        def inputs(n: int) -> tuple[list[HostIdentifier], EntryTexts]:
+            big = json.dumps({"results": [{"text": f"value{i}"} for i in range(n)]}).lower()
+            rows = [_row("mutex", f"value{i}", cites=["ev_0001"]) for i in range(0, n, n // 100)]
+            return rows, EntryTexts(texts={"ev_0001": big})
+
+        def check(made: tuple[list[HostIdentifier], EntryTexts]) -> None:
+            rows, entries = made
+            with_held_in(rows, entries)
+            assert all(row.held_in == ["ev_0001"] for row in rows)
+
+        assert_scales(inputs, 6_250, check)
