@@ -65,11 +65,16 @@ async def test_redis_is_retried_after_the_interval_and_recovery_logs_once(monkey
 
 
 @pytest.mark.asyncio
-async def test_login_lock_stays_open_but_degraded(monkeypatch):
+async def test_login_lock_stays_open_but_degraded(monkeypatch, caplog):
     flaky = _Flaky()
     monkeypatch.setattr(throttle.aioredis, "from_url", lambda *a, **k: flaky)
-    assert await throttle.is_login_locked("a@b.c") is False
-    await throttle.record_login_failure("a@b.c")  # must not raise
+    with caplog.at_level("WARNING", logger="malspark.auth.throttle"):
+        login = await throttle.reserve_login_attempt("a@b.c", "198.51.100.1")
+        assert login is throttle.Attempt.UNGUARDED
+        assert await throttle.reserve_confirmation("u1") is throttle.Attempt.UNGUARDED
+    # Every attempt let through uncounted is said, not only the outage's start.
+    assert sum("not counted" in r.getMessage() for r in caplog.records) == 2
+    await throttle.clear_login_attempts("a@b.c", "198.51.100.1")  # must not raise
     assert throttle.throttle_state()["available"] is False
 
 

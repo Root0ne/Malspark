@@ -27,6 +27,7 @@ from app.api.v1.settings import router
 from app.auth import step_up
 from app.auth.jwt import create_access_token, session_claims
 from app.auth.password import hash_password
+from app.auth.throttle import Attempt
 from app.database import get_db
 from app.deps import SESSION_ONLY_DETAIL, require_admin
 from app.services.settings_catalog_api import api_catalog
@@ -85,9 +86,11 @@ def _client(db: Any, user: Any | None = None) -> TestClient:
 
 @pytest.fixture
 def step_up_offline(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
-    state = SimpleNamespace(failure=AsyncMock(), record=AsyncMock())
-    monkeypatch.setattr(step_up, "is_login_locked", AsyncMock(return_value=False))
-    monkeypatch.setattr(step_up, "record_login_failure", state.failure)
+    state = SimpleNamespace(
+        attempt=AsyncMock(return_value=Attempt.RESERVED), forgotten=AsyncMock(), record=AsyncMock()
+    )
+    monkeypatch.setattr(step_up, "reserve_confirmation", state.attempt)
+    monkeypatch.setattr(step_up, "clear_confirmations", state.forgotten)
     monkeypatch.setattr(step_up.audit, "record", state.record)
     return state
 
@@ -196,7 +199,7 @@ def test_a_policy_change_without_the_current_password_is_refused(route, step_up_
     assert r.status_code == 422
     assert POLICY_KEY in r.json()["errors"]["current_password"]
     save.assert_not_awaited()
-    step_up_offline.failure.assert_not_awaited()
+    step_up_offline.attempt.assert_not_awaited()
 
 
 @pytest.mark.parametrize("route", ["patch", "import"])
@@ -222,7 +225,8 @@ def test_a_policy_change_with_a_wrong_password_is_refused_and_counted(route, ste
     assert r.status_code == 400
     assert r.json()["detail"] == step_up.WRONG_CURRENT_PASSWORD
     save.assert_not_awaited()
-    step_up_offline.failure.assert_awaited_once_with(admin.email)
+    step_up_offline.attempt.assert_awaited_once_with(admin.id)
+    step_up_offline.forgotten.assert_not_awaited()
     assert step_up_offline.record.await_args.args[0] == "settings.sign_in_policy.rejected"
 
 
@@ -250,7 +254,7 @@ def test_a_policy_change_with_the_current_password_saves(route, step_up_offline)
             )
     assert r.status_code == 200, r.text
     save.assert_awaited_once()
-    step_up_offline.failure.assert_not_awaited()
+    step_up_offline.forgotten.assert_awaited_once()
 
 
 def test_a_change_outside_the_policy_needs_no_password(step_up_offline):
@@ -284,7 +288,9 @@ def test_a_reset_of_a_stored_policy_setting_asks_for_the_password(route, step_up
     assert wrong.json()["detail"] == step_up.WRONG_CURRENT_PASSWORD
     assert right.status_code == 200, right.text
     reset.assert_awaited_once()
-    step_up_offline.failure.assert_awaited_once_with(admin.email)
+    # The wrong one and the right one each count; the right one forgets them.
+    assert step_up_offline.attempt.await_count == 2
+    step_up_offline.forgotten.assert_awaited_once_with(admin.id)
 
 
 def test_a_reset_of_a_policy_setting_with_nothing_stored_asks_for_nothing(step_up_offline):
@@ -295,7 +301,7 @@ def test_a_reset_of_a_policy_setting_with_nothing_stored_asks_for_nothing(step_u
     ):
         r = client.delete(f"/api/v1/settings/{POLICY_KEY}")
     assert r.status_code == 200, r.text
-    step_up_offline.failure.assert_not_awaited()
+    step_up_offline.attempt.assert_not_awaited()
 
 
 def test_a_refusal_answers_with_the_current_422_name(step_up_offline):

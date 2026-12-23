@@ -599,7 +599,7 @@ async def _unprobed_models_in(db: AsyncSession, changes: dict[str, Any]) -> list
 
 
 async def _sign_in_policy_confirmed(
-    keys: Any, current_password: str | None, user: User, request: Request
+    db: AsyncSession, keys: Any, current_password: str | None, user: User, request: Request
 ) -> JSONResponse | None:
     """``None`` when the write may go on; the refusal when it changes the sign-in policy unasked.
 
@@ -631,7 +631,7 @@ async def _sign_in_policy_confirmed(
             },
         )
     await check_current_password(
-        user, current_password, request=request, action="settings.sign_in_policy"
+        user, current_password, db=db, request=request, action="settings.sign_in_policy"
     )
     return None
 
@@ -656,7 +656,7 @@ async def patch_values(
     stored map marked.
     """
     changes = _current_keys(body.changes)
-    refused = await _sign_in_policy_confirmed(changes, body.current_password, user, request)
+    refused = await _sign_in_policy_confirmed(db, changes, body.current_password, user, request)
     if refused is not None:
         return refused
     unprobed = await _unprobed_models_in(db, changes)
@@ -729,6 +729,7 @@ async def _reset_confirmed(
         return None
     stored = await SettingsService(db).load_overrides()
     return await _sign_in_policy_confirmed(
+        db,
         [key for key in policy if key in stored],
         body.current_password if body is not None else None,
         user,
@@ -1044,7 +1045,7 @@ async def import_values(
         values, categorised = with_imported_categories(
             values, held if isinstance(held, dict) else ()
         )
-    refused = await _sign_in_policy_confirmed(values, body.current_password, user, request)
+    refused = await _sign_in_policy_confirmed(db, values, body.current_password, user, request)
     if refused is not None:
         return refused
     try:

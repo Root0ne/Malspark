@@ -514,10 +514,18 @@ that opens mid-run; the stream expires after 24 hours, after which
 `run_summary.stages` is the record.
 
 The socket is held to the same account checks an HTTP route is. The handshake
-reads the account the token names and closes with 1008 when it is missing or
-deactivated, before it says anything about the job; while the socket streams,
-it reads that account again every minute and closes with 1008 the moment it is
-deactivated, rather than letting the feed run until the access token expires.
+reads the account the token names before it says anything about the job; while the
+socket streams, it reads that account again every minute and closes the moment it
+is deactivated, rather than letting the feed run until the access token expires.
+The close code says why, after the handshake is accepted:
+
+| Code | Why | What a client does |
+| :--- | :--- | :--- |
+| 4401 | No credential, an invalid or expired one, or an account that is missing, deactivated or whose session was revoked | Renews the token, then connects again |
+| 4400 | The path names no job id | Nothing: the request is wrong |
+| 4404 | No such run for this caller | Nothing |
+| 1013 | The feed behind the socket was lost (Redis dropped the subscription) | Connects again with `?since=` and is sent what it missed |
+
 Every string on the feed is scrubbed by the publisher — credential shapes
 replaced, URLs cut to scheme and host, host paths cut to file names — and a
 published failure names the kind of exception it was, never its message.
@@ -832,6 +840,15 @@ the platform's.
 - **Errors** — refusals are JSON with a `detail` string. 401 means the
   credential is missing, invalid or expired; 403 means the account is
   deactivated or lacks the role, and names the role the caller actually has.
+  The refusals a client may meet beside those of a route's own work:
+
+  | Status | Where | Means |
+  | :--- | :--- | :--- |
+  | 403 | a route that takes a signed-in session only, `POST /system/ltm/purge` among them | an API key was sent; sign in and send the access token |
+  | 413 | any route with a body | the body is over the route's bound, and the answer names the setting that holds it |
+  | 415 | `POST /samples/upload`, `POST /samples/{sample_id}/sandbox-reports` | the upload is not `multipart/form-data`, or its type is not one the settings accept |
+  | 429 | any route; sign-in and password confirmation | too many requests, or too many password attempts |
+  | 503 | `GET /health?deep=true` | Postgres or Redis is unreachable, or the sample bucket is open to anyone; `unavailable` names it |
 - **Correlation** — send `X-Request-ID` to tie your call to the server's log
   lines; the API echoes it back and generates one when it is absent.
 - **Rate limits** — requests are throttled per client address and path from the

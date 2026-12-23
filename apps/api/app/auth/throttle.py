@@ -8,9 +8,10 @@ Availability is tracked, not assumed. When Redis is unreachable:
 - a new refresh token's id is not stored, and ``refresh_token_register`` says
   so: the caller sets no refresh cookie, and the sign-in lasts as long as its
   access token;
-- the login lock FAILS OPEN (``False``): failing closed would lock every
-  account for the length of the outage;
-- failures are still not recorded (nowhere to record them).
+- the password lock FAILS OPEN (``Attempt.UNGUARDED``): failing closed would lock
+  every account for the length of the outage. It never does so unsaid: each
+  attempt let through uncounted is logged, and the health check and the system
+  status report the store as degraded.
 
 Every helper marks the process-wide ``observability.throttle`` state, the
 connection is retried after ``RETRY_AFTER_S`` rather than abandoned, and each
@@ -20,11 +21,13 @@ transition (down, restored) logs exactly one warning.
 from __future__ import annotations
 
 import time
+from enum import StrEnum
 from typing import Any, NamedTuple
 
 import redis.asyncio as aioredis
 
 from app import observability
+from app.auth.address import coarse_address
 from app.config import settings
 from app.logging_config import get_logger
 from app.runtime_config import runtime_config
@@ -42,7 +45,13 @@ _REFRESH_GRACE_KEY = "auth:refresh:grace:{user_id}:{jti}"
 # the record that proves a later presentation is a second use. An id with no
 # record at all was never stored here, or the store lost it: unknown, not reuse.
 _REFRESH_CONSUMED_KEY = "auth:refresh:consumed:{user_id}:{jti}"
-_LOGIN_FAIL_KEY = "auth:login:fail:{email}"
+# Sign-ins per account and client address (``coarse_address``): a stranger who keeps
+# failing locks the account for their own address, never for its owner's. The
+# password confirmation of a signed-in session counts on its own, so failed sign-ins
+# never lock a session out of it, and per account alone: whoever confirms holds a
+# session already, and one moved from address to address gets no further attempts.
+_LOGIN_ATTEMPTS_KEY = "auth:login:attempts:{address}:{email}"
+_CONFIRM_ATTEMPTS_KEY = "auth:confirm:attempts:{user_id}"
 
 RETRY_AFTER_S = 30.0
 
@@ -263,41 +272,84 @@ async def refresh_token_grace(user_id: str | None, jti: str) -> GraceLookup:
     )
 
 
-async def record_login_failure(email: str) -> None:
-    """Increment the per-account failure counter and apply lockout when exceeded."""
+class Attempt(StrEnum):
+    """What the lock says of one password attempt, asked before the password is checked."""
+
+    RESERVED = "reserved"
+    LOCKED = "locked"
+    # The store is down: the attempt goes on uncounted, and the log says so.
+    UNGUARDED = "unguarded"
+
+
+# Count an attempt before its password is checked, unless the count is already at
+# the maximum. One step, so attempts sent at once cannot all pass a check none of
+# them has been counted in yet. An attempt refused here neither counts nor
+# prolongs the lock. KEYS[1] is the counter; ARGV[1] the maximum, ARGV[2] the
+# lockout in seconds, started again by each attempt let through. Returns 1 when
+# the attempt may go on, else 0.
+RESERVE_SCRIPT = (
+    "local held = tonumber(redis.call('GET', KEYS[1]) or '0') "
+    "if held >= tonumber(ARGV[1]) then return 0 end "
+    "redis.call('INCR', KEYS[1]) "
+    "redis.call('EXPIRE', KEYS[1], tonumber(ARGV[2])) "
+    "return 1"
+)
+
+
+async def reserve_login_attempt(email: str, address: str) -> Attempt:
+    """Count a sign-in for ``email`` from ``address``, or refuse it as locked."""
+    return await _reserve(_login_key(email, address))
+
+
+async def clear_login_attempts(email: str, address: str) -> None:
+    """Forget the attempts of ``email`` from ``address``: its password was right."""
+    await _clear(_login_key(email, address))
+
+
+def _login_key(email: str, address: str) -> str:
+    return _LOGIN_ATTEMPTS_KEY.format(address=coarse_address(address), email=email.lower())
+
+
+async def reserve_confirmation(user_id: object) -> Attempt:
+    """Count a signed-in user's password confirmation, or refuse it as locked."""
+    return await _reserve(_CONFIRM_ATTEMPTS_KEY.format(user_id=user_id))
+
+
+async def clear_confirmations(user_id: object) -> None:
+    """Forget the confirmations of ``user_id``: the password was right."""
+    await _clear(_CONFIRM_ATTEMPTS_KEY.format(user_id=user_id))
+
+
+async def _reserve(key: str) -> Attempt:
+    r = await _redis()
+    if r is None:
+        return _unguarded()
+    try:
+        reserved = await r.eval(
+            RESERVE_SCRIPT,
+            1,
+            key,
+            str(await runtime_config.get("login_max_attempts")),
+            str(await runtime_config.get("login_lockout_seconds")),
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("password attempt not counted: %s", type(exc).__name__)
+        await _mark_down(exc)
+        return _unguarded()
+    return Attempt.RESERVED if int(reserved) else Attempt.LOCKED
+
+
+def _unguarded() -> Attempt:
+    logger.warning("A password attempt was not counted: the login lock is off without Redis.")
+    return Attempt.UNGUARDED
+
+
+async def _clear(key: str) -> None:
     r = await _redis()
     if r is None:
         return
-    key = _LOGIN_FAIL_KEY.format(email=email.lower())
     try:
-        pipe = r.pipeline()
-        pipe.incr(key)
-        pipe.expire(key, await runtime_config.get("login_lockout_seconds"))
-        await pipe.execute()
+        await r.delete(key)
     except Exception as exc:  # noqa: BLE001
-        logger.debug("record_login_failure failed: %s", type(exc).__name__)
+        logger.debug("password attempts not cleared: %s", type(exc).__name__)
         await _mark_down(exc)
-
-
-async def clear_login_throttle(email: str) -> None:
-    r = await _redis()
-    if r is None:
-        return
-    try:
-        await r.delete(_LOGIN_FAIL_KEY.format(email=email.lower()))
-    except Exception as exc:  # noqa: BLE001
-        logger.debug("clear_login_throttle failed: %s", type(exc).__name__)
-        await _mark_down(exc)
-
-
-async def is_login_locked(email: str) -> bool:
-    r = await _redis()
-    if r is None:
-        return False
-    try:
-        value = await r.get(_LOGIN_FAIL_KEY.format(email=email.lower()))
-        return value is not None and int(value) >= await runtime_config.get("login_max_attempts")
-    except Exception as exc:  # noqa: BLE001
-        logger.debug("is_login_locked failed: %s", type(exc).__name__)
-        await _mark_down(exc)
-        return False

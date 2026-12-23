@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 from app.api.v1 import auth as auth_module  # noqa: E402
 from app.api.v1.auth import REFRESH_COOKIE, router  # noqa: E402
+from app.auth.throttle import Attempt  # noqa: E402
 from app.database import get_db  # noqa: E402
 
 
@@ -22,15 +23,17 @@ def _user():
 def client(monkeypatch):
     app = FastAPI()
     app.include_router(router, prefix="/api/v1")
-    db = MagicMock()
+    db = MagicMock(commit=AsyncMock())
     user = _user()
     res = MagicMock()
     res.scalar_one_or_none.return_value = user
     db.execute = AsyncMock(return_value=res)
     app.dependency_overrides[get_db] = lambda: db
-    monkeypatch.setattr(auth_module, "verify_password", lambda p, h: True)
-    monkeypatch.setattr(auth_module, "is_login_locked", AsyncMock(return_value=False))
-    monkeypatch.setattr(auth_module, "clear_login_throttle", AsyncMock())
+    monkeypatch.setattr(auth_module, "check_password", AsyncMock(return_value=True))
+    monkeypatch.setattr(
+        auth_module, "reserve_login_attempt", AsyncMock(return_value=Attempt.RESERVED)
+    )
+    monkeypatch.setattr(auth_module, "clear_login_attempts", AsyncMock())
     monkeypatch.setattr(auth_module, "refresh_token_register", AsyncMock())
     monkeypatch.setattr(auth_module, "refresh_token_consume", AsyncMock(return_value=True))
     monkeypatch.setattr(auth_module, "refresh_token_rotate", AsyncMock(return_value=True))

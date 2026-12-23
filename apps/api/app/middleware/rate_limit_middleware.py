@@ -1,7 +1,7 @@
 """Rate limiting middleware using Redis sliding window counter.
 
 Protects API endpoints from abuse by tracking per-IP request counts
-in Redis with automatic TTL-based window expiration.
+(an IPv6 client by its /64) in Redis with automatic TTL-based window expiration.
 
 Headers added to every response:
     X-RateLimit-Limit:     Maximum requests allowed per window
@@ -23,6 +23,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.types import ASGIApp
 
+from app.auth.address import coarse_address, parsed_address
 from app.logging_config import get_logger
 from app.runtime_config import runtime_config
 
@@ -52,7 +53,10 @@ async def request_client_ip(request: Request) -> str:
     peer = getattr(request.client, "host", "") or "unknown"
     if not _is_trusted(peer, trusted):
         return peer
-    hops = [h.strip() for h in request.headers.get("x-forwarded-for", "").split(",") if h.strip()]
+    # Every line of the header, in order: a proxy may add its own line after the
+    # client's rather than extend it, and the lines read as one list.
+    lines = ",".join(request.headers.getlist("x-forwarded-for"))
+    hops = [h.strip() for h in lines.split(",") if h.strip()]
     for hop in reversed(hops):
         if not _is_trusted(hop, trusted):
             return hop
@@ -62,11 +66,9 @@ async def request_client_ip(request: Request) -> str:
 def _is_trusted(
     address: str, trusted: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]
 ) -> bool:
-    try:
-        parsed = ipaddress.ip_address(address)
-    except ValueError:
-        return False
-    return any(parsed in net for net in trusted)
+    # Without the port some proxies write behind an address: it is the same proxy.
+    parsed = parsed_address(address)
+    return parsed is not None and any(parsed in net for net in trusted)
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
@@ -145,51 +147,17 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         max_requests = await runtime_config.get("rate_limit_requests")
         window_seconds = await runtime_config.get("rate_limit_window_seconds")
         client_ip = await self._extract_client_ip(request)
-        key = f"ratelimit:{client_ip}:{path}"
+        key = f"ratelimit:{coarse_address(client_ip)}:{path}"
 
-        redis = aioredis.Redis(connection_pool=self._redis_pool)
+        # Only the count is inside the ``try``: with Redis unavailable the request
+        # is let through, logged, and what the route itself raises is the route's.
+        # It is never run a second time for it.
         try:
+            redis = aioredis.Redis(connection_pool=self._redis_pool)
             # Atomic incr-with-TTL: SETNX-style via Lua. Avoids the previous
             # bug where two concurrent first-requests both saw ttl=-1, raced
             # on EXPIRE, and one of them ended up without a TTL at all.
             current_count, ttl_remaining = await self._incr_with_ttl(redis, key, window_seconds)
-
-            remaining = max(0, max_requests - current_count)
-
-            # Rate limit exceeded
-            if current_count > max_requests:
-                logger.warning(
-                    "Rate limit exceeded for %s on %s (%d/%d)",
-                    client_ip,
-                    path,
-                    current_count,
-                    max_requests,
-                    extra={
-                        "client_ip": client_ip,
-                        "path": path,
-                        "limit": max_requests,
-                        "count": current_count,
-                    },
-                )
-                return Response(
-                    content='{"detail":"Rate limit exceeded. Please try again later."}',
-                    status_code=429,
-                    media_type="application/json",
-                    headers={
-                        "Retry-After": str(ttl_remaining),
-                        "X-RateLimit-Limit": str(max_requests),
-                        "X-RateLimit-Remaining": "0",
-                        "X-RateLimit-Reset": str(ttl_remaining),
-                    },
-                )
-
-            # Proceed with request
-            response = await call_next(request)
-            response.headers["X-RateLimit-Limit"] = str(max_requests)
-            response.headers["X-RateLimit-Remaining"] = str(remaining)
-            response.headers["X-RateLimit-Reset"] = str(ttl_remaining)
-            return response
-
         except Exception as exc:
             # Graceful degradation: if Redis is unavailable, allow the request
             # but log the failure so operators are aware.
@@ -200,3 +168,39 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 extra={"client_ip": client_ip, "path": path},
             )
             return await call_next(request)
+
+        remaining = max(0, max_requests - current_count)
+
+        # Rate limit exceeded
+        if current_count > max_requests:
+            logger.warning(
+                "Rate limit exceeded for %s on %s (%d/%d)",
+                client_ip,
+                path,
+                current_count,
+                max_requests,
+                extra={
+                    "client_ip": client_ip,
+                    "path": path,
+                    "limit": max_requests,
+                    "count": current_count,
+                },
+            )
+            return Response(
+                content='{"detail":"Rate limit exceeded. Please try again later."}',
+                status_code=429,
+                media_type="application/json",
+                headers={
+                    "Retry-After": str(ttl_remaining),
+                    "X-RateLimit-Limit": str(max_requests),
+                    "X-RateLimit-Remaining": "0",
+                    "X-RateLimit-Reset": str(ttl_remaining),
+                },
+            )
+
+        # Proceed with request
+        response = await call_next(request)
+        response.headers["X-RateLimit-Limit"] = str(max_requests)
+        response.headers["X-RateLimit-Remaining"] = str(remaining)
+        response.headers["X-RateLimit-Reset"] = str(ttl_remaining)
+        return response

@@ -41,7 +41,7 @@ from app.auth.jwt import (  # noqa: E402
     token_generation,
 )
 from app.auth.password import hash_password  # noqa: E402
-from app.auth.throttle import GraceLookup  # noqa: E402
+from app.auth.throttle import Attempt, GraceLookup  # noqa: E402
 from app.database import get_db  # noqa: E402
 from app.deps import SESSION_ONLY_DETAIL, _user_from_api_key, get_current_user  # noqa: E402
 from app.runtime_config import API_DEFAULTS  # noqa: E402
@@ -125,7 +125,8 @@ def offline(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         # Past the grace window, with the record of the first use still held.
         grace=AsyncMock(return_value=GraceLookup(readable=True, fingerprint=None, consumed=True)),
         fingerprints=[],
-        failure=AsyncMock(),
+        attempt=AsyncMock(return_value=Attempt.RESERVED),
+        forgotten=AsyncMock(),
         accounts={},
         keys=[],
     )
@@ -154,9 +155,9 @@ def offline(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     monkeypatch.setattr(auth_module, "_audit", state.audit)
     monkeypatch.setattr(auth_module.audit, "record", state.record)
     monkeypatch.setattr(audit_router_module.audit, "record", state.record)
-    monkeypatch.setattr(step_up, "is_login_locked", AsyncMock(return_value=False))
-    monkeypatch.setattr(step_up, "record_login_failure", state.failure)
-    monkeypatch.setattr(auth_module, "clear_login_throttle", AsyncMock())
+    monkeypatch.setattr(step_up, "reserve_confirmation", state.attempt)
+    monkeypatch.setattr(step_up, "clear_confirmations", state.forgotten)
+    monkeypatch.setattr(auth_module, "clear_login_attempts", AsyncMock())
     monkeypatch.setattr(auth_module, "refresh_token_register", AsyncMock())
     monkeypatch.setattr(auth_module, "refresh_token_consume", state.consume)
     monkeypatch.setattr(auth_module, "refresh_token_rotate", state.rotate)
@@ -476,6 +477,8 @@ def test_the_fingerprint_is_keyed_coarse_and_holds_no_address() -> None:
     assert a != client_fingerprint("2001:db8:1:3::1", "ua")
     assert a != client_fingerprint("2001:db8:1:2::1", "other-ua")
     assert client_fingerprint("198.51.100.7", "ua") != client_fingerprint("198.51.100.8", "ua")
+    mapped = client_fingerprint("::ffff:198.51.100.7", "ua")
+    assert mapped == client_fingerprint("198.51.100.7", "ua")  # one IPv4 client
     assert "198.51.100.7" not in client_fingerprint("198.51.100.7", "ua")
 
 
@@ -618,6 +621,7 @@ async def test_api_key_create_and_revoke_write_audit_rows(offline: SimpleNamespa
     db.refresh = AsyncMock(side_effect=_refresh)
     order: list[str] = []
     db.commit = AsyncMock(side_effect=lambda: order.append("commit"))
+    db.flush = AsyncMock(side_effect=lambda: order.append("write"))
     offline.record.side_effect = lambda action, **_: order.append(action)
     created = await audit_router_module.create_api_key(
         req=APIKeyCreateRequest(name="ci", expires_in_days=7, current_password=CURRENT_PASSWORD),
@@ -627,9 +631,9 @@ async def test_api_key_create_and_revoke_write_audit_rows(offline: SimpleNamespa
     )
     assert created.raw_key  # type: ignore[attr-defined]
     # Bound to the owner's generation, and committed before it is audited or
-    # handed back.
+    # handed back. The read before it ended while the password was checked.
     assert created.token_generation == user.token_generation
-    assert order == ["commit", "api_key.create"]
+    assert order == ["commit", "write", "commit", "api_key.create"]
     action, kwargs = offline.record.await_args.args[0], offline.record.await_args.kwargs
     assert action == "api_key.create"
     assert kwargs["resource_type"] == "api_key"
@@ -672,9 +676,10 @@ async def test_a_stolen_access_token_cannot_mint_a_key_without_the_password(
 
     assert excinfo.value.status_code == 400
     db.add.assert_not_called()
-    db.commit.assert_not_awaited()
-    # Counted against the login lock, and audited.
-    offline.failure.assert_awaited_once_with(user.email)
+    db.flush.assert_not_awaited()
+    # Counted against the confirmation lock, and audited.
+    offline.attempt.assert_awaited_once_with(user.id)
+    offline.forgotten.assert_not_awaited()
     assert offline.record.await_args.args[0] == "api_key.create.rejected"
 
 
@@ -710,6 +715,7 @@ async def test_the_password_change_commits_before_the_answer_is_built(
     order: list[str] = []
     db = _db_returning(user)
     db.commit = AsyncMock(side_effect=lambda: order.append("commit"))
+    db.flush = AsyncMock(side_effect=lambda: order.append("write"))
     offline.record.side_effect = lambda action, **_: order.append(action)
     real_refresh, real_access = auth_module.create_refresh_token, auth_module.create_access_token
 
@@ -734,8 +740,9 @@ async def test_the_password_change_commits_before_the_answer_is_built(
         malspark_refresh=None,
     )
 
-    assert order[0] == "commit"
-    assert order[1:] == ["mint refresh", "mint access", "auth.sessions.revoked"]
+    # The read ended before the password was checked, then the change is committed.
+    assert order[:3] == ["commit", "write", "commit"]
+    assert order[3:] == ["mint refresh", "mint access", "auth.sessions.revoked"]
 
 
 # ── The revocation statements ─────────────────────────────────────────

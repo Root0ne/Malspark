@@ -386,16 +386,21 @@ reading `other_key`, as the ledger's own seals do.
 ## Rate limits and login protection
 
 `RateLimitMiddleware` applies a Redis-backed sliding window per client address
-and path. It is configured from the settings store, under the API group, and
-every change takes effect immediately: `rate_limit_enabled`,
-`rate_limit_requests`, `rate_limit_window_seconds`, `rate_limit_whitelist` and
-`trusted_proxy_ips`, which decides whether `X-Forwarded-For` is honoured.
-Login attempts are bounded separately by `login_max_attempts` and
-`login_lockout_seconds`.
+(an IPv6 client's /64, which the hosts of one LAN share; an IPv4 client's own
+address, behind an IPv4 to IPv6 translator too) and path. It is configured from
+the settings store, under the API group, and every change takes effect
+immediately: `rate_limit_enabled`, `rate_limit_requests`,
+`rate_limit_window_seconds`, `rate_limit_whitelist` and `trusted_proxy_ips`,
+which decides whether `X-Forwarded-For` is honoured.
+Every line of the header is read, from the right, past each trusted hop.
+Login attempts are bounded separately, per account and client address, and
+password confirmations per account, by `login_max_attempts` and
+`login_lockout_seconds`;
+[Security](/docs/security/#authentication) says what that lock does not stop.
 
-The limiter needs Redis. When the counter store is unavailable the deep health
-check reports `throttle_degraded`, and `GET /api/v1/system/status` shows the
-same state.
+Both need Redis. While it is unavailable requests and password attempts go
+through uncounted, each logged as such; the deep health check reports
+`throttle_degraded`, and `GET /api/v1/system/status` shows the same state.
 
 ## Sample storage
 
