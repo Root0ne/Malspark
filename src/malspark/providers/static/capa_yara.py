@@ -32,7 +32,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -269,6 +269,7 @@ def run_capa_document(
     timeout_seconds: float | None,
     child: Sequence[str] | None = None,
     scratch: str | Path | None = None,
+    on_failure: Callable[[str], None] | None = None,
 ) -> dict[str, Any] | None:
     """Run one capa pass in a child process, killed if it overruns its budget.
 
@@ -293,9 +294,11 @@ def run_capa_document(
 
     ``None`` is also returned, with a warning, when the child ended without an
     answer (it crashed, or the server killed it with its run) or with capa's
-    own error. A free function rather than a provider method because the
+    own error. ``on_failure`` is told why in the platform's words, with no path
+    and none of capa's own text. A free function rather than a provider method because the
     ``capa`` tool runs the same pass with no provider and no ``Settings``.
     """
+    told = on_failure or (lambda _why: None)
     run = _run_directory(scratch)
     answer = run / "answer.json"
     entry = list(child) if child else [sys.executable, "-I", str(_CHILD_ENTRY)]
@@ -321,6 +324,7 @@ def run_capa_document(
             logger.warning(
                 "capa on %s: the worker process could not be started (%s).", sample_path, exc
             )
+            told("its worker process could not be started")
             return None
         # The server kills this child when every caller of its run has gone
         # (``tools.children``; it leads no group, so its pid is killed); the
@@ -339,6 +343,7 @@ def run_capa_document(
                 timeout_seconds,
             )
             _note_peak(_stop(process))
+            told(f"it was stopped at its {timeout_seconds:g} s limit with no answer")
             return None
         code, usage = ended
         _note_peak(usage)
@@ -351,6 +356,7 @@ def run_capa_document(
                 sample_path,
                 code,
             )
+            told("its worker process ended without an answer")
             return None
         document = written.get("ok") if isinstance(written, dict) else None
         if not isinstance(document, dict):
@@ -358,6 +364,7 @@ def run_capa_document(
             logger.warning(
                 "capa failed on %s (%s); continuing without capa evidence.", sample_path, failure
             )
+            told("capa ended with an error of its own")
             return None
         return document
     finally:
@@ -550,11 +557,12 @@ class CapaYaraStaticProvider(StaticProvider):
     def _run_capa(self, sample_path: str) -> dict[str, Any] | None:
         """Run capa, or return None and warn once when it is unavailable.
 
-        Rules that are missing or hold none are a pass not made, never an
-        empty answer: the reason goes on ``_unavailable``, which the bundle
+        A missing library, rules that are missing or hold none, and a run that
+        ended without an answer are a pass not made, never an empty answer: the
+        reason goes on ``_unavailable``, which the bundle
         carries to the run's degradation reasons (``StaticEvidenceBundle.unavailable``).
-        It does not switch the provider's evidence off, as a missing library
-        does: rules put in place later are read on the next run.
+        Only a missing library switches the provider's evidence off: rules put
+        in place later are read on the next run.
         """
         self._unavailable = ()
         try:
@@ -572,25 +580,21 @@ class CapaYaraStaticProvider(StaticProvider):
                     exc,
                 )
             self._capa_available = False
+            self._not_made("capa is not installed", "uv sync --extra capa")
             return None
 
         rules_dir = Path(resolve_data(self._capa.rules_dir))
         if not rules_dir.is_dir() or not any(rules_dir.rglob("*.yml")):
             from malspark.core.paths import host_path_masked
-            from malspark.pipeline.operator_choice import provider_pass_reason
             from malspark.tools.sidecar_needs import CAPA_RULES
 
             logger.warning(
                 "capa rules directory %s is missing or empty; capa did not run.", rules_dir
             )
             shown = host_path_masked(rules_dir)
-            self._unavailable = (
-                provider_pass_reason(
-                    self.id,
-                    "capa",
-                    f"no rule was loaded from {shown}, which is missing or holds none",
-                    CAPA_RULES.remedy,
-                ),
+            self._not_made(
+                f"no rule was loaded from {shown}, which is missing or holds none",
+                CAPA_RULES.remedy,
             )
             return None
 
@@ -604,7 +608,14 @@ class CapaYaraStaticProvider(StaticProvider):
                 type(exc).__name__,
                 exc,
             )
+            self._not_made(f"it failed ({type(exc).__name__})")
             return None
+
+    def _not_made(self, why: str, remedy: str = "") -> None:
+        """Note that this run's capa pass was not made, and why, for the bundle to carry."""
+        from malspark.pipeline.operator_choice import provider_pass_reason
+
+        self._unavailable = (provider_pass_reason(self.id, "capa", why, remedy),)
 
     def _run_capa_bounded(
         self,
@@ -633,6 +644,7 @@ class CapaYaraStaticProvider(StaticProvider):
             timeout_seconds=self._capa.timeout_seconds,
             child=child,
             scratch=scratch,
+            on_failure=self._not_made,
         )
 
     # ------------------------------------------------------------------
