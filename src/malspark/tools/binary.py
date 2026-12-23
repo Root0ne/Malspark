@@ -15,6 +15,7 @@ still exists and answers ``{"error": "<module> is not installed"}``.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import io
 import json
@@ -27,6 +28,7 @@ import sys
 import tarfile
 import zipfile
 import zlib
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -110,6 +112,10 @@ SEVENZIP_NO_ANSWER = (
     "the process reading the archive's header ended without an answer (exit code {ended}), so no "
     "member is listed"
 )
+SEVENZIP_NOT_STARTED = (
+    "the process that reads the archive's header could not be started ({error}), so no member is "
+    "listed"
+)
 SEVENZIP_NO_MEMORY_CAP = "the memory cap could not be applied; the 7z header was read without it"
 # Why an OLE2 file's allocation table is not read (``_ole_refusal``, ``_OleReader``).
 OLE_SECTOR_SIZE = (
@@ -123,6 +129,14 @@ OLE_TABLE_OVER_FILE = (
 OLE_READ_OVER_FILE = (
     "the allocation table names the same sectors over and over: reading it took more than "
     "{bound} bytes from a file of {size}, so no stream is listed"
+)
+# How many characters the stream paths of one OLE2 answer may hold together: a
+# path repeats the name of every storage above the stream, so a small directory
+# can state far more of them than it has bytes. And what the answer says then.
+OLE_PATH_CHARACTERS = 4 * 1024 * 1024
+OLE_STREAMS_NOT_LISTED = (
+    "{left} of the {total} streams are not listed: the paths of all of them are longer than the "
+    "{cap} characters this answer lists; macros_present is read from every one of them"
 )
 # Why a relationship part was not read, as ``relationship_parts_unread`` says it.
 RELATIONSHIP_PART_DOCUMENT_TYPE = (
@@ -1388,19 +1402,19 @@ def _sevenzip_members(target: Path, limit: int) -> dict[str, Any]:
     answer = _sevenzip_answer(target, limit)
     if answer.get("missing"):
         return _missing("py7zr", "archive_list")
+    # Absent where the child gave no answer: whether it had its cap is not known.
+    uncapped = {"memory_cap": SEVENZIP_NO_MEMORY_CAP} if answer.get("capped") is False else {}
     if refused := answer.get("refused"):
-        return {"error": f"7z read refused: {refused}", "tool": "archive_list"}
+        return {"error": f"7z read refused: {refused}", "tool": "archive_list", **uncapped}
     if failed := answer.get("error"):
-        return {"error": f"7z read failed: {failed}", "tool": "archive_list"}
-    listed: dict[str, Any] = {
+        return {"error": f"7z read failed: {failed}", "tool": "archive_list", **uncapped}
+    return {
         "format": "7z",
         "members": answer["members"],
         "total": answer["total"],
         "truncated": answer["total"] > limit,
+        **uncapped,
     }
-    if not answer.get("capped"):
-        listed["memory_cap"] = SEVENZIP_NO_MEMORY_CAP
-    return listed
 
 
 def _sevenzip_answer(target: Path, limit: int) -> dict[str, Any]:
@@ -1414,14 +1428,18 @@ def _sevenzip_answer(target: Path, limit: int) -> dict[str, Any]:
         str(Path(sevenzip_child.__file__)),
         str(target.resolve()),
         *(str(n) for n in (limit, SEVENZIP_HEADER_CAP, SEVENZIP_MEMORY_BYTES, SEVENZIP_SECONDS)),
+        str(os.getpid()),
     ]
-    process = subprocess.Popen(  # noqa: S603 - our interpreter and entry, a resolved path
-        command,
-        env=child_env(server="7z"),
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-    )
+    try:
+        process = subprocess.Popen(  # noqa: S603 - our interpreter and entry, a resolved path
+            command,
+            env=child_env(server="7z"),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError as exc:  # no memory or no process left on this host
+        return {"error": SEVENZIP_NOT_STARTED.format(error=f"{type(exc).__name__}: {exc}")}
     # Only while it runs: a reaped child's pid can be another process's.
     children.register(
         lambda: children.kill_process_group(process.pid) if process.returncode is None else None
@@ -1616,9 +1634,104 @@ def _ole_refusal(held: _OleReader) -> str:
     return ""
 
 
+class _SeenSectors(set[int]):
+    """The first sectors olefile has met, asked by hash: it keeps a list and searches all of it."""
+
+    append = set.add
+
+
+def _load_directory(ole: Any, sector: int) -> None:
+    """olefile's reading of the directory, without the tree it builds by calling itself.
+
+    ``open`` calls this after it has begun its lists of the sectors met, so
+    the sets take their place here, with what the header has put in them.
+    """
+    ole._used_streams_fat = _SeenSectors(ole._used_streams_fat)
+    ole._used_streams_minifat = _SeenSectors(ole._used_streams_minifat)
+    ole.directory_fp = ole._open(sector, force_FAT=True)
+    ole.direntries = [None] * (ole.directory_fp.size // 128)
+    ole.root = ole._load_direntry(0)
+
+
+@dataclass(frozen=True, slots=True)
+class _Storage:
+    """A storage above a stream: its place in the path, and whether a name so far marks macros."""
+
+    parent: _Storage | None
+    name: str
+    # The characters of the path down to here; the root's own name is in none.
+    length: int
+    macros: bool
+
+
+def _names_macros(name: str) -> bool:
+    lowered = name.lower()
+    return any(marker in lowered for marker in _OLE_MACRO_STREAMS)
+
+
+def _ole_streams(held: _OleReader) -> tuple[list[str], int, bool]:
+    """The stream paths that fit ``OLE_PATH_CHARACTERS``, how many do not, and the macros' presence.
+
+    Macros are present when a stream, or a storage above one, is named as
+    macros are, whether its path is listed or not. The streams are those
+    olefile lists, met in the order it takes the directory's entries in, so an
+    entry named twice is under the same storage. Entries are read one at a
+    time and none is held.
+    """
+    import olefile
+
+    ole = olefile.OleFileIO()
+    ole.loaddirectory = functools.partial(_load_directory, ole)
+    ole.open(held)
+    paths: list[str] = []
+    left = OLE_PATH_CHARACTERS
+    unlisted = 0
+    macros = False
+    used = bytearray(len(ole.direntries))
+    # Each entry still to read, with the storage it is in: ``None`` below
+    # an entry that is no storage, whose own entries are in no path.
+    pending: list[tuple[int, _Storage | None]] = [
+        (ole.root.sid_child, _Storage(None, "", -1, False))
+    ]
+    while pending:
+        sid, storage = pending.pop()
+        if sid >= len(used) or used[sid]:
+            continue
+        used[sid] = 1
+        entry = ole._load_direntry(sid)
+        ole.direntries[sid] = None
+        inside: _Storage | None = None
+        if storage is not None:
+            name = entry.name
+            length = storage.length + 1 + len(name)
+            marked = storage.macros or _names_macros(name)
+            if entry.entry_type == olefile.STGTY_STORAGE:
+                inside = _Storage(storage, name, length, marked)
+            elif entry.entry_type == olefile.STGTY_STREAM:
+                macros = macros or marked
+                if length <= left:
+                    left -= length
+                    paths.append(_ole_path(storage, name))
+                else:
+                    unlisted += 1
+        pending.append((entry.sid_child, inside))
+        pending.append((entry.sid_right, storage))
+        pending.append((entry.sid_left, storage))
+    return paths, unlisted, macros
+
+
+def _ole_path(storage: _Storage, name: str) -> str:
+    parts = [name]
+    above: _Storage | None = storage
+    while above is not None and above.parent is not None:
+        parts.append(above.name)
+        above = above.parent
+    return "/".join(reversed(parts))
+
+
 def _ole_info(target: Path) -> dict[str, Any]:
     try:
-        import olefile  # type: ignore[import-not-found]
+        import olefile  # type: ignore[import-not-found]  # noqa: F401 - read by _ole_streams
     except ImportError:
         # Without olefile the compound-document directory cannot be walked, but
         # the macro storage name is a literal in the raw bytes, so presence is
@@ -1637,20 +1750,21 @@ def _ole_info(target: Path) -> dict[str, Any]:
         with _OleReader(target) as held:
             if refused := _ole_refusal(held):
                 return {"error": f"OLE2 read refused: {refused}", "tool": "document_info"}
-            with olefile.OleFileIO(held) as ole:
-                streams = ["/".join(parts) for parts in ole.listdir()]
+            streams, unlisted, macros = _ole_streams(held)
     except _OleReadPastBound as exc:
         return {"error": f"OLE2 read refused: {exc}", "tool": "document_info"}
     except Exception as exc:  # noqa: BLE001
         return {"error": f"OLE2 read failed: {type(exc).__name__}: {exc}", "tool": "document_info"}
-    lowered = [s.lower() for s in streams]
-    return {
+    answer: dict[str, Any] = {
         "format": "ole2",
         "streams": sorted(streams),
-        "macros_present": any(
-            any(marker in name for marker in _OLE_MACRO_STREAMS) for name in lowered
-        ),
+        "macros_present": macros,
     }
+    if unlisted:
+        answer["streams_not_listed"] = OLE_STREAMS_NOT_LISTED.format(
+            left=unlisted, total=unlisted + len(streams), cap=OLE_PATH_CHARACTERS
+        )
+    return answer
 
 
 def _ooxml_info(target: Path) -> dict[str, Any]:
