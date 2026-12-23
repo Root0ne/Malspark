@@ -85,7 +85,7 @@ class TestTheRecord:
             "a" * 2_000_000,
             "\x1b[31m" + OTHER[:-5] + "\x00\x07",
             OTHER[:32] + "\n" + OTHER[32:],
-            hashlib.md5(b"some other bytes").hexdigest(),
+            hashlib.md5(b"some other bytes", usedforsecurity=False).hexdigest(),
         ],
         ids=["over-long", "control-characters", "newline", "md5-length"],
     )
