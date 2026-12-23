@@ -12,8 +12,16 @@
 # first compose file, "docker", unless COMPOSE_PROJECT_NAME or -p said
 # otherwise (often "maljan"). Each <old project>_<volume> is copied into
 # malspark_<volume> with `docker run --rm`; any other volume whose name carries
-# the previous name is copied into the same name with the new one. A target
-# that already exists is never written into.
+# the previous name is copied into the same name with the new one.
+#
+# Each copy is proven: the script lists both volumes (every entry's type, size,
+# mode, owner, name and content) and compares the lists. A proven copy is
+# recorded as an empty volume named <target>_copy-proven_<run>, so a later run
+# knows it after the new stack has written to it. A copy that fails, is
+# interrupted or does not match is removed again: only the volume this run
+# created. A target that already exists is never written into or removed;
+# without its record it is compared with its source, and where the two differ
+# the script stops. --keep-target NAME leaves such a target as it is and goes on.
 #
 # Env file: every key that starts with MALJAN_ becomes MALSPARK_ in place (a
 # copy of the file is kept beside it first). Only key names are printed, never
@@ -28,7 +36,8 @@
 # are printed.
 #
 #   scripts/upgrade/rename-volumes-and-env.sh [--apply] [--env-file docker/.env]
-#       [--from-project NAME]... [--image alpine:3.20] [--qdrant-url URL]
+#       [--from-project NAME]... [--keep-target NAME]... [--image alpine:3.20]
+#       [--qdrant-url URL]
 #
 # Stop the old stack first (docker compose ... down, without -v).
 
@@ -47,10 +56,11 @@ env_file=docker/.env
 image=alpine:3.20
 qdrant_url=
 projects=()
+keep_targets=()
 old_bucket=0
 
 usage() {
-  sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,42p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [ $# -gt 0 ]; do
@@ -58,6 +68,7 @@ while [ $# -gt 0 ]; do
     --apply) apply=1 ;;
     --env-file) env_file="${2:?--env-file needs a path}"; shift ;;
     --from-project) projects+=("${2:?--from-project needs a name}"); shift ;;
+    --keep-target) keep_targets+=("${2:?--keep-target needs a volume name}"); shift ;;
     --image) image="${2:?--image needs an image}"; shift ;;
     --qdrant-url) qdrant_url="${2:?--qdrant-url needs a URL}"; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -73,27 +84,167 @@ echo "== Malspark upgrade ($mode) =="
 
 # ── Volumes ──────────────────────────────────────────────────────────
 
+# This run's name: a label on every volume it creates. A label is set when a
+# volume is created and never changes, so it tells this run's volume from any other.
+run_id="$(date -u +%Y%m%dT%H%M%SZ)-$$"
+COPY_LABEL="$NEW.upgrade.copy"
+SOURCE_LABEL="$NEW.upgrade.source"
+copier=
+copier_pid=
+creating=       # the target this run is creating and has not proven yet
+image_ready=0
+proven=()       # the sources whose copy is proven
+unproven=0
+
+stop() {
+  echo "  stop: $1" >&2
+  exit 1
+}
+
+volume_label() {
+  docker volume inspect --format "{{ index .Labels \"$2\" }}" "$1" 2>/dev/null || true
+}
+
+# Removes the target this run left unproven, whatever ended the run.
+discard_unproven() {
+  trap '' INT TERM HUP
+  [ -n "$creating" ] || return 0
+  if [ -n "$copier_pid" ]; then
+    kill "$copier_pid" 2>/dev/null || true
+    docker rm -f "$copier" >/dev/null 2>&1 || true
+    wait "$copier_pid" 2>/dev/null || true
+  fi
+  [ "$(volume_label "$creating" "$COPY_LABEL")" = "$run_id" ] || return 0
+  if docker volume rm "$creating" >/dev/null 2>&1; then
+    echo "  removed $creating: this run created it and its copy is not complete" >&2
+  else
+    echo "  $creating is an incomplete copy of this run and could not be removed;" \
+      "remove it before the next run: docker volume rm $creating" >&2
+  fi
+}
+trap discard_unproven EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+ensure_image() {
+  [ "$image_ready" -eq 0 ] || return 0
+  if ! docker image inspect "$image" >/dev/null 2>&1; then
+    docker pull "$image" || stop "the image $image could not be fetched; nothing was copied with it"
+  fi
+  image_ready=1
+}
+
+# "<entries> <bytes> <digest>" of a volume, read-only; the digest covers every
+# file's content too, because a store rewrites its files in place at their size.
+# A directory's own size differs between file systems, so it is left out.
+volume_listing() {
+  docker run --rm -v "$1:/data:ro" "$image" sh -c 'set -e
+    work="$(mktemp -d)"; trap "rm -rf \"$work\"" EXIT
+    cd /data
+    find . -type d -exec stat -c "%F %a %u %g %n" {} + >"$work/list"
+    find . ! -type d -exec stat -c "%F %s %a %u %g %n" {} + >>"$work/list"
+    find . -type f -exec sha256sum {} + >>"$work/list"
+    find . -type f -exec stat -c "%s" {} + >"$work/sizes"
+    entries="$(find . | wc -l)"
+    bytes="$(awk "{ n += \$1 } END { printf \"%.0f\", n }" "$work/sizes")"
+    LC_ALL=C sort "$work/list" >"$work/sorted"
+    digest="$(sha256sum <"$work/sorted")"
+    echo "$((entries)) $bytes ${digest%% *}"'
+}
+
+# Whether $2 holds everything $1 does; the listing is left in $listing.
+same_content() {
+  local target
+  listing="$(volume_listing "$1")" || stop "$1 could not be listed"
+  target="$(volume_listing "$2")" || stop "$2 could not be listed"
+  [ -n "$listing" ] && [ "$listing" = "$target" ]
+}
+
+# Whether an earlier run recorded $2 as a complete copy of $1.
+recorded_copy() {
+  local id
+  id="$(volume_label "$2" "$COPY_LABEL")"
+  [ -n "$id" ] && [ "$(volume_label "${2}_copy-proven_$id" "$SOURCE_LABEL")" = "$1" ]
+}
+
+existing_target() {
+  local from="$1" to="$2" name
+  if recorded_copy "$from" "$to"; then
+    echo "  skip $from -> $to: an earlier run copied it and recorded the copy as complete"
+    proven+=("$from")
+    return
+  fi
+  for name in ${keep_targets[@]+"${keep_targets[@]}"}; do
+    if [ "$name" = "$to" ]; then
+      echo "  keep $to: left as it is (--keep-target); nothing shows that it holds what $from holds"
+      unproven=$((unproven + 1))
+      return
+    fi
+  done
+  if [ "$apply" -eq 0 ]; then
+    echo "  check $from -> $to: $to already exists and no run recorded it as a complete copy;" \
+      "--apply compares the two and stops where they differ"
+    return
+  fi
+  ensure_image
+  if same_content "$from" "$to"; then
+    echo "  skip $from -> $to: $to already exists and holds the same entries and content"
+    proven+=("$from")
+    return
+  fi
+  cat >&2 <<EOF
+  stop: $to already exists and does not match $from, and no run recorded it as a
+  complete copy. It was not changed. Keep $from, and either
+    - if the new stack has already run on $to and its data is right, run this
+      again with --keep-target $to; or
+    - if $to is an unfinished copy or an empty volume, and only then, remove it
+      with: docker volume rm $to
+      and run this again.
+EOF
+  exit 1
+}
+
 copy_volume() {
-  local from="$1" to="$2" key="$3"
+  local from="$1" to="$2" key="$3" entries bytes
   if docker volume inspect "$to" >/dev/null 2>&1; then
-    echo "  skip $from -> $to: $to already exists; nothing is written into it"
+    existing_target "$from" "$to"
     return
   fi
   if [ -n "$(docker ps -q --filter "volume=$from")" ]; then
     echo "  skip $from -> $to: a running container uses $from; stop the old stack first"
+    unproven=$((unproven + 1))
     return
   fi
   if [ "$apply" -eq 0 ]; then
     echo "  copy $from -> $to"
     return
   fi
-  local labels=()
+  ensure_image
+  local labels=(--label "$COPY_LABEL=$run_id" --label "$SOURCE_LABEL=$from")
   if [ -n "$key" ]; then
-    labels=(--label "com.docker.compose.project=$NEW" --label "com.docker.compose.volume=$key")
+    labels+=(--label "com.docker.compose.project=$NEW" --label "com.docker.compose.volume=$key")
   fi
-  docker volume create ${labels[@]+"${labels[@]}"} "$to" >/dev/null
-  docker run --rm -v "$from:/from:ro" -v "$to:/to" "$image" sh -c 'cd /from && cp -a . /to/'
-  echo "  copied $from -> $to"
+  creating="$to"
+  docker volume create "${labels[@]}" "$to" >/dev/null || stop "$to could not be created"
+  # Creating a volume that exists succeeds and changes nothing; only the label
+  # shows that it is this run's.
+  [ "$(volume_label "$to" "$COPY_LABEL")" = "$run_id" ] \
+    || stop "$to was created by something else meanwhile; nothing is written into it"
+  # In the background, so that an interrupt is acted on while the copy runs.
+  copier="$to-copy-$run_id"
+  docker run --rm --name "$copier" -v "$from:/from:ro" -v "$to:/to" "$image" \
+    sh -c 'cd /from && cp -a . /to/ && sync' &
+  copier_pid=$!
+  wait "$copier_pid" || stop "the copy of $from into $to failed"
+  copier_pid=
+  same_content "$from" "$to" || stop "the copy of $from into $to does not match its source"
+  docker volume create --label "$COPY_LABEL=$run_id" --label "$SOURCE_LABEL=$from" \
+    "${to}_copy-proven_$run_id" >/dev/null || stop "the copy into $to could not be recorded"
+  creating=
+  proven+=("$from")
+  read -r entries bytes _ <<<"$listing"
+  echo "  copied $from -> $to: $entries entries and $bytes bytes, the same on both sides"
 }
 
 echo
@@ -146,8 +297,14 @@ else
     copy_volume "$from" "$to" ""
   done < <(grep -i -- "$OLD" <<<"$existing" || true)
   [ ${#targets[@]} -gt 0 ] || echo "  no volume of the projects ${projects[*]} found"
-  echo "  The old volumes are kept. Once the new stack reads its data, remove them"
-  echo "  with: docker volume rm <name>"
+  if [ "$unproven" -gt 0 ]; then
+    echo "  The old volumes are kept. Do not remove them: not every copy above is proven."
+  elif [ "$apply" -eq 1 ] && [ ${#proven[@]} -gt 0 ]; then
+    echo "  Every copy is complete and the old volumes are kept. Once the new stack reads"
+    echo "  its data, remove them with: docker volume rm ${proven[*]}"
+  else
+    echo "  The old volumes are kept."
+  fi
   # Does the MinIO data (the old volume, or the new one already there) hold
   # the old bucket?
   minio_volume="$(source_of "${NEW}_minio_data")"
