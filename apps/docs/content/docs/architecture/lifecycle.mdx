@@ -1,0 +1,236 @@
+---
+title: "Request and job lifecycle"
+description: "How a sample upload becomes an analysis job: the two arq worker processes, job ownership, what a waiting request holds, and routing by file format."
+---
+
+1. The console authenticates and uploads a sample. The API streams it through
+   `UPLOAD_TEMP_DIR`, hashes it, stores the bytes in MinIO and the metadata in
+   Postgres, and writes an audit row. The object store's client is synchronous,
+   so every call into it — the sample, an uploaded sandbox report, a delete —
+   is made from a worker thread: a hundred megabytes sent from the event loop
+   is a hundred megabytes during which the process answers nothing else, its
+   own health check included.
+2. `POST /api/v1/jobs` creates the job row, commits it, and only then
+   enqueues `run_analysis` on arq under the same identifier, so the queue job
+   and the database row cannot drift apart. A worker reads the row from a
+   session of its own and cannot see one still inside the request's
+   transaction: a job enqueued before its commit was read as "Job not found"
+   and left `pending` for ever. An enqueue that fails commits the row as
+   `failed` with the reason. A worker that finds no row reads again after
+   0.5, 1, 2, 4 and 8 s (`JOB_ROW_READ_PAUSES`) before it gives up, and marks
+   a row that arrived meanwhile `failed` with how long it waited. An optional `config` object may override a handful of pipeline
+   values, including `profile`, which is validated against the profiles the
+   store actually holds.
+3. The worker takes the job, re-reads the configuration from the settings
+   store, downloads the sample from MinIO and mirrors it into `SAMPLES_DIR`
+   so the Ghidra container can read it through its bind mount.
+4. The pipeline runs. Each stage publishes an event on the Redis channel for
+   that job; the API relays it to the console over
+   `/ws/analysis/{job_id}`. Publishing is best effort — the database row is
+   always written first, so a Redis outage costs progress updates, never the
+   record.
+5. The report is written to Postgres and becomes available under
+   `/api/v1/reports/...` in every rendering the report service supports.
+   A run that fails after its report was built keeps the report. The graph
+   runs as a stream (`astream` in the modes `ainvoke` itself uses, so a run
+   that completes ends in the same state), and `MalsparkApp.built_report` holds
+   what the report node returned, merged into the state it was built from,
+   from the moment it returns. When the graph then raises — a later node, or
+   LangGraph refusing the writes of the report's own step — the worker marks
+   the job `failed` as for any failure and stores that report against it,
+   with its findings, ledger and transcript, and with
+   `analysis_reports.incomplete_reason` set to one sentence: where the run
+   failed (`node <name>`, or the graph step whose nodes' writes were refused),
+   the exception's class and the error id, never its message. The same
+   sentence is added to the report's and the run summary's degradation
+   reasons, so the console's degraded banner, the header notice beside the
+   failure note and the markdown and HTML renderings all say the report is
+   incomplete. The job stays `failed`. A graph that returned and a result the
+   worker then refused — an absent analysis, a report node that answered with
+   an error — keeps nothing. Neither does a run that was cancelled, by the
+   operator or by arq's job timeout, after its report was built: both reach
+   the pipeline as a cancellation (`CancelledError`, `JobCancelled`), not as a
+   failure, and the job ends `cancelled` or is swept, not `failed`. A report
+   stored against it would be a result for a run somebody stopped, and the
+   worker leaving on a timeout is a process going down with no session to
+   store it in. Only the report node's own update is merged into the state it
+   was built from: the report stage waits for every stage it depends on, so
+   no node of a team finishes in the report's step (the stage-graph test pins
+   that the report runs in a step of its own).
+6. Threat-intelligence enrichment runs afterwards as its own job, on the
+   enrichment worker's queue, so it delays neither the verdict nor the next
+   analysis.
+
+## The two worker processes
+
+```bash
+uv run arq app.worker.analysis_worker.WorkerSettings
+uv run arq app.worker.enrich_worker.EnrichmentWorkerSettings
+```
+
+The analysis worker reads arq's default queue and runs **one job at a time**:
+two analyses on one host would share a model, a sandbox and a memory budget
+sized for one. The enrichment worker reads `arq:queue:enrichment` and runs two
+at a time (`ENRICHMENT_MAX_JOBS`), because a reputation lookup waits on
+somebody else's HTTP.
+
+In one process, the single slot would make the next analysis wait `pending` while an enrichment waits on VirusTotal; nothing about that lookup needs the one-job rule.
+
+**Which one a deployment gets.** `api.enrichment_dedicated_worker` decides, and
+it ships **off**: a release that is taken and run unchanged keeps one process,
+and nothing stops working because a process nobody started is missing.
+
+On that one queue the enrichment gets out of the way rather than merely waiting
+its turn. arq pops by score, so an enrichment queued a second before an
+analysis would otherwise run first and the analysis would wait for all of it. When the task starts there it reads the
+analysis queue first, and if anything but another enrichment is waiting it
+re-enqueues itself 60 seconds later and returns having done nothing. The total
+deferral travels in the job's own arguments and is capped at 30 minutes, after
+which it runs whatever is queued: an analysis waits for at most one enrichment
+per cap window, and a steady stream of analyses can never starve the
+enrichment. An enrichment already running is never interrupted — that is what
+the second worker is for. The compose stack runs the second
+worker and sets `ENRICHMENT_DEDICATED_WORKER=true` beside it, which is the
+default the setting falls back to; an operator's saved value wins over both.
+Turn it on wherever the second process actually runs.
+
+When it is on and nothing is reading the enrichment queue — arq's own
+per-queue health key is absent one health interval after the analysis worker
+boots — the worker logs one warning naming the queue and the command that
+reads it, and `GET /api/v1/system/status` reports `enrichment_worker` as
+`down`. Queued enrichments are kept, not dropped: they run when a worker
+starts.
+
+The task is registered on both workers so the single-process default has
+something to run it, and the nightly `job_events` purge stays on the analysis
+worker: one owner per scheduled task. The enrichment worker runs
+`ENRICHMENT_MAX_JOBS` (default 2) at a time — more than one because each job
+waits on somebody else's HTTP, not many more because they share one VirusTotal
+key and one AbuseIPDB key and a provider's rate limit is per key.
+
+## What the worker holds while a run is in flight
+
+No database transaction. The worker opens one session before the models start
+— the job row, its sample, the stored settings, any attached sandbox report,
+and the move to `running` — and closes it again before the pipeline is built.
+The run's writes open sessions of their own: the event feed's batches as they
+fill, and one transaction at the end for the report, the agent findings, the
+evidence ledger, the transcript and the completion, which go together because
+the report's sections cite the ledger's ids.
+
+A session held for the length of an analysis is a backend sitting `idle in
+transaction` for as long as the run takes, holding an `AccessShareLock` that
+a migration's `ALTER TABLE` queues behind, with every read of the table queued
+behind the ALTER. The enrichment task follows the same rule — it reads the
+report's payload, closes, spends as long as the reputation lookups take, and
+opens a second session to write the result.
+
+A failed run records its failure through a session of its own. The session the
+run was writing through is the one most likely to be unusable — a terminated
+backend leaves every statement on it raising `PendingRollbackError` — so a failure written through it would leave a job that published its `error` event still reading `running`, with no error and no `completed_at`, for as long as the worker stayed up. What the
+row then says is the class of the exception and the id of the log entry
+holding the rest: `error_message` is a field of `JobResponse`, so an
+exception's own message put there is published, and a failure names a path or
+a connection string as readily as anything else. The exception to that is
+`StatedFailure` and its subclasses — the failures this module words itself,
+from constants and from ids this system issued — whose sentence is the answer
+and travels whole: an absent analysis, an attached report that belongs to
+another sample, a sandbox provider that cannot take one.
+
+## Who owns a running job
+
+The worker that is running it says so, and keeps saying so. While
+`run_analysis` runs it holds `malspark:job-owner:<job id>` with its own id in it,
+for 90 seconds, refreshed every 30 by a task of its own; the key is dropped on
+success, failure and cancellation alike. A `running` row whose key is absent is
+a row nobody is working on.
+
+Neither of arq's own keys can answer that question. The in-progress claim
+(`arq:in-progress:<job id>`) is written once and lives for the job timeout, so
+it outlives the process that wrote it by hours; the health key is queue-wide
+and lives 31 seconds past its last write, so a worker killed a moment ago still
+looks alive — and a restarted container looks at it within seconds of that
+kill, which is exactly the case the sweep exists for.
+
+The sweep therefore runs on its own clock rather than at the instant of
+startup: one owner TTL after the worker boots, so a crashed worker's last
+heartbeat has certainly expired, and every ten minutes after that — which is
+also what reaches a job a still-running worker gave up on, the case that left
+one job reading `running` for an hour. Two rules point the other way, both
+towards leaving a job alone: a row younger than one TTL is left for the next
+pass, because a worker may have claimed it a moment ago, and a job this process
+is running is never swept whatever Redis says. If Redis cannot be read, nothing
+is touched and the reason is logged once, because ownership cannot be
+established without it and guessing costs somebody else's run.
+
+A run that ends in `CancelledError` is told apart by the cancel flag the API
+writes when somebody presses stop (`analysis:{job_id}:cancel`, which the
+heartbeat also polls). The flag is there: the operator asked, so the task
+writes `cancelled` on the row through a session of its own, whether the
+heartbeat noticed or the cancel landed between two of its polls. No flag: arq's
+`job_timeout` or a worker shutting down, where the process is going away and
+writing a row races its own teardown — the heartbeat goes with it, so the next
+sweep pass marks the job failed within ten minutes.
+
+A cancel stops the run as well as marking it. Each job carries one
+cancellation (`malspark.core.cancellation`), bound for the whole run: every graph
+node checks it on the way in, every LangChain model call the job makes — in a
+node, on the agent loop, in a thread started from either — checks it before
+anything is sent, and every call the job has in flight on the agent loop is
+registered with it, so a cancel cancels the model request itself and the
+server stops generating. A check raises `JobCancelled`, a `BaseException`, so
+no node's own `except Exception` reads a cancelled job as a failure and carries
+on, and the bridge to the agent loop passes a caller's own cancellation on
+instead of turning it into an ordinary error. The heartbeat sets the flag
+before it cancels the pipeline task; a job task that is itself cancelled — by
+SIGTERM or arq's `job_timeout` — sets it, cancels the pipeline and waits for it
+at most `PIPELINE_STOP_GRACE` (10 s). The `cancelled` event says where the
+pipeline stopped (`stopped`) and how far into the run (`seconds_into_run`):
+the place a check recorded when a check stopped it, otherwise the graph node
+that was running when the task was cancelled under it (each node records on
+the job's `Cancellation` when it starts, finishes, or is ended by a cancel). The analysts' model calls — the tool loop, the
+salvage, the validation turn, the revision rounds, the view and tier turns —
+all go out as the model's own async call on the agent loop, so each is
+cancelled in flight. A thread still blocked in a call that cannot be — a
+provider with only a synchronous client — is not waited on at exit either:
+the shutdown hook arms a guard on the interpreter's own exit, which ends the
+process with status 1, naming the threads, if a non-daemon thread is still
+alive `EXIT_GRACE` (10 s) after the exit began, and does nothing otherwise.
+The shutdown hook's Redis and database closes are each held to the same
+grace. SIGTERM therefore ends the worker within 10 s for the pipeline, the
+job's teardown (`WORKER_TEARDOWN_TIMEOUT`, 60 s), 2 × 10 s for the closes and
+10 s at exit.
+
+## What a request holds while it waits on somebody else
+
+Nothing either. A request-scoped session is in a transaction from its first
+statement — on an authenticated route, the dependency that resolved the caller
+— and stays in it until the handler returns, so a handler that then waits on a
+third party leaves a backend `idle in transaction` for the length of that
+wait. The routes that do wait end the read first, through
+`database.end_read_transaction`: the three probes (`/settings/test/{probe}`,
+`/test/mcp`, `/test/agent`, up to five minutes at a model endpoint), the
+VirusTotal registration, and the long-term-memory purge, which walks the
+whole configured store. The session stays usable; the next statement opens a
+transaction of its own.
+
+The WebSocket route holds no session across the stream at all. The handshake
+reads the account and the job's owner inside a session, closes it, and then
+accepts or rejects; a resume reads one page of the feed per session and sends
+it after that session has closed, because the send goes at the client's pace
+and a thousand frames to a slow reader is not something to hold a transaction
+across. The account re-check on the clock opens a session of its own each
+time.
+
+## Format routing
+
+The platform never refuses a sample for its format. The first thing a job does
+is read the sample's magic bytes into a file type and a platform
+(`src/malspark/extractors/sample_identity.py`), and everything downstream routes
+on that answer: which sandbox package or VM profile is asked for, which tools
+an analyst is given, which rules the Sigma and YARA layers keep,
+which ATT&CK domain a technique id belongs to, and which artefacts the analyst
+prompts are told to look for. A format nothing recognises routes to the neutral
+path — a raw-byte sweep and a report that says so — rather than to a rejection.
+Deterministic code decides the routing; the analysis itself is the agents'
+work over whichever tools the operator connected for that format.

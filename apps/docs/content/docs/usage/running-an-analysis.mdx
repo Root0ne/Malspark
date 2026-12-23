@@ -8,7 +8,7 @@ walks the lifecycle from the operator's side â€” upload, submit, follow, read â€
 and the choices a job can make for itself. The console does each step with a
 button; the API calls are shown so the same thing can be scripted. The worker's
 side of the same lifecycle is in
-[Architecture](/docs/architecture/#request-and-job-lifecycle).
+[Architecture](/docs/architecture/lifecycle/).
 
 <Steps>
 
@@ -23,7 +23,7 @@ side of the same lifecycle is in
 
  The answer carries the sample's id. No sample is refused for its format:
  routing reads the file type from the bytes and picks the path, as described
- in [format routing](/docs/architecture/#format-routing).
+ in [format routing](/docs/architecture/lifecycle/#format-routing).
 
 </Step>
 
@@ -125,7 +125,7 @@ for, and an empty stand-in marked `synthetic` for any other. Where no
 sandbox ran, the report says so in one sentence, the dynamic and network
 analysts are skipped, and a stand-in's empty sections are never rendered as
 "0 processes". See [no sandbox observation where no sandbox
-ran](/docs/architecture/#providers).
+ran](/docs/architecture/providers/).
 
 </Tab>
 

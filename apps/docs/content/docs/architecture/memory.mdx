@@ -1,0 +1,258 @@
+---
+title: "Long-term memory"
+sidebarTitle: "Memory"
+description: "Long-term memory in Qdrant: past analyses and family fingerprints stored as vectors, the store factory, the ATT&CK embedding cache and its settings."
+---
+
+Past analyses and family fingerprints are vectorised and stored in Qdrant, and
+retrieved by similarity during a run (`src/malspark/memory/`). The collections,
+the neighbour count and the Qdrant endpoint are settings. The ATT&CK corpus and
+its embeddings are cached on disk; on the compose stack that cache is a named
+volume, because rebuilding it costs the judge node about a gigabyte of resident
+memory and a minute and a half on the first analysis.
+
+One factory builds the store `memory.backend` selects
+(`malspark.memory.store_factory.build_memory_store`), and every caller uses it:
+the analysis container (the store a run writes its case to), the enrichment
+worker, the API's purge and its dry run, `/health?deep=true`,
+the function-hash attribution steps and the command line. No caller names a
+backend. Each backend implements the one `MemoryStore` interface — store,
+retrieve, count, clear, `purge_low_quality` (with `dry_run=True` counting what
+the same gate would remove), `readiness()`, `function_hash_store()` and
+`close()` — and says what it cannot do through it: the in-process backend's
+`function_hash_store()` answers `None`, and function-hash attribution is then
+left out the way it is for any backend that keeps no function hashes. A
+backend that derives from `MemoryStoreDefaults` gets those answers for what it
+does not implement; the factory refuses a store without the interface, naming
+what it lacks. The function-hash store is built once per backend and settings
+and handed out as a hold: a settings change builds a new one, and the one it
+replaces is closed only when the last holder lets go — the judge's hold ends
+with the job's corpus write, or at teardown for a job that never wrote — so a
+running job keeps reading and writing the store it started with.
+
+`memory.backend` is the id of a registered backend: saving any other id is
+refused (a settings PATCH or import), while a stored id whose package was
+removed or failed to load still loads with the rest of the settings — the
+factory then reports that backend not configured or unavailable, with the
+reason, to every caller, `/health` says so, and a run goes on without
+long-term memory as it does when any store cannot be built. Each backend's own settings live under `memory.<id>.*`
+(`memory.qdrant.url`, `memory.qdrant.collection`,
+`memory.qdrant.function_hash_collection`, `memory.qdrant.api_key`); the
+console's memory guide asks for the keys under the selected backend's id and
+tests them with the probe those keys declare. A backend from an installed
+package registers through the `malspark.memory_backends` entry-point group — an
+entry point named after the backend id, naming a callable that calls
+`register_memory_backend(id, builder, settings_model=..., annotations=...)` —
+loaded once the plugin allow-list names it (`memory:<id>` in
+`plugins.allowed`; see the configuration guide's "Provider plugins"): by the
+analysis worker at start and as each job starts, by the enrichment worker
+before it builds the store, and by the API, off its event loop, for a save or
+import that writes its settings block, its connection test, and the purge and
+the deep health check while it is the selected backend; its settings model's
+leaves join the catalogue under `memory.<id>.` with the annotations it
+registered once the API has loaded it, and until then its stored rows are
+shown as stored. A backend may declare a short `label` the console shows
+beside its id (the in-process backend's is "in-process"); the catalogue serves
+the labels as `choice_labels` on `memory.backend`. A backend also says where
+its store is, for a run's disclosure block: `in_process=True` for one kept in
+the process (the built-in `memory`), or `address_leaf` for the leaf of
+`memory.<id>` that holds the store's address (`url` for the built-in
+`qdrant`); a backend that declares neither is one whose store the block says
+it cannot place. A plugin backend declares the same in its own
+`register_memory_backend` call, read once a process has loaded it. A plugin
+that fails to load is reported against its own id; a selected id whose
+installed plugin is not allowed, or failed, is reported unavailable with the
+reason, and an id nothing declares is not configured. The renamed flat keys (`memory.qdrant_url` and its siblings) are read, through the one map of moved keys
+(`settings_annotations.RENAMED_SETTINGS`): revision `20261010000000` renames
+the stored rows, an older export or a settings PATCH naming an old key writes
+the new one, and an environment's flat values land under the backend.
+
+The case a run adds to long-term memory, and the function hashes it files
+under the judge's family in the attribution corpus, are decided by the judge
+and written once, after the job is recorded as completed: the judge holds both
+on the container (`pending_memory_case`, `pending_function_hashes`), and the
+worker, once the completed row is committed and the `completed` event is
+published, calls `MalsparkApp.remember_the_run`, as the command line does once
+its run returns. A job that fails after its judge — a later node, or the worker
+storing its report — leaves neither, so a verdict nobody kept does not reach
+the next run's few-shot prior block or its family matches. The judge builds
+the case from the techniques the analysts claimed, before the report decides
+which are published; the report node then hands it the published ids
+(`long_term_memory.with_published_techniques`, from `report.ttp_mappings`), so
+the case, §8, the export and `mitre.json` count one set. Its
+`total_techniques`, its `corroborated_count` (the kept ids more than one
+source named) and its search text (the claims' own words and only the kept
+ids, which a later run's attribution reads) follow. The thin-evidence gate —
+nothing corroborated and one technique at most — decides on the published set
+alone: the judge does not ask it of the claimed set when a report node follows
+(`nodes.a_report_node_follows`), and the report node drops a case thin in
+what was published. A run with no report node (`reporting.enabled` off, or a
+profile without a report stage) publishes the judge's bundle, so the judge
+moves the case to the technique ids of that bundle's attack-patterns (a reference
+to a tactic, group or software is none) and asks the gate of them
+(`nodes.case_for_the_judge_alone`); when the bundle cannot be read there is no
+published set, and the case keeps the claimed techniques and the log says so.
+The judge still skips a run with failed analysts or no negotiation round. An
+id the case leaves out of memory (a claim kept after the absence question, an
+id the catalogue lacks) stays out although the run published it. The judge's
+log line counts the claimed techniques and says so.
+
+An earlier run on the same sample reaches a later run only as hypotheses.
+Every similarity read (the judge's prior cases, the report's similar samples,
+`similar_cases`, the function matches) leaves the sample's own case out; the
+case an earlier run stored for the same sha256 is read apart, by the sample's
+id and under the owner rule (`long_term_memory.earlier_case`, through a
+backend's optional `case_of`; the in-process and Qdrant backends offer it, and
+a backend without it shows no earlier run). Each analyst, the mediator and the
+judge are shown it once per job after the triage pack, under the heading
+"AN EARLIER RUN ON THIS SAMPLE: hypotheses, not evidence". The room of the
+job's own pack lines under its bound (`reporting.upstream_findings_max_chars`
+or the derived one) shrinks by the block (the further detonations' lines keep a
+room of the whole bound of their own, each further detonation named on at
+least one line even where that passes it), and the block itself is never cut, so a block longer
+than the bound leaves the two past it. It holds the day it was stored and the
+technique ids its case keeps, never its summary, whose evidence ids name the
+earlier run's ledger, and never its category, an earlier verdict's word no
+tool can check. The report writer is not shown it. It is no ledger entry, so
+it has no evidence id, no claim can cite it and it adds no source to any
+technique's corroboration row. The judge's bundle records what was shown
+(`x_malspark_earlier_run`, set by the platform on every bundle, never
+exported), as a fact that decides nothing: the capability matrix publishes
+by the same rules as without it, so a run publishes the same set whether or
+not an earlier run is recorded, and a run repeated on one sample does not
+alternate what it publishes. A recorded technique with no independent source
+in this run's corroboration row (a lookup, an external assessment or a
+citation placed nowhere is none; a row the record does not hold has none)
+carries the note "an earlier run on this sample also reported it; no source
+of this run stands behind it". A job with no earlier case, or whose store cannot be read, is briefed without one.
+
+A job submitted with `ignore_earlier_runs` (the job option, or
+`malspark analyze --ignore-earlier-runs`) starts without any earlier run's
+memory of its sample: `long_term_memory.earlier_case_of` answers no case for
+it without asking the store, so no prompt carries the block and the bundle
+records no earlier run. The similarity reads are not affected, since they
+already leave the sample's own case out. Once the job completes, its own case
+is stored as any job's is (`remember_the_run`), and so replaces the case its
+owner held for the sample, as on every job: the switch decides what a job
+reads, never what it writes, and a later job that wants independence sets it
+too. Its run summary
+carries `earlier_runs_ignored: true`, absent on every other job, so a score can
+state that the run did not see an earlier one. The benchmark's job config (`scripts/benchmark/jobs.py`) sets it unless the caller asks for earlier runs.
+
+The switch leaves the similarity reads to the owner's whole memory, so run k of a series under one account reads, through the judge's
+similar cases, the attribution's similar samples and the function-hash
+families, what runs 1..k-1 stored for the other samples. A job submitted with
+`isolated_memory` has an owner of its own instead
+(`long_term_memory.memory_owner_for`): its creator's key with `/job/` and the
+job's id after it, which the analysis worker hands the job's container and
+the enrichment of its report reads alike (`app/worker/job_memory.py`). Every
+reader is scoped by that owner under the owner rule, with no special case:
+`recall`, `match_functions` and `earlier_case` read only what the job wrote,
+which is nothing before it completes, and its own case and function hashes
+are filed under the job's key, so they never replace the owner's. Without the option the owner is the creator's key. A container
+given the switch without an owner (the command line's unscoped memory) does
+not record it, since that job reads the whole unscoped memory. Its run
+summary carries `isolated_memory: true`, absent on every other job, and the
+benchmark's `score` and `gate` count a run as independent only when its
+summary says both switches (or its score states a fresh account's memory). The benchmark's job config sets it unless the caller asks for earlier runs (`--with-earlier-runs`), and the score then has to say so. A case corpus mined from the memory
+(`scripts/knowledge/build_attck_case_kb.py`, read by the knowledge server's
+`similar_cases`) is not owner-scoped: every job reads it, an isolated one
+included. It is built from the unscoped cases alone, so no case filed under an
+owner, an isolated job's among them, is ever copied into it.
+
+Another run's ids never reach a run in its own form. Ledger ids (`ev_0007`)
+and sandbox item ids (`net:4`) are each run's own sequence numbers, so a past
+case's `ev_0007` names a real entry of this run that says something else, and
+a judge that copied it would cite that entry with every id check passing.
+Wherever a stored case's text reaches a run (the judge's similar past cases,
+their summary, category and techniques, and the report's similar samples,
+their summary and category),
+`long_term_memory.foreign_ids_written_out` renames each entry id, in any case
+and at any boundary, to `other-run-entry` and each item id to
+`other-run-item`, before and after the quoting, so an id a written-out
+control character completes is renamed too, and again after any cut, which
+can end an item id where its text went on (`net:44x` cut to `net:4`). Neither form is read as an id by
+any reader, alone or beside the text around it. One pass, linear in the text;
+a case with no id is shown byte for byte as stored.
+
+A similar case of another sample decides nothing either. The judge is shown up
+to three of them as weighted priors, read once per job
+(`long_term_memory.similar_cases`, kept on the container by the sample's
+sha256, so every verdict prompt of the job shows the same cases; a read that
+fails is not kept). A technique such a case carried can reach the verdict, or
+an analyst claim the judge keeps, with no source of this run behind it, so the
+judge's bundle records which cases' techniques its verdict prompt carried
+(`x_malspark_similar_cases`, each case's sample id and technique ids, set by the
+platform on every bundle). Both this record and `x_malspark_earlier_run` name
+other runs' samples, so they are in no STIX export and not in the report's
+bundle (the judge's draft stored as the report's when no export was made is
+written without them, `stix_models.JUDGE_ONLY_PROPERTIES`); they are kept on
+the judge's stored bundle as the run's facts. A case the fitted prompt cut
+before its header and techniques lines (matched with its number in the block,
+so two cases with the same techniques are told apart) is not recorded, since
+the judge was shown none of its techniques. The capability matrix publishes by the
+same rules as without the record, so the published set and every row's reason
+not to publish are the same with and without the similar cases, and a run
+repeated across samples that are each other's similar cases does not
+alternate. A recorded technique with no independent source in this run's
+corroboration row carries the note "a similar case from another sample also
+reported it; no source of this run stands behind it", beside the earlier
+run's note when both apply. A stored run without the record replays without it.
+
+The run summary's `stix_object_count` is the exported bundle's object count
+once the report node has built the export, on the state's summary and on
+`report.run_summary` alike; the judge's own bundle size is kept as
+`judge_stix_object_count`. A run whose export was not built keeps the judge's
+count in both.
+
+A cached vector records what produced it, and is reused only by the same
+thing. `malspark.memory.embeddings` has two backends — the sentence model and a
+bag-of-words projection it falls back to when the model cannot be loaded, on
+an air-gapped install or in a container that is briefly out of memory — and
+the fallback projects into the model's own 384 dimensions so the vector
+store's schema stays stable. Nothing else tells the two apart: the numbers are
+the same shape and the same width. So `embeddings.active_backend` is the one
+fact three decisions read. It is in the cache key, it is in the stored file's
+header, and a file whose backend is not the one in use is ignored with a line
+saying so — including a file without the field, which is read as an unrecorded backend rather than as this one.
+
+A run on the fallback writes nothing into that cache and deletes nothing from
+it. The cache is shared with every later process on the host, and a model that
+failed to load once is a condition of that run, not of the host: re-embedding
+costs the run that could not load the model, while a stored bag-of-words
+corpus costs every run after it and says nothing about itself. The stale-file
+sweep is held to the same rule — it removes what its own backend wrote and
+what predates the field, and leaves another backend's file where it is — so a
+fallback run cannot clear the model's cache on its way past.
+
+Long-term memory is off while the embedding model cannot load: a Qdrant store
+stores no case and finds none, rather than mix bag-of-words vectors with the
+model's, and each job's memory is its owner's alone (`long_term_memory.recall`).
+On a server, memory stored without an owner is kept but is not read by owned jobs: it carries no owner, and no owner is chosen for it automatically.
+An admin who wants it kept for one user adopts it explicitly with
+`POST /system/ltm/adopt` (`{"user_id": ...}`, a bearer session only): every
+ownerless case and function hash is filed under that existing user, a second
+call finds none, an unknown user is refused, and the call leaves an `ltm.adopt`
+audit row naming the actor, the owner and the counts (adopted, dropped, skipped;
+`outcome=failed` with the counts so far if it stops part way). Where the user
+already holds the same case the newer copy by `created_at` is kept, and a
+sample's function hashes are kept from one side only. Run it while no jobs are
+running.
+
+Memory filed under an owner key nothing reads again (a job's own key below its
+account's, `<account>/job/<job id>`) is removed with
+`POST /system/ltm/purge-owners` (`{"owner_prefix": ..., "dry_run": ...}`, a
+bearer-session admin only): every case and function hash filed under an owner
+at or below the prefix goes, from the in-memory store, from Qdrant and from the
+function-hash collection beside it, and the answer gives the counts per kind; a
+dry run counts and removes nothing. The prefix is read a path segment at a time
+(`long_term_memory.owner_under`): `<uid>/job` names that path and everything
+below it, `<uid>/job/` (a trailing separator) only what is strictly below, and
+neither names `<uid>` itself, `<uid>/jobs`, another account whose id begins
+with the same characters, or an unscoped entry; an account id written in upper
+case is read as it is filed. A prefix of one segment is a whole account and is
+refused unless `whole_account: true` is sent. A prefix that names no owner path,
+a backend that cannot purge by owner, and a purge that matches nothing (a
+mistyped prefix) are refused. The call leaves an `ltm.purge` audit row with the
+prefix and each kind's count, or `outcome=failed` with the error class and what
+each kind had lost.

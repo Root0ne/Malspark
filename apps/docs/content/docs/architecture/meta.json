@@ -1,0 +1,21 @@
+{
+  "title": "Architecture reference",
+  "pages": [
+    "index",
+    "lifecycle",
+    "pipeline",
+    "triage-pack",
+    "validation-loops",
+    "technique-check",
+    "agents-and-teams",
+    "tool-servers",
+    "providers",
+    "memory",
+    "evidence-ledger",
+    "events",
+    "findings-block",
+    "reporting",
+    "rendered-report",
+    "report-export"
+  ]
+}

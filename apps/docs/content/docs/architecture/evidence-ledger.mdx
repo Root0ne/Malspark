@@ -1,0 +1,442 @@
+---
+title: "The evidence ledger"
+description: "The evidence ledger records every tool call an analysis makes, with its arguments, outcome and a citable id, plus the loop budgets and caps around it."
+---
+
+Every tool call an analysis makes is written down as it happens. The tool loop
+wraps each tool, times the call, records the arguments, the outcome and the
+result — parsed when the tool answered JSON — and hands the answer back to the
+model with the entry's id stamped on the front:
+
+```
+[ev_0007]
+{"machine": 332, "sections": [...], "imports": [...]}
+```
+
+The entry holds the answer the model was handed, whole — a second cut here
+would make the stored record smaller than the thing the citation points at, and
+the one bound on it is the per-agent byte budget, which keeps the call, drops
+the output, flags the entry `truncated` and is counted.
+
+Ids (`ev_0007`) are monotonic across the whole job. The triage pack's calls
+are the first entries of every run that has one, under `agent="pipeline"`, and
+the judge's own calls — threat intel on a disputed indicator, a knowledge
+lookup, an ask of the reverser — go through the same recorder under `agent="judge"`, so a verdict that
+leans on one can cite it. An agent's ask of another agent is an entry under
+`server="team"`, `tool="ask_<key>"`, and the calls the asked agent made are
+entries under its own key (see *Delegation*).
+
+Each entry names the model whose turn asked for the call (`model`, as
+`provider/model` with the endpoint as its scheme and host): an agent may fall
+back to another model mid-loop, so which model a call came from is a fact of
+the turn and not of the agent's settings. A row without the column names none.
+
+A call that failed is an entry with `ok` false whichever way it failed: a
+tool that raised, and a tool that returned an error. The entry keeps the
+message in `error` and, when the tool authored one, the remedy in
+`remediation`; `run_summary.evidence.failures` lists each distinct failure
+once with its count and the report header prints that list. The console does
+not read that summary — its evidence row shows the message and the remedy
+under the call itself, from the ledger entry.
+
+The tool loop also meters itself. `budget_tick` events carry an agent's steps
+against its cap and seconds against its limit every five steps and at the end
+of each loop, with its prompt characters and `tool_definition_chars`, what the
+loop's tool definitions weigh with every request (the context budget counts
+them beside the conversation); `stage_ended_at_cap` says which cap ended the work when one did
+(`steps`, `time`, `repeats`, `no_room`, `spend` — the operator's spend
+ceiling — or the triage pack's `budget_seconds`); and
+`run_summary.budget` sums the spend per agent, with the caps it hit and the
+largest `tool_definition_chars` of its loops, so a
+reader learns that an analyst ran out of steps from the summary and the
+pipeline panel rather than from a log line.
+No loop has a step or time cap unless an operator sets one: the defaults are
+`None` end to end (`loop_limits`, `LoopBudget`, langgraph's recursion limit,
+the hard cap, an ask's ceiling), and a loop with none ends by its model
+answering, by the repeat guard, by its conversation's room or by the job's
+spend ceiling (`core.spend.SpendMeter`, priced from each call's reported
+usage), with the arq job timeout as the last resort. Its run-state block says
+"no step limit" and "no time limit" in words. Where an operator did set a time
+limit, the time cap ends a tool phase the way the step cap and a full window
+do: with the salvage writing the answer from what was gathered. The spend
+ceiling ends it the same way, for every running loop at once; a loop that
+starts after it answers once without tools, and the verdict and the report
+still run. It has to end early to
+do that, because the thirty seconds of grace past the budget are a fraction of
+one turn of a slow model. So the loop times its own turns — from one model
+answer to the next, the tools it asked for included — per answering model, and
+leaves out the turn on which a model list switched, which holds the dead
+model's deadline and not the new model's pace. Once the time left cannot hold
+the longest turn plus a reserve for the final answer, it stops calling tools
+and salvages. The reserve is 1.5 (the margin the per-call timeouts use) times
+the larger of the longest turn and, where the model's generation rate is
+measured, a 1,000-token answer at that rate — the size of the slow run's own
+final-answer calls, 222 s and 158 s at 3.8 tokens a second — and at least the
+salvage's 60 s floor. On a model at about 100 s a turn with one 240 s turn and
+a measured 3.8 tokens a second, 1,000 / 3.8 ≈ 263 s is the larger, the reserve
+is about 395 s, and the tool phase ends once under 635 s of a 1,500 s budget
+are left. The turn the clock ended holds calls that never ran; they are taken
+off it, its text kept and the record saying so, because a hosted provider
+refuses a transcript with an unanswered call. A model list's turn deadline is
+held at the reserve for the final-answer turn, and the answer asked for after
+it gets only the time that turn left. A turn longer than any measured can
+still reach the budget itself; the loop then keeps what it gathered instead of
+aborting the analyst, and the salvage gets what time is left. Either way the
+cap is recorded as `time`; a budget that runs out with nothing gathered says
+so rather than naming the hard cap. The hard cap stays the hard cap.
+The salvage is sized to finish in the time it is given. It re-sends the
+conversation without the loop's tools, so the server reads all of it again
+before it writes the answer. Where both of the model's rates are measured —
+the generation rate, and the prompt reading rate from Ollama's
+`prompt_eval_count`/`prompt_eval_duration` or llama.cpp's
+`timings.prompt_n`/`prompt_ms`, both under `run_summary.generation` — the
+request holds what the time left can read once a 1,000-token answer has been
+written, with the same 1.5 margin: 393 s left at 150 tokens/s read and 5.5
+written hold about 35,000 characters, where the slow run re-sent 50,000 and ran
+into its hard cap on every PE sample. The task and the pack are always kept and
+the oldest tool calls go first; when not even the task can be read and
+answered in the time left, the salvage is not sent. It never exceeds what the
+window allows either, and where a rate is unmeasured the window alone bounds
+it. The call is the model's own async one, so its timeout cancels the request
+instead of leaving the server generating into the next loop's first turn.
+What each salvage sent, how it was sized and how it ended is on the loop's
+budget record and in `run_summary.budget.<agent>.salvages`.
+That stamp is what makes a report checkable: the model can cite the call it read
+a fact from, a report section lists the entries it was built from, and `GET
+/api/v1/jobs/{id}/evidence` serves those entries back. Every id the job's
+counter issued reaches that ledger: whatever no stage node drained — an
+analyst asked at the verdict stage, a revision that raised, a mediation loop's
+late calls, a delegation answered after its caller's loop ended, a triage pack
+stopped on its thread — is collected from the container's holders
+(`ServiceContainer.collect_undrained_evidence`) by the report node, and again
+by the worker before a completed, stopped or failed-after-report run stores
+its ledger. The rows are written in `seq` order.
+
+**How wide the prompt allows.** What "too wide" means is not a constant.
+`preprocessing.max_tool_output_chars` is 0 by default, and 0 means the limit is
+worked out at the moment of each call from the context window the served model
+was found to have, less what the conversation already holds and the room kept
+back for the model's own reply, converted at a measured three characters per
+token and multiplied by the eighth of what is free that one answer may take.
+A positive value is an operator's own cap and is used unchanged. The limit
+never exceeds the room that is really left: a floor of 2,000 characters applies
+while the room affords it, and when what is left cannot hold an answer at all
+the model is handed no answer and one sentence saying the conversation has no
+room left — a deterministic fact, with the whole answer still on the evidence
+ledger under the call's id. The window is learned free of charge from the
+server's own metadata endpoint or from a vendored table — never from a
+generation call — and where nothing answered, nothing is derived: the
+documented 6,000-character cap applies and every surface says the window is
+unknown. `run_summary.truncation` records which of the four applied and the
+smallest and largest cap the run used. The whole arithmetic and the probe are
+`malspark.llm.context_window`; the job's budget travels with every attach the way
+the truncation ledger does, the run-state refresher tells it what the loop's
+conversation weighs before every model turn, and what it hands out is charged
+as it goes so a turn that calls several tools spends one turn's room between
+them. See [Configuration](/docs/configuration/) for the numbers.
+
+**Old answers cleared when the window refuses, or past a price tier.** A tool
+loop sends its whole conversation on every turn, so what the caps above bound
+is each answer, not what the loop reads again. Three things clear the oldest
+tool answers, each replaced by one line naming the evidence id the recorder
+stamped on it and how to read it again — the first two only where the request
+would otherwise end the loop, the third only where it loses nothing and saves
+money:
+
+- **A refusal.** When the provider refuses a request as over its window (the
+  same errors the `window_full` ending reads), one batch is cleared and the
+  turn is sent again — again only while each resend is refused and something
+  is still clearable. Otherwise the loop ends: with what it
+  gathered, or by failing its agent where nothing had answered. A loop that
+  ends at `no_room` ends the same way.
+- **A prompt past the agent's own window.** A request whose prompt alone is
+  past the window the agent's own model serves (its built window, else its
+  assignment's — never the job's smallest) is refused by every server, so it is
+  cleared before it is sent. A prompt between the window less the output cap
+  and the window is sent unchanged.
+- **A prompt past the agent's model's price tier.** Where the agent's own
+  model is priced by its prompt's length (its price row's `tiers`, read from
+  the operator's `llm.model_prices`, else the vendored table: Claude Haiku 5.5
+  bills every token of a prompt over 100,000 tokens at five times the rate) and
+  the request is past the first boundary, the oldest answers whose evidence id
+  one of the model's own turns has already written in its text are cleared —
+  never one it has not cited yet (an id named only in a call's arguments or in
+  its reasoning is no citation), so no fact it has not used leaves the
+  conversation. The clear is made only where what no tier clear can take (the
+  above, plus every answer not cited yet) is already under the boundary — a
+  clear that cannot bring the request under it would give up the cached prefix
+  and keep the dearer price — and where the request it sends, written to the
+  cache whole, costs less at the model's prices than the one it replaces with
+  its cached prefix, the turn's answer priced at this loop's mean and every
+  write priced for an hour where the model's cache entries live that long
+  (`tool_answer_clearing.tier_clear_pays`). A model priced by no prompt length
+  is never cleared for it.
+
+A clear takes the oldest answers until the request weighs what no clear can
+take (the framing, the pack, the definitions, the agent's own turns and
+reasoning, its newest answers) plus half of the room between that and the
+point — the refused request, the window or the tier's boundary — so the loop
+has room to go on.
+A cleared answer stays cleared under the same line on every later turn. Never
+cleared: the newest turn's answers, an answer without the recorder's stamp, the
+system prompt, the task and its pack, the run-state block, the agent's own
+turns and the reasoning a provider requires back on them (DeepSeek's
+`reasoning_content`). There is no setting to clear earlier: priced on the
+reverser of an earlier stored all-tools run, clearing a loop that would have gone on cost more than it saved on
+Claude Haiku 5.5 and on DeepSeek, because the first clear changes the tool list
+and the provider reads that whole request again uncached.
+
+`read_evidence` answers an id with the output the ledger keeps for it, sized by
+the job's guardrail. It is filed as a repeat of that entry and shown under its
+id, so the ledger, the byte budget and the run's corpus hold the answer once and
+no second citable id exists. With an optional `offset` (a byte position) or
+`limit` (bytes) it reads the answer page by page instead: from the full copy of
+a cut answer the job's store holds, else from the stored answer, each page
+opening with a line naming its bytes, its copy and where the next page starts.
+A call with neither is the read above, and a page's text reaches the run's
+corpus under its own key. Before the request that carries a loop's first
+clear the tool is nowhere — not in the loop's graph, the request or the
+no-tool-call question — so a loop that never clears sends its requests unchanged;
+the graph is built again with it before that request. On a prefix-bound Claude
+model that change of tool list makes every earlier thinking block stale, and
+the provider's recovery drops them. The nudge and the salvage after the loop
+send the cleared answers as the loop last sent them and bind the tools the loop
+last offered. Each clear is in the agent's log and is published as
+`tool_answers_cleared` (agent, turn, answers, characters before and after, and
+`refused`, `window` or `tier`). The judge's tool loop clears the same way, with the
+same `read_evidence` tool, which it offers from its first turn. The code is
+`malspark.agents.tool_answer_clearing`.
+
+**The calls outside a tool loop read the ledger too.** The judge's verdict and
+its technique question, the mediation's block question, the report composer's
+sections, the narrative, the
+report's question round (and a follow-up question asked of a finished run,
+over its stored ledger) and its section agreement round each offer
+`read_evidence` from their first turn, with the same definition, beside the
+answer's schema where the call is structured; the technique question's system
+text says the tool is there. On OpenAI and Gemini a structured call that offers
+the read is sent as function calling (the schema's tool and the read, bound
+together), where the call without it uses the provider's own structured-output
+method; the schema tool's answer is parsed as that provider's function-calling
+structured output parses it. A read is answered from the run's ledger by id,
+fenced under the id of the entry that holds the answer (a repeat's id reads its
+holder), sized by the job's guardrail; an answer the byte budget blanked is read
+from the job's store of whole answers, and `offset`/`limit` page through it. A
+reply that reads is answered and the conversation sent again, each turn admitted,
+held and recorded as the call's own, until a reply makes no read: that reply is
+the call's answer, parsed, retried and published as any answer is; a reply that
+calls the schema's tool beside a read (its arguments parsed or not) is the answer
+too, kept without its reads, so the schema's call is the one parsed, salvaged and
+answered by a retry; a reply whose only read did not parse is its text alone. A
+read of an entry the platform cut states the cut under it, as an analyst's
+read-again does. An id
+the ledger does not hold is said to be none the run's ledger holds. Nothing caps
+the reads; an identical read is served twice (the second, of an entry that
+recorded a failure, with the notice the analysts' read-again gives then),
+refused after that, and three refusals end the call with the reply kept without
+its calls. A dropped socket sends the call again from its first turn, under that
+turn's admission, and the reads made before it stay counted. The one limit is
+physical: a call's wall clock (the verdict's and the technique question's wait
+sized from the model's pace for one answer, where one is set) covers all its
+turns, reads included, and a call that reads past it is ended at it like any other call. A read is filed nowhere: the entry it reads is already on
+the ledger, and the report is built over a fixed one. The reads are counted
+instead, in `run_summary.efficiency.ledger_reads` (reads by call, the ones that
+named no entry, the repeats refused; `reads: 0` where a model bound the read and
+made none), and the efficiency block says so in a line of its own. A model that cannot bind the tool is asked in the plain call, with no tool, and the run's degradation reasons say so once per
+agent. The reporter's calls share one definition, so the composer's shared
+header and the prefix its sections read from the cache are unchanged. The code is `malspark.agents.ledger_reads`.
+
+The mediator's own loop reads the run's ledger the same way: the debate node
+hands each round the ledger, and the loop's `read_evidence` reads an entry any
+agent filed by its id (a repeat's id its holder, paged as above), not only the
+loop's own. Such a read is filed on the judge's ledger as a repeat of the entry
+it reads, as a read of the loop's own entry is, so no second citable id exists.
+
+An analyst's tool loop reads the job's ledger too, with the `read_evidence`
+tool it offers from the request that carries its first clear on. A read answers
+an id from the loop's own entries first, then from the job's ledger the agent
+was briefed with (the pack's entries, an upstream analyst's: the ids its prompt
+names) and from the entries the same analysis filed in its earlier chunks and
+loops, paged as above. A read of an entry the loop did not file is filed on the
+analyst's ledger as a repeat of that entry, so no second citable id exists. An
+id none of them holds is said to be none the run's ledger holds. An agent never
+briefed with a run state reads its own entries alone, this loop's and those of
+its earlier chunks and loops: the tool's description offers reads of its own
+earlier calls, and an unknown id is said to be none this analysis filed. A
+briefed agent whose job ledger and earlier entries are both empty is told the
+same.
+
+**An answer wider than the prompt allows.** Before any of that, a tool result
+over that limit meets the output guardrail, which
+has three outcomes. A JSON object is **shortened as a
+document**: elements come off the end of its largest lists, then characters off
+the end of its largest long strings, until it fits. No key is ever dropped, the
+answer's own `truncated` flag is set, and one reserved top-level key —
+`shortened` — maps each shortened value's path to what was kept and what was
+left out, so a count can be reconciled without reading it against one of the
+tool's own numbers that means something else. Nothing else is written into the
+tool's vocabulary. Anything that is not a JSON object — a decompilation, any
+plain text — goes to the `FunctionSummarizer` when
+`preprocessing.use_function_summarizer` is on and to the character cut
+otherwise. A summary that ended at its output limit, by the
+analysts' rule, begins with a note saying its end is missing, and the cut is
+recorded with the run's shortened inputs, in one sentence per output limit that
+counts the summaries cut at it.
+
+The shortening runs **before** the summariser, and for a JSON object it is the
+better of the two: the summariser answers in English prose, and prose is what
+leaves the record with no `structured` at all — which is the defect the
+shortening exists to remove. For the decompilation the summariser was written
+for, which arrives as plain text, nothing changed. Deciding what to drop is
+arithmetic over sizes measured in one walk, it runs on a thread rather than the
+event loop, and a monotonic wall backstops it; a document the shortening cannot
+help (its keys alone over the limit) is recognised by one subtraction and takes
+the character cut at once. Two things bound it: a size ceiling, because the
+wall cannot pre-empt the one parse everything depends on, and past the parse a
+monotonic wall checked at every phase. An answer this system has already
+shortened is not shortened again — a second map would count against a baseline
+the first one moved. `run_summary.truncation` counts the three outcomes apart,
+and the wall firing among them — on the job's one truncation ledger, which the
+server registry puts on every toolkit it opens, so a bound a tool server's
+answer hit is counted where the run summary reads.
+
+**What the model is told about it.** A shortened answer carries one sentence
+for the model: the key the arithmetic is under, that an identical call returns
+the identical shortened answer, and this tool's own arguments that reach what
+was left out — `limit`, `offset` and `pattern` for `strings`, nothing at all
+for a tool that offers no such argument, which the sentence then says. The
+arguments are read off the schema the tool offered
+(`agents.output_shortening.narrowing_arguments`), never guessed per tool, and
+the same list is what the repeat notices name, so one tool has one answer to
+"ask it differently" however the model arrives at the question. Nothing
+re-issues a call and nothing edits an argument: the text is the model's to act
+on.
+
+A parameter name is a tool server's own text on its way into the model's
+context, so only a plain identifier of at most forty characters is ever named,
+at most six of them, in schema order; anything else is left out rather than
+escaped or trimmed, because a name this refuses is one the model could not pass
+anyway. That bound is also what makes the sentence priceable: both guardrails —
+the MCP toolkits' and the Ghidra HTTP client's — shorten to
+`output_shortening.shorten_target(limit, narrowing)`, one function, so an
+answer and the notice appended to it are together inside the limit the operator
+set. The room the sentence may take is capped at `MAX_SENTENCE_ROOM`, the exact
+width of the widest sentence those bounds allow, so a server declaring two
+hundred long parameters cannot shrink the budget its own answer is shortened
+into. An answer no guardrail saw — an in-process tool's — is not shortened at
+all and carries no notice.
+
+**How complete an answer is.** A page of rows read as the whole is how a short
+or empty page becomes "none". Every tool answer the recorder hands a model
+carries one more line, of fixed platform wording beginning `Completeness:`,
+when the answer is known to be partial, and nothing when it is not or when that
+cannot be read (`schemas.answer_completeness`). The rule is the coverage
+record's: never say "partial" about a complete answer, and where the structure
+cannot bind a number to a list, say nothing.
+
+Paging words are read in the answer's *paged mappings*: its top level, and any
+mapping that holds a list and is not itself inside a list (a row is data, never
+a page), each together with its list-free mapping children, where an answer
+keeps its paging block whatever it calls it (`meta`, `links`, `pageInfo`). A
+flag is read in any mapping. The line is built only from:
+
+- the answer's explicit words, from one generic list: a true flag (`truncated`,
+  `more`, `has_more`, `hasNextPage`, `IsTruncated`, matched ignoring case and
+  underscores); a given next field (`next`, `cursor`, `<part>_next_offset`, or
+  a `next…` name ending in offset, cursor, page, token, url, link or marker:
+  `nextCursor`, `next_page_token`, `NextContinuationToken`). A paged mapping
+  that carries any of these has said whether it is complete, so a `total` of
+  runs scanned beside a filtered last page is not read as a missing page;
+- counts the structure binds to a list: `total` when the mapping holds exactly
+  one list, `total_<name>` or `<name>_total` for the list `<name>`, a `totals`
+  entry for the list of its name. A `total` beside several lists binds to none
+  and says nothing. A bound count is partial only when no placing of the page
+  makes it the last: the page starts at the answer's own offset field, else
+  the call's `offset` argument, else page N times its size counted from 0 or
+  1, else 0. A last page (offset plus rows shown reaching the count) gets no
+  line;
+- page fields: page N of M only when it is before the last whichever way pages
+  are counted (page 0 of 1 is complete), and a page number with no count, no
+  bound count and no explicit word, the one case "unknown" is said;
+- the call's declared paging arguments: a call that passed a bounding argument
+  of its tool's schema (`limit`, `k`, `max_…`, `…_limit`, `page_size`:
+  `output_shortening.bounding_arguments`) and got back a primary list (the
+  answer itself, or the top level's only list) exactly that long, with no
+  explicit word, bound count or page field at the top level, is told it holds
+  as many rows as that argument allowed;
+- the platform's own cut: the characters the guardrail left out
+  (`chars_dropped`), whether it cut the text, summarised it or left it out. A
+  JSON answer shortened as a document carries the sentence above: the cut is
+  not stated twice, and its counts and top-level `truncated` are not read,
+  since the shortening may have made them. Where the job keeps a store the
+  whole answer is kept beside the entry, and the line does not say so: what
+  the model reads never depends on whether the job has a store.
+
+A count, page, offset or size whose digits outnumber the characters of the
+answer's own text cannot have come from it: the shape reads as unknown and no
+structural clause is written. The line is therefore fixed wording, a handful of
+names of at most forty characters (anything but a plain identifier is written
+`a field`, and a name is written escaped), and numbers no longer than the
+answer; no value the tool sent is quoted.
+
+Every line ends with "Anything not shown here is unknown, not absent" and how
+to read further. Only the paging arguments of the tool that made the answer
+are named (`output_shortening.paging_arguments`: offset, limit, cursor, page,
+`k` and their declared forms, never a filter such as `pattern` or `query`), and
+only where what is partial is the top level they page; a partial part further
+down is "no argument of this tool pages that part". A `read_evidence` answer
+names the paging arguments of the tool whose answer it reads, not its own.
+
+Both guardrails keep the line's room back: beside a text cut or a summary
+(`answer_completeness.cut_line_room`) and from a shortening's target
+(`answer_completeness.shortened_line_room`, read off the original, which the
+shortening leaves every paging word of), so a cut answer and its line together
+stay inside the limit, while some of the answer still fits beside the line: a limit too small for both keeps the answer's place. The
+guardrail says which on the call (`context_window.note_answer_line_room`), and
+any line whose room was not kept back is charged to the agent's conversation.
+The line appears under a call's own answer, under a decompile answered with a
+function an earlier entry holds, under a `read_evidence` answer (with the cut
+the held entry recorded, or the read's own if larger) and under an earlier
+chunk's or round's recorded result (with the cut its first showing stated);
+never in the ledger, which keeps what the tool said, and never in a system
+prompt.
+
+The coverage record reads the same answers with the same reading
+(`read_answer(...).capped`, `platform_cut`): a call is `capped` exactly where
+the line speaks of its structure, a complete `total` caps nothing, and an
+answer with a malformed number reads as of no readable shape.
+
+The sentence a reader sees is drawn above the section's table, not as a row in
+it: the bookkeeping is this system's account of its own handling, and a
+key-value table is a table of facts about the sample. The map's every path
+resolves in the answer that carries it, and for each one what it says was kept
+is what is there.
+
+Two bounds keep the ledger from becoming the thing it records. Each output is
+trimmed on the way in, and each agent gets a byte budget
+(`report.evidence_budget_bytes`); past the budget an entry keeps its arguments,
+its outcome and its timing and drops its output, and the count of what was
+dropped reaches the run summary. The ledger lands in the pipeline state as an
+append-only list and is persisted with the report, in the same transaction.
+
+An entry that lost its output that way says so with `truncated`, and the
+column is the only thing that says it: a call that failed carries an empty
+output too, so a reader inferring the trim from the emptiness explains a
+failure with a cause that did not happen. `truncated` is persisted alongside
+`repeated_of` (the earlier identical call a repeat was answered from), `symbol`
+and `started_at`, and the evidence endpoint returns all four.
+
+An answer the tool-output guardrail cut, shortened or summarised to fit is
+`truncated` too, and carries `chars_dropped`, the characters it lost: the
+guardrail tells the call it is answering (`context_window.note_answer_cut`),
+and the entry keeps exactly what the model read. A compact form, which loses no
+value, is not a cut. `run_summary.evidence` counts such entries apart from the
+budget's trims (`cut`, `chars_dropped`), and §13's evidence bounds say
+"N cut by the tool-output guardrail (X characters dropped)"; a summary without the count reads the guardrail's own count from `run_summary.truncation`.
+A cut entry still holds its answer for a later chunk, which is answered from it
+as from any kept result. A cut entry is stored with `truncated` set, and the report counts it as cut.
+
+The rows are written in one batch when the run ends, but `created_at` is not
+the flush time: it is the moment the call returned, `started_at + duration_ms`,
+computed as the row is built. A call the recorder never stamped keeps the write
+time, which is honest about being the batch's.

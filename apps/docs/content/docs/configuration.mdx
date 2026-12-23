@@ -1149,7 +1149,7 @@ room was sized and how many messages were dropped are on the loop's budget
 record. Each gets only what is left of its loop's time. An
 analyst's salvage is also held to what that time can read and answer at the
 model's measured rates, and is not sent when not even the task fits (see the
-time cap in [architecture](/docs/architecture/)).
+time cap in [architecture](/docs/architecture/evidence-ledger/)).
 
 The window itself is learned free of charge and without asking the operator
 anything. In order:
@@ -1970,7 +1970,7 @@ redeploying with a different environment.
 
 Four tool servers are enabled out of the box, and a fifth (`virustotal`)
 ships ready to enable. What each offers is in
-[Architecture](/docs/architecture/); what an operator changes here is the
+[Architecture](/docs/architecture/tool-servers/); what an operator changes here is the
 binding, the exposure (`tools`) and whether the server runs at all (`enabled`).
 
 There are two ways a server reaches an agent, and the built-ins use both.
@@ -2503,7 +2503,7 @@ with the same layout.
 `triage_pack` is a stage of kind `triage`: the pipeline itself running the
 deterministic tools over the sample and writing each result to the evidence
 ledger before any analyst starts (see *The triage pack* in
-[Architecture](/docs/architecture/)). Every team but `measurement` ships with
+[Architecture](/docs/architecture/triage-pack/)). Every team but `measurement` ships with
 it first, a team written by hand may leave it out, and a stored team gains it
 on upgrade (`make migrate`). Its six settings sit in the Analysis layers
 group: `triage.enabled` (off leaves the stage in place and makes it decline
@@ -2526,7 +2526,7 @@ the server, or `triage.reputation = off`, keeps such a run offline.
 
 The pack is a list of steps (`malspark.core.pack_steps`), each declared as
 data. The shipped list is the pack described in
-[Architecture](/docs/architecture/), in that order; `triage.steps` holds your
+[Architecture](/docs/architecture/triage-pack/), in that order; `triage.steps` holds your
 own, laid over it (the console edits them as a form, see *Adding a step in the
 console* below):
 
@@ -2791,7 +2791,7 @@ at one correction turn per batch), `validation.alignment_threshold` (0.05, the
 gate score below which a claim is questioned) and `validation.alignment_margin` (0.20, how far a candidate from
 the sample's own domain and another tactic must beat the claimed id before it
 is questioned). The measurement behind the default off is in *The technique
-check* in [Architecture](/docs/architecture/).
+check* in [Architecture](/docs/architecture/technique-check/).
 
 `validation.claim_repeat_margin` (empty) is how many claims an analyst's
 answer may write again before it is asked once for a whole answer
@@ -3145,7 +3145,7 @@ deprecated and operator-only: they ship empty, and an entry you write is still
 read for an agent whose definition sets neither, before the deployment's
 value; a definition's own value wins over them. A map entry that is not a
 whole number of at least one is dropped with a warning when the settings are
-built, the same bound the definition's own fields carry. See *Delegation* in [Architecture](/docs/architecture/) for
+built, the same bound the definition's own fields carry. See *Delegation* in [Architecture](/docs/architecture/agents-and-teams/#delegation) for
 what the ledger and the transcript record.
 
 ### A name a later release takes
@@ -3493,7 +3493,7 @@ system turn — sample, identity, signature, reputation, stages run or skipped,
 ledger count, failed tools, remaining steps and seconds — regenerated on every
 turn. Neither is a setting of the stage: a team without a triage stage has no
 pack and its agents see only the run state. See *The triage pack* in
-[Architecture](/docs/architecture/).
+[Architecture](/docs/architecture/triage-pack/).
 
 Which slice of the job an agent reads is its own setting,
 `agents.definitions.<key>.data_sources`. Empty means the slice the agent's *role* reads: the parsed sample for a static analyst without a

@@ -1,0 +1,706 @@
+---
+title: "Validation loops"
+description: "How Malspark validates model answers: violations fed back for one retry, the judge's stated verdict, file extensions and the published technique ids."
+---
+
+`src/malspark/pipeline/validation.py` is where a wrong answer is dealt with. A
+`Violation` carries a code, a message written for the producer to read, and the
+path it applies to. `retry_with_feedback` appends the model's own answer plus
+"Your previous answer had these problems: … Fix them and answer again in the
+same format", re-runs once, and *returns* whatever is still wrong rather than
+raising it.
+
+Two producers use it:
+
+* **Analysts** (`agents/base_agent.py`) — `validate_isr` reports a technique id
+  the ATT&CK catalogue does not have (with up to three suggestions from
+  `tools.knowledge.resolve_technique`), a confidence outside `[0, 1]`, and a
+  claim citing no evidence. Every id on a claim's EVIDENCE line has to be one
+  the job issued: the job's evidence counter issues `ev_0001` up to its count
+  to every agent, and an id past that count is `isr.unissued_evidence`, asked
+  once per claim block. An id another analyst's call took is the job's and is
+  not asked about; item ids and ids the claim sentence names outside the line
+  are not read. A technique claim whose line names only such ids is asked
+  `isr.ungrounded_technique`, which says so, instead of a second question. The
+  replay of a stored run reads the count off the run's whole ledger. A
+  technique id the claim's sentence names beside its TECHNIQUE line is asked
+  the catalogue's two questions the line's ids are asked, whether the
+  catalogue holds it (`attck.unknown_id`) and whether it can apply to the
+  sample's platform (`attck.platform_mismatch`), on a path that names the
+  sentence (`claims[N].text.<id>`). Not asked: an id it states as not
+  asserted, withdrawn, dropped, not supported, not adopted, retired,
+  deprecated or revoked after the id ("T1055 is not asserted", "(T1547.001)
+  reading is withdrawn", "T1064 (deprecated)"), or as withdrawn or retracted
+  before it ("the report withdraws T1547.001"), where the sentence does
+  nothing else with it: the statement ends its clause after at most a short
+  declared tail ("by the scanner", "here", "as a label", "in favour of
+  T1059"), one more absent id or predicate after "and"/"or", and a reason
+  ("because …", "(no GPS API)"; "dropped" takes none of these), the id is the
+  predicate's subject, and a statement set off by a comma or a parenthesis
+  ends the sentence or its clause; and an id the sentence negates. Asked: an
+  id the sentence states absent and then turns from or goes on about, even
+  where it also negates it ("but", "yet", "however", "though", "then", "now",
+  or a next clause opening with "it" or "the sample", "the code" and the
+  like). The reading is lexical: it does not see an assertion inside a reason
+  or in a following clause with none of those words, and a negation before
+  the statement is read as a negation is. Nor is it asked whether the
+  sentence describes the id,
+  since a sentence names ids it does not assert (a tool's metadata, a heading,
+  a catalogue association). The question names two ways out, both true to the
+  sentence: correct the id, or say plainly that the technique is not asserted.
+  A sentence id never marks the claim's own technique. Only an analyst's claim
+  sentence is read this way: a judge's map reason is read for the mapped id
+  alone, and another id it names is not asked. An id that survives the retry keeps the analyst's
+  spelling and is flagged `technique_id_valid=False`; the report, the STIX
+  minting step and the FP linter read the flag. The first answer goes back into
+  the retry's conversation as the model wrote it (`AgentISR.answer_text`: its
+  CLAIM blocks and its findings block, not a summary of the parsed claims —
+  shown the summary, a model answered in the summary's shape and the parser
+  read no claim), unless it was cut at the output cap, which is described
+  rather than repeated. The analyst's closing line
+  (`ANALYST_FEEDBACK_CLOSING`) names the block format the parser reads in place
+  of "the same format"; when the retry is merged by claim number it asks for
+  the claims changed alone (`ANALYST_FEEDBACK_CLOSING_BY_NUMBER`, below). The retry's text is logged at debug, and its claim
+  count beside the first answer's, with which one was kept, goes on the loop's
+  budget record (`validation_retry`). A retry's findings block travels on the
+  retry's own ISR: findings and artifacts follow the answer that is kept, and a
+  discarded retry takes its findings with it. Tool-call markup is left out of
+  the replay. With the consistency gate on, the answer is replayed whole and
+  the question names the claims the gate set aside (`gate_removed_note`).
+  A claim is stored whole, however long: a claim stored at 300 characters was
+  checked, retried and published as the cut text.
+
+* **The judge** (`agents/judge_agent.py`) — `validate_verdict_bundle` reports an
+  indicator whose pattern names a value no tool in the run saw, an
+  attack-pattern with an unresolvable id, a severity outside the enum, and a
+  family named with no evidence ids. An ungrounded indicator that survives the
+  retry is dropped, because a STIX consumer has no way to read a caveat — and
+  recorded, because the false positive is a fact about the run.
+  `verdict.unstated` asks for the verdict when the bundle states none, and
+  `verdict.assessment_conflict` asks which of two answers was meant when the
+  stated verdict and the rest of the assessment disagree — see *The verdict is
+  what the judge states* below. Two symmetric
+  rules ask what a verdict over zero analyst claims rests on:
+  `verdict.unsupported_benign` asks for the entry that establishes Benign (a
+  signature is the usual one) and `verdict.unsupported_malware` for the entries
+  that establish Malware (a reputation entry, a rule hit); either way the
+  alternative offered is Suspicious with an inconclusive rationale, the judge
+  is asked once, and the second answer is kept as given. Every entry id the
+  verdict names, in its assessment or any object, has to be one the job
+  issued: an id past the count of the job's evidence counter, read when the
+  bundle is checked as an analyst's answer reads it, is
+  `verdict.unissued_evidence`, asked once; an indicator's pattern and a code
+  span are not read. These rules run over
+  the bundle that is actually reported, on every way the round can end — a
+  bundle, a malformed answer the retry fixed, prose the model stood by twice,
+  JSON that is not a bundle, and no answer at all. Where the loop ran them they
+  were fed back once; on the endings that produce a verdict out of text nothing
+  is asked again and what they find is recorded in `run_summary.validation`
+  beside the verdict it describes, once each.
+
+* **The report's prose** (`reporting/narrative_agent.py`, `reporting/composer.py`)
+  — the shape of the answer, a capability the run does not establish
+  (`narrative.ungrounded_capability`), and a bracketed citation that is not an
+  evidence id the run issued (`report.citation_not_evidence`): a prompt
+  block's heading such as `[BINARY FACTS]`, a source's name, or an `ev_` id
+  the ledger never issued. The citable ids are the run's ledger ids, never ids
+  read out of prompt text — a decoded string can carry any `[ev_NNNN]` — and the
+  question's sentence names them. Only prose is read for brackets — a
+  section's `body` or `text`, the narrative's summary and key findings — never
+  a record field such as a C2 channel's packet layout or a flag, and never a
+  code span. A composed section is the model's own in every field, so its
+  answer is also read for entry ids: each `ev_` id written anywhere in it, a
+  citing field or a record's text, bracketed or not, that the run did not
+  issue is asked under the same code, once per id, naming the id as written
+  and the ids the answer may cite in its place. A code span and an item id are not
+  read, a configuration or identifier row that its own check asks about for
+  citing no entry is left to that question, and the narrative's key findings
+  keep their own check (`narrative.ungrounded_finding`). An ATT&CK or
+  MBC id or an IPv6 literal in brackets is an identifier, not a citation; a
+  markdown link and a bracket that is part of a token (`[len][payload]`,
+  `[Content_Types].xml`, `[System.Convert]::`) are neither. A numbered
+  reference such as `[1]` in prose is asked about. A citation or an
+  over-claim that survives the retry is printed as written and recorded
+  unresolved; only a broken shape costs the section. A sentence the capability
+  check flagged and the retry left standing is also recorded on the report
+  (`flagged_statements`), and the Markdown and HTML reports print a mark after
+  each place it stands, in prose and in table cells (**[not established by this
+  run: …]**); its words are unchanged. A finding from the structured-output
+  path, where there is no turn to ask on, is marked with "; not asked". A
+  statement of absence is no claim: a negation governs the term it precedes in
+  its own clause, up to a relative clause or a new statement ("no signs of
+  packing in this binary, which exfiltrates the files" still claims
+  exfiltration), where "no evidence that …" and "such as" end nothing; a noun
+  negation ("no evidence of") also reaches through a ", such as …" list it
+  names to the end of its clause; "to prevent|avoid|stop|
+  block X" negates X only when X is the verb's object; "rather than", "instead
+  of" and "prevents confirmation of" are cues too. The absence question's own
+  readings count as well, one reading for both: "is absent", "is missing
+  from", "is not present", "was not observed", "is not supported" and their
+  like (a category noun such as "mechanisms" may stand between) with the term
+  opening its clause or ending the subject's noun phrase ("the specific APIs
+  required for persistence are absent"); an item of a negated noun list; and
+  the term ending the object of a negated verb ("does not import the registry
+  APIs required for persistence"). No word inside a value is read: a code
+  span, a quoted string, a path or registry key, a record's `value` or
+  `endpoints`, and the words of that value its other fields restate ("Configuration path
+  for SSH authentication credentials" beside `/SSH/Auth/Credentials`); nor a
+  section's heading; a slash-joined list of words is not a path, only a run
+  opened by a separator, a drive, a hive or a share, or with a dotted or
+  capitalised component. A sentence whose assertion is only that a rule
+  matched — the matcher, a rule or a signature matched, flagged, hit or
+  reported, and nothing concluded about the sample ("YARA rule X matched",
+  "capa reports the rule Y") — is not a claim that the sample does what the
+  rule names; "Based on YARA results, the sample steals credentials" is. A
+  negated verb of need ("does not require administrator rights for
+  persistence") negates the need, not its purpose.
+
+  What grounds a capability word is what the run found: a published technique
+  that is not a rule match only, an evidence section's key, and a word said —
+  not denied, by the same negation reader — in an analyst's claim, a finding's
+  title or a tool's section, one evidence item a line so a cue never reaches
+  the next item. A technique an analyst kept after the absence question below
+  is published and grounds like any other; the words of a claim that deny a
+  behaviour ground nothing, by the negation reader. Three things ground
+  nothing: a matrix row the run did not publish, a
+  reference table (`tool:api_capability`, which says what a catalogue lists an
+  import under), the words of the sample's own strings (`tool:strings`,
+  `tool:iocs_from_file`, `tool:floss`), and the rule names of a rule matcher
+  (`tool:capa`, `tool:yara_scan`) — a rule's name is its author's word for a
+  pattern, not a finding that the sample does it — which count by their
+  section's key. A benign control's "performs keylogging" and "attempts to
+  evade detection and debuggers" had been grounded by capa's "log keystrokes via
+  polling" and "check for time delay via GetTickCount". A
+  benign control report's "likely uses these registry APIs to establish
+  persistence" had been grounded by an id published from "does not contain any
+  obvious persistence mechanisms" and by the catalogue row "CreateMutexA |
+  persistence"; its "credential harvesting" by the sample's settings path
+  `/SSH/Auth/Credentials`. The terms include anti-analysis (with evading
+  detection or analysis, and packing) and anti-forensics, and a capability
+  question names two of its term's technique ids as examples.
+
+  Two more questions are asked where they can be decided. **A value cited to
+  the wrong entry** (`report.citation_wrong_entry`): a value a sentence states
+  verbatim — in quotes or backticks, unquoted where its shape makes it an
+  indicator (`validation.literal_values`: a whole digest, a URL, a backslash
+  path or registry key, a mailbox, a host under a real top-level domain, or a
+  file name with a file's extension other than an executable every Windows host
+  carries; never technical vocabulary such as `AES-256`, `x86-64` or an API
+  constant), or a record's `value` or
+  `endpoints` — is looked for in the text of each entry the sentence (or its record) cites, as
+  the run holds it (`validation.EntryTexts`: the corpus copy, else the stored
+  output). A DLL or API name is compared without regard to case, and a bare
+  library name is held by an entry that writes it with its `.dll`
+  (`validation.library_spellings`): `WinINet` is held by an entry listing
+  `wininet.dll`. A value written as a field name and its value (`seed
+  0x5a17c0de`, `first_key=0x2b`) is also held by an entry that pairs that name
+  with that whole value, as a JSON member or as `name=value` or `name: value`
+  (`validation.field_value_spellings`), each part whole on its own side
+  (`validation.field_pair_in`): the two parts apart never count, so a value
+  another field holds, a prefix (`time: 12:30:00` does not hold `time 12`), a
+  name that ends another (`cfg/key`) and the same digits in another radix are
+  not held. Only the table and citation checks read pairs; a sample-string
+  read never takes a tool's own field and value for a string. Held by a cited entry, the citation stands; held only by another
+  entry, the model is asked once with that entry named; held by none, nothing
+  is said, because a paraphrase or a composed value cannot be judged. An
+  entry that holds the value whole only where its answer repeats its own
+  call's arguments (a repeat's, those of the call whose answer it repeats),
+  while the rest of its text holds the value's spellings only at places a
+  letter, digit or `_` of the run around them touches, read decoded, is not
+  offered: it holds the value no more than the cited entry
+  may. One whose rest holds no spelling of the value (a search that found
+  nothing, the right citation of a sentence saying the value is absent) is
+  offered as before. "Held"
+  means held as a whole value in one of its spellings, never as a slice of a
+  longer run; a value that is only a number raises no question (an answer may
+  write it another way, and every reputation report holds short numbers), and
+  a cited entry whose text is known to be partial is never said to lack one.
+  A cited entry also holds a value its text writes as bytes
+  (`utils/written_bytes.py`): a token of hex pairs, spaced or not and in
+  either case, a JSON array of numbers 0–255, or a run of `\xNN` escapes at a
+  byte-escape level, decoded as UTF-8 or UTF-16LE and holding the value whole,
+  where the chance of that among the entry's byte runs is under the
+  platform's one chance bound (`code_constants.CHANCE_BOUND`, computed by
+  `code_constants.chance_of_spelling` over the symbols each token is written
+  with). A run the entry's own call wrote, or its echo, holds nothing: a run
+  the call's arguments write as bytes, and a run equal to the UTF-8 or
+  UTF-16LE bytes of one of its string arguments, as written or lower-cased,
+  each also followed only by NUL bytes (a longer run holding them is data; a hit an answer reports without what
+  stands around it, equal to an argument's bytes, is not told from the echo
+  and holds nothing). A run's end bounds a value only where the run ends its
+  JSON string or array, or the text: a line break, a column gap or a split
+  between two rows of one list, read at the same place in each row at any
+  depth below them, bounds nothing.
+  `0x` lists, brace arrays, octal, percent and entity escapes, UTF-16BE,
+  base64 and a value split across two strings are not read. The decoded
+  texts of an entry's byte runs are read once per entry. Only the tests of a
+  cited entry read bytes — this one, the table id check's and the
+  stated-value check's, each asking every cited entry directly; the entries
+  offered, and every other check that reads an entry's text, read text. The question names the byte reading where
+  a cited entry's bytes had a place to read; where those bytes write the value
+  whole and only the chance bound refuses the holding, the question and the
+  mark printed beside the citation say that the bytes hold it and why that is
+  not counted, and such an entry is not named among the entries read as
+  bytes for the question's other values. Of each entry it offers, it says
+  "found whole in" only where no letter, digit or `_` of the run the value
+  stands in, read decoded, touches the value; of every other entry it says
+  that the value stands there only inside a longer run of text, where the
+  search matched it (between which characters, or at the start or the end of
+  the run) and the run, or that the run is not shown; in a question about
+  several values, each value for itself.
+  The id is never rewritten. **An entry said to hold nothing, or one line**
+  (`report.entry_contents_misstated`): a sentence saying a cited entry holds
+  nothing, is empty, or holds only a header, a line or a row is checked against
+  that entry — the one its subject names (`the capture entry` names the
+  capture summary's, and so does the entry's id), never merely the one it cites. The statement is false when
+  the entry's text holds a value (or more than one), counted through its JSON
+  with a zero, an empty string and an empty list holding nothing; the model is
+  asked once, a partial entry is never judged, and the sentence is never
+  rewritten. **A sentence saying the ledger lacks what it holds**
+  (`report.absence_contradicts_ledger`, composer and narrative): a routine
+  said to be "not read" (or decompiled) whose decompile answered; an address,
+  an entry id or a value said to be "not in the ledger" that an answered entry
+  holds (for an address, an entry given it whose answer names another address,
+  or a decompile of it); a value said to be "not confirmed by", "not shown
+  in" or "not listed in" the entry the sentence cites, which that entry holds.
+  Only the head of the statement's subject is judged: the identifier the
+  subject opens with, after a determiner and a kind noun ("routine 0x1400",
+  "the routine at 0x1400"), with identifiers coordinated to it; a closing
+  bracketed list of identifiers after a head noun no modifier follows ("the
+  import names … (A, B)"); for a relative clause, the identifier that ends the
+  words before it; a singular pronoun alone ("it", "this"), or "its" before
+  a relation noun for a statement about the ledger ("its callers"), is the
+  one address the sentence before it names ("they", "these" and "their" may
+  stand for several things and are not judged). A head followed by a
+  bracketed modifier ("Routine X (the unpacked copy)") and an identifier
+  inside a modifier ("the caller
+  of X", "X, called by Y", "the return value of X", "the call site of X"), a
+  sentence scoped to the text around it ("in this section"), and a clause
+  that negates before its statement are not judged; an offset and its virtual
+  address are one routine, and a statement whose subject cannot be read is
+  not judged. The model is asked
+  once with the entry named; the sentence is never rewritten.
+  **A technique written with another technique's name**
+  (`report.technique_name`): an id followed by a name in brackets whose name
+  the vendored ATT&CK table does not give that id — its own name, or its
+  parent's name before a sub-technique's, stands — is asked about with the
+  catalogue's name and the id the written name belongs to. Every search that
+  compares a value a model wrote with a tool's text asks each spelling the
+  value takes there (`utils.written_forms`: plain, as a JSON string carries
+  it, as the triage pack quotes it), so a quote or a backslash in a decoded
+  string does not hide it.
+
+  What a composer section is shown includes two facts the platform can state:
+  the techniques the report publishes (its ATT&CK table), and, after each
+  analyst claim, the entries whose text holds the values the claim quotes. A
+  section shown only a claim could otherwise call it unsupported while a strings
+  entry holds the claimed value word for word and the report publishes the
+  technique.
+  A section's analyst claims and tool answers share what the reporter
+  model's context window leaves after the section's output budget and the rest
+  of its prompt, evenly; no count cuts a section's claims. A full window shows
+  a sentence in place of a claim or an answer, and the run summary's budget
+  line says how they are sized. A section's facts (its techniques, network
+  values, process lines and command lines, persistence, capability profile,
+  carved and dropped files) enter whole, with no count cutting them, and are
+  measured as the rest of the prompt; a section whose facts alone exceed what
+  the window leaves records a degradation naming it. A text the platform shortens
+  before showing it — a claim's stored evidence, a tool answer cut to its
+  share, a procedure quote in the ATT&CK table, a claim in the live transcript
+  — ends in `…` (`utils.marked_cut`), so a cut is never read, or copied, as a
+  finished sentence.
+
+  Every claim in force reaches the report. Each composer section's claims and
+  the narrative round's prompt show every claim under its label, the analyst
+  and the claim's number in its answer in force (`static claim 15`); the
+  narrative round is handed every claim whole. After the body is composed a
+  deterministic check (`reporting.claim_coverage`) reads it claim by claim. A
+  claim the body cites by its label is not listed. Any other claim is listed
+  when the body does not name one or more of its code locations (a
+  decompiler's own name of four hex digits or more, after a prefix an enabled
+  server declares as `auto_name_prefixes` or `data_label_prefixes` or one the
+  platform ships: `FUN_`, `fcn.`, `sub_`, `func.`, `loc.`, `LAB_`, `SUB_`,
+  `sub.`, `DAT_`, in either case) or API-style
+  names (six characters or more, lower case and two or more capitals), whatever
+  share it does name; the row lists the names the body lacks. A bare `0x` value
+  in a claim is not asked for, being as often a flag or a size as a place; in
+  the body every `0x` value is read as a place. Two places are one when equal,
+  or when the longer is the shorter plus an image base (a 64 KiB-aligned
+  difference of 1 MiB or more, so `FUN_1400068e8` and `0x68e8` are one place);
+  no other shared ending counts. A claim that names none of these is listed
+  when the body carries half or fewer of its words of five letters or more. The
+  body is what the report models wrote (summary, key findings,
+  recommendations, background, technical analysis, C2 channels); the ATT&CK
+  table quotes claims and is not part of it. Every listed claim is stored
+  (`MalwareReport.claims_not_discussed`), counted
+  (`run_summary.claims_not_discussed`) and printed under §13.1 "Claims whose
+  code locations or API names the body does not name", with the names it
+  lacks. Nothing is decided about a listed claim. A claim is the block the
+  analyst wrote: a block whose TECHNIQUE line listed several ids is read as one
+  claim per id, and the coverage check, the report models' list of claims in
+  force, §13.1, the console's list of the same claims and the run summary's
+  per-analyst claim count read it as one claim again, numbered once, with its
+  techniques together in its row (`ClaimNotDiscussed.technique_ids`), each id
+  with the note the ATT&CK table prints beside it: "technique id not in the
+  ATT&CK catalog" for an id the catalogue lacks, and the kept-absence note for
+  an absence claim kept when asked. An analyst's mean confidence weighs each
+  block once, by the confidence all its copies share; the ISR summary the
+  mediator and the judge read (`AgentISR.to_text_summary`) numbers claims by
+  block, one line per block with its ids together, and the debate facts resolve
+  a mediation line's "claim N" to block N (`debate_facts._claims_of`). The
+  line after an empty revision's summary names the blocks its validation retry
+  added (`nodes.retry_additions_text`), and a claim a retry added is never one
+  block with a claim it did not add (`added_by_retry_in_round` is compared). The
+  ATT&CK table, the matrix and `ttp_mappings` keep one row per technique.
+
+  The section agreement round (`reporting.section_agreement`) reads every
+  passage the report models wrote against the platform's facts, section 5, the
+  debate's mediations and the judge's decision as the run records it
+  (`reporting.judge_decision`): the verdict and its confidence band where the
+  judge assessed one, the family the judge named or none, each published
+  technique by id and name, and each technique the judge dropped with the
+  judge's reason as the capability matrix keeps it. The decision is shown under
+  THE JUDGE'S DECISION (`judge.verdict`, `judge.family`, `judge.technique.<ID>`)
+  and is the source of a drop and of nothing else. A drop gives its reason or is
+  not read. A row of any other form that names a judge passage ends as the same
+  row without the judge passage would end: every check and every end are that
+  row's, so naming the decision neither removes a sentence nor spares it a
+  check, and the refusal of the judge passage opens no turn of its own and is
+  counted and recorded nowhere: it is told to the model only in a retry another
+  refusal opens. A drop on the decision leaves a sentence out only of a section
+  5 passage the round may rewrite, the conclusion, the limitations, a value cell
+  or a capability bullet, and supports no answer for a sentence of any other
+  passage, a text printed in its writer's own words included. Which sentence
+  states otherwise than the decision is the model's answer; no code reads a
+  sentence for what it asserts. A sentence left out on the decision is counted
+  where it is left out and recorded with the row's sources, the reason and the
+  sentence whole (`agreement.judge_left_out`). The decision starts no question
+  of its own, and nothing here changes the verdict, the mappings or the matrix.
+  A refusal of the round's last answer is recorded with the passage and the
+  sentence its row was about, and says that no turn was left to answer it.
+
+  A function name the run resolved at runtime from a stored value is not an
+  import. `api_capability` takes such names as `resolved_names` and marks them
+  in its answer (`obtained`, `resolved_at_runtime_from_hashes`); the report's
+  projection also reads the ledger's answers of the API hash resolution kind,
+  and a name one resolved under an algorithm its answer's own figures hold the
+  value under, that the import table lacks, is counted apart
+  (`static.api_capabilities_resolved`). A name read only under values not held,
+  which neither the import table nor the delay-import table holds, is counted
+  in neither profile when an agent asks the catalogue about it as a plain
+  name, and a rule is read on the names it matched without it, so the rule's
+  own floor decides whether it still fires. A knowledge-table rule row names which
+  of its matched names were resolved (`resolved_apis`), and the ATT&CK table,
+  the static properties, the narrative prompt and the string-resolution
+  bundle say "resolved at runtime from hashes" for them; a rule that matched
+  only such names says it matched no import.
+
+* **A judge that did not answer with a bundle** — the pipeline builds one from
+  whatever text there was, and that bundle states its verdict in
+  `x_malspark_fallback_verdict` rather than implying it through its objects. The
+  verdict is `extracted` when it was read out of the judge's own text and
+  `pipeline` when there was nothing to read, which is what a timeout leaves; a
+  verdict that is not Malware carries no `malware` object, and the record of
+  the degraded path travels on a note instead. `pipeline.outcome
+  .decide_from_bundle` reads the statement and counts nothing, so the bundle's shape never decides the verdict: a judge that timed out does not make a signed sample with a clean reputation entry, no analyst claim and no technique Malware. Such a verdict also carries no confidence — see
+  `verdict_fallback` below.
+
+## The verdict is what the judge states
+
+`x_malspark_assessment.verdict` is the judge's answer to the question the report
+leads with, in the vocabulary `schemas/judgement.VERDICT_VALUES` fixes:
+Malware, Suspicious or Benign. `pipeline.outcome.decide_from_bundle` reads it,
+after `x_malspark_fallback_verdict` and before anything else. The object set of a
+bundle illustrates the decision; it does not make it.
+
+A judge may carry a `malware` object for a signed, clean utility while its
+own severity is `Informational`, its category `legitimate-utility` and its
+rationale says the object is only STIX's container for the assessment; when the judge states a verdict, that verdict is published, never one derived from the bundle's shape.
+
+The judge is shown the whole answer as a skeleton, with
+`x_malspark_assessment` beside `objects` and the three accepted words written
+where the verdict is asked for, rather than leaving it to a model that knows a bundle as `{type, id, objects}`; an answer that still leaves it out is asked for it (`verdict.unstated`). A model that writes the
+block inside `objects[0]` costs no retry, because a misplaced block is moved. Prompt text only: nothing in
+this pipeline writes a verdict.
+
+The STIX rules around it ask the judge for what the judge decides and agree
+with the checks that read its answer. An attack-pattern names its technique in
+`external_references`, and a behaviour with no id goes in `severity.rationale`
+— the prompt never tells the judge to omit an id it is unsure of, which is
+exactly what `attck.missing_id` would then ask about. Ids are labels (see *The
+published ids are the platform's*), `created`, `modified`, `spec_version` and
+`valid_from` are left out because they are stamped after the answer — ids and
+stamps were about two fifths of what the judge wrote for its objects, output a
+small reply budget runs out on — and a relationship credits sources by the
+names the evidence summary gives them, which is what `stix.credit_without_claim`
+reads.
+
+The statement is read three ways, not two, and `pipeline.outcome.StatedVerdict`
+carries the difference: the judge wrote a word this pipeline knows, it wrote a
+word this pipeline does not, or it wrote nothing. Only the third is a question
+the object set may answer.
+
+`normalise_verdict` is what "knows" means, and it is the one reading in the
+tree, shared with the report builder that renders a decision. The whole value
+has to *be* one of the three words once whitespace, case and the decoration a
+model wraps a word in are taken off — `Malware.`, `**Benign**`, `"Suspicious"`.
+Nothing else is interpreted. A question mark is not decoration and is not
+stripped: `Malware?` is doubt, and reading doubt as the confident word is the
+fault this rule exists to close.
+
+A prefix match is the right rule for the builder — whose input the pipeline has already reduced to one of three words — and a dangerous one for free model text, because a prefix cannot see what follows the stem: `malware-free`, `Malware (false positive)` and `malwarebytes detected nothing` would all read as Malware, and `Benignware is unlikely; malware` as Benign.
+
+The field's annotation is `Any` for the same reason its vocabulary is not a
+`Literal`: a judge answering `["Malware"]` or `1` to a field with three allowed
+values does not fail `Bundle.model_validate` or cost the run every object it
+has. A value that is not text is stated and unrecognised like any other, shown
+back as its own compact JSON.
+
+Four rules follow from the statement:
+
+* **Unstated is recorded, not guessed at.** A bundle whose field is absent is
+  still read by its objects, for stored runs and for a model that omitted it,
+  and `verdict.unstated` is fed back once and recorded when it survives. A
+  bundle this pipeline built out of text states its own verdict and is not
+  asked for a second one.
+* **Unrecognised is asked about, and the objects stay out of it.** The run
+  publishes `INCONCLUSIVE_VERDICT`, the judge's own answer is quoted in a
+  degradation reason the header prints directly under the verdict, no
+  confidence is published, and `verdict.unrecognised` asks once for one of the
+  three words, quoting what the judge wrote. The severity and category
+  conflict rows are silent for that turn, and correctly: there is no stated
+  verdict for them to disagree with, and they return the moment the retry
+  states one.
+* **The conflict check compares the statement with the rest.** The severity
+  rating (Malware over Informational, Benign over High or Critical), the
+  category (a Malware verdict whose category says the sample is legitimate),
+  and the presence of a `malware` object under a Benign verdict — one
+  `verdict.assessment_conflict` row per disagreeing fact, each with its own
+  path. It is asked once. When it survives, the **stated verdict is
+  published**, the conflict is in `run_summary.validation.unresolved`, and the
+  console's header draws both facts on one line.
+* **The export declines what contradicts the published verdict.** A `malware`
+  object under a Benign verdict is not written into the exported bundle —
+  neither the judge's nor one the renderer would mint — and the decline is
+  recorded as `stix.malware_object_under_benign`. The relationships that would
+  dangle go through the integrity pass that already prunes them. Nothing is
+  rewritten: the judge's own bundle is stored with the object in it. What
+  each verdict publishes is one declared table,
+  `schemas/judgement.PUBLICATION_BY_VERDICT`, read by the one publish rule and
+  nowhere else; every surface reads the row the rule answered
+  (`ConsolidatedIOC.role`, `indicator_type`). The indicator carrying the
+  sample's own digests (SHA-256, SHA-1, MD5, SHA-512) says what the verdict
+  says in STIX 2.1's `indicator-type-ov`: Malware is `malicious-activity`,
+  Suspicious `anomalous-activity`, Benign `benign`, and a verdict the judge
+  stated with no confidence, or one the table does not name, `unknown`. The
+  sample's indicator therefore claims `malicious-activity` only when the
+  published verdict is Malware: a consumer blocks on the indicator and reads
+  the objects afterwards. Its imphash, ssdeep and TLSH also match files that
+  are not the sample: they are an indicator of their own, `anomalous-activity`,
+  and never `benign`. Under Malware, Suspicious or no stated verdict, an
+  indicator for anything else — a domain, an address, a URL the analysts
+  observed — is published by the evidence rule, typed `malicious-activity` when
+  the row is marked suspicious under a Malware verdict stated with a confidence
+  and `anomalous-activity` otherwise: a report never types a host above its
+  sample. Under Benign the sample's own digests are
+  published as its identity and nothing else is: its similarity digests and
+  every other value are withheld as indicators, whoever recorded them, each
+  with the verdict's reason first and what the evidence said of it after, and
+  each stays listed in the report's IOC table and in `/iocs?include=all`. A
+  judge-written indicator is carried only when every value it names has a
+  published row, and keeps the type the judge gave it; on one shape the judge
+  is asked about it first: a Benign verdict
+  beside an indicator the judge typed `malicious-activity` publishes a value as
+  malicious activity under a verdict that says the opposite — on a recorded run
+  it was the analysed vendor's own project domain. `stix.indicator_type_contradicts_verdict`
+  puts that to the judge once, through the same single retry the other verdict
+  checks share, naming the indicator, the verdict's own word and the
+  vocabulary's `benign` / `anomalous-activity` / `unknown`, and saying the type
+  may be kept. Whatever comes back is published: nothing retypes an indicator
+  and nothing drops one. A type the judge keeps stays in
+  `run_summary.validation.unresolved` and is printed with the other unresolved
+  findings, so a consumer reading the bundle beside the report sees the
+  contradiction was raised and kept. The mirror — a Malware verdict beside an
+  indicator typed `benign` — is not a contradiction and is not asked about: an
+  indicator is a claim about the value it names, and a malicious sample may
+  touch something harmless. A summary
+  note then has no malware object to be about, so it refers to the indicator
+  carrying the sample's own digests, which every verdict publishes; a
+  bundle holding nothing the note could truthfully refer to emits no note, and
+  the summary stays in the report where a reader reads it. STIX requires a
+  note's and a report's `object_refs` and forbids an empty one, and a bundle
+  that breaks that is rejected whole rather than in part.
+
+The published confidence is `x_malspark_assessment.confidence`, the judge's own
+number for the verdict the judge itself stated, and nothing else. It is
+published only *with* such a verdict: on the two other paths the verdict is not
+the judge's, and the number is about something else. A recorded answer with
+no `verdict` field publishes its verdict from the objects with
+`verdict.unstated` and `overall_confidence` `None`. A verdict
+the judge stated and put no number on is published with `None` too and the
+header says "not assessed"; the analysts' mean is their confidence in their own claims and is
+not borrowed for a decision they did not reach.
+
+## A misplaced extension does not cost the bundle
+
+The prompt asks for `x_malspark_assessment` beside `objects`. A model that writes
+it *inside* the list would fail `Bundle.model_validate` outright and lose every
+object to a text-extracted verdict.
+`agents/judge_postprocess.lift_misplaced_extensions` runs before validation: the
+block is moved to the property it belongs to, unchanged, and recorded as
+`verdict.assessment_relocated` with the state `resolved` and no retry spent —
+there is nothing left for the judge to fix. A top-level block already present
+wins, and the inner copy is set aside. Any other item whose `type` is not one
+of `schemas/stix_models.BUNDLE_OBJECT_TYPES` is set aside under
+`stix.unknown_object` and fed back once. So is an object of a type the bundle
+holds that cannot be read as written — a `file` or `process` carrying a
+property STIX 2.1 does not define for it, an observed-data carrying the
+deprecated `objects` dictionary, a value its model cannot hold — because each
+object is read on its own before the bundle is, and one object's failure used
+to cost the whole answer to the text fallback. The `file` and `process` models
+declare every property the standard defines, so what the judge wrote under a
+defined name is kept as written. What is left is validated.
+
+## The published ids are the platform's
+
+An id carries no decision: it only says which object a reference means. The
+prompt asks the judge for `<type>--<label>` ids unique in its bundle — a short
+label is enough — and `postprocess_judge_bundle` mints every published id: a
+random UUID under the object's own type (a technique-derived one for an
+attack-pattern) with every `*_ref` rewritten to match. The judge is not asked
+for random UUIDs, which a model cannot produce: a model asked for one tends to copy documentation-shaped hex, which can repeat across runs and carry a version digit no RFC 4122 UUID has, which the OASIS validator refuses.
+
+A label two objects share is not resolved: `duplicate_label_violations` asks
+the judge (`stix.duplicate_label`), each object gets its own id, and no
+reference naming the label is rewired onto either. The map from each label to
+its published id travels with the verdict and is kept, with the judge's own
+bundle, in `analysis_reports.judge_stix_bundle`, served at
+`/reports/{id}/stix?source=judge` — the bundle every export decline row says an
+object "is unchanged in". That bundle is the judge's JSON as the judge wrote
+it (`"as_written": true`), not a dump of the platform's models, so it holds
+every property the judge wrote. A property the models for its type do not
+declare — an indicator's `valid_until` or `kill_chain_phases`, a
+relationship's `description`, a malware object's `aliases` — does not reach
+the export, and each object that carried one is a recorded
+`stix.property_not_carried` row naming the keys. The row is never fed back:
+nothing in the judge's answer is wrong, and the retry is not spent on it. A
+malware object's `sample_refs` is carried. Feedback names the judge's own positions and labels
+(`objects[3] 'indicator--2'`), not positions in the post-processed list, and a
+drop maps them back. Nothing is written into a judge object that the judge left
+out: an untyped indicator stays untyped, and a malware object without
+`is_family`, which STIX requires, is asked about (`stix.is_family_missing`),
+and an `is_family` the judge wrote is published as written. Two more questions
+are asked of a judge malware object, once each, and answered by the judge:
+`is_family: false` on an object whose name is the family the judge attributed
+(`stix.is_family_contradicts_family`), and a kind the export cannot state
+(`stix.malware_type_vocabulary`) — `labels` written with no `malware_types`
+(the export does not carry `labels`, which the validator reads from the answer
+as written), or a `malware_types` value outside STIX 2.1's `malware-type-ov`
+vocabulary, which the question lists (`validation.MALWARE_TYPES`). The judge's
+prompt says an object named after the attributed family stands for it and that
+its kind goes under `malware_types` from that vocabulary. Nothing is rewritten:
+what the judge keeps is published as written. When the run states a family (the
+judge's, else the sandbox's; "Unknown", "none", "n/a" or empty is none) and
+no malware object is named for it, the export adds the family's object
+(`is_family: true`, the family's ledger ids) and relates the judge's object to
+it as `variant-of`; the platform's own object, minted when the judge wrote
+none, says `is_family: true` when it is named for the family.
+
+A judge malware object the export declines for a property the standard
+requires does not take the judge's relationships with it. The platform's own
+sample object stands in for it, and every relationship that named it moves
+onto that object unchanged — confidence, basis and credits as the judge wrote
+them — so the technique the judge numbered is used by the export's malware
+object and published at the judge's number, as the report publishes it.
+
+Every indicator the export publishes indicates the malware object that stands
+for the sample: each was published for this sample by the one publish rule, and
+an indicator related to nothing was a finding missing from the export's graph.
+The judge's own edges are kept as written, and the sample's hash indicator has
+its edge from the start. Every other indicator — the network and string rows
+the renderer mints, the IOC table's host rows, a judge indicator the judge
+related to nothing — gets one edge to the sample's malware object once the
+integrity pass has folded duplicates
+(`stix_renderer._every_indicator_indicates`). That edge says it is the
+platform's in its `description` (`stix_renderer.PLATFORM_INDICATES_EDGE`), so
+a consumer tells it from one the judge wrote, and the report object's
+`object_refs` names it. What the value claims about the activity is still its
+`indicator_types`: the string-derived rows stay `anomalous-activity`. Three
+get no edge: an indicator the judge related to a malware object by an edge of
+any type, in either direction (a `related-to` such as "shared hosting; not
+specific" is the judge's word that the value does not indicate the malware,
+and is not upgraded); one typed `benign`, which says it indicates no malware;
+and the sample's similarity digests ("Files like the sample": imphash, ssdeep,
+TLSH, `stix_renderer.sample_similarity_pattern`), which match files that are
+not the sample. A Benign export has no malware object and no such edge; the
+judge's own bundle is never edited.
+
+The export names its producer in STIX's own vocabulary: one `identity` for this
+platform, `identity_class: system`, under an id derived once
+(`stix_renderer.PRODUCER_IDENTITY_ID`) so every export carries the same one,
+and `created_by_ref` naming it on every other object — a copy, so the judge's
+own bundle is not edited. The report object's type follows the verdict the
+record states (`stix_renderer.report_types_for`): `malware` under a Malware
+verdict, and `threat-report` under Suspicious or Benign — the `report-type-ov`
+vocabulary has no term for a finding of no threat, and its general entry is the
+one that claims no malware instance. No export this release writes is typed `software` or
+`malware-analysis`, which are not in that vocabulary, and no export carries an
+identity no object names.
+
+An exported object carries the ledger entries the run's record ties to it, as
+`x_malspark_evidence_refs`: `ev_` ids, each once, in ledger order. The sample's
+`uses` edge to a published technique carries that technique's evidence, the
+one set every surface prints for it (`reporting/technique_evidence`, below):
+the entries cited by the statements that name the technique — its analyst
+claims and findings, a map the judge made, and the entry of an asserting tool
+(capa, Sigma, YARA, LOLBin, sandbox signatures) whose structured output names
+it. An entry that only looked the catalogue up, for any technique, is in no
+technique's set. The sandbox items among the technique's sources go beside
+the ids in `x_malspark_evidence_note` (`"sandbox items: proc:85"`); an edge to
+a technique whose statements cite no ledger entry and that has no item carries
+`x_malspark_evidence_note: "no ledger entry"` in place of the ids. A malware
+object the export mints from the family name carries the attribution's `family_evidence_ids`. Nothing else gets either
+property, and no object is matched by value.
+
+The tie from a finding is per finding, not per technique. A finding's
+`evidence_ids` belong to the finding as a whole, so a finding naming T1055 and
+T1082 and citing one entry ties that entry to both edges. The edge says a
+statement naming this technique cites the entry, not that the entry names the
+technique; an asserting tool's entry is the one tie that does.
+
+Every id the export writes is one the run's ledger holds, in the ledger's
+order: the report node hands the renderer the ledger's ids, and a run with no
+ledger entries exports none. A family id the ledger does not hold is left off
+the minted malware object and recorded as `stix.evidence_ref_not_in_ledger`
+beside the export's other decisions; the model is not asked again, because
+the verdict is final by then. The property is the platform's alone. A judge
+object that writes it is read without it and recorded as
+`stix.property_not_carried`, with no retry, and the renderer sets the property
+on every object from the record. The edge carries the ids and the
+attack-pattern does not, because the attack-pattern's id is the same in every
+export.
+
+The validator gate is no new error and no new warning kind. The property
+draws the validator's \{401\} best-practice note that a custom property should
+be declared through an extension definition, as every `x_malspark_` property
+does; moving all of them to an extension definition is a bundle-wide change of
+its own.
+
+A sandbox's process tree is exported as STIX 2.1 observables: one `process`
+per node (pid, command line, `child_refs`), the image each ran from as a
+`file` whose id is derived from its name, and an `observed-data` naming them
+by `object_refs` with `number_observed: 1` — one run is one observation. Every
+process the sandbox listed stays, in its place in the tree; one the sample's
+lineage rule (`sample_process_tree`) leaves out of the sample's tree says so: a
+process outside it carries `x_malspark_sample_process_tree: false` (the desktop's
+explorer.exe under sihost.exe), and one the two lineage facts dispute carries
+`x_malspark_lineage_disputed` with the fact that alone names it (`marked` or
+`file`), as the report's network rows say it of a flow's process. A process of
+the tree carries neither, and a judge's object never does. The
+2.0 form it replaced embedded unnamed processes carrying a `name` 2.1 does not
+define and put the process count in `number_observed`; the OASIS validator
+could not read it. `tests/unit/reporting/test_the_export_passes_the_official_validator.py`
+renders a rich Malware export, a sandbox export and a Benign export through
+the real path and fails on any error the validator reports (`stix2-validator`
+is pinned at 3.2.0, the last release that ships its schemas; 3.3.1 validates
+nothing).
