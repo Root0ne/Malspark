@@ -289,6 +289,12 @@ def _settings_fingerprint(memory: Any, backend_id: str) -> str:
     return hashlib.sha256(f"{backend_id}\0{text}".encode()).hexdigest()
 
 
+def store_key(settings_or_memory: Any) -> str:
+    """What a caller keeps a store built from these settings under: it changes when they do."""
+    memory = _memory_config(settings_or_memory)
+    return _settings_fingerprint(memory, configured_backend(memory))
+
+
 # One store per backend id, with the fingerprint of the settings it was
 # built from; a settings change replaces (and closes) it.
 _FUNCTION_HASH_STORES: dict[str, tuple[str, FunctionHashIndex | None]] = {}

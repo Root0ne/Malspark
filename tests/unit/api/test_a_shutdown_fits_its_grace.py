@@ -25,6 +25,7 @@ from tests.integration._session_probe import (
 )
 
 from app.worker import analysis_worker as worker_module
+from app.worker import enrich_worker
 
 COMPOSE = Path(__file__).resolve().parents[3] / "docker" / "docker-compose.yml"
 
@@ -39,6 +40,12 @@ def test_docker_waits_as_long_as_the_worker_s_own_shutdown_bounds_add_up_to() ->
     grace = _seconds(str(services["backend-worker"]["stop_grace_period"]))
     assert grace == worker_module.shutdown_budget_seconds()
     assert worker_module.shutdown_budget_seconds() == 110
+
+
+def test_docker_waits_as_long_for_the_enrichment_worker_s() -> None:
+    services = yaml.safe_load(COMPOSE.read_text())["services"]
+    grace = _seconds(str(services["enrichment-worker"]["stop_grace_period"]))
+    assert grace == enrich_worker.enrichment_shutdown_budget_seconds()
 
 
 @pytest.fixture(autouse=True)

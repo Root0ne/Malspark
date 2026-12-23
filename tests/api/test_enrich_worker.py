@@ -568,7 +568,6 @@ class TestTheMemoryStoreReadsOneSetOfSettings:
             def __init__(self, **kwargs: Any) -> None:
                 built.update(kwargs)
 
-        enrich_worker._memory_store_built = False
         enrich_worker._memory_store = None
         with (
             patch(
@@ -578,7 +577,6 @@ class TestTheMemoryStoreReadsOneSetOfSettings:
             patch("malspark.memory.qdrant_store.QdrantStore", _Store),
         ):
             asyncio.run(enrich_worker._get_memory_store())
-        enrich_worker._memory_store_built = False
         enrich_worker._memory_store = None
         return built
 
