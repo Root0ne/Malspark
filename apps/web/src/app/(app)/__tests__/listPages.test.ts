@@ -53,8 +53,8 @@ describe("the audit log", () => {
     await act(async () => answers[2].resolve(page(3)));
     await act(async () => answers[1].resolve(page(2)));
     expect(mount.textContent).toContain("Page 3 of 3");
-    expect(mount.textContent).toContain("action-of-page-3");
-    expect(mount.textContent).not.toContain("action-of-page-2");
+    expect(mount.textContent).toContain("Action of page 3");
+    expect(mount.textContent).not.toContain("Action of page 2");
   });
 });
 

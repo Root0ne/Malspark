@@ -85,6 +85,7 @@ export const REPORT_DTO_PLACES: Record<keyof ReportDetailDTO, readonly Place[]> 
   overall_confidence: ["header"],
   malware_category: ["header"],
   stix_bundle: ["indicators#stix"],
+  stix_note: ["indicators#stix"],
   mitre_techniques: ["behaviour#attack"],
   agent_reports: ["evidence#debate"],
   negotiation_log: ["evidence#debate", "export:timeline"],

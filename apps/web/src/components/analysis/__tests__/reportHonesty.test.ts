@@ -130,7 +130,7 @@ describe("the compile time", () => {
   it("is the header's UTC, and says so, wherever it is read", () => {
     process.env.TZ = "Europe/Istanbul";
     const identity = { ...MALWARE_REPORT.identity, compile_timestamp: "2024-03-09T22:30:00Z" };
-    const html = inFrame(reportWith({ identity } as Partial<MalwareReport>), createElement(IdentityContent));
+    const html = inFrame(reportWith({ identity, sections: [] } as Partial<MalwareReport>), createElement(IdentityContent));
     expect(html).toMatch(/Mar 9, 2024, 10:30:00\sPM UTC/);
   });
 });
