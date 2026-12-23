@@ -1044,7 +1044,9 @@ def reputation_of(entry: Any) -> ReputationRecord | None:
     The record the entry stored when it was written. An entry that stored
     none and answered is read the same way now, through the facts it stored
     (an entry with no source and no facts through the facts shipped for its
-    tool's name); never through the reading process's settings.
+    tool's name); never through the reading process's settings. An answer that
+    cannot be read holds none, logged as a warning: one lookup's answer never
+    costs its reader the report or the pack.
     """
     held = stored_record(_field(entry, "reputation"))
     if held is not None:
@@ -1057,12 +1059,22 @@ def reputation_of(entry: Any) -> ReputationRecord | None:
     if not is_lookup(facts):
         return None
     assert facts is not None
-    return read_answer(
-        facts,
-        output=str(_field(entry, "output") or ""),
-        structured=_field(entry, "structured"),
-        server=_field(entry, "server"),
-    )
+    try:
+        return read_answer(
+            facts,
+            output=str(_field(entry, "output") or ""),
+            structured=_field(entry, "structured"),
+            server=_field(entry, "server"),
+        )
+    except Exception as exc:  # noqa: BLE001 — an answer not read is never a lost report
+        from malspark.core.logger import logger
+
+        logger.warning(
+            "The reputation answer of entry %s was not read (%s).",
+            _field(entry, "id"),
+            type(exc).__name__,
+        )
+        return None
 
 
 def is_lookup_entry(entry: Any) -> bool:
