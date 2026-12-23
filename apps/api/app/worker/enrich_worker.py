@@ -512,6 +512,7 @@ async def enrich_threat_intel(
                     db_session_factory,
                     report_uuid,
                     answered=payload,
+                    as_read=as_read,
                     asked=asks.rows(_servers()),
                     withheld=tools.withheld_rows() if tools is not None else [],
                 )
@@ -613,13 +614,15 @@ async def _keep_the_stopped(
     report_uuid: uuid.UUID,
     *,
     answered: dict[str, Any],
+    as_read: dict[str, Any],
     asked: list[dict[str, Any]],
     withheld: list[dict[str, str]],
 ) -> None:
     """Store what an enrichment that stopped part-way had received, and what it asked.
 
-    ``answered`` is the payload the lookups write into as they answer. Raises
-    only the cancellation of a shutdown that would not wait any longer.
+    ``answered`` is the payload the lookups write into as they answer, and
+    ``as_read`` what it held before them. Raises only the cancellation of a
+    shutdown that would not wait any longer.
     """
     from malspark.analysis.disclosure import ENRICHMENT_STOPPED
 
@@ -630,7 +633,7 @@ async def _keep_the_stopped(
                 db_session_factory,
                 report_uuid,
                 lambda stored, column: disclosed_enrichment(
-                    enrichment_laid_over(stored, answered),
+                    enrichment_laid_over(stored, answered, as_read),
                     column,
                     asked,
                     state=ENRICHMENT_STOPPED,

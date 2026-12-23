@@ -127,6 +127,25 @@ async def test_a_stopped_enrichment_keeps_the_answers_it_received(ends: Any) -> 
 
 
 @pytest.mark.asyncio
+async def test_a_stopped_enrichment_keeps_that_a_source_has_answered_since() -> None:
+    row = _two_domains()
+    row.stored["network"]["domains"][0].update(
+        reputation=dict(ANSWER), reputation_not_answered=["second"]
+    )
+
+    async def _second_answers(payload: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+        (await kwargs["on_ask"]("second", "api.second.example", "domain", ""))(True)
+        # Its record says less than the one held, which stays; it owes no answer.
+        payload["network"]["domains"][0].pop("reputation_not_answered")
+        raise RuntimeError
+
+    assert (await _enrich(_Db(row), _second_answers))["status"] == "error"
+    first = row.stored["network"]["domains"][0]
+    assert first["reputation"] == ANSWER
+    assert "reputation_not_answered" not in first
+
+
+@pytest.mark.asyncio
 async def test_a_short_outage_does_not_cost_the_answers() -> None:
     row = _two_domains()
     # The first commit marks the disclosure; the second is the answers'.
