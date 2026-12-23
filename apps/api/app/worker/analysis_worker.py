@@ -4922,9 +4922,12 @@ async def _recycle_if_bloated(ctx: dict, *args: Any, **kwargs: Any) -> None:
     """arq ``after_job_end`` hook: exit when the process has grown too large.
 
     Runs *after* ``finish_job`` has recorded the result, so nothing is lost by
-    leaving. ``call_later`` rather than an immediate kill so the hook returns
-    and arq can finish its own bookkeeping first; a timer handle is not one of
-    the tasks arq's signal handler cancels, so the exit cannot be swallowed.
+    leaving, and before arq gives the worker's one slot back. The slot is kept:
+    arq may already be waiting for it with the next job in hand, and a job
+    started in a process that is going down would be cancelled and failed. So
+    this signals, then waits for arq's own stop, which cancels it here; it ends
+    without the cancellation, because arq gathers its jobs before it runs
+    ``on_shutdown`` and one that ended cancelled would skip that.
 
     SIGTERM, not ``os._exit``: arq's handler runs ``on_shutdown``, which closes
     the database engine and the Redis pool. ``restart: unless-stopped`` in
@@ -4951,10 +4954,9 @@ async def _recycle_if_bloated(ctx: dict, *args: Any, **kwargs: Any) -> None:
         rss,
         _RSS_RESTART_MB,
     )
-    try:
-        asyncio.get_running_loop().call_later(1.0, os.kill, os.getpid(), signal.SIGTERM)
-    except RuntimeError:  # pragma: no cover — no loop means we are already going down
-        os.kill(os.getpid(), signal.SIGTERM)
+    os.kill(os.getpid(), signal.SIGTERM)
+    with suppress(asyncio.CancelledError):
+        await asyncio.Event().wait()
 
 
 # What this worker hands arq as its job timeout: none that a job can reach.
