@@ -24,8 +24,13 @@ details.
    a user would notice: a fragment file under `changelog.d/`, not an edit to
    `CHANGELOG.md` (see `changelog.d/README.md`). Promotion folds the fragments
    into Unreleased with `python scripts/changelog/fold.py`.
-5. Fill in the pull request template. CI, CodeQL and the dependency review
-   must be green; a code owner reviews every change.
+5. Fill in the pull request template. `main` and `dev` take changes only
+   through a pull request whose required checks are green: lint and types, the
+   Python suite, the Qdrant tests, the console's build and end-to-end tests,
+   Semgrep, CodeQL and the dependency review. The other jobs are not required,
+   but a red one needs an explanation. A maintainer reads and merges every
+   change; an approving review is not enforced, since a sole maintainer cannot
+   approve their own pull request.
 
 ## Conventions
 

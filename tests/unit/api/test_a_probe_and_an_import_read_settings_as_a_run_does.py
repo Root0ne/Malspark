@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from tests.stored_text_settings import TIMEOUT_TEXTS
 
 CAPA = "core.static.capa.timeout_seconds"
 YARA = "core.static.yara.timeout_seconds"
@@ -110,6 +111,14 @@ class TestAnOlderExportKeepsItsFloor:
         from app.api.v1.settings import _imported_keys
 
         assert BUDGET not in _imported_keys(document, BEFORE)
+
+    @pytest.mark.parametrize(("text", "floor"), TIMEOUT_TEXTS)
+    def test_a_timeout_written_as_text_gives_the_floor_the_store_s_revision_gives(
+        self, text: str, floor: Any
+    ) -> None:
+        from app.api.v1.settings import _imported_keys
+
+        assert _imported_keys({CAPA: text}, BEFORE).get(BUDGET) == floor
 
     def test_a_document_that_carries_the_budget_keeps_it(self) -> None:
         from app.api.v1.settings import _imported_keys

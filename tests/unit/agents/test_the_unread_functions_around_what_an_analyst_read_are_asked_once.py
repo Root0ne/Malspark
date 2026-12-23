@@ -34,7 +34,6 @@ from __future__ import annotations
 
 import json
 import random
-import time
 from collections import deque
 from collections.abc import Iterator
 from typing import Any
@@ -68,6 +67,7 @@ from malspark.core.declared_reading import declarations, facts_record
 from malspark.pipeline.validation import AnswerCheckInputs, analyst_answer_checks
 from malspark.schemas.evidence import LedgerEntry
 from malspark.schemas.isr_models import AgentISR, ClaimEvidence
+from tests.linear_cost import assert_scales
 
 BASE = 0x180000000
 START = BASE + 0x1000  # the export and entry point
@@ -496,18 +496,18 @@ class TestWhatIsCounted:
             )
 
     def test_a_long_chain_is_counted_in_one_pass(self) -> None:
-        n = 20_000
-        graph = {i: {i + 1: None} for i in range(n)}
-        callers_of = {i + 1: {i} for i in range(n)}
-        held = {i: 1 for i in range(n + 1)}
+        def chain(n: int) -> tuple[Any, ...]:
+            graph = {i: {i + 1: None} for i in range(n)}
+            callers_of = {i + 1: {i} for i in range(n)}
+            return graph, callers_of, {n: []}, {i: 1 for i in range(n + 1)}
 
-        began = time.monotonic()
-        below = _reached_only_through(graph, callers_of, {n: []}, held)
-        took = time.monotonic() - began
+        def count(made: tuple[Any, ...]) -> None:
+            n = len(made[0])
+            below = _reached_only_through(*made)
+            # The read routine at the end ends every walk: n - 1 functions lie below 0.
+            assert below[0] == n - 1 and below[n - 2] == 1
 
-        # The read routine at the end ends every walk: n - 1 functions lie below 0.
-        assert below[0] == n - 1 and below[n - 2] == 1
-        assert took < 2.0
+        assert_scales(chain, 2_500, count)
 
 
 class TestTheNearestKept:

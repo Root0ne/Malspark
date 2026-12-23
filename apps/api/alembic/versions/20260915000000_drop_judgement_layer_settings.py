@@ -21,7 +21,7 @@ was ever stored as one.
 Downgrade restores the moved directory to its old flat key and nothing else:
 the dropped values configured behaviour that no longer exists. It reads the
 directory under either environment name: the one this revision wrote before
-the product's rename (T-576) or the one ``20261107000000`` renamed it to.
+the product's rename or the one ``20261107000000`` renamed it to.
 
 Revision ID: 20260915000000
 Revises: 20260914000000
@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import json
 import logging
+from typing import Any
 
 import sqlalchemy as sa
 from alembic import op
@@ -96,6 +97,13 @@ def _store_map(conn: sa.engine.Connection, servers: dict) -> None:
     conn.execute(statement, {"k": MAP_KEY, "v": json.dumps(servers)})
 
 
+def _decoded(conn: sa.engine.Connection, value: Any) -> Any:
+    """A stored value as Python: PostgreSQL hands JSONB over decoded, SQLite the JSON text."""
+    if conn.dialect.name == "postgresql" or not isinstance(value, str):
+        return value
+    return json.loads(value)
+
+
 def _plain_row(conn: sa.engine.Connection, key: str) -> str | None:
     """The stored value for ``key``, or ``None``. Secret rows are left alone."""
     row = conn.execute(
@@ -103,8 +111,7 @@ def _plain_row(conn: sa.engine.Connection, key: str) -> str | None:
     ).fetchone()
     if row is None or row[1]:
         return None
-    value = row[0]
-    decoded = json.loads(value) if isinstance(value, str) else value
+    decoded = _decoded(conn, row[0])
     return str(decoded) if isinstance(decoded, str) and decoded.strip() else None
 
 

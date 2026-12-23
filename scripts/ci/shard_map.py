@@ -64,6 +64,8 @@ WEIGHTS: dict[str, float] = {
     "tests/unit/memory": 34,
     "tests/unit/extractors": 32,
     "tests/unit/enrichment": 4,
+    # Skipped in the shards, which have no PostgreSQL; ci.yml's test-postgres runs it.
+    "tests/postgres": 1,
     "tests/unit/loaders": 2,
     "tests/unit/schemas": 2,
     "tests/unit/parsers": 1,

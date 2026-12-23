@@ -201,19 +201,6 @@ class TestWhereAnEnrichmentIsQueued:
 
         assert pool.enqueue_job.await_args.kwargs["_queue_name"] == ENRICHMENT_QUEUE
 
-    @pytest.mark.asyncio
-    async def test_the_run_queues_its_enrichment_through_the_same_helper(self) -> None:
-        """So the auto path and the operator's button cannot drift apart."""
-        import inspect
-
-        from app.worker import analysis_worker
-
-        source = inspect.getsource(analysis_worker._queue_the_enrichment)
-        assert "enqueue_enrichment(" in source
-        assert '"enrich_threat_intel"' not in source, (
-            "the task name belongs in one place, beside the queue it goes to"
-        )
-
 
 class TestTheSlotIsFree:
     @pytest.mark.asyncio

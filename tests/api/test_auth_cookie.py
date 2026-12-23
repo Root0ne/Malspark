@@ -77,3 +77,18 @@ def test_logout_consumes_and_clears(client):
     assert r.status_code == 204
     assert "Max-Age=0" in r.headers["set-cookie"] or "expires=" in r.headers["set-cookie"].lower()
     auth_module.refresh_token_consume.assert_awaited()
+
+
+@pytest.mark.parametrize("secure", [True, False])
+def test_the_cookie_is_sent_over_https_alone_when_the_deployment_says_so(
+    client, monkeypatch, secure
+):
+    monkeypatch.setattr(auth_module.settings, "cookie_secure", secure)
+    login = client.post("/api/v1/auth/login", json={"email": "a@b.c", "password": "x"})
+    cleared = client.post("/api/v1/auth/logout")
+    for answer in (login, cleared):
+        kept = [c for c in answer.headers.get_list("set-cookie") if c.startswith(REFRESH_COOKIE)]
+        assert kept, "the answer sets no refresh cookie"
+        for cookie in kept:
+            flags = {part.strip().lower() for part in cookie.split(";")}
+            assert ("secure" in flags) is secure

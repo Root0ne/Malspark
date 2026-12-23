@@ -259,6 +259,9 @@ class TestWhoOwnsTheClients:
             closed.append(id(self))
             original_close(self)
 
+        # A client another test let go closes itself whenever it is collected:
+        # collected here, it is not taken for one this heal closed.
+        gc.collect()
         monkeypatch.setattr(_SyncHttpxClientWrapper, "close", recording_close)
         model = _provider(endpoint.base_url).build_model(
             "m", 0.2, max_tokens=64, request_timeout=httpx.Timeout(30.0)

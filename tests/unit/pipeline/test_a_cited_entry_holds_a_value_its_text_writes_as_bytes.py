@@ -21,7 +21,6 @@ from __future__ import annotations
 import json
 import math
 import random
-import time
 from typing import Any
 
 import pytest
@@ -30,6 +29,7 @@ from malspark.pipeline.validation import EntryTexts, wrong_entry_citations
 from malspark.reporting.code_constants import CHANCE_BOUND, chance_of_spelling
 from malspark.schemas.evidence import LedgerEntry
 from malspark.utils.written_bytes import ByteRun, byte_runs, chance_in
+from tests.linear_cost import assert_under
 
 # An invented switch, its bytes, and a longer value that begins with it.
 SWITCH = "/Apply"
@@ -428,8 +428,4 @@ class TestNoReadingIsMoreThanLinear:
     )
     def test_a_megabyte_is_read_in_bounded_time(self, cited: str) -> None:
         # Each takes well under a second; the ceiling is generous so a slow runner passes.
-        started = time.perf_counter()
-        byte_runs(cited)
-        _asked(cited)
-
-        assert time.perf_counter() - started < 5.0
+        assert_under(lambda: (byte_runs(cited), _asked(cited)), 5.0)

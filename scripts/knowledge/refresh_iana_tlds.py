@@ -5,7 +5,7 @@ Offline for the pipeline: operator-run, never imported by it and never run by a
 test. It downloads IANA's ``tlds-alpha-by-domain.txt``, checks it with the same
 reader the string sweep loads it with (``malspark.tools.strings.read_tld_list``:
 a ``# Version`` line first, then one TLD per line) and writes it, unchanged and
-with its version line, to ``data/tlds-alpha-by-domain.txt``.
+with its version line, to ``data/tlds-alpha-by-domain.list``.
 
 Usage::
 

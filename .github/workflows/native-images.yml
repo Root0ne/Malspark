@@ -62,9 +62,11 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request makes its older run moot. Every other run is in
+# a group of its own, so each commit on dev and main keeps its verdict.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:

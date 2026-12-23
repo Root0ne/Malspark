@@ -56,9 +56,11 @@ def _row(conn: sa.engine.Connection, key: str) -> Any:
     ).fetchone()
 
 
-def _plain(row: Any) -> Any:
-    value = row[0]
-    return json.loads(value) if isinstance(value, str) else value
+def _decoded(conn: sa.engine.Connection, value: Any) -> Any:
+    """A stored value as Python: PostgreSQL hands JSONB over decoded, SQLite the JSON text."""
+    if conn.dialect.name == "postgresql" or not isinstance(value, str):
+        return value
+    return json.loads(value)
 
 
 def _last_segment(value: Any) -> str:
@@ -77,7 +79,7 @@ def _move(conn: sa.engine.Connection, old: str, new: str, read_as: Any) -> None:
     if _row(conn, new) is not None:
         conn.execute(sa.text("DELETE FROM runtime_settings WHERE key = :k"), {"k": old})
         return
-    value = read_as(_plain(source))
+    value = read_as(_decoded(conn, source[0]))
     if not isinstance(value, str) or not value:
         return
     statement = _WRITE_PG if conn.dialect.name == "postgresql" else _WRITE_OTHER
@@ -101,7 +103,7 @@ def downgrade() -> None:
     source = _row(conn, NEW_KEY)
     if source is None or source[1] or _row(conn, OLD_KEY) is not None:
         return
-    name = _plain(source)
+    name = _decoded(conn, source[0])
     if not isinstance(name, str) or not name:
         return
     value = f"{MIRROR_PARENT}/{name}"
