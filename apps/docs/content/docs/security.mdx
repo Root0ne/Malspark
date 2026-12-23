@@ -213,13 +213,20 @@ tool server's `auth_token` under `mcp.servers` included, is `***` when set;
 every tool server's `env` value (`mcp.servers.*`, `static.ghidra`,
 `static.r2`, `sandbox.cape2.mcp`) is `***`, its variable names kept and
 sorted; in a server's arguments the value after a flag whose name marks a
-credential (`--api-key T`) and the value of such a `--flag=T` are `***`;
+credential (`--api-key T`) and the value of such a `--flag=T` are `***`, and
+so is the value of a credential's `NAME=value` anywhere inside an argument that
+is a command line of its own (`sh -c "export API_KEY=T; run"`);
 every URL's user name, password, query values (the keys stay) and fragment
 are each replaced by `***`; an open mapping's entry whose key names a credential (such as
 `sandbox.cape2.submit_options` or `sandbox.rest.submit.*_fields`) is `***`;
 and every value the event scrub holds as a secret is masked wherever it still
 appears. The fingerprint's per-server digests are taken over the masked
 fields. A stored summary is read as stored and is not scrubbed again: its ledger seal covers it.
+
+An argument has no other mark of a credential: one written behind a flag or a
+name that says nothing (`-p T`), or passed to a script by its position, is shown
+as it was typed. Put a tool server's credentials in its `env`, where every value
+is masked and stored encrypted.
 
 Beside these rules, which find a credential by where it stands, every secret
 value the platform holds is masked by value wherever it stands in text that

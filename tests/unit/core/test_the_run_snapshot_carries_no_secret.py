@@ -939,3 +939,47 @@ def test_masking_a_ten_times_longer_text_costs_about_ten_times_as_much():
     long_word = '"(' * 600_000 + "a@" * 600_000 + "h:8080"
     assert_ratio(masking(one), masking(ten), 30, what="ten times the words")
     assert_ratio(masking(long_word), masking(long_word * 10), 30, what="ten long words")
+
+
+@pytest.mark.parametrize(
+    ("written", "masked"),
+    [
+        ("export API_KEY={v}; run --fast", "export API_KEY=***; run --fast"),
+        ("cd /x && TOOL_TOKEN='{v} b' run", "cd /x && TOOL_TOKEN=*** run"),
+        ('A=1 API_KEY="{v} \\" c"d run', "A=1 API_KEY=*** run"),
+        ('run -e "API_KEY={v} b" image', 'run -e "API_KEY=***" image'),
+        ('env "A=1 API_KEY={v}" x', 'env "A=1 API_KEY=***" x'),
+        ('run -e "API_KEY={v}\\"b" image', 'run -e "API_KEY=***" image'),
+        ('sh -c "export API_KEY=\\"{v} b\\"; run" x', 'sh -c "export API_KEY=***" x'),
+        ("echo 'a' API_KEY={v} b", "echo 'a' API_KEY=*** b"),
+        ("run --api-key={v} --name=n", "run --api-key=*** --name=n"),
+        ("exec run $(API_KEY={v})|tee", "exec run $(API_KEY=***)|tee"),
+    ],
+)
+def test_an_assignment_inside_a_command_line_argument_loses_its_value(written, masked):
+    from tests.credential_shapes import lowercase_body
+
+    from malspark.core.settings_masking import masked_args
+
+    value = lowercase_body(24)
+    shown = masked_args(["-c", written.format(v=value)], by_value=False)
+    assert shown == ["-c", masked]
+    assert masked_args(shown, by_value=False) == shown
+
+
+def test_an_argument_that_names_no_credential_is_shown_as_typed():
+    from malspark.core.settings_masking import masked_args
+
+    for arg in ("export HOME=/x; run", 'env "MODE=a b" run', "a == b", "x API_KEY= run"):
+        assert masked_args(["-c", arg], by_value=False) == ["-c", arg]
+
+
+def test_reading_a_command_line_argument_is_linear():
+    from tests.linear_cost import assert_scales
+
+    from malspark.core.settings_masking import _assignments_masked
+
+    for unit in ("API_KEY=", 'A="', "'API_KEY=", "a.", "\\ TOKEN=x", '"TOKEN='):
+        assert_scales(
+            lambda n, u=unit: u * n + "=", 40_000, lambda text: _assignments_masked(text, "***")
+        )
