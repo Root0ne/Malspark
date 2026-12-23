@@ -69,6 +69,23 @@ work around it with a second account, a bot or an AI reviewer approving; that
 is the review the check exists to measure. Until then the expected score is
 3 plus partial credit inside tier 2.
 
+### The PostgreSQL job as a required check
+
+The CI job *PostgreSQL Live Tests* runs the migrations and the
+PostgreSQL-only statements against a real server. A job is required only once
+the protection names it: after its first green run, add **PostgreSQL Live
+Tests** to the required status checks of `main` and `dev`, and the same name to
+`REQUIRED_CHECKS` in `scripts/ci/release_gate.py`, so a release waits for it
+too.
+
+### Release tags
+
+No rule protects a `v*` tag today, so one can be moved or deleted. Add a
+ruleset (*Settings → Rules → Rulesets → New tag ruleset*): enforcement active,
+target tags matching `v*`, with **Restrict updates** and **Restrict
+deletions**, and no bypass. Creating a tag stays allowed. The release workflow
+checks the commit a tag names, not whether the tag was moved.
+
 ## 3. The Best Practices badge (CII-Best-Practices reads 0)
 
 1. Promote `dev` and push the first release tag (RELEASING.md), so the

@@ -27,8 +27,9 @@ Malspark/
 │   ├── blind/         blind A/B scoring
 │   ├── calibration/   the calibration set and its scorer
 │   ├── changelog/     folds changelog.d/ fragments into CHANGELOG.md
-│   ├── ci/            the uv.lock dependency-graph submission the workflow runs
-│   │                  and shard_map.py, the test jobs' shard map
+│   ├── ci/            the uv.lock dependency-graph submission the workflow runs,
+│   │                  shard_map.py, the test jobs' shard map, and
+│   │                  release_gate.py, what a release checks before it builds
 │   ├── dev/           malspark_dev.py (setup and the stack), the Ghidra image
 │   │                  manager and run_capped.py, the capped scope for heavy local runs
 │   ├── goldens/       capture scripts that write tests/fixtures/golden/, plus

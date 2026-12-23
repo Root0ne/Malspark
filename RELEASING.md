@@ -4,13 +4,20 @@ A release is a `v*` tag on `main`. Pushing the tag runs
 [`.github/workflows/release.yml`](.github/workflows/release.yml), which builds,
 signs and attests everything the release ships. Nothing is published by hand.
 
+Before it builds anything, the workflow checks that the tagged commit is on
+`main` and that the required checks have succeeded on it there. It waits up to
+two hours for checks that are still running; if they have not finished by then,
+or one failed, the run stops and says what to rerun. The checks are the ones
+`REQUIRED_CHECKS` names in `scripts/ci/release_gate.py`: the branch protection's
+own, as a push to `main` runs them.
+
 ## What a release ships
 
 | Artefact | Where | Signed | Provenance |
 |---|---|---|---|
 | sdist and wheel | the GitHub release | `<file>.sigstore.json` beside each (cosign keyless) | `malspark-<tag>.intoto.jsonl` on the release, and GitHub's attestation store |
 | `SHA256SUMS` | the GitHub release | through the files it lists | |
-| container images `ghcr.io/root0ne/malspark-<name>` | GitHub Container Registry, tagged `<version>` and `<major>.<minor>` | cosign keyless, signature in the registry | GitHub attestation, pushed to the registry |
+| container images `ghcr.io/root0ne/malspark-<name>` | GitHub Container Registry, tagged `<version>`, `<major>.<minor>` and `latest` | cosign keyless, signature in the registry | GitHub attestation, pushed to the registry |
 
 The images are the ones the compose stack builds: `backend`, `frontend`,
 `minio`, and the tool sidecars `die-mcp`, `goresym-mcp`, `ilspy-mcp`,
@@ -25,6 +32,15 @@ architecture built on a GitHub runner of its own without emulation, except
 arm64 Linux build. The list's digest, which the tags name, is signed together
 with each architecture's image (`cosign sign --recursive`), and the list and
 each architecture's image carry a provenance attestation of their own.
+
+A published `<version>` tag keeps its digest: the workflow fails rather than
+push another build under it. `<major>.<minor>` moves only for the highest
+version of its line and `latest` only for the highest version of all, so a fix
+for an older line, or a rerun of an older release, moves neither backwards.
+
+The sdist and the wheel are built in a job that can neither sign nor attest,
+with the build backend and what it needs held to the hashes in
+`scripts/ci/build-requirements.txt`; a second job signs what it handed over.
 
 Every signature is keyless: the signing certificate is issued by Sigstore to
 the release workflow's GitHub OIDC identity and the signature is recorded in
@@ -47,7 +63,8 @@ the Rekor transparency log. There is no signing key to hold or rotate.
 
    With a signing key configured in git, `git tag -s` signs the tag as well.
    The workflow refuses a tag that does not name the version in
-   `pyproject.toml`.
+   `pyproject.toml`. The tag may be pushed while the commit's checks still
+   run; the workflow waits for them.
 4. Wait for the Release workflow to go green. If the tag had no release yet,
    it leaves a draft release with the artefacts attached and notes generated
    from the merged pull requests.
@@ -57,8 +74,11 @@ the Rekor transparency log. There is no signing key to hold or rotate.
    set each `malspark-*` package to public under the account's *Packages*
    and link it to the repository.
 
-A failed run is rerun from the Actions tab; the artefacts are replaced on the
-release (`--clobber`) and the images re-pushed under the same tags. A tag that
+A failed run is finished from the Actions tab with *Re-run failed jobs*, within
+seven days, while the digests and packages the finished jobs handed over are
+kept: the artefacts are replaced on the release (`--clobber`), and an image
+that is already published goes on under its digest. *Re-run all jobs* builds
+anew, so it fails once an image of that version is published. A tag that
 shipped something wrong is not moved: release the fix as the next version.
 
 ## Verifying a release
