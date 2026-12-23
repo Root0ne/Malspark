@@ -13,10 +13,11 @@ import { getErrorMessage } from "@/lib/errors";
 import { Suspense, useCallback, useEffect, useId, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { FileText, MoreHorizontal, X } from "lucide-react";
+import { FileText, MoreHorizontal } from "lucide-react";
 import { api } from "@/lib/api";
 import { fetchAllPages } from "@/lib/pages";
 import { buttonClass } from "@/components/ui/Button";
+import DialogPanel from "@/components/ui/DialogPanel";
 import ShowMoreRows from "@/components/ui/ShowMoreRows";
 import { ROWS_PER_STEP, visibleRows } from "@/lib/pagedRows";
 import {
@@ -44,7 +45,7 @@ const COPY_CLASS =
  * a menu, so each copy keeps its own announcement; Escape or a click outside
  * closes it and gives the focus back.
  */
-function RowActions({ row, onCancel }: { row: AnalysisRow; onCancel: () => void }) {
+function RowActions({ row, onCancel }: { row: AnalysisRow; onCancel: (opener: HTMLElement | null) => void }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -99,7 +100,8 @@ function RowActions({ row, onCancel }: { row: AnalysisRow; onCancel: () => void 
               type="button"
               onClick={() => {
                 setOpen(false);
-                onCancel();
+                // This button goes with the panel; the one that opened it stays.
+                onCancel(button.current);
               }}
               className="inline-flex min-h-6 items-center rounded border border-status-red/30 px-2 py-0.5 text-xs text-status-red hover:bg-status-red/10"
             >
@@ -124,6 +126,9 @@ function AnalysesList() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [confirmJob, setConfirmJob] = useState<AnalysisRow | null>(null);
+  /** The row's own menu button, which gets focus back when the dialog closes. */
+  const [confirmOpener, setConfirmOpener] = useState<HTMLElement | null>(null);
+  const keepRunningRef = useRef<HTMLButtonElement>(null);
   const [cancelling, setCancelling] = useState(false);
   const [cancelError, setCancelError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -195,21 +200,6 @@ function AnalysesList() {
     setConfirmJob(null);
     setCancelError(null);
   };
-
-  /* Escape must dismiss the dialog —
-   * same keydown pattern the search palette uses. */
-  useEffect(() => {
-    if (!confirmJob) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      if (cancelling) return;
-      setConfirmJob(null);
-      setCancelError(null);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [confirmJob, cancelling]);
 
   /* The filter lives in the URL, which is what lets `/reports` redirect to
    * this page with the status it always meant. */
@@ -385,8 +375,9 @@ function AnalysesList() {
                   </Link>
                   <RowActions
                     row={row}
-                    onCancel={() => {
+                    onCancel={(opener) => {
                       setCancelError(null);
+                      setConfirmOpener(opener);
                       setConfirmJob(row);
                     }}
                   />
@@ -399,40 +390,18 @@ function AnalysesList() {
       </div>
       {/* Cancel Confirmation Modal */}
       {confirmJob && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
-          onClick={closeModal}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="cancel-job-title"
-            className="bg-bg-surface border border-border rounded w-full max-w-md p-5 shadow-lg"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between mb-4">
-              <h3 id="cancel-job-title" className="text-sm font-semibold text-text-primary">Cancel analysis</h3>
+        <DialogPanel
+          titleId="cancel-job-title"
+          title="Cancel analysis"
+          onClose={closeModal}
+          busy={cancelling}
+          initialFocus={keepRunningRef}
+          returnFocusTo={confirmOpener}
+          footer={
+            <>
               <button
+                ref={keepRunningRef}
                 type="button"
-                aria-label="Close"
-                onClick={closeModal}
-                disabled={cancelling}
-                className="text-text-muted hover:text-text-primary disabled:text-text-disabled"
-              >
-                <X size={16} aria-hidden="true" />
-              </button>
-            </div>
-            <p className="text-sm text-text-secondary mb-4 leading-relaxed">
-              Cancelling analysis {confirmJob.id.slice(0, 8)} stops it where it is and
-              marks it cancelled. It cannot be undone.
-            </p>
-            {cancelError && (
-              <div role="alert" className="mb-3 text-xs text-status-red bg-status-red/10 border border-status-red/20 rounded px-2 py-1.5">
-                {cancelError}
-              </div>
-            )}
-            <div className="flex justify-end gap-2">
-              <button
                 onClick={closeModal}
                 disabled={cancelling}
                 className="px-3 py-1 text-xs border border-border text-text-secondary rounded hover:bg-bg-hover disabled:text-text-disabled"
@@ -440,15 +409,26 @@ function AnalysesList() {
                 Keep running
               </button>
               <button
+                type="button"
                 onClick={handleConfirmCancel}
                 disabled={cancelling}
                 className="px-3 py-1 text-xs bg-status-red text-bg-deep rounded hover:bg-status-red/90 disabled:opacity-50"
               >
                 {cancelling ? "Cancelling..." : "Cancel analysis"}
               </button>
+            </>
+          }
+        >
+          <p className="text-sm text-text-secondary leading-relaxed">
+            Cancelling analysis {confirmJob.id.slice(0, 8)} stops it where it is and
+            marks it cancelled. It cannot be undone.
+          </p>
+          {cancelError && (
+            <div role="alert" className="mt-3 text-xs text-status-red bg-status-red/10 border border-status-red/20 rounded px-2 py-1.5">
+              {cancelError}
             </div>
-          </div>
-        </div>
+          )}
+        </DialogPanel>
       )}
     </div>
   );

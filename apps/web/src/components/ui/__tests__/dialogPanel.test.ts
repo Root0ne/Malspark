@@ -4,10 +4,12 @@
  *
  * The panel is capped at the dynamic viewport height, its body is the only
  * region that scrolls, and the action row is a sibling of that body rather
- * than inside it.
+ * than inside it. While it is open the page behind it is out of reach, and
+ * closing it puts the focus back.
  */
 
-import { createElement } from "react";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
@@ -56,5 +58,48 @@ describe("DialogPanel", () => {
 
   it("draws no action row without a footer", () => {
     expect(render(false).querySelector("[data-dialog-footer]")).toBeNull();
+  });
+});
+
+describe("DialogPanel and the focus", () => {
+  it("takes it, holds it, and gives it back to what opened it", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const page = document.createElement("main");
+    page.innerHTML = '<button id="opener">Open</button>';
+    const mount = document.createElement("div");
+    document.body.append(page, mount);
+    const opener = page.querySelector<HTMLElement>("#opener")!;
+    opener.focus();
+    const root = createRoot(mount);
+    let closed = 0;
+    await act(async () =>
+      root.render(
+        createElement(DialogPanel, {
+          titleId: "t",
+          title: "Cancel analysis",
+          onClose: () => {
+            closed += 1;
+          },
+          footer: createElement("button", { id: "last" }, "Confirm"),
+        }),
+      ),
+    );
+    const panel = mount.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(panel.contains(document.activeElement)).toBe(true);
+    expect(page.hasAttribute("inert")).toBe(true);
+
+    const press = (key: string) =>
+      document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    panel.querySelector<HTMLElement>("#last")!.focus();
+    press("Tab");
+    expect(document.activeElement).toBe(panel.querySelector('[aria-label="Close"]'));
+    press("Escape");
+    expect(closed).toBe(1);
+
+    await act(async () => root.unmount());
+    expect(page.hasAttribute("inert")).toBe(false);
+    expect(document.activeElement).toBe(opener);
+    page.remove();
+    mount.remove();
   });
 });

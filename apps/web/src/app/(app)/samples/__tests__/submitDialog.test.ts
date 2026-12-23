@@ -139,3 +139,48 @@ describe("closing the submit dialog", () => {
     expect(mount.textContent).toContain("Analysis of alpha.exe started.");
   });
 });
+
+describe("uploading a sample", () => {
+  const SAMPLE = 'input[aria-label="Sample to upload"]';
+
+  it("is no failed upload when only the list could not be read again", async () => {
+    vi.spyOn(api, "uploadSample").mockResolvedValue(sample("gamma") as never);
+    vi.mocked(api.getSamples).mockRejectedValue(new Error("no answer"));
+    await choose(SAMPLE, [new File(["x"], "gamma.exe")]);
+    expect(mount.textContent).not.toContain("Upload failed");
+    expect(mount.textContent).toContain("gamma.exe was uploaded, but the list could not be refreshed");
+    expect(dialog()!.textContent).toContain("Analyze gamma.exe");
+    expect(document.activeElement).toBe(start());
+  });
+
+  it("lets the same file be chosen again after a failure", async () => {
+    vi.spyOn(api, "uploadSample").mockRejectedValue(new Error("no answer"));
+    const input = document.querySelector<HTMLInputElement>(SAMPLE)!;
+    const cleared = vi.fn();
+    Object.defineProperty(input, "value", { set: cleared, get: () => "", configurable: true });
+    await choose(SAMPLE, [new File(["x"], "gamma.exe")]);
+    expect(mount.textContent).toContain("Upload failed");
+    expect(cleared).toHaveBeenCalledWith("");
+  });
+
+  it("names the files a drop leaves out", async () => {
+    vi.spyOn(api, "uploadSample").mockResolvedValue(sample("one") as never);
+    const zone = [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("Drop a file here"))!;
+    const drop = new Event("drop", { bubbles: true, cancelable: true });
+    Object.assign(drop, { dataTransfer: { files: ["one", "two", "three"].map((n) => new File(["x"], `${n}.exe`)) } });
+    await act(async () => {
+      zone.dispatchEvent(drop);
+    });
+    expect(mount.textContent).toContain("Not uploaded: two.exe, three.exe.");
+  });
+
+  it("leaves a dialog that is open, and what was typed into it, alone", async () => {
+    const upload = deferred<never>();
+    vi.spyOn(api, "uploadSample").mockReturnValue(upload.promise);
+    await choose(SAMPLE, [new File(["x"], "gamma.exe")]);
+    await analyze(0);
+    await act(async () => upload.resolve(sample("gamma") as never));
+    expect(dialog()!.textContent).toContain("Analyze alpha.exe");
+    expect(mount.textContent).toContain("Uploaded gamma.exe. Choose Analyze on its row");
+  });
+});
