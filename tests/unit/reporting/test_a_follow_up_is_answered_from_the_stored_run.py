@@ -47,6 +47,7 @@ from malspark.reporting.question_round import (
 )
 from malspark.schemas.evidence import LedgerEntry
 from malspark.schemas.isr_models import AgentISR, OpenQuestion
+from tests.linear_cost import assert_scales
 from tests.unit.reporting._report_inventory import stored_runs
 
 OPEN = OpenQuestion(
@@ -252,6 +253,67 @@ class TestTheRound:
         assert any("ev_0404" in check and "did not issue" in check for check in answer.checks)
         feedback = str(reporter.turns[1][-1].content)
         assert UNISSUED_ID_CODE in feedback and ESTABLISHED_UNGROUNDED_CODE in feedback
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "where", ["claim", "technique sources", "capability sources", "prose", "report question"]
+    )
+    async def test_a_sandbox_item_the_stored_report_cites_was_issued(self, where: str) -> None:
+        """The sandbox report is not read back: the citation is what says the item exists."""
+        payload, findings = _payload(), _findings()
+        cell = {"tactic": "TA0011", "tactic_name": "C2", "technique_id": "T1071"}
+        if where == "claim":
+            findings[0]["claims"][0]["evidence_ref"] = "[ev_0001, net:4]"
+        elif where == "technique sources":
+            payload["ttp_mappings"] = [
+                {"technique_id": "T1071", "technique_name": "x", "sources": ["net:4"]}
+            ]
+        elif where == "capability sources":
+            payload["capability_matrix"] = [
+                {**cell, "technique_name": "x", "evidence_ids": ["net:4"]}
+            ]
+        elif where == "prose":
+            payload["executive_summary"] = "It connects out [net:4, ev_0001]."
+        else:
+            payload["question_answers"] = [
+                {"question": "q", "outcome": "established", "evidence_ids": ["net:4"]}
+            ]
+        run = stored_run(payload, _rows(), findings, {})
+        reporter = _Reporter(_reply("established", evidence_ids=["ev_0001", "net:4"]))
+
+        result = await answer_follow_up(reporter, run, "Does it connect out?")
+
+        (answer,) = result.answers
+        assert answer.outcome == "established"
+        assert not any("did not issue" in check for check in answer.checks)
+        assert len(reporter.calls) == 1
+
+    def test_an_id_a_check_refused_or_a_host_and_port_is_no_citation(self) -> None:
+        payload = _payload()
+        payload["executive_summary"] = "It asks for net:7 on the way."
+        payload["degradation_reasons"] = ["a claim cites [net:8], which this run did not issue"]
+        payload["question_answers"] = [
+            {
+                "question": "q",
+                "outcome": "not_determinable",
+                "evidence_ids": ["net:9"],
+                "checks": ["cites net:9, which this run did not issue"],
+            }
+        ]
+        citable = stored_run(payload, _rows(), _findings(), {}).citable
+        assert not {"net:7", "net:8", "net:9"} & set(citable)
+        assert "ev_0001" in citable
+
+    def test_the_stored_prose_is_read_in_linear_time(self) -> None:
+        from malspark.reporting.follow_up import _ids_cited
+
+        for opening, size in (
+            ("[", 400_000),
+            ("[net:", 60_000),
+            ("ev_1", 2_000_000),
+            ("net:1 [", 60_000),
+        ):
+            assert_scales(lambda n, unit=opening: unit * n, size, _ids_cited)
 
     @pytest.mark.asyncio
     async def test_an_open_question_is_never_a_limited_negative(self) -> None:

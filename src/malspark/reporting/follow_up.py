@@ -26,7 +26,8 @@ What is read back from the stored run:
   ledger and the run summary's stages.
 
 The sandbox report is not read back, so a sandbox item stands only as an id
-the stored report cites: issued, never an answered entry.
+the stored report cites (in a claim, a technique's or a capability's sources, a
+section or its prose): issued, never an answered entry.
 
 The model is the reporter's model the run's settings snapshot recorded, served
 where its provider is served now, else the current one
@@ -37,10 +38,12 @@ stored report is never changed. Every step is one pass over what it reads.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from malspark.analysis.sandbox_sections import cited_item_ids, item_ids_in
 from malspark.core.logger import logger
 from malspark.reporting.models import MalwareReport
 from malspark.reporting.question_round import QuestionRound, answer_questions
@@ -444,12 +447,79 @@ def stored_isrs(
     return isrs, unread
 
 
-def _cited_by_report(report: MalwareReport) -> list[str]:
-    """Every id the stored report itself cites: issued by the run, whatever it names."""
+# The fields of a stored report or claim that cite: an id stands in them as itself.
+_CITING_FIELDS = frozenset(
+    {
+        "evidence",
+        "evidence_id",
+        "evidence_ref",
+        "evidence_refs",
+        "evidence_roots",
+        "sources",
+        "absence_sources",
+        "looked_at",
+    }
+)
+# The parts that are the platform's record of its own checks, or copies of the
+# rest: a check names the ids it refused, which cites nothing. The report's own
+# questions are read apart, for the same reason (:func:`_cited_by_report`).
+_NOT_CITING = frozenset(
+    {
+        "run_summary",
+        "negotiation_summary",
+        "degradation_reasons",
+        "stix_bundle_extended",
+        "question_answers",
+    }
+)
+_LEDGER_ID_RE = re.compile(r"(?<!\w)ev_\d{3,12}(?!\w)", re.IGNORECASE)
+_BRACKETED_RE = re.compile(r"\[[^\[\]\n]{1,200}\]")
+
+
+def _ids_cited(value: Any, *, citing: bool = False) -> list[str]:
+    """Every ledger or sandbox item id ``value`` cites, walked field by field.
+
+    A citing field's words are read whole; any other text only where it cites as
+    the report does, in brackets (``[net:4, ev_0003]``), so a host and port or a
+    check's own sentence is no citation.
+    """
     ids: list[str] = []
+    pending: list[tuple[Any, bool]] = [(value, citing)]
+    while pending:
+        item, cites = pending.pop()
+        if isinstance(item, Mapping):
+            for key, inner in item.items():
+                name = str(key)
+                if name not in _NOT_CITING:
+                    pending.append((inner, name in _CITING_FIELDS or name.endswith("evidence_ids")))
+        elif isinstance(item, list | tuple):
+            pending.extend((inner, cites) for inner in item)
+        elif isinstance(item, str) and cites:
+            ids.extend([*_LEDGER_ID_RE.findall(item), *item_ids_in(item)])
+        elif isinstance(item, str):
+            for group in _BRACKETED_RE.findall(item):
+                ids.extend(_LEDGER_ID_RE.findall(group))
+            ids.extend(cited_item_ids(item))
+    return ids
+
+
+def _cited_by_report(report: MalwareReport, isrs: Mapping[str, Any]) -> list[str]:
+    """Every id the stored report cites: issued by the run, whatever it names.
+
+    A claim's, a technique's and a capability's sources, a section's ids, the
+    evidence index and the prose all cite. An id the report's own question round
+    refused was not issued, though the answer that cited it is stored beside it.
+    """
+    ids = [str(row.id) for row in report.evidence_index if str(row.id).strip()]
     for section in report.sections:
         ids.extend(str(v) for v in section.evidence_ids if str(v).strip())
-    ids.extend(str(row.id) for row in report.evidence_index if str(row.id).strip())
+    ids.extend(_ids_cited(report.model_dump(mode="json")))
+    for isr in isrs.values():
+        ids.extend(_ids_cited([claim.model_dump(mode="json") for claim in isr.claims]))
+    for answer in report.question_answers:
+        refused = {i.lower() for i in _ids_cited(answer.checks, citing=True)}
+        given = _ids_cited([*answer.evidence_ids, *answer.looked_at], citing=True)
+        ids.extend(i for i in given if i.lower() not in refused)
     return ids
 
 
@@ -501,7 +571,7 @@ def stored_run(
         dict.fromkeys(
             [
                 *(str(e.id) for e in ledger if str(getattr(e, "id", "") or "")),
-                *_cited_by_report(report),
+                *_cited_by_report(report, isrs),
             ]
         )
     )
