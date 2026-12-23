@@ -53,6 +53,7 @@ from malspark.reporting.stated_host_values import (
     typed_kind,
     with_held_in,
 )
+from tests.linear_cost import assert_scales
 
 SHA256 = "6" * 64
 
@@ -207,25 +208,16 @@ class TestAValueIsHeldOnlyWhereDelimited:
         assert _held("folder", "files", "c:\\a\\files\\x") == ["ev_1"]
 
     def test_many_occurrences_and_long_tokens_cost_their_length(self) -> None:
-        import time
-
         from malspark.reporting.stated_host_values import delimited_in
 
         segment = "http://x/" + "a/" * 1000 + " "
 
-        def cost(length: int) -> float:
-            text = (segment * (length // len(segment) + 1))[:length]
-            best = float("inf")
-            for _ in range(3):
-                started = time.process_time()
-                assert not delimited_in("a", text)
-                best = min(best, time.process_time() - started)
-            return best
+        def read(text: str) -> None:
+            assert not delimited_in("a", text)
 
-        # Eight times the text costs about eight times the work on any
-        # machine; a reader that looked back from every occurrence over the
-        # whole text would cost sixty-four times.
-        assert cost(800_000) < 24 * max(cost(100_000), 0.001)
+        # A reader that looked back from every occurrence over the whole text
+        # would cost sixty-four times on eight times the text.
+        assert_scales(lambda n: (segment * (n // len(segment) + 1))[:n], 100_000, read)
 
     def test_a_stream_written_after_its_file_s_name_is_held(self) -> None:
         text = json.dumps({"path": "c:\\x\\a.exe:wtfbbq"})

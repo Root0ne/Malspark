@@ -17,8 +17,9 @@ drafted YARA rule against its sample, under every provider. That budget is now
 there as it is. A row whose new key is already held keeps the newer row, and
 the old one goes.
 
-A secret row, or a value that is not a number, is read as not stored: the
-settings model refuses it at that key, as it did before. Running it again
+A secret row, or a value that is not a finite number, is read as not stored:
+the settings model refuses it at that key, as it did before. A text that is
+written as a number counts as that number on either database. Running it again
 writes nothing more: the floor is read only where the new key is not held.
 
 The downgrade moves the check budget back and deletes the call budget row,
@@ -32,6 +33,7 @@ Revises: 20261101000000
 from __future__ import annotations
 
 import json
+import math
 from typing import Any
 
 import sqlalchemy as sa
@@ -71,14 +73,25 @@ def _row(conn: sa.engine.Connection, key: str) -> Any:
     ).fetchone()
 
 
-def _number(row: Any) -> float | None:
-    """A stored row's value as a number; ``None`` for no row, a secret one or no number."""
+def _decoded(conn: sa.engine.Connection, value: Any) -> Any:
+    """A stored value as Python: PostgreSQL hands JSONB over decoded, SQLite the JSON text."""
+    if conn.dialect.name == "postgresql" or not isinstance(value, str):
+        return value
+    return json.loads(value)
+
+
+def _number(conn: sa.engine.Connection, row: Any) -> float | None:
+    """A stored row's value as a number; ``None`` for no row, a secret one or no finite number."""
     if row is None or row[1]:
         return None
-    value = json.loads(row[0]) if isinstance(row[0], str) else row[0]
-    if isinstance(value, bool) or not isinstance(value, int | float):
+    value = _decoded(conn, row[0])
+    if isinstance(value, bool) or not isinstance(value, int | float | str):
         return None
-    return float(value)
+    try:
+        number = float(value)
+    except (ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
 
 
 def floor(stored: dict[str, float | None]) -> float:
@@ -97,7 +110,7 @@ def _lock_timeout(conn: sa.engine.Connection) -> None:
 def _write_call_budget(conn: sa.engine.Connection) -> None:
     if _row(conn, CALL_BUDGET_KEY) is not None:
         return
-    value = floor({key: _number(_row(conn, key)) for key in FLOOR_SOURCES})
+    value = floor({key: _number(conn, _row(conn, key)) for key in FLOOR_SOURCES})
     if value == CALL_BUDGET_DEFAULT:
         return
     statement = _INSERT_PG if conn.dialect.name == "postgresql" else _INSERT_OTHER

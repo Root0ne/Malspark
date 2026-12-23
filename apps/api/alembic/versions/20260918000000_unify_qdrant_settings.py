@@ -60,38 +60,34 @@ def _row(conn: sa.engine.Connection, key: str) -> Any:
     ).fetchone()
 
 
-def _decoded(raw: object) -> object:
+def _decoded(conn: sa.engine.Connection, raw: object) -> object:
     """One stored value as Python, whichever way the driver handed it over.
 
     The column is JSONB, so PostgreSQL decodes it and hands back the str
     ``http://localhost:6333``, while SQLite stores the column as TEXT and hands
-    back the JSON document ``"http://localhost:6333"``. Reading through this
-    and writing through ``json.dumps`` makes the pair idempotent on both: the
-    alternative — passing a str through untouched — reached PostgreSQL as
-    ``CAST('http://localhost:6333' AS JSONB)``, which is not a JSON document
-    and aborts the whole upgrade.
+    back the JSON document ``"http://localhost:6333"``. The dialect says which
+    of the two it is; the text itself cannot, because a stored text may read as
+    JSON. What is read here is written through ``json.dumps``, so ``CAST(... AS
+    JSONB)`` always gets a JSON document.
     """
-    if isinstance(raw, str):
-        try:
-            return json.loads(raw)
-        except ValueError:
-            return raw
-    return raw
+    if conn.dialect.name == "postgresql" or not isinstance(raw, str):
+        return raw
+    return json.loads(raw)
 
 
-def _is_empty(raw: object) -> bool:
+def _is_empty(conn: sa.engine.Connection, raw: object) -> bool:
     """Whether a stored value says nothing.
 
     An absent row, a null, and a string with nothing in it all mean the
     operator set nothing here.
     """
-    value = _decoded(raw)
+    value = _decoded(conn, raw)
     return value is None or (isinstance(value, str) and not value.strip())
 
 
 def _write(conn: sa.engine.Connection, key: str, value: object, is_secret: bool) -> None:
     statement = _UPSERT_PG if conn.dialect.name == "postgresql" else _UPSERT_OTHER
-    conn.execute(statement, {"k": key, "v": json.dumps(_decoded(value)), "s": is_secret})
+    conn.execute(statement, {"k": key, "v": json.dumps(_decoded(conn, value)), "s": is_secret})
 
 
 def _delete(conn: sa.engine.Connection, keys: list[str]) -> None:
@@ -107,10 +103,10 @@ def upgrade() -> None:
     conn = op.get_bind()
     for old_key, new_key in MOVES.items():
         source = _row(conn, old_key)
-        if source is None or _is_empty(source[0]):
+        if source is None or _is_empty(conn, source[0]):
             continue
         target = _row(conn, new_key)
-        if target is not None and not _is_empty(target[0]):
+        if target is not None and not _is_empty(conn, target[0]):
             # The analysis path was configured; it wins, and the duplicate
             # simply goes. Overwriting it would move a working deployment onto
             # whatever the other half happened to hold.
@@ -123,6 +119,6 @@ def downgrade() -> None:
     conn = op.get_bind()
     for old_key, new_key in MOVES.items():
         source = _row(conn, new_key)
-        if source is None or _is_empty(source[0]):
+        if source is None or _is_empty(conn, source[0]):
             continue
         _write(conn, old_key, source[0], bool(source[1]))

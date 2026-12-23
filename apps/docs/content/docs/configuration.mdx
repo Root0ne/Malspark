@@ -865,7 +865,7 @@ parse limit, so two workers sharing the volume never remove each other's.
 
 ### The top-level-domain list
 
-`data/tlds-alpha-by-domain.txt` is IANA's root-zone list as published, with its
+`data/tlds-alpha-by-domain.list` is IANA's root-zone list as published, with its
 `# Version` line, and the string sweep reads hosts against it
 (`tools.strings.read_tld_list`, loaded at import). Refresh it with
 `uv run python scripts/knowledge/refresh_iana_tlds.py`, which downloads the

@@ -27,8 +27,9 @@ Malspark/
 │   ├── blind/         blind A/B scoring
 │   ├── calibration/   the calibration set and its scorer
 │   ├── changelog/     folds changelog.d/ fragments into CHANGELOG.md
-│   ├── ci/            the uv.lock dependency-graph submission the workflow runs
-│   │                  and shard_map.py, the test jobs' shard map
+│   ├── ci/            the uv.lock dependency-graph submission the workflow runs,
+│   │                  shard_map.py, the test jobs' shard map, and
+│   │                  release_gate.py, what a release checks before it builds
 │   ├── dev/           malspark_dev.py (setup and the stack), the Ghidra image
 │   │                  manager and run_capped.py, the capped scope for heavy local runs
 │   ├── goldens/       capture scripts that write tests/fixtures/golden/, plus
@@ -133,6 +134,16 @@ Linux adds neither file and keeps the bind mounts. `up --dry-run` prints the `-f
   secret in the environment: a pytest-only JWT secret is substituted, and the
   auth bypass is forced off so real 401 and 403 assertions still mean
   something.
+- **PostgreSQL** — `tests/postgres/`, and the few tests elsewhere that need the
+  real database, run on the server `MALSPARK_TEST_POSTGRES_URL` names: the
+  SQLAlchemy URL of an account that may create databases. Each test gets a
+  database of its own, which is dropped after it; the platform's `DATABASE_URL`
+  is never read. Without the variable these tests are skipped, and with
+  `MALSPARK_REQUIRE_POSTGRES=1` they fail instead, which is what a CI job that
+  exists to run them sets.
+- **Live model calls** — no test calls a model provider because a key is in the
+  environment. The ones that do call one run only with
+  `MALSPARK_TEST_LIVE_GEMINI=1`.
 - **Goldens** — `scripts/goldens/capture_provider_goldens.py` freezes the
   sandbox tools' answers per report under `tests/fixtures/golden/sandbox_tools/`.
   Most source reports (`data/cape_reports/`) are kept only on the machine that
@@ -140,7 +151,9 @@ Linux adds neither file and keeps the bind mounts. `up --dry-run` prints the `-f
   (`tests/fixtures/sandbox/cape2_synthetic.json`) whose registry calls and
   network rows CI compares. A case whose source is absent is skipped, and the
   session ends with the number of such skips (on GitHub Actions also a warning
-  annotation and a line in the job summary). `MALSPARK_TEST_NO_CAPE_REPORTS=1`
+  annotation and a line in the job summary). The tests that read a whole stored
+  run are skipped and counted the same way, on a line of their own, where the
+  runs are not kept. `MALSPARK_TEST_NO_CAPE_REPORTS=1`
   takes that path on a machine that has the reports. A golden whose text
   passes 5 MB is written as `<name>.json.gz` and read back decompressed. The
   same script writes the two prompt fixtures under `tests/fixtures/prompts/`,
@@ -316,13 +329,20 @@ runs on pushes to
 | :-- | :-- |
 | `quality` | Ruff lint, ruff format check, mypy. Every other job needs it. |
 | `semgrep` | `p/python`, `p/security-audit`, `p/typescript` and `p/react` at the pinned version, over `src/ apps/api/ services/ scripts/ apps/web/src/`. `.semgrepignore` keeps out what is not source: build output, the Playwright suite (`e2e/*.spec.ts`) and the vitest specs (`__tests__/*.test.ts`). |
-| `test-shard` | `pytest tests/ -q --tb=short` on Python 3.13, split over six parallel runners (see *Test shards* below). |
+| `test-shard` | `pytest tests/ -q --tb=short` on Python 3.13, with the extras the backend image installs (`yara`, `tools`, `capa`), split over six parallel runners (see *Test shards* below). A step first proves that those libraries import. |
 | `test-shard-map` | Fails unless the shards together collect exactly what `pytest tests/` collects. |
 | `test` | The required check *Test Suite (Python 3.13)*: passes only when every shard and the map check passed. |
 | `test-qdrant` | `tests/unit/test_qdrant_store.py` against a live Qdrant service container. |
+| `test-postgres` | `tests/postgres` and the PostgreSQL tests of the report store and the audit anchor, against the PostgreSQL image compose pins. `MALSPARK_REQUIRE_POSTGRES=1` makes an unreachable database a failure; elsewhere these tests skip. |
 | `frontend` | `tsc --noEmit`, eslint, vitest and a production `next build`. |
 | `npm-audit` | `npm audit` over the console's shipped packages; high or critical fails. Not a required check, so an advisory published overnight does not block an unrelated merge. |
 | `e2e` | Playwright, through the same `npm run test:e2e` entry point developers use. |
+
+A push to a pull request cancels the run of the push before it. A push to `dev`
+or `main` cancels nothing, so each commit there has a verdict of its own.
+
+The macOS and Windows workflows install none of the extras, so they are the jobs
+that run the paths a missing library takes.
 
 ### Test shards
 
@@ -361,13 +381,18 @@ the workflow files themselves on every push and pull request to `main` and
 `dev`, with the `security-extended` query suite, and weekly. **Dependency
 review** blocks a pull request that introduces a dependency with a known high
 or critical vulnerability or a copyleft licence. **OpenSSF Scorecard** runs on
-`main` weekly and publishes its findings to code scanning. Dependabot opens
+`main` weekly and publishes its findings to code scanning. **Dependency audit**
+asks daily for known advisories in `dev`'s `uv.lock` (all but the ones
+`osv-scanner.toml` names with a reason) and in the console's lockfile; it is not
+a required check. **ClusterFuzzLite** runs the harnesses under `fuzz/` on pull
+requests, and every night on `main` and `dev`. Dependabot opens
 weekly update pull requests against `dev` for the uv workspace, the web
-console, the pinned GitHub Actions and the Docker base images; security
+console, the pinned GitHub Actions and the base images of the stack, the
+sidecars and the fuzz build; security
 updates arrive as soon as an advisory matches. Every action in a workflow is
 pinned to a commit with its version in a comment, which Dependabot keeps
 current. A **dependency submission** workflow posts the packages resolved in
-`uv.lock` to the dependency graph on every push to `main`, so Dependabot's
+`uv.lock`, those of every extra included, to the dependency graph on every push to `main`, so Dependabot's
 Python alerts follow the lockfile the way the console's follow
 `package-lock.json`. Secret scanning with push protection is on for the repository, and
 vulnerabilities are reported through private vulnerability reporting (see

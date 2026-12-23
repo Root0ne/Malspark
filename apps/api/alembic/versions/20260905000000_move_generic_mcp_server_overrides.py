@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import json
 import logging
+from typing import Any
 
 import sqlalchemy as sa
 from alembic import op
@@ -104,6 +105,13 @@ _INSERT_IF_ABSENT_OTHER = sa.text(
 _RENAME_KEY = sa.text("UPDATE runtime_settings SET key = :new_key WHERE key = :old_key")
 
 
+def _decoded(conn: sa.engine.Connection, value: Any) -> Any:
+    """A stored value as Python: PostgreSQL hands JSONB over decoded, SQLite the JSON text."""
+    if conn.dialect.name == "postgresql" or not isinstance(value, str):
+        return value
+    return json.loads(value)
+
+
 def _load_map(conn: sa.engine.Connection) -> dict:
     row = conn.execute(
         sa.text("SELECT value FROM runtime_settings WHERE key = :k"), {"k": MAP_KEY}
@@ -140,7 +148,7 @@ def upgrade() -> None:
         entry = dict(servers.get(SERVER_KEY) or {})
         for key, value, _is_secret in rows:
             leaf = key.rsplit(".", 1)[1]
-            entry[leaf] = json.loads(value) if isinstance(value, str) else value
+            entry[leaf] = _decoded(conn, value)
         entry.setdefault("agents", ["static"])
         servers[SERVER_KEY] = entry
         _store_map(conn, servers)

@@ -1,4 +1,4 @@
-"""One way to skip a golden case whose source is absent, and one count of those skips.
+"""One way to skip a golden case whose source is absent, and one count of every such skip.
 
 A golden suite compares today's output with a frozen answer, and some of the
 sources those answers were captured from are kept only on the machine that
@@ -8,9 +8,12 @@ sources reports hundreds of quiet skips and a drift in the frozen answers goes
 unseen for as long as nobody runs the suite with them, so every such skip
 carries one reason prefix and the session ends with their number.
 
-On GitHub Actions the number is also a warning annotation and a line in the
-job summary, so a run that compared nothing against a golden says so where the
-run is read.
+The tests that read a whole stored run are skipped the same way where the runs
+are not kept, and the session ends with their number too, on a line of its own.
+
+On GitHub Actions each number is also a warning annotation and a line in the
+job summary, so a run that compared nothing against a golden or a stored run
+says so where the run is read.
 """
 
 from __future__ import annotations
@@ -18,6 +21,7 @@ from __future__ import annotations
 import gzip
 import json
 import os
+import re
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -25,6 +29,8 @@ from typing import Any
 import pytest
 
 ABSENT_FIXTURE_REASON = "golden fixture absent"
+# How a test that reads a stored run says that the run is not here.
+ABSENT_RUN_REASON = re.compile(r"\bstored (?:benchmark )?runs?\b.*\bnot on this machine\b", re.S)
 
 # A golden is ``<stem>.json``, or ``<stem>.json.gz`` when its capture script
 # found it too large to keep as text; both read the same.
@@ -73,15 +79,32 @@ def absent_fixture_summary(count: int) -> str:
     )
 
 
+def absent_run_skips(skipped: Iterable[Any]) -> int:
+    """How many of the ``skipped`` test reports are tests of a stored run that is not here."""
+    return sum(1 for report in skipped if ABSENT_RUN_REASON.search(_skip_reason(report)))
+
+
+def absent_run_summary(count: int) -> str:
+    """The session's closing line about the tests that had no stored run to read."""
+    noun = "test" if count == 1 else "tests"
+    return f"{count} stored-run {noun} skipped: the stored runs are not on this machine"
+
+
 def report_absent_fixture_skips(terminalreporter: Any) -> int:
-    """Write the count at the end of the session; on GitHub Actions also annotate the run."""
-    count = absent_fixture_skips(terminalreporter.stats.get("skipped", []))
-    if not count:
-        return 0
-    line = absent_fixture_summary(count)
+    """Write both counts at the end of the session; on GitHub Actions also annotate the run."""
+    skipped = terminalreporter.stats.get("skipped", [])
+    goldens, runs = absent_fixture_skips(skipped), absent_run_skips(skipped)
+    if goldens:
+        _close_with(terminalreporter, "Golden fixtures absent", absent_fixture_summary(goldens))
+    if runs:
+        _close_with(terminalreporter, "Stored runs absent", absent_run_summary(runs))
+    return goldens + runs
+
+
+def _close_with(terminalreporter: Any, title: str, line: str) -> None:
     terminalreporter.write_sep("=", line, yellow=True, bold=True)
     if os.environ.get("GITHUB_ACTIONS") == "true":
-        terminalreporter.write_line(f"::warning title=Golden fixtures absent::{line}")
+        terminalreporter.write_line(f"::warning title={title}::{line}")
         summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
         if summary_path:
             try:
@@ -89,4 +112,3 @@ def report_absent_fixture_skips(terminalreporter: Any) -> int:
                     handle.write(f"- {line}\n")
             except OSError:
                 terminalreporter.write_line("the job summary could not be written")
-    return count

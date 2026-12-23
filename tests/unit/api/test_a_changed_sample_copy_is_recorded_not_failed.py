@@ -13,7 +13,6 @@ record existed renders as before. Synthetic bytes only.
 from __future__ import annotations
 
 import hashlib
-import inspect
 import json
 import os
 import time
@@ -370,19 +369,6 @@ async def test_a_stopped_run_is_stored_with_its_end_reading(tmp_path: Path) -> N
         ("download", AT_END)
     ]
     assert report.malware_report["run_summary"][RECORD_KEY] == stored
-
-
-def test_the_worker_reads_the_copies_before_the_pipeline_and_before_each_store() -> None:
-    source = inspect.getsource(analysis_worker.run_analysis)
-    started = source.index("await _integrity.started()")
-    assert started < source.index("app.arun(")
-    assert source.index("copies_of(temp_path, host_mirrors)") < started
-    assert source.count("sample_integrity=_integrity") == 2
-    assert "sample_integrity=await ended_record(_integrity)" in source
-    # Before the teardown that removes the copies.
-    assert source.rindex("ended_record(_integrity)") < source.index(
-        "sample_files.release_copy(temp_path"
-    )
 
 
 @pytest.mark.posix

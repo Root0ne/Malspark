@@ -1288,8 +1288,7 @@ def _runs_keeping_answers() -> list[Path]:
 
 @pytest.mark.skipif(
     not _runs_keeping_answers(),
-    reason="no stored benchmark run keeping the round's answers is in this checkout "
-    "(the stored runs are kept outside git)",
+    reason="a stored run keeping the round's answers is not on this machine",
 )
 def test_a_stored_run_whose_first_turn_is_reproduced_replays_to_its_stored_report() -> None:
     checked = 0
