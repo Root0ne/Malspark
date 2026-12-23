@@ -99,6 +99,7 @@ API_DEFAULTS: dict[str, Any] = {
     "login_max_attempts": 10,
     "login_lockout_seconds": 300,
     "upload_max_bytes": SAMPLE_UPLOAD_MAX_BYTES,  # 100 MiB
+    "request_body_max_bytes": 1024 * 1024,
     "upload_allowed_mime_types": [
         # The list mirrors every analyzer package shipped by CAPEv2 under
         # ``external/CAPEv2/analyzer/{windows,linux}/modules/packages/`` so
@@ -305,6 +306,18 @@ API_EDITABLE: dict[str, dict[str, Any]] = {
         "description": (
             "Uploads larger than this are rejected with 413 while streaming, "
             "before anything is stored."
+        ),
+    },
+    "request_body_max_bytes": {
+        "type": "int",
+        "minimum": 65536,
+        "maximum": 268435456,
+        "group": "api",
+        "title": "Request body limit (bytes)",
+        "description": (
+            "A request body larger than this is refused with 413 while it is read, before "
+            "the caller is authenticated. File uploads keep their own limits, and the "
+            "settings routes take at least 8 MiB. From 64 KiB to 256 MiB."
         ),
     },
     "upload_allowed_mime_types": {

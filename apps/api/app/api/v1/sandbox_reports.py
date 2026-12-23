@@ -109,11 +109,23 @@ async def _max_report_bytes(db: AsyncSession) -> int:
 
 
 async def _report_upload_max_bytes() -> int:
-    """``sandbox.upload.max_report_bytes`` as stored now: the bound of one report upload."""
+    """``sandbox.upload.max_report_bytes`` as stored now: the bound of one report upload.
+
+    The shipped default while the settings cannot be read, never no bound.
+    """
     from app.database import async_session_factory
 
-    async with async_session_factory() as db:
-        return await _max_report_bytes(db)
+    try:
+        async with async_session_factory() as db:
+            return await _max_report_bytes(db)
+    except Exception as exc:  # noqa: BLE001 — the body is held to a bound either way
+        logger.warning(
+            "the stored report upload bound could not be read (%s); the shipped one holds",
+            type(exc).__name__,
+        )
+        from malspark.core.config import SandboxConfig
+
+        return int(SandboxConfig().upload.max_report_bytes)
 
 
 async def _maybe_await(value: Any) -> Any:

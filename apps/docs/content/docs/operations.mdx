@@ -414,7 +414,16 @@ so the Ghidra container can read it through its read-only bind mount. Both
 directories hold live malware: exclude them from any on-access scanner and
 keep them off shared storage.
 
-`upload_max_bytes` and `upload_allowed_mime_types` bound what the API accepts.
+`upload_max_bytes` and `upload_allowed_mime_types` bound what the API accepts
+as a sample, and `sandbox.upload.max_report_bytes` what it accepts as a sandbox
+report. Every other request body is bounded by `request_body_max_bytes` (1 MiB
+by default, from 64 KiB to 256 MiB, under the API group): a longer one is
+refused with a 413 that names the bound, while it is read and before the caller
+is authenticated, whether or not it declared its length. The routes that carry
+settings documents (a save, an import, a connection test, a team check) take at
+least 8 MiB and the response-mapping preview at least 4 MiB, so a low value
+cannot lock the settings page out; raise `request_body_max_bytes` past that
+where an export of yours is larger.
 
 The same bucket keeps, per job, the parts of the evidence ledger's answers the
 run did not keep whole: an answer the tool-output guardrail shortened,
@@ -460,6 +469,7 @@ MinIO volume.
 | A probe fails with 401 or 403 | The credential in the settings store does not match the one the container was started with — most often `GHIDRA_MCP_AUTH_TOKEN` or `QDRANT_API_KEY`. |
 | Secrets show as set but the provider behaves as unconfigured | `SETTINGS_ENCRYPTION_KEY` changed. The service logs one warning per row it cannot open and falls back to the default. Restore the old key or re-enter the secrets. |
 | `Storage service unavailable` on upload | MinIO is unreachable, or `UPLOAD_TEMP_DIR` is not writable. `GET /health?deep=true` distinguishes the two. |
+| The API container is killed and restarts | It hit its 4 GB ceiling. Jobs and their results are not lost: the worker runs them. If it repeats, raise the service's `mem_limit` and `memswap_limit` together. |
 | The worker container is killed and restarts mid-analysis | It hit its 8 GB ceiling. The startup sweep repairs the job row it was holding. Lower concurrency, or raise `mem_limit` and `WORKER_RSS_RESTART_MB` together. |
 | The first analysis after a rebuild is very slow | The ATT&CK embedding cache was discarded. It lives in the `attck_cache` volume; keep it across recreations, or prebuild it. |
 | A cancelled job goes on calling the model, or the worker ignores SIGTERM | Fixed: a cancel stops the pipeline at the next node, refuses every model call and cancels the ones in flight, and SIGTERM ends the worker within 10 s, the teardown's `WORKER_TEARDOWN_TIMEOUT`, 2 × 10 s for its connections and 10 s at exit. A thread still blocked in a call that cannot be cancelled is left at exit, named in the log, and the process ends with status 1. |

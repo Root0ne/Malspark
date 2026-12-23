@@ -31,6 +31,7 @@ from app.database import end_read_transaction, get_db
 from app.deps import require_admin, require_admin_session
 from app.logging_config import get_logger
 from app.logsafe import log_safe
+from app.middleware.upload_bound_middleware import body_bound
 from app.models.user import User
 from app.runtime_config import runtime_config
 from app.schemas.settings import (
@@ -128,6 +129,19 @@ def current_format(fmt: str) -> str:
 logger = get_logger("api.settings")
 
 router = APIRouter(prefix="/settings", tags=["Settings"])
+
+# What a settings document may weigh: a save, an import, a team lint and a
+# connection test carry whole server, agent and team maps, prompts among them,
+# which outgrow the bound every other body is held to.
+SETTINGS_BODY_MAX_BYTES = 8 * 1024 * 1024
+
+
+async def _settings_body_bound() -> int:
+    return SETTINGS_BODY_MAX_BYTES
+
+
+async def _preview_body_bound() -> int:
+    return PREVIEW_MAX_BYTES
 
 
 def _client_ip(request: Request) -> str | None:
@@ -623,6 +637,7 @@ async def _sign_in_policy_confirmed(
 
 
 @router.patch("", response_model=PatchResponse)
+@body_bound(_settings_body_bound)
 async def patch_values(
     body: PatchRequest,
     request: Request,
@@ -974,6 +989,7 @@ def _imported_keys(values: dict[str, Any], fmt: str) -> dict[str, Any]:
 
 
 @router.post("/import", response_model=PatchResponse)
+@body_bound(_settings_body_bound)
 async def import_values(
     body: ImportRequest,
     request: Request,
@@ -1139,6 +1155,7 @@ async def _record_the_probe(
 
 
 @router.post("/test/mcp", response_model=ProbeResponse)
+@body_bound(_settings_body_bound)
 async def test_mcp_server(
     body: ProbeRequest,
     request: Request,
@@ -1301,6 +1318,7 @@ async def _write_down_what_was_reached(db: AsyncSession, pairs: list[dict[str, A
 
 
 @router.post("/test/agent", response_model=ProbeResponse)
+@body_bound(_settings_body_bound)
 async def test_agent(
     body: ProbeRequest,
     request: Request,
@@ -1347,6 +1365,7 @@ async def test_agent(
 
 
 @router.post("/test/{probe}", response_model=ProbeResponse)
+@body_bound(_settings_body_bound)
 async def test_probe(
     probe: str,
     body: ProbeRequest,
@@ -1431,6 +1450,7 @@ async def validate_stage_condition(
 
 
 @router.post("/lint-teams", response_model=TeamLintResponse)
+@body_bound(_settings_body_bound)
 async def lint_teams_route(
     body: TeamLintRequest,
     _: User = Depends(require_admin),
@@ -1466,6 +1486,7 @@ def _lint_response(stored: dict[str, Any], body: TeamLintRequest) -> TeamLintRes
 
 
 @router.post("/sandbox-rest/preview", response_model=MappingPreviewResponse)
+@body_bound(_preview_body_bound)
 async def preview_sandbox_mapping(
     request: Request,
     _: User = Depends(require_admin),
