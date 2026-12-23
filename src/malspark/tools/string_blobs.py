@@ -123,7 +123,11 @@ others are counted under ``unreferenced`` and listed only when the caller asks
 (``include_unreferenced``), because a string a program walks to from another
 one is real and not referred to by address.
 
-Nothing is limited by default: ``limit`` pages the answer only when asked.
+Nothing is limited by default: ``limit`` pages the answer only when asked. One
+bound is on the work, not the answer: the texts stated behind stored keys may
+overlap, and one range of the file decodes at most eight times its size for
+them (a mebibyte for a small one). An answer that met it says so under
+``keyed_headers_unread``.
 """
 
 from __future__ import annotations
@@ -662,21 +666,6 @@ def _repeats(encoded: bytes) -> bool:
     return _REPEATED.search(encoded) is not None
 
 
-def _to_nul(raw: bytes, start: int, key: bytes) -> int | None:
-    """Where the text a repeating key decodes from ``start`` reaches a decoded NUL."""
-    chunk = 256 - 256 % len(key) or len(key)
-    at = start
-    while at < len(raw):
-        piece = _repeat_xor(raw[at : at + chunk], key)
-        nul = piece.find(b"\0")
-        if nul >= 0:
-            return at + nul
-        if any(byte not in _PRINTABLE for byte in piece):
-            return None
-        at += chunk
-    return None
-
-
 def _printable_heads(array: np.ndarray, key_length: int, gap: int) -> np.ndarray:
     """The places a key of ``key_length`` could stand whose text starts printable.
 
@@ -704,15 +693,110 @@ def _printable_heads(array: np.ndarray, key_length: int, gap: int) -> np.ndarray
     return kept
 
 
-def _keyed_headers(raw: bytes, base: int, min_len: int) -> Iterator[Found]:
+# How many bytes the keyed headers of one range may decode in all: many times
+# what its texts can hold, as headers whose texts overlap may each decode the
+# same bytes, and a floor for a small range.
+_KEYED_WORK_TIMES = 8
+_KEYED_WORK_FLOOR = 1 << 20
+_NOT_PRINTABLE = bytes(byte for byte in range(256) if byte not in _PRINTABLE)
+# How much of a text is decoded first, and at most at a time.
+_FIRST_PIECE = 64
+_LARGEST_PIECE = 1 << 16
+
+
+class _KeyedWork:
+    """How many more bytes the keyed headers of one range may decode, and what was left unread."""
+
+    def __init__(self, size: int) -> None:
+        self.left = max(_KEYED_WORK_FLOOR, _KEYED_WORK_TIMES * size)
+        # The headers whose text was not decoded, or not to its end.
+        self.unread = 0
+
+    def take(self, count: int) -> bool:
+        """Whether ``count`` more bytes may be decoded; a header refused them is counted."""
+        if self.left < count:
+            self.unread += 1
+            return False
+        self.left -= count
+        WORK["keyed"] += count
+        return True
+
+
+def _to_nul(raw: bytes, start: int, key: bytes, work: _KeyedWork) -> int | None:
+    """Where the text a repeating key decodes from ``start`` reaches a decoded NUL.
+
+    ``None`` where a byte no text could hold, or the range's end, comes first,
+    and when ``work`` is used up, which it counts.
+    """
+    at = start
+    step = _FIRST_PIECE
+    while at < len(raw):
+        stop = min(len(raw), at + max(len(key), step - step % len(key)))
+        if not work.take(stop - at):
+            return None
+        piece = _repeat_xor(raw[at:stop], key)
+        nul = piece.find(b"\0")
+        if nul >= 0:
+            return at + nul
+        if len(piece.translate(None, _NOT_PRINTABLE)) != len(piece):
+            return None
+        at = stop
+        step = min(step * 2, _LARGEST_PIECE)
+    return None
+
+
+def _stated_text(raw: bytes, start: int, length: int, key: bytes, work: _KeyedWork) -> bytes | None:
+    """The span a header states, decoded, or ``None`` at the first byte no text could hold.
+
+    Every span ``_header_text`` accepts is printable characters, or printable
+    characters each followed by a zero (UTF-16LE), and after them only zeros.
+    So the span is decoded a piece at a time, and left at the first piece
+    that is not that. ``None`` too when ``work`` is used up.
+    """
+    pieces: list[bytes] = []
+    at, end = start, start + length
+    step = _FIRST_PIECE
+    wide = ended = False
+    while at < end:
+        # A whole number of keys and of two-byte characters, so each piece
+        # starts at the key's first byte and at a character's.
+        pairs = 2 * len(key)
+        stop = min(end, at + max(pairs, step - step % pairs))
+        if not work.take(stop - at):
+            return None
+        piece = _repeat_xor(raw[at:stop], key)
+        pieces.append(piece)
+        if at == start:
+            wide = len(piece) > 1 and piece[1] == 0
+        characters = piece[::2] if wide else piece
+        if wide and any(piece[1::2]):
+            return None
+        nul = 0 if ended else characters.find(b"\0")
+        if nul >= 0:
+            if any(characters[nul:]):
+                return None
+            ended = True
+            characters = characters[:nul]
+        if len(characters.translate(None, _NOT_PRINTABLE)) != len(characters):
+            return None
+        at = stop
+        step = min(step * 2, _LARGEST_PIECE)
+    return b"".join(pieces)
+
+
+def _keyed_headers(
+    raw: bytes, base: int, min_len: int, work: _KeyedWork | None = None
+) -> Iterator[Found]:
+    """The keyed-header layouts' texts in one range, decoding no more than ``work`` allows."""
     size = len(raw)
+    work = work or _KeyedWork(size)
     array = np.frombuffer(raw, dtype=np.uint8)
     for key_length in range(1, LONGEST_KEY + 1):
         # key length, key, text to a decoded NUL.
         for at in _printable_heads(array, key_length, 0).tolist():
             key_end = at + 1 + key_length
             key = raw[at + 1 : key_end]
-            end = _to_nul(raw, key_end, key)
+            end = _to_nul(raw, key_end, key, work)
             if end is None or end - key_end < _HEADER_MIN_LENGTH:
                 continue
             read = _header_text(_repeat_xor(raw[key_end:end], key), raw[key_end:end], stated=False)
@@ -734,8 +818,10 @@ def _keyed_headers(raw: bytes, base: int, min_len: int) -> Iterator[Found]:
                 length = int.from_bytes(raw[key_end:start], "little")
                 if not _HEADER_MIN_LENGTH <= length <= size - start:
                     continue
-                body = raw[start : start + length]
-                read = _header_text(_repeat_xor(body, key), body)
+                clear = _stated_text(raw, start, length, key, work)
+                if clear is None:
+                    continue
+                read = _header_text(clear, raw[start : start + length])
                 if read is not None and len(read[0]) >= _STATED_MIN_LENGTH["xor_keyed_header"]:
                     text, encoding = read
                     yield Found(
@@ -806,6 +892,8 @@ def _error(message: str) -> dict[str, Any]:
 # The count of decodings no code refers to that were compared with only part
 # of a decoder's rows (``recovered_partial``), kept apart from ``unreferenced``.
 NOT_COMPARED = "not_compared"
+# Why some keyed headers were left unread, when any were (``_KeyedWork``).
+KEYED_UNREAD = "keyed_headers_unread"
 
 # What an answer says when it read this process's emulated strings for the
 # file and none were held.
@@ -856,6 +944,8 @@ class Decoded:
     # The data sections whose ranges of the file overlap, in groups, each with
     # the one range of the file its group was decoded as (``_read_together``).
     overlapping: list[tuple[list[str], int, int]] = field(default_factory=list)
+    # The keyed headers whose text was not decoded, the work bound met (``_KeyedWork``).
+    keyed_unread: int = 0
 
 
 def _span_length(item: Found) -> int:
@@ -1109,6 +1199,7 @@ def decode(
     # once and every byte a data section holds is read. A section that
     # overlaps no other is decoded as it always was (``_read_together``).
     groups = _read_together(image)
+    keyed_unread = 0
     for section in image.data_sections():
         held = groups.get(id(section))
         if held is None:
@@ -1118,7 +1209,9 @@ def decode(
         base = section.raw_offset
         found: list[Found] = []
         if "xor_keyed_header" in wanted:
-            found.extend(_keyed_headers(raw, base, min_len))
+            work = _KeyedWork(len(raw))
+            found.extend(_keyed_headers(raw, base, min_len, work))
+            keyed_unread += work.unread
         if "xor8_rolling" in wanted or "xor8_rolling_header" in wanted:
             found.extend(
                 _rolling(
@@ -1240,6 +1333,7 @@ def decode(
             for union, names in groups.values()
             if len(names) > 1
         ],
+        keyed_unread=keyed_unread,
     )
 
 
@@ -1294,6 +1388,18 @@ def _sections_said(decoded: Decoded) -> dict[str, str]:
         )
         + ": each byte was decoded once and each decoding is stated once, under the first "
         "section in the header's order that holds it"
+    }
+
+
+def _keyed_unread_said(decoded: Decoded) -> dict[str, str]:
+    """What the answer says of keyed headers left unread; nothing where none were."""
+    if not decoded.keyed_unread:
+        return {}
+    return {
+        KEYED_UNREAD: f"{decoded.keyed_unread} places that read as a stored key were "
+        f"not decoded to their text's end: the texts they state in one range of the file "
+        f"overlap, and decoding them takes more than {_KEYED_WORK_TIMES} times its size; a text "
+        "there may be missing from the results"
     }
 
 
@@ -1542,4 +1648,5 @@ def decode_string_blobs(
             else {}
         ),
         **_sections_said(decoded),
+        **_keyed_unread_said(decoded),
     }

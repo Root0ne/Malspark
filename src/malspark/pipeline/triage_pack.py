@@ -5636,6 +5636,7 @@ def _decoded_blobs(data: dict[str, Any], max_chars: int | None = None) -> str:
     decoders = _decoders_in_view()
     partial_compare = _partial_compare()
     not_compared = int(data.get(string_blobs.NOT_COMPARED) or 0)
+    unread = data.get(string_blobs.KEYED_UNREAD)
     apart = (
         f"; {_n(not_compared)} more decodings no code refers to and not compared with the "
         "decoder's whole rows, not shown, listed with include_unreferenced"
@@ -5647,6 +5648,7 @@ def _decoded_blobs(data: dict[str, Any], max_chars: int | None = None) -> str:
         f"{_n(unreferenced)} more decodings no code refers "
         "to, not shown, one decode_string_blobs call away with include_unreferenced"
         f"{apart}{f'; {partial_compare}' if partial_compare else ''}"
+        f"{f'; {_one_line(str(unread))}' if unread else ''}"
     )
     if not rows:
         return (
