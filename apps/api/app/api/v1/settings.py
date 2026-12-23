@@ -687,6 +687,7 @@ async def patch_values(
         applied=res.applied,
         applies=res.applies,
         warnings={
+            **res.warnings,
             **await _agent_warnings(db),
             **await _mapping_warnings(db, changes, detects_before),
         },
@@ -821,6 +822,10 @@ def _strip_masks(value: Any, path: str) -> tuple[Any, list[str]]:
     return value, []
 
 
+# What the settings read adds to a server's entry about its encrypted rows.
+SHOWN_ONLY = frozenset({"auth_token_source", "env_unreadable"})
+
+
 def _export_value(key: str, value: Any, entry: Any) -> tuple[Any, list[str]]:
     """The value as it goes into the export document, plus the paths it masks or omits.
 
@@ -839,8 +844,9 @@ def _export_value(key: str, value: Any, entry: Any) -> tuple[Any, list[str]]:
     credential (a server's ``auth_token``, a frontier arm's ``api_key``, an
     enrichment source's key, or a field a composite grows later) and is left
     out, at any depth (``_strip_masks``). The server
-    map's synthetic ``auth_token_source`` (not an ``MCPServerConfig`` field, so
-    it would not import back) is dropped without being listed.
+    map's synthetic fields (``SHOWN_ONLY``: no ``MCPServerConfig`` field, so
+    they would not import back) are dropped without being listed; an ``env``
+    that is stored but cannot be opened is listed whole.
 
     The paths returned are informational only, not catalog keys: importing a
     document that includes one back as a top-level key is rejected as
@@ -861,9 +867,11 @@ def _export_value(key: str, value: Any, entry: Any) -> tuple[Any, list[str]]:
         if not isinstance(server, dict):
             servers[name] = server
             continue
-        kept = {k: v for k, v in server.items() if k not in ("auth_token_source", "env", "args")}
+        kept = {k: v for k, v in server.items() if k not in SHOWN_ONLY | {"env", "args"}}
         stripped, paths = _strip_masks(kept, f"{key}.{name}")
         omitted.extend(paths)
+        if server.get("env_unreadable"):
+            omitted.append(f"{key}.{name}.env")
         for field in ("env", "args"):
             if field in server:
                 stripped[field] = server[field]
@@ -1045,7 +1053,7 @@ async def import_values(
     return PatchResponse(
         applied=res.applied,
         applies=res.applies,
-        warnings={**left_out, **categorised, **await _agent_warnings(db)},
+        warnings={**left_out, **categorised, **res.warnings, **await _agent_warnings(db)},
     )
 
 

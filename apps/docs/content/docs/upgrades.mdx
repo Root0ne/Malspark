@@ -3,13 +3,42 @@ title: "Upgrades"
 description: "Pulling a new release: migrations, rebuilding the images, and what changes on disk."
 ---
 
-An upgrade is a pull, a migration and a restart. Run them in that order.
+An upgrade is a backup, a stop, a pull, a migration and a restart. Run them in
+that order, at the repository root.
 
 <Steps>
 
 <Step>
 
-**Back up first.** See [Backups](/docs/backups/).
+**Back up first.** See [Backups](/docs/backups/). Going back to the release you
+run now needs that backup: migrations only go forward.
+
+</Step>
+
+<Step>
+
+**Let running jobs finish, then stop the API and the workers.** The containers
+run the source tree of the checkout, so a pull under a running job mixes two
+releases in it. Stop the API first, so no job is added:
+
+```bash
+docker compose -f docker/docker-compose.yml stop backend-api
+```
+
+Repeat this until it prints `0`:
+
+```bash
+docker compose -f docker/docker-compose.yml exec -T postgres \
+  sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At' <<'SQL'
+SELECT count(*) FROM analysis_jobs WHERE status IN ('pending', 'running');
+SQL
+```
+
+Then stop the workers:
+
+```bash
+docker compose -f docker/docker-compose.yml stop backend-worker enrichment-worker
+```
 
 </Step>
 
@@ -31,7 +60,7 @@ make docker-build
 new revision on the next `up`, and exits at once when there is nothing to do:
 
 ```bash
-cd docker && docker compose up migrate
+docker compose -f docker/docker-compose.yml up migrate
 ```
 
 </Step>
@@ -71,12 +100,13 @@ restarts the worker.
 ## A stack that runs the pulled MinIO image
 
 To upgrade a stack that runs the pulled MinIO image
-(`minio/minio:RELEASE.2025-09-07T16-13-09Z`), run `docker compose build minio`
-before the restart, or let the next `up` build it. `malspark-minio` starts on
-the same `minio_data` volume, under the same service and container name, ports,
-credentials and command. Nothing needs migrating: the release built is the one
-after that image's, which changes no on-disk format, so buckets, objects,
-versions, policies and object lock settings read unchanged.
+(`minio/minio:RELEASE.2025-09-07T16-13-09Z`), run
+`docker compose -f docker/docker-compose.yml build minio` before the restart, or
+let the next `up` build it. `malspark-minio` starts on the same `minio_data` volume, under the
+same service and container name, ports, credentials and command. Nothing needs
+migrating: the release built is the one after that image's, which changes no
+on-disk format, so buckets, objects, versions, policies and object lock
+settings read unchanged.
 
 ## From an environment-file deployment
 

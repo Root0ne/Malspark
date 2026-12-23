@@ -31,12 +31,13 @@ from app.logging_config import get_logger
 from app.logsafe import log_safe
 from app.middleware.upload_bound_middleware import too_large_detail, upload_bound
 from app.models.job import AnalysisJob
+from app.models.report import AnalysisReport
 from app.models.sample import Sample
 from app.models.sandbox_report import SandboxReportRow
 from app.models.user import User
 from app.runtime_config import runtime_config
 from app.schemas.job import SampleListResponse, SampleResponse
-from app.services import audit, object_store
+from app.services import audit, audit_chain, object_store
 from app.services.settings_service import effective_core_settings
 
 logger = get_logger("api.samples")
@@ -472,6 +473,36 @@ async def get_sample(
     return sample
 
 
+async def _delete_reports(db: AsyncSession, sample_id: uuid.UUID, user: User) -> None:
+    """Delete every report of the sample's jobs, in the caller's transaction.
+
+    Through the ORM, whose cascades take the findings and the transcript with
+    each report, and after its deletion is written onto the audit chain, as
+    ``ReportService.delete_report`` does. One that cannot be written answers
+    503, which rolls the whole delete back.
+    """
+    reports = await db.execute(
+        select(AnalysisReport)
+        .join(AnalysisJob, AnalysisReport.job_id == AnalysisJob.id)
+        .where(AnalysisJob.sample_id == sample_id)
+        .order_by(AnalysisReport.created_at, AnalysisReport.id)
+    )
+    for report in reports.scalars().all():
+        try:
+            await audit_chain.record_report_deletion(db, report, user_id=user.id)
+        except audit_chain.DeletionNotChained:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=(
+                    "The deletion of the sample's reports could not be recorded on the audit "
+                    "chain, so nothing was deleted. Try again."
+                ),
+            ) from None
+        await db.delete(report)
+    # Before the jobs' own statement, which does not see what is still pending.
+    await db.flush()
+
+
 @router.delete("/{sample_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_sample(
     request: Request,
@@ -551,7 +582,8 @@ async def delete_sample(
         .all()
     )
 
-    # Jobs (and their reports, via the report->job cascade) go with the sample.
+    # The reports go first, each with its record; the jobs then go with the sample.
+    await _delete_reports(db, sample.id, user)
     await db.execute(delete(AnalysisJob).where(AnalysisJob.sample_id == sample.id))
     await db.delete(sample)
     await db.flush()

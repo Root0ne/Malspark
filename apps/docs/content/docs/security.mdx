@@ -216,7 +216,12 @@ other side. A mask that comes back on import, or in a save from the console,
 means "keep the stored value", and the value read back is masked again where
 it lands; one with nothing stored behind it, or one whose stored value would
 land where it is not masked (a hidden argument moved behind another flag), is
-refused, named, never stored as the literal mask.
+refused, named, never stored as the literal mask. A server's `env` is the one
+exception: a masked variable with nothing stored behind it does not refuse the
+document. It is left out, name included, and the answer's `warnings` name each
+such variable under `core.mcp.servers.<server>.env`. Every `env` value is masked
+in an export, so an import into a fresh deployment leaves out all of them, the
+ones that are no credential too: enter them again there.
 
 ## Transport and browser surface
 
