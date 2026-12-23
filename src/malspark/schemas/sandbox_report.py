@@ -301,6 +301,11 @@ class SandboxReport(BaseModel):
     # run in hand (``reader_of``) and left out of a dump, so a stored or golden
     # report reads as it always did.
     read_from: str = Field(default="", exclude=True)
+    # What of the sandbox's report its reader could not read, one record each
+    # (``ArtefactFetchFailed.record``: ``artefact``, ``reason``,
+    # ``statement``), in the platform's words: the run states each as a
+    # degradation. Held for the run in hand and left out of a dump.
+    unread: list[dict[str, str]] = Field(default_factory=list, exclude=True)
     # True when no sandbox ran at all and this report stands in for one. A real
     # run that observed nothing is not synthetic: its emptiness is a finding.
     synthetic: bool = Field(default=False)

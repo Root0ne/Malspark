@@ -83,14 +83,16 @@ import socket
 import threading
 import time
 import uuid
+from collections import deque
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
+from urllib.parse import quote
 
 import httpx
 
@@ -104,9 +106,9 @@ from malspark.providers.launcher import (
     build_for_submission,
 )
 from malspark.providers.registry import register_sandbox_provider
-from malspark.providers.sandbox.limits import read_capped, stream_to_file_capped
+from malspark.providers.sandbox.limits import ResponseTooLarge, read_capped, stream_to_file_capped
 from malspark.providers.sandbox.readers import required_reader, run_facts_of
-from malspark.providers.submission import mask_submitted, reraise_masked
+from malspark.providers.submission import mask_submitted, reraise_masked, without_token
 
 # The registered report reader (``providers.sandbox.readers``) this provider's
 # reports are read by.
@@ -147,18 +149,26 @@ _MAX_INTERVAL_SECONDS = 60.0
 # A submission whose response never arrived is reconciled against the
 # caller's own recent samples before anything is posted a second time.
 _RECONCILE_LIMIT = 20
-_RECONCILE_WINDOW_SECONDS = 600.0
+# How far the sandbox's clock may run behind this one before a submission it
+# dates is no longer taken for the one just posted.
+_RECONCILE_CLOCK_SECONDS = 30.0
 _SUBMIT_RETRY_DELAY_SECONDS = 2.0
+# The newest sample ids this process's posts were answered with or reconciled
+# to, whichever job made them: a dropped post is never one of these.
+_ANSWERED_SAMPLES: deque[str] = deque(maxlen=1024)
+
+# How much of a task's name the sentence that says its report was lost shows.
+_TASK_NAME_SHOWN = 64
 
 _SAFE_PATH_COMPONENT_RE = re.compile(r"[^A-Za-z0-9_.-]+")
 
 
 def _safe_path_component(value: str) -> str:
-    """Keep only characters safe in a filename and a URL path segment.
+    """Keep only characters safe in a filename.
 
     M12 (final review): ``task_id`` comes from Triage's own submit response
-    and the task name from its overview — both are interpolated into a
-    destination path and a URL path. The trust boundary is the operator's
+    and is interpolated into a destination path (a URL takes it through
+    :func:`url_path_segment`). The trust boundary is the operator's
     own configured Triage instance, so the exposure is small, but a
     ``Path(...).name``-style guard costs nothing. A value that sanitises to
     nothing (empty, or e.g. all ``..``/``/``) falls back to a fresh uuid
@@ -166,6 +176,18 @@ def _safe_path_component(value: str) -> str:
     """
     cleaned = _SAFE_PATH_COMPONENT_RE.sub("_", value).strip("._")
     return cleaned or uuid.uuid4().hex
+
+
+def url_path_segment(task_id: str) -> str:
+    """A task id as one URL path segment: percent-encoded, never rewritten.
+
+    The id is the sandbox's own word for the task, so any character it uses is
+    sent as itself. ``.`` and ``..`` are path steps whatever their encoding,
+    and an empty id addresses the collection; none of them names a task.
+    """
+    if task_id in ("", ".", ".."):
+        raise ProviderError(f"the sandbox's task id {task_id!r} cannot be addressed")
+    return quote(task_id, safe="")
 
 
 def _parse_retry_after(value: str, now: float) -> float | None:
@@ -439,8 +461,11 @@ class ArtefactAttemptFailed(Exception):
 
     ``transient`` says whether asking again can change the answer (a 5xx other
     than 501/505, a 429, a dropped transport); ``retry_after`` is the wait the
-    sandbox asked for, in seconds, where it asked for one.
+    sandbox asked for, in seconds, where it asked for one. ``error`` is what a
+    caller that has no answer without the body raises once no try is left.
     """
+
+    error: Exception | None = None
 
     def __init__(self, cause: str, *, transient: bool, retry_after: float | None = None) -> None:
         super().__init__(cause)
@@ -557,6 +582,45 @@ def with_fetch_retries(
             sleep(delay)
         wait = min(wait * _BACKOFF_FACTOR, _MAX_INTERVAL_SECONDS)
     raise AssertionError("unreachable")  # pragma: no cover
+
+
+def fetch_report(
+    attempt: Callable[[], Any],
+    *,
+    what: str,
+    sleep: Callable[[float], Any],
+    interval: float,
+    client: httpx.Client | None = None,
+) -> Any:
+    """``attempt()``'s answer, a detonation's main report, retried as an artefact is.
+
+    Under the same bounds (:func:`with_fetch_retries`), but a report has no
+    run without it: once no try is left, what the last one failed with is
+    raised in its own words (:attr:`ArtefactAttemptFailed.error`, else the
+    exception itself).
+    """
+    last: list[Exception] = []
+
+    def once() -> Any:
+        try:
+            return attempt()
+        except Exception as exc:
+            last[:] = [getattr(exc, "error", None) or exc]
+            raise
+
+    try:
+        return with_fetch_retries(
+            once,
+            artefact="sandbox report",
+            what=what,
+            sleep=sleep,
+            interval=interval,
+            client=client,
+        )
+    except ArtefactFetchFailed as lost:
+        if lost.cause == "cancelled" or not last:
+            raise
+        raise last[0] from None
 
 
 def fetch_artefact(
@@ -705,6 +769,10 @@ class TriageSandboxProvider(SandboxProvider):
     def _auth_headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self._require_token()}"}
 
+    def _redact(self, text: str) -> str:
+        """``text`` without the API token, which an answer may echo back."""
+        return without_token(text, self._cfg.api_token.get_secret_value(), "Bearer")
+
     def _get_http(self) -> httpx.Client:
         if self._http is None:
             self._http = httpx.Client(
@@ -714,8 +782,8 @@ class TriageSandboxProvider(SandboxProvider):
             )
         return self._http
 
-    @staticmethod
     def _raise_for_status(
+        self,
         response: httpx.Response,
         operation: str,
         sent: str = "",
@@ -723,12 +791,19 @@ class TriageSandboxProvider(SandboxProvider):
     ) -> None:
         """A refusal as Triage worded it: its ``error`` and ``message`` fields, else its body.
 
+        The token and what ``mask`` withholds are taken out of the whole text
+        before it is cut, so neither survives as the start of a cut one.
+
         ``sent`` names what this platform chose to send, where an operator's
         setting shaped the request, so a refusal of it points at the setting.
         """
         if response.status_code < 400:
             return
-        text = mask(response.text) if mask else response.text
+
+        def withheld(said: str) -> str:
+            return self._redact(mask(said) if mask else said)
+
+        text = withheld(response.text)
         said = text[:200]
         try:
             body = response.json()
@@ -738,7 +813,7 @@ class TriageSandboxProvider(SandboxProvider):
             words = [str(body[key]) for key in ("error", "message") if body.get(key)]
             if words:
                 joined = ": ".join(words)
-                said = (mask(joined) if mask else joined)[:400]
+                said = withheld(joined)[:400]
         raise ProviderError(
             f"Triage {operation} failed (HTTP {response.status_code}): {said}"
             + (f" (sent {sent})" if sent else "")
@@ -850,13 +925,16 @@ class TriageSandboxProvider(SandboxProvider):
             return None
         return when if when.tzinfo else when.replace(tzinfo=UTC)
 
-    def _find_recent_owned_sample(self, sha256: str, headers: dict[str, str]) -> str | None:
-        """The id of this operator's own newest sample with ``sha256``, if it is fresh.
+    def _find_owned_sample_since(
+        self, sha256: str, headers: dict[str, str], posted_at: datetime
+    ) -> str | None:
+        """The id of this operator's own newest sample with ``sha256`` submitted by this post.
 
         Answers ``None`` for anything uncertain — an unreachable listing, an
-        error status, a body in another shape, a match older than the
-        reconcile window — because a wrong id here would attach a run to
-        somebody else's detonation of the same file.
+        error status, a body in another shape, a match submitted before
+        ``posted_at`` (less :data:`_RECONCILE_CLOCK_SECONDS`) or already
+        answered to another post — because a wrong id here would attach a run
+        to another detonation of the same file, made with other options.
         """
         try:
             response = self._get_http().get(
@@ -876,7 +954,7 @@ class TriageSandboxProvider(SandboxProvider):
         rows = body.get("data") if isinstance(body, dict) else None
         if not isinstance(rows, list):
             return None
-        now = self._now_utc()
+        earliest = posted_at - timedelta(seconds=_RECONCILE_CLOCK_SECONDS)
         candidates: list[tuple[datetime, str]] = []
         for row in rows:
             if not isinstance(row, dict) or not row.get("id"):
@@ -884,7 +962,7 @@ class TriageSandboxProvider(SandboxProvider):
             if str(row.get("sha256") or "").lower() != sha256.lower():
                 continue
             when = self._submitted_at(row)
-            if when is None or (now - when).total_seconds() > _RECONCILE_WINDOW_SECONDS:
+            if when is None or when < earliest or str(row["id"]) in _ANSWERED_SAMPLES:
                 continue
             candidates.append((when, str(row["id"])))
         if not candidates:
@@ -946,6 +1024,7 @@ class TriageSandboxProvider(SandboxProvider):
         built: BuiltLauncher | None,
         options: SubmissionOptions | None,
     ) -> str:
+        posted_at = self._now_utc()
         try:
             response = self._post_sample(path, headers, built)
         except httpx.TransportError as exc:
@@ -957,10 +1036,13 @@ class TriageSandboxProvider(SandboxProvider):
             # status is a different matter and is never retried: a 401 or a
             # 400 means the request itself was refused.
             logger.warning("Triage: submit response was dropped (%s); reconciling.", exc)
-            existing = self._find_recent_owned_sample(
-                str(built.record["archive_sha256"]) if built else self._sha256_of(path), headers
+            existing = self._find_owned_sample_since(
+                str(built.record["archive_sha256"]) if built else self._sha256_of(path),
+                headers,
+                posted_at,
             )
             if existing:
+                _ANSWERED_SAMPLES.append(existing)
                 logger.info("Triage: the dropped submission is sample %s; reusing it.", existing)
                 return existing
             self._sleep(_SUBMIT_RETRY_DELAY_SECONDS)
@@ -982,6 +1064,7 @@ class TriageSandboxProvider(SandboxProvider):
         if not sample_id:
             raise ProviderError("Unexpected Triage submit response: no sample id returned.")
         self._posted.add(str(sample_id))
+        _ANSWERED_SAMPLES.append(str(sample_id))
         return str(sample_id)
 
     def wait_for_completion(
@@ -997,7 +1080,7 @@ class TriageSandboxProvider(SandboxProvider):
         )
         deadline = self._now() + budget
         http = self._get_http()
-        url = STATUS_PATH.format(sample_id=task_id)
+        url = STATUS_PATH.format(sample_id=url_path_segment(str(task_id)))
         what = f"Triage task {task_id}"
         last_error = ""
         while True:
@@ -1098,35 +1181,86 @@ class TriageSandboxProvider(SandboxProvider):
         headers: dict[str, str],
         operation: str,
         *,
-        skip_errors: bool = False,
+        absent_on_404: bool = False,
         part: tuple[str, list[dict[str, Any]]] | None = None,
     ) -> Any:
-        """One JSON body, streamed and refused past the cap.
+        """One JSON body, streamed and refused past the cap; one try of a retried fetch.
 
-        ``skip_errors`` is for the bodies a run can do without: a behavioural
-        task that never reached "reported" answers 4xx, and the overview alone
-        still yields a usable, if thinner, report. ``part``, a name and a list,
-        has the body as read appended to the list under that name
-        (``report_part``).
+        ``absent_on_404`` is for a behavioural task that never reached
+        "reported": Triage answers 404 for the report it does not have, and
+        the answer is ``None``. Every other refusal is a failed try
+        (:class:`ArtefactAttemptFailed`) carrying the refusal as Triage worded
+        it. ``part``, a name and a list, has the body as read appended to the
+        list under that name (``report_part``).
         """
         with http.stream("GET", url, headers=headers) as response:
+            if response.status_code == 404 and absent_on_404:
+                return None
             if response.status_code >= 400:
-                if skip_errors:
-                    return None
                 response.read()
-                self._raise_for_status(response, operation)
+                failure = status_failure(response)
+                try:
+                    self._raise_for_status(response, operation)
+                except ProviderError as exc:
+                    failure.error = exc
+                raise failure
             body = read_capped(response, what=f"The Triage {operation.split()[0]} body")
-        if part is not None:
-            from malspark.loaders.sandbox_client import report_part
-
-            part[1].append(report_part(part[0], body))
         from malspark.core.safe_json import loads
 
         try:
             # Read at any nesting depth (``core.safe_json``).
-            return loads(body)
+            read = loads(body)
         except ValueError as exc:
             raise ProviderError(f"Triage {operation} did not return valid JSON.") from exc
+        if not isinstance(read, dict):
+            raise ProviderError(f"Triage {operation} did not return a JSON object.")
+        if part is not None:
+            from malspark.loaders.sandbox_client import report_part
+
+            part[1].append(report_part(part[0], body))
+        return read
+
+    def _task_report(
+        self,
+        http: httpx.Client,
+        headers: dict[str, str],
+        sample_id: str,
+        name: str,
+        parts: list[dict[str, Any]],
+    ) -> Any:
+        """One behavioural task's report; ``None`` where Triage has none for the task.
+
+        A report Triage has and did not hand over, once the tries are spent,
+        raises :class:`ArtefactFetchFailed` naming the task: the run goes on
+        with the other tasks and says which one it did not read.
+        """
+
+        def once() -> Any:
+            try:
+                return self._json_capped(
+                    http,
+                    TASK_REPORT_PATH.format(
+                        sample_id=url_path_segment(sample_id), task=url_path_segment(name)
+                    ),
+                    headers,
+                    "task report fetch",
+                    absent_on_404=True,
+                    part=(name, parts),
+                )
+            except ResponseTooLarge as exc:
+                raise ArtefactAttemptFailed("larger than is read", transient=False) from exc
+            except ProviderError as exc:
+                raise ArtefactAttemptFailed("no usable JSON", transient=False) from exc
+
+        return with_fetch_retries(
+            once,
+            # The name is the sandbox's text, in a sentence of the platform's.
+            artefact=f"behavioural task report {_safe_path_component(name)[:_TASK_NAME_SHOWN]}",
+            what=f"Triage sample {sample_id}",
+            sleep=self._sleep,
+            interval=float(self._cfg.poll_interval_seconds),
+            client=http,
+        )
 
     def fetch(self, task_id: str) -> SandboxRun:
         from malspark.schemas.sandbox_report import SandboxRun
@@ -1140,33 +1274,41 @@ class TriageSandboxProvider(SandboxProvider):
         # Each body as read, named as Triage names it: the overview, and each
         # behavioural task's report by the task's name.
         parts: list[dict[str, Any]] = []
-        overview = self._json_capped(
-            http,
-            OVERVIEW_PATH.format(sample_id=task_id),
-            headers,
-            "overview fetch",
-            part=("overview", parts),
+        sample = url_path_segment(str(task_id))
+        overview = fetch_report(
+            lambda: self._json_capped(
+                http,
+                OVERVIEW_PATH.format(sample_id=sample),
+                headers,
+                "overview fetch",
+                part=("overview", parts),
+            ),
+            what=f"Triage sample {task_id}",
+            sleep=self._sleep,
+            interval=float(self._cfg.poll_interval_seconds),
+            client=http,
         )
 
         task_reports: dict[str, dict[str, Any]] = {}
+        lost: list[dict[str, str]] = []
         for name in self._behavioral_task_names(overview):
-            report = self._json_capped(
-                http,
-                TASK_REPORT_PATH.format(sample_id=task_id, task=name),
-                headers,
-                "task report fetch",
-                # A task that never reached "reported" has no report yet; the
-                # overview alone still yields a usable, if thinner, report.
-                skip_errors=True,
-                part=(name, parts),
-            )
-            if report is None:
+            try:
+                report = self._task_report(http, headers, str(task_id), name, parts)
+            except ArtefactFetchFailed as exc:
+                if exc.cause == "cancelled":
+                    raise
+                lost.append(exc.record())
                 continue
-            task_reports[name] = report
+            if report is not None:
+                task_reports[name] = report
 
         reader = required_reader(_READER)
         report = reader.read(
-            overview, provider=self.id, task_id=str(task_id), task_reports=task_reports
+            overview,
+            provider=self.id,
+            task_id=str(task_id),
+            task_reports=task_reports,
+            unread=lost,
         )
         return SandboxRun(
             task_id=str(task_id),
@@ -1206,12 +1348,13 @@ class TriageSandboxProvider(SandboxProvider):
         http = self._get_http()
         what = f"Triage sample {task_id}"
         interval = float(self._cfg.poll_interval_seconds)
+        sample = url_path_segment(str(task_id))
 
         # The overview names the task whose capture this is. Read again here
         # rather than kept from ``fetch``; a failure to read it loses the
         # capture as surely as a failed download does, and is said the same way.
         def overview() -> Any:
-            response = http.get(OVERVIEW_PATH.format(sample_id=task_id), headers=headers)
+            response = http.get(OVERVIEW_PATH.format(sample_id=sample), headers=headers)
             if response.status_code >= 400:
                 raise status_failure(response, "overview")
             try:
@@ -1242,9 +1385,8 @@ class TriageSandboxProvider(SandboxProvider):
         dest = Path(dest_dir)
         dest.mkdir(parents=True, exist_ok=True)
         safe_task_id = _safe_path_component(str(task_id))
-        safe_task_name = _safe_path_component(names[0])
         out = dest / f"triage_{safe_task_id}.pcap"
-        url = PCAP_PATH.format(sample_id=safe_task_id, task=safe_task_name)
+        url = PCAP_PATH.format(sample_id=sample, task=url_path_segment(names[0]))
 
         def keep(response: httpx.Response) -> bool:
             # A capture past the cap fails this fetch rather than filling the disk.

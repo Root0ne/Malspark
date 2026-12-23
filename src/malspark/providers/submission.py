@@ -373,6 +373,19 @@ def mask_submitted(text: str, arguments: str = "", launcher_text: str = "") -> s
     return text
 
 
+def without_token(text: str, token: str, scheme: str = "") -> str:
+    """``text`` with the credential a request carried taken out, for a server that echoes it.
+
+    The whole header value first (it holds the token), then the token alone.
+    Applied before a text is cut: a cut copy no longer matches.
+    """
+    if not token:
+        return text
+    if scheme:
+        text = text.replace(f"{scheme} {token}", "***")
+    return text.replace(token, "***")
+
+
 def submitted_values(record: Any) -> tuple[str, str]:
     """The arguments and launcher text a run's launch record holds, to be masked."""
     if not isinstance(record, dict):

@@ -414,7 +414,26 @@ class Sections:
             reader(section)
         else:
             self._read_summary(section)
+        if not section.no:
+            self._leave_out_unread(section)
         return section
+
+    def _leave_out_unread(self, section: Section) -> None:
+        """Take out each empty list the report names unavailable: it says nothing either way.
+
+        A list is named by its own name (``dns``, ``dropped_files``). A section
+        left with no list is not carried, and says so.
+        """
+        fields = SECTION_FIELDS[section.name]
+        single = {fields[0].rsplit(".", 1)[-1]} if len(fields) == 1 else set()
+        kept = [
+            part
+            for part in section.parts
+            if part.rows or not self._unavailable & {part.kind, *single}
+        ]
+        if section.parts and not kept:
+            section.no = NO_UNAVAILABLE.format(name=section.name)
+        section.parts = kept
 
     def _list(self, value: Any) -> list[Any] | None:
         return value if isinstance(value, list) else None

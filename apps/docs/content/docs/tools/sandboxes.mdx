@@ -19,6 +19,30 @@ whole set where its definition asks for the sandbox tools); a claim cites an
 item by its id, in brackets or in its evidence field. See
 [the triage pack](/docs/architecture/triage-pack/).
 
+## A report that was not answered
+
+A sandbox that did not answer is never read as one that saw nothing. The
+report of a task is asked for again, inside the time the job has for its
+sandbox, after a transport error, a rate limit or a fault. For Triage, only
+the documented answer that a task has no report (HTTP 404) leaves the task
+out. A task report still not answered, larger than is read, or no usable JSON
+is a degradation of the run that names the task, and the parts only that
+report fills are named `unavailable`, not empty.
+
+A submission whose answer was lost is taken up again only as a sample
+submitted after it was sent, and never one another job of the process already
+holds. A task id is sent as the sandbox wrote it, percent-encoded.
+
+For a REST sandbox read through a mapping, a call is placed under its process
+by the id as written. A call whose id is missing, unreadable or shared by two
+processes is counted and stated, not guessed. A channel whose rows all lack
+what its fields name is unavailable, with the number of rows.
+
+The API view (`sandbox_api_calls`) counts by the sandbox's own statistics
+where they state a process and an API, else by the calls the report lists.
+Where not every call was read its counts are at least that many, and the
+answer says so (`counts_statement`).
+
 ## One neutral report
 
 Whichever sandbox produced it, a report is read into one neutral form
