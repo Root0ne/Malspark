@@ -8,9 +8,11 @@
  *
  * The publisher numbers every event with a job-wide `seq`, and that number is
  * three things at once here: the ordering key, the dedupe identity and the
- * cursor a reconnect resumes from. A run recorded before the numbering
- * existed carries none, so those events keep the order they arrived in and
- * are deduped on what they do carry. Neither path throws on a missing number.
+ * cursor a reconnect resumes from. A number that never arrived is therefore
+ * an event known to be missing, and the recording is asked for it (`fillGaps`).
+ * A run recorded before the numbering existed carries none, so those events
+ * keep the order they arrived in and are deduped on what they do carry.
+ * Neither path throws on a missing number.
  *
  * The transport is replaceable, which is what makes the socket schedule
  * testable without a browser: `configureRunTransport` swaps the pair of calls
@@ -76,7 +78,8 @@ export interface RunState {
   jobId: string;
   /** Every event this run has published, in `seq` order. */
   events: RunEvent[];
-  /** The highest `seq` held, which is the cursor a resume asks from. */
+  /** The highest `seq` held. A resume asks from the highest one with nothing
+   *  missing before it, which is lower while the feed has a gap. */
   lastSeq: number;
   roster: JobRoster | null;
   /** The team as a list of stages, live events over the stored rollup. */
@@ -150,9 +153,13 @@ export function refusalKind(code: number, reason = ""): "credential" | "request"
 export interface RunCredentials {
   /** The token a dial would send now; `null` when none is held. */
   current(): string | null;
-  /** A token to replace `refused` with, or `null` when none can be had. */
-  renew(refused: string | null): Promise<string | null>;
+  /** A token to replace `refused` with, `null` when the session is over, or
+   *  `UNREACHABLE` when nothing answered and so nothing is known about it. */
+  renew(refused: string | null): Promise<string | null | typeof UNREACHABLE>;
 }
+
+/** A renewal that got no answer: an outage, not a sign-out. */
+export const UNREACHABLE = Symbol("unreachable");
 
 const browserCredentials: RunCredentials = {
   current() {
@@ -164,7 +171,8 @@ const browserCredentials: RunCredentials = {
   },
   async renew(refused) {
     const renewal = await api.renewSession(refused).catch(() => null);
-    return renewal?.kind === "renewed" ? renewal.token : null;
+    if (renewal?.kind === "renewed") return renewal.token;
+    return renewal?.kind === "rejected" ? null : UNREACHABLE;
   },
 };
 
@@ -196,6 +204,14 @@ const GRACE_MS = 30_000;
  * full page may have, a short one cannot. Exported because a test that pages
  * a long run has to know where the pages fall. */
 export const BACKFILL_LIMIT = 1000;
+
+/** How long a missing number is waited for before the recording is asked: a
+ *  replay under way, or two events published at once, close most gaps by
+ *  themselves. Doubles with each pass over the same gap. */
+const GAP_WAIT_MS = 1_500;
+
+/** How many times the recording is asked for the same gap. */
+const GAP_PASSES = 3;
 
 /** What a reader is told when the recording stops answering mid-run. */
 const TRUNCATED_FEED =
@@ -263,6 +279,9 @@ interface RunEntry {
   stageEvents: StageEvent[];
   storedStages: StageRow[] | null;
   socket: RunSocket | null;
+  /** How many sockets were dialled or closed here. A socket's callbacks count
+   *  only while this is still the number it was dialled under. */
+  dials: number;
   readers: number;
   attempt: number;
   /** The token the open (or last) dial was sent with. */
@@ -289,6 +308,22 @@ interface RunEntry {
   flushing: boolean;
   /** When this run was last subscribed to, for eviction order. */
   touched: number;
+  /** Every number up to this one is held, or was given up on. */
+  settled: number;
+  /** How many numbers up to `settled` were given up on. */
+  lost: number;
+  /** The highest number the current passes over a gap are about. */
+  gapTarget: number;
+  gapPasses: number;
+  gapTimer: ReturnType<typeof setTimeout> | null;
+  filling: boolean;
+  /** A reconnect whose replay has not been checked against the recording. */
+  catchUp: boolean;
+  /** The recording refused a gap read: not asked again before a reconnect. */
+  gapsRefused: boolean;
+  /** The notice about missing events on screen, so a later answer replaces
+   *  this one and no other. */
+  replayNotice: string | null;
 }
 
 const runs = new Map<string, RunEntry>();
@@ -355,6 +390,16 @@ function entryFor(jobId: string): RunEntry {
     pending: [],
     flushing: false,
     touched: clock,
+    dials: 0,
+    settled: 0,
+    lost: 0,
+    gapTarget: 0,
+    gapPasses: 0,
+    gapTimer: null,
+    filling: false,
+    catchUp: false,
+    gapsRefused: false,
+    replayNotice: null,
   };
   runs.set(jobId, created);
   return created;
@@ -429,6 +474,7 @@ function queueRunEvent(jobId: string, event: IncomingEvent): void {
 export function applyRunEvents(jobId: string, incoming: IncomingEvent[]): void {
   const entry = entryFor(jobId);
   const added: RunEvent[] = [];
+  let foundLost = false;
 
   let anchor = entry.state.lastSeq;
   for (const raw of incoming) {
@@ -450,6 +496,11 @@ export function applyRunEvents(jobId: string, incoming: IncomingEvent[]): void {
     entry.seen.add(key);
     entry.arrivals += 1;
     if (seq !== undefined && seq > anchor) anchor = seq;
+    // A number given up on that arrived after all.
+    if (seq !== undefined && seq <= entry.settled && entry.lost > 0) {
+      entry.lost -= 1;
+      foundLost = true;
+    }
     added.push(event);
   }
 
@@ -472,7 +523,6 @@ export function applyRunEvents(jobId: string, incoming: IncomingEvent[]): void {
   let roster = entry.state.roster;
   for (const event of added) {
     if (event.seq !== undefined && event.seq > lastSeq) lastSeq = event.seq;
-    if (STAGE_EVENTS.has(event.type)) entry.stageEvents.push({ type: event.type, data: event.data });
     /* The run names its own cast before anybody speaks. A reader who opened
      * the job already has the same roster from the job endpoint; whichever
      * arrives first is the one kept, because they say the same thing. */
@@ -484,11 +534,27 @@ export function applyRunEvents(jobId: string, incoming: IncomingEvent[]): void {
     }
   }
 
-  const stages = added.some((event) => STAGE_EVENTS.has(event.type))
-    ? stageTimeline(entry.stageEvents, entry.storedStages)
-    : entry.state.stages;
+  let stages = entry.state.stages;
+  if (added.some((event) => STAGE_EVENTS.has(event.type))) {
+    /* Read off the ordered run: a stage's start that arrives after its finish
+     * must not draw it as running again. */
+    entry.stageEvents = events
+      .filter((event) => STAGE_EVENTS.has(event.type))
+      .map((event) => ({ type: event.type, data: event.data }));
+    stages = stageTimeline(entry.stageEvents, entry.storedStages);
+  }
 
+  entry.settled = heldUpTo(entry, entry.settled);
   patch(entry, { events, lastSeq, stages, roster });
+  if (foundLost) sayReplay(entry, lostNotice(entry));
+  scheduleGapFill(entry);
+}
+
+/** The last of the numbers held in one unbroken row after `from`. */
+function heldUpTo(entry: RunEntry, from: number): number {
+  let seq = from;
+  while (entry.seen.has(`s${seq + 1}`)) seq += 1;
+  return seq;
 }
 
 /**
@@ -543,12 +609,23 @@ export function resetRun(jobId: string): void {
   clearStable(entry);
   entry.pending = [];
   entry.readers = 0;
-  entry.socket?.close();
-  entry.socket = null;
+  hangUp(entry);
   runs.delete(jobId);
 }
 
 /* ── The socket ────────────────────────────────────────── */
+
+/** Close the socket from this side. What it still reports is not the feed's:
+ *  the close frame can arrive after the next socket has been dialled. */
+function hangUp(entry: RunEntry): void {
+  entry.dials += 1;
+  clearStable(entry);
+  if (entry.gapTimer) clearTimeout(entry.gapTimer);
+  entry.gapTimer = null;
+  const socket = entry.socket;
+  entry.socket = null;
+  socket?.close();
+}
 
 function dial(entry: RunEntry): void {
   if (entry.socket || entry.readers === 0) return;
@@ -562,20 +639,38 @@ function dial(entry: RunEntry): void {
   patch(entry, { connection: entry.attempt === 0 ? "connecting" : "reconnecting" });
 
   entry.dialToken = credentials.current();
-  entry.socket = transport.connect(jobId, entry.state.lastSeq, {
+  /* The server's replay can stop short without saying so, and with nothing
+   * published after it no number would show the loss, so the first proof that
+   * a later socket works also asks the recording for what came after. */
+  let unchecked = entry.dials > 0;
+  entry.dials += 1;
+  const dialled = entry.dials;
+  const current = () => entry.dials === dialled;
+  const established = () => {
+    markEstablished(entry);
+    if (!unchecked) return;
+    unchecked = false;
+    entry.catchUp = true;
+    entry.gapsRefused = false;
+    scheduleGapFill(entry);
+  };
+  entry.socket = transport.connect(jobId, entry.settled, {
     onOpen() {
+      if (!current()) return;
       patch(entry, { connection: "open" });
       clearStable(entry);
-      entry.stableTimer = setTimeout(() => markEstablished(entry), STABLE_MS);
+      entry.stableTimer = setTimeout(established, STABLE_MS);
     },
     onEvent(event) {
-      markEstablished(entry);
+      if (!current()) return;
+      established();
       queueRunEvent(jobId, event);
     },
     onAlive() {
-      markEstablished(entry);
+      if (current()) established();
     },
     onClose(code, reason) {
+      if (!current()) return;
       entry.socket = null;
       clearStable(entry);
       const refusal = refusalKind(code, reason);
@@ -615,7 +710,9 @@ function isTerminal(connection: RunConnection): boolean {
  * renewal is asked for (`RunCredentials.renew`, the refresh cookie behind
  * it). A second refusal before any socket has opened on a renewed token is
  * final, so a server that refuses every token cannot turn the feed into a
- * renewal loop; so is a renewal that brings nothing back.
+ * renewal loop; so is a renewal the server refuses. A renewal nothing
+ * answered is neither: it is asked again, backed off, for as long as somebody
+ * is reading.
  */
 function renewAndRedial(entry: RunEntry): void {
   const refused = entry.dialToken;
@@ -627,7 +724,7 @@ function renewAndRedial(entry: RunEntry): void {
     return;
   }
   entry.renewedSinceOpen = true;
-  const redial = () => {
+  const later = (next: () => void) => {
     // Backed off like any other reconnect. Whether anybody is still reading
     // is asked when the timer fires: the last reader can leave during the
     // wait, and a dial for nobody would open a socket no one closes.
@@ -640,9 +737,10 @@ function renewAndRedial(entry: RunEntry): void {
         patch(entry, { connection: "closed" });
         return;
       }
-      dial(entry);
+      next();
     }, delay);
   };
+  const redial = () => later(() => dial(entry));
   const held = credentials.current();
   if (held && held !== refused) {
     redial();
@@ -653,7 +751,10 @@ function renewAndRedial(entry: RunEntry): void {
   void credentials.renew(refused).then(
     (token) => {
       entry.renewing = false;
-      if (token && token !== refused) redial();
+      if (token === UNREACHABLE) {
+        entry.renewedSinceOpen = false;
+        later(() => renewAndRedial(entry));
+      } else if (token && token !== refused) redial();
       else patch(entry, { connection: "unauthorized" });
     },
     () => {
@@ -719,11 +820,12 @@ async function readPageAgain(
   since: number | undefined,
   held: () => boolean,
 ): Promise<IncomingEvent[] | null> {
+  const said = entry.state.feedError;
   let failures = 0;
   for (;;) {
     try {
       const page = await transport.readEvents(jobId, since);
-      if (failures > 0 && held()) patch(entry, { feedError: null });
+      if (failures > 0 && held()) patch(entry, { feedError: said });
       return page;
     } catch (error) {
       if (!(error instanceof ApiError || isNetworkFailure(error))) throw error;
@@ -772,17 +874,133 @@ async function backfill(entry: RunEntry): Promise<void> {
     if (truncated) patch(entry, { feedError: truncated });
   } catch (error) {
     if (!held()) return;
-    patch(entry, {
-      feedError: `Earlier events could not be replayed (${getErrorMessage(error)}). The conversation starts from here.`,
-    });
+    sayReplay(
+      entry,
+      `Earlier events could not be replayed (${getErrorMessage(error)}). The conversation starts from here.`,
+    );
   } finally {
     /* The stored conversation stands in for a feed that answered nothing, and
      * that too would fold events into a run nobody is holding. */
     if (held()) {
       entry.backfilled = true;
       hydrate(entry);
+      scheduleGapFill(entry);
     }
   }
+}
+
+/** Say something about the missing events, or with `null` that none are; a
+ *  notice about anything else stays. */
+function sayReplay(entry: RunEntry, notice: string | null): void {
+  const said = entry.state.feedError;
+  if (said !== null && said !== entry.replayNotice) return;
+  entry.replayNotice = notice;
+  if (said !== notice) patch(entry, { feedError: notice });
+}
+
+function lostNotice(entry: RunEntry): string | null {
+  if (entry.lost === 0) return null;
+  const events = entry.lost === 1 ? "1 event" : `${entry.lost} events`;
+  return `${events} of this run never arrived and the recording does not hold ${
+    entry.lost === 1 ? "it" : "them"
+  }. The conversation below may be missing lines.`;
+}
+
+/** Ask the recording for missing events, once there is reason to and unless
+ *  it is already being asked. */
+function scheduleGapFill(entry: RunEntry): void {
+  if (entry.gapTimer || entry.filling || entry.gapsRefused) return;
+  if (!entry.backfilled || entry.readers === 0) return;
+  if (!entry.catchUp && entry.state.lastSeq <= entry.settled) return;
+  entry.gapTimer = setTimeout(() => {
+    entry.gapTimer = null;
+    void fillGaps(entry);
+  }, GAP_WAIT_MS * 2 ** entry.gapPasses);
+}
+
+/**
+ * Ask the recording for the numbers the feed skipped.
+ *
+ * A gap is every number below the highest one held that is not held itself.
+ * The publisher numbers events the socket never carries (a model call's
+ * usage), so a gap is ordinary while a run works and usually closes on the
+ * first read. A number the recording does not hold after `GAP_PASSES` reads
+ * is given up on and counted for the reader, so it is never asked for again;
+ * an event that arrives later still takes its place. A read that is refused
+ * says nothing about what the recording holds, so nothing is given up on: the
+ * refusal is said and the gap waits for the next reconnect.
+ */
+async function fillGaps(entry: RunEntry): Promise<void> {
+  const jobId = entry.state.jobId;
+  const held = () => runs.get(jobId) === entry && (entry.readers > 0 || entry.closeTimer !== null);
+  const tail = entry.catchUp;
+  if (!held() || (!tail && entry.state.lastSeq <= entry.settled)) return;
+  if (entry.gapPasses === 0) entry.gapTarget = entry.state.lastSeq;
+  const target = entry.gapTarget;
+  entry.filling = true;
+  entry.catchUp = false;
+  try {
+    if (!(await readMissing(entry, target, tail, held))) {
+      entry.catchUp = entry.catchUp || tail;
+      return;
+    }
+    entry.gapPasses += 1;
+    if (entry.settled < target && entry.gapPasses < GAP_PASSES) return;
+    entry.gapPasses = 0;
+    if (entry.settled < target) giveUpTo(entry, target);
+    sayReplay(entry, lostNotice(entry));
+  } catch (error) {
+    if (!held()) return;
+    entry.catchUp = entry.catchUp || tail;
+    entry.gapPasses += 1;
+    if (entry.gapPasses < GAP_PASSES) return;
+    entry.gapPasses = 0;
+    entry.gapsRefused = true;
+    sayReplay(
+      entry,
+      `Some events of this run are missing and could not be read (${getErrorMessage(error)}). ` +
+        "They are asked for again when the feed reconnects.",
+    );
+  } finally {
+    entry.filling = false;
+    if (held()) scheduleGapFill(entry);
+  }
+}
+
+/**
+ * One pass over the missing numbers up to `target`, a page at a time and
+ * skipping what is held; with `tail`, on to the end of the recording. False
+ * when the run lost its readers on the way.
+ */
+async function readMissing(
+  entry: RunEntry,
+  target: number,
+  tail: boolean,
+  held: () => boolean,
+): Promise<boolean> {
+  let since = entry.settled;
+  let short = 0;
+  for (;;) {
+    const page = await readPageAgain(entry, entry.state.jobId, since, held);
+    if (page === null || !held()) return false;
+    applyRunEvents(entry.state.jobId, page);
+    const top = topSeq(page);
+    if (top <= since) return true;
+    since = heldUpTo(entry, top);
+    /* The endpoint can answer a short page while its stream still holds newer
+     * events, so one short page is not the end of the recording; two are. */
+    if (page.length < BACKFILL_LIMIT) short += 1;
+    if (since >= target && (!tail || short > 1)) return true;
+  }
+}
+
+/** Count the numbers up to `target` that are still missing as lost. */
+function giveUpTo(entry: RunEntry, target: number): void {
+  const heldBetween = entry.state.events.filter(
+    (event) => event.seq !== undefined && event.seq > entry.settled && event.seq <= target,
+  ).length;
+  entry.lost += target - entry.settled - heldBetween;
+  entry.settled = heldUpTo(entry, target);
 }
 
 /** The speaker a watcher of the run publishes under; see `nodes.ROOM_SPEAKER`. */
@@ -858,8 +1076,8 @@ function hydrate(entry: RunEntry): void {
  * Read a run, and keep it alive while anybody is reading.
  *
  * The first subscriber opens the feed: the recorded events first, then the
- * socket resuming from the last number held, so nothing published between the
- * two reads is lost. The last unsubscribe starts a grace timer rather than
+ * socket resuming from the last number with nothing missing before it, so
+ * nothing published between the two reads is lost. The last unsubscribe starts a grace timer rather than
  * closing, so leaving the page and coming back does not re-dial.
  */
 export function subscribeRun(jobId: string, listener: () => void): () => void {
@@ -895,8 +1113,7 @@ export function subscribeRun(jobId: string, listener: () => void): () => void {
         clearTimeout(entry.retryTimer);
         entry.retryTimer = null;
       }
-      entry.socket?.close();
-      entry.socket = null;
+      hangUp(entry);
       patch(entry, { connection: "closed" });
     }, GRACE_MS);
   };

@@ -12,7 +12,9 @@ import {
   hydrateRunTranscript,
   setRunRoster,
   setRunStoredStages,
+  type RunEvent,
 } from "@/lib/runStore";
+import { takeNewEvents } from "@/lib/newEvents";
 import { useRun } from "@/lib/useRun";
 import { jobFailure, jobFinished } from "@/lib/runFailure";
 import { AnalysisContext, type AnalysisCtx } from "./AnalysisContext";
@@ -164,7 +166,7 @@ export default function AnalysisFrame({ id, children }: { id: string; children: 
   /* What the frame itself needs from the feed: a report to refetch when
    * enrichment lands or when the run finishes, without waiting for the poll
    * to come back round. */
-  const lastEventCursor = useRef(0);
+  const handledEvents = useRef(new WeakSet<RunEvent>());
   /* Which enrichment is news.
    *
    * The store folds the whole recorded feed in one commit, so an
@@ -178,11 +180,11 @@ export default function AnalysisFrame({ id, children }: { id: string; children: 
    * timestamp becomes the watermark everything after it is read against. */
   const newestHeld = useRef<string | null>(null);
   useEffect(() => {
-    if (events.length <= lastEventCursor.current) return;
+    const fresh = takeNewEvents(handledEvents.current, events);
+    if (fresh.length === 0) return;
     const firstBatch = newestHeld.current === null;
     const watermark = newestHeld.current;
-    for (let i = lastEventCursor.current; i < events.length; i++) {
-      const e = events[i];
+    for (const e of fresh) {
       if (e.type !== "enrichment_complete" && e.type !== "completed") continue;
       refetchRef.current?.();
       if (e.type !== "enrichment_complete") continue;
@@ -194,8 +196,7 @@ export default function AnalysisFrame({ id, children }: { id: string; children: 
       setEnrichmentToast("Threat intel enrichment finished. Report refreshed.");
       setTimeout(() => setEnrichmentToast(null), 5000);
     }
-    for (let i = lastEventCursor.current; i < events.length; i++) {
-      const ts = events[i].ts;
+    for (const { ts } of fresh) {
       if (ts && (newestHeld.current === null || ts > newestHeld.current)) {
         newestHeld.current = ts;
       }
@@ -203,7 +204,6 @@ export default function AnalysisFrame({ id, children }: { id: string; children: 
     // A batch whose every event is unstamped still has to move the feed off
     // "nothing held yet", or the next batch would read as the first one.
     if (newestHeld.current === null) newestHeld.current = "";
-    lastEventCursor.current = events.length;
   }, [events]);
 
   /* Everything the store cannot learn from the feed alone: the roster a job
