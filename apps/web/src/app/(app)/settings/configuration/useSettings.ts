@@ -12,7 +12,7 @@ import {
   missingCategoryErrors,
 } from "./agentStaging";
 import { keysNeedingPassword, passwordRefusal } from "./signInPolicy";
-import { editOverSaved, savedSetting, savedValue } from "./storedForm";
+import { editOverSaved, isSavedRead, savedSetting, servedValue } from "./storedForm";
 import type {
   CatalogEntry,
   PatchResult,
@@ -179,8 +179,8 @@ export function useSettings() {
   useEffect(() => {
     staged.current = pending;
   }, [pending]);
-  /* What was saved and not read back, because the reload after the save
-   * failed: the page holds the versions from before it. */
+  /* What was saved and not read back, as it will be served, because the reload
+   * after the save failed: the page holds the versions from before it. */
   const unread = useRef<Pending>({});
 
   /** Reads the schema and the values again; the values, or null if it failed. */
@@ -199,7 +199,7 @@ export function useSettings() {
       // somebody else's, and its edit keeps the version that tells so.
       for (const [key, sent] of Object.entries(unread.current)) {
         const read = v.values[key];
-        if (read && key in baseVersions.current && deepEqual(read.value, sent)) {
+        if (read && key in baseVersions.current && isSavedRead(key, sent, read.value)) {
           baseVersions.current = { ...baseVersions.current, [key]: read.updated_at ?? null };
         }
       }
@@ -415,7 +415,7 @@ export function useSettings() {
           ...Object.fromEntries(
             saved.map(([key, value]) => [
               key,
-              savedValue(entriesByKey[key], value, served[key]?.value),
+              servedValue(entriesByKey[key], value, served[key]?.value),
             ])
           ),
         };

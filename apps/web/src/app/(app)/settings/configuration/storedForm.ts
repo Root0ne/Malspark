@@ -6,6 +6,11 @@
  * typed into a map comes back as the mask. The editors draw and compare the
  * served form, so what was sent is put into it before it stands for the
  * stored value.
+ *
+ * Held as typed until the read, which brings them masked: a credential in a
+ * server's `args`, a URL's user info and query values, and the values of an
+ * open mapping. A save of one that could not be read back is not known again
+ * by `isSavedRead`, so the next edit of that setting is refused as a conflict.
  */
 
 import {
@@ -15,6 +20,7 @@ import {
   type DefinitionMap,
   type StagedDefinitionMap,
 } from "./agentStaging";
+import { deepEqual } from "./deepEqual";
 import { SECRET_MASK } from "./recordRows";
 import type { CatalogEntry, SettingValue } from "@/types/settings";
 
@@ -32,7 +38,7 @@ const isFields = (value: unknown): value is Fields =>
 
 /** The value a save of `sent` over `held` leaves stored, with what was typed
  *  still in it: a dropped override is its default, a built-in agent whole. */
-export function savedValue(entry: CatalogEntry | undefined, sent: unknown, held: unknown): unknown {
+function savedValue(entry: CatalogEntry | undefined, sent: unknown, held: unknown): unknown {
   if (sent === null) return entry?.default ?? null;
   if (entry?.key !== AGENT_DEFINITIONS_KEY || !isFields(sent)) return sent;
   return displayedDefinitions(
@@ -60,48 +66,132 @@ function maskedCredential(sent: Fields, held: unknown, field: string): Fields {
   return out;
 }
 
-/** The same with a server's `env` values, which are all served as the mask. */
-function maskedEntry(sent: Fields, held: unknown, field: string): Fields {
-  const out = maskedCredential(sent, held, field);
-  if (!isFields(out.env)) return out;
+/** `entry` with each `env` value `stored` holds as the mask, which is how
+ *  every one of them is served. */
+function maskedEnv(entry: Fields, stored: (name: string, value: unknown) => boolean): Fields {
+  if (!isFields(entry.env)) return entry;
   return {
-    ...out,
-    env: Object.fromEntries(Object.keys(out.env).map((name) => [name, SECRET_MASK])),
+    ...entry,
+    env: Object.fromEntries(
+      Object.entries(entry.env).map(([name, value]) => [name, stored(name, value) ? SECRET_MASK : value]),
+    ),
   };
 }
 
 /** An edit made while `sent` was being saved, over what that save stored: a
- *  credential the save carried is stored now and is not sent a second time. */
+ *  credential or an `env` value the save carried is stored now and is not
+ *  sent a second time. One typed differently since stays as typed. */
 export function editOverSaved(key: string, edit: unknown, sent: unknown): unknown {
   const field = ENTRY_CREDENTIAL[key];
   if (!field || !isFields(edit) || !isFields(sent)) return edit;
   return Object.fromEntries(
     Object.entries(edit).map(([name, one]) => {
       const saved = sent[name];
-      const carried =
-        isFields(one) && isFields(saved) && field in one && field in saved && one[field] === saved[field];
-      return [name, carried ? maskedCredential(one, saved, field) : one];
+      if (!isFields(one) || !isFields(saved)) return [name, one];
+      const carried = field in one && field in saved && one[field] === saved[field];
+      const env = isFields(saved.env) ? saved.env : {};
+      return [
+        name,
+        maskedEnv(
+          carried ? maskedCredential(one, saved, field) : one,
+          (variable, value) => variable in env && value === env[variable],
+        ),
+      ];
     }),
   );
 }
 
-/** `held` once `sent` was saved over it, as the API will serve it. Its version
- *  is still the one from before the save: only a read brings the new one. */
+/** The value of a leaf once `sent` was saved over `held`, as the API will serve it. */
+export function servedValue(entry: CatalogEntry | undefined, sent: unknown, held: unknown): unknown {
+  const value = savedValue(entry, sent, held);
+  const field = entry && ENTRY_CREDENTIAL[entry.key];
+  if (!field || sent === null || !isFields(value)) return value;
+  const before = isFields(held) ? held : {};
+  return Object.fromEntries(
+    Object.entries(value).map(([name, one]) => [
+      name,
+      isFields(one) ? maskedEnv(maskedCredential(one, before[name], field), () => true) : one,
+    ]),
+  );
+}
+
+/** `held` once `sent` was saved over it. Its version is still the one from
+ *  before the save: only a read brings the new one. */
 export function savedSetting(
   entry: CatalogEntry | undefined,
   sent: unknown,
   held: SettingValue,
 ): SettingValue {
-  let value = savedValue(entry, sent, held.value);
-  const field = entry && ENTRY_CREDENTIAL[entry.key];
-  if (field && sent !== null && isFields(value)) {
-    const before = isFields(held.value) ? held.value : {};
-    value = Object.fromEntries(
-      Object.entries(value).map(([name, one]) => [
-        name,
-        isFields(one) ? maskedEntry(one, before[name], field) : one,
-      ]),
+  return {
+    ...held,
+    value: servedValue(entry, sent, held.value),
+    source: sent === null ? "default" : "ui",
+  };
+}
+
+/** What a field that is left out says, where that is not empty, `null` or
+ *  false. The mark (`""`) is of a server's tool declarations. */
+const LEFT_OUT: Readonly<Fields> = {
+  enabled: true,
+  attck_techniques: true,
+  auth_token_source: "default",
+  "": "changes",
+};
+
+/** Fields keyed by a name somebody chose: each name says something, a `null`
+ *  one too. */
+const BY_NAME: ReadonlySet<string> = new Set(["env", "tool_facts", "chunk_boundary"]);
+
+/** Whether a field says no more than leaving it out would. */
+function saysNothing(name: string, value: unknown): boolean {
+  if (name in LEFT_OUT) return value === LEFT_OUT[name];
+  if (value === null || value === undefined || value === false || value === "") return true;
+  if (Array.isArray(value)) return value.length === 0;
+  if (!isFields(value)) return false;
+  // The only block that is served whole when nothing is said in it.
+  if (name === "sample_open") return Object.entries(value).every(([k, v]) => saysNothing(k, v));
+  return Object.entries(value).every(([k, v]) => k === "" && saysNothing(k, v));
+}
+
+/** Whether two records say the same: every field on both sides is equal, and
+ *  one that only one side names says nothing. */
+function sameRecord(a: Fields, b: Fields, byName = false): boolean {
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])].every((name) => {
+    if (!(name in a) || !(name in b)) {
+      return (!byName || name === "") && saysNothing(name, name in a ? a[name] : b[name]);
+    }
+    return sameField(name, a[name], b[name]);
+  });
+}
+
+function sameField(name: string, sent: unknown, read: unknown): boolean {
+  // An operator's tick is sent as "" and served as the launch it holds for.
+  if (name === "trust_granted_for" && sent === "" && typeof read === "string") return true;
+  if (Array.isArray(sent) && Array.isArray(read)) {
+    return (
+      sent.length === read.length && sent.every((one, i) => sameField("", one, read[i]))
     );
   }
-  return { ...held, value, source: sent === null ? "default" : "ui" };
+  if (isFields(sent) && isFields(read)) return sameRecord(sent, read, BY_NAME.has(name));
+  return deepEqual(sent, read);
+}
+
+/**
+ * Whether `read` is what a save left stored, rather than somebody else's
+ * change since. `saved` is the save in the form it is served in
+ * (`servedValue`).
+ *
+ * The API serves a map's entry with the fields the console did not name, so
+ * the entries of a map are compared field by field. A credential is the mask
+ * on both sides: one that was replaced since reads the same, and an edit that
+ * sends the mask keeps it.
+ */
+export function isSavedRead(key: string, saved: unknown, read: unknown): boolean {
+  const map = key === AGENT_DEFINITIONS_KEY || key in ENTRY_CREDENTIAL;
+  if (!map || !isFields(saved) || !isFields(read)) return deepEqual(saved, read);
+  const names = Object.keys(saved);
+  return (
+    names.length === Object.keys(read).length &&
+    names.every((name) => name in read && sameField("", saved[name], read[name]))
+  );
 }

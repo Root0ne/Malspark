@@ -103,8 +103,15 @@ function EnvMapField({
   const [seen, setSeen] = useState({ generation, env });
   if (generation !== seen.generation || !deepEqual(env, seen.env)) {
     setSeen({ generation, env });
-    // What is staged changed from outside the box, or the edit was discarded.
-    if ("error" in read || !deepEqual(read.value, env)) setText(written);
+    // A save that was answered turns the values it stored into the mask: the
+    // same variables, so text still being typed over them is kept.
+    const names = Object.keys(env);
+    const stored =
+      generation === seen.generation &&
+      names.length === Object.keys(seen.env).length &&
+      names.every((name) => name in seen.env && (env[name] === seen.env[name] || env[name] === TOKEN_MASK));
+    // Otherwise what is staged changed from outside the box, or the edit was discarded.
+    if ("error" in read ? !stored : !deepEqual(read.value, env)) setText(written);
   }
 
   const stage = (next: string) => {
