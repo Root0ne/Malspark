@@ -1,7 +1,8 @@
 """An argument that takes something about an indicator is never bound to the indicator.
 
-A lookup's hash was sent as its ``hash_type`` because the name holds the word:
-a role is read of an argument only where it can take the value itself.
+A role is read of an argument only where it can take the value itself: not of
+one whose name ends in a property (``hash_type``) or leads with an amount, and
+still of one where such a word only qualifies the value (``email_domain``).
 """
 
 from __future__ import annotations
@@ -38,6 +39,11 @@ def _proposed(schema: dict[str, Any]) -> dict[str, str]:
         ),
         (_schema("ip_count", "max_url_depth", ip_count=TEXT, max_url_depth=TEXT), {}),
         (_schema("email_address", email_address=TEXT), {}),
+        (_schema("include_hash", "num_domain", include_hash=TEXT, num_domain=TEXT), {}),
+        (_schema("email_domain", email_domain=TEXT), {"domain": "email_domain"}),
+        (_schema("mail_domain", mail_domain=TEXT), {"domain": "mail_domain"}),
+        (_schema("domain_or_email", domain_or_email=TEXT), {"domain": "domain_or_email"}),
+        (_schema("file_version_hash", file_version_hash=TEXT), {"hash": "file_version_hash"}),
         (_schema("sha256", sha256=TEXT), {"hash": "sha256"}),
         (_schema("ip_address", ip_address=TEXT), {"ip": "ip_address"}),
     ],
@@ -56,3 +62,8 @@ def test_the_role_s_own_word_comes_before_a_longer_name() -> None:
 
 def test_a_number_may_still_be_a_place_in_the_file() -> None:
     assert _proposed(_schema("address", address={"type": "integer"})) == {"address": "address"}
+
+
+def test_a_mail_address_is_no_place_in_the_file() -> None:
+    said = {"type": "string", "description": "The address to look up"}
+    assert _proposed(_schema("email", email=said)) == {}

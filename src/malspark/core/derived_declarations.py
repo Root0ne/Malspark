@@ -88,9 +88,9 @@ from malspark.core.reputation import (
     INDICATOR_ROLE_WORDS,
     NETWORK_INDICATOR_ARGUMENTS,
     NOT_INDICATOR_TYPES,
-    PROPERTY_WORDS,
     REPUTATION_ROLE,
     SHAPE_READER,
+    names_a_property,
 )
 from malspark.core.tool_declarations import (
     EXECUTES_NO,
@@ -266,11 +266,16 @@ def _plain(value: Any) -> Mapping[str, Any]:
     return {}
 
 
-def _tokens(name: str) -> frozenset[str]:
-    """A name's words: NFKC-normalised (a full-width ``ｐａｔｈ`` is ``path``), split at
-    ``_``, ``-`` and spaces, camelCase split, lowercased."""
+def _words(name: str) -> tuple[str, ...]:
+    """A name's words in order: NFKC-normalised (a full-width ``ｐａｔｈ`` is ``path``), split
+    at ``_``, ``-`` and spaces, camelCase split, lowercased."""
     spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", unicodedata.normalize("NFKC", name))
-    return frozenset(part for part in re.split(r"[_\-\s]+", spaced.lower()) if part)
+    return tuple(part for part in re.split(r"[_\-\s]+", spaced.lower()) if part)
+
+
+def _tokens(name: str) -> frozenset[str]:
+    """The words of :func:`_words`, as a set."""
+    return frozenset(_words(name))
 
 
 def _declares_itself(definition: Any) -> bool:
@@ -823,7 +828,7 @@ def _takes_no_indicator(name: str, prop: Mapping[str, Any]) -> bool:
     held = {str(kind).lower() for kind in (kinds if isinstance(kinds, list) else [kinds]) if kind}
     if held and held - {"null"} <= NOT_INDICATOR_TYPES:
         return True
-    return "enum" in prop or "const" in prop or bool(_tokens(name) & PROPERTY_WORDS)
+    return "enum" in prop or "const" in prop or names_a_property(_words(name))
 
 
 def _roles(input_schema: Any) -> tuple[dict[str, str], tuple[str, ...]]:

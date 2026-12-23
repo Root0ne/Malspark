@@ -70,7 +70,7 @@ from malspark.core.reputation import (
     INDICATOR_ROLE_WORDS,
     NETWORK_INDICATOR_ARGUMENTS,
     NOT_INDICATOR_TYPES,
-    PROPERTY_WORDS,
+    names_a_property,
 )
 from malspark.core.tool_declarations import (
     KIND_DEPENDENT_FIELDS,
@@ -455,9 +455,10 @@ def _argument_role(name: str, shape: _Shape) -> tuple[str, str, str] | None:
     indicator: one whose schema lists its values, or whose name says a
     property (``hash_type``, ``max_url_depth``). A number or a flag is no
     hash, address of a host, name or URL either; it may be a place in the file.
+    A mail address is no such place.
     """
     tokens = _tokens(name)
-    if shape.listed or PROPERTY_WORDS & set(tokens):
+    if shape.listed or names_a_property(tokens):
         return None
     counted = shape.type.lower() in NOT_INDICATOR_TYPES
     lowered = name.lower()
@@ -489,12 +490,14 @@ def _argument_role(name: str, shape: _Shape) -> tuple[str, str, str] | None:
             return "domain", HIGH, "name"
         if url_words & set(tokens) or fmt in url_formats:
             return "url", HIGH, "format" if fmt in url_formats else "name"
-    if lowered in ADDRESS_ARGUMENTS or {"addr", "address"} & set(tokens):
+    mail = bool({"email", "mail"} & set(tokens))
+    if not mail and (lowered in ADDRESS_ARGUMENTS or {"addr", "address"} & set(tokens)):
         return "address", HIGH, "name"
     if {"ea", "va"} & set(tokens):
         return "address", MEDIUM, "name"
     if (
-        "address" in words
+        not mail
+        and "address" in words
         and shape.type in ("string", "integer", "")
         and (not {"path", "file", "ip", "url", "domain"} & set(tokens))
     ):
