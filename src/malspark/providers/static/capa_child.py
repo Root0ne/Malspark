@@ -9,10 +9,10 @@ on the path), with an environment it builds rather than its own, in a run
 directory of its own, in the caller's process group. It is run by its path and
 imports nothing of ``malspark``: only the standard library and capa, so the child
 runs this tree's own code and never loads the platform, its settings or its
-credentials. Before anything else it arranges to die with its parent
-(``die_with_parent``). The answer is the document, or capa's error, as JSON,
-written beside the answer path and renamed onto it, so a child that dies
-mid-write leaves no answer rather than half of one.
+credentials. Before anything else it arranges to die with its parent, except
+on Windows (``die_with_parent``). The answer is the document, or capa's error,
+as JSON, written beside the answer path and renamed onto it, so a child that
+dies mid-write leaves no answer rather than half of one.
 
 capa API surface pinned against flare-capa 9.4.0 (the version ``uv sync
 --extra capa`` installs); a few names moved since the 7.x line this was first
@@ -172,7 +172,15 @@ def die_with_parent(parent_pid: int) -> bool:
     has already handed this process to another, and it leaves now. Without
     prctl (not Linux), it says so on stderr and a thread compares the parent
     once a second instead. Returns whether the kernel took the request.
+
+    On Windows nothing is arranged. The interpreter of a virtual environment
+    is a launcher there, which starts the real one as its own child, so the
+    parent seen here is not the process that passed its pid; and the parent's
+    pid stays the same after the parent has gone, so watching it shows
+    nothing. A capa child whose worker was killed runs to its own end there.
     """
+    if sys.platform == "win32":
+        return False
     armed = False
     if sys.platform.startswith("linux"):
         try:
