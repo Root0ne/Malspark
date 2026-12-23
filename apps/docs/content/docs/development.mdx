@@ -369,13 +369,18 @@ the workflow files themselves on every push and pull request to `main` and
 `dev`, with the `security-extended` query suite, and weekly. **Dependency
 review** blocks a pull request that introduces a dependency with a known high
 or critical vulnerability or a copyleft licence. **OpenSSF Scorecard** runs on
-`main` weekly and publishes its findings to code scanning. Dependabot opens
+`main` weekly and publishes its findings to code scanning. **Dependency audit**
+asks daily for known advisories in `dev`'s `uv.lock` (all but the ones
+`osv-scanner.toml` names with a reason) and in the console's lockfile; it is not
+a required check. **ClusterFuzzLite** runs the harnesses under `fuzz/` on pull
+requests, and every night on `main` and `dev`. Dependabot opens
 weekly update pull requests against `dev` for the uv workspace, the web
-console, the pinned GitHub Actions and the Docker base images; security
+console, the pinned GitHub Actions and the base images of the stack, the
+sidecars and the fuzz build; security
 updates arrive as soon as an advisory matches. Every action in a workflow is
 pinned to a commit with its version in a comment, which Dependabot keeps
 current. A **dependency submission** workflow posts the packages resolved in
-`uv.lock` to the dependency graph on every push to `main`, so Dependabot's
+`uv.lock`, those of every extra included, to the dependency graph on every push to `main`, so Dependabot's
 Python alerts follow the lockfile the way the console's follow
 `package-lock.json`. Secret scanning with push protection is on for the repository, and
 vulnerabilities are reported through private vulnerability reporting (see

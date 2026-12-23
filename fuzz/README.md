@@ -13,12 +13,14 @@ reports any input that breaks it.
 | `fuzz_findings_block.py` | `agents.findings_block` | an analyst's fenced findings block |
 | `fuzz_pe_image.py` | `tools.pe_image.parse` | a PE sample |
 | `fuzz_documents.py` | `tools.binary.document_info`, `archive_list` | an archive, OLE2, OOXML or PDF sample |
+| `fuzz_capture.py` | `analysis.capture_reader` | a pcap or pcapng capture, plain or gzip |
+| `fuzz_upx.py` | `tools.upx` | a UPX-packed PE sample |
 
 ## In CI
 
 ClusterFuzzLite builds the harnesses from `.clusterfuzzlite/` and runs them
 (`.github/workflows/cflite.yml`): a few minutes on every pull request that
-touches the code, and a longer batch run every night. A crash fails the pull
+touches the code, and a longer batch run every night on `main` and on `dev`. A crash fails the pull
 request's fuzzing job and is reported with the input that reproduces it.
 
 ## Locally
