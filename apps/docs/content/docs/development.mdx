@@ -317,13 +317,20 @@ runs on pushes to
 | :-- | :-- |
 | `quality` | Ruff lint, ruff format check, mypy. Every other job needs it. |
 | `semgrep` | `p/python`, `p/security-audit`, `p/typescript` and `p/react` at the pinned version, over `src/ apps/api/ services/ scripts/ apps/web/src/`. `.semgrepignore` keeps out what is not source: build output, the Playwright suite (`e2e/*.spec.ts`) and the vitest specs (`__tests__/*.test.ts`). |
-| `test-shard` | `pytest tests/ -q --tb=short` on Python 3.13, split over six parallel runners (see *Test shards* below). |
+| `test-shard` | `pytest tests/ -q --tb=short` on Python 3.13, with the extras the backend image installs (`yara`, `tools`, `capa`), split over six parallel runners (see *Test shards* below). A step first proves that those libraries import. |
 | `test-shard-map` | Fails unless the shards together collect exactly what `pytest tests/` collects. |
 | `test` | The required check *Test Suite (Python 3.13)*: passes only when every shard and the map check passed. |
 | `test-qdrant` | `tests/unit/test_qdrant_store.py` against a live Qdrant service container. |
+| `test-postgres` | `tests/postgres` and the PostgreSQL tests of the report store and the audit anchor, against the PostgreSQL image compose pins. `MALSPARK_REQUIRE_POSTGRES=1` makes an unreachable database a failure; elsewhere these tests skip. |
 | `frontend` | `tsc --noEmit`, eslint, vitest and a production `next build`. |
 | `npm-audit` | `npm audit` over the console's shipped packages; high or critical fails. Not a required check, so an advisory published overnight does not block an unrelated merge. |
 | `e2e` | Playwright, through the same `npm run test:e2e` entry point developers use. |
+
+A push to a pull request cancels the run of the push before it. A push to `dev`
+or `main` cancels nothing, so each commit there has a verdict of its own.
+
+The macOS and Windows workflows install none of the extras, so they are the jobs
+that run the paths a missing library takes.
 
 ### Test shards
 
