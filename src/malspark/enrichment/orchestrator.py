@@ -62,14 +62,50 @@ def _has_successful_rep(obj: dict[str, Any]) -> bool:
 
 # The sources asked about a row that did not answer, on the row itself.
 NOT_ANSWERED_KEY = "reputation_not_answered"
-# Whether a registry answered the row's ASN question, with an AS or without one.
+# The sources that answered that they hold no record of the row's value.
+NO_RECORD_KEY = "reputation_no_record"
+# Whether a registry answered the row's ASN question without naming an AS, or
+# referred it to a registry that is not asked.
 ASN_ASKED_KEY = "asn_asked"
 
 
 def not_answered(obj: dict[str, Any]) -> list[str]:
     """The keys of the sources that were asked about ``obj`` and did not answer."""
-    held = obj.get(NOT_ANSWERED_KEY)
+    return _keys(obj, NOT_ANSWERED_KEY)
+
+
+def no_record(obj: dict[str, Any]) -> list[str]:
+    """The keys of the sources that answered that they hold no record of ``obj``."""
+    return _keys(obj, NO_RECORD_KEY)
+
+
+def _keys(obj: dict[str, Any], name: str) -> list[str]:
+    held = obj.get(name)
     return [key for key in held if isinstance(key, str)] if isinstance(held, list) else []
+
+
+def keep_keys(obj: dict[str, Any], name: str, keys: Sequence[str]) -> None:
+    """Keep ``keys`` on ``obj`` under ``name``, which is left out where there is none."""
+    if keys:
+        obj[name] = list(keys)
+    else:
+        obj.pop(name, None)
+
+
+def calls_malicious(rep: Any) -> bool:
+    """Whether a kept record calls its value malicious.
+
+    The verdict stored with it says so; where none is stored (its source
+    declares no threshold, or the record is stale), a count of malicious
+    findings above zero does.
+    """
+    if not isinstance(rep, dict):
+        return False
+    verdict = rep.get("malicious_verdict")
+    if isinstance(verdict, bool):
+        return verdict
+    count = rep.get("malicious")
+    return isinstance(count, int | float) and not isinstance(count, bool) and count > 0
 
 
 def reputation_settled(obj: dict[str, Any]) -> bool:
@@ -82,7 +118,7 @@ def reputation_settled(obj: dict[str, Any]) -> bool:
 
 
 def asn_settled(obj: dict[str, Any]) -> bool:
-    """Whether the row's ASN question needs no asking: an AS, or an answer that names none."""
+    """Whether the row's ASN question needs no asking: an AS, or :data:`ASN_ASKED_KEY`."""
     return bool(obj.get("asn") or obj.get(ASN_ASKED_KEY))
 
 
@@ -262,54 +298,70 @@ async def _ask_reputation(
     kind: str,
     value: str,
 ) -> None:
-    """Keep the first record a source gives, and note each source that did not answer.
+    """Keep the first record a source gives, and note what each other source said.
+
+    Which did not answer and which hold no record are kept on the row.
 
     A row that holds a record is asked about only at the sources that owe an
     answer, each of them. The first record replaces the held one, and a later
     one only where it calls the value malicious; nothing replaces a record
-    that does, unless it does too. A source that owes an answer and is not
-    asked now (no longer in force) stays named.
+    that does (:func:`calls_malicious`), unless it does too. A source that owes
+    an answer and is not asked now (no longer in force, not one that can be
+    asked, or after the one whose record was kept) stays named.
     """
     had = _has_successful_rep(row)
-    asked = _still_to_ask(row, sources)
-    silent = [key for key in not_answered(row) if key not in {s.key for s in asked}] if had else []
+    asked: set[str] = set()
+    silent: list[str] = []
+    empty: list[str] = []
     replaced = False
-    for source in asked:
+    for source in _still_to_ask(row, sources):
         said = await asker.answer(source, kind, value)
+        if said.state == "not_asked":
+            continue
+        asked.add(source.key)
         if said.state == "not_answered":
             silent.append(source.key)
+        elif said.state == "no_record":
+            empty.append(source.key)
         if said.record is None:
             continue
-        malicious = declared_verdict(said.record, source.source) is True
-        called_so = had and (row.get("reputation") or {}).get("malicious_verdict") is True
-        if malicious or not (called_so or replaced):
-            _keep(row, (source, said.record))
+        rep = _judged(said.record, source)
+        held_malicious = had and calls_malicious(row.get("reputation"))
+        if calls_malicious(rep) or not (held_malicious or replaced):
+            _keep(row, rep)
             replaced = True
         if not had:
             break
-    if silent:
-        row[NOT_ANSWERED_KEY] = silent
-    else:
-        row.pop(NOT_ANSWERED_KEY, None)
+    for name, before, now in (
+        (NOT_ANSWERED_KEY, not_answered(row), silent),
+        (NO_RECORD_KEY, no_record(row), empty),
+    ):
+        keep_keys(row, name, [*(key for key in before if key not in asked), *now])
 
 
-def _keep(row: dict[str, Any], found: tuple[ReadySource, dict[str, Any]]) -> None:
-    source, rep = found
+def _judged(rep: dict[str, Any], source: ReadySource) -> dict[str, Any]:
+    """``rep`` with its age and its source's declared verdict (``malicious_when``) on it.
+
+    The verdict is stored with the record, so a reader shows what the source
+    called it and does not guess from the figures. Absent where the source
+    declares none or the record holds no count it reads: unknown is not "not
+    malicious".
+    """
     annotate_age(rep, source.source)
-    _carry_seeded_context(row.get("reputation"), rep)
-    # The source's declared verdict (``malicious_when``) is stored with the
-    # record, so a reader shows what the source called it and does not guess
-    # from the figures. Absent where the source declares none or the record
-    # holds no count it reads: unknown is not "not malicious".
     verdict = declared_verdict(rep, source.source)
     if verdict is None:
         rep.pop("malicious_verdict", None)
     else:
         rep["malicious_verdict"] = verdict
+    return rep
+
+
+def _keep(row: dict[str, Any], rep: dict[str, Any]) -> None:
+    _carry_seeded_context(row.get("reputation"), rep)
     row["reputation"] = rep
     # Feed verified reputation back into the heuristic suspicion flag so an
     # enriched-malicious indicator is not stuck at is_suspicious=False.
-    if verdict is True:
+    if rep.get("malicious_verdict") is True:
         row["is_suspicious"] = True
 
 

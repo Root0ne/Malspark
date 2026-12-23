@@ -23,6 +23,7 @@ import {
   hostRows,
   hostSource,
   hostSuspicious,
+  hostWithoutReputation,
   sourceExplanation,
   urlHost,
   type HostRow,
@@ -117,7 +118,7 @@ export default function NetworkContent({ report }: { report: ReportDetailDTO }) 
                   </td>
                   <td className="px-4 py-2 align-top text-xs text-text-secondary">{row.requests.length || "-"}</td>
                   <td className="px-4 py-2 align-top">
-                    <ReputationPill rep={hostReputation(row)} silent={hostNotAnswered(row)} />
+                    <ReputationPill row={row} />
                   </td>
                   <td className="px-4 py-2 align-top">
                     <SourceWord source={hostSource(row)} />
@@ -339,7 +340,7 @@ function HostDetail({ row }: { row: HostRow }) {
       <div className="flex flex-wrap items-center gap-1.5">
         <Flag tone="neutral">{hostLabel(row)}</Flag>
         {hostSuspicious(row) && <Flag tone="red">Suspicious</Flag>}
-        <ReputationPill rep={rep} silent={hostNotAnswered(row)} />
+        <ReputationPill row={row} />
         <SourceWord source={source} />
       </div>
       {hostMarks(row) && (
@@ -478,13 +479,16 @@ function SourceWord({ source }: { source: string | null }) {
  * neutral tone: whether the source calls the endpoint malicious is its own
  * declared rule, which the row's suspicious flag already carries
  * (`endpointReputation`). A source that was asked and did not answer is named
- * beside it (`silent`); a host nobody looked up says so. */
-function ReputationPill({ rep, silent }: { rep: Record<string, unknown> | null; silent: string[] }) {
+ * beside it; a host with no record says what is known instead
+ * (`hostWithoutReputation`). */
+function ReputationPill({ row }: { row: HostRow }) {
+  const rep = hostReputation(row);
+  const silent = hostNotAnswered(row);
   const badge = rep ? endpointReputation(rep) : null;
   const unanswered = silent.length > 0 && (
     <span className="text-xs text-text-muted">{silent.join(", ")} did not answer</span>
   );
-  if (!rep || !badge) return unanswered || <span className="text-xs text-text-muted">Not looked up</span>;
+  if (!rep || !badge) return <span className="text-xs text-text-muted">{hostWithoutReputation(row)}</span>;
   const verdict = verdictWords(badge.verdict);
   const pill = (
     <span

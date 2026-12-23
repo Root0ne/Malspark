@@ -5959,22 +5959,32 @@ def _reputations(report: MalwareReport) -> dict[str, str]:
     every such cell was printed from; any other record of such a report, one
     a later enrichment wrote among them, is printed by its counts. The sources
     that were asked and did not answer are named in the cell, beside a record
-    of another source and where there is none.
+    of another source and where there is none; those that hold no record are
+    named where no source gave one.
     """
     out: dict[str, str] = {}
     net = report.network
     if net is None:
         return out
-    rows = [(d.fqdn, d.reputation, d.reputation_not_answered) for d in net.domains] + [
-        (ip.address, ip.reputation, ip.reputation_not_answered) for ip in net.ips
+    rows = [
+        (d.fqdn, d.reputation, d.reputation_not_answered, d.reputation_no_record)
+        for d in net.domains
+    ] + [
+        (ip.address, ip.reputation, ip.reputation_not_answered, ip.reputation_no_record)
+        for ip in net.ips
     ]
-    for value, rep, silent in rows:
+    for value, rep, silent, empty in rows:
         key = value.strip().lower().rstrip(".")
         unanswered = "; ".join(
             f"{_inline_safe(name, pipes=False)} did not answer" for name in silent
         )
-        if unanswered:
-            out[key] = unanswered
+        nothing_held = (
+            ""
+            if isinstance(rep, dict) and rep.get("source")
+            else "; ".join(f"{_inline_safe(name, pipes=False)} holds no record" for name in empty)
+        )
+        if unanswered or nothing_held:
+            out[key] = "; ".join(part for part in (nothing_held, unanswered) if part)
         if not isinstance(rep, dict) or "malicious" not in rep:
             continue
         held = [_held_count(rep.get(k)) for k in _NETWORK_COUNTS]

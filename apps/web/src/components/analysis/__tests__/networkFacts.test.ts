@@ -3,7 +3,14 @@ import { describe, expect, it } from "vitest";
 import type { MalwareReport, NetworkDomain, NetworkIOCs, NetworkIP } from "@/types/malware-report";
 import { relatedFindings } from "../iocList";
 import { domainFacts, endpointCounts, formValues, ipFacts, networkCounts, valueKey } from "../networkFacts";
-import { hostLabel, hostNotAnswered, hostReading, hostRows, hostSuspicious } from "../networkView";
+import {
+  hostLabel,
+  hostNotAnswered,
+  hostReading,
+  hostRows,
+  hostSuspicious,
+  hostWithoutReputation,
+} from "../networkView";
 
 function ip(over: Partial<NetworkIP> = {}): NetworkIP {
   return {
@@ -196,5 +203,23 @@ describe("the reputation sources that did not answer about a host", () => {
     } as unknown as NetworkIOCs;
     const named = Object.fromEntries(hostRows(net).map((row) => [row.host, hostNotAnswered(row)]));
     expect(named).toEqual({ "c2.example": ["first", "second"], "203.0.113.7": ["first"], "203.0.113.8": [] });
+  });
+});
+
+describe("a host no source gave a reputation record for", () => {
+  const words = (over: Partial<NetworkIP>) => {
+    const [row] = hostRows({ domains: [], ips: [ip(over)] } as unknown as NetworkIOCs);
+    return hostWithoutReputation(row);
+  };
+
+  it("names the sources that hold none and those that did not answer", () => {
+    expect(words({ reputation_no_record: ["first"] })).toBe("No record: first");
+    expect(words({ reputation_no_record: ["first"], reputation_not_answered: ["second"] })).toBe(
+      "No record: first; second did not answer",
+    );
+  });
+
+  it("says it was not looked up where the row names no source", () => {
+    expect(words({})).toBe("Not looked up");
   });
 });

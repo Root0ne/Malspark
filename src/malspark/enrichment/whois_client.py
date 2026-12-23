@@ -78,8 +78,8 @@ class WhoisClient:
     def __init__(self, http: httpx.AsyncClient, on_ask: Any = None) -> None:
         self._http = http
         self._on_ask = on_ask
-        # The addresses a registry answered about, with an AS or without one:
-        # an answer that names none is not asked for again.
+        # The addresses a registry answered about, with an AS or without one,
+        # or referred to a registry that is not asked: neither is asked again.
         self.asn_answered: set[str] = set()
 
     async def asn_lookup(self, address: str) -> str | None:
@@ -111,21 +111,23 @@ class WhoisClient:
             settle_asked(settle, False)
             logger.warning("WhoisClient: RDAP fallback failed: %s", exc)
             return None
-        # An error status is no answer about the address, though it arrived; a
-        # 404 is one (the registry holds nothing on it), and so is a referral,
-        # which is not followed.
-        answered = resp.status_code < 400 or resp.status_code == 404
+        # An error status, or a body that is no JSON object (a maintenance
+        # page), is no answer about the address, though it arrived; a 404 is
+        # one (the registry holds nothing on it), and so is a referral, which
+        # is not followed.
+        status = int(resp.status_code)
+        data: Any = None
+        if status < 300:
+            try:
+                data = resp.json()
+            except ValueError:
+                pass
+        answered = isinstance(data, dict) or 300 <= status < 400 or status == 404
         settle_asked(settle, answered, errored=not answered)
         if not answered:
-            logger.warning("WhoisClient: RDAP answered HTTP %d.", int(resp.status_code))
+            logger.warning("WhoisClient: RDAP gave no answer to read (HTTP %d).", status)
             return None
         self.asn_answered.add(address)
-        if resp.status_code == 404:
-            return None
-        try:
-            data = resp.json()
-        except ValueError:
-            return None
         if not isinstance(data, dict):
             return None
         autnum = _find_first_autnum(data)
@@ -190,7 +192,7 @@ class WhoisClient:
 def _is_public_ip(address: str) -> bool:
     """Whether an address is one a registry or a GeoIP database can say something about.
 
-    Private, loopback, link-local, multicast, reserved and unspecified
+    Private, loopback, link-local, site-local, multicast, reserved and unspecified
     addresses are refused, and every other one the platform counts as local
     (``core.host_locality.local_address``: shared address space, and an IPv6
     address that carries a local IPv4 one): a lookup of one answers nothing
@@ -205,6 +207,7 @@ def _is_public_ip(address: str) -> bool:
         ip.is_private
         or ip.is_loopback
         or ip.is_link_local
+        or getattr(ip, "is_site_local", False)
         or ip.is_multicast
         or ip.is_reserved
         or ip.is_unspecified
