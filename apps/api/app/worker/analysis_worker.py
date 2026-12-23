@@ -208,7 +208,25 @@ def build_job_settings(
     problem = role_block_problem(settings)
     if problem:
         raise JobSettingsRefused({"llm.provider": problem})
+    if (job_config or {}).get("max_iterations") is not None:
+        limit_every_debate(settings)
     return settings
+
+
+def limit_every_debate(settings: _CoreSettings) -> None:
+    """The settings' round limit on each debate stage of the job's team with options of its own.
+
+    A stage without options reads ``negotiation.max_iterations`` itself; one
+    with options reads its own ``max_rounds``, which a limit the job was
+    submitted with outranks. The stage's other options stand.
+    """
+    from malspark.agents.composition import active_profile
+
+    for stage in active_profile(settings).stages:
+        if stage.debate is not None:
+            stage.debate = stage.debate.model_copy(
+                update={"max_rounds": settings.negotiation.max_iterations}
+            )
 
 
 def job_launch_arguments(job_config: Mapping[str, Any] | None) -> str:
