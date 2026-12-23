@@ -1051,7 +1051,7 @@ A check that raised on an answer. Its findings are missing from the run, and the
 
 ### `verdict.agent_ceiling`
 
-What is recorded when the judge's own ceiling (`llm.agents.judge`) refused the verdict call: no answer, as with a timeout, so nothing is asked again and the verdict is this pipeline's own fallback bundle. The row's message is the ceiling's sentence; the degradation reason naming the agent and its ceiling comes from the spend meter (`SpendMeter.agent_reasons`).
+What is recorded when a spend ceiling refused the verdict call, the judge's own (`llm.agents.judge`) or the job's: no answer, as with a timeout, so nothing is asked again and the verdict is this pipeline's own fallback bundle. The row's message is the ceiling's sentence; the degradation reason naming the ceiling comes from the spend meter (`SpendMeter.agent_reasons` and `SpendMeter.reason`).
 
 - **Raised at** `malspark.agents.judge_agent:JudgeAgent.give_verdict`
 - **Passes on** `malspark.pipeline.nodes:make_judge_node.node_fn`
@@ -1084,9 +1084,9 @@ A leaf of the judge's assessment written in a type it does not take, and with on
 
 ### `verdict.assessment_relocated`
 
-No comment names its meaning; the message at `malspark.agents.judge_postprocess:lift_misplaced_extensions` reads: "\<ASSESSMENT_PROPERTY> was written inside objects\[\<index>\] and belongs beside the list; it was moved there unchanged and read from there. Write it as a sibling of "objects" next time."
+No comment names its meaning; the message at `malspark.agents.judge_agent:JudgeAgent._put_verdict` reads: "The verdict \<word> was written \<where_from> and belongs in \<ASSESSMENT_PROPERTY>; it was read from there unchanged."
 
-- **Raised at** `malspark.agents.judge_postprocess:lift_misplaced_extensions`
+- **Raised at** `malspark.agents.judge_agent:JudgeAgent._put_verdict`, `malspark.agents.judge_postprocess:lift_misplaced_extensions`
 - **Constant** `malspark.agents.judge_postprocess:ASSESSMENT_RELOCATED_CODE`
 - **Docs** [Validation loops](/docs/architecture/validation-loops/)
 
@@ -1096,7 +1096,7 @@ A leaf of the judge's assessment that cannot be read in the type it takes. Left 
 
 - **Raised at** `malspark.agents.judge_postprocess:assessment_rows`
 - **Constant** `malspark.agents.judge_postprocess:ASSESSMENT_UNREADABLE_CODE`
-- **Docs** none
+- **Docs** [Validation loops](/docs/architecture/validation-loops/)
 
 ### `verdict.cut_at_output_cap`
 
@@ -1125,7 +1125,7 @@ No comment names its meaning; the message at `malspark.agents.judge_agent:JudgeA
 
 ### `verdict.retry_failed`
 
-What is recorded when the judge's one retry failed — it timed out, answered prose, or answered JSON that was not a bundle — after a first answer that was a bundle. The first bundle is kept, with what was still wrong with it: a failed correction says nothing about the sample, and a valid verdict replaced by the text fallback or by a timeout published what the judge never wrote. The row says the retry was spent and how it failed.
+What is recorded when the judge's one retry gave nothing to replace its first answer with — it timed out, raised, was refused by a spend ceiling, did not fit the window and was not sent, answered prose or JSON that was not a bundle, or stated no verdict where the first answer states one. The first answer is kept, with what was still wrong with it: a failed correction says nothing about the sample, and a stated verdict replaced by the text fallback, by a timeout or by a reading of the objects published what the judge never wrote. The row says how the retry failed.
 
 - **Raised at** `malspark.agents.judge_agent:JudgeAgent.give_verdict`
 - **Constant** `malspark.agents.judge_agent:VERDICT_RETRY_FAILED_CODE`
@@ -1158,9 +1158,9 @@ An entry id the judge's verdict names, in its assessment or any object, that the
 
 ### `verdict.unrecognised`
 
-No comment names its meaning; the message at `malspark.pipeline.validation:stated_verdict_violations` reads: "x_malspark_assessment.verdict says \<written>, which is not one of \<listed>. Answer with exactly one of those three words and nothing else — no qualifier, no parenthesis, no sentence; put anything you want to qualify it with in severity.rationale. Until it is one of them this run publishes \<INCONCLUSIVE_VERDICT> and no confidence, and your own answer is printed beside it."
+No comment names its meaning; the message at `malspark.agents.judge_agent:JudgeAgent.give_verdict._keep` reads: "\<own>; the verdict its first answer states is published."
 
-- **Raised at** `malspark.pipeline.validation:stated_verdict_violations`
+- **Raised at** `malspark.agents.judge_agent:JudgeAgent.give_verdict._keep`, `malspark.pipeline.validation:stated_verdict_violations`
 - **Constant** `malspark.pipeline.validation:UNRECOGNISED_VERDICT_CODE`
 - **Docs** [Validation loops](/docs/architecture/validation-loops/)
 

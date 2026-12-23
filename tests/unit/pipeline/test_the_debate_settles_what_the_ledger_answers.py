@@ -39,7 +39,7 @@ from malspark.agents.evidence_recorder import (
 )
 from malspark.agents.judge_agent import _last_ledger_facts
 from malspark.analysis.run_summary import RunSummaryBuilder
-from malspark.pipeline.claim_drops import unchanged_in_substance
+from malspark.pipeline.claim_drops import changed_anywhere, unchanged_in_substance
 from malspark.pipeline.debate_facts import (
     LEDGER_STATED_HEAD,
     fact_atoms,
@@ -193,6 +193,7 @@ class TestALineTheLedgerStates:
             "discussion_history": [earlier],
             "evidence_ledger": [SCAN],
             "isr_reports": {},
+            "revision_rounds": [{"round": 1, "revised": [AGENTS[0]]}],
         }
         stated = _ledger_stated_lines(state, AGENTS, now)  # type: ignore[arg-type]
         assert [line for line, _facts in stated] == [REWORDED_LINE]
@@ -270,7 +271,7 @@ class TestTheDebateEndsWhenTheLedgerStatedEveryBlockingLine:
             "discussion_history": [first, second],
             "evidence_ledger": [SCAN],
             "isr_reports": {},
-            "revision_rounds": [],
+            "revision_rounds": [{"round": 1, "revised": [AGENTS[0]]}],
         }
         assert debate_route(state, max_rounds=5) == ("revision", NO_CONSENSUS)
         second.ledger_stated = [
@@ -293,10 +294,38 @@ def _isr(*claims: ClaimEvidence) -> AgentISR:
 
 
 class TestARoundOfWordingOnly:
-    def test_a_reordering_punctuation_or_stopwords_are_unchanged(self) -> None:
-        before = _isr(_claim("Routine 0x1400 decodes 57 blobs with key 'k7q2'."))
-        after = _isr(_claim("With the key 'k7q2', the routine 0x1400 decodes the 57 blobs"))
+    def test_punctuation_stopwords_or_the_order_of_the_claims_are_unchanged(self) -> None:
+        first = "Routine 0x1400 decodes 57 blobs with key 'k7q2'."
+        before = _isr(_claim(first), _claim("The file is a DLL."))
+        after = _isr(
+            _claim("The file is a DLL"),
+            _claim("The routine 0x1400 decodes the 57 blobs, with the key 'k7q2'"),
+        )
         assert unchanged_in_substance(before, after)
+        assert not changed_anywhere(before, after)
+
+    @pytest.mark.parametrize(
+        ("before", "after"),
+        [
+            (
+                "svchost.exe injects code into explorer.exe",
+                "explorer.exe injects code into svchost.exe",
+            ),
+            ("The sample is packed, not signed", "The sample is signed, not packed"),
+            (
+                "The process was created by explorer.exe",
+                "The process created explorer.exe",
+            ),
+            ("The loader reads from a.dat", "The loader reads a.dat"),
+            ("writes 3 files and reads 5 keys", "writes 5 files and reads 3 keys"),
+            # Another order of the same statement costs a round: which orders
+            # mean the same is not for a word list to say.
+            ("Decodes the blobs with the key", "With the key decodes the blobs"),
+        ],
+    )
+    def test_another_word_order_or_direction_is_a_change(self, before: str, after: str) -> None:
+        assert not unchanged_in_substance(_isr(_claim(before)), _isr(_claim(after)))
+        assert changed_anywhere(_isr(_claim(before)), _isr(_claim(after)))
 
     def test_a_tense_of_be_have_or_do_is_wording(self) -> None:
         assert unchanged_in_substance(
@@ -356,10 +385,10 @@ class TestARoundOfWordingOnly:
     def test_a_confidence_beyond_its_step_is_a_change(self) -> None:
         before = _isr(_claim("Routine 0x1400 decodes the blobs.", confidence=0.7))
         assert not unchanged_in_substance(
-            before, _isr(_claim("The blobs, routine 0x1400 decodes.", confidence=0.5))
+            before, _isr(_claim("The routine 0x1400 decodes blobs.", confidence=0.5))
         )
         assert unchanged_in_substance(
-            before, _isr(_claim("The blobs, routine 0x1400 decodes.", confidence=0.71))
+            before, _isr(_claim("The routine 0x1400 decodes blobs.", confidence=0.71))
         )
 
     def test_an_answer_with_no_claim_is_never_reworded(self) -> None:

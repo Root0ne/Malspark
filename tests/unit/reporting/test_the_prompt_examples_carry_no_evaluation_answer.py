@@ -182,6 +182,7 @@ from malspark.pipeline.debate_facts import (
 from malspark.pipeline.evidence_summary import summarise
 from malspark.pipeline.exit_branches import exit_branches
 from malspark.pipeline.mediation_models import (
+    AGREEMENT_UNREADABLE_NOTE,
     CONTRADICTIONS_BLOCK_MISSING_NOTE,
     CONTRADICTIONS_BLOCK_MIXED_NOTE,
     MediatorVerdict,
@@ -1854,6 +1855,7 @@ PROMPTS: dict[str, str] = {
             MEDIATOR_HUMAN_CLOSING,
             CONTRADICTIONS_BLOCK_MISSING_NOTE,
             CONTRADICTIONS_BLOCK_MIXED_NOTE,
+            AGREEMENT_UNREADABLE_NOTE,
         ]
     ),
     "a mediation round whose mediator wrote no answer": " ".join(

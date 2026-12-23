@@ -1250,6 +1250,7 @@ class MalsparkApp:
             "iteration_count": 0,
             "is_consensus": False,
             "consensus_applicable": True,
+            "debate_ended_at_ceiling": False,
             "final_decision": None,
             "judge_report": None,
             "stix_output": None,

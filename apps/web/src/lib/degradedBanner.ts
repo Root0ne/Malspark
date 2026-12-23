@@ -30,7 +30,8 @@ const ABOUT_THE_CONFIDENCE: Record<VerdictReading, string> = {
     "the judge's and no confidence is published for it.",
   unstated:
     "The judge stated no verdict, so the verdict above was read from the objects in " +
-    "its bundle and no confidence is published for it.",
+    "its bundle, or is the inconclusive one where they decide nothing, and no confidence " +
+    "is published for it.",
   fallback:
     "The judge did not answer with a bundle, so the verdict above was not one it " +
     "expressed and no confidence is published for it.",

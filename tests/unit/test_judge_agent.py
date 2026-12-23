@@ -116,7 +116,12 @@ class TestJudgeAgentMediate:
 
         with (
             patch.object(judge, "_initialize_mcp_client"),
-            patch.object(judge, "execute_tool_loop", return_value="Full agreement."),
+            patch.object(
+                judge,
+                "execute_tool_loop",
+                return_value="Full agreement.\nCONTRADICTIONS: NONE\n"
+                f"agreement_confidence: {CONSENSUS_THRESHOLD}",
+            ),
             patch.object(judge, "_fallback_mediate", return_value=verdict),
         ):
             mock_llm.with_structured_output.side_effect = Exception("force fallback")
@@ -137,7 +142,12 @@ class TestJudgeAgentMediate:
 
         with (
             patch.object(judge, "_initialize_mcp_client"),
-            patch.object(judge, "execute_tool_loop", return_value="Unresolved."),
+            patch.object(
+                judge,
+                "execute_tool_loop",
+                return_value="Unresolved.\nCONTRADICTIONS:\n- Major contradiction\n"
+                f"agreement_confidence: {CONSENSUS_THRESHOLD - 0.01}",
+            ),
             patch.object(judge, "_fallback_mediate", return_value=verdict),
         ):
             mock_llm.with_structured_output.side_effect = Exception("force fallback")
@@ -154,7 +164,11 @@ class TestJudgeAgentMediate:
 
         with (
             patch.object(judge, "_initialize_mcp_client"),
-            patch.object(judge, "execute_tool_loop", return_value="Ok."),
+            patch.object(
+                judge,
+                "execute_tool_loop",
+                return_value="Ok.\nCONTRADICTIONS: NONE\nagreement_confidence: 0.9",
+            ),
             patch.object(judge, "_fallback_mediate", return_value=verdict),
         ):
             mock_llm.with_structured_output.side_effect = Exception("force fallback")
@@ -174,7 +188,12 @@ class TestJudgeAgentMediate:
 
         with (
             patch.object(judge, "_initialize_mcp_client"),
-            patch.object(judge, "execute_tool_loop", return_value="Partial."),
+            patch.object(
+                judge,
+                "execute_tool_loop",
+                return_value="Partial.\nCONTRADICTIONS: NONE\n"
+                f"agreement_confidence: {expected_confidence}",
+            ),
             patch.object(judge, "_fallback_mediate", return_value=verdict),
         ):
             mock_llm.with_structured_output.side_effect = Exception("force fallback")

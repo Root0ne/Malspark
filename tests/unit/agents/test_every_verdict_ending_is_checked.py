@@ -150,7 +150,10 @@ class TestTheBenignDirection:
 
     @pytest.mark.asyncio
     async def test_a_bundle_the_judge_stood_by(self) -> None:
-        answer = _bundle_json(malware=False)
+        # Benign is only ever a stated verdict: an empty object set decides none.
+        stated = json.loads(_bundle_json(malware=False))
+        stated["x_malspark_assessment"]["verdict"] = "Benign"
+        answer = json.dumps(stated)
         verdict = await _verdict(answer, answer)
 
         assert decide_from_bundle(verdict.bundle) == "Benign"

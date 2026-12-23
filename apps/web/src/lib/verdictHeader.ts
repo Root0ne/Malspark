@@ -159,8 +159,8 @@ const READING_NOTES: Partial<Record<VerdictReading, string>> = {
     "the degraded-run reasons, and no confidence is published for it.",
   unstated:
     "The judge stated no verdict, so the verdict above was read from the " +
-    "objects in its bundle rather than from anything it said, and no " +
-    "confidence is published for it.",
+    "objects in its bundle, or is the inconclusive one where they decide " +
+    "nothing, and no confidence is published for it.",
   fallback:
     "The judge did not answer with a bundle, so the verdict above was read " +
     "out of its text, or written by the pipeline when there was no text to " +
