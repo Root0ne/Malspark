@@ -23,4 +23,9 @@
 - **A connection test refuses an address HTTP clients may read differently** (one that
   cannot be parsed, or holds a backslash, white space or a control character) before
   it sends the stored credential.
+- **A path of the REST sandbox no longer changes the host.** A status, report or
+  capture path that would send the credential to another host than the base URL's is
+  refused by the connection test and the job, with the setting's name; so is a submit
+  path, unless it is a whole address of its own. The test now asks the address a job
+  polls where the path has no leading `/`.
 - **The job, sample and report lists read only the columns they show.**

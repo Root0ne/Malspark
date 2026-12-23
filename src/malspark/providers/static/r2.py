@@ -428,7 +428,7 @@ class R2StaticProvider(GenericMCPStaticProvider):
         r2 = cfg.static.r2
         handle = ServerHandle(
             "r2",
-            MCPServerConfig.model_validate({**r2.model_dump(), "command": r2.binary_path}),
+            MCPServerConfig.model_validate({**r2.model_dump(), "command": r2.launched_command()}),
         )
         provider = cls(handle, label="radare2 MCP", prompt_lead_text=cls.R2_LEAD)
         provider._regard(cfg)

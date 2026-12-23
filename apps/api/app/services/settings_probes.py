@@ -1104,9 +1104,9 @@ def staged_destinations(staged: dict[str, Any], stored: dict[str, Any]) -> Desti
     stored settings do not hold: a setting of its own that names one, and, inside
     a composite (a tool server, an enrichment source, an agent's model), every
     field that differs from the stored entry's and is one a request goes to
-    (:func:`_a_request_goes_to`) or holds an address. A server's staged command
-    line is a destination too, with its credentials masked. ``staged`` is what
-    :func:`staged_as_stored` answered.
+    (:func:`_a_request_goes_to`) or holds an address. A staged command line, a
+    server's or a provider's own block's, is a destination too, with its
+    credentials masked. ``staged`` is what :func:`staged_as_stored` answered.
 
     A value may be a credential just typed in, so one whose name says so is never
     read as an address. An environment variable is named by the operator, not by
@@ -1153,13 +1153,13 @@ def staged_destinations(staged: dict[str, Any], stored: dict[str, Any]) -> Desti
                     endpoints.append(item)
                 elif variable or not _never_called(key, path):
                     endpoints.extend(map(address_label, _addresses_in(item)))
+    launched = _provider_launches(staged, stored)
+    for name, entry in servers.items() if isinstance(servers, dict) else ():
+        if isinstance(entry, dict):
+            launched.append((entry, _mapping(current[SERVER_MAP_KEY].get(name))))
     commands: list[str] = []
     variables: set[str] = set()
-    for name, entry in servers.items() if isinstance(servers, dict) else ():
-        held = current[SERVER_MAP_KEY].get(name)
-        before = held if isinstance(held, dict) else {}
-        if not isinstance(entry, dict):
-            continue
+    for entry, before in launched:
         # A field the entry leaves out is the stored one's (``_merge_server_entry``).
         env_before = _mapping(before.get("env"))
         env = _mapping(entry.get("env", env_before))
@@ -1178,6 +1178,55 @@ def staged_destinations(staged: dict[str, Any], stored: dict[str, Any]) -> Desti
     return Destinations(
         sorted({label for label in endpoints if label}), sorted(set(commands)), sorted(variables)
     )
+
+
+def _provider_launches(
+    staged: dict[str, Any], stored: dict[str, Any]
+) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    """What each provider's own server block the staged values touch is started with.
+
+    Each as a tool server's entry, staged and stored, read from the settings the
+    test is built from. Values the settings model refuses start nothing.
+    """
+    from malspark.core.tool_declarations import block_at, provider_blocks
+
+    from app.services.server_map import env_under_current_names
+
+    paths = [
+        path
+        for path in sorted(set(provider_blocks().values()))
+        if any(f"{key}.".startswith(f"core.{path}.") for key in staged)
+    ]
+    if not paths:
+        return []
+
+    def _entries(values: dict[str, Any]) -> list[dict[str, Any]]:
+        try:
+            core = candidate_settings(values, stored)
+        except (ValueError, ValidationError):
+            return [{} for _ in paths]
+        entries = []
+        for path in paths:
+            try:
+                block = block_at(core, path)
+            except AttributeError:
+                block = None
+            command = getattr(block, "launched_command", None)
+            entries.append(
+                {
+                    "command": command() if command is not None else "",
+                    "args": list(getattr(block, "args", None) or []),
+                    "env": env_under_current_names(dict(getattr(block, "env", None) or {})),
+                    "auth_token": _unwrap(getattr(block, "auth_token", "")),
+                }
+            )
+        return entries
+
+    return [
+        (entry, before)
+        for entry, before in zip(_entries(staged), _entries({}), strict=True)
+        if entry
+    ]
 
 
 def _shown_line(
@@ -1282,8 +1331,9 @@ def _never_called(key: str, path: tuple[str, ...]) -> bool:
     """
     if key == SERVER_MAP_KEY:
         return path[1:] != ("url",) and not {*path[1:2]} & {*_LAUNCH_FIELDS}
+    whole = ".".join((key, *path))
     leaf = key.rsplit(".", 1)[-1]
-    return _PRINTED_LINKS in (leaf, *path[-1:]) or key.startswith(_PATH_EXPRESSIONS)
+    return _PRINTED_LINKS in (leaf, *path[-1:]) or whole.startswith(_PATH_EXPRESSIONS)
 
 
 def _a_request_goes_to(key: str, path: tuple[str, ...]) -> bool:

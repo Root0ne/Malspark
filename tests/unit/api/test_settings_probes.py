@@ -1128,6 +1128,36 @@ async def test_rest_probe_reports_a_connection_error_legibly(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("path", "asked"),
+    [
+        ("@elsewhere.example.test/{task_id}", []),
+        (".elsewhere.example.test/{task_id}", []),
+        ("/samples/{task_id}", ["https://xyz.example/samples/probe"]),
+    ],
+)
+async def test_a_staged_status_path_never_takes_the_stored_token_to_another_host(
+    monkeypatch, path, asked
+):
+    heard = []
+
+    def _answer(request: httpx.Request) -> httpx.Response:
+        heard.append(str(request.url))
+        return httpx.Response(404)
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda **kw: real(**{**kw, "transport": httpx.MockTransport(_answer)}),
+    )
+    stored = _rest(**{"base_url": "https://xyz.example", "auth.token": "s3cr3t-token"})
+    r = await probes.run_probe("rest", _rest(**{"status.path": path}), stored)
+    assert heard == asked and r.ok is bool(asked)
+    assert asked or "sandbox.rest.status.path" in r.detail
+
+
+@pytest.mark.asyncio
 async def test_rest_probe_reports_a_bad_mapping_path_naming_the_channel():
     r = await probes.run_probe(
         "rest", _rest(**{"base_url": "https://xyz.example/api", "mapping.dns": "$[["}), {}

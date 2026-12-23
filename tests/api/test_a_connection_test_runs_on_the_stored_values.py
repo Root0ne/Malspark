@@ -280,6 +280,8 @@ def test_a_server_s_reference_link_is_neither_refused_nor_an_address_of_the_test
     ("key", "value"),
     [
         (HOSTS_KEY, HOSTS),
+        ("core.sandbox.rest.mapping", {"hosts": HOSTS}),
+        ("core.sandbox.rest", {"mapping": {"hosts": HOSTS, "http": "$.a[?(@.u == 'http://x')]"}}),
         ("core.static.r2", {"reference_urls": [LINK]}),
         ("core.reporting.reference_urls", [{"url": LINK, "source": "portal"}]),
     ],
@@ -294,6 +296,7 @@ def test_a_path_expression_and_a_printed_link_are_no_address(key: str, value: An
     ("key", "value"),
     [
         ("core.sandbox.rest.base_url", AMBIGUOUS[0]),
+        ("core.sandbox.rest", {"base_url": AMBIGUOUS[0], "mapping": {"hosts": HOSTS}}),
         ("core.static.r2", {"url": AMBIGUOUS[0]}),
         # A name an operator chose takes no address out of the rule.
         ("core.llm.agents", {"reference_urls": {"base_url": AMBIGUOUS[0]}}),
@@ -364,6 +367,58 @@ def test_a_stored_credential_is_masked_in_a_command_line_taken_from_the_store(
     (row,) = world.rows
     assert row["commands"] == ["other-mcp --k a***b --mode quiet"]
     assert short not in str(row)
+
+
+@pytest.mark.parametrize(
+    ("staged", "line"),
+    [
+        ({"core.static.r2.binary_path": "other-r2"}, "other-r2 --quiet"),
+        ({"core.static.r2": {"binary_path": "other-r2", "args": ["-x"]}}, "other-r2 -x"),
+        ({"core.static.r2.args": ["--loud"]}, "stored-r2 --loud"),
+        ({"core.static.ghidra.command": "other-ghidra"}, "other-ghidra"),
+        ({"core.sandbox.cape2.mcp.command": "other-cape"}, "other-cape"),
+    ],
+)
+def test_the_row_names_a_provider_s_command_line_that_is_not_the_stored_one(
+    staged: dict[str, Any], line: str
+) -> None:
+    stored = {"core.static.r2.binary_path": "stored-r2", "core.static.r2.args": ["--quiet"]}
+    assert settings_probes.staged_destinations(staged, stored).commands == [line]
+
+
+@pytest.mark.parametrize(
+    "staged",
+    [
+        {"core.static.r2.binary_path": "stored-r2"},
+        {"core.static.r2.command": "other-r2"},  # radare2 is started from its own field
+        {"core.static.ghidra.url": "https://elsewhere.example.test"},
+        {"core.static.provider": "r2"},
+    ],
+)
+def test_a_provider_s_stored_command_line_is_not_named(staged: dict[str, Any]) -> None:
+    stored = {"core.static.r2.binary_path": "stored-r2"}
+    assert settings_probes.staged_destinations(staged, stored).commands == []
+
+
+def test_a_provider_s_command_line_is_masked_as_a_server_s(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Settings the model accepts: a test is built from them, or starts nothing.
+    monkeypatch.setattr(
+        settings_module.SettingsService, "load_overrides", AsyncMock(return_value={})
+    )
+    typed = lowercase_body(6)
+    values = {
+        "core.static.r2.binary_path": "other-r2",
+        "core.static.r2.args": ["--k", f"a{typed}b", "--api-key", SECRET],
+        "core.static.r2.env": {"TOOL_API_KEY": typed},
+    }
+    answer = world.client.post("/api/v1/settings/test/r2", json={"values": values})
+    assert answer.status_code == 200, answer.text
+    (row,) = world.rows
+    assert row["env"] == ["TOOL_API_KEY"]
+    assert row["commands"][0].startswith("other-r2 --k a***b --api-key ")
+    assert typed not in str(row) and SECRET not in str(row)
 
 
 def test_a_value_typed_into_a_variable_s_name_is_not_in_the_row(world: SimpleNamespace) -> None:

@@ -491,3 +491,78 @@ def test_a_triage_body_names_its_sandbox_as_the_declared_formats_do(monkeypatch)
     provider = _provider(lambda r: httpx.Response(200, json=overview), cfg)
     provider.fetch("260904-abcdefgh1")
     assert seen["marked_by"] == "AcmeTriage"
+
+
+ELSEWHERE = [
+    "@elsewhere.example.test/{task_id}",
+    ".elsewhere.example.test/{task_id}",
+    ":8443/{task_id}",
+    "x@elsewhere.example.test/{task_id}",
+    "\\@elsewhere.example.test/{task_id}",
+    "https://elsewhere.example.test/{task_id}",
+    "http://xyz.example/{task_id}",
+    "http://[/{task_id}",
+]
+
+
+def _with_path(field: str, path: str, base: str = "https://xyz.example"):
+    cfg = _cfg(base_url=base)
+    part, _, name = field.partition(".")
+    setattr(getattr(cfg.sandbox.rest, part), name, path)
+    return cfg
+
+
+@pytest.mark.parametrize("path", ELSEWHERE)
+@pytest.mark.parametrize("field", ["status.path", "report.path", "report.pcap_path"])
+def test_a_path_that_leaves_the_host_of_the_base_is_refused(field, path):
+    with pytest.raises(ProviderConfigurationError, match=rf"sandbox\.rest\.{field} "):
+        RestSandboxProvider.from_settings(_with_path(field, path))
+
+
+@pytest.mark.parametrize("path", [*ELSEWHERE[:5], ELSEWHERE[-1]])
+def test_a_submit_path_leaves_the_host_only_as_an_address_of_its_own(path):
+    with pytest.raises(ProviderConfigurationError, match=r"sandbox\.rest\.submit\.path "):
+        RestSandboxProvider.from_settings(_with_path("submit.path", path))
+    own = "https://intake.example.test/upload"
+    provider = RestSandboxProvider.from_settings(_with_path("submit.path", own))
+    assert provider.submission_address() == "intake.example.test"
+
+
+@pytest.mark.parametrize(
+    ("base", "path", "asked"),
+    [
+        ("https://xyz.example", "/samples/{task_id}", "https://xyz.example/samples/probe"),
+        ("https://xyz.example/api/", "/samples/{task_id}", "https://xyz.example/api/samples/probe"),
+        ("https://xyz.example/api", "v2/{task_id}", "https://xyz.example/api/v2/probe"),
+        ("https://xyz.example", "v2/{task_id}", "https://xyz.example/v2/probe"),
+        ("https://xyz.example", "{task_id}", "https://xyz.example/probe"),
+        ("https://xyz.example:8443", "/a@b/{task_id}", "https://xyz.example:8443/a@b/probe"),
+        (
+            "https://xyz.example/api",
+            "https://xyz.example/v2/{task_id}",
+            "https://xyz.example/v2/probe",
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_the_test_asks_the_address_a_job_polls(monkeypatch, base, path, asked):
+    heard = []
+
+    def _answer(request: httpx.Request) -> httpx.Response:
+        heard.append(str(request.url))
+        assert request.headers["Authorization"] == "Bearer s3cr3t"
+        return httpx.Response(200, json={"status": "reported"})
+
+    cfg = _with_path("status.path", path, base)
+    cfg.sandbox.rest.auth.token = SecretStr("s3cr3t")
+    for client in ("Client", "AsyncClient"):
+        real = getattr(httpx, client)
+        monkeypatch.setattr(
+            httpx,
+            client,
+            lambda real=real, **kw: real(**{**kw, "transport": httpx.MockTransport(_answer)}),
+        )
+    provider = RestSandboxProvider.from_settings(cfg)
+    assert (await provider.probe()).ok is True
+    assert provider.wait_for_completion("probe") == "reported"
+    assert heard == [asked, asked]

@@ -452,7 +452,8 @@ the caller did not stage comes from the store — including the credential. That
 means a staged endpoint is sent the stored key for that provider, which is a
 secret the console never shows in the clear. Every probe therefore writes one
 audit row (`settings.probe`) naming the probe, the endpoints it was pointed at
-(as labels: scheme and host), a tool server's command line where it is not the
+(as labels: scheme and host), the command line of a tool server or of a provider's
+own server (`static.r2`, `static.ghidra`, `sandbox.cape2.mcp`) where it is not the
 stored one (`commands`, its credentials masked), the names of the environment
 variables a server is given another value for (`env`), the keys that were staged
 for it and whether it succeeded. A staged address HTTP clients may read differently
@@ -760,6 +761,13 @@ Each sandbox is asked for the options its format needs:
   run-time limit Triage set for the task (its behavioural tasks' `timeout` in
   the overview): a limit, not a measured duration, and never the value that was
   asked for.
+- **The REST paths.** `sandbox.rest.submit.path`, `status.path`, `report.path` and
+  `report.pcap_path` stand under `sandbox.rest.base_url`, with or without a leading
+  `/`, and a connection test asks the address a job polls. One that would lead to
+  another host is refused, in a test and in a job, before anything is sent, so the
+  credential stays on the base URL's host. `submit.path` alone may be a whole address
+  of its own: the sample and the credential then go there, and the run records that
+  host.
 - **The REST DSL.** `sandbox.rest.submit.submit_fields` is passed through
   verbatim as extra multipart fields, beside the existing `extra_fields`.
   `sandbox.rest.mapping.channels` maps an operator-chosen channel name to a

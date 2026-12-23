@@ -17,10 +17,12 @@ to what remains of the budget, and the interval backs off 1.5x to 60 s.
 
 from __future__ import annotations
 
+import re
 import time
 from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -87,6 +89,49 @@ def _validate_task_id_template(label: str, template: str) -> None:
         )
 
 
+# A path written without its leading ``/`` (``v2/samples``, ``{task_id}``), up to
+# its first ``/``: the client puts one before it, so it stands under the base URL.
+_PLAIN_START = re.compile(r"[\w{%~-][^@:\\]*")
+
+
+def _whole_address(path: str) -> bool:
+    """Whether the client sends a request for ``path`` to a host ``path`` itself names."""
+    try:
+        return httpx.URL(path).is_absolute_url and bool(urlsplit(path).hostname)
+    except (ValueError, httpx.InvalidURL):
+        return False
+
+
+def _keeps_the_host(base_url: str, path: str) -> bool:
+    """Whether ``path`` stays on the base URL's host, read as an address and as its end."""
+    try:
+        base, named = httpx.URL(base_url), httpx.URL(path)
+        if named.is_absolute_url:
+            return (named.scheme, named.netloc) == (base.scheme, base.netloc)
+        if _PLAIN_START.fullmatch(re.split(r"[/?#]", path, maxsplit=1)[0]):
+            return True
+        joined = urlsplit(base_url.rstrip("/") + path)
+        return joined.netloc == urlsplit(base_url).netloc
+    except (ValueError, httpx.InvalidURL):
+        return False
+
+
+def _validate_path_host(label: str, base_url: str, path: str) -> None:
+    """Reject a path that names another host than the base URL's, where the credential goes.
+
+    ``submit.path`` alone may be a whole address: the host the sample goes to
+    is then its own, which the run records (``submission_address``).
+    """
+    if _keeps_the_host(base_url, path) or (label == "submit.path" and _whole_address(path)):
+        return
+    from malspark.providers.errors import ProviderConfigurationError
+
+    raise ProviderConfigurationError(
+        f"sandbox.rest.{label} leaves the host of sandbox.rest.base_url: write a path "
+        "that starts with /"
+    )
+
+
 @register_sandbox_provider("rest")
 class RestSandboxProvider(SandboxProvider):
     """Submit, poll, fetch and (optionally) capture, all from configuration."""
@@ -140,6 +185,13 @@ class RestSandboxProvider(SandboxProvider):
         _validate_task_id_template("report.path", rest.report.path)
         if rest.report.pcap_path:
             _validate_task_id_template("report.pcap_path", rest.report.pcap_path)
+        for label, path in (
+            ("submit.path", rest.submit.path),
+            ("status.path", rest.status.path),
+            ("report.path", rest.report.path),
+            ("report.pcap_path", rest.report.pcap_path),
+        ):
+            _validate_path_host(label, rest.base_url, path)
         provider = cls(rest, compile_mapping(rest.mapping), cfg.sandbox.report_formats)
         provider._refuse_a_fixture_reader()
         return provider
@@ -500,9 +552,12 @@ class RestSandboxProvider(SandboxProvider):
         t0 = time.perf_counter()
         if not self._cfg.base_url:
             return ProviderProbe(ok=False, detail="no base URL configured")
-        url = f"{self._cfg.base_url.rstrip('/')}{_fill_task_id(self._cfg.status.path, 'probe')}"
+        url = _fill_task_id(self._cfg.status.path, "probe")
         try:
-            async with httpx.AsyncClient(timeout=10.0, verify=self._cfg.verify_tls) as client:
+            # Joined by the client, as the job's requests are.
+            async with httpx.AsyncClient(
+                base_url=self._cfg.base_url, timeout=10.0, verify=self._cfg.verify_tls
+            ) as client:
                 response = await client.get(url, headers=self._auth_headers())
         except httpx.HTTPError as exc:
             from malspark.core.settings_overrides import redact_url
