@@ -9,9 +9,9 @@ ready with its credential: for each indicator kind the report holds a slot
 for, the configured sources that answer that kind are asked in their declared
 order and the first record is kept.
 
-Idempotent: any domain/IP whose ``reputation`` already holds a value is
-skipped. Lookup budgets are enforced per kind (default 25 each) so a
-single enrichment never floods the provider quota.
+Idempotent: any domain/IP whose reputation is settled (a record, and no source
+before it that did not answer) is skipped. Lookup budgets are enforced per kind
+(default 25 each) so a single enrichment never floods the provider quota.
 """
 
 from __future__ import annotations
@@ -58,6 +58,40 @@ def _has_successful_rep(obj: dict[str, Any]) -> bool:
     """
     rep = obj.get("reputation")
     return isinstance(rep, dict) and bool(rep.get("source"))
+
+
+# The sources asked about a row that did not answer, on the row itself.
+NOT_ANSWERED_KEY = "reputation_not_answered"
+# Whether a registry answered the row's ASN question, with an AS or without one.
+ASN_ASKED_KEY = "asn_asked"
+
+
+def not_answered(obj: dict[str, Any]) -> list[str]:
+    """The keys of the sources that were asked about ``obj`` and did not answer."""
+    held = obj.get(NOT_ANSWERED_KEY)
+    return [key for key in held if isinstance(key, str)] if isinstance(held, list) else []
+
+
+def reputation_settled(obj: dict[str, Any]) -> bool:
+    """Whether ``obj`` holds a record and no source is still owed an answer.
+
+    A record of one source never closes a row another source did not answer
+    about: what it says of the value is that source's word alone.
+    """
+    return _has_successful_rep(obj) and not not_answered(obj)
+
+
+def asn_settled(obj: dict[str, Any]) -> bool:
+    """Whether the row's ASN question needs no asking: an AS, or an answer that names none."""
+    return bool(obj.get("asn") or obj.get(ASN_ASKED_KEY))
+
+
+def _still_to_ask(obj: dict[str, Any], sources: Sequence[ReadySource]) -> list[ReadySource]:
+    """The sources a question about ``obj`` goes to: all without a record, else the unanswered."""
+    if not _has_successful_rep(obj):
+        return list(sources)
+    owed = set(not_answered(obj))
+    return [source for source in sources if source.key in owed]
 
 
 # The fields of a row's earlier reputation a new record keeps where it has
@@ -221,15 +255,42 @@ async def enrich_malware_report(
     return malware_report
 
 
-async def _first_record(
-    sources: Sequence[ReadySource], asker: SourceAsker, kind: str, value: str
-) -> tuple[ReadySource, dict[str, Any]] | None:
-    """The first source in order that answers ``value`` with a record, and that record."""
-    for source in sources:
-        rep = await asker.ask(source, kind, value)
-        if rep is not None:
-            return source, rep
-    return None
+async def _ask_reputation(
+    row: dict[str, Any],
+    sources: Sequence[ReadySource],
+    asker: SourceAsker,
+    kind: str,
+    value: str,
+) -> None:
+    """Keep the first record a source gives, and note each source that did not answer.
+
+    A row that holds a record is asked about only at the sources that owe an
+    answer, each of them. The first record replaces the held one, and a later
+    one only where it calls the value malicious; nothing replaces a record
+    that does, unless it does too. A source that owes an answer and is not
+    asked now (no longer in force) stays named.
+    """
+    had = _has_successful_rep(row)
+    asked = _still_to_ask(row, sources)
+    silent = [key for key in not_answered(row) if key not in {s.key for s in asked}] if had else []
+    replaced = False
+    for source in asked:
+        said = await asker.answer(source, kind, value)
+        if said.state == "not_answered":
+            silent.append(source.key)
+        if said.record is None:
+            continue
+        malicious = declared_verdict(said.record, source.source) is True
+        called_so = had and (row.get("reputation") or {}).get("malicious_verdict") is True
+        if malicious or not (called_so or replaced):
+            _keep(row, (source, said.record))
+            replaced = True
+        if not had:
+            break
+    if silent:
+        row[NOT_ANSWERED_KEY] = silent
+    else:
+        row.pop(NOT_ANSWERED_KEY, None)
 
 
 def _keep(row: dict[str, Any], found: tuple[ReadySource, dict[str, Any]]) -> None:
@@ -250,6 +311,11 @@ def _keep(row: dict[str, Any], found: tuple[ReadySource, dict[str, Any]]) -> Non
     # enriched-malicious indicator is not stuck at is_suspicious=False.
     if verdict is True:
         row["is_suspicious"] = True
+
+
+def _reputation_lacking(row: dict[str, Any], sources: Sequence[ReadySource]) -> bool:
+    """Whether a source in force still has a question to answer about ``row``."""
+    return bool(sources) and bool(_still_to_ask(row, sources))
 
 
 async def _enrich_domains(
@@ -277,7 +343,7 @@ async def _enrich_domains(
             # 452 s, and fifteen of them were fragments of longer names.
             skipped += 1
             continue
-        if _has_successful_rep(dom):
+        if not _reputation_lacking(dom, sources):
             # Already answered: no question is spent on it, so it holds no
             # place under the cap. Skipped after the cap, a stored report's
             # answered rows used to take every place and the rest went unasked.
@@ -285,11 +351,11 @@ async def _enrich_domains(
         askable.append(dom)
     # The cap is applied to what is still to ask about, not to the raw list:
     # a page of string noise at the front used to spend the whole budget
-    # before the first name anything else had seen.
+    # before the first name anything else had seen. A row with no record at
+    # all comes before one that only waits for a source that did not answer.
+    askable.sort(key=_has_successful_rep)
     for dom in askable[:cap]:
-        found = await _first_record(sources, asker, "domain", str(dom["fqdn"]))
-        if found is not None:
-            _keep(dom, found)
+        await _ask_reputation(dom, sources, asker, "domain", str(dom["fqdn"]))
     unasked = [
         {"kind": "domain", "value": str(dom["fqdn"]), "questions": ["reputation"], "cap": cap}
         for dom in askable[cap:]
@@ -327,6 +393,8 @@ async def _enrich_ips(
 ) -> list[dict[str, Any]]:
     """Ask about the addresses; the rows the cap left unasked, with the questions not asked."""
     askable: list[dict[str, Any]] = []
+    # A geography no database here can answer is no question left to ask.
+    geography = whois.has_geography()
     for ip in ips:
         address = ip.get("address")
         if not isinstance(address, str) or not address:
@@ -342,23 +410,30 @@ async def _enrich_ips(
             # is not worth a paid lookup, and one live run spent its whole
             # enrichment budget on twenty-five of them.
             continue
-        if (not sources or _has_successful_rep(ip)) and ip.get("asn") and ip.get("geo"):
+        if (
+            not _reputation_lacking(ip, sources)
+            and asn_settled(ip)
+            and (ip.get("geo") or not geography)
+        ):
             # Nothing left to look up for it: it holds no place under the cap.
             continue
         askable.append(ip)
     # The cap is applied to what is still to look up, as it is for the
     # domains: a page of string noise at the front used to spend the budget
-    # before the first address anything else had seen.
+    # before the first address anything else had seen. A row with no
+    # reputation record comes first, then one waiting for a source that did
+    # not answer, then one that lacks only its network's facts.
+    askable.sort(key=lambda ip: (not _reputation_lacking(ip, sources), _has_successful_rep(ip)))
     for ip in askable[:cap]:
         address = str(ip["address"])
-        if sources and not _has_successful_rep(ip):
-            found = await _first_record(sources, asker, "ip", address)
-            if found is not None:
-                _keep(ip, found)
-        if not ip.get("asn"):
+        if _reputation_lacking(ip, sources):
+            await _ask_reputation(ip, sources, asker, "ip", address)
+        if not asn_settled(ip):
             asn = await whois.asn_lookup(address)
             if asn:
                 ip["asn"] = asn
+            elif address in whois.asn_answered:
+                ip[ASN_ASKED_KEY] = True
         if not ip.get("geo"):
             geo = whois.geoip(address)
             if geo:
@@ -370,9 +445,9 @@ async def _enrich_ips(
         questions = [
             name
             for name, lacking in (
-                ("reputation", bool(sources) and not _has_successful_rep(ip)),
-                ("asn", not ip.get("asn")),
-                ("geo", not ip.get("geo")),
+                ("reputation", _reputation_lacking(ip, sources)),
+                ("asn", not asn_settled(ip)),
+                ("geo", geography and not ip.get("geo")),
             )
             if lacking
         ]

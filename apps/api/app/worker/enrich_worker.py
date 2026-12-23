@@ -789,11 +789,12 @@ def enrichment_laid_over(stored: dict[str, Any], enriched: dict[str, Any]) -> di
     (reputation, ASN, geography, the suspicion flag it raises, and the similar
     samples), and only where the stored row has none by the orchestrator's own
     test (a reputation without a successful record, as an older report's
-    sandbox-context shell, takes the live one, as dev stores it), so anything
+    sandbox-context shell, takes the live one, as dev stores it; one a source
+    did not answer about takes what that source said since), so anything
     written to the report during the lookups, another enrichment's results
     included, is kept.
     """
-    from malspark.enrichment.orchestrator import _has_successful_rep
+    from malspark.enrichment.orchestrator import ASN_ASKED_KEY
 
     out = dict(stored)
     network = dict(out.get("network") or {})
@@ -816,11 +817,14 @@ def enrichment_laid_over(stored: dict[str, Any], enriched: dict[str, Any]) -> di
                 # reputation counts only as a successful record (an earlier
                 # shell holding sandbox context does not), and the ASN and
                 # the geography count when they hold a value.
-                if not _has_successful_rep(mine) and _has_successful_rep(other):
-                    mine["reputation"] = other["reputation"]
+                _lay_reputation(mine, other)
+                if not mine.get("asn") and other.get(ASN_ASKED_KEY):
+                    mine[ASN_ASKED_KEY] = True
                 for name in _ENRICHED_FIELDS:
                     if name != "reputation" and not mine.get(name) and other.get(name):
                         mine[name] = other[name]
+                        if name == "asn":
+                            mine.pop(ASN_ASKED_KEY, None)
                 if other.get("is_suspicious"):
                     mine["is_suspicious"] = True
             rows.append(mine)
@@ -847,12 +851,36 @@ def enrichment_laid_over(stored: dict[str, Any], enriched: dict[str, Any]) -> di
     return out
 
 
+def _lay_reputation(mine: dict[str, Any], other: dict[str, Any]) -> None:
+    """The reputation of ``other`` on ``mine`` where ``mine`` still waits for one.
+
+    With the sources that did not answer, which are the record's own to state:
+    a stored row another enrichment settled meanwhile keeps both.
+    """
+    from malspark.enrichment.orchestrator import (
+        NOT_ANSWERED_KEY,
+        _has_successful_rep,
+        not_answered,
+        reputation_settled,
+    )
+
+    if reputation_settled(mine) or (_has_successful_rep(mine) and not _has_successful_rep(other)):
+        return
+    if _has_successful_rep(other):
+        mine["reputation"] = other["reputation"]
+    silent = not_answered(other)
+    if silent:
+        mine[NOT_ANSWERED_KEY] = silent
+    else:
+        mine.pop(NOT_ANSWERED_KEY, None)
+
+
 _NOT_ASKED_SECTIONS = {"domain": "domains", "ip": "ips"}
 
 
 def _questions_still_unasked(rows: Any, network: dict[str, Any]) -> list[dict[str, Any]]:
     """The not-asked rows, each with the questions its laid-over stored row still lacks."""
-    from malspark.enrichment.orchestrator import _has_successful_rep
+    from malspark.enrichment.orchestrator import asn_settled, reputation_settled
 
     if not isinstance(rows, list):
         return []
@@ -872,8 +900,9 @@ def _questions_still_unasked(rows: Any, network: dict[str, Any]) -> list[dict[st
                 q
                 for q in questions
                 if not (
-                    (q == "reputation" and _has_successful_rep(mine))
-                    or (q in ("asn", "geo") and mine.get(q))
+                    (q == "reputation" and reputation_settled(mine))
+                    or (q == "asn" and asn_settled(mine))
+                    or (q == "geo" and mine.get(q))
                 )
             ]
         if questions:

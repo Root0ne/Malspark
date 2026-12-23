@@ -104,6 +104,12 @@ export function hostReputation(row: HostRow): Record<string, unknown> | null {
   return rep && typeof rep === "object" ? (rep as Record<string, unknown>) : null;
 }
 
+/** The reputation sources asked about a host that did not answer, by their keys. */
+export function hostNotAnswered(row: HostRow): string[] {
+  const held = row.kind === "domain" ? row.domain.reputation_not_answered : row.ip.reputation_not_answered;
+  return Array.isArray(held) ? held.filter((name) => typeof name === "string" && name !== "") : [];
+}
+
 /** Where a host came from: the sandbox, an analyst, or the sample's strings. */
 export function hostSource(row: HostRow): string | null {
   return (row.kind === "domain" ? row.domain.source : row.ip.source) ?? null;

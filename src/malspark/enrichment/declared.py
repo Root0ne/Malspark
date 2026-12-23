@@ -49,8 +49,10 @@ import ipaddress
 import json
 import re
 import time
+import weakref
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass, field
+from contextlib import AbstractAsyncContextManager, nullcontext
+from dataclasses import dataclass
 from typing import Any, Literal
 from urllib.parse import quote, quote_plus, unquote, urlparse
 
@@ -758,9 +760,41 @@ def settle_asked(settle: Settle | None, answered: bool, *, errored: bool = False
         logger.debug("enrich: the ask listener failed to settle (%s).", type(exc).__name__)
 
 
+@dataclass(frozen=True)
+class SourceAnswer:
+    """What a source said of one indicator: a record, that it has none, or nothing at all.
+
+    ``no_record`` is an answer: the source was reached and holds nothing on
+    the value. ``not_answered`` is none: the question failed, was refused or
+    came back in a form that is no answer, so nothing is known of the value
+    from this source. ``not_asked`` is a question this source is never sent
+    (a value no question may carry, a tool its host withholds).
+    """
+
+    state: Literal["record", "no_record", "not_answered", "not_asked"]
+    record: dict[str, Any] | None = None
+
+
+# An HTTP answer that the source holds nothing on the value, apart from no answer.
+_NOTHING_HELD = object()
+
+# One pace per source key for every enrichment this process runs: a service
+# counts the questions of its key, not those of a report. Per event loop, as a
+# semaphore belongs to the loop its waiters are on.
+_PACES: weakref.WeakKeyDictionary[Any, dict[str, asyncio.Semaphore]] = weakref.WeakKeyDictionary()
+
+
+def _pace(ready: ReadySource) -> AbstractAsyncContextManager[Any]:
+    """The turn a question to ``ready`` waits for; none for a source that declares no pace."""
+    if not ready.source.rate_limit_seconds:
+        return nullcontext()
+    of_loop = _PACES.setdefault(asyncio.get_running_loop(), {})
+    return of_loop.setdefault(ready.key, asyncio.Semaphore(1))
+
+
 @dataclass
 class SourceAsker:
-    """Asks the ready sources, one HTTP client and one pace per source for a whole enrichment.
+    """Asks the ready sources over one HTTP client, each at its own pace (:func:`_pace`).
 
     ``on_ask`` is told of each question just before it is sent, for the run's
     disclosure block (``analysis.disclosure.with_enrichment_asked``).
@@ -770,26 +804,33 @@ class SourceAsker:
     tool_caller: ToolCaller | None = None
     tool_arguments: Callable[[str, str], Mapping[str, str]] | None = None
     on_ask: AskListener | None = None
-    _paces: dict[str, asyncio.Semaphore] = field(default_factory=dict)
 
     async def _told(self, source: str, host: str, kind: str, server: str) -> Settle | None:
         return await tell_listener(self.on_ask, source, host, kind, server)
 
     async def ask(self, ready: ReadySource, kind: str, value: str) -> dict[str, Any] | None:
-        """``ready``'s record for ``value``, or ``None`` on any failure (never raises)."""
+        """``ready``'s record for ``value``, or ``None`` where :meth:`answer` holds none."""
+        return (await self.answer(ready, kind, value)).record
+
+    async def answer(self, ready: ReadySource, kind: str, value: str) -> SourceAnswer:
+        """What ``ready`` says of ``value`` (never raises)."""
         if not safe_value(kind, value):
-            return None
+            return SourceAnswer("not_asked")
         facts: Any = None
         try:
             if ready.source.server:
-                answer, facts = await self._ask_server(ready, kind, value)
+                asked, answer, facts = await self._ask_server(ready, kind, value)
+                if not asked:
+                    return SourceAnswer("not_asked")
             else:
                 answer = await self._ask_rest(ready, kind, value)
         except Exception as exc:  # noqa: BLE001 — one source's failure is no lookup
             logger.warning("enrich: source %s failed (%s).", ready.key, type(exc).__name__)
-            return None
+            return SourceAnswer("not_answered")
         if answer is None:
-            return None
+            return SourceAnswer("not_answered")
+        if answer is _NOTHING_HELD:
+            return SourceAnswer("no_record")
         failure = error_parts(answer)
         if failure is not None:
             # A tool's structured failure (not configured, rate-limited, a
@@ -798,10 +839,13 @@ class SourceAsker:
             logger.warning(
                 "enrich: source %s answered a failure (%s); not recorded.", ready.key, failure[0]
             )
-            return None
-        if not ready.source.record:
-            return read_reputation_record(ready.key, ready.source, facts, answer)
-        return read_record(ready.key, ready.source, answer)
+            return SourceAnswer("not_answered")
+        record = (
+            read_record(ready.key, ready.source, answer)
+            if ready.source.record
+            else read_reputation_record(ready.key, ready.source, facts, answer)
+        )
+        return SourceAnswer("no_record") if record is None else SourceAnswer("record", record)
 
     async def _lookups(self, ready: ReadySource, kind: str) -> list[tuple[str, str, Any]]:
         """The tools ``ready`` may be asked about ``kind`` through, in order, with their arguments.
@@ -835,16 +879,18 @@ class SourceAsker:
             )
         return found
 
-    async def _ask_server(self, ready: ReadySource, kind: str, value: str) -> tuple[Any, Any]:
+    async def _ask_server(self, ready: ReadySource, kind: str, value: str) -> tuple[bool, Any, Any]:
         """The first answer of ``ready``'s lookups for ``kind`` that is no failure, and its facts.
 
+        First whether any lookup was asked at all.
         A lookup that fails (no answer, or a structured failure) is followed
         by the next one, each told as its own question. A source paced by its
         ``rate_limit_seconds`` pauses after each question, as a REST source does.
         """
         source = ready.source
         if self.tool_caller is None:
-            return None, None
+            return False, None, None
+        asked = False
         answer: Any = None
         facts: Any = None
         for tool, argument, facts in await self._lookups(ready, kind):
@@ -853,8 +899,8 @@ class SourceAsker:
             withheld = getattr(self.tool_caller, "withheld_reason", None)
             if withheld is not None and await withheld(source.server, tool):
                 continue
-            pace = self._paces.setdefault(ready.key, asyncio.Semaphore(1))
-            async with pace:
+            asked = True
+            async with _pace(ready):
                 settle = await self._told(ready.key, "", kind, source.server)
                 answer = None
                 try:
@@ -865,18 +911,18 @@ class SourceAsker:
                 if source.rate_limit_seconds:
                     await asyncio.sleep(source.rate_limit_seconds)
             if answer is not None and error_parts(answer) is None:
-                return answer, facts
-        return answer, facts
+                return asked, answer, facts
+        return asked, answer, facts
 
     async def _ask_rest(self, ready: ReadySource, kind: str, value: str) -> Any:
+        """The source's JSON, :data:`_NOTHING_HELD` for a 404, ``None`` for no answer."""
         source = ready.source
         request = source.requests[kind]  # type: ignore[index]
         built = request.build(value, ready.credential)
         if urlparse(built["url"]).hostname != request.host:
             logger.warning("enrich: source %s request left its declared host; refused.", ready.key)
             return None
-        pace = self._paces.setdefault(ready.key, asyncio.Semaphore(1))
-        async with pace:
+        async with _pace(ready):
             settle = await self._told(ready.key, request.host, kind, "")
             try:
                 resp = await self.http.request(**built, timeout=source.timeout_seconds)
@@ -894,7 +940,7 @@ class SourceAsker:
             if source.rate_limit_seconds:
                 await asyncio.sleep(source.rate_limit_seconds)
         if resp.status_code == 404:
-            return None
+            return _NOTHING_HELD
         if resp.status_code >= 400:
             logger.warning("enrich: source %s answered HTTP %d.", ready.key, int(resp.status_code))
             return None
