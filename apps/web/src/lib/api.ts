@@ -17,7 +17,7 @@ import { refreshAccessToken } from "@/lib/refreshRequest";
 import { endRefusedSession } from "@/lib/sessionEnd";
 import { renewSession, type Renewal } from "@/lib/sessionRenewal";
 import { SettingsConflictError, SettingsValidationError } from "@/types/settings";
-import { exportUnreadable } from "@/lib/settingsExport";
+import { exportSecrets, exportUnreadable } from "@/lib/settingsExport";
 import type {
   AttckCheckResult,
   AttckStatus,
@@ -472,25 +472,29 @@ class ApiClient {
    * a renewal that got no answer at all is said as that, not as a sign-out.
    * Sign-in, registration and sign-out are sent with `renew: false`: their 401
    * is about the password, not the token.
+   * `sent` is the token the answer is about, the renewed one after a renewal.
    */
   private async authedFetch(
     path: string,
     build: (token: string | null) => RequestInit,
     renew = true
-  ): Promise<Response> {
+  ): Promise<{ res: Response; sent: string | null }> {
     const token = this.getToken();
     const res = await fetch(`${this.baseUrl}${path}`, build(token));
-    if (!renew || !token || !(await isCredentialRefusal(res))) return res;
+    if (!renew || !token || !(await isCredentialRefusal(res))) return { res, sent: token };
     const renewal = await this.renewSession(token);
     if (renewal.kind === "renewed") {
-      return fetch(`${this.baseUrl}${path}`, build(renewal.token));
+      return {
+        res: await fetch(`${this.baseUrl}${path}`, build(renewal.token)),
+        sent: renewal.token,
+      };
     }
     if (renewal.kind === "unreachable") {
       throw new Error(
         `The session could not be renewed (${getErrorMessage(renewal.error) || "no answer"}).`
       );
     }
-    return res;
+    return { res, sent: token };
   }
 
   /** Replace a refused access token through the refresh cookie (`sessionRenewal.ts`). */
@@ -503,7 +507,7 @@ class ApiClient {
     options: RequestInit = {},
     { renew = true }: { renew?: boolean } = {}
   ): Promise<T> {
-    const res = await this.authedFetch(
+    const { res, sent } = await this.authedFetch(
       path,
       (token) => {
         const headers: Record<string, string> = {
@@ -519,7 +523,7 @@ class ApiClient {
     );
 
     if (res.status === 401 || (res.status === 403 && (await res.clone().json().catch(() => ({})))?.detail === "Not authenticated")) {
-      endRefusedSession();
+      endRefusedSession(sent);
       throw new ApiError("Unauthorized", res.status);
     }
 
@@ -545,7 +549,7 @@ class ApiClient {
    * it, not re-serialised.
    */
   private async settingsFetch(path: string, options: RequestInit = {}): Promise<Response> {
-    const res = await this.authedFetch(path, (token) => ({
+    const { res, sent } = await this.authedFetch(path, (token) => ({
       ...options,
       headers: {
         ...(options.body ? { "Content-Type": "application/json" } : {}),
@@ -554,7 +558,7 @@ class ApiClient {
       },
     }));
     if (res.status === 401) {
-      endRefusedSession();
+      endRefusedSession(sent);
       throw new ApiError("Unauthorized", res.status);
     }
     if (res.status === 422) {
@@ -582,7 +586,7 @@ class ApiClient {
     path: string,
     options: RequestInit = {}
   ): Promise<string> {
-    const res = await this.authedFetch(path, (token) => {
+    const { res, sent } = await this.authedFetch(path, (token) => {
       const headers: Record<string, string> = {
         ...(options.headers as Record<string, string>),
       };
@@ -593,7 +597,7 @@ class ApiClient {
     });
 
     if (res.status === 401) {
-      endRefusedSession();
+      endRefusedSession(sent);
       throw new ApiError("Unauthorized", res.status);
     }
 
@@ -610,7 +614,7 @@ class ApiClient {
     path: string,
     options: RequestInit = {}
   ): Promise<Blob> {
-    const res = await this.authedFetch(path, (token) => {
+    const { res, sent } = await this.authedFetch(path, (token) => {
       const headers: Record<string, string> = {
         ...(options.headers as Record<string, string>),
       };
@@ -621,7 +625,7 @@ class ApiClient {
     });
 
     if (res.status === 401) {
-      endRefusedSession();
+      endRefusedSession(sent);
       throw new ApiError("Unauthorized", res.status);
     }
 
@@ -639,14 +643,14 @@ class ApiClient {
     path: string,
     formData: FormData
   ): Promise<T> {
-    const res = await this.authedFetch(path, (token) => ({
+    const { res, sent } = await this.authedFetch(path, (token) => ({
       method: "POST",
       headers: (token ? { Authorization: `Bearer ${token}` } : {}) as Record<string, string>,
       body: formData,
     }));
 
     if (res.status === 401 || (res.status === 403 && (await res.clone().json().catch(() => ({})))?.detail === "Not authenticated")) {
-      endRefusedSession();
+      endRefusedSession(sent);
       throw new ApiError("Unauthorized", res.status);
     }
 
@@ -928,10 +932,11 @@ class ApiClient {
    * document is downloaded byte-for-byte as the API sent it (`format`,
    * `exported_at`, `values`, `secrets_omitted`, `unreadable` in that order) rather than
    * re-serialised, so the file on disk is exactly what `GET
-   * /settings/export` returned. Returns the document's `unreadable` map:
-   * the keys it left out, with why.
+   * /settings/export` returned. Returns what the document does not hold:
+   * its `unreadable` map (the keys it left out, with why) and the keys of
+   * its `secrets_omitted`.
    */
-  async exportSettings(): Promise<Record<string, string>> {
+  async exportSettings(): Promise<{ unreadable: Record<string, string>; secrets: string[] }> {
     const res = await this.settingsFetch("/api/v1/settings/export");
     const text = await res.text();
     const blob = new Blob([text], { type: "application/json" });
@@ -943,7 +948,7 @@ class ApiClient {
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    return exportUnreadable(text);
+    return { unreadable: exportUnreadable(text), secrets: exportSecrets(text) };
   }
 
   /** Imports a previously exported (or hand-written) configuration document.
@@ -1108,11 +1113,11 @@ class ApiClient {
     part: string
   ): Promise<{ bytes: ArrayBuffer; contentType: string; declaredLength: number | null }> {
     const path = `/api/v1/jobs/${encodeURIComponent(jobId)}/evidence/${encodeURIComponent(entryId)}/objects/${encodeURIComponent(part)}`;
-    const res = await this.authedFetch(path, (token) => ({
+    const { res, sent } = await this.authedFetch(path, (token) => ({
       headers: token ? { Authorization: `Bearer ${token}` } : ({} as Record<string, string>),
     }));
     if (res.status === 401) {
-      endRefusedSession();
+      endRefusedSession(sent);
       throw new ApiError("Unauthorized", res.status);
     }
     if (!res.ok) {

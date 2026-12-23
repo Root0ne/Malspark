@@ -7,23 +7,30 @@
  * the reader's word.
  */
 
-import { act, createElement, Fragment } from "react";
+import { act, createElement, Fragment, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const push = vi.fn();
+const router = { push };
+const query = new URLSearchParams();
 vi.mock("next/navigation", () => ({
   usePathname: () => "/settings/configuration/agents",
-  useRouter: () => ({ push: vi.fn() }),
+  useRouter: () => router,
+  useSearchParams: () => query,
 }));
 
 import { api } from "@/lib/api";
+import { SettingsConflictError } from "@/types/settings";
 import type { CatalogEntry, SettingsSchema, SettingValue } from "@/types/settings";
 import ChangesBar from "../ChangesBar";
 import FieldRow from "../FieldRow";
 import { buildFieldRowProps } from "../fieldRowProps";
 import ImportDialog from "../ImportDialog";
+import SectionRail from "../SectionRail";
 import ServerMapEditor, { EMPTY_SERVER } from "../ServerMapEditor";
 import { SettingsProvider, useSettingsContext, type SettingsContextValue } from "../SettingsContext";
+import Toolbar from "../Toolbar";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -56,17 +63,20 @@ let root: Root;
 let ctx: SettingsContextValue;
 
 function Servers() {
-  ctx = useSettingsContext();
+  const now = useSettingsContext();
+  useEffect(() => {
+    ctx = now;
+  }, [now]);
   return createElement(
     Fragment,
     null,
     createElement(ServerMapEditor, {
       entry: SERVERS,
-      current: ctx.values[SERVERS.key],
-      staged: ctx.pending[SERVERS.key],
-      onChange: (next: unknown) => ctx.stage(SERVERS.key, next),
+      current: now.values[SERVERS.key],
+      staged: now.pending[SERVERS.key],
+      onChange: (next: unknown) => now.stage(SERVERS.key, next),
     } as never),
-    createElement(FieldRow, buildFieldRowProps(ctx, ctx.entriesByKey["core.a"]) as never),
+    createElement(FieldRow, buildFieldRowProps(now, now.entriesByKey["core.a"]) as never),
     createElement(ChangesBar),
     createElement("a", { href: "/dashboard" }, "Dashboard"),
     createElement("a", { href: "/settings/profile" }, "Profile"),
@@ -85,6 +95,7 @@ async function type(box: HTMLTextAreaElement, text: string) {
 }
 
 beforeEach(async () => {
+  push.mockReset();
   stored = {
     "core.a": value(3),
     "core.b": value(1),
@@ -101,22 +112,29 @@ beforeEach(async () => {
 afterEach(() => {
   act(() => root.unmount());
   mount.remove();
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
 describe("an edit made while a save runs", () => {
   function saving() {
     let answer!: () => void;
+    let refuse!: (error: Error) => void;
     const patch = vi.spyOn(api, "patchSettings").mockImplementation(
       (changes) =>
-        new Promise((resolve) => {
+        new Promise((resolve, reject) => {
+          refuse = reject;
           answer = () => {
             for (const [key, held] of Object.entries(changes)) stored[key] = value(held, "v2");
             resolve({ applied: Object.keys(changes), applies: {} });
           };
         }),
     );
-    return { patch, answer: () => act(async () => answer()) };
+    return {
+      patch,
+      answer: () => act(async () => answer()),
+      refuse: () => act(async () => refuse(new Error("502"))),
+    };
   }
 
   it("stays staged, on another setting and on the one being saved", async () => {
@@ -141,6 +159,101 @@ describe("an edit made while a save runs", () => {
     await act(async () => ctx.stage("core.a", 3));
     await answer();
     expect(ctx.pending).toEqual({ "core.a": 3 });
+  });
+
+  it("goes back to the value being sent, and is still there when the save fails", async () => {
+    const { answer, refuse } = saving();
+    await act(async () => ctx.stage("core.a", 5));
+    await act(async () => void ctx.apply());
+    await act(async () => ctx.stage("core.a", 6));
+    await act(async () => ctx.stage("core.a", 5));
+    await refuse();
+    expect(ctx.pending).toEqual({ "core.a": 5 });
+
+    // Saved after all, it is no edit any more.
+    await act(async () => void ctx.apply());
+    await act(async () => ctx.stage("core.a", 6));
+    await act(async () => ctx.stage("core.a", 5));
+    await answer();
+    expect(ctx.pending).toEqual({});
+  });
+
+  it("is an edit over the saved value before the page has read it back", async () => {
+    const { answer } = saving();
+    await act(async () => ctx.stage("core.a", 5));
+    await act(async () => void ctx.apply());
+    let read!: () => void;
+    vi.mocked(api.getSettingsValues).mockReturnValueOnce(
+      new Promise((resolve) => (read = () => resolve({ values: { ...stored } }))),
+    );
+    await answer();
+    await act(async () => ctx.stage("core.a", 3));
+    expect(ctx.pending).toEqual({ "core.a": 3 });
+    await act(async () => read());
+    expect(ctx.pending).toEqual({ "core.a": 3 });
+  });
+
+  describe("and could not be read back", () => {
+    /** Saves 5, and the read after it fails. */
+    async function savedUnread() {
+      const save = saving();
+      await act(async () => ctx.stage("core.a", 5));
+      await act(async () => void ctx.apply());
+      vi.mocked(api.getSettingsValues).mockRejectedValueOnce(new Error("no answer"));
+      await save.answer();
+      return save;
+    }
+
+    it("is sent over the version that save stored", async () => {
+      const { patch, answer } = await savedUnread();
+      await act(async () => ctx.stage("core.a", 7));
+      await act(async () => void ctx.apply());
+      expect(patch.mock.calls[1].slice(0, 2)).toEqual([{ "core.a": 7 }, { "core.a": "v2" }]);
+      await answer();
+      expect(ctx.pending).toEqual({});
+      expect(ctx.values["core.a"].value).toBe(7);
+    });
+
+    it("is so too once another try has read it", async () => {
+      const { patch } = await savedUnread();
+      await act(async () => ctx.stage("core.a", 7));
+      await act(async () => button("Try again").click());
+      await act(async () => void ctx.apply());
+      expect(patch.mock.calls[1][1]).toEqual({ "core.a": "v2" });
+    });
+
+    it("stays staged and unsent while the value still cannot be read", async () => {
+      const { patch } = await savedUnread();
+      await act(async () => ctx.stage("core.a", 7));
+      vi.mocked(api.getSettingsValues).mockRejectedValueOnce(new Error("no answer"));
+      await act(async () => void ctx.apply());
+      expect(patch).toHaveBeenCalledTimes(1);
+      expect(ctx.pending).toEqual({ "core.a": 7 });
+      expect(ctx.actionError).toContain("nothing was sent");
+    });
+
+    it("is refused over a value somebody else has stored since", async () => {
+      const { patch } = await savedUnread();
+      stored["core.a"] = value(8, "v9");
+      await act(async () => ctx.stage("core.a", 7));
+      patch.mockRejectedValueOnce(new SettingsConflictError({ "core.a": "changed" }));
+      await act(async () => void ctx.apply());
+      expect(patch.mock.calls[1][1]).toEqual({ "core.a": "v1" });
+      expect(ctx.actionError).toContain("core.a was changed since this page loaded it");
+      expect(ctx.pending).toEqual({});
+    });
+
+    it("keeps that refusal when it was typed during the save", async () => {
+      const save = saving();
+      await act(async () => ctx.stage("core.a", 5));
+      await act(async () => void ctx.apply());
+      await act(async () => ctx.stage("core.a", 7));
+      vi.mocked(api.getSettingsValues).mockRejectedValueOnce(new Error("no answer"));
+      await save.answer();
+      stored["core.a"] = value(8, "v9");
+      await act(async () => void ctx.apply());
+      expect(save.patch.mock.calls[1][1]).toEqual({ "core.a": "v1" });
+    });
   });
 });
 
@@ -214,16 +327,80 @@ describe("leaving with unsaved edits", () => {
     expect(ask).toHaveBeenCalledTimes(2);
   });
 
+  it("asks again once the leaving it was told about did not happen", async () => {
+    vi.useFakeTimers();
+    const ask = vi.spyOn(window, "confirm").mockReturnValue(true);
+    await act(async () => ctx.stage("core.a", 5));
+    expect(await click("Dashboard")).toBe(true);
+    await act(async () => vi.advanceTimersByTimeAsync(10_000));
+    const unload = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(unload);
+    expect(unload.defaultPrevented).toBe(true);
+    await click("Dashboard");
+    expect(ask).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks inside the settings too while a box holds text that is not staged", async () => {
+    const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
+    await type(envBox(), "{");
+    expect(await click("Profile")).toBe(false);
+    expect(ask.mock.calls[0][0]).toContain("could not be read");
+    ask.mockReturnValue(true);
+    expect(await click("Profile")).toBe(true);
+  });
+
+  it("asks before the group list and the search box move the page", async () => {
+    await act(async () =>
+      root.render(
+        createElement(SettingsProvider, null, createElement(Servers), createElement(SectionRail), createElement(Toolbar)),
+      ),
+    );
+    vi.useFakeTimers();
+    const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
+    await type(envBox(), "{");
+
+    const groups = mount.querySelector<HTMLSelectElement>("#settings-group-select")!;
+    const pick = () =>
+      act(async () => {
+        groups.value = [...groups.options].map((o) => o.value).find((v) => v.endsWith("/profiles"))!;
+        groups.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    await pick();
+    expect(ask).toHaveBeenCalledTimes(1);
+
+    const search = mount.querySelector<HTMLInputElement>("#settings-search")!;
+    const look = () =>
+      act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "model");
+        search.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    await look();
+    await act(async () => vi.advanceTimersByTimeAsync(400));
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(search.value).toBe("");
+
+    // Enter asks at once, and the timer of the same search not again.
+    await look();
+    await act(async () => void search.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    await act(async () => vi.advanceTimersByTimeAsync(400));
+    expect(ask).toHaveBeenCalledTimes(3);
+    expect(push).not.toHaveBeenCalled();
+
+    ask.mockReturnValue(true);
+    await pick();
+    expect(push).toHaveBeenCalledTimes(1);
+  });
+
   it("puts the page's address back when Back is declined", async () => {
     window.history.replaceState({ page: "settings" }, "", "/settings/configuration/agents");
     await act(async () => ctx.stage("core.a", 5));
     vi.spyOn(window, "confirm").mockReturnValue(false);
-    const router = vi.fn();
-    window.addEventListener("popstate", router);
+    const heard = vi.fn();
+    window.addEventListener("popstate", heard);
     window.history.replaceState(null, "", "/dashboard");
     window.dispatchEvent(new PopStateEvent("popstate"));
-    window.removeEventListener("popstate", router);
-    expect(router).not.toHaveBeenCalled();
+    window.removeEventListener("popstate", heard);
+    expect(heard).not.toHaveBeenCalled();
     expect(window.location.pathname).toBe("/settings/configuration/agents");
     expect(window.history.state).toEqual({ page: "settings" });
   });
@@ -241,14 +418,14 @@ describe("what a save and an import say about what they stored", () => {
     expect(mount.querySelector('[id="setting-core.a"]')?.textContent).toContain("part: is slow to read");
   });
 
-  async function choose(values: Record<string, unknown>) {
+  async function choose(values: Record<string, unknown>, name = "s.json") {
     await act(async () =>
       root.render(
         createElement(SettingsProvider, null, createElement(Servers), createElement(ImportDialog, { onClose: () => {} })),
       ),
     );
     const input = mount.querySelector<HTMLInputElement>("#import-file")!;
-    const file = { name: "s.json", text: async () => JSON.stringify({ format: "malspark-settings/2", values }) };
+    const file = { name, text: async () => JSON.stringify({ format: "malspark-settings/2", values }) };
     Object.defineProperty(input, "files", { value: [file], configurable: true });
     await act(async () => void input.dispatchEvent(new Event("change", { bubbles: true })));
   }
@@ -271,5 +448,47 @@ describe("what a save and an import say about what they stored", () => {
     stored["core.b"] = value(8, "v7");
     await choose({ "core.a": 5, "core.b": 1 });
     expect(button("Import 2 settings")).toBeDefined();
+  });
+
+  it("shows and sends the file chosen last, whichever comparison answers last", async () => {
+    const send = vi.spyOn(api, "importSettings").mockResolvedValue({ applied: ["core.b"], applies: {} });
+    const answers: (() => void)[] = [];
+    vi.mocked(api.getSettingsValues).mockImplementation(
+      () => new Promise((resolve) => answers.push(() => resolve({ values: { ...stored } }))),
+    );
+    await choose({ "core.a": 7 }, "first.json");
+    await choose({ "core.b": 9 }, "second.json");
+    await act(async () => answers[1]());
+    await act(async () => answers[0]());
+    expect(mount.querySelector('[role="dialog"]')?.textContent).toContain("second.json: 1 change");
+
+    vi.mocked(api.getSettingsValues).mockImplementation(async () => ({ values: { ...stored } }));
+    await act(async () => button("Import 1 setting").click());
+    expect(send.mock.calls.map(([body]) => body.values)).toEqual([{ "core.b": 9 }]);
+  });
+
+  it("holds an import over a value somebody else saved since the preview", async () => {
+    const send = vi.spyOn(api, "importSettings").mockResolvedValue({ applied: ["core.a"], applies: {} });
+    await choose({ "core.a": 7 });
+    stored["core.a"] = value(4, "v9");
+    await act(async () => button("Import 1 setting").click());
+    expect(send).not.toHaveBeenCalled();
+    expect(mount.querySelector('[role="dialog"]')?.textContent).toContain("core.a changed since this preview");
+
+    await act(async () => button("Import 1 setting").click());
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends nothing for a dialog closed while the values were read again", async () => {
+    const send = vi.spyOn(api, "importSettings").mockResolvedValue({ applied: ["core.a"], applies: {} });
+    await choose({ "core.a": 7 });
+    let read!: () => void;
+    vi.mocked(api.getSettingsValues).mockReturnValueOnce(
+      new Promise((resolve) => (read = () => resolve({ values: { ...stored } }))),
+    );
+    await act(async () => button("Import 1 setting").click());
+    await act(async () => root.render(createElement(SettingsProvider, null, createElement(Servers))));
+    await act(async () => read());
+    expect(send).not.toHaveBeenCalled();
   });
 });

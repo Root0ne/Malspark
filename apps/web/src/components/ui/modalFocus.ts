@@ -42,6 +42,10 @@ export function trappedFocus(panel: Element, active: Element | null, backwards: 
   return null;
 }
 
+/** The panels open now, the last on top. Only that one hears the keyboard:
+ *  Escape closes one panel, and Tab stays where the reader is. */
+const openPanels: object[] = [];
+
 /**
  * Runs that behaviour while `open`. `root` is the element that stays live
  * (the backdrop with the panel in it), `panel` the one Tab stays inside.
@@ -84,7 +88,10 @@ export function useModalFocus({
     if (panel.current && !panel.current.contains(document.activeElement)) {
       trappedFocus(panel.current, document.activeElement, false)?.focus();
     }
+    const me = {};
+    openPanels.push(me);
     const onKey = (e: KeyboardEvent) => {
+      if (openPanels[openPanels.length - 1] !== me) return;
       if (e.key === "Escape") {
         e.preventDefault();
         closeHandler.current();
@@ -100,6 +107,7 @@ export function useModalFocus({
     document.addEventListener("keydown", onKey);
     return () => {
       document.removeEventListener("keydown", onKey);
+      openPanels.splice(openPanels.indexOf(me), 1);
       restoreInert();
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
     };

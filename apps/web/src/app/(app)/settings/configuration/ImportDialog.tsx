@@ -6,7 +6,7 @@ import { api } from "@/lib/api";
 import { getErrorMessage } from "@/lib/errors";
 import { countLabel } from "@/lib/report-utils";
 import { SettingsValidationError } from "@/types/settings";
-import type { PatchResult } from "@/types/settings";
+import type { PatchResult, SettingValue } from "@/types/settings";
 import { usableFields } from "./declarationFields";
 import { buildImportPreview, type ImportDoc, type ImportPreview } from "./importPreview";
 import { useSettingsContext } from "./SettingsContext";
@@ -58,6 +58,18 @@ export default function ImportDialog({ onClose }: { onClose: () => void }) {
   const [doc, setDoc] = useState<ImportDoc | null>(null);
   const [readError, setReadError] = useState<string | null>(null);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
+  /* The stored values the preview was compared with. */
+  const [comparedWith, setComparedWith] = useState<Record<string, SettingValue>>({});
+  /* Moves with every file chosen, so a slow answer about an earlier one is
+   * dropped instead of shown under this one's name, and as the dialog closes,
+   * so nothing is sent for a reader who has left it. */
+  const chosen = useRef(0);
+  useEffect(
+    () => () => {
+      chosen.current += 1;
+    },
+    []
+  );
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [serverErrors, setServerErrors] = useState<Record<string, string> | null>(null);
@@ -99,7 +111,29 @@ export default function ImportDialog({ onClose }: { onClose: () => void }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
+  /** Draws what `file` would change against `stored`. */
+  const compare = (file: ImportDoc, stored: Record<string, SettingValue>) => {
+    const currentValues: Record<string, unknown> = {};
+    if (typeof file.values === "object" && file.values !== null) {
+      for (const key of Object.keys(file.values as Record<string, unknown>)) {
+        currentValues[key] = stored[key]?.value;
+      }
+    }
+    setDoc(file);
+    setComparedWith(stored);
+    setPreview(
+      buildImportPreview(
+        file,
+        ctx.entriesByKey,
+        currentValues,
+        usableFields(ctx.schema?.tool_declaration_fields)
+      )
+    );
+  };
+
   const handleFile = async (file: File) => {
+    chosen.current += 1;
+    const mine = chosen.current;
     setFileName(file.name);
     setReadError(null);
     setDoc(null);
@@ -111,29 +145,18 @@ export default function ImportDialog({ onClose }: { onClose: () => void }) {
       const parsedDoc = await parseImportFile(file);
       // Compared with what the server holds now: a value staged here is not in
       // effect, and one another admin saved since the page loaded is.
+      if (chosen.current !== mine) return;
       const stored = await ctx.reload();
+      if (chosen.current !== mine) return;
       if (!stored) {
         setReadError(
           "The settings in effect could not be read, so the file was not compared with them. Choose it again to retry."
         );
         return;
       }
-      const currentValues: Record<string, unknown> = {};
-      if (typeof parsedDoc.values === "object" && parsedDoc.values !== null) {
-        for (const key of Object.keys(parsedDoc.values as Record<string, unknown>)) {
-          currentValues[key] = stored[key]?.value;
-        }
-      }
-      setDoc(parsedDoc);
-      setPreview(
-        buildImportPreview(
-          parsedDoc,
-          ctx.entriesByKey,
-          currentValues,
-          usableFields(ctx.schema?.tool_declaration_fields)
-        )
-      );
+      compare(parsedDoc, stored);
     } catch {
+      if (chosen.current !== mine) return;
       setReadError("This file could not be read as a settings export.");
     }
   };
@@ -168,6 +191,25 @@ export default function ImportDialog({ onClose }: { onClose: () => void }) {
     setSubmitError(null);
     setServerErrors(null);
     try {
+      // The endpoint checks no versions, so a save by somebody else since the
+      // preview is looked for here.
+      const mine = chosen.current;
+      const stored = await ctx.reload();
+      if (chosen.current !== mine) return;
+      if (!stored) {
+        setSubmitError("The settings in effect could not be read, so nothing was imported. Try again.");
+        return;
+      }
+      const moved = preview.lines
+        .map((line) => line.key)
+        .filter((key) => (stored[key]?.updated_at ?? null) !== (comparedWith[key]?.updated_at ?? null));
+      if (moved.length > 0) {
+        compare(doc, stored);
+        setSubmitError(
+          `${moved.join(", ")} changed since this preview, so nothing was imported. The preview is new; check it again.`
+        );
+        return;
+      }
       const res = await api.importSettings(
         policyKeys.length > 0
           ? { format: doc.format, values, current_password: currentPassword }
@@ -219,6 +261,7 @@ export default function ImportDialog({ onClose }: { onClose: () => void }) {
             ref={fileInputRef}
             type="file"
             accept=".json"
+            disabled={submitting}
             className="text-xs text-text-secondary"
             // Cleared as it opens, so the same file, corrected, can be chosen again.
             onClick={(e) => {
@@ -338,6 +381,13 @@ export default function ImportDialog({ onClose }: { onClose: () => void }) {
                     </ul>
                   )}
                 </>
+              )}
+
+              {preview.lines.length > 0 && (
+                <p className="text-[11px] text-text-muted mt-3">
+                  The stored values are read once more before the import; a change somebody else saves
+                  in that same moment is replaced.
+                </p>
               )}
 
               {serverErrors && (

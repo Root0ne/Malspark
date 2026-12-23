@@ -173,6 +173,9 @@ export function useSettings() {
   useEffect(() => {
     staged.current = pending;
   }, [pending]);
+  /* What was saved and not read back, because the reload after the save
+   * failed: the page holds the versions from before it. */
+  const unread = useRef<Pending>({});
 
   /** Reads the schema and the values again; the values, or null if it failed. */
   const reload = useCallback(async () => {
@@ -185,6 +188,16 @@ export function useSettings() {
       ]);
       setSchema(s);
       setValues(v.values);
+      // An edit made over a saved value before it was read back is one over
+      // the version read now. A value that differs from the one saved is
+      // somebody else's, and its edit keeps the version that tells so.
+      for (const [key, sent] of Object.entries(unread.current)) {
+        const read = v.values[key];
+        if (read && key in baseVersions.current && deepEqual(read.value, sent)) {
+          baseVersions.current = { ...baseVersions.current, [key]: read.updated_at ?? null };
+        }
+      }
+      unread.current = {};
       return v.values;
     } catch (e) {
       if (isForbidden(e)) setForbidden(true);
@@ -249,18 +262,16 @@ export function useSettings() {
     (key: string, value: unknown) => {
       const entry = entries.get(key);
       // While a save runs, the value it carries is the one an edit starts from.
-      const saved =
-        sending.current && key in sending.current
-          ? sending.current[key]
-          : key in values
-            ? values[key].value
-            : entry?.default;
+      const sent = sending.current && key in sending.current ? sending.current : null;
+      const saved = sent ? sent[key] : key in values ? values[key].value : entry?.default;
       const revert = !entry?.secret && deepEqual(value, saved);
-      baseVersions.current = revert
+      baseVersions.current = revert && !sent
         ? withoutBaseVersions(baseVersions.current, [key])
         : withBaseVersion(baseVersions.current, key, values);
       setPending((p) => {
         if (!revert) return { ...p, [key]: value };
+        // Back to what is being sent: staged until the save has answered.
+        if (sent) return { ...p, [key]: sent[key] };
         if (!(key in p)) return p;
         const n = { ...p };
         delete n[key];
@@ -335,10 +346,20 @@ export function useSettings() {
     sending.current = pending;
     setErrors({});
     setActionError(null);
+    let served = values;
     try {
+      if (Object.keys(pending).some((key) => key in unread.current)) {
+        const read = await reload();
+        if (!read) {
+          throw new Error(
+            "The values stored by the last save could not be read again, so nothing was sent. Your changes are kept; apply them again."
+          );
+        }
+        served = read;
+      }
       const res = await api.patchSettings(
         pending,
-        loadedVersions(pending, values, baseVersions.current),
+        loadedVersions(pending, served, baseVersions.current),
         password
       );
       setLastResult(res);
@@ -347,9 +368,25 @@ export function useSettings() {
       const sent = Object.keys(pending);
       baseVersions.current = withoutBaseVersions(baseVersions.current, sent);
       setPending((now) => stagedSince(now, pending));
+      // What was sent is what is stored, until the reload brings it: an edit
+      // made meanwhile is one over it. A secret is never held here.
+      const saved = Object.fromEntries(
+        Object.entries(pending).filter(([key]) => !entriesByKey[key]?.secret)
+      );
+      setValues((now) => {
+        const next = { ...now };
+        for (const key of Object.keys(saved)) {
+          if (key in now) next[key] = { ...now[key], value: saved[key] };
+        }
+        return next;
+      });
       sending.current = null;
       const read = await reload();
-      if (read) {
+      if (!read) {
+        // What is staged now was made over the version from before the save.
+        baseVersions.current = loadedVersions(staged.current, served, baseVersions.current);
+        unread.current = { ...unread.current, ...saved };
+      } else {
         const again = sent.filter((key) => key in staged.current);
         baseVersions.current = loadedVersions(staged.current, read, {
           ...withoutBaseVersions(baseVersions.current, again),
@@ -363,7 +400,7 @@ export function useSettings() {
         Object.fromEntries(
           Object.entries(now).filter(
             ([key, value]) =>
-              value === pending[key] || !(key in values) || !deepEqual(value, values[key].value)
+              value === pending[key] || !(key in served) || !deepEqual(value, served[key].value)
           )
         )
       );

@@ -185,14 +185,16 @@ function AnalysesList() {
     const idPrefix = confirmJob.id.slice(0, 8);
     try {
       await api.cancelJob(confirmJob.id);
-      setConfirmJob(null);
-      await refresh();
-      setToast(`Analysis ${idPrefix} cancelled.`);
     } catch (err) {
       setCancelError(getErrorMessage(err) || "Failed to cancel the analysis.");
-    } finally {
       setCancelling(false);
+      return;
     }
+    // Answered: the list's own refresh must not hold another row's dialog.
+    setConfirmJob(null);
+    setCancelling(false);
+    await refresh();
+    setToast(`Analysis ${idPrefix} cancelled.`);
   };
 
   const closeModal = () => {

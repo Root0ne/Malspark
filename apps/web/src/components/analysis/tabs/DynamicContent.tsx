@@ -297,7 +297,7 @@ export function BehavioursBlock({
                   {dyn.registry_mods.slice(0, shownOf("registry")).map((r, i) => (
                     <tr key={i} className="hover:bg-bg-hover">
                       <td className="px-4 py-2 text-xs text-text-muted">{r.operation}</td>
-                      <td className="px-4 py-2 text-xs font-mono text-text-secondary">{r.hive}</td>
+                      <td className="px-4 py-2 text-xs font-mono text-text-secondary">{writtenText(r.hive)}</td>
                       <td className="px-4 py-2 text-xs font-mono text-status-blue break-all">{writtenText(r.key)}</td>
                       <td className="px-4 py-2 text-xs font-mono text-text-secondary">{writtenText(r.value_name) || "-"}</td>
                       <td className="px-4 py-2 text-xs text-text-secondary break-all">{writtenText(r.new_value) || "-"}</td>

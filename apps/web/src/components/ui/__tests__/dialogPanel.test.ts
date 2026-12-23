@@ -102,4 +102,45 @@ describe("DialogPanel and the focus", () => {
     page.remove();
     mount.remove();
   });
+
+  it("answers the keyboard from the panel on top alone", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const mount = document.createElement("div");
+    document.body.append(mount);
+    const root = createRoot(mount);
+    const closed: string[] = [];
+    const panel = (name: string) =>
+      createElement(
+        DialogPanel,
+        {
+          key: name,
+          titleId: name,
+          title: name,
+          onClose: () => {
+            closed.push(name);
+          },
+        },
+        createElement("button", { id: `${name}-middle` }, "Middle"),
+        createElement("button", null, "Last"),
+      );
+    const draw = (...names: string[]) => act(async () => root.render(createElement("div", null, names.map(panel))));
+    const press = (key: string) =>
+      document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    await draw("lower");
+    await draw("lower", "upper");
+
+    // Between two controls the browser moves the focus, and neither panel may.
+    const middle = mount.querySelector<HTMLElement>("#upper-middle")!;
+    middle.focus();
+    expect(press("Tab")).toBe(true);
+    expect(document.activeElement).toBe(middle);
+    press("Escape");
+    expect(closed).toEqual(["upper"]);
+
+    await draw("lower");
+    press("Escape");
+    expect(closed).toEqual(["upper", "lower"]);
+    await act(async () => root.unmount());
+    mount.remove();
+  });
 });

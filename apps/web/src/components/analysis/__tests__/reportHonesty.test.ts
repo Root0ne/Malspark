@@ -56,6 +56,9 @@ describe("a table that was not read whole", () => {
       createElement(StaticContent, { report: reportWith({ static: none, sections: [] } as Partial<MalwareReport>) }),
     );
     expect(html).toContain("structure-panel");
+    // Its tab's count is no finding of none, whichever tab is open.
+    expect(text(html)).toMatch(/Imports 0 ?, partial/);
+    expect(text(html)).not.toMatch(/Sections 0 ?, partial/);
   });
 
   it("carries the note a report's STIX bundle was served with", () => {
@@ -102,6 +105,20 @@ describe("the endpoints of the sample's strings", () => {
     expect(html).toContain("ip 192.0.2.7 Listed above, source not recorded");
   });
 
+  it("writes out what a note hides", () => {
+    const noted = {
+      ...MALWARE_REPORT.static,
+      interesting_strings: [{ kind: "domain", value: "c2.example", notes: "from a\u202egpj.exe" }],
+    } as unknown as MalwareReport["static"];
+    const html = renderToStaticMarkup(
+      createElement(NetworkContent, {
+        report: reportWith({ network, static: noted, sections: [], consolidated_iocs: [] } as Partial<MalwareReport>),
+      }),
+    );
+    expect(html).toContain("gpj.exe");
+    expect(html).not.toContain("\u202e");
+  });
+
   it("claims nothing unseen on a run without a capture", () => {
     const html = draw(null as unknown as MalwareReport["network"]);
     expect(html).not.toContain("not observed");
@@ -124,7 +141,8 @@ describe("the network counts of a run without a capture", () => {
 describe("the compile time", () => {
   const zone = process.env.TZ;
   afterAll(() => {
-    process.env.TZ = zone;
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
   });
 
   it("is the header's UTC, and says so, wherever it is read", () => {

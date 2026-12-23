@@ -8,27 +8,44 @@
  * "leave" answers for the whole navigation, so the reader is asked once.
  */
 
+/** How long a "leave" answers for: the navigation it was given to, and not a
+ *  later one when that navigation never happened. */
+const AGREED_MS = 5_000;
+
 let ask: ((href: string) => boolean) | null = null;
+let release: (() => void) | null = null;
 
 /** Whether the page may move to `href`; asks the reader when edits would be lost. */
 export function mayLeave(href: string): boolean {
   return ask === null || ask(href);
 }
 
-export interface LeaveGuard {
-  /** Whether going to this path loses the edits. */
-  loses: (pathname: string) => boolean;
-  message: string;
+/**
+ * Load `href`, or this page again, once the session is over or another
+ * account's. A full load, so nothing the last account read stays in memory,
+ * and nothing is asked: its unsaved edits are not kept for whoever is next.
+ */
+export function leaveSession(href?: string): void {
+  release?.();
+  if (href === undefined) window.location.reload();
+  else window.location.href = href;
 }
 
-/** Hold the guard; the answer releases it. */
-export function guardLeaving({ loses, message }: LeaveGuard): () => void {
+/** Hold the guard; the answer releases it. `question` is what to ask before
+ *  going to an address that loses edits, and null for one that does not. */
+export function guardLeaving(question: (to: URL) => string | null): () => void {
   let agreed = false;
+  let expiry: ReturnType<typeof setTimeout> | undefined;
   const mine = (href: string): boolean => {
     if (agreed) return true;
-    const to = new URL(href, window.location.href);
-    if (to.origin === window.location.origin && !loses(to.pathname)) return true;
+    const message = question(new URL(href, window.location.href));
+    if (message === null) return true;
     agreed = window.confirm(message);
+    if (agreed) {
+      expiry = setTimeout(() => {
+        agreed = false;
+      }, AGREED_MS);
+    }
     return agreed;
   };
   ask = mine;
@@ -62,10 +79,14 @@ export function guardLeaving({ loses, message }: LeaveGuard): () => void {
   document.addEventListener("click", onClick, true);
   window.addEventListener("popstate", onPopState, true);
   window.addEventListener("beforeunload", onBeforeUnload);
-  return () => {
+  const letGo = () => {
+    clearTimeout(expiry);
     if (ask === mine) ask = null;
+    if (release === letGo) release = null;
     document.removeEventListener("click", onClick, true);
     window.removeEventListener("popstate", onPopState, true);
     window.removeEventListener("beforeunload", onBeforeUnload);
   };
+  release = letGo;
+  return letGo;
 }

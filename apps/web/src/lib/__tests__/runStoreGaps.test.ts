@@ -177,11 +177,17 @@ describe("a gap the recording cannot fill", () => {
     expect(asked).toBeLessThanOrEqual(4);
     expect(getRun(JOB).feedError).toContain("2 events of this run");
 
-    // Settled: neither time nor the next event in line asks again.
+    // The socket resumed from before the gap, so its first sign of life has
+    // the end of the recording checked, once.
     dials[0].handlers.onEvent(line(10));
     await vi.advanceTimersByTimeAsync(600_000);
-    expect(reads).toHaveLength(asked);
-    expect(getRun(JOB).events).toHaveLength(8);
+    expect(reads.slice(asked)).toEqual([10]);
+
+    // Settled: neither time nor the next event in line asks again.
+    dials[0].handlers.onEvent(line(11));
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(reads).toHaveLength(asked + 1);
+    expect(getRun(JOB).events).toHaveLength(9);
   });
 
   it("takes an event that arrives after all, and stops saying it is missing", async () => {
@@ -212,6 +218,95 @@ describe("a gap the recording cannot fill", () => {
     await vi.advanceTimersByTimeAsync(15_000);
     expect(seqs()).toEqual(numbers(9));
     expect(getRun(JOB).feedError).toBeNull();
+  });
+});
+
+describe("what is said while the recording is asked again", () => {
+  const refusal = () => new ApiError("Forbidden", 403);
+  const outage = () => new ApiError("Unavailable", 503);
+
+  it("gives way to the refusal that ended the asking", async () => {
+    const { state } = server(lines(1, 5));
+    state.failure = outage();
+    subscribeRun(JOB, () => {});
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getRun(JOB).feedError).toContain("asking again");
+    state.failure = refusal();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(getRun(JOB).feedError).not.toContain("asking again");
+    expect(getRun(JOB).feedError).toContain("Forbidden");
+  });
+
+  it("gives way to a gap's refusal too", async () => {
+    const { dials, state } = server(lines(1, 5));
+    subscribeRun(JOB, () => {});
+    await vi.advanceTimersByTimeAsync(0);
+    state.failure = outage();
+    dials[0].handlers.onEvent(line(9));
+    await vi.advanceTimersByTimeAsync(1_600);
+    expect(getRun(JOB).feedError).toContain("asking again");
+    state.failure = refusal();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(getRun(JOB).feedError).toContain("missing and could not be read");
+  });
+
+  it("does not outlive a reader who left meanwhile", async () => {
+    const { dials, state } = server(lines(1, 5));
+    const leave = subscribeRun(JOB, () => {});
+    await vi.advanceTimersByTimeAsync(0);
+    state.recording = lines(1, 9);
+    state.failure = outage();
+    dials[0].handlers.onEvent(line(9));
+    await vi.advanceTimersByTimeAsync(1_600);
+    expect(getRun(JOB).feedError).toContain("asking again");
+    leave();
+    await vi.advanceTimersByTimeAsync(100_000);
+
+    state.failure = null;
+    subscribeRun(JOB, () => {});
+    await vi.advanceTimersByTimeAsync(0);
+    dials[dials.length - 1].handlers.onOpen();
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(seqs()).toEqual(numbers(9));
+    expect(getRun(JOB).feedError).toBeNull();
+  });
+});
+
+describe("the end of a recording with a gap in it", () => {
+  it("is read when the first replay and the read before it stopped short", async () => {
+    const dials: Dial[] = [];
+    configureRunTransport({
+      async readEvents(_jobId, since) {
+        if (since === undefined) return lines(1, 1_000);
+        // A short page that stops while newer events are held.
+        const to = since < 1_300 ? 1_300 : 1_350;
+        return lines(since + 1, to).filter((e) => e.data?.seq !== 1_200);
+      },
+      connect(_jobId, since, handlers) {
+        dials.push({ since, handlers });
+        return { close() {} };
+      },
+    });
+    subscribeRun(JOB, () => {});
+    await vi.advanceTimersByTimeAsync(0);
+    expect(dials[0].since).toBe(1_199);
+    dials[0].handlers.onOpen();
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(getRun(JOB).lastSeq).toBe(1_350);
+  });
+});
+
+describe("a gap whose reader left and came back", () => {
+  it("is asked for again", async () => {
+    const { reads } = server([...lines(1, 5), ...lines(8, 9)]);
+    const leave = subscribeRun(JOB, () => {});
+    await vi.advanceTimersByTimeAsync(1_000);
+    leave();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(reads).toHaveLength(2);
+    subscribeRun(JOB, () => {});
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(getRun(JOB).feedError).toContain("2 events of this run");
   });
 });
 

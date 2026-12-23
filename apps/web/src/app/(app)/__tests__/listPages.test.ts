@@ -1,14 +1,18 @@
 // @vitest-environment jsdom
-/** The audit log and the compare picker draw only what the last question was answered with. */
+/** The audit log, the compare picker and the analyses draw only what the last question was answered with. */
 
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams({ a: "run-a" }) }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  useSearchParams: () => new URLSearchParams({ a: "run-a" }),
+}));
 
 import AuditLogsPage from "../audit/page";
 import ComparePage from "../compare/page";
+import JobsPage from "../jobs/page";
 import { api } from "@/lib/api";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -55,6 +59,35 @@ describe("the audit log", () => {
     expect(mount.textContent).toContain("Page 3 of 3");
     expect(mount.textContent).toContain("Action of page 3");
     expect(mount.textContent).not.toContain("Action of page 2");
+  });
+});
+
+describe("cancelling an analysis", () => {
+  it("does not hold the next row's dialog while the list is read again", async () => {
+    const jobs = ["one", "two"].map((name) => ({
+      id: `run-${name}`, sample_id: name, sample_filename: `${name}.exe`, status: "running",
+      created_at: "2026-10-27T03:00:00Z",
+    }));
+    const list = vi.spyOn(api, "getJobs").mockResolvedValue({ items: jobs, total: 2 } as never);
+    vi.spyOn(api, "getReports").mockResolvedValue({ items: [], total: 0 } as never);
+    vi.spyOn(api, "cancelJob").mockResolvedValue(undefined as never);
+    const press = (within: ParentNode, name: string) =>
+      act(async () =>
+        [...within.querySelectorAll("button")].find((b) => (b.getAttribute("aria-label") ?? b.textContent)!.startsWith(name))!.click(),
+      );
+    const dialog = () => mount.querySelector<HTMLElement>('[role="dialog"]');
+    await act(async () => root.render(createElement(JobsPage)));
+    await press(mount, "Actions for one.exe");
+    await press(mount, "Cancel analysis");
+    list.mockReturnValue(deferred<never>().promise);
+    await press(dialog()!, "Cancel analysis");
+    expect(dialog()).toBeNull();
+
+    await press(mount, "Actions for two.exe");
+    await press(mount, "Cancel analysis");
+    expect(dialog()!.textContent).not.toContain("Cancelling...");
+    await press(dialog()!, "Keep running");
+    expect(dialog()).toBeNull();
   });
 });
 

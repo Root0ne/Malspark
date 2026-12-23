@@ -15,6 +15,7 @@ import AnalysisFrame from "@/components/analysis/AnalysisFrame";
 import { api } from "@/lib/api";
 import { ApiError } from "@/lib/errors";
 import { configureRunTransport, resetRun } from "@/lib/runStore";
+import { holdJobTools } from "@/lib/unavailableTools";
 import { REPORT } from "../../../../e2e/report-fixture";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -22,7 +23,7 @@ import { REPORT } from "../../../../e2e/report-fixture";
 let mount: HTMLDivElement;
 let root: Root;
 const word = () => mount.querySelector('[data-testid="verdict-word"]')?.textContent;
-const draw = () => act(async () => root.render(createElement(AnalysisFrame, { id: "J1", children: null })));
+const draw = () => act(async () => root.render(createElement(AnalysisFrame, { id: "J1" } as Parameters<typeof AnalysisFrame>[0], null)));
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -47,6 +48,21 @@ afterEach(() => {
   configureRunTransport(null);
   vi.useRealTimers();
   vi.restoreAllMocks();
+});
+
+describe("the tools an accepted job goes on without", () => {
+  it("are said on the first visit to its page, and once", async () => {
+    vi.spyOn(api, "getReportByJobId").mockRejectedValue(new ApiError("Not found", 404));
+    holdJobTools("J1", [
+      { server: "analysis", tool: "capa", reason: "capa is not installed", remediation: "", still_answers: "", degradation_reason: "" },
+    ]);
+    await draw();
+    expect(mount.textContent).toContain("capa on analysis: capa is not installed.");
+    act(() => root.unmount());
+    root = createRoot(mount);
+    await draw();
+    expect(mount.textContent).not.toContain("capa on analysis");
+  });
 });
 
 describe("the report of a finished run", () => {

@@ -5,8 +5,9 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Download, Upload } from "lucide-react";
 import { api } from "@/lib/api";
 import { getErrorMessage } from "@/lib/errors";
+import { mayLeave } from "@/lib/leaveGuard";
 import ImportDialog from "./ImportDialog";
-import { exportLeftOutNotice } from "@/lib/settingsExport";
+import { exportLeftOutNotice, exportSecretsNotice } from "@/lib/settingsExport";
 import { useSettingsContext } from "./SettingsContext";
 
 const SEARCH_PATH = "/settings/configuration/search";
@@ -28,6 +29,7 @@ export default function Toolbar() {
   const [exportError, setExportError] = useState<string | null>(null);
   // Kept on screen, unlike the toast: what the downloaded file does not hold.
   const [exportLeftOut, setExportLeftOut] = useState("");
+  const [exportSecrets, setExportSecrets] = useState("");
   const [importOpen, setImportOpen] = useState(false);
 
   // The box mirrors `?q` on the search page and is empty everywhere else, so
@@ -44,14 +46,17 @@ export default function Toolbar() {
     const trimmed = query.trim();
     if (trimmed === urlQuery) return;
     const t = setTimeout(() => {
-      if (trimmed) {
-        router.push(`${SEARCH_PATH}?q=${encodeURIComponent(trimmed)}`);
+      const href = trimmed ? `${SEARCH_PATH}?q=${encodeURIComponent(trimmed)}` : SEARCH_PATH;
+      if (!mayLeave(href)) {
+        setQuery(urlQuery);
+      } else if (trimmed) {
+        router.push(href);
       } else if (onSearchPage) {
         // Clearing the box while already on the search page drops `?q`
         // entirely rather than leaving the stale query in the URL — the page
         // then falls back to its "type to search" prompt instead of a
         // "no settings match" for an empty string nobody typed.
-        router.push(SEARCH_PATH);
+        router.push(href);
       }
     }, 300);
     return () => clearTimeout(t);
@@ -70,7 +75,11 @@ export default function Toolbar() {
         onSubmit={(e) => {
           e.preventDefault();
           const trimmed = query.trim();
-          if (trimmed) router.push(`${SEARCH_PATH}?q=${encodeURIComponent(trimmed)}`);
+          const href = `${SEARCH_PATH}?q=${encodeURIComponent(trimmed)}`;
+          if (!trimmed) return;
+          if (mayLeave(href)) router.push(href);
+          // Declined: the search is taken back, or its timer would ask again.
+          else setQuery(urlQuery);
         }}
       >
         <div className="flex-1 min-w-[240px]">
@@ -111,10 +120,12 @@ export default function Toolbar() {
           onClick={async () => {
             setExportError(null);
             setExportLeftOut("");
+            setExportSecrets("");
             try {
-              const unreadable = await api.exportSettings();
+              const { unreadable, secrets } = await api.exportSettings();
               setToast("Configuration downloaded as malspark-settings.json");
               setExportLeftOut(exportLeftOutNotice(unreadable));
+              setExportSecrets(exportSecretsNotice(secrets));
             } catch (e) {
               setExportError(getErrorMessage(e));
             }
@@ -138,6 +149,11 @@ export default function Toolbar() {
       {exportLeftOut && (
         <div className="text-xs text-status-orange mt-3" role="alert" data-export-left-out>
           {exportLeftOut}
+        </div>
+      )}
+      {exportSecrets && (
+        <div className="text-xs text-text-secondary mt-3 break-words" role="status" data-export-secrets>
+          {exportSecrets}
         </div>
       )}
       {exportError && (

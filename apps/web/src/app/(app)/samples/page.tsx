@@ -16,6 +16,7 @@ import { isUnread, readProposal } from "./reportFormatProposal";
 import { useAuth } from "@/lib/auth";
 import { getErrorMessage } from "@/lib/errors";
 import { countLabel, formatBytes, formatDateTime } from "@/lib/report-utils";
+import { holdJobTools, jobToolsNotice } from "@/lib/unavailableTools";
 import {
   profileLabel,
   providerLabel,
@@ -99,9 +100,19 @@ function SamplesPageContent() {
   /* Which opening of the dialog is on screen, moved synchronously (a ref, not
    * state) by every open and close. What a request started from one opening
    * answers belongs to that opening alone: the same sample opened again is
-   * another dialog, with nothing attached and nothing under way. */
+   * another dialog, with nothing attached and nothing under way. Leaving the
+   * page closes it too: a start answered later moves nobody. */
   const dialogRef = useRef(0);
-  /* Whether any dialog is open, for an upload that ends meanwhile. */
+  useEffect(
+    () => () => {
+      dialogRef.current += 1;
+    },
+    [],
+  );
+  /* Which sample's details were asked for last; only those open. */
+  const detailAsk = useRef(0);
+  /* Whether any dialog is open, for an upload or a sample's details that
+   * arrive meanwhile: what the reader has open stays the only one. */
   const dialogOpenRef = useRef(false);
   useEffect(() => {
     dialogOpenRef.current = submitFor !== null || detailSample !== null;
@@ -228,9 +239,10 @@ function SamplesPageContent() {
         sample.id,
         Object.keys(config).length > 0 ? config : undefined
       );
+      holdJobTools(job.id, job.unavailable_tools);
       if (dialogRef.current !== dialog) {
         // The dialog was closed meanwhile: said here, the page stays put.
-        setToast(`Analysis of ${sample.filename} started.`);
+        setToast(`Analysis of ${sample.filename} started. ${jobToolsNotice(job.unavailable_tools)}`.trim());
         return;
       }
       // Straight to the conversation, which is where a run is watched. A
@@ -285,14 +297,16 @@ function SamplesPageContent() {
   useEffect(() => {
     if (!sampleParam) return;
     let cancelled = false;
+    detailAsk.current += 1;
+    const asked = detailAsk.current;
     (async () => {
       try {
         const detail = await api.getSample(sampleParam);
-        if (cancelled) return;
+        if (cancelled || detailAsk.current !== asked || dialogOpenRef.current) return;
         setDetailTrigger(null);
         setDetailSample(detail);
       } catch (err) {
-        if (!cancelled) {
+        if (!cancelled && detailAsk.current === asked) {
           setActionError(
             `Could not open the linked sample ${sampleParam.slice(0, 12)}: ${getErrorMessage(err)}`,
           );
@@ -506,12 +520,16 @@ function SamplesPageContent() {
                         <button
                           onClick={async (e) => {
                             const opener = e.currentTarget;
+                            detailAsk.current += 1;
+                            const asked = detailAsk.current;
                             setActionError(null);
                             try {
                               const detail = await api.getSample(s.id);
+                              if (detailAsk.current !== asked || dialogOpenRef.current) return;
                               setDetailTrigger(opener);
                               setDetailSample(detail);
                             } catch (err) {
+                              if (detailAsk.current !== asked) return;
                               setActionError(getErrorMessage(err) || "Failed to load sample details.");
                             }
                           }}

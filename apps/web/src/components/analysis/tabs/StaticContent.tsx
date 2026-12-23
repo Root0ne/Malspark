@@ -93,9 +93,12 @@ export default function StaticContent({ report }: { report: ReportDetailDTO }) {
     t === "resources" ? 0 : slots.structure[t].reduce((n, s) => n + (s.rows?.length || s.items?.length || 0), 0);
   const tabCount = (t: StructureTab) => typedCount[t] + sectionRows(t);
   /* A table that was not read whole is no empty one. */
-  const structurePartial = Boolean(staticData?.sections_partial?.length || staticData?.imports_partial?.length);
+  const partial: Partial<Record<StructureTab, boolean>> = {
+    sections: Boolean(staticData?.sections_partial?.length),
+    imports: Boolean(staticData?.imports_partial?.length),
+  };
   const structureEmpty =
-    STRUCTURE_TABS.every((t) => tabCount(t.key) === 0) && techniqueHits.length === 0 && !structurePartial;
+    STRUCTURE_TABS.every((t) => tabCount(t.key) === 0) && techniqueHits.length === 0 && !partial.sections && !partial.imports;
   const structureTitle = fileType ? `${fileTypeLabel(fileType)} details` : "File structure";
 
   return (
@@ -126,7 +129,7 @@ export default function StaticContent({ report }: { report: ReportDetailDTO }) {
         <Section title={structureTitle} empty={structureEmpty}>
           <div className="flex flex-col gap-3 sm:flex-row">
             <VerticalTabs
-              items={STRUCTURE_TABS.map((t) => ({ ...t, count: tabCount(t.key) }))}
+              items={STRUCTURE_TABS.map((t) => ({ ...t, count: tabCount(t.key), partial: partial[t.key] }))}
               selected={tab}
               onSelect={setTab}
               label={structureTitle}

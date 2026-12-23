@@ -202,28 +202,37 @@ export function liveCalls(events: readonly RunEvent[]): LiveCall[] {
   return calls.reverse();
 }
 
+/** How far the live feed is known: all of it, not read yet, or with a part
+ *  that could not be read. */
+export type FeedRead = "whole" | "unread" | "partial";
+
 /**
  * What an empty ledger means.
  *
  * The records are stored when the run ends, so only a finished run without
- * any made no call, and not even that one when its feed told of some.
- * `jobStatus` is null while the job itself has not been read.
+ * any made no call, and not even that one when its feed told of some or was
+ * not read whole. `jobStatus` is null while the job itself has not been read.
  */
 export function emptyLedgerNote(
   jobStatus: string | null,
   filtered: boolean,
   live: number,
+  feed: FeedRead,
 ): string {
   if (filtered) return "No call on this run matches these filters.";
   if (jobStatus === null) return "The job has not been read, so what it recorded is not known yet.";
+  if (jobStatus === "pending" && live === 0) return "The analysis has not started yet.";
   if (!jobFinished(jobStatus)) {
     return live > 0
       ? "The analysis is still running. These are its calls so far, newest first; each one's arguments and output can be opened here once the run has ended."
       : "The analysis is still running. Its calls are listed here as it makes them.";
   }
-  return live > 0
-    ? "No records were stored for this run. Its live feed told of the calls below, newest first."
-    : "This run recorded no tool calls.";
+  if (live > 0) return "No records were stored for this run. Its live feed told of the calls below, newest first.";
+  if (feed === "unread") return "No records were stored for this run. Its live feed is still being read.";
+  if (feed === "partial") {
+    return "No records were stored for this run, and its live feed could not be read whole, so whether it made tool calls is not known.";
+  }
+  return "This run recorded no tool calls.";
 }
 
 export const EMPTY_OPTIONS: Record<keyof EvidenceFilters, string[]> = {

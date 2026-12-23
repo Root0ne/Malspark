@@ -2,7 +2,6 @@
 
 import {
   createContext,
-  Fragment,
   useContext,
   useState,
   useEffect,
@@ -13,7 +12,7 @@ import {
 import { useRouter } from "next/navigation";
 import { api } from "./api";
 import { ApiError } from "./errors";
-import { mayLeave } from "./leaveGuard";
+import { leaveSession, mayLeave } from "./leaveGuard";
 import { readClaims, refreshDelay } from "./refreshDelay";
 import { LEASE_MS, refreshWithPromptRetry, waitForNewToken, withRefreshLock } from "./refreshLock";
 import { SESSION_ENDED_EVENT } from "./sessionEnd";
@@ -182,20 +181,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [authError, setAuthError] = useState<string | null>(null);
   /** The check failed because the API said no, not because nothing answered. */
   const [authRefused, setAuthRefused] = useState(false);
-  const [signingOut, setSigningOut] = useState(false);
-  /** Moves when another account takes the session over: every page under the
-   *  provider is then built again, with nothing of the last account in it. */
-  const [accountEpoch, setAccountEpoch] = useState(0);
+  /** Said in place of every page while this one is on its way out. */
+  const [leaving, setLeaving] = useState<string | null>(null);
+  /** The same, for what answers while the next document loads: the page is
+   *  left once, and nothing here touches the stored token any more. */
+  const leavingRef = useRef(false);
   /** Whose session this tab shows, from the token it was last armed with. */
   const accountRef = useRef<string | null>(null);
   const signedInRef = useRef(false);
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Cycle-break refs so
-  // ``startRefreshTimer`` and ``signOut`` can reference one another
+  // ``startRefreshTimer``, ``followToken`` and ``signOut`` can reference one another
   // without tripping React Compiler's access-before-declared rule.
   // Both functions are declared once; the refs are populated by the
   // mount-time effect below and reused by every subsequent call.
-  const startRefreshTimerRef = useRef<((token: string, fresh: boolean) => void) | null>(null);
+  const followTokenRef = useRef<((token: string, fresh: boolean) => void) | null>(null);
   const signOutRef = useRef<(() => void) | null>(null);
 
   const clearRefreshTimer = useCallback(() => {
@@ -215,7 +215,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // Re-arm through the ref so this always reaches the latest closure (a
         // future dep change on startRefreshTimer would otherwise leave the call
         // site bound to the original).
-        (access) => startRefreshTimerRef.current?.(access, true),
+        (access) => followTokenRef.current?.(access, true),
         (err) => {
           // Only a *rejected* credential ends the session. A connection
           // failure or a 500 says nothing about the token — signing out there
@@ -223,13 +223,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           // the delay floors at 5 s once the token's expiry has passed, so
           // this retries until the API answers or genuinely refuses.
           if (isSessionRejection(err)) signOutRef.current?.();
-          else startRefreshTimerRef.current?.(accessToken, false);
+          else followTokenRef.current?.(accessToken, false);
         },
         // Another tab refreshed first: adopt its token and re-arm on that.
-        (access) => startRefreshTimerRef.current?.(access, true),
+        (access) => followTokenRef.current?.(access, true),
       );
     },
     [clearRefreshTimer]
+  );
+
+  /** Go on with a token this tab did not sign in for: the same account's is
+   *  adopted, and another account's page is loaded from nothing. */
+  const followToken = useCallback(
+    (accessToken: string, fresh: boolean) => {
+      if (leavingRef.current) return;
+      const shown = accountRef.current;
+      if (shown === null || shown === readClaims(accessToken).sub) {
+        startRefreshTimer(accessToken, fresh);
+        return;
+      }
+      clearRefreshTimer();
+      // Renewals under way belong to the account that left.
+      noteSignOut();
+      setLeaving("Another account signed in. Loading its page…");
+      leavingRef.current = true;
+      leaveSession();
+    },
+    [clearRefreshTimer, startRefreshTimer]
   );
 
   const fetchUser = useCallback(async () => {
@@ -241,12 +261,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAuthError(null);
     try {
       const me = await api.getMe();
-      setUser(me);
+      if (leavingRef.current) return;
+      // The session may have ended or changed hands while this was asked.
+      const now = localStorage.getItem("access_token");
+      if (now && readClaims(now).sub === readClaims(token).sub) setUser(me);
+      else if (now) followToken(now, true);
+      else accountRef.current = null;
     } catch (err) {
+      if (leavingRef.current) return;
       if (isSessionRejection(err)) {
+        const now = localStorage.getItem("access_token");
+        if (now !== null && now !== token) {
+          // Refused was the token asked with, and another is stored since.
+          clearRefreshTimer();
+          setLeaving("The session changed. Loading the page again…");
+          leavingRef.current = true;
+          leaveSession();
+          return;
+        }
         // The server looked at the credential and refused it. Clearing is
         // correct; the guard effect below then sends the user to /login.
         localStorage.removeItem("access_token");
+        accountRef.current = null;
         setUser(null);
       } else {
         // We never got an answer. The session may well still be valid, so keep
@@ -259,7 +295,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [clearRefreshTimer, followToken]);
 
   const retryAuth = useCallback(() => {
     setLoading(true);
@@ -290,41 +326,34 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (AUTH_DISABLED) return;
     const end = () => {
-      if (!signedInRef.current) return;
+      if (leavingRef.current || !signedInRef.current) return;
       clearRefreshTimer();
       noteSignOut();
-      setAuthError(null);
-      setUser(null);
+      setLeaving("Signed out. Opening the sign-in page…");
+      leavingRef.current = true;
+      leaveSession("/login");
     };
     const onStorage = (event: StorageEvent) => {
       // `key` is null when the whole storage was cleared.
       if (event.key !== null && event.key !== "access_token") return;
       const token = event.key === null ? null : event.newValue;
-      if (!token) {
-        end();
-        return;
-      }
-      const account = readClaims(token).sub;
-      if (account === accountRef.current) {
-        startRefreshTimer(token, true);
-        return;
-      }
-      if (!signedInRef.current) return;
-      // Renewals under way belong to the account that left.
-      noteSignOut();
-      startRefreshTimer(token, true);
-      setUser(null);
-      setLoading(true);
-      setAccountEpoch((n) => n + 1);
-      void fetchUser();
+      if (!token) end();
+      // A tab with no session of its own has nothing to follow.
+      else if (accountRef.current !== null) followToken(token, true);
+    };
+    // Back can restore this page as it was left, with nothing on it but why.
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted && leavingRef.current) leaveSession();
     };
     window.addEventListener("storage", onStorage);
     window.addEventListener(SESSION_ENDED_EVENT, end);
+    window.addEventListener("pageshow", onPageShow);
     return () => {
       window.removeEventListener("storage", onStorage);
       window.removeEventListener(SESSION_ENDED_EVENT, end);
+      window.removeEventListener("pageshow", onPageShow);
     };
-  }, [clearRefreshTimer, fetchUser, startRefreshTimer]);
+  }, [clearRefreshTimer, followToken]);
 
   useEffect(() => {
     if (AUTH_DISABLED) return;
@@ -333,10 +362,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // screen as the diagnosis for what is really a server outage — and, worse,
     // it looks identical to a genuine expiry, so nobody reports the outage.
     if (authError) return;
+    // A full load is under way already, to /login or to another account's page.
+    if (leaving !== null) return;
     if (!loading && user === null) {
       router.push("/login");
     }
-  }, [loading, user, authError, router]);
+  }, [loading, user, authError, leaving, router]);
 
   const login = async (email: string, password: string) => {
     if (AUTH_DISABLED) {
@@ -363,12 +394,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Auth is disabled — logout is a no-op; keep the dev user logged in.
       return;
     }
+    if (leavingRef.current) return;
     clearRefreshTimer();
     // A renewal still running must not store its token after this.
     noteSignOut();
     // Out here at once, in this tab and (through `storage`) in every other.
     localStorage.removeItem("access_token");
-    setSigningOut(true);
+    setLeaving("Signing out…");
+    // From here on, so that no refused request loads /login ahead of the
+    // server's sign-out below.
+    leavingRef.current = true;
     // The refresh cookie is HttpOnly, so only the server can clear it; a
     // failed request here (offline, server down) must still sign the user
     // out locally, hence the swallow rather than a rethrow. Under the refresh
@@ -379,8 +414,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       withRefreshLock((signal) => api.logout(signal)).catch(() => undefined),
       new Promise((resolve) => setTimeout(resolve, SIGN_OUT_WAIT_MS)),
     ]);
-    setUser(null);
-    window.location.href = "/login";
+    leaveSession("/login");
   }, [clearRefreshTimer]);
 
   /** Signing out by the reader's own hand, which asks about unsaved edits. */
@@ -391,11 +425,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Sync the cycle-break refs
   // after both functions are constructed. Runs once per render so
   // ``startRefreshTimer``'s closures always invoke the current
-  // ``signOut`` / ``startRefreshTimer`` rather than stale captures.
+  // ``signOut`` / ``followToken`` rather than stale captures.
   useEffect(() => {
-    startRefreshTimerRef.current = startRefreshTimer;
+    followTokenRef.current = followToken;
     signOutRef.current = signOut;
-  }, [startRefreshTimer, signOut]);
+  }, [followToken, signOut]);
 
   return (
     <AuthContext.Provider
@@ -410,14 +444,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         canSignOut: !AUTH_DISABLED,
       }}
     >
-      {signingOut ? (
+      {leaving !== null ? (
         <p role="status" className="min-h-screen flex items-center justify-center text-sm text-text-secondary">
-          Signing out…
+          {leaving}
         </p>
       ) : authError ? (
         <SessionCheckFailed error={authError} refused={authRefused} onRetry={retryAuth} onSignOut={logout} />
       ) : (
-        <Fragment key={accountEpoch}>{children}</Fragment>
+        children
       )}
     </AuthContext.Provider>
   );

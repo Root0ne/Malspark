@@ -35,6 +35,7 @@ import {
   structuredOutput,
   withFilter,
   type EvidenceFilters,
+  type FeedRead,
   type LiveCall,
 } from "./evidenceRows";
 
@@ -64,7 +65,7 @@ export default function EvidencePanel({ jobId }: { jobId: string }) {
   const jobStatus = job?.status ?? null;
   const finished = jobFinished(jobStatus);
   /* A job that has not been read is not dialled (`AnalysisFrame`). */
-  const { events } = useRun(job ? jobId : null);
+  const { events, backfilled, feedError } = useRun(job ? jobId : null);
   const searchParams = useSearchParams();
   const deepLink = searchParams?.get("evidence") ?? "";
 
@@ -162,11 +163,14 @@ export default function EvidencePanel({ jobId }: { jobId: string }) {
   /* The feed's calls stand in for a ledger that holds none at all. */
   const standIn = !loading && !error && !filtered && total === 0 && entries.length === 0;
   const unknown = error !== null || (total === 0 && (loading || (standIn && jobStatus === null)));
+  const feed: FeedRead = feedError !== null ? "partial" : backfilled ? "whole" : "unread";
   const countShown = unknown
     ? ""
     : standIn && !finished
       ? `${countLabel(live.length, "call")} so far`
-      : `${countLabel(total, "call")}${filtered ? " matching" : ""}`;
+      : standIn && (live.length > 0 || feed !== "whole")
+        ? "0 records stored"
+        : `${countLabel(total, "call")}${filtered ? " matching" : ""}`;
 
   return (
     <div className="space-y-3">
@@ -226,10 +230,15 @@ export default function EvidencePanel({ jobId }: { jobId: string }) {
             screen's width, so nothing in it is clipped. */}
         {standIn && (
           <p className="px-4 py-3 text-xs text-text-secondary">
-            {emptyLedgerNote(jobStatus, filtered, live.length)}
+            {emptyLedgerNote(jobStatus, filtered, live.length, feed)}
           </p>
         )}
-        {standIn && live.length > 0 && <LiveCalls calls={live} />}
+        {standIn && feedError && (
+          <p role="alert" className="px-4 pb-3 text-xs text-status-orange">
+            {feedError}
+          </p>
+        )}
+        {standIn && live.length > 0 && <LiveCalls calls={live} finished={finished} />}
 
         {!error && !standIn && (
           <div {...scrollRegion("Evidence records")} className={`overflow-x-auto ${SCROLL_REGION_FOCUS}`}>
@@ -426,7 +435,7 @@ export default function EvidencePanel({ jobId }: { jobId: string }) {
                     <td colSpan={7} className="max-sm:block px-3 py-6 text-center text-text-muted">
                       {loading
                         ? "Reading the evidence\u2026"
-                        : emptyLedgerNote(jobStatus, filtered, live.length)}
+                        : emptyLedgerNote(jobStatus, filtered, live.length, feed)}
                     </td>
                   </tr>
                 )}
@@ -462,8 +471,9 @@ export default function EvidencePanel({ jobId }: { jobId: string }) {
   );
 }
 
-/** The calls of the live feed, laid out as the ledger's rows are. */
-function LiveCalls({ calls }: { calls: LiveCall[] }) {
+/** The calls of the live feed, laid out as the ledger's rows are. A call
+ *  still open when the run has ended is not running any more. */
+function LiveCalls({ calls, finished }: { calls: LiveCall[]; finished: boolean }) {
   const [shown, setShown] = useState(ROWS_PER_STEP);
   return (
     <div {...scrollRegion("Tool calls so far")} className={`overflow-x-auto ${SCROLL_REGION_FOCUS}`}>
@@ -490,10 +500,10 @@ function LiveCalls({ calls }: { calls: LiveCall[] }) {
               </td>
               <td
                 className={`px-3 py-2 text-[10px] ${
-                  call.ok === null ? "text-status-blue" : call.ok ? "text-status-green" : "text-status-red"
+                  call.ok === null ? (finished ? "text-text-muted" : "text-status-blue") : call.ok ? "text-status-green" : "text-status-red"
                 }`}
               >
-                {call.ok === null ? "running" : call.ok ? "ok" : "error"}
+                {call.ok === null ? (finished ? "not finished" : "running") : call.ok ? "ok" : "error"}
               </td>
             </tr>
           ))}

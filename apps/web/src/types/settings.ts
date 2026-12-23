@@ -674,9 +674,8 @@ export interface ExportResponse {
   values: Record<string, unknown>;
   /** Catalog keys the export left out because their stored value is a
    *  secret, plus informational nested paths (a server's dropped auth
-   *  token) — see the API docstring. Not something the console renders
-   *  today; kept on the type so a caller that wants it does not have to
-   *  guess the shape. */
+   *  token) — see the API docstring. The toolbar names them after an
+   *  export (`exportSecretsNotice`). */
   secrets_omitted: string[];
   /** Catalog keys whose stored value the export could not write, with why;
    *  left out of `values`. */

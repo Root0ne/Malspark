@@ -17,6 +17,7 @@ import {
 import { takeNewEvents } from "@/lib/newEvents";
 import { useRun } from "@/lib/useRun";
 import { jobFailure, jobFinished } from "@/lib/runFailure";
+import { forgetJobTools, heldJobTools } from "@/lib/unavailableTools";
 import { AnalysisContext, type AnalysisCtx } from "./AnalysisContext";
 import AnalysisHeader, { ChatButton, CompactVerdict, headerFacts } from "./AnalysisHeader";
 import ChatDrawer from "./ChatDrawer";
@@ -72,6 +73,10 @@ export default function AnalysisFrame({ id, children }: { id: string; children: 
   const [reportError, setReportError] = useState<string | null>(null);
   /* Polling ended on a refusal the API will repeat (`pollFailure`). */
   const [pollStopped, setPollStopped] = useState(false);
+  /* What the answer that accepted the job said of its tools, on this first
+   * visit alone. */
+  const [missingTools] = useState(() => heldJobTools(id));
+  useEffect(() => forgetJobTools(id), [id]);
   const [enrichmentToast, setEnrichmentToast] = useState<string | null>(null);
   const refetchRef = useRef<(() => Promise<void>) | null>(null);
   const [subject, setSubject] = useState<EvidenceSubject | null>(null);
@@ -387,6 +392,11 @@ export default function AnalysisFrame({ id, children }: { id: string; children: 
           {reportError && (
             <div role="alert" className="mb-4 p-2.5 text-xs text-status-red bg-status-red/10 border border-status-red/20 rounded">
               {reportError}
+            </div>
+          )}
+          {missingTools && (
+            <div role="status" className="mb-4 p-2.5 text-xs text-status-orange bg-status-orange/10 border border-status-orange/20 rounded">
+              {missingTools}
             </div>
           )}
           {enrichmentToast && (

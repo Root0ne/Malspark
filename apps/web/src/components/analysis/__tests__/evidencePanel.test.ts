@@ -15,6 +15,7 @@ vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams()
 import { AnalysisContext, type AnalysisCtx } from "@/components/analysis/AnalysisContext";
 import EvidencePanel from "@/components/analysis/EvidencePanel";
 import { api } from "@/lib/api";
+import { ApiError } from "@/lib/errors";
 import { applyRunEvents, configureRunTransport, resetRun } from "@/lib/runStore";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -100,6 +101,40 @@ describe("the evidence records", () => {
     );
     expect(mount.textContent).not.toContain(NONE);
     expect(mount.textContent).toContain("No records were stored");
+  });
+
+  it("draws no call as running once the run has ended, and counts no stored record", async () => {
+    vi.spyOn(api, "getJobEvidence").mockResolvedValue({ entries: [], total: 0 } as never);
+    await draw("cancelled");
+    await act(async () => applyRunEvents(JOB, [call(1, "tool_call_started", { tool: "strings" })]));
+    expect(mount.textContent).toContain("not finished");
+    expect(mount.textContent).not.toContain("running");
+    expect(mount.textContent).toContain("0 records stored");
+    expect(mount.textContent).not.toContain("0 calls");
+  });
+
+  it("does not call a job that waits for a worker running", async () => {
+    vi.spyOn(api, "getJobEvidence").mockResolvedValue({ entries: [], total: 0 } as never);
+    await draw("pending");
+    expect(mount.textContent).toContain("has not started yet");
+    expect(mount.textContent).not.toContain("still running");
+  });
+
+  it("does not read a feed that has not answered, or refused, as one without calls", async () => {
+    vi.spyOn(api, "getJobEvidence").mockResolvedValue({ entries: [], total: 0 } as never);
+    let refuse!: (error: Error) => void;
+    configureRunTransport({
+      readEvents: () => new Promise((_, reject) => (refuse = reject)),
+      connect: () => ({ close() {} }),
+    });
+    await draw("completed");
+    expect(mount.textContent).not.toContain(NONE);
+    expect(mount.textContent).toContain("still being read");
+
+    await act(async () => refuse(new ApiError("Forbidden", 403)));
+    expect(mount.textContent).not.toContain(NONE);
+    expect(mount.textContent).toContain("is not known");
+    expect(mount.textContent).toContain("Forbidden");
   });
 
   it("says its filters hold only what the pages opened so far name", async () => {

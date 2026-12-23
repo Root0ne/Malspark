@@ -102,17 +102,26 @@ export function SettingsProvider({
     });
   }, []);
 
-  /* Staged edits, and boxes holding text that is not a value yet, live as long
-   * as this provider: every page outside the settings unmounts it. Held anew
-   * per page, because Back restores the entry the guard was held on. */
-  const dirty = Object.keys(s.pending).length > 0 || Object.keys(unreadInputs).length > 0;
+  /* Staged edits live as long as this provider, which every page outside the
+   * settings unmounts. Text that is not a value yet lives in its own box, so
+   * any other page or step loses it. Held anew per page, because Back
+   * restores the entry the guard was held on. */
+  const staged = Object.keys(s.pending).length > 0;
+  const unread = Object.keys(unreadInputs).length > 0;
   useEffect(() => {
-    if (!dirty) return;
-    return guardLeaving({
-      loses: (path) => path !== "/settings" && !path.startsWith("/settings/"),
-      message: "Your changes to the settings have not been applied. Leave this page and lose them?",
+    if (!staged && !unread) return;
+    const here = window.location.pathname + window.location.search;
+    return guardLeaving((to) => {
+      const inSettings =
+        to.origin === window.location.origin &&
+        (to.pathname === "/settings" || to.pathname.startsWith("/settings/"));
+      if (!inSettings) {
+        return "Your changes to the settings have not been applied. Leave this page and lose them?";
+      }
+      if (!unread || to.pathname + to.search === here) return null;
+      return "A box on this page holds text that could not be read, so it is not staged. Leave this page and lose it?";
     });
-  }, [dirty, pathname]);
+  }, [staged, unread, pathname]);
 
   const effectiveValue = useCallback(
     (key: string) => effectiveValueOf(key, s.values, s.pending),

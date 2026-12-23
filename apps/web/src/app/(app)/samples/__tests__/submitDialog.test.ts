@@ -29,6 +29,7 @@ vi.mock("../useProviderChoices", () => ({
 
 import SamplesPage from "../page";
 import { api } from "@/lib/api";
+import { forgetJobTools, heldJobTools } from "@/lib/unavailableTools";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -137,6 +138,56 @@ describe("closing the submit dialog", () => {
     await act(async () => job.resolve({ id: "job-1" } as never));
     expect(push).not.toHaveBeenCalled();
     expect(mount.textContent).toContain("Analysis of alpha.exe started.");
+  });
+});
+
+describe("a start answered late", () => {
+  it("moves nobody who has left the page", async () => {
+    const job = deferred<never>();
+    vi.spyOn(api, "createJob").mockReturnValue(job.promise);
+    await analyze(0);
+    await act(async () => start().click());
+    act(() => root.unmount());
+    await act(async () => job.resolve({ id: "job-1" } as never));
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it("keeps the tools the job goes on without for the job's page", async () => {
+    vi.spyOn(api, "createJob").mockResolvedValue({
+      id: "job-1",
+      unavailable_tools: [
+        { server: "analysis", tool: "capa", reason: "capa is not installed", remediation: "", still_answers: "", degradation_reason: "" },
+      ],
+    } as never);
+    await analyze(0);
+    await act(async () => start().click());
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(heldJobTools("job-1")).toContain("1 tool it would call is not available. capa on analysis: capa is not installed.");
+    forgetJobTools("job-1");
+  });
+});
+
+describe("a sample's details that arrive late", () => {
+  it("do not open over the dialog the reader opened meanwhile", async () => {
+    const details = deferred<never>();
+    vi.spyOn(api, "getSample").mockReturnValue(details.promise);
+    await act(async () => button("Details").click());
+    await analyze(0);
+    await act(async () => details.resolve(sample("alpha") as never));
+    expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+    expect(dialog()!.textContent).toContain("Analyze alpha.exe");
+  });
+
+  it("open for the sample asked for last, whichever answers first", async () => {
+    const asked = [deferred<never>(), deferred<never>()];
+    vi.spyOn(api, "getSample").mockReturnValueOnce(asked[0].promise).mockReturnValueOnce(asked[1].promise);
+    const rows = [...document.querySelectorAll("button")].filter((b) => b.textContent === "Details");
+    await act(async () => rows[0].click());
+    await act(async () => rows[1].click());
+    await act(async () => asked[0].resolve(sample("alpha") as never));
+    expect(dialog()).toBeNull();
+    await act(async () => asked[1].resolve(sample("beta") as never));
+    expect(dialog()!.textContent).toContain("beta.exe");
   });
 });
 

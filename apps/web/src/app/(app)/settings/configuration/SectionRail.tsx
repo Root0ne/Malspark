@@ -1,5 +1,6 @@
 "use client";
 
+import { mayLeave } from "@/lib/leaveGuard";
 import { countLabel } from "@/lib/report-utils";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -102,7 +103,9 @@ export default function SectionRail() {
           id="settings-group-select"
           aria-label="Setting group"
           value={pathname ?? ""}
-          onChange={(e) => router.push(e.target.value)}
+          onChange={(e) => {
+            if (mayLeave(e.target.value)) router.push(e.target.value);
+          }}
           className="w-full bg-bg-deep border border-border rounded px-3 py-1.5 text-sm text-text-primary focus:outline-none focus:border-accent"
         >
           {/* The search route is not one of the groups, and without a value to

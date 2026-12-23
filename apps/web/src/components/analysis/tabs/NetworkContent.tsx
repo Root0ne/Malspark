@@ -240,7 +240,7 @@ export default function NetworkContent({ report }: { report: ReportDetailDTO }) 
                       <td className="px-4 py-2 text-xs text-text-muted">{s.kind}</td>
                       <td className="px-4 py-2 font-mono text-xs text-status-blue break-all">{writtenText(s.value)}</td>
                       <td className="px-4 py-2 text-xs text-text-secondary">{trafficWords(net, s)}</td>
-                      <td className="px-4 py-2 text-xs text-text-secondary">{s.notes || "-"}</td>
+                      <td className="px-4 py-2 text-xs text-text-secondary">{writtenText(s.notes) || "-"}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -305,7 +305,7 @@ function RequestTable({
       <tbody className="divide-y divide-border-light">
         {urls.map((u, i) => (
           <tr key={i} className="hover:bg-bg-hover">
-            <td className="px-4 py-2 align-top text-xs text-text-muted">{u.method ?? "-"}</td>
+            <td className="px-4 py-2 align-top text-xs text-text-muted">{writtenText(u.method) || "-"}</td>
             <td className="px-4 py-2 align-top font-mono text-xs text-text-secondary">{u.status ?? "-"}</td>
             <td className="max-w-[28rem] px-4 py-2 align-top">
               {onOpen ? (
@@ -412,7 +412,7 @@ function RequestDetail({ url, hosts }: { url: NetworkURL; hosts: HostRow[] }) {
       <Pair label="URL">
         <code className="break-all font-mono text-xs">{writtenText(url.url)}</code>
       </Pair>
-      <Pair label="Method">{url.method ?? "Not recorded"}</Pair>
+      <Pair label="Method">{writtenText(url.method) || "Not recorded"}</Pair>
       <Pair label="Response status">{url.status ?? "Not recorded"}</Pair>
       <Pair label="User agent">{writtenText(url.user_agent) || "Not recorded"}</Pair>
       {url.source && (

@@ -85,6 +85,9 @@ export interface RunState {
   /** The team as a list of stages, live events over the stored rollup. */
   stages: StageTimelineRow[];
   connection: RunConnection;
+  /** Whether the recorded feed has answered, however it answered. Until then
+   *  an event missing here may only be unread. */
+  backfilled: boolean;
   /** What went wrong reading the recorded feed, when something did. */
   feedError: string | null;
 }
@@ -216,7 +219,7 @@ const GAP_PASSES = 3;
 /** What a reader is told when the recording stops answering mid-run. */
 const TRUNCATED_FEED =
   "The recorded feed stopped advancing, so only part of this run could be " +
-  "replayed. The conversation below is incomplete.";
+  "replayed. What is shown of it is incomplete.";
 
 function backoffDelay(attempt: number): number {
   const ceiling = Math.min(MAX_DELAY_MS, BASE_DELAY_MS * 2 ** attempt);
@@ -300,8 +303,6 @@ interface RunEntry {
   arrivals: number;
   /** The recorded conversation, held until the feed has had its say. */
   transcript: TranscriptRow[] | null;
-  /** Whether the recorded feed has answered, however it answered. */
-  backfilled: boolean;
   /** Frames that have arrived but are not folded in yet. */
   pending: IncomingEvent[];
   /** Whether a commit is already scheduled for those frames. */
@@ -357,6 +358,7 @@ function emptyState(jobId: string): RunState {
     roster: null,
     stages: [],
     connection: "idle",
+    backfilled: false,
     feedError: null,
   };
 }
@@ -382,7 +384,6 @@ function entryFor(jobId: string): RunEntry {
     stableTimer: null,
     renewing: false,
     asked: false,
-    backfilled: false,
     retryTimer: null,
     closeTimer: null,
     arrivals: 0,
@@ -641,8 +642,10 @@ function dial(entry: RunEntry): void {
   entry.dialToken = credentials.current();
   /* The server's replay can stop short without saying so, and with nothing
    * published after it no number would show the loss, so the first proof that
-   * a later socket works also asks the recording for what came after. */
-  let unchecked = entry.dials > 0;
+   * a later socket works also asks the recording for what came after. So does
+   * the first socket when it resumes from before a gap: its replay, and the
+   * read before it, may both have stopped there. */
+  let unchecked = entry.dials > 0 || entry.settled < entry.state.lastSeq;
   entry.dials += 1;
   const dialled = entry.dials;
   const current = () => entry.dials === dialled;
@@ -811,8 +814,9 @@ function topSeq(page: IncomingEvent[]): number {
  * One page of the recording, asked again when the API may recover: no answer
  * at all, a 5xx, a 408 or a 429, waiting the longer of the backoff and the
  * server's `Retry-After` (the rule the job poll uses). The failure is said
- * while it lasts and cleared when a page arrives. A refusal is thrown to the
- * caller, which says it; `null` means the run was forgotten while waiting.
+ * only while it is being asked again, however that ends. A refusal is thrown
+ * to the caller, which says it; `null` means the run was forgotten, or lost
+ * its readers, while waiting.
  */
 async function readPageAgain(
   entry: RunEntry,
@@ -822,23 +826,25 @@ async function readPageAgain(
 ): Promise<IncomingEvent[] | null> {
   const said = entry.state.feedError;
   let failures = 0;
-  for (;;) {
-    try {
-      const page = await transport.readEvents(jobId, since);
-      if (failures > 0 && held()) patch(entry, { feedError: said });
-      return page;
-    } catch (error) {
-      if (!(error instanceof ApiError || isNetworkFailure(error))) throw error;
-      const failure = pollFailure(error);
-      if (failure.kind !== "retry") throw error;
-      if (!held()) return null;
-      patch(entry, {
-        feedError: `Earlier events could not be replayed (${failure.message}); asking again.`,
-      });
-      await new Promise((resolve) => setTimeout(resolve, pollDelay(failures, failure.retryAfterMs)));
-      failures += 1;
-      if (!held()) return null;
+  try {
+    for (;;) {
+      try {
+        return await transport.readEvents(jobId, since);
+      } catch (error) {
+        if (!(error instanceof ApiError || isNetworkFailure(error))) throw error;
+        const failure = pollFailure(error);
+        if (failure.kind !== "retry") throw error;
+        if (!held()) return null;
+        patch(entry, {
+          feedError: `Earlier events could not be replayed (${failure.message}); asking again.`,
+        });
+        failures += 1;
+        await new Promise((resolve) => setTimeout(resolve, pollDelay(failures - 1, failure.retryAfterMs)));
+        if (!held()) return null;
+      }
     }
+  } finally {
+    if (failures > 0 && runs.get(jobId) === entry) patch(entry, { feedError: said });
   }
 }
 
@@ -882,7 +888,7 @@ async function backfill(entry: RunEntry): Promise<void> {
     /* The stored conversation stands in for a feed that answered nothing, and
      * that too would fold events into a run nobody is holding. */
     if (held()) {
-      entry.backfilled = true;
+      patch(entry, { backfilled: true });
       hydrate(entry);
       scheduleGapFill(entry);
     }
@@ -903,14 +909,14 @@ function lostNotice(entry: RunEntry): string | null {
   const events = entry.lost === 1 ? "1 event" : `${entry.lost} events`;
   return `${events} of this run never arrived and the recording does not hold ${
     entry.lost === 1 ? "it" : "them"
-  }. The conversation below may be missing lines.`;
+  }. What is shown of the run may be missing lines.`;
 }
 
 /** Ask the recording for missing events, once there is reason to and unless
  *  it is already being asked. */
 function scheduleGapFill(entry: RunEntry): void {
   if (entry.gapTimer || entry.filling || entry.gapsRefused) return;
-  if (!entry.backfilled || entry.readers === 0) return;
+  if (!entry.state.backfilled || entry.readers === 0) return;
   if (!entry.catchUp && entry.state.lastSeq <= entry.settled) return;
   entry.gapTimer = setTimeout(() => {
     entry.gapTimer = null;
@@ -1040,7 +1046,7 @@ function kindOfStoredRow(row: TranscriptRow): string {
  */
 function hydrate(entry: RunEntry): void {
   const rows = entry.transcript;
-  if (!rows?.length || !entry.backfilled) return;
+  if (!rows?.length || !entry.state.backfilled) return;
   /* What the stored rows stand in for is the conversation, not the feed. A
    * back-fill that answered with a roster, some stage markers and the tool
    * calls but no line anybody said is a run whose speech was never recorded as
@@ -1091,6 +1097,8 @@ export function subscribeRun(jobId: string, listener: () => void): () => void {
     clearTimeout(entry.closeTimer);
     entry.closeTimer = null;
   }
+  /* A pass that ended while nobody was reading scheduled no other. */
+  scheduleGapFill(entry);
   /* A credential the server rejected is not retried by coming back to the
    * page: the token has to be replaced first, and redialling would resend the
    * same one. */
