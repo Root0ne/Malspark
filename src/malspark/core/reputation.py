@@ -65,6 +65,19 @@ INDICATOR_ROLE_WORDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     "domain": (frozenset({"domain", "hostname", "fqdn"}), frozenset({"hostname", "idn-hostname"})),
     "url": (frozenset({"url", "uri"}), frozenset({"uri", "iri"})),
 }
+# The words of an argument's name that say it takes something about an
+# indicator, not the indicator: its kind, its age, how many of them.
+PROPERTY_WORDS: frozenset[str] = frozenset(
+    {
+        *("type", "kind", "algorithm", "algo", "format", "encoding", "version"),
+        *("count", "limit", "max", "min", "size", "length", "number", "num"),
+        *("age", "days", "depth", "include", "email", "mail"),
+    }
+)
+# The schema types no indicator is given in.
+NOT_INDICATOR_TYPES: frozenset[str] = frozenset({"integer", "number", "boolean"})
+
+
 # The kinds a lookup about an indicator declares, beside a reputation lookup
 # about the sample: a service's report on an indicator, and its reputation.
 INDICATOR_LOOKUP_KINDS: tuple[str, ...] = ("indicator_report", "indicator_reputation")
