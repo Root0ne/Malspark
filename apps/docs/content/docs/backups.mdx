@@ -164,11 +164,12 @@ the repository root.
 
 **Name the backup and return to its release.** To undo an upgrade you need the
 release the dump was taken from. To move to a newer release, skip the checkout;
-the `migrate` service brings the dump up to date at the end.
+the `migrate` service brings the dump up to date at the end. Set `backup` to
+your own backup's directory:
 
 ```bash
 dc() { docker compose -f docker/docker-compose.yml "$@"; }
-backup="$HOME/malspark-backup-20261106-101500"   # your backup's directory
+backup="$HOME/malspark-backup-20261106-101500"
 whole() {
   tail -n 10 "$backup/malspark.sql" | grep -qx -e '-- PostgreSQL database dump complete' &&
     tail -n 10 "$backup/roles.sql" | grep -qx -e '-- PostgreSQL database cluster dump complete' &&

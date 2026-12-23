@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
 import hashlib
 import itertools
 import os
@@ -1139,25 +1140,6 @@ def _set_lines(path: Path) -> dict[str, str]:
     return lines
 
 
-def _earlier_lines(path: Path, names: Collection[str]) -> dict[str, str]:
-    """For each of ``names`` whose last line holds nothing, the last line before it that does.
-
-    A URL that carries a secret holds one when its password is one.
-    """
-    found: dict[str, str] = {}
-    last: dict[str, str] = {}
-    for line in (raw.strip() for raw in (_read_text(path) or "").splitlines()):
-        match = _ASSIGNMENT.match(line)
-        if match is None or match["key"] not in names:
-            continue
-        key = match["key"]
-        value = parse_env(line).get(key, "")
-        last[key] = line
-        if _held(_url_password(key, value) if key in _LOGIN_URLS else value):
-            found[key] = line
-    return {key: line for key, line in found.items() if line != last[key]}
-
-
 def _exported(lines: Mapping[str, str]) -> frozenset[str]:
     """The keys whose line is written with ``export``."""
     return frozenset(
@@ -1250,70 +1232,110 @@ _DATABASE_PARTS = re.compile(
     r"[\w+]+://(?:(?P<user>[^:/]*)(?::(?P<password>[^@]*))?@)?"
     r"(?:\[[^/?]+\]|[^/:?]*)(?::[^/?]*)?(?:/(?P<database>[^?]*))?"
 )
-_LOGIN_URLS = ("DATABASE_URL", "REDIS_URL")
 # Compose's own POSTGRES_USER and POSTGRES_DB where docker/.env sets none.
 _DATABASE_DEFAULT = "malspark"
+# The docker/.env names that are one login, the password second: never put
+# together from two places.
+LOGINS = (
+    ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB"),
+    ("MINIO_ROOT_USER", "MINIO_ROOT_PASSWORD"),
+)
 
 
-def _url_password(key: str, url: str) -> str:
-    """The password a bootstrap.env URL carries, decoded; empty when it carries none."""
+def _carried(key: str, value: str) -> dict[str, str]:
+    """What a bootstrap.env assignment holds, under docker/.env's names, URLs decoded."""
+    parts: dict[str, str | None] = {}
     if key == "DATABASE_URL":
-        match = _DATABASE_PARTS.match(url)
-        return urllib.parse.unquote(match["password"] or "") if match else ""
-    try:
-        return urllib.parse.unquote(urllib.parse.urlsplit(url).password or "")
-    except ValueError:
-        return ""
+        if match := _DATABASE_PARTS.match(value):
+            user, password = (urllib.parse.unquote(match[n] or "") for n in ("user", "password"))
+            parts = dict(zip(LOGINS[0], (user, password, match["database"]), strict=True))
+    elif key == "REDIS_URL":
+        with contextlib.suppress(ValueError):
+            password = urllib.parse.urlsplit(value).password or ""
+            parts = {"REDIS_PASSWORD": urllib.parse.unquote(password)}
+    else:
+        parts = {(DERIVED_FROM.get(key) or (key,))[0]: value}
+    return {name: part for name, part in parts.items() if part and _held(part)}
 
 
-def _database_names(url: str) -> dict[str, str]:
-    """The user and database a DATABASE_URL names, under docker/.env's names, defaults left out."""
-    match = _DATABASE_PARTS.match(url)
-    if match is None:
-        return {}
-    named = {
-        "POSTGRES_USER": urllib.parse.unquote(match["user"] or ""),
-        "POSTGRES_DB": match["database"] or "",
-    }
-    return {key: name for key, name in named.items() if _held(name) and name != _DATABASE_DEFAULT}
+def _stop_on_earlier(file: str, keys: Sequence[str], unit: Sequence[str]) -> str:
+    together = " (the lines of one login go together)" if len(unit) > 1 else ""
+    return (
+        f"{file} {', '.join(keys)}: the last line holds no value and an earlier line does;"
+        " delete the last line to keep the earlier value, or delete the earlier line to have"
+        f" a new one generated{together}"
+    )
 
 
-def _bootstrap_secrets(path: Path) -> tuple[dict[str, str], frozenset[str]]:
-    """bootstrap.env's values, and the names whose value is an earlier line's.
+def secrets_to_take(
+    docker_text: str, bootstrap_text: str, example_text: str
+) -> tuple[dict[str, str], list[tuple[tuple[str, ...], str]]]:
+    """What docker/.env lacks and bootstrap.env holds, and what only the operator can settle.
 
-    Those are the secrets whose last line holds nothing.
+    The value a file holds for a key is its last line's. A login is taken as
+    one: every part docker/.env does set has to be bootstrap.env's too. The
+    second list names, with the reason and the ways out, each secret or login
+    whose parts disagree or whose only value is on an earlier line. A value
+    neither file has on any line is in neither list; the example's own user and
+    database count for nothing while no password goes with them.
     """
-    earlier = _earlier_lines(path, {*DERIVED_FROM, *DOCKER_GENERATED})
-    return {**read_env(path), **parse_env("\n".join(earlier.values()))}, frozenset(earlier)
-
-
-def held_in_bootstrap(
-    bootstrap_env: Mapping[str, str], example: Mapping[str, str]
-) -> dict[str, str]:
-    """Each secret ``env init`` generates that bootstrap.env holds, under docker/.env's name.
-
-    Read from the value derived from it, a URL's password included, or from a
-    line of the same name. An empty value and a placeholder hold nothing, nor
-    does the example's own user name while no password goes with it.
-    """
-    found = {}
-    for key, sources in DERIVED_FROM.items():
-        value = bootstrap_env.get(key, "")
-        if key.endswith("_URL"):
-            value = _url_password(key, value)
-        elif (
-            key == "MINIO_ACCESS_KEY"
-            and value == example.get(key)
-            and not _held(bootstrap_env.get("MINIO_SECRET_KEY", ""))
-        ):
+    docker, bootstrap = parse_env(docker_text), parse_env(bootstrap_text)
+    of_example: dict[str, str] = {}
+    for key, value in parse_env(example_text).items():
+        of_example |= _carried(key, value)
+    in_login = {name for login in LOGINS for name in login}
+    single = [(name,) for name in DOCKER_GENERATED if name not in in_login]
+    taken: dict[str, str] = {}
+    stops: list[tuple[tuple[str, ...], str]] = []
+    for unit in (*LOGINS, *single):
+        password = unit[1] if len(unit) > 1 else unit[0]
+        have = {name: docker[name] for name in unit if _held(docker.get(name, ""))}
+        if all(name in have for name in unit if name in DOCKER_GENERATED):
             continue
-        for source in sources:
-            if _held(value):
-                found[source] = value
-    for name in DOCKER_GENERATED:
-        if name not in found and _held(bootstrap_env.get(name, "")):
-            found[name] = bootstrap_env[name]
-    return found
+        # bootstrap.env under the names its processes read, else under docker/.env's own.
+        derived: dict[str, str] = {}
+        own: dict[str, str] = {}
+        for key, value in bootstrap.items():
+            carried = {name: part for name, part in _carried(key, value).items() if name in unit}
+            (own if key in unit else derived).update(carried)
+        if len(derived) == len(unit):
+            own = {}
+        # The example's own user and database count for nothing without a password.
+        ignored = {} if password in {*own, *derived} else of_example
+        there = {**own, **{k: v for k, v in derived.items() if v != ignored.get(k)}}
+        differ = [
+            name
+            for name in unit
+            if (name in have and have[name] != there.get(name) and {name, password} & set(there))
+            or (name in own and own[name] != there.get(name, own[name]))
+        ]
+        if differ:
+            keys = [key for key, sources in DERIVED_FROM.items() if set(sources) & set(unit)]
+            reason = (
+                f"docker/.env holds no {', '.join(name for name in unit if name not in have)},"
+                f" and {', '.join(differ)} does not agree with bootstrap.env"
+                f" ({', '.join(keys)}), so the login is not taken from there; set"
+                f" {', '.join(unit)} in docker/.env yourself, or correct the line that is wrong"
+            )
+            stops.append((unit, reason))
+            continue
+        missing = {name for name in unit if name not in have and name not in there}
+        earlier = []
+        for file, text in (("docker/.env", docker_text), ("bootstrap.env", bootstrap_text)):
+            keys = []
+            for key, value in (pair for ln in text.splitlines() for pair in parse_env(ln).items()):
+                if file == "docker/.env":
+                    held = {key: value} if _held(value) else {}
+                else:
+                    held = {k: v for k, v in _carried(key, value).items() if v != ignored.get(k)}
+                if missing & set(held) and key not in keys:
+                    keys.append(key)
+            if keys:
+                earlier.append((unit, _stop_on_earlier(file, keys, unit)))
+        stops += earlier
+        if not earlier:
+            taken |= {name: part for name, part in there.items() if name not in have}
+    return taken, stops
 
 
 def _derived(
@@ -1380,19 +1402,19 @@ def stale_derived(
     return found
 
 
-def _unset_note(name: str, in_bootstrap: Collection[str], earlier: Collection[str]) -> str:
-    if name in earlier:
-        what = "use the value on its earlier line"
-    else:
-        what = "take it from bootstrap.env" if name in in_bootstrap else "generate it"
-    return f"docker/.env {name} is empty or not set; run env init --force to {what}"
-
-
-def _earlier_line(name: str, keys: Collection[str]) -> str:
-    return (
-        f"  note     {name}: the last line holds no value for {', '.join(sorted(keys))};"
-        " the value on the earlier line is used"
-    )
+def _unset_notes(
+    docker_env: Mapping[str, str],
+    taken: Collection[str],
+    stops: Sequence[tuple[tuple[str, ...], str]],
+) -> Iterator[str]:
+    """What to do about each secret docker/.env leaves unset, one line each."""
+    settled_by_hand = {name for unit, _ in stops for name in unit}
+    for _, reason in stops:
+        yield reason
+    for name in unset_names(filled_names(docker_env)):
+        if name not in settled_by_hand:
+            what = "take it from bootstrap.env" if name in taken else "generate it"
+            yield f"docker/.env {name} is empty or not set; run env init --force to {what}"
 
 
 def _stale_line(key: str, source: str, rewritten: bool = False) -> str:
@@ -1420,28 +1442,22 @@ def _env_init(root: Path, environ: Mapping[str, str], force: bool) -> int:
     A file already there is left as it is unless ``force``; rewritten, it
     keeps every assignment it had, empty ones included. A secret docker/.env
     does not hold is taken from bootstrap.env, and generated only where
-    neither file holds one; one whose last line is empty is the earlier line's.
-    With the database password go the user and the database DATABASE_URL names,
-    where docker/.env sets neither. When docker/.env gets a secret either way,
-    every bootstrap.env value that carries it is derived again, so the two
-    files never disagree; a bootstrap.env value is otherwise kept unless it is
-    empty or still the example's placeholder. A file that would lose anything
-    is copied beside itself first.
+    neither file holds one on any line. Where that would take a guess
+    (``secrets_to_take``) nothing is written. When docker/.env gets a secret
+    either way, every bootstrap.env value that carries it is derived again, so
+    the two files never disagree; a bootstrap.env value is otherwise kept
+    unless it is empty or still the example's placeholder. A file that would
+    lose anything is copied beside itself first.
     """
     docker_env_path = root / "docker" / ".env"
     bootstrap_path = root / "bootstrap.env"
     needed = dict.fromkeys(source for sources in DERIVED_FROM.values() for source in sources)
-    rewrite_docker = force or not _present(docker_env_path)
-    docker_earlier = _earlier_lines(docker_env_path, GENERATED_NAMES)
-    docker_lines = _set_lines(docker_env_path)
-    if rewrite_docker:
-        docker_lines |= docker_earlier
 
     # Compose expands $ in a value that is not single-quoted; parse_env does
     # not, so the two would disagree on the secret. Refused before anything
     # is written.
     expanded = []
-    for key, line in docker_lines.items():
+    for key, line in _set_lines(docker_env_path).items():
         raw = line.partition("=")[2].strip()
         if key in needed and "$" in parse_env(line).get(key, "") and not raw.startswith("'"):
             expanded.append(key)
@@ -1456,20 +1472,21 @@ def _env_init(root: Path, environ: Mapping[str, str], force: bool) -> int:
     # Both files are built in memory and checked first; nothing is written
     # unless both can be, so a refusal leaves the two as they were.
     generated: dict[str, str] = {}
-    taken: dict[str, str] = {}
     docker_text: str | None = None
     old = read_env(bootstrap_path)
-    bootstrap_secrets, bootstrap_earlier = _bootstrap_secrets(bootstrap_path)
-    in_bootstrap = held_in_bootstrap(bootstrap_secrets, read_env(root / "bootstrap.env.example"))
+    taken, stops = secrets_to_take(
+        _read_text(docker_env_path) or "",
+        _read_text(bootstrap_path) or "",
+        _read_text(root / "bootstrap.env.example", required=True) or "",
+    )
     replaced: list[tuple[Path, str, str]] = []
-    if rewrite_docker:
-        kept = docker_lines
-        filled = filled_names(parse_env("\n".join(kept.values())))
-        unset = unset_names(filled)
-        taken = {key: in_bootstrap[key] for key in unset if key in in_bootstrap}
-        # A password docker/.env holds goes with its own user and database.
-        if "POSTGRES_PASSWORD" in unset and not {"POSTGRES_USER", "POSTGRES_DB"} & filled:
-            taken |= _database_names(bootstrap_secrets.get("DATABASE_URL", ""))
+    if not (_present(docker_env_path) and not force):
+        if stops:
+            for _, reason in stops:
+                print(f"  FAIL     nothing written: {reason}", file=sys.stderr)
+            return 1
+        kept = _set_lines(docker_env_path)
+        unset = unset_names(filled_names(parse_env("\n".join(kept.values()))))
         # Refused as the check above would refuse it on the next run.
         awkward = [key for key, value in taken.items() if "'" in value and re.search("[$`]", value)]
         if awkward:
@@ -1492,7 +1509,7 @@ def _env_init(root: Path, environ: Mapping[str, str], force: bool) -> int:
         replaced.append((docker_env_path, docker_text, template))
     docker_env = parse_env(docker_text) if docker_text is not None else read_env(docker_env_path)
 
-    new = {*generated, *taken}
+    new = {*generated, *taken} if docker_text is not None else set()
     stale = sorted(k for k, sources in DERIVED_FROM.items() if set(sources) & new)
     bootstrap_text: str | None = None
     # Kept as written: say so when it no longer carries what docker/.env holds.
@@ -1504,6 +1521,8 @@ def _env_init(root: Path, environ: Mapping[str, str], force: bool) -> int:
                 f"  FAIL     nothing written: docker/.env sets no {', '.join(empty)}",
                 file=sys.stderr,
             )
+            for note in _unset_notes(docker_env, taken, stops):
+                _say(f"  warn     {note}")
             return 1
         derived = _derived(root, environ, docker_env)
         kept = _set_lines(bootstrap_path)
@@ -1537,19 +1556,14 @@ def _env_init(root: Path, environ: Mapping[str, str], force: bool) -> int:
 
     if docker_text is None:
         _say("  ok       docker/.env is there: left as it is (--force rewrites it, values kept)")
-        for name in unset_names(filled_names(docker_env)):
-            _say(f"  warn     {_unset_note(name, in_bootstrap, docker_earlier)}")
+        for note in _unset_notes(docker_env, taken, stops):
+            _say(f"  warn     {note}")
     else:
         _write_text(docker_env_path, docker_text, private=True)
         made = ", ".join(sorted(generated)) or "none"
         _say(f"  wrote    docker/.env (generated: {made})")
-        if docker_earlier:
-            _say(_earlier_line("docker/.env", docker_earlier))
         if taken:
             _say(f"  note     docker/.env: taken from bootstrap.env: {', '.join(sorted(taken))}")
-        used = {key for key in bootstrap_earlier if {key, *DERIVED_FROM.get(key, ())} & set(taken)}
-        if used:
-            _say(_earlier_line("bootstrap.env", used))
     if bootstrap_text is None:
         _say("  ok       bootstrap.env is there: left as it is (--force fills only what is empty)")
         for key, source in drifted:
@@ -1736,11 +1750,13 @@ def doctor_report(
     else:
         # An unreadable bootstrap.env is said below; env init stops on it too.
         example = tolerant(root / "bootstrap.env.example", "bootstrap.env.example")
-        held = {} if bootstrap_read is None else _bootstrap_secrets(root / "bootstrap.env")[0]
-        in_bootstrap = held_in_bootstrap(held, example or {})
-        earlier = _earlier_lines(root / "docker" / ".env", GENERATED_NAMES)
-        for name in unset_names(filled_names(docker_env)):
-            yield f"  missing  {_unset_note(name, in_bootstrap, earlier)}"
+        taken, stops = secrets_to_take(
+            _read_text(root / "docker" / ".env") or "",
+            "" if bootstrap_read is None else _read_text(root / "bootstrap.env") or "",
+            "" if example is None else _read_text(root / "bootstrap.env.example") or "",
+        )
+        for note in _unset_notes(docker_env, taken, stops):
+            yield f"  missing  {note}"
     if docker_read is None or bootstrap_read is None:
         names = " and ".join(n for n in unreadable if n.endswith(".env"))
         yield f"  derived  not checked: {names} could not be read"

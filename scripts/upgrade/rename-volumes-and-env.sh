@@ -271,7 +271,8 @@ copy_volume() {
   copier_pid=
   same_content "$from" "$to" || stop "the copy of $from into $to does not match its source"
   docker volume create --label "$COPY_LABEL=$run_id" --label "$SOURCE_LABEL=$from" \
-    --label "$LISTING_LABEL=${listing##* }" "${to}_copy-proven_$run_id" >/dev/null || stop "the copy into $to could not be recorded"
+    --label "$LISTING_LABEL=${listing##* }" "${to}_copy-proven_$run_id" >/dev/null \
+    || stop "the copy into $to could not be recorded"
   creating=
   proven+=("$from")
   read -r entries bytes _ <<<"$listing"

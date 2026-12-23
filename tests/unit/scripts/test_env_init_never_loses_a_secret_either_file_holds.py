@@ -18,6 +18,7 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
+from sqlalchemy.engine import make_url
 
 from tests.credential_shapes import lowercase_body, password
 
@@ -153,10 +154,11 @@ class TestASecretOnlyBootstrapEnvHolds:
         url = f"postgresql+asyncpg://ops:{WORD}@127.0.0.1:5432/cases"
         _write(checkout, "docker/.env", **held)
         _write(checkout, "bootstrap.env", DATABASE_URL=url)
-        assert dev.env_init(checkout, {}, force=True) == 0
-        docker = _docker(checkout)
-        assert docker.get("POSTGRES_USER") == held.get("POSTGRES_USER")
-        assert "POSTGRES_DB" not in docker
+        stopped = "POSTGRES_USER" in held
+        assert dev.env_init(checkout, {}, force=True) == (1 if stopped else 0)
+        login = {key: v for key, v in _docker(checkout).items() if key.startswith("POSTGRES_")}
+        assert login == held
+        assert _boot(checkout)["DATABASE_URL"] == url
 
     def test_an_example_s_values_are_none(self, checkout: Path) -> None:
         shutil.copy(checkout / "bootstrap.env.example", checkout / "bootstrap.env")
@@ -191,42 +193,270 @@ class TestASecretOnlyBootstrapEnvHolds:
             assert line.endswith("run env init --force to take it from bootstrap.env")
 
 
-class TestASecretWhoseLastLineIsEmpty:
-    def test_docker_env_s_earlier_line_is_used_and_said(
-        self, checkout: Path, capsys: pytest.CaptureFixture[str]
+NEW, CUR, OLD = "generated", password(20, variant=3), password(20, variant=4)
+
+
+def _url(user: str = "", word: str = "", name: str = "") -> str:
+    login = f"{user}:{word}" if word else user
+    return f"DATABASE_URL=postgresql+asyncpg://{login}@127.0.0.1:5432/{name}"
+
+
+def _db(user: str = "", word: str = "", name: str = "") -> list[str]:
+    return [f"POSTGRES_USER={user}", f"POSTGRES_PASSWORD={word}", f"POSTGRES_DB={name}"]
+
+
+def _root(user: str, word: str) -> list[str]:
+    return [f"MINIO_ROOT_USER={user}", f"MINIO_ROOT_PASSWORD={word}"]
+
+
+def _keys(user: str, word: str) -> list[str]:
+    return [f"MINIO_ACCESS_KEY={user}", f"MINIO_SECRET_KEY={word}"]
+
+
+KEY_LINE = "SETTINGS_ENCRYPTION_KEY="
+EXAMPLE_URL = _url("malspark", "<postgres-password>", "malspark")
+PG, STORE, FERNET = "postgres", "minio", "settings key"
+# What docker/.env holds, what bootstrap.env holds, which login or key it is
+# about, and the outcome: the whole login both files hold afterwards and the
+# names said to be taken, or, for a stop, the names it says.
+STATES = {
+    "neither holds a key": ([], [], FERNET, (NEW,), ""),
+    "only bootstrap.env holds the key": ([], [KEY_LINE + CUR], FERNET, (CUR,), KEY_LINE),
+    "both hold one": ([KEY_LINE + CUR], [KEY_LINE + CUR], FERNET, (CUR,), ""),
+    "an earlier key in docker/.env, the current one in bootstrap.env": (
+        [KEY_LINE + OLD, KEY_LINE],
+        [KEY_LINE + CUR],
+        FERNET,
+        (CUR,),
+        KEY_LINE,
+    ),
+    "a key only on an earlier line of docker/.env": (
+        [KEY_LINE + OLD, KEY_LINE],
+        [],
+        FERNET,
+        None,
+        "docker/.env SETTINGS_ENCRYPTION_KEY:",
+    ),
+    "a key only on an earlier line of bootstrap.env": (
+        [],
+        [KEY_LINE + OLD, KEY_LINE],
+        FERNET,
+        None,
+        "bootstrap.env SETTINGS_ENCRYPTION_KEY:",
+    ),
+    "the last of two keys": ([KEY_LINE + OLD, KEY_LINE + CUR], [], FERNET, (CUR,), ""),
+    "no database login": ([], [EXAMPLE_URL], PG, ("malspark", NEW, "malspark"), ""),
+    "a user of one's own beside the example": (
+        ["POSTGRES_USER=app"],
+        [EXAMPLE_URL],
+        PG,
+        ("app", NEW, "malspark"),
+        "",
+    ),
+    "a whole login in the URL": (
+        [],
+        [_url("ops", CUR, "cases")],
+        PG,
+        ("ops", CUR, "cases"),
+        "POSTGRES_DB, POSTGRES_PASSWORD, POSTGRES_USER",
+    ),
+    "a URL with the default names": (
+        [],
+        [_url("malspark", CUR, "malspark")],
+        PG,
+        ("malspark", CUR, "malspark"),
+        "POSTGRES_DB, POSTGRES_PASSWORD, POSTGRES_USER",
+    ),
+    "a URL without a password": (
+        [],
+        [_url("ops", "", "cases")],
+        PG,
+        ("ops", NEW, "cases"),
+        "POSTGRES_DB, POSTGRES_USER",
+    ),
+    "an earlier login in docker/.env, the current one in the URL": (
+        [*_db("old", OLD, "olddb"), *_db()],
+        [_url("ops", CUR, "cases")],
+        PG,
+        ("ops", CUR, "cases"),
+        "POSTGRES_DB, POSTGRES_PASSWORD, POSTGRES_USER",
+    ),
+    "another user than the URL's": (
+        ["POSTGRES_USER=app"],
+        [_url("ops", CUR, "cases")],
+        PG,
+        None,
+        "and POSTGRES_USER does not agree with bootstrap.env (DATABASE_URL)",
+    ),
+    "the URL's database only": (
+        ["POSTGRES_DB=cases"],
+        [_url("ops", CUR, "cases")],
+        PG,
+        ("ops", CUR, "cases"),
+        "POSTGRES_PASSWORD, POSTGRES_USER",
+    ),
+    "the URL's user only": (
+        ["POSTGRES_USER=ops"],
+        [_url("ops", CUR, "cases")],
+        PG,
+        ("ops", CUR, "cases"),
+        "POSTGRES_DB, POSTGRES_PASSWORD",
+    ),
+    "a database the URL does not name": (
+        ["POSTGRES_DB=cases"],
+        [_url("ops", CUR)],
+        PG,
+        None,
+        "and POSTGRES_DB does not agree with bootstrap.env (DATABASE_URL)",
+    ),
+    "a login only on earlier lines of docker/.env": (
+        [*_db("old", OLD, "olddb"), *_db()],
+        [],
+        PG,
+        None,
+        "docker/.env POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB:",
+    ),
+    "a whole login only on an earlier line of bootstrap.env": (
+        [],
+        [_url("old", OLD, "olddb"), "DATABASE_URL="],
+        PG,
+        None,
+        "bootstrap.env DATABASE_URL:",
+    ),
+    "a last URL without the earlier one's password": (
+        [],
+        [_url("old", OLD, "olddb"), _url("ops", "", "cases")],
+        PG,
+        None,
+        "bootstrap.env DATABASE_URL:",
+    ),
+    "a password beside a URL of another user": (
+        [],
+        [_url("ops", "", "cases"), *_db("app", CUR)[:2]],
+        PG,
+        None,
+        "and POSTGRES_USER does not agree with bootstrap.env (DATABASE_URL)",
+    ),
+    "a whole login in docker/.env": (
+        _db("app", CUR, "prod"),
+        ["DATABASE_URL="],
+        PG,
+        ("app", CUR, "prod"),
+        "",
+    ),
+    "no store login": ([], ["MINIO_ACCESS_KEY=minioadmin"], STORE, ("malspark", NEW), ""),
+    "a store login in bootstrap.env": (
+        [],
+        _keys("minioadmin", CUR),
+        STORE,
+        ("minioadmin", CUR),
+        "MINIO_ROOT_PASSWORD, MINIO_ROOT_USER",
+    ),
+    "the same store user": (
+        ["MINIO_ROOT_USER=b"],
+        _keys("b", CUR),
+        STORE,
+        ("b", CUR),
+        "MINIO_ROOT_PASSWORD",
+    ),
+    "the same store password": (
+        [f"MINIO_ROOT_PASSWORD={CUR}"],
+        _keys("b", CUR),
+        STORE,
+        ("b", CUR),
+        "MINIO_ROOT_USER",
+    ),
+    "another store user": (
+        ["MINIO_ROOT_USER=a"],
+        _keys("b", CUR),
+        STORE,
+        None,
+        "and MINIO_ROOT_USER does not agree with bootstrap.env (MINIO_ACCESS_KEY,",
+    ),
+    "another store password": (
+        [f"MINIO_ROOT_PASSWORD={OLD}"],
+        _keys("b", CUR),
+        STORE,
+        None,
+        "and MINIO_ROOT_PASSWORD does not agree with bootstrap.env (MINIO_ACCESS_KEY,",
+    ),
+    "a new store user without a secret": (
+        [],
+        [*_keys("a", OLD), *_keys("b", "")],
+        STORE,
+        None,
+        "bootstrap.env MINIO_SECRET_KEY:",
+    ),
+    "a store secret whose user is on an earlier line": (
+        [],
+        [*_keys("minioadmin", CUR), "MINIO_ACCESS_KEY="],
+        STORE,
+        None,
+        "bootstrap.env MINIO_ACCESS_KEY:",
+    ),
+    "a store login only on earlier lines of docker/.env": (
+        [*_root("minioadmin", OLD), *_root("", "")],
+        [],
+        STORE,
+        None,
+        "docker/.env MINIO_ROOT_USER, MINIO_ROOT_PASSWORD:",
+    ),
+}
+
+
+class TestNothingIsGuessed:
+    """Each state either ends in one whole login in both files, or stops with both untouched."""
+
+    def _logins(self, checkout: Path, about: str) -> list[tuple[str, ...]]:
+        docker, boot = _docker(checkout), _boot(checkout)
+        if about == FERNET:
+            return [(env["SETTINGS_ENCRYPTION_KEY"],) for env in (docker, boot)]
+        if about == STORE:
+            return [
+                (docker["MINIO_ROOT_USER"], docker["MINIO_ROOT_PASSWORD"]),
+                (boot["MINIO_ACCESS_KEY"], boot["MINIO_SECRET_KEY"]),
+            ]
+        url = make_url(boot["DATABASE_URL"])
+        default = "malspark"  # compose's own, where docker/.env sets none
+        user, name = (docker.get(key) or default for key in ("POSTGRES_USER", "POSTGRES_DB"))
+        return [
+            (user, docker["POSTGRES_PASSWORD"], name),
+            (url.username or "", str(url.password), url.database or ""),
+        ]
+
+    @pytest.mark.parametrize("state", STATES)
+    def test_a_state_is_settled_whole_or_not_at_all(
+        self, checkout: Path, capsys: pytest.CaptureFixture[str], state: str
     ) -> None:
-        assert dev.env_init(checkout, {}) == 0
-        path = checkout / "docker" / ".env"
-        lines = [ln for ln in path.read_text("utf-8").splitlines() if "SETTINGS_ENC" not in ln]
-        names = [f"SETTINGS_ENCRYPTION_KEY={value}" for value in (OTHER, KEY, "")]
-        path.write_text("\n".join([*names[:2], *lines, names[2]]) + "\n", encoding="utf-8")
-        capsys.readouterr()
+        docker, boot, about, result, said = STATES[state]
+        texts = {}
+        for name, lines in (("docker/.env", docker), ("bootstrap.env", boot)):
+            texts[checkout / name] = text = "\n".join([*lines, ""])
+            (checkout / name).write_text(text, encoding="utf-8", newline="\n")
 
-        assert dev.env_init(checkout, {}) == 0
-        quiet = dict(probe=lambda argv: None, in_use=lambda host, port: False)
-        report = dev.doctor_report(checkout, {"PATH": ""}, filesystem=lambda p: None, **quiet)
-        for text in (capsys.readouterr().out, "\n".join(report)):
-            line = next(ln for ln in text.splitlines() if "docker/.env SETTINGS_ENC" in ln)
-            assert line.endswith("run env init --force to use the value on its earlier line")
+        code = dev.env_init(checkout, {}, force=True)
+        out, err = capsys.readouterr()
+        assert not any(value in out + err for value in (CUR, OLD))
+        if result is None:
+            assert code == 1 and "nothing written: " in err and said in err
+            assert {path: path.read_text("utf-8") for path in texts} == texts
+            assert not _copies(checkout, "docker/.env") and not _copies(checkout, "bootstrap.env")
+            quiet = dict(probe=lambda argv: None, in_use=lambda host, port: False)
+            report = dev.doctor_report(checkout, {"PATH": ""}, filesystem=lambda p: None, **quiet)
+            reason = err.partition("nothing written: ")[2].splitlines()[0]
+            assert any(line.endswith(reason) for line in report)
+            dev.env_init(checkout, {})
+            assert reason in capsys.readouterr().out
+            assert {path: path.read_text("utf-8") for path in texts} == texts
+            return
 
-        assert dev.env_init(checkout, {}, force=True) == 0
-        assert _docker(checkout)["SETTINGS_ENCRYPTION_KEY"] == KEY
-        out = capsys.readouterr().out
-        assert "(generated: none)" in out and KEY not in out
-        assert "docker/.env: the last line holds no value for SETTINGS_ENCRYPTION_KEY" in out
-
-    def test_bootstrap_env_s_earlier_line_is_taken_and_said(
-        self, checkout: Path, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        url = f"postgresql+asyncpg://ops:{WORD}@127.0.0.1:5432/cases"
-        text = f"JWT_SECRET_KEY={KEY}\nDATABASE_URL={url}\nJWT_SECRET_KEY=\nDATABASE_URL=\n"
-        (checkout / "bootstrap.env").write_text(text, encoding="utf-8")
-        assert dev.env_init(checkout, {}) == 0
-        docker, after = _docker(checkout), _boot(checkout)
-        assert docker["JWT_SECRET_KEY"] == after["JWT_SECRET_KEY"] == KEY
-        assert docker["POSTGRES_PASSWORD"] == WORD and after["DATABASE_URL"] == url
-        out = capsys.readouterr().out
-        assert "bootstrap.env: the last line holds no value for DATABASE_URL, JWT_SECRET" in out
+        assert code == 0, err
+        in_docker, in_boot = self._logins(checkout, about)
+        assert in_docker == in_boot
+        for got, wanted in zip(in_docker, result, strict=True):
+            assert (got not in ("", CUR, OLD)) if wanted == NEW else got == wanted
+        taken = [ln.partition(": taken from bootstrap.env: ")[2] for ln in out.splitlines()]
+        assert [line for line in taken if line] == ([said.rstrip("=")] if said else [])
 
 
 class TestAFileThatWouldLoseSomethingIsCopiedFirst:

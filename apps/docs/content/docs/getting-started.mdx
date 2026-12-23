@@ -89,10 +89,12 @@ included; it fills only an empty secret, and replaces a `bootstrap.env` value
 only when it is empty or still the example's placeholder.
 
 A secret is generated only where neither file holds one: if `bootstrap.env`
-has it, on its own or inside a URL, `docker/.env` takes it from there, and with
-the database password the user and database the URL names. Where a secret's last
-line is empty and an earlier line holds a value, that value is used. A file that
-would lose a value or a comment is first copied beside itself, as
+has it, on its own or inside a URL, `docker/.env` takes it from there. A login is
+taken as one: the database user, password and database, and the MinIO user and
+password. The value of a key is its last line's. Where the two files hold parts
+of different logins, or a value stands only on an earlier line of its key, the
+command writes nothing, names the keys and says what to do. A file that would
+lose a value or a comment is first copied beside itself, as
 `docker/.env.before-env-init-<time>` or `bootstrap.env.before-env-init-<time>`,
 readable by its owner only and ignored by git; the command names the copy.
 Delete it once the stack runs on the new files. No secret is printed.
