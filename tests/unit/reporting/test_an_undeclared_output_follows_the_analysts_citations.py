@@ -418,7 +418,7 @@ def test_the_served_report_carries_the_placements() -> None:
             created_at="2026-01-01T00:00:00Z",
         )
 
-    svc = MagicMock()
+    svc = MagicMock(db=AsyncMock())
     svc.served_document = AsyncMock(side_effect=lambda row: row.malware_report)
     placed = asyncio.run(_detail(svc, _row_of(json.loads(report.model_dump_json()))))
     assert placed.section_tabs == {"tool_x": "dynamic"}

@@ -263,6 +263,17 @@ VirusTotal registration, and the long-term-memory purge, which walks the
 whole configured store. The session stays usable; the next statement opens a
 transaction of its own.
 
+A report export (Markdown, HTML, PDF, the evidence bundle, the MISP event, the
+IOC feed) ends its read the same way before it renders. It is read into its model
+and rendered in one of two threads per API process
+(`app/services/render_pool.py`), so the event loop goes on answering while a large
+report is written. A third export asked for meanwhile waits its turn, in the order
+asked and however many wait before it. While it waits it holds the stored document
+and nothing else, no connection and no model of the report. One whose client
+closes the connection while it waits is not rendered; one whose client leaves
+while it renders gives its slot back when that render returns. The report page and
+its full JSON document are prepared in a thread too, without waiting for a slot.
+
 The WebSocket route holds no session across the stream at all. The handshake
 reads the account and the job's owner inside a session, closes it, and then
 accepts or rejects; a resume reads one page of the feed per session and sends

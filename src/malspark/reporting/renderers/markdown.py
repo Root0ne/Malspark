@@ -36,6 +36,7 @@ import json
 import math
 import re
 import secrets
+import threading
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -4508,7 +4509,9 @@ _FRAGMENT_MARK = chr(35)
 _NOTE_ANCHORS = ("cite-", "note-")
 # The code a reader takes no link from, by markdown-it's token types.
 _CODE_TOKENS = frozenset({"code_inline", "code_block", "fence"})
-_LINK_READERS: list[Any] = []
+# One pair per thread: a reader compiles its rules on its first use, and two renders
+# running at once would read each other's half-compiled ones.
+_LINK_READERS = threading.local()
 # A line indented as code, the one kind of code a text holding no backtick or tilde fence
 # can hold.
 _INDENTED_LINE = re.compile(r"(?m)^(?: {4}" + _PIPE + r"[ ]{0,3}\t)")
@@ -4745,12 +4748,14 @@ def _link_readers() -> list[Any]:
     """markdown-it's readers: the HTML report's, then one that reads raw HTML."""
     from markdown_it import MarkdownIt
 
-    if not _LINK_READERS:
-        _LINK_READERS.extend(
+    held: list[Any] | None = getattr(_LINK_READERS, "pair", None)
+    if held is None:
+        held = [
             MarkdownIt("commonmark", {"html": raw}).enable("table").enable("strikethrough")
             for raw in (False, True)
-        )
-    return _LINK_READERS
+        ]
+        _LINK_READERS.pair = held
+    return held
 
 
 def _html_block_reader(text: str) -> Callable[[int], bool]:

@@ -4,6 +4,7 @@ import asyncio
 import re
 import string
 import uuid
+from collections.abc import Awaitable, Callable
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, NamedTuple
 
@@ -22,12 +23,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.config import settings
+from app.database import end_read_transaction
 from app.logging_config import get_logger
 from app.logsafe import log_safe
 from app.models.job import AnalysisJob
 from app.models.report import AnalysisReport
 from app.models.user import User
 from app.services.audit_chain import record_report_deletion
+from app.services.render_pool import run_render
 
 if TYPE_CHECKING:  # pragma: no cover — import cycle-free typing only
     from malspark.reporting.models import MalwareReport
@@ -100,6 +103,21 @@ def _typed_report(mr: dict) -> Any:
             type(exc).__name__,
             log_safe(exc),
         )
+        return None
+
+
+def _validated(mr: dict, export: str) -> "MalwareReport | None":
+    """The stored document as the model an export renders, or ``None`` if unusable.
+
+    Read in sorted key order (``key_ordered``), as the job package renders
+    it, so the served exports and the package's ``report.md`` agree.
+    """
+    from malspark.reporting.models import MalwareReport, key_ordered
+
+    try:
+        return MalwareReport.model_validate(key_ordered(mr))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("get_malware_report_%s: validation failed (%s).", export, exc)
         return None
 
 
@@ -473,8 +491,12 @@ def run_record(report: AnalysisReport) -> RunRecord:
 class ReportService:
     """Handles report retrieval, STIX export, and MITRE mapping."""
 
-    def __init__(self, db: AsyncSession) -> None:
+    def __init__(
+        self, db: AsyncSession, client_left: Callable[[], Awaitable[object]] | None = None
+    ) -> None:
+        """``client_left`` returns once the caller has gone; an export nobody waits for ends."""
         self.db = db
+        self._client_left = client_left
         self._arq_redis: ArqRedis | None = None
 
     async def _get_arq_redis(self) -> ArqRedis:
@@ -788,12 +810,15 @@ class ReportService:
         # The renderer stores its output on the pipeline ``state`` rather than
         # inside the MalwareReport itself — we re-render here so the API path
         # stays consistent with newer reports whose markdown was not persisted.
-        loaded = await self._load_malware_report(report_id, user, "markdown")
-        if loaded is None:
+        mr = await self.get_malware_report(report_id, user)
+        if not mr:
             return None
         from malspark.reporting.renderers import MarkdownRenderer
 
-        return str(MarkdownRenderer(layout=await self.report_layout()).render(loaded))
+        layout = await self.report_layout()
+        return await self._export(
+            mr, "markdown", lambda loaded: str(MarkdownRenderer(layout=layout).render(loaded))
+        )
 
     async def get_malware_report_html(
         self,
@@ -807,15 +832,19 @@ class ReportService:
         ``nonce`` is forwarded to ``HtmlRenderer`` for the report's CSP nonce;
         it is ``None`` by default so existing callers are unaffected.
         """
-        loaded = await self._load_malware_report(report_id, user, "html")
-        if loaded is None:
+        mr = await self.get_malware_report(report_id, user)
+        if not mr:
             return None
         from malspark.reporting.renderers import HtmlRenderer
 
         layout = await self.report_layout()
-        return RenderedReport(
-            content=HtmlRenderer(layout=layout).render(loaded, nonce=nonce).encode("utf-8"),
-            filename=_export_filename(loaded, "html"),
+        return await self._export(
+            mr,
+            "html",
+            lambda loaded: RenderedReport(
+                content=HtmlRenderer(layout=layout).render(loaded, nonce=nonce).encode("utf-8"),
+                filename=_export_filename(loaded, "html"),
+            ),
         )
 
     async def get_evidence_bundle_html(
@@ -831,17 +860,21 @@ class ReportService:
         citation notes, and an anchor for each evidence id, note and section
         the analyst report links to (``renderers/bundle.py``).
         """
-        loaded = await self._load_malware_report(report_id, user, "evidence bundle")
-        if loaded is None:
+        mr = await self.get_malware_report(report_id, user)
+        if not mr:
             return None
         from malspark.reporting.renderers import HtmlRenderer
         from malspark.reporting.renderers.layout import BUNDLE, BUNDLE_HTML
 
-        return RenderedReport(
-            content=HtmlRenderer(layout=BUNDLE).render(loaded, nonce=nonce).encode("utf-8"),
-            # Saved under the name the analyst report links to, so its links
-            # resolve beside a downloaded report.
-            filename=BUNDLE_HTML,
+        return await self._export(
+            mr,
+            "evidence bundle",
+            lambda loaded: RenderedReport(
+                content=HtmlRenderer(layout=BUNDLE).render(loaded, nonce=nonce).encode("utf-8"),
+                # Saved under the name the analyst report links to, so its links
+                # resolve beside a downloaded report.
+                filename=BUNDLE_HTML,
+            ),
         )
 
     async def get_evidence_bundle_json(
@@ -850,15 +883,18 @@ class ReportService:
         user: User,
     ) -> RenderedReport | None:
         """The evidence bundle as JSON: the notes, the evidence index and every section."""
-        loaded = await self._load_malware_report(report_id, user, "evidence bundle")
-        if loaded is None:
+        mr = await self.get_malware_report(report_id, user)
+        if not mr:
             return None
         from malspark.reporting.renderers.bundle import bundle_json
         from malspark.reporting.renderers.layout import BUNDLE_JSON
 
-        return RenderedReport(
-            content=bundle_json(loaded).encode("utf-8"),
-            filename=BUNDLE_JSON,
+        return await self._export(
+            mr,
+            "evidence bundle",
+            lambda loaded: RenderedReport(
+                content=bundle_json(loaded).encode("utf-8"), filename=BUNDLE_JSON
+            ),
         )
 
     async def report_layout(self) -> str:
@@ -901,41 +937,46 @@ class ReportService:
                 router turns that into a 503 rather than a 500, because the
                 report itself is fine and every other export still works.
         """
-        loaded = await self._load_malware_report(report_id, user, "pdf")
-        if loaded is None:
-            return None
-        from malspark.reporting.renderers import HtmlRenderer, PdfRenderer
-
-        html_doc = HtmlRenderer(
-            layout=await self.report_layout(), self_contained=True, bundle_location=bundle_location
-        ).render(loaded)
-        # WeasyPrint is synchronous and CPU-bound (roughly a second on a
-        # figure-heavy report), so it must not run on the event loop — a single
-        # export would otherwise stall every other request on this worker.
-        pdf = await asyncio.to_thread(PdfRenderer.render_html, html_doc)
-        return RenderedReport(content=pdf, filename=_export_filename(loaded, "pdf"))
-
-    async def _load_malware_report(
-        self,
-        report_id: uuid.UUID,
-        user: User,
-        export: str,
-    ) -> "MalwareReport | None":
-        """Fetch + validate the stored MalwareReport, or ``None`` if unusable.
-
-        Read in sorted key order (``key_ordered``), as the job package renders
-        it, so the served exports and the package's ``report.md`` agree.
-        """
         mr = await self.get_malware_report(report_id, user)
         if not mr:
             return None
-        from malspark.reporting.models import MalwareReport, key_ordered
+        from malspark.reporting.renderers import HtmlRenderer, PdfRenderer
 
-        try:
-            return MalwareReport.model_validate(key_ordered(mr))
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("get_malware_report_%s: validation failed (%s).", export, exc)
-            return None
+        layout = await self.report_layout()
+
+        def _print(loaded: "MalwareReport") -> RenderedReport:
+            html_doc = HtmlRenderer(
+                layout=layout, self_contained=True, bundle_location=bundle_location
+            ).render(loaded)
+            return RenderedReport(
+                content=PdfRenderer.render_html(html_doc), filename=_export_filename(loaded, "pdf")
+            )
+
+        return await self._export(mr, "pdf", _print)
+
+    async def _export[T](
+        self, mr: dict, export: str, render: Callable[["MalwareReport"], T]
+    ) -> T | None:
+        """``render`` of the stored document ``mr``, or ``None`` if it is unusable.
+
+        Read into the model and rendered in one slot, one after the other: an
+        export waiting its turn holds the stored document, never a model of it.
+        """
+
+        def _in_the_slot() -> T | None:
+            loaded = _validated(mr, export)
+            return None if loaded is None else render(loaded)
+
+        return await self._render(_in_the_slot)
+
+    async def _render[T](self, render: Callable[[], T]) -> T:
+        """``render()`` in one of the API's render slots (``render_pool``).
+
+        The reads are finished by then: the session gives its connection back
+        first, so exports waiting for a slot never use up the database pool.
+        """
+        await end_read_transaction(self.db)
+        return await run_render(render, self._client_left)
 
     async def get_malware_report_misp_event(
         self,
@@ -957,16 +998,21 @@ class ReportService:
         if report is None or not isinstance(report.malware_report, dict):
             return None
         mr = await self.served_document(report)
-        typed = _typed_report(mr)
-        if typed is None:
-            return None
-        # One owner for the event and its attributes: an event uuid from the
-        # job beside attributes rebuilt under the report's id would be two.
-        built = mr.get("misp_attributes") is not None
-        owner = misp_owner(typed, report.job_id) if built else str(report.id)
-        served, _note = with_current_iocs(mr, owner)
-        attributes = served.get("misp_attributes") or []
-        return build_misp_event(typed, attributes, owner=owner)
+        report_id, job_id = report.id, report.job_id
+        del report  # A wait for a slot holds the document, not the row with its transcript.
+
+        def _event() -> dict | None:
+            typed = _typed_report(mr)
+            if typed is None:
+                return None
+            # One owner for the event and its attributes: an event uuid from the
+            # job beside attributes rebuilt under the report's id would be two.
+            built = mr.get("misp_attributes") is not None
+            owner = misp_owner(typed, job_id) if built else str(report_id)
+            served, _note = with_current_iocs(mr, owner)
+            return build_misp_event(typed, served.get("misp_attributes") or [], owner=owner)
+
+        return await self._render(_event)
 
     async def get_malware_report_iocs(
         self,
@@ -994,7 +1040,7 @@ class ReportService:
         mr = await self.get_malware_report(report_id, user)
         if not mr:
             return None
-        rows = ioc_feed_rows(mr, kind)
+        rows = await self._render(lambda: ioc_feed_rows(mr, kind))
         wanted = str(include or "published").strip().lower()
         if wanted == "all":
             return rows
