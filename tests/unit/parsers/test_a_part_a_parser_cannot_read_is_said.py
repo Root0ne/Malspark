@@ -51,6 +51,17 @@ def test_a_generic_event_or_statistic_in_another_form_does_not_stop_the_summary(
     )
     assert "run key" in text and "CreateRemoteThread" in text
     assert "1 of 2 rows not read" in text
+    assert "behavior.apistats: 1 of 2 entries not read" in text
+
+
+@pytest.mark.parametrize("empty", [None, {}, [], {"7": None}, {"7": {}}])
+def test_statistics_in_no_known_form_are_said_and_empty_ones_are_not(empty: Any) -> None:
+    generic = [{"category": "persistence", "description": "run key"}]
+    text = DynamicParser().parse({"behavior": {"generic": generic, "apistats": ["CreateFile"]}})
+    assert "behavior.apistats: not read, a list where an object is expected" in text
+    assert "Not read" not in DynamicParser().parse(
+        {"behavior": {"generic": generic, "apistats": empty}}
+    )
 
 
 def test_a_summary_of_readable_blocks_says_nothing_of_the_kind() -> None:

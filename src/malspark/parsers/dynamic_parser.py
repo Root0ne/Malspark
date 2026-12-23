@@ -52,6 +52,23 @@ def _unavailable_parts(report: dict[str, Any]) -> list[str]:
     ]
 
 
+def _unread_statistics(apistats: Any) -> str:
+    """What of the API statistics the table does not hold, as one line; ``""`` for none.
+
+    They are an object of one object per process; an empty part or entry of
+    any form holds nothing to read.
+    """
+    name = place_path("apistats")
+    if not apistats:
+        return ""
+    if not isinstance(apistats, dict):
+        return f"- {name}: not read, a {type(apistats).__name__} where an object is expected"
+    odd = sum(bool(stats) and not isinstance(stats, dict) for stats in apistats.values())
+    if not odd:
+        return ""
+    return f"- {name}: {odd} of {len(apistats)} entries not read, in no form known here"
+
+
 def _count(value: Any) -> int:
     """How many entries a part holds: its length, or one for any other value it holds."""
     if value is None:
@@ -166,8 +183,10 @@ class DynamicParser(BaseParser):
                 else ""
             )
             + unread_section(
-                unread_block(place_path(name), place(raw_data, name), texts=name in _TEXT_ROWS)
-                for name in sorted(_TABLED_PARTS - {"apistats"})
+                _unread_statistics(apistats)
+                if name == "apistats"
+                else unread_block(place_path(name), place(raw_data, name), texts=name in _TEXT_ROWS)
+                for name in sorted(_TABLED_PARTS)
             )
         )
 
