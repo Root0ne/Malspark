@@ -421,24 +421,24 @@ def test_a_path_traversal_task_id_cannot_escape_the_status_url():
     seen = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
-        seen["path"] = request.url.path
+        seen["path"] = request.url.raw_path.decode()
         return httpx.Response(200, json={"status": "reported"})
 
     provider = _provider(handler)
     assert provider.wait_for_completion("../../etc") == "reported"
-    assert "../" not in seen["path"] and ".." not in seen["path"].split("/")
+    assert seen["path"] == "/api/samples/..%2F..%2Fetc", "one segment, no path step"
 
 
 def test_a_path_traversal_task_id_cannot_escape_the_report_url():
     seen = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
-        seen["path"] = request.url.path
+        seen["path"] = request.url.raw_path.decode()
         return httpx.Response(200, json={"target": {"sha256": "ab"}})
 
     provider = _provider(handler)
     provider.fetch("../../etc/passwd")
-    assert "../" not in seen["path"] and ".." not in seen["path"].split("/")
+    assert seen["path"] == "/api/samples/..%2F..%2Fetc%2Fpasswd/report"
 
 
 def test_the_configured_token_is_redacted_out_of_an_error_body():

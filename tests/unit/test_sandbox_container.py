@@ -427,6 +427,54 @@ class TestMalsparkAppSandboxProvider:
         budget.sleep(30)
         assert time.monotonic() - started < 20
 
+    @pytest.mark.parametrize("attached", [False, True])
+    def test_what_a_report_was_read_without_is_a_degradation_reason(
+        self, tmp_path: Path, attached: bool
+    ) -> None:
+        from malspark.pipeline.nodes import artefact_fetch_reasons
+        from malspark.providers.base import SandboxCapabilities
+        from malspark.providers.errors import ArtefactFetchFailed
+
+        sample = tmp_path / "s.exe"
+        sample.write_bytes(b"payload")
+        lost = ArtefactFetchFailed("behavioural task report behavioral2", "HTTP 503")
+
+        def fetch(task_id: str) -> Any:
+            run = _stub_run(task_id)
+            run.report.unread = [lost.record()]
+            return run
+
+        provider = _StubProvider()
+        if attached:
+            provider._caps = SandboxCapabilities(accepts_uploaded_report=True, report_format="mock")
+        provider.fetch = fetch  # type: ignore[method-assign]
+        app, report = _run_app(provider, sample)
+        assert report is not None
+        assert artefact_fetch_reasons(app.container) == [lost.reason]
+        assert bool(provider.calls) is not attached, "an attached report is read, none is submitted"
+
+    def test_the_report_is_fetched_under_the_jobs_bounds(self, tmp_path: Path) -> None:
+        import time
+
+        from malspark.providers.sandbox.triage import _FETCH_BUDGET
+
+        sample = tmp_path / "s.exe"
+        sample.write_bytes(b"payload")
+        budgets: list[Any] = []
+
+        def fetch(task_id: str) -> Any:
+            budgets.append(_FETCH_BUDGET.get())
+            return _stub_run(task_id)
+
+        provider = _StubProvider()
+        provider.fetch = fetch  # type: ignore[method-assign]
+        app, report = _run_app(provider, sample)
+        assert report is not None
+        [budget] = budgets
+        assert budget is not None and 0 < budget.deadline - time.monotonic() <= 300
+        app.container.cancellation.cancel("test")
+        assert budget.cancelled() is True
+
     def test_a_non_reported_status_degrades_to_none(self, tmp_path: Path) -> None:
         sample = tmp_path / "s.exe"
         sample.write_bytes(b"payload")

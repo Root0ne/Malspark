@@ -376,14 +376,21 @@ def mask_submitted(text: str, arguments: str = "", launcher_text: str = "") -> s
 def without_token(text: str, token: str, scheme: str = "") -> str:
     """``text`` with the credential a request carried taken out, for a server that echoes it.
 
-    The whole header value first (it holds the token), then the token alone.
-    Applied before a text is cut: a cut copy no longer matches.
+    The whole header value, and the token alone in every form a request may
+    carry it (:func:`token_forms`). Applied before a text is cut: a cut copy
+    no longer matches.
     """
-    if not token:
-        return text
-    if scheme:
-        text = text.replace(f"{scheme} {token}", "***")
-    return text.replace(token, "***")
+    from malspark.core.settings_masking import masked_values
+
+    return masked_values(text, "***", (), literals=token_forms(token, scheme))
+
+
+def token_forms(token: str, scheme: str = "") -> frozenset[str]:
+    """What :func:`without_token` takes out: the header value and the token's encoded forms."""
+    from malspark.core.settings_masking import credential_forms
+
+    forms = credential_forms(token)
+    return forms | {f"{scheme} {token}"} if forms and scheme else forms
 
 
 def submitted_values(record: Any) -> tuple[str, str]:

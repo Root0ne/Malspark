@@ -44,7 +44,6 @@ schema.
 from __future__ import annotations
 
 import asyncio
-import base64
 import ipaddress
 import json
 import re
@@ -54,7 +53,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager, nullcontext
 from dataclasses import dataclass
 from typing import Any, Literal
-from urllib.parse import quote, quote_plus, unquote, urlparse
+from urllib.parse import quote, unquote, urlparse
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
@@ -958,27 +957,15 @@ class SourceAsker:
 def masked(text: str, credential: str) -> str:
     """``text`` with ``credential`` masked in every form a request may carry it.
 
-    Raw (a header, a JSON body), percent-encoded as a path or query character
-    run (``quote``, ``quote_plus``) and base64 (a basic-auth style header): an
-    error message that quotes the request shows it in one of these. In one
-    pass with every secret value this process holds
+    An error message that quotes the request shows it in one of these
+    (``settings_masking.credential_forms``). In one pass with every secret
+    value this process holds
     (``settings_masking.masked_values``), the last step, so a short
     credential and a held value that overlaps it are masked as one run.
     """
-    from malspark.core.settings_masking import masked_values
+    from malspark.core.settings_masking import credential_forms, masked_values
 
-    forms = (
-        {
-            credential,
-            quote(credential, safe=""),
-            quote_plus(credential),
-            quote(credential),
-            base64.b64encode(credential.encode()).decode(),
-        }
-        if credential
-        else set()
-    )
-    return masked_values(text, "***", literals=forms)
+    return masked_values(text, "***", literals=credential_forms(credential))
 
 
 async def probe_source(source: EnrichmentSource, credential: str) -> Any:

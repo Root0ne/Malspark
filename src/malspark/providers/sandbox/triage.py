@@ -83,7 +83,7 @@ import socket
 import threading
 import time
 import uuid
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
@@ -149,18 +149,42 @@ _MAX_INTERVAL_SECONDS = 60.0
 # A submission whose response never arrived is reconciled against the
 # caller's own recent samples before anything is posted a second time.
 _RECONCILE_LIMIT = 20
-# How far the sandbox's clock may run behind this one before a submission it
-# dates is no longer taken for the one just posted.
+# How much earlier than the post a submission may be dated, on the sandbox's own
+# clock, and still be taken for the one just posted.
 _RECONCILE_CLOCK_SECONDS = 30.0
 _SUBMIT_RETRY_DELAY_SECONDS = 2.0
 # The newest sample ids this process's posts were answered with or reconciled
 # to, whichever job made them: a dropped post is never one of these.
 _ANSWERED_SAMPLES: deque[str] = deque(maxlen=1024)
+# How many submissions of a file, by its digest, this process has in flight: one
+# whose sample id is not known yet may be the listed sample a dropped post finds.
+_IN_FLIGHT: Counter[str] = Counter()
+_POSTS_LOCK = threading.Lock()
 
 # How much of a task's name the sentence that says its report was lost shows.
 _TASK_NAME_SHOWN = 64
 
 _SAFE_PATH_COMPONENT_RE = re.compile(r"[^A-Za-z0-9_.-]+")
+
+
+@contextmanager
+def _in_flight(sha256: str) -> Iterator[None]:
+    """Count a submission of the file with ``sha256`` until its sample id is known or it failed."""
+    with _POSTS_LOCK:
+        _IN_FLIGHT[sha256] += 1
+    try:
+        yield
+    finally:
+        with _POSTS_LOCK:
+            _IN_FLIGHT[sha256] -= 1
+            if not _IN_FLIGHT[sha256]:
+                del _IN_FLIGHT[sha256]
+
+
+def _answered(sample_id: str) -> None:
+    """Keep ``sample_id`` as one a post of this process was answered with."""
+    with _POSTS_LOCK:
+        _ANSWERED_SAMPLES.append(sample_id)
 
 
 def _safe_path_component(value: str) -> str:
@@ -928,19 +952,27 @@ class TriageSandboxProvider(SandboxProvider):
     def _find_owned_sample_since(
         self, sha256: str, headers: dict[str, str], posted_at: datetime
     ) -> str | None:
-        """The id of this operator's own newest sample with ``sha256`` submitted by this post.
+        """The id of this operator's one sample with ``sha256`` that this post can have made.
 
+        A match counts that was submitted at or after ``posted_at`` (less
+        :data:`_RECONCILE_CLOCK_SECONDS`), as the sandbox's own clock reads it
+        (:meth:`_clock_ahead`), and that no other post was answered with.
         Answers ``None`` for anything uncertain — an unreachable listing, an
-        error status, a body in another shape, a match submitted before
-        ``posted_at`` (less :data:`_RECONCILE_CLOCK_SECONDS`) or already
-        answered to another post — because a wrong id here would attach a run
-        to another detonation of the same file, made with other options.
+        error status, a body in another shape, more than one such match, one
+        with no readable time that no post was answered with, another post of
+        the same file in flight in this process — because a wrong id here would
+        attach a run to another detonation of the same file, made with other
+        options; one detonation more costs less.
+
+        What stays undetectable: a single match that another process or the
+        operator submitted after ``posted_at``, or that an earlier dropped post
+        of this one left behind then, while this post made none.
         """
         try:
             response = self._get_http().get(
                 OWNED_SAMPLES_PATH,
                 params={"subset": "owned", "limit": _RECONCILE_LIMIT},
-                headers=headers,
+                headers={**headers, "Cache-Control": "no-cache"},
             )
         except httpx.HTTPError as exc:
             logger.warning("Triage: could not list owned samples to reconcile: %s", exc)
@@ -954,20 +986,47 @@ class TriageSandboxProvider(SandboxProvider):
         rows = body.get("data") if isinstance(body, dict) else None
         if not isinstance(rows, list):
             return None
-        earliest = posted_at - timedelta(seconds=_RECONCILE_CLOCK_SECONDS)
-        candidates: list[tuple[datetime, str]] = []
+        # Read after the listing: a post that ended since has left its id.
+        with _POSTS_LOCK:
+            if _IN_FLIGHT[sha256] > 1:
+                return None
+            answered = frozenset(_ANSWERED_SAMPLES)
+        earliest = (
+            posted_at + self._clock_ahead(response) - timedelta(seconds=_RECONCILE_CLOCK_SECONDS)
+        )
+        candidates: set[str] = set()
         for row in rows:
             if not isinstance(row, dict) or not row.get("id"):
                 continue
             if str(row.get("sha256") or "").lower() != sha256.lower():
                 continue
-            when = self._submitted_at(row)
-            if when is None or when < earliest or str(row["id"]) in _ANSWERED_SAMPLES:
+            if str(row["id"]) in answered:
                 continue
-            candidates.append((when, str(row["id"])))
-        if not candidates:
-            return None
-        return max(candidates)[1]
+            when = self._submitted_at(row)
+            if when is None:
+                return None
+            if when >= earliest:
+                candidates.add(str(row["id"]))
+        return candidates.pop() if len(candidates) == 1 else None
+
+    def _clock_ahead(self, response: httpx.Response) -> timedelta:
+        """How far the sandbox's clock runs ahead of this one, by the answer's ``Date`` header.
+
+        A cache's answer adds the seconds it is old (``Age``). Negative where
+        the clock runs behind; zero where either header cannot be read or no
+        ``Date`` is given. A proxy that writes a ``Date`` of its own cannot be
+        told from the sandbox: one whose clock runs ahead can cost one more
+        detonation.
+        """
+        try:
+            said = parsedate_to_datetime(response.headers.get("Date") or "")
+            age = int(response.headers.get("Age", "0"))
+            if age < 0:
+                return timedelta()
+            now = (said if said.tzinfo else said.replace(tzinfo=UTC)) + timedelta(seconds=age)
+        except (TypeError, ValueError, OverflowError):
+            return timedelta()
+        return now - self._now_utc()
 
     def _launcher_for(self, path: Path, options: SubmissionOptions | None) -> BuiltLauncher | None:
         """The launcher archive of a submission that carries arguments; ``None`` without.
@@ -1001,8 +1060,10 @@ class TriageSandboxProvider(SandboxProvider):
         headers = self._auth_headers()
         path = Path(sample_path)
         built = self._launcher_for(path, options)
+        sha256 = str(built.record["archive_sha256"]) if built else self._sha256_of(path)
         try:
-            return self._submit_built(path, headers, built, options)
+            with _in_flight(sha256):
+                return self._submit_built(path, headers, built, options, sha256)
         except Exception as exc:  # noqa: BLE001 — re-raised, masked where it holds the arguments
             reraise_masked(exc, options, str(built.record["launcher_text"]) if built else "")
 
@@ -1023,6 +1084,7 @@ class TriageSandboxProvider(SandboxProvider):
         headers: dict[str, str],
         built: BuiltLauncher | None,
         options: SubmissionOptions | None,
+        sha256: str,
     ) -> str:
         posted_at = self._now_utc()
         try:
@@ -1036,13 +1098,9 @@ class TriageSandboxProvider(SandboxProvider):
             # status is a different matter and is never retried: a 401 or a
             # 400 means the request itself was refused.
             logger.warning("Triage: submit response was dropped (%s); reconciling.", exc)
-            existing = self._find_owned_sample_since(
-                str(built.record["archive_sha256"]) if built else self._sha256_of(path),
-                headers,
-                posted_at,
-            )
+            existing = self._find_owned_sample_since(sha256, headers, posted_at)
             if existing:
-                _ANSWERED_SAMPLES.append(existing)
+                _answered(existing)
                 logger.info("Triage: the dropped submission is sample %s; reusing it.", existing)
                 return existing
             self._sleep(_SUBMIT_RETRY_DELAY_SECONDS)
@@ -1064,7 +1122,7 @@ class TriageSandboxProvider(SandboxProvider):
         if not sample_id:
             raise ProviderError("Unexpected Triage submit response: no sample id returned.")
         self._posted.add(str(sample_id))
-        _ANSWERED_SAMPLES.append(str(sample_id))
+        _answered(str(sample_id))
         return str(sample_id)
 
     def wait_for_completion(

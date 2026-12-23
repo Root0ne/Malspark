@@ -566,17 +566,24 @@ class CAPEv2Client:
     def _head_of(self, response: Any) -> str:
         """The first ``BODY_SHOWN`` characters of a streamed body, the rest never read.
 
-        Read as far past them as the credential is long, so one that starts
-        before the cut is read whole and taken out before it.
+        Read as far past them as the credential's longest form, so one that
+        starts before the cut is read whole and taken out before it. That much of the
+        end is not shown where the reading stopped: it can hold the start of
+        another one, which taking out the first would move into what is shown.
         """
-        wanted = BODY_SHOWN + len(self._headers.get("Authorization", "").encode())
+        from malspark.providers.submission import token_forms
+
+        past = max((len(form.encode()) for form in token_forms(self._token, "Token")), default=0)
+        wanted = BODY_SHOWN + past
         head = bytearray()
         for chunk in response.iter_bytes(BODY_SHOWN):
             head.extend(chunk)
             if len(head) >= wanted:
                 break
-        said = bytes(head[:wanted]).decode("utf-8", errors="replace")
-        return self._withheld()(said)[:BODY_SHOWN]
+        said = self._withheld()(bytes(head[:wanted]).decode("utf-8", errors="replace"))
+        if len(head) >= wanted:
+            said = said[: max(0, len(said) - past)]
+        return said[:BODY_SHOWN]
 
     @staticmethod
     def _spooled_body(response: Any) -> bytes:
