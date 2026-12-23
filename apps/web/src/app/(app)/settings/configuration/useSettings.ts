@@ -5,8 +5,14 @@ import { api } from "@/lib/api";
 import { getErrorMessage, isForbidden } from "@/lib/errors";
 import { SettingsConflictError, SettingsValidationError } from "@/types/settings";
 import { deepEqual } from "./deepEqual";
-import { AGENT_DEFINITIONS_KEY, builtinAgentKeys, missingCategoryErrors } from "./agentStaging";
+import {
+  AGENT_DEFINITIONS_KEY,
+  builtinAgentKeys,
+  comparableSaved,
+  missingCategoryErrors,
+} from "./agentStaging";
 import { keysNeedingPassword, passwordRefusal } from "./signInPolicy";
+import { editOverSaved, savedSetting, savedValue } from "./storedForm";
 import type {
   CatalogEntry,
   PatchResult,
@@ -245,6 +251,19 @@ export function useSettings() {
     return m;
   }, [pending, entries]);
 
+  /** `value` in the form an edit of `key` is sent in, which is the one two
+   *  values of a leaf are compared in: an editor stages a map that is back
+   *  where it started as it is stored. */
+  const sentForm = useCallback(
+    (key: string, value: unknown) =>
+      comparableSaved(
+        key,
+        value,
+        builtinAgentKeys(entriesByKey[AGENT_DEFINITIONS_KEY]?.builtin_agent_keys)
+      ),
+    [entriesByKey]
+  );
+
   /**
    * Stage an edit — unless it puts the key back where it started.
    *
@@ -264,12 +283,13 @@ export function useSettings() {
       // While a save runs, the value it carries is the one an edit starts from.
       const sent = sending.current && key in sending.current ? sending.current : null;
       const saved = sent ? sent[key] : key in values ? values[key].value : entry?.default;
-      const revert = !entry?.secret && deepEqual(value, saved);
+      const next = sentForm(key, value);
+      const revert = !entry?.secret && deepEqual(next, sentForm(key, saved));
       baseVersions.current = revert && !sent
         ? withoutBaseVersions(baseVersions.current, [key])
         : withBaseVersion(baseVersions.current, key, values);
       setPending((p) => {
-        if (!revert) return { ...p, [key]: value };
+        if (!revert) return { ...p, [key]: next };
         // Back to what is being sent: staged until the save has answered.
         if (sent) return { ...p, [key]: sent[key] };
         if (!(key in p)) return p;
@@ -279,7 +299,7 @@ export function useSettings() {
       });
       setErrors((e) => withoutErrorsFor(e, key));
     },
-    [entries, values]
+    [entries, values, sentForm]
   );
 
   const unstage = useCallback((key: string) => {
@@ -367,16 +387,21 @@ export function useSettings() {
       // the value just saved, whose version the reload below brings.
       const sent = Object.keys(pending);
       baseVersions.current = withoutBaseVersions(baseVersions.current, sent);
-      setPending((now) => stagedSince(now, pending));
+      setPending((now) =>
+        Object.fromEntries(
+          Object.entries(stagedSince(now, pending)).map(([key, value]) => [
+            key,
+            key in pending ? editOverSaved(key, value, pending[key]) : value,
+          ])
+        )
+      );
       // What was sent is what is stored, until the reload brings it: an edit
       // made meanwhile is one over it. A secret is never held here.
-      const saved = Object.fromEntries(
-        Object.entries(pending).filter(([key]) => !entriesByKey[key]?.secret)
-      );
+      const saved = Object.entries(pending).filter(([key]) => !entriesByKey[key]?.secret);
       setValues((now) => {
         const next = { ...now };
-        for (const key of Object.keys(saved)) {
-          if (key in now) next[key] = { ...now[key], value: saved[key] };
+        for (const [key, value] of saved) {
+          if (key in now) next[key] = savedSetting(entriesByKey[key], value, now[key]);
         }
         return next;
       });
@@ -385,7 +410,15 @@ export function useSettings() {
       if (!read) {
         // What is staged now was made over the version from before the save.
         baseVersions.current = loadedVersions(staged.current, served, baseVersions.current);
-        unread.current = { ...unread.current, ...saved };
+        unread.current = {
+          ...unread.current,
+          ...Object.fromEntries(
+            saved.map(([key, value]) => [
+              key,
+              savedValue(entriesByKey[key], value, served[key]?.value),
+            ])
+          ),
+        };
       } else {
         const again = sent.filter((key) => key in staged.current);
         baseVersions.current = loadedVersions(staged.current, read, {
@@ -400,7 +433,9 @@ export function useSettings() {
         Object.fromEntries(
           Object.entries(now).filter(
             ([key, value]) =>
-              value === pending[key] || !(key in served) || !deepEqual(value, served[key].value)
+              value === pending[key] ||
+              !(key in served) ||
+              !deepEqual(value, sentForm(key, served[key].value))
           )
         )
       );
@@ -453,7 +488,7 @@ export function useSettings() {
     } finally {
       setSaving(false);
     }
-  }, [pending, reload, values, entriesByKey, askPassword]);
+  }, [pending, reload, values, entriesByKey, askPassword, sentForm]);
 
   // Callers fire-and-forget these (`void s.reset(key)`), so a rejected
   // promise here would surface only as an unhandled-rejection console entry
