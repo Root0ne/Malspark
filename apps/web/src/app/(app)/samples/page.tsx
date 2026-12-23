@@ -92,12 +92,11 @@ function SamplesPageContent() {
   const dropZoneRef = useRef<HTMLButtonElement>(null);
   /** What opened the dialog, so closing it can give the focus back. */
   const submitTriggerRef = useRef<HTMLElement | null>(null);
-  /* M9 (final review): the target sample of the *in-flight* report upload,
-   * updated synchronously (a ref, not state) wherever the dialog's target
-   * sample changes — opened, reopened for a different sample, or closed —
-   * so a response that resolves after the target moved on can tell it is
-   * stale instead of attaching the previous sample's report to this one. */
-  const activeSubmitSampleIdRef = useRef<string | null>(null);
+  /* Which opening of the dialog is on screen, moved synchronously (a ref, not
+   * state) by every open and close. What a request started from one opening
+   * answers belongs to that opening alone: the same sample opened again is
+   * another dialog, with nothing attached and nothing under way. */
+  const dialogRef = useRef(0);
 
   const resetSubmitDialogFields = useCallback(() => {
     setStaticProvider("");
@@ -106,8 +105,11 @@ function SamplesPageContent() {
     setQuestionsText("");
     setLaunchArguments("");
     setAttachedReport(null);
+    setReportUploading(false);
     setReportError(null);
+    setAccepting(false);
     setAcceptError(null);
+    setSubmitting(false);
     setSubmitError(null);
     setAdvancedOpen(false);
   }, []);
@@ -116,7 +118,7 @@ function SamplesPageContent() {
    *  the focus back where it was taken from rather than on `<body>`. */
   const openSubmitDialog = useCallback(
     (sample: SampleRow, trigger: HTMLElement | null) => {
-      activeSubmitSampleIdRef.current = sample.id;
+      dialogRef.current += 1;
       submitTriggerRef.current = trigger;
       resetSubmitDialogFields();
       setSubmitFor(sample);
@@ -125,7 +127,7 @@ function SamplesPageContent() {
   );
 
   const closeSubmitDialog = useCallback(() => {
-    activeSubmitSampleIdRef.current = null;
+    dialogRef.current += 1;
     setSubmitFor(null);
     resetSubmitDialogFields();
     submitTriggerRef.current?.focus();
@@ -135,21 +137,20 @@ function SamplesPageContent() {
   async function handleReportChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file || !submitFor) return;
-    const requestSampleId = submitFor.id;
+    const dialog = dialogRef.current;
     setReportUploading(true);
     setReportError(null);
     try {
-      const report = await api.uploadSandboxReport(requestSampleId, file);
-      // The dialog may have closed, or reopened for a different sample,
-      // while this request was in flight — a stale response must not
-      // attach the previous sample's report to whatever is open now.
-      if (activeSubmitSampleIdRef.current !== requestSampleId) return;
+      const report = await api.uploadSandboxReport(submitFor.id, file);
+      // The dialog may have closed, or another one opened, while this request
+      // was in flight: its report belongs to neither.
+      if (dialogRef.current !== dialog) return;
       setAttachedReport(report);
     } catch (err) {
-      if (activeSubmitSampleIdRef.current !== requestSampleId) return;
+      if (dialogRef.current !== dialog) return;
       setReportError(getErrorMessage(err) || "Failed to upload the report.");
     } finally {
-      if (activeSubmitSampleIdRef.current === requestSampleId) setReportUploading(false);
+      if (dialogRef.current === dialog) setReportUploading(false);
     }
   }
 
@@ -158,12 +159,11 @@ function SamplesPageContent() {
   useEffect(() => {
     if (!submitFor || !attachedReport || !isUnread(attachedReport.format)) return;
     if (readProposal(attachedReport.proposal)) return;
-    const requestSampleId = submitFor.id;
-    const reportId = attachedReport.id;
+    const dialog = dialogRef.current;
     api
-      .getSandboxReportProposal(requestSampleId, reportId)
+      .getSandboxReportProposal(submitFor.id, attachedReport.id)
       .then((read) => {
-        if (activeSubmitSampleIdRef.current !== requestSampleId) return;
+        if (dialogRef.current !== dialog) return;
         if (read.proposal) setAttachedReport(read);
       })
       .catch(() => {
@@ -173,28 +173,29 @@ function SamplesPageContent() {
 
   async function acceptProposal(declaration: Record<string, unknown>) {
     if (!submitFor || !attachedReport) return;
-    const requestSampleId = submitFor.id;
+    const dialog = dialogRef.current;
     setAccepting(true);
     setAcceptError(null);
     try {
       const read = await api.acceptSandboxReportFormat(
-        requestSampleId,
+        submitFor.id,
         attachedReport.id,
         declaration
       );
-      if (activeSubmitSampleIdRef.current !== requestSampleId) return;
+      if (dialogRef.current !== dialog) return;
       setAttachedReport(read);
     } catch (err) {
-      if (activeSubmitSampleIdRef.current !== requestSampleId) return;
+      if (dialogRef.current !== dialog) return;
       // The API's own sentence: why the declaration was not saved.
       setAcceptError(getErrorMessage(err) || "The declaration was not accepted.");
     } finally {
-      if (activeSubmitSampleIdRef.current === requestSampleId) setAccepting(false);
+      if (dialogRef.current === dialog) setAccepting(false);
     }
   }
 
-  async function startAnalysis(sampleId: string) {
+  async function startAnalysis(sample: SampleRow) {
     if (!canStartAnalysis({ submitting, reportUploading })) return;
+    const dialog = dialogRef.current;
     setSubmitting(true);
     setSubmitError(null);
     try {
@@ -215,9 +216,14 @@ function SamplesPageContent() {
         config.sandbox_provider = sandboxProvider;
       }
       const job = await api.createJob(
-        sampleId,
+        sample.id,
         Object.keys(config).length > 0 ? config : undefined
       );
+      if (dialogRef.current !== dialog) {
+        // The dialog was closed meanwhile: said here, the page stays put.
+        setToast(`Analysis of ${sample.filename} started.`);
+        return;
+      }
       // Straight to the conversation, which is where a run is watched. A
       // client-side push rather than a document load: the store, the session
       // and the socket all survive it.
@@ -226,7 +232,12 @@ function SamplesPageContent() {
       // The API's own sentence, shown as it was written: an unknown profile, a
       // disabled analyst, or a model whose probe has not passed — each names
       // what to fix and where, and rewording them here would lose that.
-      setSubmitError(getErrorMessage(err) || "Failed to start analysis.");
+      const message = getErrorMessage(err) || "Failed to start analysis.";
+      if (dialogRef.current !== dialog) {
+        setActionError(`The analysis of ${sample.filename} was not started: ${message}`);
+        return;
+      }
+      setSubmitError(message);
       setSubmitting(false);
     }
   }
@@ -557,7 +568,7 @@ function SamplesPageContent() {
                 type="button"
                 data-variant="primary"
                 disabled={!canStartAnalysis({ submitting, reportUploading })}
-                onClick={() => startAnalysis(submitFor.id)}
+                onClick={() => startAnalysis(submitFor)}
                 className={buttonClass("primary", "sm")}
               >
                 Start analysis

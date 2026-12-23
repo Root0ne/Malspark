@@ -1,0 +1,141 @@
+// @vitest-environment jsdom
+/**
+ * The submit dialog belongs to one opening of it.
+ *
+ * What was under way when a dialog closed (a report upload, a format being
+ * accepted, a start) must not decide what the next dialog can do, whichever
+ * sample the next one is for.
+ */
+
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const push = vi.fn();
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push }),
+  useSearchParams: () => new URLSearchParams(),
+}));
+vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { role: "admin" } }) }));
+vi.mock("../useProviderChoices", () => ({
+  useProviderChoices: () => ({
+    staticProviders: [],
+    sandboxProviders: [],
+    profiles: [],
+    staticTitles: {},
+    sandboxTitles: {},
+  }),
+}));
+
+import SamplesPage from "../page";
+import { api } from "@/lib/api";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const sample = (id: string) => ({
+  id,
+  original_filename: `${id}.exe`,
+  sha256: id.padEnd(64, "0"),
+  file_size_bytes: 10,
+  uploaded_at: "2026-10-27T03:00:00Z",
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+let mount: HTMLDivElement;
+let root: Root;
+
+const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
+const button = (name: string, within: ParentNode = document) =>
+  [...within.querySelectorAll("button")].find((b) => b.textContent?.trim() === name) as HTMLButtonElement;
+const start = () => button("Start analysis", dialog()!);
+const analyze = async (index: number) =>
+  act(async () => [...document.querySelectorAll("button")].filter((b) => b.textContent === "Analyze")[index].click());
+const escape = async () =>
+  act(async () => {
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  });
+
+async function choose(selector: string, files: File[]) {
+  const input = document.querySelector<HTMLInputElement>(selector)!;
+  Object.defineProperty(input, "files", { value: files, configurable: true });
+  await act(async () => {
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+const attach = () => choose("#sandbox-report", [new File(["{}"], "report.json")]);
+
+beforeEach(async () => {
+  push.mockReset();
+  vi.spyOn(api, "getSamples").mockResolvedValue({
+    items: [sample("alpha"), sample("beta")],
+    total: 2,
+  } as never);
+  mount = document.createElement("div");
+  document.body.append(mount);
+  root = createRoot(mount);
+  await act(async () => root.render(createElement(SamplesPage)));
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  mount.remove();
+  vi.restoreAllMocks();
+});
+
+describe("closing the submit dialog", () => {
+  it("frees Start for every sample while a report was still uploading", async () => {
+    const upload = deferred<never>();
+    vi.spyOn(api, "uploadSandboxReport").mockReturnValue(upload.promise);
+    await analyze(0);
+    await attach();
+    expect(start().disabled).toBe(true);
+
+    await escape();
+    await analyze(1);
+    expect(start().disabled).toBe(false);
+    expect(button("Choose a report file", dialog()!).disabled).toBe(false);
+  });
+
+  it("keeps a closed dialog's report out of the same sample's next one", async () => {
+    const first = deferred<never>();
+    const second = deferred<never>();
+    vi.spyOn(api, "uploadSandboxReport").mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    await analyze(0);
+    await attach();
+    await escape();
+    await analyze(0);
+    await attach();
+
+    // The first upload ends while the second, of this dialog, still runs.
+    await act(async () => first.resolve({ id: "old", format: "cape", task_id: "1" } as never));
+    expect(dialog()!.textContent).not.toContain("task 1");
+    expect(start().disabled).toBe(true);
+    await act(async () => second.resolve({ id: "new", format: "cape", task_id: "2" } as never));
+    expect(dialog()!.textContent).toContain("task 2");
+    expect(start().disabled).toBe(false);
+  });
+
+  it("frees Start while an earlier start is still unanswered, and says how that one ended", async () => {
+    const job = deferred<never>();
+    vi.spyOn(api, "createJob").mockReturnValue(job.promise);
+    await analyze(0);
+    await act(async () => start().click());
+    await escape();
+    await analyze(1);
+    expect(start().disabled).toBe(false);
+
+    // The reader is in another dialog: the page does not move under them.
+    await act(async () => job.resolve({ id: "job-1" } as never));
+    expect(push).not.toHaveBeenCalled();
+    expect(mount.textContent).toContain("Analysis of alpha.exe started.");
+  });
+});
