@@ -3,7 +3,8 @@
 - **A finished analysis is stored through a worker shutdown and a short database outage.** Once
   the pipeline has returned, a shutdown waits up to 10 s for its report to be stored, and a
   database that cannot be reached is tried again for about five minutes, after reading whether
-  the lost attempt was stored after all. The answers of an enrichment are kept the same way, and
+  the lost attempt was stored after all. A shutdown before the pipeline has started marks the job
+  failed with that reason. The answers of an enrichment are kept the same way, and
   one that is stopped part-way keeps the answers it had received. The compose file gives the
   enrichment worker 50 s to stop.
 - **A run that an error stops keeps what it had produced.** Its run summary and a partial report,
@@ -12,9 +13,9 @@
 - **A worker restarting for its memory leaves the next job in the queue.** Past
   `WORKER_RSS_RESTART_MB` it takes no further job before it ends, so the job behind the last one
   waits for the new worker.
-- **A job whose sample cannot be read fails at once and says so.** The object store is asked again
-  for a few seconds when it is out of reach or busy; then, or when the sample is not there, the
-  job fails before any model is called.
+- **A job whose sample cannot be read fails and says so.** An object store that is out of reach or
+  busy is asked four times, each request giving up after 15 s of silence; then, or at once when the
+  sample is not there, the job fails before any model is called.
 - **The live conversation keeps its numbering through a Redis interruption.** An event's number is
   never given twice and never goes back, and events whose number is already stored no longer take
   the rest of their batch with them.

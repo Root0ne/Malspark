@@ -217,11 +217,11 @@ def bounded_client(
 ) -> Any:
     """A client with the evidence writers' timeouts and one retry, or the ones given.
 
-    The evidence writers use it, and so do the read of a job's sample
-    (``analysis_worker.download_the_sample``) and the audit chain's
-    object-store anchor (``audit_anchor``, with a shorter read and no retry, so
-    its threads end within its own bound): none of them may be held for minutes
-    by a store that does not answer.
+    The evidence writers use it, and so do, each with a shorter read and no
+    retry, the read of a job's sample (``analysis_worker.download_the_sample``,
+    which tries again itself) and the audit chain's object-store anchor
+    (``audit_anchor``, so its threads end within its own bound): none of them
+    may be held for minutes by a store that does not answer.
     """
     import urllib3
 

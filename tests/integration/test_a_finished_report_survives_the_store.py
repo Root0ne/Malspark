@@ -41,6 +41,7 @@ from app.services import ledger_chain, ledger_verify, store_text
 from app.services.audit_chain import AuditChainCheck
 from app.services.ledger_verify import JobAudit
 from app.worker import analysis_worker as worker_module
+from app.worker import lasting_store
 from app.worker.analysis_worker import (
     POST_GRAPH_STEP,
     _JobEventBuffer,
@@ -106,7 +107,8 @@ def _object_store(tmp_path: Path):
 
 @pytest.fixture(autouse=True)
 def _no_real_pauses(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(worker_module, "STORE_RETRY_PAUSES", (0.0,) * 3)
+    monkeypatch.setattr(lasting_store, "STORE_RETRY_PAUSES", (0.05,))
+    monkeypatch.setattr(lasting_store, "STORE_WAIT_SECONDS", 2.0)
 
 
 @pytest_asyncio.fixture

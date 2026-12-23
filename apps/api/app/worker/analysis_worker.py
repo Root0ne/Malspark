@@ -19,7 +19,7 @@ import threading
 import time
 import traceback
 import uuid
-from collections.abc import Callable, Coroutine, Iterable, Iterator, Mapping
+from collections.abc import Callable, Coroutine, Iterable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -57,8 +57,10 @@ from app.services.job_events import STREAM_TTL_SECONDS, stream_key
 from app.worker.job_memory import isolated as memory_is_isolated
 from app.worker.job_memory import job_memory_owner
 from app.worker.lasting_store import (
-    STORE_RETRY_PAUSES,
+    StoreWait,
     connection_lost,
+    held_in_time,
+    in_time,
     store_through_an_outage,
     through_a_shutdown,
 )
@@ -794,8 +796,8 @@ class _JobEventBuffer:
         if due:
             await self.flush()
 
-    async def flush(self) -> None:
-        """Write what is queued. Never raises."""
+    async def flush(self, seconds: float | None = None) -> None:
+        """Write what is queued, within ``seconds`` (``in_time``). Never raises."""
         async with self._lock:
             rows, self._pending = self._pending, []
             replaced, self._nul_replaced = self._nul_replaced, 0
@@ -815,15 +817,11 @@ class _JobEventBuffer:
                 extra={"job_id": self.job_id, "component": "pubsub"},
             )
         try:
-            from app.models.job_event import JobEvent
-
-            try:
-                async with self.db_session() as db:
-                    db.add_all([JobEvent(job_id=uuid.UUID(self.job_id), **row) for row in rows])
-                    await db.commit()
-            except IntegrityError:
-                await self._store_the_rest(rows)
+            await in_time(self._store(rows), seconds)
         except Exception as exc:  # noqa: BLE001 — the feed never costs a run
+            # Counted from the end of the failure: a database that does not
+            # answer would otherwise hold up every event after this one.
+            self._last_flush = time.monotonic()
             logger.warning(
                 "Could not persist %d event(s) for job %s (%s).",
                 len(rows),
@@ -831,6 +829,16 @@ class _JobEventBuffer:
                 exc,
                 extra={"job_id": self.job_id, "component": "pubsub"},
             )
+
+    async def _store(self, rows: list[dict[str, Any]]) -> None:
+        from app.models.job_event import JobEvent
+
+        try:
+            async with self.db_session() as db:
+                db.add_all([JobEvent(job_id=uuid.UUID(self.job_id), **row) for row in rows])
+                await db.commit()
+        except IntegrityError:
+            await self._store_the_rest(rows)
 
     async def _store_the_rest(self, rows: list[dict[str, Any]]) -> None:
         """Write the rows of a refused batch whose number is free, and log how many were not.
@@ -893,7 +901,7 @@ async def _stop_event_feed(job_id: str) -> None:
     _HANDED_OUT.pop(job_id, None)
     _EVENT_REPLACED.pop(job_id, None)
     if buffer is not None:
-        await buffer.flush()
+        await buffer.flush(STOP_KEEP_GRACE)
 
 
 # The per-job sequence counter, and the highest number this process knows to be
@@ -2208,6 +2216,7 @@ async def cancel_was_requested(redis_conn: Any, job_id: str) -> bool:
         return False
 
 
+@held_in_time
 async def mark_job_cancelled(
     db_session: async_sessionmaker, job_uuid: uuid.UUID, *, reason: str | None = None
 ) -> bool:
@@ -2316,20 +2325,28 @@ def stored_after_note(row_status: str | None) -> str:
     )
 
 
-async def job_status_in(db: Any, job_uuid: uuid.UUID) -> str | None:
-    """The job row's status as ``db`` reads it; ``None`` when there is no row."""
+async def job_status_in(db: Any, job_uuid: uuid.UUID, *, hold: bool = False) -> str | None:
+    """The job row's status as ``db`` reads it; ``None`` when there is no row.
+
+    With ``hold`` the row is locked until ``db``'s transaction ends, after
+    waiting for one that is still writing it.
+    """
     from app.models.job import AnalysisJob
 
-    result = await db.execute(select(AnalysisJob.status).where(AnalysisJob.id == job_uuid))
+    asked = select(AnalysisJob.status).where(AnalysisJob.id == job_uuid)
+    result = await db.execute(asked.with_for_update() if hold else asked)
     value = result.scalar_one_or_none()
     return value if isinstance(value, str) else None
 
 
+@held_in_time
 async def job_status_now(db_session: async_sessionmaker, job_uuid: uuid.UUID) -> str | None:
     """The job row's status on a session of its own. Never raises; ``None`` when unread."""
     try:
         async with db_session() as db:
-            return await job_status_in(db, job_uuid)
+            status = await job_status_in(db, job_uuid)
+            await db.commit()
+            return status
     except Exception as exc:  # noqa: BLE001 — a read that fails decides nothing
         logger.warning(
             "Could not read the status of job %s (%s).",
@@ -2350,6 +2367,7 @@ async def report_row_in(db: Any, report_id: uuid.UUID | None) -> bool:
     return bool(result.scalar_one_or_none() == report_id)
 
 
+@held_in_time
 async def report_row_exists(db_session: async_sessionmaker, report_id: uuid.UUID) -> bool:
     """Whether the report row with ``report_id`` is stored.
 
@@ -2382,20 +2400,25 @@ async def _store_a_kept_report(
     db_session: async_sessionmaker,
     *,
     what: str,
-    pauses: Iterator[float] | None,
+    waiting: StoreWait | None,
+    job_uuid: uuid.UUID,
     job_id: str,
     **stored: Any,
 ) -> Any:
     """Commit the report of a run that did not complete, through a short outage; its id.
 
-    ``stored`` is what :func:`_store_the_report` takes. ``pauses`` is the run's
-    own budget (``_RunInHand.pauses``), a new one when the caller has none.
+    ``stored`` is what :func:`_store_the_report` takes. ``waiting`` is the
+    run's own budget (``_RunInHand.waiting``), a new one when the caller has none.
     """
     attempts: list[uuid.UUID] = []
 
     async def _store() -> Any:
         async with db_session() as db:
-            report = await _store_the_report(db, job_id=job_id, **stored)
+            # A completion whose answer was lost can still land: storing this
+            # copy then would replace the complete report.
+            if await job_status_in(db, job_uuid, hold=True) == "completed":
+                raise AlreadyStored
+            report = await _store_the_report(db, job_uuid=job_uuid, job_id=job_id, **stored)
             attempts.append(report.id)
             await db.commit()
             return report.id
@@ -2411,7 +2434,7 @@ async def _store_a_kept_report(
         _store,
         _landed,
         what=what,
-        pauses=iter(STORE_RETRY_PAUSES) if pauses is None else pauses,
+        waiting=StoreWait() if waiting is None else waiting,
         job_id=job_id,
     )
 
@@ -2430,7 +2453,7 @@ async def keep_the_built_report(
     scale_record: Mapping[str, Any] | None = None,
     container: Any = None,
     sample_integrity: Any = None,
-    pauses: Iterator[float] | None = None,
+    waiting: StoreWait | None = None,
 ) -> bool:
     """Store a report a failed run built, marked incomplete. Never raises.
 
@@ -2476,7 +2499,7 @@ async def keep_the_built_report(
         report_id = await _store_a_kept_report(
             db_session,
             what="Keeping the report the failed run built",
-            pauses=pauses,
+            waiting=waiting,
             job_uuid=job_uuid,
             job_id=job_id,
             pipeline_result=state,
@@ -2577,7 +2600,7 @@ async def keep_the_stopped_run(
     override_keys: Any,
     hash_mismatch_reason: str | None,
     sample_integrity: Any = None,
-    pauses: Iterator[float] | None = None,
+    waiting: StoreWait | None = None,
 ) -> bool:
     """Store what a stopped run produced: its run summary and a partial report. Never raises.
 
@@ -2624,7 +2647,7 @@ async def keep_the_stopped_run(
         report_id = await _store_a_kept_report(
             db_session,
             what="Keeping what the stopped run produced",
-            pauses=pauses,
+            waiting=waiting,
             job_uuid=job_uuid,
             job_id=job_id,
             pipeline_result=state,
@@ -2660,6 +2683,7 @@ async def keep_the_stopped_run(
 _FAILURE_LEAVES_ALONE: tuple[str, ...] = ("cancelled", "completed")
 
 
+@held_in_time
 async def mark_job_failed(
     db_session: async_sessionmaker,
     job_uuid: uuid.UUID,
@@ -2833,9 +2857,10 @@ async def download_the_sample(dest: Path, object_path: str, *, job_id: str) -> N
     pauses = iter(SAMPLE_READ_PAUSES)
     while True:
         try:
-            # The client that gives up on a silent store within a minute, so
-            # the attempts here are short ones too.
-            store = object_store.bounded_client()
+            # A client that gives up on each request after 15 s of silence and
+            # leaves trying again to this loop. One attempt asks for the
+            # bucket's name and privacy and then for the object.
+            store = object_store.bounded_client(read_seconds=15.0, retries=0)
             # In a thread: the client is synchronous, and this loop is also
             # carrying the job's heartbeat, its cancellation poller and every
             # event the pipeline publishes. A slow store would stop all three
@@ -2932,9 +2957,15 @@ class _RunInHand:
     # The graph's result once it returned, so a failure on the way to the
     # store keeps the report rather than discarding it (``storable_after_graph``).
     result: dict[str, Any] | None = None
-    # The pauses left while the database cannot be reached: one budget for
-    # every store of this run (``store_through_an_outage``).
-    pauses: Iterator[float] = field(default_factory=lambda: iter(STORE_RETRY_PAUSES))
+    # How long the database is waited for: one budget for every store of this
+    # run (``store_through_an_outage``).
+    waiting: StoreWait = field(default_factory=StoreWait)
+    # What the run's end is doing now, as the log names it, and how long the
+    # pipeline ran.
+    step: str = "Storing the finished run"
+    elapsed: float = 0.0
+    # Set while a stop would leave the job's row without an ending of its own.
+    end_is_open: bool = False
     # Each attempt that reached its commit, recorded before it, so a commit
     # whose acknowledgement is lost can be told from one that never landed.
     attempts: list[_StoredRun] = field(default_factory=list)
@@ -2949,15 +2980,20 @@ class AlreadyStored(RuntimeError):
     """The job is completed by an attempt of this run whose answer had been lost."""
 
 
-# What a job says whose finished run a shutdown did not leave time to store.
+# What a job says whose finished run a shutdown did not leave time to store,
+# and one that a shutdown stopped before its pipeline started.
 NOT_STORED_BY_SHUTDOWN = (
     "The run finished, but the worker shut down before its result could be stored, so there "
     "is no report. Re-submit the sample if it is still wanted."
 )
+NOT_STARTED_BY_SHUTDOWN = (
+    "The worker shut down before the analysis started, so there is no report. Re-submit the "
+    "sample if it is still wanted."
+)
 
 
 async def _kept_through_a_shutdown(
-    run: _RunInHand, unit: Coroutine[Any, Any, dict[str, Any]], what: str
+    run: _RunInHand, unit: Coroutine[Any, Any, dict[str, Any]]
 ) -> dict[str, Any]:
     """``unit``'s result, waited for within ``STOP_KEEP_GRACE`` when the worker shuts down.
 
@@ -2967,29 +3003,74 @@ async def _kept_through_a_shutdown(
     return await through_a_shutdown(
         unit,
         grace=STOP_KEEP_GRACE,
-        what=what,
+        what=lambda: run.step,
         job_id=run.job_id,
+        waiting=run.waiting,
         abandoned=functools.partial(_record_the_abandoned, run),
         abandon_grace=PIPELINE_STOP_GRACE,
     )
 
 
 async def _record_the_abandoned(run: _RunInHand) -> None:
-    """Mark a run a shutdown cut short on its way to the store as failed, with why.
+    """Mark a run a shutdown cut short, before its pipeline or on its way to the store, as failed.
 
     A row its last attempt completed after all is left as it is
-    (``mark_job_failed``). The database may be what the store was waiting for:
-    a row that cannot be written now is repaired by the orphan sweep.
+    (``mark_job_failed``) and announced as what it says. The database may be
+    what the store was waiting for: a row that cannot be written now is
+    repaired by the orphan sweep.
     """
+    run.end_is_open = False
     if run.completion_recorded or run.job_uuid is None:
         return
-    reason, error_id = run.failure or (NOT_STORED_BY_SHUTDOWN, uuid.uuid4().hex)
+    reason, error_id = run.failure or (
+        NOT_STARTED_BY_SHUTDOWN if run.result is None else NOT_STORED_BY_SHUTDOWN,
+        uuid.uuid4().hex,
+    )
     await mark_job_failed(run.ctx["db_session"], run.job_uuid, reason=reason, error_id=error_id)
+    if await _announce_the_failure(run, {"stopped_by": STOP_SHUTDOWN, "message": reason}):
+        await _queue_the_enrichment(run, run.attempts[-1])
+
+
+async def _announce_the_failure(run: _RunInHand, data: dict[str, Any]) -> bool:
+    """Publish ``error``, unless the job's row says the run ended otherwise.
+
+    A completed row is announced as completed and a cancelled one as cancelled.
+    A row that cannot be read is not called failed while an attempt that
+    reached its commit may have completed it. Returns whether an attempt of
+    this run completed the job after all.
+    """
+    status = None
+    if run.job_uuid is not None:
+        status = await job_status_now(run.ctx["db_session"], run.job_uuid)
+    if status == "completed" and run.attempts:
+        await _announce_the_completion(run, run.attempts[-1])
+        return True
+    if status == "cancelled":
+        await _publish_event(run.ctx["redis"], run.job_id, "cancelled", {})
+    elif status == "completed" or (status is None and run.attempts):
+        logger.warning(
+            "Job %s is not announced as failed: its row is %s.",
+            run.job_id,
+            status or "unread and may be completed",
+            extra={"job_id": run.job_id, "component": "lifecycle"},
+        )
+    else:
+        await _publish_event(run.ctx["redis"], run.job_id, "error", {"status": "failed", **data})
+    return False
+
+
+async def _announce_the_completion(run: _RunInHand, stored: _StoredRun) -> None:
     await _publish_event(
         run.ctx["redis"],
         run.job_id,
-        "error",
-        {"status": "failed", "stopped_by": STOP_SHUTDOWN, "message": reason},
+        "completed",
+        {
+            "status": "completed",
+            "verdict": stored.verdict,
+            "confidence": stored.confidence,
+            "duration_seconds": int(run.elapsed),
+            "report_id": str(stored.report_id),
+        },
     )
 
 
@@ -3022,7 +3103,7 @@ async def _store_the_finished_run(run: _RunInHand) -> dict[str, Any]:
         )
     await _publish_event(redis_conn, job_id, "phase_change", {"phase": "negotiation"})
 
-    elapsed = time.time() - run.start_time
+    elapsed = run.elapsed = time.time() - run.start_time
     logger.info(
         f"Pipeline completed in {elapsed:.1f}s: job={job_id}",
         extra={"job_id": job_id, "duration_ms": round(elapsed * 1000)},
@@ -3112,7 +3193,7 @@ async def _store_the_finished_run(run: _RunInHand) -> dict[str, Any]:
         ),
         functools.partial(_landed_attempt, run),
         what="Storing the finished run",
-        pauses=run.pauses,
+        waiting=run.waiting,
         job_id=job_id,
     )
 
@@ -3141,23 +3222,14 @@ async def _store_the_finished_run(run: _RunInHand) -> dict[str, Any]:
         }
     run.completion_recorded = True
 
-    await _publish_event(
-        redis_conn,
-        job_id,
-        "completed",
-        {
-            "status": "completed",
-            "verdict": stored.verdict,
-            "confidence": stored.confidence,
-            "duration_seconds": int(elapsed),
-            "report_id": str(stored.report_id),
-        },
-    )
+    await _announce_the_completion(run, stored)
 
     logger.info(
         f"Job completed: job={job_id} verdict={stored.verdict} duration={int(elapsed)}s",
         extra={"job_id": job_id, "component": "lifecycle"},
     )
+
+    await _queue_the_enrichment(run, stored)
 
     # The job is recorded as completed and announced: the long-term-memory
     # case its judge built, and the function hashes it filed under the
@@ -3165,29 +3237,8 @@ async def _store_the_finished_run(run: _RunInHand) -> dict[str, Any]:
     # the judge, so a job that fails after its judge leaves neither behind;
     # after the ``completed`` event, so a slow store never holds the
     # console's completion back. Off the loop: the store may be Qdrant.
+    run.step = "Remembering the stored run"
     await asyncio.to_thread(app.remember_the_run)
-
-    # ── 6. Auto-enqueue threat-intel enrichment ───────────────
-    # The enrichment job is post-hoc; pipeline latency is unaffected.
-    # ARQ enforces the unique ``_job_id`` so duplicate triggers
-    # (e.g. operator also calling /enrich manually) are coalesced.
-    if await runtime_config.get("enrichment_enabled") and stored.has_malware_report:
-        try:
-            arq_pool = run.ctx.get("arq_pool")
-            if arq_pool is None:
-                from arq.connections import ArqRedis
-
-                arq_pool = ArqRedis(connection_pool=redis_conn.connection_pool)
-            from app.worker.enrich_worker import enqueue_enrichment
-
-            await enqueue_enrichment(arq_pool, stored.report_id)
-            logger.info(
-                "enrich: queued report=%s",
-                stored.report_id,
-                extra={"job_id": job_id, "component": "enrich"},
-            )
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("enrich: enqueue failed (%s).", exc)
 
     return {
         "status": "completed",
@@ -3195,6 +3246,34 @@ async def _store_the_finished_run(run: _RunInHand) -> dict[str, Any]:
         "confidence": stored.confidence,
         "duration_seconds": int(elapsed),
     }
+
+
+async def _queue_the_enrichment(run: _RunInHand, stored: _StoredRun) -> None:
+    """Queue the threat-intel enrichment of a stored report. Never raises."""
+    # The enrichment job is post-hoc; pipeline latency is unaffected.
+    # ARQ enforces the unique ``_job_id`` so duplicate triggers
+    # (e.g. operator also calling /enrich manually) are coalesced.
+    # Before the memory write, which may be slow: the enrichment leaves this
+    # sample's own case out of the similar ones, so it does not wait for it.
+    run.step = "Queueing the enrichment of the stored report"
+    if stored.has_malware_report:
+        try:
+            if await in_time(runtime_config.get("enrichment_enabled")):
+                arq_pool = run.ctx.get("arq_pool")
+                if arq_pool is None:
+                    from arq.connections import ArqRedis
+
+                    arq_pool = ArqRedis(connection_pool=run.ctx["redis"].connection_pool)
+                from app.worker.enrich_worker import enqueue_enrichment
+
+                await enqueue_enrichment(arq_pool, stored.report_id)
+                logger.info(
+                    "enrich: queued report=%s",
+                    stored.report_id,
+                    extra={"job_id": run.job_id, "component": "enrich"},
+                )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("enrich: enqueue failed (%s).", exc)
 
 
 async def _landed_attempt(run: _RunInHand) -> _StoredRun | None:
@@ -3338,7 +3417,8 @@ async def _store_the_completion(
 
 async def _end_the_failed_run(run: _RunInHand, exc: Exception) -> dict[str, Any]:
     """Record a failed run: what it had produced, then its row and its feed."""
-    redis_conn, db_session = run.ctx["redis"], run.ctx["db_session"]
+    run.step = "Recording the failed run"
+    db_session = run.ctx["db_session"]
     job_id, job_uuid = run.job_id, run.job_uuid
     app, core_settings = run.app, run.core_settings
     # ── Error handling ────────────────────────────────────
@@ -3377,6 +3457,9 @@ async def _end_the_failed_run(run: _RunInHand, exc: Exception) -> dict[str, Any]
         # the complete report is stored, and an incomplete copy kept now
         # would supersede it.
         run.completion_recorded = True
+        if run.attempts:
+            await _announce_the_completion(run, run.attempts[-1])
+            await _queue_the_enrichment(run, run.attempts[-1])
     noted = next((a.report_id for a in reversed(run.attempts) if a.note is not None), None)
     if (
         not run.completion_recorded
@@ -3456,7 +3539,7 @@ async def _end_the_failed_run(run: _RunInHand, exc: Exception) -> dict[str, Any]
                 hash_mismatch_reason=run.hash_mismatch_reason,
                 scale_record=_recorded(getattr(app, "container", None)),
                 sample_integrity=run.integrity,
-                pauses=run.pauses,
+                waiting=run.waiting,
             )
         elif run.result is None and getattr(app, "latest_state", None):
             # The graph raised part-way: what its completed steps produced is
@@ -3477,7 +3560,7 @@ async def _end_the_failed_run(run: _RunInHand, exc: Exception) -> dict[str, Any]
                 override_keys=run.overrides,
                 hash_mismatch_reason=run.hash_mismatch_reason,
                 sample_integrity=run.integrity,
-                pauses=run.pauses,
+                waiting=run.waiting,
             )
         await mark_job_failed(db_session, job_uuid, reason=reason, error_id=error_id)
     else:
@@ -3489,16 +3572,13 @@ async def _end_the_failed_run(run: _RunInHand, exc: Exception) -> dict[str, Any]
 
     # Do not leak tracebacks to clients — only emit an opaque error id
     # that maps back to the structured log entries above.
-    await _publish_event(
-        redis_conn,
-        job_id,
-        "error",
-        {
-            "status": "failed",
-            "error_id": error_id,
-            "message": "Analysis failed. See server logs for details.",
-        },
-    )
+    if await _announce_the_failure(
+        run,
+        {"error_id": error_id, "message": "Analysis failed. See server logs for details."},
+    ):
+        run.completion_recorded = True
+        await _queue_the_enrichment(run, run.attempts[-1])
+        return {"status": "completed", "job_id": job_id, "error_after_completion": reason}
 
     return {"status": "failed", "error": reason}
 
@@ -3647,6 +3727,7 @@ async def run_analysis(ctx: dict, job_id: str) -> dict[str, Any]:
                     extra={"job_id": job_id},
                 )
                 return {"status": "skipped", "message": f"job already {job.status}"}
+            run.end_is_open = True
 
             # Read out as plain values rather than carried as ORM objects:
             # the session ends here and an attribute that had to be
@@ -4309,6 +4390,7 @@ async def run_analysis(ctx: dict, job_id: str) -> dict[str, Any]:
             # heartbeat may have read it already, or the cancel may have
             # arrived between two of its polls. Anything else is the worker
             # shutting down, which cancels this task and waits for it.
+            run.end_is_open = False  # recorded here
             heartbeat_stop_event.set()
             if not stopped_by_timeout and not cancelled_by_user:
                 cancelled_by_user = await cancel_was_requested(redis_conn, job_id)
@@ -4356,9 +4438,10 @@ async def run_analysis(ctx: dict, job_id: str) -> dict[str, Any]:
                     override_keys=overrides,
                     hash_mismatch_reason=run.hash_mismatch_reason,
                     sample_integrity=run.integrity,
-                    pauses=run.pauses,
+                    waiting=run.waiting,
                 )
                 if _kind == STOP_SHUTDOWN:
+                    run.waiting.hurry()
                     # A shutdown is waited on by ``docker stop``, whose grace
                     # is the sum of these bounds (``shutdown_budget_seconds``).
                     try:
@@ -4379,6 +4462,7 @@ async def run_analysis(ctx: dict, job_id: str) -> dict[str, Any]:
                         grace=STOP_KEEP_GRACE,
                         what="Keeping the stopped run",
                         job_id=job_id,
+                        waiting=run.waiting,
                         abandoned=functools.partial(
                             mark_job_stopped, db_session, job_uuid, kind=_kind, note=_note
                         ),
@@ -4439,14 +4523,18 @@ async def run_analysis(ctx: dict, job_id: str) -> dict[str, Any]:
         # From here the run is paid for: storing its result is one unit that a
         # shutdown waits for (``_kept_through_a_shutdown``).
         run.result = pipeline_result
-        return await _kept_through_a_shutdown(
-            run, _end_the_finished_run(run), "Storing the finished run"
-        )
+        return await _kept_through_a_shutdown(run, _end_the_finished_run(run))
+
+    except asyncio.CancelledError:
+        # A shutdown before the pipeline started, or a second one that ended
+        # the wait for the store: the row still gets its ending.
+        if run.end_is_open:
+            with suppress(TimeoutError):
+                await in_time(_record_the_abandoned(run), STOP_KEEP_GRACE)
+        raise
 
     except Exception as exc:
-        return await _kept_through_a_shutdown(
-            run, _end_the_failed_run(run, exc), "Recording the failed run"
-        )
+        return await _kept_through_a_shutdown(run, _end_the_failed_run(run, exc))
 
     finally:
         # Everything this block does is wrapped again, because the one
@@ -5682,11 +5770,22 @@ async def enrichment_plan(core_settings: Any) -> list[dict[str, Any]] | None:
     (``services.enrichment_sources.enrichment_reach``). Never raises: sources
     that cannot be read are named as such, never left out.
     """
-    if not await runtime_config.get("enrichment_enabled"):
-        return None
     from malspark.analysis.disclosure import registry_rows, unread_sources_row
     from malspark.enrichment.declared import ASKED_KINDS
 
+    try:
+        return await in_time(_enrichment_reach_now(core_settings))
+    except Exception as exc:  # noqa: BLE001 — a plan that cannot be read still says so
+        logger.warning(
+            "enrich: the sources the follow-up job may ask could not be read (%s).",
+            type(exc).__name__,
+        )
+        return [*registry_rows(), unread_sources_row(ASKED_KINDS)]
+
+
+async def _enrichment_reach_now(core_settings: Any) -> list[dict[str, Any]] | None:
+    if not await runtime_config.get("enrichment_enabled"):
+        return None
     from app.services.enrichment_sources import (
         ENRICHMENT_SOURCES_PATH,
         enrichment_reach,
@@ -5694,20 +5793,12 @@ async def enrichment_plan(core_settings: Any) -> list[dict[str, Any]] | None:
         reputation_servers_on,
     )
 
-    try:
-        servers = getattr(getattr(core_settings, "mcp", None), "servers", None)
-        return await enrichment_reach(
-            await runtime_config.get(ENRICHMENT_SOURCES_PATH),
-            read_setting_secret,
-            servers,
-            reputation_servers=await reputation_servers_on(),
-        )
-    except Exception as exc:  # noqa: BLE001 — a plan that cannot be read still says so
-        logger.warning(
-            "enrich: the sources the follow-up job may ask could not be read (%s).",
-            type(exc).__name__,
-        )
-        return [*registry_rows(), unread_sources_row(ASKED_KINDS)]
+    return await enrichment_reach(
+        await runtime_config.get(ENRICHMENT_SOURCES_PATH),
+        read_setting_secret,
+        getattr(getattr(core_settings, "mcp", None), "servers", None),
+        reputation_servers=await reputation_servers_on(),
+    )
 
 
 def evidence_budget_of(run_summary: Mapping[str, Any] | None, core_settings: Any = None) -> int:

@@ -25,6 +25,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.models.report import AnalysisReport
 from app.worker import analysis_worker as worker_module
+from app.worker import lasting_store
 from app.worker.analysis_worker import run_analysis
 from tests.integration import _session_probe
 from tests.integration._session_probe import ReachableStore, SessionFactory, fake_job
@@ -70,7 +71,7 @@ def _isolated(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
 
 @pytest.fixture(autouse=True)
 def _no_real_pauses(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(worker_module, "STORE_RETRY_PAUSES", (0.0,) * 5, raising=False)
+    monkeypatch.setattr(lasting_store, "STORE_RETRY_PAUSES", (0.0,))
 
 
 async def _run(factory: SessionFactory, redis: MagicMock, job: Any) -> dict[str, Any]:
@@ -177,16 +178,19 @@ def _down_at_commit(
     failures: list[Exception],
     *,
     landed: bool = False,
-) -> list[Exception]:
-    """The report's commit fails with each of ``failures`` in turn; what was raised is returned."""
+) -> list[str | None]:
+    """The report's commit fails with each of ``failures`` in turn.
+
+    Returned, for each that failed: the ``incomplete_reason`` of its report.
+    """
     commit = _session_probe.TrackedSession.commit
-    raised: list[Exception] = []
+    raised: list[str | None] = []
 
     async def _commit(self: Any) -> None:
-        holds_the_report = any(isinstance(o, AnalysisReport) for o in self._record.added)
-        if holds_the_report and failures:
+        reports = [o for o in self._record.added if isinstance(o, AnalysisReport)]
+        if reports and failures:
             failure = failures.pop(0)
-            raised.append(failure)
+            raised.append(reports[0].incomplete_reason)
             if not landed:
                 # Rolled back by the server: neither the row's completion nor the report is there.
                 self._record.added.clear()
@@ -287,15 +291,17 @@ async def test_an_outage_longer_than_the_budget_is_given_up_on_once(
     redis_stub: MagicMock,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The complete report and the incomplete copy after it share one budget of pauses."""
-    monkeypatch.setattr(worker_module, "STORE_RETRY_PAUSES", (0.0, 0.0), raising=False)
+    """The complete report and the incomplete copy after it share one budget."""
+    monkeypatch.setattr(lasting_store, "STORE_RETRY_PAUSES", (0.05,))
+    monkeypatch.setattr(lasting_store, "STORE_WAIT_SECONDS", 0.3)
     job = fake_job()
     factory, row = _factory(job)
-    raised = _down_at_commit(monkeypatch, row, [ConnectionRefusedError(REFUSED) for _ in range(50)])
+    raised = _down_at_commit(monkeypatch, row, [ConnectionRefusedError(REFUSED) for _ in range(99)])
     with _returns(_pipeline_result()):
         result = await _run(factory, redis_stub, job)
     assert result["status"] == "failed"
-    assert len(raised) == 4, "three attempts for the report, one for the copy marked incomplete"
+    assert raised.count(None) >= 1
+    assert len([r for r in raised if r]) == 1, "one attempt for the copy marked incomplete"
 
 
 @pytest.mark.asyncio
@@ -303,14 +309,14 @@ async def test_a_shutdown_ends_the_wait_for_the_database_within_its_grace(
     redis_stub: MagicMock,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(worker_module, "STORE_RETRY_PAUSES", (3600.0,), raising=False)
-    monkeypatch.setattr(worker_module, "STOP_KEEP_GRACE", 0.05)
+    monkeypatch.setattr(lasting_store, "STORE_RETRY_PAUSES", (30.0,))
+    monkeypatch.setattr(worker_module, "STOP_KEEP_GRACE", 1.0)
     job = fake_job()
     factory, row = _factory(job)
-    raised = _down_at_commit(monkeypatch, row, [ConnectionRefusedError(REFUSED)])
+    raised = _down_at_commit(monkeypatch, row, [ConnectionRefusedError(REFUSED) for _ in range(9)])
     with _returns(_pipeline_result()):
         task = asyncio.create_task(_run(factory, redis_stub, job))
-        while not raised:
+        while not raised and not task.done():
             await asyncio.sleep(0.01)
         await asyncio.sleep(0.05)
         assert not task.done(), "the store waits for the database"
@@ -318,6 +324,289 @@ async def test_a_shutdown_ends_the_wait_for_the_database_within_its_grace(
         with pytest.raises(asyncio.CancelledError):
             await asyncio.wait_for(task, 30)
     assert row.row.error_message == worker_module.NOT_STORED_BY_SHUTDOWN
+    assert len(raised) == 2, "the shutdown ended the pause for one more attempt"
+
+
+@pytest.mark.asyncio
+async def test_a_shutdown_in_a_pause_stores_the_report_when_the_database_is_back(
+    redis_stub: MagicMock,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(lasting_store, "STORE_RETRY_PAUSES", (30.0,))
+    monkeypatch.setattr(worker_module, "STOP_KEEP_GRACE", 5.0)
+    job = fake_job()
+    factory, row = _factory(job)
+    raised = _down_at_commit(monkeypatch, row, [ConnectionRefusedError(REFUSED)])
+    with _returns(_pipeline_result()):
+        task = asyncio.create_task(_run(factory, redis_stub, job))
+        while not raised and not task.done():
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.05)
+        task.cancel()
+        result = await asyncio.wait_for(task, 30)
+    assert result["status"] == row.row.status == "completed"
+    assert len(_stored(factory, AnalysisReport)) == 1
+
+
+def _commit_that_never_returns(
+    monkeypatch: pytest.MonkeyPatch, *, times: int, lands: Any = None
+) -> list[str]:
+    """The report's commit gets no answer ``times`` times; ``lands`` is called as it starts."""
+    commit = _session_probe.TrackedSession.commit
+    silent: list[str] = []
+
+    async def _commit(self: Any) -> None:
+        reports = [o for o in self._record.added if isinstance(o, AnalysisReport)]
+        if reports and len(silent) < times:
+            silent.append("silent")
+            if lands is not None:
+                lands()
+            else:
+                self._record.added.clear()
+            await asyncio.sleep(3600)
+        await commit(self)
+
+    monkeypatch.setattr(_session_probe.TrackedSession, "commit", _commit)
+    return silent
+
+
+@pytest.mark.asyncio
+async def test_a_commit_that_never_returns_is_cut_off_and_tried_again(
+    redis_stub: MagicMock,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(lasting_store, "STORE_ATTEMPT_SECONDS", 2.0)
+    job = fake_job()
+    factory, row = _factory(job)
+
+    silent = _commit_that_never_returns(monkeypatch, times=1)
+    commit = _session_probe.TrackedSession.close
+
+    async def _rolled_back(self: Any) -> None:
+        if self._record.in_transaction and silent and not _stored(factory, AnalysisReport):
+            row.row.status = "running"
+        await commit(self)
+
+    monkeypatch.setattr(_session_probe.TrackedSession, "close", _rolled_back)
+    with _returns(_pipeline_result()):
+        result = await asyncio.wait_for(_run(factory, redis_stub, job), 30)
+    assert silent == ["silent"]
+    assert result["status"] == row.row.status == "completed"
+    assert len(_stored(factory, AnalysisReport)) == 1
+
+
+@pytest.mark.parametrize("seen", ["before the copy", "by the copy"])
+@pytest.mark.asyncio
+async def test_a_commit_that_lands_late_is_not_replaced_by_the_incomplete_copy(
+    redis_stub: MagicMock,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    seen: str,
+) -> None:
+    """The wait for the database is over when the first attempt's commit takes effect."""
+    monkeypatch.setattr(lasting_store, "STORE_ATTEMPT_SECONDS", 2.0)
+    monkeypatch.setattr(lasting_store, "STORE_WAIT_SECONDS", 0.0)
+    job = fake_job()
+    factory, row = _factory(job)
+    # The commit is under way: its report is written, its completion not yet seen.
+    _commit_that_never_returns(
+        monkeypatch, times=1, lands=lambda: setattr(row.row, "status", "running")
+    )
+    status_now = worker_module.job_status_now
+    reads: list[str] = []
+
+    async def _status(*args: Any) -> str | None:
+        reads.append("read")
+        if len(reads) == 1:
+            row.row.status = "completed"
+            if seen == "by the copy":
+                return None  # the first read had no answer; the commit lands after it
+        return await status_now(*args)
+
+    monkeypatch.setattr(worker_module, "job_status_now", _status)
+    queued = AsyncMock()
+    with (
+        _returns(_pipeline_result()),
+        patch("app.worker.enrich_worker.enqueue_enrichment", new=queued),
+    ):
+        result = await asyncio.wait_for(_run(factory, redis_stub, job), 30)
+
+    [report] = _stored(factory, AnalysisReport)
+    assert report.incomplete_reason is None
+    assert result["status"] == row.row.status == "completed"
+    published = _published_types(redis_stub)
+    assert published.count("completed") == 1 and "error" not in published
+    queued.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_row_the_last_attempt_completed_is_never_announced_as_failed(
+    redis_stub: MagicMock,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The commit landed, its answer did not come, and the grace ended."""
+    monkeypatch.setattr(worker_module, "STOP_KEEP_GRACE", 0.05)
+    job = fake_job()
+    factory, row = _factory(job)
+
+    silent = _commit_that_never_returns(
+        monkeypatch, times=1, lands=lambda: setattr(row.row, "status", "completed")
+    )
+    with _returns(_pipeline_result()):
+        task = asyncio.create_task(_run(factory, redis_stub, job))
+        while not silent and not task.done():
+            await asyncio.sleep(0.01)
+        task.cancel()
+        await asyncio.wait({task}, timeout=30)
+    assert task.cancelled()
+    assert row.row.status == "completed"
+    published = _published_types(redis_stub)
+    assert "error" not in published and published.count("completed") == 1
+
+
+@pytest.mark.parametrize(("status", "times"), [("completed", 1), ("running", 0)])
+@pytest.mark.asyncio
+async def test_a_run_given_up_after_its_commit_landed_is_enriched(
+    redis_stub: MagicMock,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    status: str,
+    times: int,
+) -> None:
+    """A completion the row already carries is followed by its enrichment; no other one is."""
+    monkeypatch.setattr(worker_module, "STOP_KEEP_GRACE", 0.05)
+    job = fake_job()
+    factory, row = _factory(job)
+    silent = _commit_that_never_returns(
+        monkeypatch, times=1, lands=lambda: setattr(row.row, "status", status)
+    )
+    queued = AsyncMock()
+    with (
+        _returns(_pipeline_result()),
+        patch("app.worker.enrich_worker.enqueue_enrichment", new=queued),
+    ):
+        task = asyncio.create_task(_run(factory, redis_stub, job))
+        while not silent and not task.done():
+            await asyncio.sleep(0.01)
+        task.cancel()
+        await asyncio.wait({task}, timeout=30)
+    assert task.cancelled()
+    assert row.row.status == ("completed" if times else "failed")
+    assert queued.await_count == times
+
+
+@pytest.mark.asyncio
+async def test_a_row_the_operator_cancelled_is_not_announced_as_failed(
+    redis_stub: MagicMock,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(worker_module, "STOP_KEEP_GRACE", 0.05)
+    job = fake_job()
+    factory, row = _factory(job)
+    silent = _commit_that_never_returns(
+        monkeypatch, times=1, lands=lambda: setattr(row.row, "status", "cancelled")
+    )
+    with _returns(_pipeline_result()):
+        task = asyncio.create_task(_run(factory, redis_stub, job))
+        while not silent and not task.done():
+            await asyncio.sleep(0.01)
+        task.cancel()
+        await asyncio.wait({task}, timeout=30)
+    assert row.row.status == "cancelled"
+    published = _published_types(redis_stub)
+    assert "error" not in published and "cancelled" in published
+
+
+@pytest.mark.asyncio
+async def test_a_shutdown_before_the_pipeline_starts_ends_the_row(
+    redis_stub: MagicMock,  # noqa: F811
+) -> None:
+    job = fake_job()
+    factory, row = _factory(job)
+    downloading = asyncio.Event()
+
+    async def _slow(*_: Any, **__: Any) -> None:
+        downloading.set()
+        await asyncio.sleep(3600)
+
+    with (
+        _returns(_pipeline_result()),
+        patch.object(worker_module, "download_the_sample", new=_slow),
+    ):
+        task = asyncio.create_task(_run(factory, redis_stub, job))
+        await asyncio.wait_for(downloading.wait(), 30)
+        task.cancel()
+        await asyncio.wait({task}, timeout=30)
+    assert task.cancelled()
+    assert row.row.status == "failed"
+    assert row.row.error_message == worker_module.NOT_STARTED_BY_SHUTDOWN
+    assert _published_types(redis_stub).count("error") == 1
+
+
+@pytest.mark.asyncio
+async def test_a_second_shutdown_during_the_store_ends_the_row_too(
+    redis_stub: MagicMock,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job = fake_job()
+    factory, row = _factory(job)
+    inside = asyncio.Event()
+
+    async def _slow(_: Any) -> Any:
+        inside.set()
+        await asyncio.sleep(3600)
+
+    with (
+        _returns(_pipeline_result()),
+        patch.object(worker_module, "_technique_column", new=_slow),
+    ):
+        task = asyncio.create_task(_run(factory, redis_stub, job))
+        await asyncio.wait_for(inside.wait(), 30)
+        task.cancel()
+        await asyncio.sleep(0.05)
+        task.cancel()
+        await asyncio.wait({task}, timeout=30)
+    assert task.cancelled()
+    assert row.row.error_message == worker_module.NOT_STORED_BY_SHUTDOWN
+
+
+@pytest.mark.asyncio
+async def test_a_slow_memory_write_does_not_cost_the_enrichment(
+    redis_stub: MagicMock,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The enrichment is queued first, and the log names the memory write as what was cut short."""
+    import threading
+
+    monkeypatch.setattr(worker_module, "STOP_KEEP_GRACE", 0.05)
+    job = fake_job()
+    factory, row = _factory(job)
+    writing, release = threading.Event(), threading.Event()
+
+    def _remember(self: Any) -> bool:
+        writing.set()
+        release.wait(30)
+        return False
+
+    queued = AsyncMock()
+    try:
+        with (
+            _returns(_pipeline_result()),
+            patch("malspark.app.MalsparkApp.remember_the_run", new=_remember),
+            patch("app.worker.enrich_worker.enqueue_enrichment", new=queued),
+            caplog.at_level(logging.ERROR),
+        ):
+            task = asyncio.create_task(_run(factory, redis_stub, job))
+            while not writing.is_set() and not task.done():
+                await asyncio.sleep(0.01)
+            task.cancel()
+            await asyncio.wait({task}, timeout=30)
+    finally:
+        release.set()
+    queued.assert_awaited_once()
+    assert row.row.status == "completed"
+    [abandoned] = [r.getMessage() for r in caplog.records if "was abandoned" in r.getMessage()]
+    assert abandoned.startswith("Remembering the stored run")
+    assert "error" not in _published_types(redis_stub)
 
 
 @pytest.mark.asyncio
@@ -342,16 +631,31 @@ async def test_a_partial_report_waits_for_the_database_too(
     assert len(_stored(factory, AnalysisReport)) == 1
 
 
-@pytest.mark.parametrize("startup", ["analysis", "enrichment"])
-def test_both_workers_check_a_pooled_connection_before_they_use_it(startup: str) -> None:
-    import inspect
+class _EngineAsked(Exception):
+    """Ends a startup once it asked for its engine."""
 
+
+@pytest.mark.parametrize("startup", ["analysis", "enrichment"])
+@pytest.mark.asyncio
+async def test_both_workers_check_a_pooled_connection_before_they_use_it(startup: str) -> None:
     from app.worker import enrich_worker
 
-    source = inspect.getsource(
-        worker_module.startup if startup == "analysis" else enrich_worker.enrich_startup
+    engine = MagicMock(side_effect=_EngineAsked)
+    start, where = (
+        (worker_module.startup, "app.worker.analysis_worker.create_async_engine")
+        if startup == "analysis"
+        # Imported inside the function.
+        else (enrich_worker.enrich_startup, "sqlalchemy.ext.asyncio.create_async_engine")
     )
-    assert "pool_pre_ping=True" in source
+    with (
+        patch(where, new=engine),
+        patch("app.bootstrap.require_bootstrap"),
+        patch("app.logging_config.setup_logging"),
+        patch.object(worker_module, "setup_logging"),
+        pytest.raises(_EngineAsked),
+    ):
+        await start({})
+    assert engine.call_args.kwargs["pool_pre_ping"] is True
 
 
 # ── a graph that raised ─────────────────────────────────────────────

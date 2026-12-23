@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from app.worker import enrich_worker
+from app.worker import enrich_worker, lasting_store
 from app.worker.enrich_worker import enrich_threat_intel
 
 ANSWER = {"source": "intel", "malicious": 3}
@@ -68,7 +68,7 @@ class _Db:
         return session
 
 
-async def _enrich(db: _Db, lookups: Any) -> dict[str, Any]:
+async def _enrich(db: _Db, lookups: Any, *, pause: float = 0.0) -> dict[str, Any]:
     values = {
         "enrichment_enabled": True,
         "enrichment_max_lookups": 25,
@@ -83,7 +83,7 @@ async def _enrich(db: _Db, lookups: Any) -> dict[str, Any]:
         patch.object(enrich_worker.runtime_config, "get_secret", AsyncMock(return_value="")),
         patch.object(enrich_worker, "_get_memory_store", AsyncMock(return_value=None)),
         patch.object(enrich_worker, "_job_owner", AsyncMock(return_value=None)),
-        patch.object(enrich_worker, "STORE_RETRY_PAUSES", (0.0, 0.0), create=True),
+        patch.object(lasting_store, "STORE_RETRY_PAUSES", (pause,)),
     ):
         return await enrich_threat_intel(
             {"redis": AsyncMock(), "db_session": db}, str(uuid.uuid4())
@@ -162,6 +162,29 @@ async def test_a_shutdown_while_the_answers_are_stored_waits_for_them() -> None:
         await storing.wait()
         task.cancel()
         await asyncio.wait({task}, timeout=30)
+    assert row.stored["network"]["domains"][0]["reputation"] == ANSWER
+
+
+@pytest.mark.parametrize("ends", ["answered", "stopped"])
+@pytest.mark.asyncio
+async def test_a_shutdown_in_a_pause_stores_the_answers_when_the_database_is_back(
+    ends: str,
+) -> None:
+    row = _two_domains()
+    db = _Db(row, {2: (ConnectionRefusedError("away"), False)})
+
+    async def _fails(payload: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+        await _answers_one(payload, **kwargs)
+        raise RuntimeError
+
+    task = asyncio.create_task(
+        _enrich(db, _answers_one if ends == "answered" else _fails, pause=30.0)
+    )
+    while row.commits < 2 and not task.done():
+        await asyncio.sleep(0.01)
+    await asyncio.sleep(0.05)
+    task.cancel()
+    await asyncio.wait({task}, timeout=8)
     assert row.stored["network"]["domains"][0]["reputation"] == ANSWER
 
 

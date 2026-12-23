@@ -114,6 +114,16 @@ async def test_a_transient_error_costs_the_run_nothing(
 
 
 @pytest.mark.asyncio
+async def test_one_attempt_is_a_short_one(redis_stub: MagicMock) -> None:  # noqa: F811
+    """The client neither tries again itself nor waits long: the attempts here do both."""
+    from app.services import object_store
+
+    with patch.object(object_store, "bounded_client", return_value=_Store()) as built:
+        await _run(_Store(), redis_stub)
+    built.assert_any_call(read_seconds=15.0, retries=0)
+
+
+@pytest.mark.asyncio
 async def test_a_refusal_is_not_asked_again(redis_stub: MagicMock) -> None:  # noqa: F811
     store = _Store(*[_answered("AccessDenied", 403)] * 9)
     result, _row, graph = await _run(store, redis_stub)

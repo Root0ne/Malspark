@@ -40,11 +40,15 @@ description: "How a sample upload becomes an analysis job: the two arq worker pr
    (10 s), and the job then ends as the finished job it is; past the grace the
    store is abandoned and the job is marked `failed` with that reason. While
    PostgreSQL cannot be reached the store is tried again, each time on a
-   session of its own, after growing pauses that add up to about five minutes
-   (`STORE_RETRY_PAUSES`): the owner heartbeat goes on, the log says what is
-   waited for, and before each new attempt the worker reads whether the last
-   one was committed after all, so nothing is stored twice. An error the
-   database gives for what it was handed is never tried again.
+   session of its own, after a pause of 1, 2 and then 5 s
+   (`STORE_RETRY_PAUSES`). An attempt with no answer in 60 s
+   (`STORE_ATTEMPT_SECONDS`) is cut off and counts as one that could not reach
+   the database, and no new attempt starts once five minutes have passed since
+   the first (`STORE_WAIT_SECONDS`). The owner heartbeat goes on, the log says
+   what is waited for, and before each new attempt the worker reads whether the
+   last one was committed after all, so nothing is stored twice. A shutdown
+   that arrives in a pause ends the pause, so the store is tried again at once.
+   An error the database gives for what it was handed is never tried again.
    A run that fails after its report was built keeps the report. The graph
    runs as a stream (`astream` in the modes `ainvoke` itself uses, so a run
    that completes ends in the same state), and `MalsparkApp.built_report` holds
@@ -197,9 +201,12 @@ writes `cancelled` on the row through a session of its own, whether the
 heartbeat noticed or the cancel landed between two of its polls. The job
 timeout is the heartbeat's own reading of its clock. Neither: the worker is
 shutting down, and the task keeps what the run produced and marks the job
-`failed` with that reason, each within the grace the shutdown has for it. Only
-a worker that is killed leaves its row `running`, for the next sweep pass to
-mark failed within ten minutes.
+`failed` with that reason, each within the grace the shutdown has for it. A
+shutdown that arrives before the pipeline has started marks the job `failed`
+too. Only a worker that is killed, that cannot reach the database while it
+stops, or that gets a second stop signal while it records how a run ended
+leaves its row `running`, for the next sweep pass to mark failed within ten
+minutes.
 
 A worker whose memory passed `WORKER_RSS_RESTART_MB` ends itself after the job
 that took it there. It keeps its one slot until arq's own stop path has begun,

@@ -30,7 +30,6 @@ import asyncio
 import json
 import os
 import uuid
-from collections.abc import Iterator
 from contextlib import suppress
 from typing import TYPE_CHECKING, Any
 
@@ -44,7 +43,7 @@ from app.logsafe import log_safe
 from app.models.report import AnalysisReport
 from app.runtime_config import runtime_config
 from app.worker.lasting_store import (
-    STORE_RETRY_PAUSES,
+    StoreWait,
     store_through_an_outage,
     through_a_shutdown,
 )
@@ -523,6 +522,7 @@ async def enrich_threat_intel(
     withheld = tools.withheld_rows() if tools is not None else []
     # The answers are paid for: a shutdown waits for them to be stored, and a
     # database that cannot be reached is waited for.
+    waiting = StoreWait()
     written = await through_a_shutdown(
         write_under_lock(
             db_session_factory,
@@ -530,9 +530,10 @@ async def enrich_threat_intel(
             lambda stored, column: disclosed_enrichment(
                 enrichment_laid_over(stored, updated), column, asked, withheld=withheld
             ),
-            pauses=iter(STORE_RETRY_PAUSES),
+            waiting=waiting,
         ),
         grace=ENRICH_STORE_GRACE,
+        waiting=waiting,
         what=f"Storing the enrichment of report {report_uuid}",
     )
     if not written:
@@ -618,6 +619,7 @@ async def _keep_the_stopped(
     """
     from malspark.analysis.disclosure import ENRICHMENT_STOPPED
 
+    waiting = StoreWait()
     try:
         await through_a_shutdown(
             write_under_lock(
@@ -631,9 +633,10 @@ async def _keep_the_stopped(
                     withheld=withheld,
                 ),
                 kind="enrichment_stopped",
-                pauses=iter(STORE_RETRY_PAUSES),
+                waiting=waiting,
             ),
             grace=ENRICH_STORE_GRACE,
+            waiting=waiting,
             what=f"Storing the stopped enrichment of report {report_uuid}",
         )
     except Exception as exc:  # noqa: BLE001
@@ -646,11 +649,11 @@ async def write_under_lock(
     change: Any,
     *,
     kind: str = "enrichment",
-    pauses: Iterator[float] | None = None,
+    waiting: StoreWait | None = None,
 ) -> bool:
     """Re-read the report row under a row lock, apply ``change``, write it. ``False`` if gone.
 
-    With ``pauses`` a database that cannot be reached is waited for and the
+    With ``waiting`` a database that cannot be reached is waited for and the
     whole of it done again on a new session, unless the attempt whose answer
     was lost is what the row now holds (``store_through_an_outage``).
     """
@@ -668,7 +671,7 @@ async def write_under_lock(
         lambda: _write_once(db_session_factory, report_uuid, change, kind=kind, written=written),
         _landed,
         what=f"Storing the {kind.replace('_', ' ')} of report {report_uuid}",
-        pauses=iter(()) if pauses is None else pauses,
+        waiting=StoreWait(0.0) if waiting is None else waiting,
     )
 
 

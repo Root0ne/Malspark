@@ -208,7 +208,7 @@ class TestWhereAnEnrichmentIsQueued:
 
         from app.worker import analysis_worker
 
-        source = inspect.getsource(analysis_worker._store_the_finished_run)
+        source = inspect.getsource(analysis_worker._queue_the_enrichment)
         assert "enqueue_enrichment(" in source
         assert '"enrich_threat_intel"' not in source, (
             "the task name belongs in one place, beside the queue it goes to"
