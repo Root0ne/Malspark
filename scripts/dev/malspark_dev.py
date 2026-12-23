@@ -37,6 +37,7 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
+import itertools
 import os
 import platform
 import re
@@ -50,6 +51,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
@@ -1016,7 +1018,8 @@ DOCKER_GENERATED: dict[str, Callable[[], str]] = {
 }
 
 _PUBLISHED = re.compile(r"\$\{(?P<var>[A-Z0-9_]+_PORT):-(?P<port>\d+)\}")
-_ASSIGNMENT = re.compile(r"^(?P<key>[A-Za-z_][A-Za-z0-9_]*)=")
+# The forms parse_env reads: a line it takes for an assignment is one here too.
+_ASSIGNMENT = re.compile(r"^(?P<export>export[ \t]+)?(?P<key>[A-Za-z_][A-Za-z0-9_]*)[ \t]*=")
 
 
 def published_ports(root: Path) -> dict[str, int]:
@@ -1072,6 +1075,11 @@ _PLAIN_VALUE = re.compile(r"[A-Za-z0-9_./:@%+=,-]*")
 _PLACEHOLDER = re.compile(r"<[^<>]*>")
 
 
+def _held(value: str) -> bool:
+    """Whether a value is one somebody set: neither empty nor a ``<placeholder>``."""
+    return bool(value) and not _PLACEHOLDER.fullmatch(value)
+
+
 def env_quote(value: str) -> str:
     """``value`` as parse_env and a POSIX shell read it back unchanged.
 
@@ -1089,11 +1097,17 @@ def env_quote(value: str) -> str:
     return '"' + re.sub(r'(["\\$`])', r"\\\1", value) + '"'
 
 
-def _fill(template: str, values: Mapping[str, str], kept_lines: Mapping[str, str]) -> str:
+def _fill(
+    template: str,
+    values: Mapping[str, str],
+    kept_lines: Mapping[str, str],
+    exported: Collection[str] = (),
+) -> str:
     """The example with each uncommented ``KEY=`` line given its value.
 
-    A key the earlier file set keeps that file's line as it was written; one
-    the example does not have is added at the end.
+    A key the earlier file set keeps that file's line as it was written, and a
+    value given to one it wrote with ``export`` keeps the ``export``; one the
+    example does not have is added at the end.
     """
     out = []
     seen = set()
@@ -1104,7 +1118,8 @@ def _fill(template: str, values: Mapping[str, str], kept_lines: Mapping[str, str
             out.append(kept_lines[key])
             seen.add(key)
         elif key is not None and key in values:
-            out.append(f"{key}={env_quote(values[key])}")
+            export = "export " if key in exported else ""
+            out.append(f"{export}{key}={env_quote(values[key])}")
             seen.add(key)
         else:
             out.append(line)
@@ -1122,6 +1137,53 @@ def _set_lines(path: Path) -> dict[str, str]:
         if match:
             lines[match["key"]] = line.strip()
     return lines
+
+
+def _exported(lines: Mapping[str, str]) -> frozenset[str]:
+    """The keys whose line is written with ``export``."""
+    return frozenset(
+        key for key, line in lines.items() if (m := _ASSIGNMENT.match(line)) and m["export"]
+    )
+
+
+def _would_lose(old: str, new: str, example: str) -> bool:
+    """Whether a rewrite of ``old`` to ``new`` leaves out anything ``old`` holds.
+
+    An assignment whose value ``new`` still gives, an empty one and a line of
+    the example hold nothing to lose; any other line does, a comment and an
+    assignment a later one overrides included.
+    """
+    there = {line.strip() for text in (new, example) for line in text.splitlines()}
+    values = parse_env(new)
+    for line in (raw.strip() for raw in old.splitlines()):
+        if not line or line in there:
+            continue
+        given = parse_env(line)
+        if given and all(not value or values.get(key) == value for key, value in given.items()):
+            continue
+        return True
+    return False
+
+
+def _keep_copy(path: Path) -> Path:
+    """The file copied beside itself, owner-only, under a name git ignores and nothing holds."""
+    content = path.read_bytes()
+    stem = f"{path.name}.before-env-init-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}"
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    for number in itertools.count(1):
+        copy = path.with_name(stem if number == 1 else f"{stem}-{number}")
+        try:
+            handle = os.open(copy, flags, 0o600)
+        except FileExistsError:
+            continue
+        try:
+            with os.fdopen(handle, "wb") as out:
+                out.write(content)
+        except OSError:
+            copy.unlink(missing_ok=True)
+            raise
+        return copy
+    raise AssertionError("unreachable")
 
 
 def _umask() -> int:
@@ -1162,6 +1224,51 @@ DERIVED_FROM = {
 }
 
 
+# The user and password of a database URL as SQLAlchemy splits it, which reads
+# a "/" or a "#" written as it is; Redis's client splits its URL as urllib does.
+_DATABASE_LOGIN = re.compile(r"[\w+]+://[^:/]*:(?P<password>[^@]*)@")
+
+
+def _url_password(key: str, url: str) -> str:
+    """The password a bootstrap.env URL carries, decoded; empty when it carries none."""
+    if key == "DATABASE_URL":
+        match = _DATABASE_LOGIN.match(url)
+        return urllib.parse.unquote(match["password"]) if match else ""
+    try:
+        return urllib.parse.unquote(urllib.parse.urlsplit(url).password or "")
+    except ValueError:
+        return ""
+
+
+def held_in_bootstrap(
+    bootstrap_env: Mapping[str, str], example: Mapping[str, str]
+) -> dict[str, str]:
+    """Each secret ``env init`` generates that bootstrap.env holds, under docker/.env's name.
+
+    Read from the value derived from it, a URL's password included, or from a
+    line of the same name. An empty value and a placeholder hold nothing, nor
+    does the example's own user name while no password goes with it.
+    """
+    found = {}
+    for key, sources in DERIVED_FROM.items():
+        value = bootstrap_env.get(key, "")
+        if key.endswith("_URL"):
+            value = _url_password(key, value)
+        elif (
+            key == "MINIO_ACCESS_KEY"
+            and value == example.get(key)
+            and not _held(bootstrap_env.get("MINIO_SECRET_KEY", ""))
+        ):
+            continue
+        for source in sources:
+            if _held(value):
+                found[source] = value
+    for name in DOCKER_GENERATED:
+        if name not in found and _held(bootstrap_env.get(name, "")):
+            found[name] = bootstrap_env[name]
+    return found
+
+
 def _derived(
     root: Path, environ: Mapping[str, str], docker_env: Mapping[str, str]
 ) -> dict[str, str]:
@@ -1193,7 +1300,7 @@ GENERATED_NAMES = tuple(DOCKER_GENERATED)
 
 def filled_names(env: Mapping[str, str]) -> frozenset[str]:
     """The names an env mapping gives a value; the values stay with the caller."""
-    return frozenset(name for name, held in env.items() if held)
+    return frozenset(name for name, value in env.items() if _held(value))
 
 
 def unset_names(filled: Collection[str]) -> list[str]:
@@ -1225,15 +1332,19 @@ def stale_derived(
     return found
 
 
-def _unset_line(name: str) -> str:
-    return f"  warn     docker/.env {name} is empty or not set; run env init --force to generate it"
+def _unset_note(name: str, in_bootstrap: Collection[str]) -> str:
+    what = "take it from bootstrap.env" if name in in_bootstrap else "generate it"
+    return f"docker/.env {name} is empty or not set; run env init --force to {what}"
 
 
 def _stale_line(key: str, source: str, rewritten: bool = False) -> str:
     what = (
         "kept as written"
         if rewritten
-        else "remove it from bootstrap.env and run env init --force to derive it again"
+        else (
+            "keep a copy of bootstrap.env while anything still needs its value;"
+            " remove it from bootstrap.env and run env init --force to derive it again"
+        )
     )
     return f"  warn     bootstrap.env {key} does not carry docker/.env's {source}; {what}"
 
@@ -1249,11 +1360,13 @@ def _env_init(root: Path, environ: Mapping[str, str], force: bool) -> int:
     """docker/.env and bootstrap.env from their examples; no secret value is printed.
 
     A file already there is left as it is unless ``force``; rewritten, it
-    keeps every assignment it had, empty ones included, and only an empty
-    secret is generated. When docker/.env gets a new secret, every
+    keeps every assignment it had, empty ones included. A secret docker/.env
+    does not hold is taken from bootstrap.env, and generated only where
+    neither file holds one. When docker/.env gets a secret either way, every
     bootstrap.env value that carries it is derived again, so the two files
     never disagree; a bootstrap.env value is otherwise kept unless it is
-    empty or still the example's placeholder.
+    empty or still the example's placeholder. A file that would lose anything
+    is copied beside itself first.
     """
     docker_env_path = root / "docker" / ".env"
     bootstrap_path = root / "bootstrap.env"
@@ -1278,22 +1391,36 @@ def _env_init(root: Path, environ: Mapping[str, str], force: bool) -> int:
     # Both files are built in memory and checked first; nothing is written
     # unless both can be, so a refusal leaves the two as they were.
     generated: dict[str, str] = {}
+    taken: dict[str, str] = {}
     docker_text: str | None = None
+    old = read_env(bootstrap_path)
+    in_bootstrap = held_in_bootstrap(old, read_env(root / "bootstrap.env.example"))
+    replaced: list[tuple[Path, str, str]] = []
     if not (_present(docker_env_path) and not force):
         kept = _set_lines(docker_env_path)
-        generated = {
-            key: make()
-            for key, make in DOCKER_GENERATED.items()
-            if not parse_env(kept.get(key, "")).get(key)
-        }
-        kept = {key: line for key, line in kept.items() if key not in generated}
+        unset = unset_names(filled_names(parse_env("\n".join(kept.values()))))
+        taken = {key: in_bootstrap[key] for key in unset if key in in_bootstrap}
+        # Refused as the check above would refuse it on the next run.
+        awkward = [key for key, value in taken.items() if "'" in value and re.search("[$`]", value)]
+        if awkward:
+            print(
+                f"  FAIL     nothing written: docker/.env cannot hold bootstrap.env's"
+                f" {', '.join(awkward)}, a value with a ' beside a $ or a `; set it in"
+                " docker/.env yourself, or change it where it is used",
+                file=sys.stderr,
+            )
+            return 1
+        generated = {key: DOCKER_GENERATED[key]() for key in unset if key not in taken}
+        exported = _exported(kept)
+        kept = {key: line for key, line in kept.items() if key not in unset}
         template = _read_text(root / "docker" / ".env.example", required=True) or ""
-        docker_text = _fill(template, generated, kept)
+        docker_text = _fill(template, {**generated, **taken}, kept, exported)
+        replaced.append((docker_env_path, docker_text, template))
     docker_env = parse_env(docker_text) if docker_text is not None else read_env(docker_env_path)
 
-    stale = sorted(k for k, sources in DERIVED_FROM.items() if set(sources) & set(generated))
+    new = {*generated, *taken}
+    stale = sorted(k for k, sources in DERIVED_FROM.items() if set(sources) & new)
     bootstrap_text: str | None = None
-    old = read_env(bootstrap_path)
     # Kept as written: say so when it no longer carries what docker/.env holds.
     drifted = [pair for pair in stale_derived(old, docker_env) if pair[0] not in stale]
     if not (_present(bootstrap_path) and not force and not stale):
@@ -1306,26 +1433,44 @@ def _env_init(root: Path, environ: Mapping[str, str], force: bool) -> int:
             return 1
         derived = _derived(root, environ, docker_env)
         kept = _set_lines(bootstrap_path)
+        exported = _exported(kept)
         for key in derived:
             value = old.get(key, "")
-            if key in stale or not value or _PLACEHOLDER.search(value):
+            unset_url = key.endswith("_URL") and _PLACEHOLDER.search(value)
+            if key in stale or not _held(value) or unset_url:
                 kept.pop(key, None)
-                continue
         template = _read_text(root / "bootstrap.env.example", required=True) or ""
         try:
-            bootstrap_text = _fill(template, derived, kept)
+            bootstrap_text = _fill(template, derived, kept, exported)
         except ValueError as error:
             print(f"  FAIL     nothing written: {error}", file=sys.stderr)
             return 1
+        replaced.append((bootstrap_path, bootstrap_text, template))
+
+    for path, text, example in replaced:
+        if not _would_lose(_read_text(path) or "", text, example):
+            continue
+        try:
+            copy = _keep_copy(path)
+        except OSError:
+            print(
+                f"  FAIL     nothing written: {path} could not be copied beside itself first",
+                file=sys.stderr,
+            )
+            return 1
+        name = copy.relative_to(root).as_posix()
+        _say(f"  kept     {path.name} as it was is in {name} (it holds secrets)")
 
     if docker_text is None:
         _say("  ok       docker/.env is there: left as it is (--force rewrites it, values kept)")
         for name in unset_names(filled_names(docker_env)):
-            _say(_unset_line(name))
+            _say(f"  warn     {_unset_note(name, in_bootstrap)}")
     else:
         _write_text(docker_env_path, docker_text, private=True)
         made = ", ".join(sorted(generated)) or "none"
         _say(f"  wrote    docker/.env (generated: {made})")
+        if taken:
+            _say(f"  note     docker/.env: taken from bootstrap.env: {', '.join(sorted(taken))}")
     if bootstrap_text is None:
         _say("  ok       bootstrap.env is there: left as it is (--force fills only what is empty)")
         for key, source in drifted:
@@ -1510,11 +1655,11 @@ def doctor_report(
     elif not _is_file(root / "docker" / ".env"):
         yield "  missing  docker/.env: run env init"
     else:
+        # An unreadable bootstrap.env is said below; env init stops on it too.
+        example = tolerant(root / "bootstrap.env.example", "bootstrap.env.example")
+        in_bootstrap = held_in_bootstrap(bootstrap_read or {}, example or {})
         for name in unset_names(filled_names(docker_env)):
-            yield (
-                f"  missing  docker/.env {name} is empty or not set;"
-                " run env init --force to generate it"
-            )
+            yield f"  missing  {_unset_note(name, in_bootstrap)}"
     if docker_read is None or bootstrap_read is None:
         names = " and ".join(n for n in unreadable if n.endswith(".env"))
         yield f"  derived  not checked: {names} could not be read"
