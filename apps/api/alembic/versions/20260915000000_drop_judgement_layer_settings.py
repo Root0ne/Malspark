@@ -21,7 +21,7 @@ was ever stored as one.
 Downgrade restores the moved directory to its old flat key and nothing else:
 the dropped values configured behaviour that no longer exists. It reads the
 directory under either environment name: the one this revision wrote before
-the product's rename (T-576) or the one ``20261107000000`` renamed it to.
+the product's rename or the one ``20261107000000`` renamed it to.
 
 Revision ID: 20260915000000
 Revises: 20260914000000

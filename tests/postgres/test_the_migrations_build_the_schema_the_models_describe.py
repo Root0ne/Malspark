@@ -15,10 +15,17 @@ from typing import Any
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.engine import URL
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 from sqlalchemy.sql.elements import TextClause
 
 from tests.postgres_database import API, alembic
+from tests.stored_text_settings import (
+    JSON_TEXTS,
+    PUT_BACK,
+    TIMEOUT_TEXTS,
+    run,
+    with_a_renamed_team,
+)
 
 VERSIONS = API / "alembic" / "versions"
 
@@ -144,6 +151,22 @@ async def test_each_statement_kept_for_postgresql_writes_a_json_value(
             assert kept == ({"now": ["stored", 1]} if "DO NOTHING" in text else "again")
 
 
+async def _store(connection: AsyncConnection, rows: dict[str, Any]) -> None:
+    for key, value in rows.items():
+        await connection.execute(
+            sa.text(
+                "INSERT INTO runtime_settings (key, value, is_secret) "
+                "VALUES (:k, CAST(:v AS JSONB), false)"
+            ),
+            {"k": key, "v": json.dumps(value)},
+        )
+
+
+async def _stored(connection: AsyncConnection) -> dict[str, Any]:
+    rows = await connection.execute(sa.text("SELECT key, value FROM runtime_settings"))
+    return {key: value for key, value in rows}
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("command", "rules", "collection", "mirror", "team", "team_after"),
@@ -183,18 +206,10 @@ async def test_stored_settings_are_carried_through_the_revisions_that_move_them(
     engine = create_async_engine(empty_database)
     try:
         async with engine.begin() as connection:
-            for key, value in (before | kept).items():
-                await connection.execute(
-                    sa.text(
-                        "INSERT INTO runtime_settings (key, value, is_secret) "
-                        "VALUES (:k, CAST(:v AS JSONB), false)"
-                    ),
-                    {"k": key, "v": json.dumps(value)},
-                )
+            await _store(connection, before | kept)
         alembic(empty_database, "upgrade", "head")
         async with engine.connect() as connection:
-            rows = await connection.execute(sa.text("SELECT key, value FROM runtime_settings"))
-            after = {key: value for key, value in rows}
+            after = await _stored(connection)
     finally:
         await engine.dispose()
 
@@ -208,3 +223,79 @@ async def test_stored_settings_are_carried_through_the_revisions_that_move_them(
     assert after["core.memory.qdrant.collection"] == collection
     assert after["core.static.r2.work_dir"] == mirror.rsplit("/", 1)[-1]
     assert after["core.agents.profile"] == team_after
+
+
+@pytest.mark.asyncio
+async def test_a_renamed_lead_and_mediator_take_the_active_team_with_them(
+    empty_database: URL,
+) -> None:
+    """The two revisions that rename through an earlier one's code read the active team too."""
+    alembic(empty_database, "upgrade", "20260920000000")
+    engine = create_async_engine(empty_database)
+    try:
+        async with engine.begin() as connection:
+            await _store(
+                connection,
+                {
+                    "core.agents.definitions": {
+                        "lead": {"role": "generic"},
+                        "mediator": {"role": "generic"},
+                    },
+                    "core.agents.profiles": {"team_lead": {"analysts": ["lead", "mediator"]}},
+                    "core.agents.profile": "team_lead",
+                    "core.llm.agents": {"mediator": {"model": "a-model"}},
+                },
+            )
+        alembic(empty_database, "upgrade", "head")
+        async with engine.connect() as connection:
+            after = await _stored(connection)
+    finally:
+        await engine.dispose()
+
+    assert after["core.agents.profile"] == "team_lead_custom"
+    assert set(after["core.agents.definitions"]) == {"lead_custom", "mediator_custom"}
+    team = after["core.agents.profiles"]["team_lead_custom"]
+    assert team["analysts"] == ["lead_custom", "mediator_custom"]
+    assert after["core.llm.agents"] == {"mediator_custom": {"model": "a-model"}}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("text", JSON_TEXTS)
+async def test_a_text_that_reads_as_json_is_put_back_by_the_downgrade(
+    engine: AsyncEngine, text: str
+) -> None:
+    for revision, key in PUT_BACK.values():
+        async with engine.begin() as connection:
+            await connection.execute(sa.text("DELETE FROM runtime_settings"))
+            await _store(connection, with_a_renamed_team(key, text))
+            await connection.run_sync(run, revision, "upgrade")
+            await connection.run_sync(run, revision, "downgrade")
+            assert (await _stored(connection))[key] == text, revision
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("text", "floor"), TIMEOUT_TEXTS)
+async def test_a_timeout_stored_as_text_gives_the_same_floor(
+    engine: AsyncEngine, text: str, floor: Any
+) -> None:
+    capa = "core.static.capa.timeout_seconds"
+    budget = "core.mcp.breaker.default_call_timeout_seconds"
+    async with engine.begin() as connection:
+        await connection.execute(sa.text("DELETE FROM runtime_settings"))
+        await _store(connection, {capa: text})
+        await connection.run_sync(run, "20261102000000_budgets_leave_the_static_blocks", "upgrade")
+        after = await _stored(connection)
+    assert after == {capa: text} | ({} if floor is None else {budget: floor})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("text", ["r2-elsewhere", *JSON_TEXTS])
+async def test_the_work_directory_goes_back_under_the_earlier_release_s_folder(
+    engine: AsyncEngine, text: str
+) -> None:
+    async with engine.begin() as connection:
+        await connection.execute(sa.text("DELETE FROM runtime_settings"))
+        await _store(connection, {"core.static.r2.work_dir": text})
+        await connection.run_sync(run, "20261026000000_r2_mirror_dir_is_its_work_dir", "downgrade")
+        after = await _stored(connection)
+    assert after["core.static.r2.mirror_dir"] == f"data/samples/{text}"
