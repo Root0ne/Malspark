@@ -81,6 +81,13 @@ _UPSERT_JSON_OTHER = sa.text(
 )
 
 
+def _decoded(conn: sa.engine.Connection, value: Any) -> Any:
+    """A stored value as Python: PostgreSQL hands JSONB over decoded, SQLite the JSON text."""
+    if conn.dialect.name == "postgresql" or not isinstance(value, str):
+        return value
+    return json.loads(value)
+
+
 def _plain_value(conn: sa.engine.Connection, key: str) -> Any:
     """The stored value for ``key``, or ``None``. A secret row is left alone."""
     row = conn.execute(
@@ -88,8 +95,7 @@ def _plain_value(conn: sa.engine.Connection, key: str) -> Any:
     ).fetchone()
     if row is None or row[1]:
         return None
-    value = row[0]
-    return json.loads(value) if isinstance(value, str) else value
+    return _decoded(conn, row[0])
 
 
 def _store(conn: sa.engine.Connection, key: str, value: Any) -> None:

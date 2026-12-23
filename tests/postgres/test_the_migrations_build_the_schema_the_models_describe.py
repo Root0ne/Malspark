@@ -145,20 +145,45 @@ async def test_each_statement_kept_for_postgresql_writes_a_json_value(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("command", "rules", "collection", "mirror", "team", "team_after"),
+    [
+        ("a-server", "/rules/sigma", "a_memory", "data/samples/r2", "mobile", "mobile_custom"),
+        # Texts that read as JSON themselves.
+        ("[1]", "true", "123", "data/samples/null", "true", "true"),
+        ('"quoted"', "{}", '"quoted"', "7", "[1]", "[1]"),
+    ],
+    ids=["plain text", "text that reads as JSON", "text in quotes"],
+)
 async def test_stored_settings_are_carried_through_the_revisions_that_move_them(
     empty_database: URL,
+    command: str,
+    rules: str,
+    collection: str,
+    mirror: str,
+    team: str,
+    team_after: str,
 ) -> None:
     """A deployment's rows from before the moves are read, moved and written by the upgrade."""
     alembic(empty_database, "upgrade", "20260904000000")
     before = {
         "core.static.generic.enabled": True,
         "core.static.generic.args": ["--stdio"],
+        "core.static.generic.command": command,
+        "core.analysis.sigma_rules_dir": rules,
         "api.qdrant_url": "http://qdrant.example:6333",
+        "api.qdrant_collection": collection,
+        "core.static.r2.mirror_dir": mirror,
+    }
+    kept = {
+        "core.agents.profile": team,
+        # A team whose key is now built in, so the revision that renames it has work.
+        "core.agents.profiles": {"mobile": {"analysts": ["static"]}},
     }
     engine = create_async_engine(empty_database)
     try:
         async with engine.begin() as connection:
-            for key, value in before.items():
+            for key, value in (before | kept).items():
                 await connection.execute(
                     sa.text(
                         "INSERT INTO runtime_settings (key, value, is_secret) "
@@ -174,6 +199,12 @@ async def test_stored_settings_are_carried_through_the_revisions_that_move_them(
         await engine.dispose()
 
     assert not set(before) & set(after)
-    moved = after["core.mcp.servers"]["custom"]
+    servers = after["core.mcp.servers"]
+    moved = servers["custom"]
     assert (moved["enabled"], moved["args"]) == (True, ["--stdio"])
-    assert "http://qdrant.example:6333" in after.values()
+    assert moved["command"] == command
+    assert servers["analysis"]["env"]["MALSPARK_SIGMA_RULES_DIR"] == rules
+    assert after["core.memory.qdrant.url"] == "http://qdrant.example:6333"
+    assert after["core.memory.qdrant.collection"] == collection
+    assert after["core.static.r2.work_dir"] == mirror.rsplit("/", 1)[-1]
+    assert after["core.agents.profile"] == team_after
