@@ -38,7 +38,14 @@ from malspark.core.logger import logger
 from malspark.pipeline.sandbox_status import NOT_RUN, sandbox_status
 from malspark.providers.call_arguments import pick_argument
 from malspark.providers.detonation import selected
-from malspark.schemas.sandbox_document import MEMBER_FACT_KEY, pid_of, place, signature_pids
+from malspark.schemas.sandbox_document import (
+    CALLS_NOT_COUNTED_KEY,
+    MEMBER_FACT_KEY,
+    PROCESS_ID_KEYS,
+    pid_of,
+    place,
+    signature_pids,
+)
 from malspark.schemas.sandbox_report import (
     LINEAGE_KEY,
     LINEAGE_LAUNCHER,
@@ -1576,6 +1583,143 @@ def _calls_by_process(report: dict[str, Any]) -> list[tuple[str, dict[str, Any]]
     return out
 
 
+# What the API view says where the reader left calls of the report out.
+_COUNTS_ARE_A_FLOOR = (
+    "Each count is at least that many: the report holds API calls that could not be "
+    "counted under a process."
+)
+
+
+def _calls_by_holder(report: dict[str, Any]) -> list[tuple[str, str | None, dict[str, Any]]]:
+    """Every API call with its process's pid and name.
+
+    A call nested under a process belongs to that row, whose own name it takes
+    even where the guest reused the pid. The flat list is read only where no
+    process holds calls: its rows carry a pid or nothing, and no name (``None``).
+    """
+    nested = [
+        (_pid_text(proc), str(proc.get("process_name") or proc.get("name") or ""), row)
+        for proc in _list_at(report, "processes") or []
+        if isinstance(proc, dict)
+        for row in proc.get("calls") or []
+        if isinstance(row, dict)
+    ]
+    if nested:
+        return list(nested)
+    return [
+        (_pid_text(row), None, row)
+        for row in _list_at(report, "calls") or []
+        if isinstance(row, dict)
+    ]
+
+
+def _pid_text(row: dict[str, Any]) -> str:
+    """The pid a row states under either of its names, as text; ``""`` where it states none."""
+    for key in PROCESS_ID_KEYS:
+        pid = row.get(key)
+        if pid not in (None, ""):
+            return str(pid)
+    return ""
+
+
+def _stated_counts(report: dict[str, Any]) -> dict[tuple[str, str], int]:
+    """``(pid, api)`` to the count the sandbox's own statistics state for the pair."""
+    stated: dict[tuple[str, str], int] = {}
+    apistats = place(report, "apistats")
+    for pid, stats in apistats.items() if isinstance(apistats, dict) else ():
+        for api, count in stats.items() if isinstance(stats, dict) else ():
+            try:
+                stated[(str(pid), str(api))] = int(count)
+            except (TypeError, ValueError):
+                continue
+    return stated
+
+
+def _api_counts(
+    report: dict[str, Any], process: str | None
+) -> tuple[dict[str, int], dict[str, set[str]], dict[str, dict[str, Any]], int, list[str]]:
+    """Per API of ``process`` (every one where none is asked): its count, callers and first call.
+
+    A count is the sandbox's own where its statistics state the pair of pid
+    and API, else the number of calls the report lists for it. A pid several
+    processes held names none of them: its calls are told apart by the row
+    each is nested under, and its statistics, which are not, are read only
+    where no process is asked by name. Also how many calls carry neither a pid
+    nor a process while one is asked, and the pids left out as shared.
+    """
+    wanted = (process or "").strip().lower()
+    names: dict[str, set[str]] = {}
+    for proc in _list_at(report, "processes") or []:
+        if isinstance(proc, dict):
+            called = str(proc.get("process_name") or proc.get("name") or "")
+            names.setdefault(_pid_text(proc), set()).add(called)
+
+    def label(pid: str) -> str:
+        """The one name every process that held ``pid`` has, else the pid."""
+        held = names.get(pid, set()) if pid else set()
+        return (next(iter(held)) if len(held) == 1 else "") or pid
+
+    def asked(pid: str, called: str | None) -> bool:
+        return not wanted or wanted in {
+            pid.lower(),
+            (label(pid) if called is None else called).lower(),
+        }
+
+    def shared_with_asked(pid: str) -> bool:
+        """Whether the asked name is one of several that held ``pid``."""
+        held = {one.lower() for one in names.get(pid, set())}
+        return bool(wanted) and wanted != pid.lower() and len(held) > 1 and wanted in held
+
+    calls = _calls_by_holder(report)
+    listed = {
+        (pid, str(call.get("api") or "")) for pid, called, call in calls if called is not None
+    }
+    stated = _stated_counts(report)
+    stated_apis = {api for _pid, api in stated}
+    counts: dict[str, int] = {}
+    callers: dict[str, set[str]] = {}
+    shared: dict[str, None] = {}
+    for (pid, api), count in stated.items():
+        if shared_with_asked(pid):
+            if (pid, api) not in listed:
+                shared[pid] = None
+            continue
+        if not asked(pid, None):
+            continue
+        counts[api] = counts.get(api, 0) + count
+        # The rows that hold a shared pid's calls name their own process below.
+        if label(pid) and not (len(names.get(pid, ())) > 1 and (pid, api) in listed):
+            callers.setdefault(api, set()).add(label(pid))
+
+    first_call: dict[str, dict[str, Any]] = {}
+    left_out = 0
+    for pid, holder, call in calls:
+        api = str(call.get("api") or "")
+        if not api:
+            continue
+        if wanted and not pid and not holder:
+            # With a process asked for, a call the report gave no process cannot
+            # be said to be that process's: left out rather than listed under it.
+            left_out += 1
+            continue
+        if holder is None and shared_with_asked(pid):
+            shared[pid] = None
+            continue
+        if not asked(pid, holder):
+            continue
+        # Counted already where the statistics state it: under its pid, or,
+        # for a call with no pid, under a pid the call does not say.
+        by_stats = (pid, api) in stated if pid else api in stated_apis
+        counts.setdefault(api, 0)
+        if not by_stats or shared_with_asked(pid):
+            counts[api] += 1
+        caller = holder or label(pid)
+        if caller:
+            callers.setdefault(api, set()).add(caller)
+        first_call.setdefault(api, call)
+    return counts, callers, first_call, left_out, sorted(shared)
+
+
 def sandbox_api_calls(
     report: dict[str, Any] | None,
     process: str | None = None,
@@ -1590,7 +1734,8 @@ def sandbox_api_calls(
     The call stream itself is where a behaviour report's bulk is, so what comes
     back is one row per API rather than one per call: the name, the module the
     sandbox resolved it from when it recorded one, the first eight processes
-    that made it by name, how often, and the arguments and time of the first
+    that made it by name, how often (the sandbox's own count where it states
+    one, else the calls it lists), and the arguments and time of the first
     call, which is usually the one that says what the sample was after.
     ``process`` narrows by pid or process name, ``name`` by a substring of the
     API name.
@@ -1607,52 +1752,8 @@ def sandbox_api_calls(
     if missing is not None:
         return missing
 
-    names_by_pid = {
-        str(proc.get("pid")): str(proc.get("process_name") or proc.get("name") or "")
-        for proc in _list_at(report, "processes") or []
-        if isinstance(proc, dict)
-    }
-    wanted_process = (process or "").strip().lower()
+    counts, callers, first_call, left_out, shared = _api_counts(report, process)
     wanted_name = (name or "").strip().lower()
-
-    def _is_wanted(pid: str) -> bool:
-        if not wanted_process:
-            return True
-        return wanted_process in {pid.lower(), names_by_pid.get(pid, "").lower()}
-
-    def _label(pid: str) -> str:
-        return names_by_pid.get(pid) or pid
-
-    counts: dict[str, int] = {}
-    callers: dict[str, set[str]] = {}
-    apistats = place(report, "apistats")
-    if isinstance(apistats, dict):
-        for pid, stats in apistats.items():
-            if not _is_wanted(str(pid)) or not isinstance(stats, dict):
-                continue
-            for api, count in stats.items():
-                try:
-                    counts[str(api)] = counts.get(str(api), 0) + int(count)
-                except (TypeError, ValueError):
-                    continue
-                if _label(str(pid)):
-                    callers.setdefault(str(api), set()).add(_label(str(pid)))
-
-    first_call: dict[str, dict[str, Any]] = {}
-    left_out = 0
-    for pid, call in _calls_by_process(report):
-        api = str(call.get("api") or "")
-        if api and not pid and wanted_process:
-            left_out += 1
-        # With a process asked for, a call the report gave no pid cannot be
-        # said to be that process's: it is left out rather than listed under it.
-        if not api or (not pid and wanted_process) or (pid and not _is_wanted(pid)):
-            continue
-        counts.setdefault(api, 0)
-        if pid and _label(pid):
-            callers.setdefault(api, set()).add(_label(pid))
-        if api not in first_call:
-            first_call[api] = call
 
     rows: list[dict[str, Any]] = []
     for api, count in sorted(counts.items(), key=lambda item: (-item[1], item[0])):
@@ -1679,6 +1780,10 @@ def sandbox_api_calls(
     if left_out:
         # Said, not dropped: these calls may be the asked process's.
         answer["left_out_without_pid"] = left_out
+    if shared:
+        answer["left_out_shared_pids"] = shared
+    if report.get(CALLS_NOT_COUNTED_KEY):
+        answer["counts_statement"] = _COUNTS_ARE_A_FLOOR
     return answer
 
 
