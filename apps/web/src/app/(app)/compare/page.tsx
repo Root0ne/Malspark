@@ -40,10 +40,15 @@ function RunLink({ a, run }: { a: string; run: JobDTO }) {
   );
 }
 
+/** How many matching runs the picker draws; the search narrows the rest. */
+const MATCHES_SHOWN = 50;
+
 function RunPicker({ a }: { a: string }) {
   const [self, setSelf] = useState<JobDTO | null>(null);
   const [siblings, setSiblings] = useState<JobDTO[]>([]);
   const [recent, setRecent] = useState<JobDTO[]>([]);
+  /* Until both lists have answered, neither holds "none". */
+  const [listed, setListed] = useState(false);
   const [query, setQuery] = useState("");
   const [error, setError] = useState<string | null>(null);
 
@@ -61,6 +66,7 @@ function RunPicker({ a }: { a: string }) {
         if (cancelled) return;
         setSiblings(siblingRuns(same.items, job));
         setRecent(any.items);
+        setListed(true);
       } catch (err) {
         if (!cancelled) {
           setError(isApiStatus(err, 404) ? "No run exists with this id." : getErrorMessage(err));
@@ -97,7 +103,9 @@ function RunPicker({ a }: { a: string }) {
         <h2 id="same-sample-heading" className="mb-2 text-sm font-semibold text-text-primary">
           Runs of the same sample
         </h2>
-        {siblings.length === 0 ? (
+        {!listed ? (
+          <p className="text-xs text-text-muted">Loading the runs of this sample…</p>
+        ) : siblings.length === 0 ? (
           <p className="text-xs text-text-muted">No other completed run of this sample.</p>
         ) : (
           <ul className="space-y-1.5">
@@ -131,16 +139,26 @@ function RunPicker({ a }: { a: string }) {
             </Link>
           </p>
         )}
-        {matches.length === 0 ? (
+        {!listed ? (
+          <p className="text-xs text-text-muted">Loading the latest runs…</p>
+        ) : matches.length === 0 ? (
           <p className="text-xs text-text-muted">No completed run matches among the latest hundred.</p>
         ) : (
-          <ul className="space-y-1.5">
-            {matches.slice(0, 50).map((run) => (
-              <li key={run.id}>
-                <RunLink a={a} run={run} />
-              </li>
-            ))}
-          </ul>
+          <>
+            <ul className="space-y-1.5">
+              {matches.slice(0, MATCHES_SHOWN).map((run) => (
+                <li key={run.id}>
+                  <RunLink a={a} run={run} />
+                </li>
+              ))}
+            </ul>
+            {matches.length > MATCHES_SHOWN && (
+              <p className="mt-2 text-xs text-text-muted">
+                Showing {MATCHES_SHOWN} of {matches.length} matching runs. Type more of the id, the name or the
+                digest to find the others.
+              </p>
+            )}
+          </>
         )}
       </section>
     </div>
