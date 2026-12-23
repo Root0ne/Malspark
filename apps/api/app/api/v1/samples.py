@@ -66,7 +66,9 @@ async def store_sample_bytes(*, storage_path: str, source: Any, content_type: st
     WebSocket frame and fails its own health check; in a thread it is one
     context switch.
     """
-    await asyncio.to_thread(_store_sample_bytes_blocking, storage_path, str(source), content_type)
+    await object_store.in_thread(
+        _store_sample_bytes_blocking, storage_path, str(source), content_type
+    )
 
 
 def _streaming_hashes(file: UploadFile, dest: Path, max_bytes: int) -> tuple[str, str, str, int]:

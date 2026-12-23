@@ -162,7 +162,7 @@ async def put_object(path: str, blob: bytes, *, content_type: str = "application
     and the health check itself waited on somebody else's upload. A thread
     costs one context switch and gives the loop back.
     """
-    await asyncio.to_thread(_put_object_blocking, path, blob, content_type=content_type)
+    await object_store.in_thread(_put_object_blocking, path, blob, content_type=content_type)
 
 
 def get_object(path: str) -> bytes:
@@ -177,7 +177,7 @@ def get_object(path: str) -> bytes:
 
 async def get_object_async(path: str) -> bytes:
     """``get_object`` from a worker thread, for anything on the event loop."""
-    return await asyncio.to_thread(get_object, path)
+    return await object_store.in_thread(get_object, path)
 
 
 async def _read_payload(file: UploadFile, db: AsyncSession) -> tuple[bytes, dict[str, Any]]:
@@ -523,7 +523,7 @@ async def delete_sandbox_report(
     await db.execute(delete(SandboxReportRow).where(SandboxReportRow.id == row.id))
     await db.commit()
     try:
-        await asyncio.to_thread(object_store.remove, _minio_client(), storage_path)
+        await object_store.in_thread(object_store.remove, _minio_client(), storage_path)
     except Exception as exc:  # noqa: BLE001 — an orphaned object is not a failed delete
         logger.warning(
             "Could not remove %s from storage: %s",

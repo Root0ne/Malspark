@@ -542,7 +542,8 @@ them.
   environment variables. `SETTINGS_ENCRYPTION_KEY` must be identical for the
   API and the worker deployments, or the worker cannot open the credentials the
   console stored. Point the liveness probe at `/healthz` and the readiness
-  probe at `/health?deep=true`. Run migrations as a Job before the rollout and
+  probe at `/health?deep=true`, which answers 503 while Postgres or Redis is
+  unreachable; give it a timeout above three seconds. Run migrations as a Job before the rollout and
   leave `RUN_MIGRATIONS_ON_STARTUP` false, so replicas do not race the same
   upgrade.
 - **systemd**: an `EnvironmentFile=` pointing at a root-owned copy of

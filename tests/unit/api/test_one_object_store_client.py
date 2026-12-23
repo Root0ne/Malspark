@@ -22,7 +22,12 @@ from __future__ import annotations
 import ast
 import inspect
 import os
+import socket
 import stat
+import threading
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -163,6 +168,130 @@ def test_the_client_is_built_from_the_settings() -> None:
     assert minio.call_args.args == (settings.minio_endpoint,)
     assert kwargs["access_key"] == settings.minio_access_key
     assert kwargs["secure"] == settings.minio_secure
+
+
+def test_every_client_is_bounded_in_how_long_it_waits() -> None:
+    """A store that accepts and never answers holds a caller for a stated time, not minutes."""
+    pool = object_store.client()._http.connection_pool_kw
+    assert (pool["timeout"].connect_timeout, pool["timeout"].read_timeout) == (3.0, 60.0)
+    assert (pool["retries"].total, pool["retries"].read) == (5, 1)
+    assert pool["maxsize"] == 10
+    # The certificates of the SDK's own pool, whichever pool is built here.
+    assert pool["cert_reqs"] == "CERT_REQUIRED" and pool["ca_certs"]
+    probe = object_store._probe_client()._http.connection_pool_kw
+    assert probe["timeout"].read_timeout == object_store.ANONYMOUS_SECONDS
+    assert probe["retries"].total == 0
+
+
+@contextmanager
+def _store_at(answer: Callable[[socket.socket], None]) -> Iterator[str]:
+    """A local server that hands its one connection to ``answer``; its URL."""
+    listener = socket.socket()
+    # A small window, so a body waits on what ``answer`` reads, not on the kernel's buffers.
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 64 * 1024)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+
+    def _serve() -> None:
+        try:
+            held, _ = listener.accept()
+        except OSError:
+            return
+        with held:
+            try:
+                answer(held)
+            except OSError:
+                pass
+
+    server = threading.Thread(target=_serve, daemon=True)
+    server.start()
+    try:
+        yield f"http://127.0.0.1:{listener.getsockname()[1]}/bucket/key"
+    finally:
+        listener.close()
+        server.join(5)
+
+
+BODY = b"x" * (8 * 1024 * 1024)
+
+
+def _take(held: socket.socket, pause: float) -> None:
+    """Read one request to its end, an eighth of a megabyte and a pause at a time."""
+    head = b""
+    while b"\r\n\r\n" not in head:
+        head += held.recv(1)
+    left = len(BODY)
+    while left > 0:
+        piece = min(left, 128 * 1024)
+        while piece > 0:
+            taken = len(held.recv(piece))
+            if not taken:
+                return
+            piece -= taken
+            left -= taken
+        time.sleep(pause)
+
+
+def test_a_store_that_takes_a_body_slowly_but_steadily_is_given_all_of_it() -> None:
+    """The limit to connect ends with the connection; a body has the reads' limit, per piece."""
+    # A piece takes about 25 ms of its 2.5 s, so a loaded machine has room; the
+    # whole body takes longer than the limit all the same.
+    connect, read = 0.5, 2.5
+
+    def _slowly(held: socket.socket) -> None:
+        _take(held, pause=0.05)
+        held.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+
+    with _store_at(_slowly) as url:
+        started = time.monotonic()
+        answer = object_store._pool(connect, read, 0, 0).request("PUT", url, body=BODY)
+        took = time.monotonic() - started
+    assert answer.status == 200
+    # Longer than both limits, or the store was not slow enough to say anything.
+    assert took > read
+
+
+@pytest.mark.parametrize("scheme", ["http", "https"])
+def test_a_body_is_handed_over_in_pieces_under_the_read_limit(
+    monkeypatch: pytest.MonkeyPatch, scheme: str
+) -> None:
+    """Over both schemes; a connection that is used again is given the limit again."""
+    import http.client
+
+    from app.services.store_connection import SEND_PIECE_BYTES
+
+    handed: list[int] = []
+    monkeypatch.setattr(
+        http.client.HTTPConnection, "send", lambda _self, data: handed.append(len(data))
+    )
+    pool = object_store._pool(0.5, 7.0, 0, 0).connection_from_url(f"{scheme}://store.test")
+    connection = pool.ConnectionCls("store.test")
+    connection.sock = MagicMock()
+    for _ in range(2):
+        connection.sock.settimeout(0.5)
+        connection.send(b"x" * (2 * SEND_PIECE_BYTES + 1))
+        assert connection.sock.settimeout.call_args.args == (7.0,)
+    assert handed == [SEND_PIECE_BYTES, SEND_PIECE_BYTES, 1] * 2
+
+
+@pytest.mark.parametrize("takes_the_body", [True, False], ids=["never-answers", "never-reads"])
+def test_a_store_that_goes_silent_is_given_up_on(takes_the_body: bool) -> None:
+    import urllib3
+
+    over = threading.Event()
+
+    def _silent(held: socket.socket) -> None:
+        if takes_the_body:
+            _take(held, pause=0)
+        over.wait(10)
+
+    with _store_at(_silent) as url:
+        started = time.monotonic()
+        with pytest.raises(urllib3.exceptions.HTTPError):
+            object_store._pool(0.2, 0.5, 0, 0).request("PUT", url, body=BODY)
+        took = time.monotonic() - started
+        over.set()
+    assert took < 5
 
 
 def test_no_other_module_builds_a_client() -> None:
@@ -334,8 +463,6 @@ def test_a_failure_other_than_a_refusal_is_raised() -> None:
 def test_the_verdict_is_kept_for_a_while_and_asked_again_after(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    import time
-
     clock = [1000.0]
     monkeypatch.setattr(time, "monotonic", lambda: clock[0])
     asked: list[int] = []
@@ -363,8 +490,6 @@ def test_the_verdict_is_kept_for_a_while_and_asked_again_after(
 def test_a_store_that_cannot_be_asked_is_no_verdict_and_is_asked_again_soon(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import time
-
     clock = [1000.0]
     monkeypatch.setattr(time, "monotonic", lambda: clock[0])
     # The suite's own fixture leaves the anonymous client unreachable.
@@ -405,7 +530,7 @@ def test_the_health_probe_fails_a_bucket_that_is_not_private_as_required(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     store = _Policied(_policy(_statement()))
-    monkeypatch.setattr(object_store, "client", lambda: store)
+    monkeypatch.setattr(object_store, "client", lambda *_pool: store)
     monkeypatch.setattr(object_store, "anonymous_client", _anonymously("s3:GetObject"))
     with caplog.at_level("ERROR"):
         answer = object_store.probe()
@@ -421,7 +546,7 @@ def test_the_health_probe_fails_a_bucket_that_is_not_private_as_required(
 def test_the_health_probe_fails_a_bucket_it_could_not_ask_as_optional(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(object_store, "client", lambda: _Policied(None))
+    monkeypatch.setattr(object_store, "client", lambda *_pool: _Policied(None))
     assert object_store.probe() == {
         "ok": False,
         "error": "object store privacy not checked; see the API log",
@@ -432,18 +557,18 @@ def test_the_health_probe_passes_a_private_bucket_and_a_missing_one(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(object_store, "anonymous_client", _anonymously())
-    monkeypatch.setattr(object_store, "client", lambda: _Policied(None))
+    monkeypatch.setattr(object_store, "client", lambda *_pool: _Policied(None))
     assert object_store.probe() is None
-    monkeypatch.setattr(object_store, "client", lambda: _Store())
+    monkeypatch.setattr(object_store, "client", lambda *_pool: _Store())
     assert object_store.probe() is None
 
 
 def test_the_start_asks_the_bucket_once_it_exists(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(object_store, "anonymous_client", _anonymously("s3:ListBucket"))
-    monkeypatch.setattr(object_store, "client", lambda: _Store())
+    monkeypatch.setattr(object_store, "client", lambda *_pool: _Store())
     _OWN_CHECK_AT_START()
     assert object_store._PRIVACY == {}
-    monkeypatch.setattr(object_store, "client", lambda: _Policied(None))
+    monkeypatch.setattr(object_store, "client", lambda *_pool: _Policied(None))
     _OWN_CHECK_AT_START()
     assert object_store._PRIVACY[settings.minio_bucket][1] == ("list",)
 
@@ -537,7 +662,7 @@ def test_a_passing_error_never_opens_a_bucket_found_open(
     assert object_store._PRIVACY[settings.minio_bucket] == held, "verdict and time kept"
     with pytest.raises(object_store.StoreNotPrivate):
         object_store.require_private(store)
-    monkeypatch.setattr(object_store, "client", lambda: store)
+    monkeypatch.setattr(object_store, "client", lambda *_pool: store)
     assert (object_store.probe() or {}).get("required") is True
 
 

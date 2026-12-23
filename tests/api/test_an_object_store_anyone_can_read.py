@@ -20,7 +20,7 @@ async def _ok() -> None:
     return None
 
 
-async def _deep_health(monkeypatch: pytest.MonkeyPatch, minio: Any) -> dict[str, Any]:
+async def _deep_health(monkeypatch: pytest.MonkeyPatch, minio: Any, status: int) -> dict[str, Any]:
     import app.main as main_mod
 
     monkeypatch.setattr(main_mod, "_probe_database", _ok)
@@ -30,7 +30,7 @@ async def _deep_health(monkeypatch: pytest.MonkeyPatch, minio: Any) -> dict[str,
     transport = httpx.ASGITransport(app=main_mod.app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         response = await client.get("/health", params={"deep": "true"})
-    assert response.status_code == 200
+    assert response.status_code == status
     return dict(response.json())
 
 
@@ -45,7 +45,8 @@ async def test_a_bucket_that_is_not_private_degrades_the_api(
     )
     import app.main as main_mod
 
-    body = await _deep_health(monkeypatch, main_mod._probe_minio)
+    body = await _deep_health(monkeypatch, main_mod._probe_minio, 503)
+    assert body["unavailable"] == ["minio"]
     assert body["status"] == "degraded"
     assert body["components"]["minio"]["ok"] is False
 
@@ -57,7 +58,8 @@ async def test_a_store_that_cannot_be_reached_stays_optional(
     async def _down() -> None:
         raise ConnectionError("refused")
 
-    body = await _deep_health(monkeypatch, _down)
+    body = await _deep_health(monkeypatch, _down, 200)
+    assert body["unavailable"] == []
     assert body["status"] == "degraded_optional"
 
 
