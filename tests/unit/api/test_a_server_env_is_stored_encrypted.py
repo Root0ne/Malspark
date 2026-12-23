@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -227,6 +228,144 @@ async def test_a_reset_of_the_map_takes_every_env_row(encryption_key, monkeypatc
     await service.reset(["core.mcp.servers"], user_id=None, ip=None)
 
     assert env_row in session.deleted
+
+
+# ---- a row the settings key cannot open --------------------------------
+
+
+@pytest.fixture()
+def sealed(encryption_key, monkeypatch):
+    """A service whose servers ``x`` and ``y`` have env rows stored under another key."""
+    from cryptography.fernet import Fernet
+
+    import app.services.settings_service as module
+    from app.models import RuntimeSetting
+
+    monkeypatch.setattr(module, "_audit", AsyncMock())
+    here = os.environ[box.ENV_VAR]
+    monkeypatch.setenv(box.ENV_VAR, Fernet.generate_key().decode())
+    env_rows = {
+        name: RuntimeSetting(
+            key=server_env_key(name),
+            value=box.encrypt(json.dumps({"API_KEY": SECRET})),
+            is_secret=True,
+        )
+        for name in ("x", "y")
+    }
+    monkeypatch.setenv(box.ENV_VAR, here)
+    map_row = RuntimeSetting(
+        key="core.mcp.servers", value={"x": _server(), "y": _server()}, is_secret=False
+    )
+    service, session = _service([map_row, *env_rows.values()])
+    before = {name: row.value for name, row in env_rows.items()}
+    return SimpleNamespace(
+        service=service, session=session, rows=env_rows, before=before, map_row=map_row
+    )
+
+
+def _untouched(sealed) -> bool:
+    return not sealed.session.deleted and all(
+        row.value == sealed.before[name] for name, row in sealed.rows.items()
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_console_says_an_env_is_there_and_cannot_be_opened(sealed):
+    info = (await sealed.service.values())["core.mcp.servers"]
+
+    assert info.value["x"]["env_unreadable"] is True and "env" not in info.value["x"]
+    assert "x, y" in info.unreadable and "SETTINGS_ENCRYPTION_KEY" in info.unreadable
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sent", [{}, {"env": {"API_KEY": TOKEN_MASK}}])
+async def test_a_save_that_leaves_the_env_alone_keeps_a_row_it_cannot_open(sealed, sent):
+    shown = (await sealed.service.values())["core.mcp.servers"].value
+    shown["x"] = {**shown["x"], "label": "renamed", **sent}
+
+    await sealed.service.save({"core.mcp.servers": shown}, user_id=None, ip=None)
+
+    assert _untouched(sealed)
+    assert sealed.map_row.value["x"]["label"] == "renamed"
+    again = (await sealed.service.values())["core.mcp.servers"].value
+    assert again["x"]["env_unreadable"] is True and "env" not in again["x"], (
+        "the page after the save sends back what the next save keeps too"
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "env", [{}, {"API_KEY": "new"}, {"API_KEY": TOKEN_MASK, "MODE": "fast"}, "text"]
+)
+async def test_a_save_that_would_replace_an_unopened_env_is_refused_by_name(sealed, env):
+    from app.services.settings_service import SettingsValidationError
+
+    with pytest.raises(SettingsValidationError) as refused:
+        await sealed.service.save(
+            {"core.mcp.servers": {"x": _server(env=env), "y": _server()}}, user_id=None, ip=None
+        )
+
+    (message,) = refused.value.errors.values()
+    assert list(refused.value.errors) == ["core.mcp.servers.x.env"]
+    assert "restore the key" in message and '"env": null' in message
+    assert _untouched(sealed) and not sealed.session.added
+
+
+@pytest.mark.asyncio
+async def test_null_clears_the_env_it_names_and_no_other(sealed):
+    await sealed.service.save(
+        {"core.mcp.servers": {"x": _server(env=None), "y": _server()}}, user_id=None, ip=None
+    )
+
+    assert sealed.session.deleted == [sealed.rows["x"]]
+    assert sealed.rows["y"].value == sealed.before["y"]
+
+
+@pytest.mark.asyncio
+async def test_a_built_in_the_save_leaves_out_keeps_its_unopened_env(sealed):
+    from malspark.core.config import _builtin_servers
+
+    name = next(iter(_builtin_servers()))
+    sealed.rows["x"].key = server_env_key(name)
+    await sealed.service.save({"core.mcp.servers": {"y": _server()}}, user_id=None, ip=None)
+
+    assert _untouched(sealed)
+    assert "env" not in sealed.map_row.value[name]
+
+
+# ---- a mask with nothing stored behind it ------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_dropped_mask_is_named_by_variable(encryption_key, monkeypatch):
+    import app.services.settings_service as module
+
+    monkeypatch.setattr(module, "_audit", AsyncMock())
+    service, _ = _service()
+    service.load_overrides = AsyncMock(return_value={})  # type: ignore[method-assign]
+    env = {"UP_TOKEN": TOKEN_MASK, "MODE": TOKEN_MASK, "KEPT": "1"}
+
+    result = await service.save(
+        {"core.mcp.servers": {"x": _server(env=env)}}, user_id=None, ip=None
+    )
+
+    assert list(result.warnings) == ["core.mcp.servers.x.env"]
+    assert result.warnings["core.mcp.servers.x.env"].startswith("MODE, UP_TOKEN: ")
+
+
+@pytest.mark.asyncio
+async def test_a_mask_with_its_value_stored_warns_of_nothing(encryption_key, monkeypatch):
+    import app.services.settings_service as module
+
+    monkeypatch.setattr(module, "_audit", AsyncMock())
+    service, _ = _service()
+    stored = {"core.mcp.servers": {"x": _server(env={"API_KEY": SECRET})}}
+    service.load_overrides = AsyncMock(return_value=stored)  # type: ignore[method-assign]
+
+    result = await service.save(
+        {"core.mcp.servers": {"x": _server(env={"API_KEY": TOKEN_MASK})}}, user_id=None, ip=None
+    )
+    assert result.warnings == {}
 
 
 # ---- the repair of a map saved before the rows existed ---------------
