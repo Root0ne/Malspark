@@ -134,6 +134,16 @@ Linux adds neither file and keeps the bind mounts. `up --dry-run` prints the `-f
   secret in the environment: a pytest-only JWT secret is substituted, and the
   auth bypass is forced off so real 401 and 403 assertions still mean
   something.
+- **PostgreSQL** — `tests/postgres/`, and the few tests elsewhere that need the
+  real database, run on the server `MALSPARK_TEST_POSTGRES_URL` names: the
+  SQLAlchemy URL of an account that may create databases. Each test gets a
+  database of its own, which is dropped after it; the platform's `DATABASE_URL`
+  is never read. Without the variable these tests are skipped, and with
+  `MALSPARK_REQUIRE_POSTGRES=1` they fail instead, which is what a CI job that
+  exists to run them sets.
+- **Live model calls** — no test calls a model provider because a key is in the
+  environment. The ones that do call one run only with
+  `MALSPARK_TEST_LIVE_GEMINI=1`.
 - **Goldens** — `scripts/goldens/capture_provider_goldens.py` freezes the
   sandbox tools' answers per report under `tests/fixtures/golden/sandbox_tools/`.
   Most source reports (`data/cape_reports/`) are kept only on the machine that
@@ -141,7 +151,9 @@ Linux adds neither file and keeps the bind mounts. `up --dry-run` prints the `-f
   (`tests/fixtures/sandbox/cape2_synthetic.json`) whose registry calls and
   network rows CI compares. A case whose source is absent is skipped, and the
   session ends with the number of such skips (on GitHub Actions also a warning
-  annotation and a line in the job summary). `MALSPARK_TEST_NO_CAPE_REPORTS=1`
+  annotation and a line in the job summary). The tests that read a whole stored
+  run are skipped and counted the same way, on a line of their own, where the
+  runs are not kept. `MALSPARK_TEST_NO_CAPE_REPORTS=1`
   takes that path on a machine that has the reports. A golden whose text
   passes 5 MB is written as `<name>.json.gz` and read back decompressed. The
   same script writes the two prompt fixtures under `tests/fixtures/prompts/`,
