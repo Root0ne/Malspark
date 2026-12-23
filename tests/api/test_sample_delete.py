@@ -15,12 +15,21 @@ from __future__ import annotations
 import uuid
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api.v1 import samples as module  # noqa: E402
 from app.database import get_db  # noqa: E402
 from app.deps import require_active_user  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _no_worker_holds_a_job(monkeypatch):
+    """Redis answers that nobody holds any job, unless a test says otherwise."""
+    redis = MagicMock(aclose=AsyncMock())
+    redis.mget = AsyncMock(side_effect=lambda keys: [None] * len(keys))
+    monkeypatch.setattr(module, "_owners_redis", lambda: redis)
 
 
 def _jobs(*ids: uuid.UUID) -> MagicMock:
@@ -301,3 +310,64 @@ def test_the_delete_locks_the_sample_row_before_anything_else(monkeypatch):
     assert r.status_code == 404
     assert statements[0].startswith("SELECT") and "FROM samples" in statements[0]
     assert "FOR UPDATE" in statements[0]
+
+
+def _an_ended_job(monkeypatch, redis) -> tuple[MagicMock, MagicMock, MagicMock, MagicMock]:
+    """A sample whose one job's row has ended; its user, the session and the store."""
+    user = MagicMock(id=uuid.uuid4())
+    sample = MagicMock(id=uuid.uuid4(), sha256="d" * 64, storage_path="x", uploaded_by=user.id)
+    job_id = uuid.uuid4()
+
+    async def _execute(statement, *_):
+        result = MagicMock()
+        result.scalar_one_or_none.return_value = sample
+        result.scalar.return_value = 0 if "status" in str(statement) else 1
+        named = "SELECT analysis_jobs.id" in str(statement)
+        result.scalars.return_value.all.return_value = [job_id] if named else []
+        return result
+
+    db = MagicMock()
+    db.execute = AsyncMock(side_effect=_execute)
+    db.delete = AsyncMock()
+    db.flush = AsyncMock()
+    db.commit = AsyncMock()
+    monkeypatch.setattr(module, "_minio_client", MagicMock())
+    monkeypatch.setattr(module, "_owners_redis", lambda: redis)
+    monkeypatch.setattr(module.object_store, "remove_prefix", lambda *_: 0)
+    return user, sample, db, MagicMock(id=job_id)
+
+
+def test_a_sample_whose_job_a_worker_still_holds_is_not_deleted(monkeypatch):
+    """A cancelled job's row has ended while its worker still stores what the run produced."""
+    from app.worker.analysis_worker import job_owner_key
+
+    held: list[list[str]] = []
+
+    async def _mget(keys):
+        held.append(list(keys))
+        return [b"worker:1", None]
+
+    redis = MagicMock(mget=_mget, aclose=AsyncMock())
+    user, sample, db, job = _an_ended_job(monkeypatch, redis)
+    r = _client(db, user).delete(f"/api/v1/samples/{sample.id}")
+    assert r.status_code == 409
+    assert "still finishing" in r.json()["detail"]
+    assert held and held[0][0] == job_owner_key(str(job.id))
+    db.delete.assert_not_called()
+
+
+def test_a_sample_whose_jobs_nobody_holds_is_deleted(monkeypatch):
+    redis = MagicMock(mget=AsyncMock(return_value=[None, None]), aclose=AsyncMock())
+    user, sample, db, _job = _an_ended_job(monkeypatch, redis)
+    r = _client(db, user).delete(f"/api/v1/samples/{sample.id}")
+    assert r.status_code == 204
+    db.delete.assert_awaited_once()
+
+
+def test_a_delete_that_cannot_ask_who_holds_the_jobs_says_so(monkeypatch):
+    redis = MagicMock(mget=AsyncMock(side_effect=ConnectionError("away")), aclose=AsyncMock())
+    user, sample, db, _job = _an_ended_job(monkeypatch, redis)
+    r = _client(db, user).delete(f"/api/v1/samples/{sample.id}")
+    assert r.status_code == 503
+    assert "could not be read" in r.json()["detail"]
+    db.delete.assert_not_called()

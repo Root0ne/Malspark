@@ -4594,13 +4594,63 @@ async def _fail_swept(
         )
 
 
+# How long after a first read found a job without an owner it is asked again
+# before its sample copies go: one and a half refreshes, so a worker whose
+# heartbeat a restarted Redis forgot has written it again by then.
+HOLD_RECHECK_SECONDS = JOB_OWNER_REFRESH_SECONDS * 1.5
+
+
+async def _sweep_dead_copies(redis_conn: Any) -> None:
+    """Remove the sample copies held by jobs no worker is running.
+
+    A worker that was killed never releases its copies, which are live malware
+    on disk. Each copy's hold names its job (``sample_files.hold_copy``) and
+    the job's owner heartbeat says whether anybody still runs it, so a hold
+    older than one heartbeat's life whose job nobody owns is released here. As
+    the orphan sweep does, this leaves alone the jobs this process runs, and
+    everything while Redis cannot be read.
+    """
+    from malspark.providers.registry import mirror_work_dirs
+
+    from app.worker import sample_files
+
+    if redis_conn is None:
+        return
+    subdirs = mirror_work_dirs(await runtime_config.core(), selected_only=False)
+    holding = await asyncio.to_thread(
+        sample_files.holding_jobs, JOB_OWNER_TTL_SECONDS, subdirs=subdirs
+    )
+    dead = await _unowned(redis_conn, holding)
+    if not dead:
+        return
+    await asyncio.sleep(HOLD_RECHECK_SECONDS)
+    dead = await _unowned(redis_conn, dead)
+    if not dead:
+        return
+    removed = await asyncio.to_thread(sample_files.release_all, dead, subdirs=subdirs)
+    logger.warning(
+        "Removed %d file(s) left by %d job(s) no worker is running: their sample copies "
+        "and the holds on them.",
+        len(removed),
+        len(dead),
+        extra={"component": "worker.lifecycle", "job_count": len(dead)},
+    )
+
+
+async def _unowned(redis_conn: Any, job_ids: Iterable[str]) -> set[str]:
+    """Which of these jobs no worker owns; none of them when Redis cannot say."""
+    asked = sorted(set(job_ids) - _OWNED_JOBS)
+    owners = await live_owners(redis_conn, asked)
+    return set() if owners is None else set(asked) - owners - _OWNED_JOBS
+
+
 async def sweep_orphans_forever(
     ctx: dict,
     *,
     first_delay: float | None = None,
     interval: float | None = None,
 ) -> None:
-    """Run the orphan sweep on its own clock, for the life of the worker.
+    """Run the orphan sweep, and the one for dead jobs' copies, for the life of the worker.
 
     A task rather than a cron job: this worker runs one job at a time, so a
     scheduled task would queue behind whatever analysis is in flight and only
@@ -4624,6 +4674,15 @@ async def sweep_orphans_forever(
         except Exception as exc:  # noqa: BLE001 — a sweep never costs the worker
             logger.warning(
                 "Orphan sweep failed (%s); trying again in %ss.",
+                type(exc).__name__,
+                wait_between,
+                extra={"component": "worker.lifecycle"},
+            )
+        try:
+            await _sweep_dead_copies(ctx.get("redis"))
+        except Exception as exc:  # noqa: BLE001 — a sweep never costs the worker
+            logger.warning(
+                "The sweep of dead jobs' sample copies failed (%s); trying again in %ss.",
                 type(exc).__name__,
                 wait_between,
                 extra={"component": "worker.lifecycle"},

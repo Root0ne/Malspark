@@ -163,6 +163,16 @@ is running is never swept whatever Redis says. If Redis cannot be read, nothing
 is touched and the reason is logged once, because ownership cannot be
 established without it and guessing costs somebody else's run.
 
+The same passes remove the sample copies a killed worker left. Each copy has a
+hold beside it that names its job; a hold older than one TTL whose job has no
+owner heartbeat, asked twice 45 s apart, is released, and the copy goes with
+the last hold on it. A copy a live job shares stays. The sweep by age (24 h)
+still runs when a worker starts, for files no hold names.
+
+Deleting a sample asks the heartbeat too. The delete is refused (409) while a
+worker still holds one of the sample's jobs, which it does for a moment after a
+cancel has ended the job's row, and refused (503) when Redis cannot say.
+
 A run that ends in `CancelledError` is told apart by the cancel flag the API
 writes when somebody presses stop (`analysis:{job_id}:cancel`, which the
 heartbeat also polls). The flag is there: the operator asked, so the task

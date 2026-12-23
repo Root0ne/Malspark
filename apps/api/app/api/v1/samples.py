@@ -16,6 +16,7 @@ import hashlib
 import re
 import tempfile
 import uuid
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -503,6 +504,54 @@ async def _delete_reports(db: AsyncSession, sample_id: uuid.UUID, user: User) ->
     await db.flush()
 
 
+# How long the owner heartbeats may take to read before a delete is refused.
+OWNERS_READ_TIMEOUT = 5.0
+
+
+def _owners_redis() -> Any:
+    """A connection for reading which jobs a worker holds, bounded in time."""
+    import redis.asyncio as aioredis
+
+    return aioredis.from_url(
+        settings.redis_url,
+        socket_timeout=OWNERS_READ_TIMEOUT,
+        socket_connect_timeout=OWNERS_READ_TIMEOUT,
+    )
+
+
+async def refuse_while_a_worker_holds(job_ids: Sequence[uuid.UUID]) -> None:
+    """Refuse a sample's delete while a worker still holds one of its jobs.
+
+    A job's row ends before its worker does: a cancelled run is still storing
+    what it produced and reading the sample's copy. Its owner heartbeat
+    (``analysis_worker.claim_job``) is gone once the worker let go. Whether one
+    is held cannot be told without Redis, and the delete is refused then too.
+    """
+    if not job_ids:
+        return
+    from app.worker.analysis_worker import live_owners
+
+    conn = _owners_redis()
+    try:
+        held = await live_owners(conn, [str(job_id) for job_id in job_ids])
+    finally:
+        try:
+            await conn.aclose()
+        except Exception as exc:  # noqa: BLE001 — closing never decides a delete
+            logger.debug("The owner heartbeats' connection did not close (%s).", exc)
+    if held is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Whether a worker still holds one of this sample's analyses could not be "
+            "read; try again once Redis answers.",
+        )
+    if held:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A worker is still finishing an analysis of this sample; try again in a moment.",
+        )
+
+
 @router.delete("/{sample_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_sample(
     request: Request,
@@ -581,6 +630,7 @@ async def delete_sample(
         .scalars()
         .all()
     )
+    await refuse_while_a_worker_holds(job_ids)
 
     # The reports go first, each with its record; the jobs then go with the sample.
     await _delete_reports(db, sample.id, user)
