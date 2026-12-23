@@ -686,6 +686,7 @@ async def patch_values(
     return PatchResponse(
         applied=res.applied,
         applies=res.applies,
+        versions=res.versions,
         warnings={
             **await _agent_warnings(db),
             **await _mapping_warnings(db, changes, detects_before),
@@ -1045,6 +1046,7 @@ async def import_values(
     return PatchResponse(
         applied=res.applied,
         applies=res.applies,
+        versions=res.versions,
         warnings={**left_out, **categorised, **await _agent_warnings(db)},
     )
 

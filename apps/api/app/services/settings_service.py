@@ -598,6 +598,9 @@ class ValueInfo:
 class SaveResult:
     applied: list[str] = field(default_factory=list)
     applies: dict[str, int] = field(default_factory=dict)
+    # Per applied key, the ``updated_at`` this save leaves its stored row with,
+    # ``None`` where it leaves none: what ``changed_since`` compares.
+    versions: dict[str, datetime | None] = field(default_factory=dict)
 
 
 # The composite catalog leaves whose nested credential is stored as its own
@@ -1492,9 +1495,9 @@ class SettingsService:
                     existing.value = stored
                     existing.is_secret = entry.secret
                     existing.updated_by = user_id
-                    if key == SERVER_MAP_KEY:
-                        # The map's own row stands for its encrypted parts as
-                        # well: a save that changed only an env value still
+                    if key in _COMPOSITE_SECRET_SUFFIX:
+                        # A map's own row stands for its encrypted parts as
+                        # well: a save that changed only a credential still
                         # moves its version, so a page loaded before it never
                         # saves over it unseen (``changed_since``).
                         flag_modified(existing, "value")
@@ -1526,6 +1529,7 @@ class SettingsService:
             await self._save_runtime_secrets(
                 secrets, kept, prefix=f"{spec.key}.", suffix=spec.suffix, key_of=spec.row_key
             )
+        result.versions = await self._versions(result.applied)
         await self.db.commit()
         await self._remember_stored_values()
         details = {
@@ -1537,6 +1541,16 @@ class SettingsService:
         if ALLOW_LIST_KEY in changes:
             _say_the_allow_list_changed(user_id, before.get(ALLOW_LIST_KEY), after[ALLOW_LIST_KEY])
         return result
+
+    async def _versions(self, keys: list[str]) -> dict[str, datetime | None]:
+        """The ``updated_at`` of each key's row as this transaction leaves it, ``None`` for no row.
+
+        Read before the commit, so another writer's save is never named as
+        this one's. The read flushes what was written, and brings the time the
+        database gave each row it wrote.
+        """
+        held = {row.key: row.updated_at for row in await self._rows()}
+        return {key: held.get(key) for key in keys}
 
     async def _remember_stored_values(self) -> None:
         """Read the store, so shown text is masked by what it holds now.

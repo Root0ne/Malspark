@@ -650,6 +650,9 @@ export interface SettingsValues {
 export interface PatchResult {
   applied: string[];
   applies: Partial<Record<Applies, number>>; // only the buckets that changed are present
+  /** Per applied key, the `updated_at` the save left it with (`null`: no
+   *  stored row), as `GET` serves it. An older API sends none. */
+  versions?: Record<string, string | null>;
   /** Advisory notes about the configuration that resulted, keyed by the same
    *  dotted path a 422 error uses. A warning never refused the write; it is
    *  drawn on the card it names. */

@@ -126,7 +126,8 @@ describe("an edit made while a save runs", () => {
           refuse = reject;
           answer = () => {
             for (const [key, held] of Object.entries(changes)) stored[key] = value(held, "v2");
-            resolve({ applied: Object.keys(changes), applies: {} });
+            const versions = Object.fromEntries(Object.keys(changes).map((key) => [key, "v2"]));
+            resolve({ applied: Object.keys(changes), applies: {}, versions });
           };
         }),
     );
@@ -222,14 +223,13 @@ describe("an edit made while a save runs", () => {
       expect(patch.mock.calls[1][1]).toEqual({ "core.a": "v2" });
     });
 
-    it("stays staged and unsent while the value still cannot be read", async () => {
+    it("is sent without another read, which the answer to the save spares", async () => {
       const { patch } = await savedUnread();
+      const reads = vi.mocked(api.getSettingsValues).mock.calls.length;
       await act(async () => ctx.stage("core.a", 7));
-      vi.mocked(api.getSettingsValues).mockRejectedValueOnce(new Error("no answer"));
       await act(async () => void ctx.apply());
-      expect(patch).toHaveBeenCalledTimes(1);
-      expect(ctx.pending).toEqual({ "core.a": 7 });
-      expect(ctx.actionError).toContain("nothing was sent");
+      expect(patch).toHaveBeenCalledTimes(2);
+      expect(vi.mocked(api.getSettingsValues).mock.calls).toHaveLength(reads);
     });
 
     it("is refused over a value somebody else has stored since", async () => {
@@ -238,7 +238,7 @@ describe("an edit made while a save runs", () => {
       await act(async () => ctx.stage("core.a", 7));
       patch.mockRejectedValueOnce(new SettingsConflictError({ "core.a": "changed" }));
       await act(async () => void ctx.apply());
-      expect(patch.mock.calls[1][1]).toEqual({ "core.a": "v1" });
+      expect(patch.mock.calls[1][1]).toEqual({ "core.a": "v2" });
       expect(ctx.actionError).toContain("core.a was changed since this page loaded it");
       expect(ctx.pending).toEqual({});
     });
@@ -252,7 +252,7 @@ describe("an edit made while a save runs", () => {
       await save.answer();
       stored["core.a"] = value(8, "v9");
       await act(async () => void ctx.apply());
-      expect(save.patch.mock.calls[1][1]).toEqual({ "core.a": "v1" });
+      expect(save.patch.mock.calls[1][1]).toEqual({ "core.a": "v2" });
     });
   });
 });

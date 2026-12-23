@@ -84,8 +84,10 @@ const stageAgents = (next: DefinitionMap, over = saved()) =>
   act(async () => ctx.stage(DEFINITIONS, stagedDefinitions(next, over, new Set(["static", "judge"]))));
 const stage = (key: string, value: unknown) => act(async () => ctx.stage(key, value));
 
-/** Holds the PATCH and the read after it; `after` is what the store holds then. */
-function holding(after: () => void = () => {}) {
+/** Holds the PATCH and the read after it. `after` is what the save stores, and
+ *  `then` what somebody else does once it was answered. `older` is an API that
+ *  names no versions. */
+function holding(after: () => void = () => {}, then: () => void = () => {}, older = false) {
   let answer!: () => void;
   let read!: () => void;
   const patch = vi.spyOn(api, "patchSettings").mockImplementation(
@@ -93,7 +95,11 @@ function holding(after: () => void = () => {}) {
       new Promise((resolve) => {
         answer = () => {
           after();
-          resolve({ applied: Object.keys(changes), applies: {} });
+          const versions = Object.fromEntries(
+            Object.keys(changes).map((key) => [key, stored[key].updated_at]),
+          );
+          resolve({ applied: Object.keys(changes), applies: {}, ...(older ? {} : { versions }) });
+          then();
         };
       }),
   );
@@ -311,75 +317,141 @@ describe("another leaf that is not served as it was sent", () => {
   });
 });
 
-describe("a save that could not be read back", () => {
+describe("the version of the next edit", () => {
   const typed = ["typed", "in", "test"].join("-");
   const LOCAL = { ...EMPTY_SERVER, command: "run", auth_token: SECRET_MASK, auth_token_source: "ui" };
   const NEW = { ...EMPTY_SERVER, command: "new" };
-  /** What the API adds to a server the console sent without a declaration. */
-  const DUMPED = {
-    call_timeout_seconds: null, sample_mount: "", work_dir: "", error_patterns: [], roles: [],
-    sample_open: { open_tool: "", path_argument: "", program_arguments: [] },
-    reads_staged_sample: false, trusts_served_declaration: false, tool_facts: { "": "changes" },
-    credential_bootstrap: null, default_effects: null,
-  };
+  type Map = Record<string, object>;
+  const relabel = (name: string) => (held: Map) => ({ ...held, [name]: { ...held[name], label: "Again" } });
 
-  /** The versions the next save of `key` is sent over, after `sent` was saved
-   *  unread and the store then held `read`. */
-  async function nextVersion(key: string, sent: unknown, read: unknown, next: (held: never) => unknown) {
-    const save = holding(() => {
-      stored[key] = setting(read, { updated_at: "v2" });
-    });
+  /** Saves `sent`, which the API serves as `served`, with the read after it
+   *  failing, and saves an edit of `name` then. `theirs` is what somebody else
+   *  stored in between. The version sent, and the one stored by then. */
+  async function twice(key: string, name: string, sent: Map, served: Map, theirs?: Map) {
+    const save = holding(
+      () => {
+        stored[key] = setting(served, { updated_at: "v2" });
+      },
+      () => {
+        if (theirs) stored[key] = setting(theirs, { updated_at: "v3" });
+      },
+    );
     await stage(key, sent);
     await save.apply();
     await save.answerUnread();
-    await stage(key, next(ctx.values[key].value as never));
+    await stage(key, relabel(name)(ctx.values[key].value as Map));
     await save.apply();
-    return (save.patch.mock.calls[1][1] as Record<string, string>)[key];
+    const versions = save.patch.mock.calls[1][1] as Record<string, string>;
+    return { sent: versions[key], stored: stored[key].updated_at };
   }
-  const relabel = (name: string) => (held: Record<string, object>) => ({
-    ...held,
-    [name]: { ...held[name], label: "Again" },
-  });
 
-  it.each<[string, string, unknown, unknown, string]>([
+  const PATTERN = { pattern: "not found" };
+  const GRANT = { trusts_served_declaration: true, trust_granted_for: "run" };
+  it.each<[string, string, string, Map, Map]>([
     [
-      "a typed token and environment value", SERVERS,
+      "a typed token and environment value", SERVERS, "local",
       { local: { ...LOCAL, auth_token: typed, env: { A: typed } } },
-      { local: { ...LOCAL, env: { A: SECRET_MASK } } }, "local",
-    ],
-    ["a new server", SERVERS, { local: LOCAL, mine: NEW }, { local: LOCAL, mine: { ...NEW, ...DUMPED } }, "mine"],
-    [
-      "a source without a key", SOURCES,
-      { one: { label: "One", api_key: SECRET_MASK }, new: { label: "New" } },
-      { one: { label: "One", api_key: SECRET_MASK }, new: { label: "New", api_key: null } }, "new",
+      { local: { ...LOCAL, env: { A: SECRET_MASK } } },
     ],
     [
-      "an arm's typed key", ARMS,
-      { big: { model: "m", api_key: typed } }, { big: { model: "m", api_key: SECRET_MASK } }, "big",
+      "a credential among the arguments", SERVERS, "local",
+      { local: { ...LOCAL, args: ["--token", typed] } }, { local: { ...LOCAL, args: ["--token", SECRET_MASK] } },
     ],
-  ])("is known again by what the API makes of %s", async (_what, key, sent, read, name) => {
-    expect(await nextVersion(key, sent, read, relabel(name) as never)).toBe("v2");
+    ["a new server", SERVERS, "mine", { mine: NEW }, { mine: { ...NEW, roles: [], tool_facts: { "": "changes" } } }],
+    [
+      "a trusted server whose launch was edited", SERVERS, "local",
+      { local: { ...LOCAL, ...GRANT, command: "walk" } },
+      { local: { ...LOCAL, command: "walk", trusts_served_declaration: false } },
+    ],
+    [
+      "an error pattern without its optional fields", SERVERS, "local",
+      { local: { ...LOCAL, error_patterns: [PATTERN] } },
+      { local: { ...LOCAL, error_patterns: [{ ...PATTERN, code: "tool_failed", applies_to: ["answer"] }] } },
+    ],
+    [
+      "an agent switched to a role with a tab", DEFINITIONS, "ahmet",
+      { ahmet: { ...AHMET, role: "static" } }, { ...BUILTINS, ahmet: { ...AHMET, role: "static", tab: "static" } },
+    ],
+    ["a source without a key", SOURCES, "new", { new: { label: "New" } }, { new: { label: "New", api_key: null } }],
+    ["an arm's typed key", ARMS, "big", { big: { model: "m", api_key: typed } }, { big: { model: "m", api_key: SECRET_MASK } }],
+  ])("is the one the save left, for %s", async (_what, key, name, sent, served) => {
+    expect(await twice(key, name, sent, served)).toEqual({ sent: "v2", stored: "v2" });
   });
 
-  it.each<[string, string, unknown, unknown, string]>([
-    ["one field sent differs", SERVERS, { local: LOCAL, mine: NEW }, { local: LOCAL, mine: { ...NEW, ...DUMPED, command: "other" } }, "mine"],
-    ["an entry was added", SERVERS, { local: LOCAL, mine: NEW }, { local: LOCAL, mine: { ...NEW, ...DUMPED }, more: NEW }, "mine"],
-    ["an entry is gone", SERVERS, { local: LOCAL, mine: NEW }, { mine: { ...NEW, ...DUMPED } }, "mine"],
-    ["a field beyond those sent is set", SERVERS, { local: LOCAL, mine: NEW }, { local: LOCAL, mine: { ...NEW, ...DUMPED, roles: ["intel"] } }, "mine"],
+  const EFFECTS = { executes: "no" };
+  it.each<[string, string, string, Map, Map]>([
+    ["cleared what a server ships", SERVERS, "local", { local: { ...LOCAL, command: "walk" } }, { local: { ...LOCAL, command: "walk", roles: [] } }],
     [
-      "a shipped tool was removed", SERVERS, { local: LOCAL, mine: NEW },
-      { local: LOCAL, mine: { ...NEW, ...DUMPED, tool_facts: { "": "changes", strings: null } } }, "mine",
+      "said that a tool does not reach the network", SERVERS, "local",
+      { local: { ...LOCAL, tool_facts: { strings: { effects: EFFECTS } } } },
+      { local: { ...LOCAL, tool_facts: { strings: { effects: { ...EFFECTS, network: false } } } } },
     ],
     [
-      "a source that is on when it does not say was turned off", SOURCES,
-      { one: { label: "First", api_key: null } }, { one: { label: "First", api_key: null, enabled: false } }, "one",
+      "emptied a source's threshold", SOURCES, "one",
+      { one: { label: "First", api_key: null } }, { one: { label: "First", api_key: null, malicious_when: [] } },
     ],
     [
-      "a key was cleared", ARMS,
-      { big: { model: "m", api_key: typed } }, { big: { model: "m", api_key: null } }, "big",
+      "turned off an arm's count of reasoning tokens", ARMS, "big",
+      { big: { model: "n", api_key: null } }, { big: { model: "n", api_key: null, count_reasoning_tokens: false } },
     ],
-  ])("is somebody else's change when %s", async (_what, key, sent, read, name) => {
-    expect(await nextVersion(key, sent, read, relabel(name) as never)).toBe("v1");
+    [
+      "cleared an agent's tab", DEFINITIONS, "ahmet",
+      { ahmet: { ...AHMET, role: "static" } }, { ...BUILTINS, ahmet: { ...AHMET, role: "static", tab: null } },
+    ],
+    [
+      "replaced a typed credential", SERVERS, "local",
+      { local: { ...LOCAL, auth_token: typed } }, { local: LOCAL },
+    ],
+  ])("is not the stored one when somebody else %s", async (_what, key, name, sent, theirs) => {
+    // Sent over the version the save left, which the API refuses.
+    expect(await twice(key, name, sent, sent, theirs)).toEqual({ sent: "v2", stored: "v3" });
+  });
+
+  it("stays the one the save left when the read brings somebody else's", async () => {
+    const save = holding(
+      () => {
+        stored["core.n"] = setting(8, { updated_at: "v2" });
+      },
+      () => {
+        stored["core.n"] = setting(5, { updated_at: "v3" });
+      },
+    );
+    await stage("core.n", 8);
+    await save.apply();
+    await stage("core.n", 9);
+    await save.answer();
+    await save.read();
+    await save.apply();
+    expect(save.patch.mock.calls[1].slice(0, 2)).toEqual([{ "core.n": 9 }, { "core.n": "v2" }]);
+
+    // One made over what was read is one over that.
+    await save.answer();
+    await save.read();
+    await stage("core.n", 10);
+    await save.apply();
+    expect(save.patch.mock.calls[2][1]).toEqual({ "core.n": "v3" });
+  });
+
+  it.each([
+    ["read", "v2"],
+    ["not read", "v1"],
+  ])("is the one the page has where the API names none, the values being %s", async (read, version) => {
+    const save = holding(
+      () => {
+        stored["core.n"] = setting(8, { updated_at: "v2" });
+      },
+      undefined,
+      true,
+    );
+    await stage("core.n", 8);
+    await save.apply();
+    if (read === "read") {
+      await save.answer();
+      await save.read();
+    } else await save.answerUnread();
+    await stage("core.n", 9);
+    await save.apply();
+    expect(save.patch.mock.calls[1][1]).toEqual({ "core.n": version });
   });
 });
 

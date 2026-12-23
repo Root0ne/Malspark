@@ -9,8 +9,8 @@
  *
  * Held as typed until the read, which brings them masked: a credential in a
  * server's `args`, a URL's user info and query values, and the values of an
- * open mapping. A save of one that could not be read back is not known again
- * by `isSavedRead`, so the next edit of that setting is refused as a conflict.
+ * open mapping. Nothing here says which version is stored: the answer to the
+ * save does (`PatchResult.versions`).
  */
 
 import {
@@ -20,7 +20,6 @@ import {
   type DefinitionMap,
   type StagedDefinitionMap,
 } from "./agentStaging";
-import { deepEqual } from "./deepEqual";
 import { SECRET_MASK } from "./recordRows";
 import type { CatalogEntry, SettingValue } from "@/types/settings";
 
@@ -102,7 +101,7 @@ export function editOverSaved(key: string, edit: unknown, sent: unknown): unknow
 }
 
 /** The value of a leaf once `sent` was saved over `held`, as the API will serve it. */
-export function servedValue(entry: CatalogEntry | undefined, sent: unknown, held: unknown): unknown {
+function servedValue(entry: CatalogEntry | undefined, sent: unknown, held: unknown): unknown {
   const value = savedValue(entry, sent, held);
   const field = entry && ENTRY_CREDENTIAL[entry.key];
   if (!field || sent === null || !isFields(value)) return value;
@@ -116,7 +115,7 @@ export function servedValue(entry: CatalogEntry | undefined, sent: unknown, held
 }
 
 /** `held` once `sent` was saved over it. Its version is still the one from
- *  before the save: only a read brings the new one. */
+ *  before the save, which the answer to the save replaces. */
 export function savedSetting(
   entry: CatalogEntry | undefined,
   sent: unknown,
@@ -127,71 +126,4 @@ export function savedSetting(
     value: servedValue(entry, sent, held.value),
     source: sent === null ? "default" : "ui",
   };
-}
-
-/** What a field that is left out says, where that is not empty, `null` or
- *  false. The mark (`""`) is of a server's tool declarations. */
-const LEFT_OUT: Readonly<Fields> = {
-  enabled: true,
-  attck_techniques: true,
-  auth_token_source: "default",
-  "": "changes",
-};
-
-/** Fields keyed by a name somebody chose: each name says something, a `null`
- *  one too. */
-const BY_NAME: ReadonlySet<string> = new Set(["env", "tool_facts", "chunk_boundary"]);
-
-/** Whether a field says no more than leaving it out would. */
-function saysNothing(name: string, value: unknown): boolean {
-  if (name in LEFT_OUT) return value === LEFT_OUT[name];
-  if (value === null || value === undefined || value === false || value === "") return true;
-  if (Array.isArray(value)) return value.length === 0;
-  if (!isFields(value)) return false;
-  // The only block that is served whole when nothing is said in it.
-  if (name === "sample_open") return Object.entries(value).every(([k, v]) => saysNothing(k, v));
-  return Object.entries(value).every(([k, v]) => k === "" && saysNothing(k, v));
-}
-
-/** Whether two records say the same: every field on both sides is equal, and
- *  one that only one side names says nothing. */
-function sameRecord(a: Fields, b: Fields, byName = false): boolean {
-  return [...new Set([...Object.keys(a), ...Object.keys(b)])].every((name) => {
-    if (!(name in a) || !(name in b)) {
-      return (!byName || name === "") && saysNothing(name, name in a ? a[name] : b[name]);
-    }
-    return sameField(name, a[name], b[name]);
-  });
-}
-
-function sameField(name: string, sent: unknown, read: unknown): boolean {
-  // An operator's tick is sent as "" and served as the launch it holds for.
-  if (name === "trust_granted_for" && sent === "" && typeof read === "string") return true;
-  if (Array.isArray(sent) && Array.isArray(read)) {
-    return (
-      sent.length === read.length && sent.every((one, i) => sameField("", one, read[i]))
-    );
-  }
-  if (isFields(sent) && isFields(read)) return sameRecord(sent, read, BY_NAME.has(name));
-  return deepEqual(sent, read);
-}
-
-/**
- * Whether `read` is what a save left stored, rather than somebody else's
- * change since. `saved` is the save in the form it is served in
- * (`servedValue`).
- *
- * The API serves a map's entry with the fields the console did not name, so
- * the entries of a map are compared field by field. A credential is the mask
- * on both sides: one that was replaced since reads the same, and an edit that
- * sends the mask keeps it.
- */
-export function isSavedRead(key: string, saved: unknown, read: unknown): boolean {
-  const map = key === AGENT_DEFINITIONS_KEY || key in ENTRY_CREDENTIAL;
-  if (!map || !isFields(saved) || !isFields(read)) return deepEqual(saved, read);
-  const names = Object.keys(saved);
-  return (
-    names.length === Object.keys(read).length &&
-    names.every((name) => name in read && sameField("", saved[name], read[name]))
-  );
 }

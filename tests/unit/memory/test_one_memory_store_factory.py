@@ -918,7 +918,7 @@ class TestOneMapOfMovedKeys:
 
         async def _save(self: Any, changes: dict[str, Any], **_kw: Any) -> Any:
             saved.update(changes)
-            return SimpleNamespace(applied=sorted(changes), applies={})
+            return SimpleNamespace(applied=sorted(changes), applies={}, versions={})
 
         with (
             patch.object(settings_module, "_unprobed_models_in", AsyncMock(return_value=[])),
