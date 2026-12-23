@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { buttonClass } from "@/components/ui/Button";
 import { api } from "@/lib/api";
 import { getErrorMessage } from "@/lib/errors";
+import { countLabel } from "@/lib/report-utils";
 import { SettingsValidationError } from "@/types/settings";
 import type { PatchResult } from "@/types/settings";
 import { usableFields } from "./declarationFields";
@@ -108,10 +109,19 @@ export default function ImportDialog({ onClose }: { onClose: () => void }) {
     setResult(null);
     try {
       const parsedDoc = await parseImportFile(file);
+      // Compared with what the server holds now: a value staged here is not in
+      // effect, and one another admin saved since the page loaded is.
+      const stored = await ctx.reload();
+      if (!stored) {
+        setReadError(
+          "The settings in effect could not be read, so the file was not compared with them. Choose it again to retry."
+        );
+        return;
+      }
       const currentValues: Record<string, unknown> = {};
       if (typeof parsedDoc.values === "object" && parsedDoc.values !== null) {
         for (const key of Object.keys(parsedDoc.values as Record<string, unknown>)) {
-          currentValues[key] = ctx.effectiveValue(key);
+          currentValues[key] = stored[key]?.value;
         }
       }
       setDoc(parsedDoc);
@@ -128,6 +138,8 @@ export default function ImportDialog({ onClose }: { onClose: () => void }) {
     }
   };
 
+  /** What the import left out or changed on its way in, in the API's words. */
+  const warnings = Object.entries(result?.warnings ?? {});
   const totalKeys =
     doc && typeof doc.values === "object" && doc.values !== null
       ? Object.keys(doc.values as Record<string, unknown>).length
@@ -208,6 +220,10 @@ export default function ImportDialog({ onClose }: { onClose: () => void }) {
             type="file"
             accept=".json"
             className="text-xs text-text-secondary"
+            // Cleared as it opens, so the same file, corrected, can be chosen again.
+            onClick={(e) => {
+              e.currentTarget.value = "";
+            }}
             onChange={(e) => {
               const file = e.target.files?.[0];
               if (file) void handleFile(file);
@@ -226,6 +242,18 @@ export default function ImportDialog({ onClose }: { onClose: () => void }) {
             <div className="text-xs text-status-green mt-3" role="status">
               {appliesSummary(result.applies, result.applied.length)}
             </div>
+            {warnings.length > 0 && (
+              <div className="text-xs text-status-orange mt-3">
+                <p>Imported with {countLabel(warnings.length, "note")}:</p>
+                <ul className="mt-1 space-y-1">
+                  {warnings.map(([key, message]) => (
+                    <li key={key} className="break-words">
+                      {key}: {message}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             <div className="flex gap-3 mt-4 pt-3 border-t border-border">
               <button
                 type="button"

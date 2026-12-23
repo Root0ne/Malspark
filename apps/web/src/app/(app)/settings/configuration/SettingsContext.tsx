@@ -2,7 +2,9 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { usePathname } from "next/navigation";
+import { guardLeaving } from "@/lib/leaveGuard";
 import type { CatalogEntry, SettingValue } from "@/types/settings";
+import { buttonClass } from "@/components/ui/Button";
 import CurrentPasswordDialog from "./CurrentPasswordDialog";
 import { useSettings } from "./useSettings";
 
@@ -100,14 +102,17 @@ export function SettingsProvider({
     });
   }, []);
 
+  /* Staged edits, and boxes holding text that is not a value yet, live as long
+   * as this provider: every page outside the settings unmounts it. Held anew
+   * per page, because Back restores the entry the guard was held on. */
+  const dirty = Object.keys(s.pending).length > 0 || Object.keys(unreadInputs).length > 0;
   useEffect(() => {
-    const dirty = Object.keys(s.pending).length > 0;
-    const handler = (e: BeforeUnloadEvent) => {
-      if (dirty) e.preventDefault();
-    };
-    window.addEventListener("beforeunload", handler);
-    return () => window.removeEventListener("beforeunload", handler);
-  }, [s.pending]);
+    if (!dirty) return;
+    return guardLeaving({
+      loses: (path) => path !== "/settings" && !path.startsWith("/settings/"),
+      message: "Your changes to the settings have not been applied. Leave this page and lose them?",
+    });
+  }, [dirty, pathname]);
 
   const effectiveValue = useCallback(
     (key: string) => effectiveValueOf(key, s.values, s.pending),
@@ -200,16 +205,28 @@ export function SettingsProvider({
       </div>,
     );
   }
-  if (gated && s.loadError) {
-    return wrap(
-      <div className="text-sm text-status-red" role="alert">
-        {s.loadError}
-      </div>,
-    );
-  }
-  if (gated && !s.schema) return wrap(null);
+  // A refresh that failed leaves the page as it was, staged edits included:
+  // only a schema that was never read leaves nothing to show.
+  const failed = gated && s.loadError && (
+    <div className="mb-4 flex flex-wrap items-center gap-3 text-sm text-status-red" role="alert">
+      <span>
+        {s.schema
+          ? `The settings could not be read again (${s.loadError}). The values shown may be out of date.`
+          : s.loadError}
+      </span>
+      <button type="button" className={buttonClass("secondary", "sm")} onClick={() => void s.reload()}>
+        Try again
+      </button>
+    </div>
+  );
+  if (gated && !s.schema) return wrap(failed || null);
 
-  return wrap(children);
+  return wrap(
+    <>
+      {failed}
+      {children}
+    </>,
+  );
 }
 
 /** The context where there is one (the console), else null (a guide step that

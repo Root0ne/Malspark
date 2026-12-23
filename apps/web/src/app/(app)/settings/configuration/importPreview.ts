@@ -31,8 +31,8 @@ export interface ImportPreview {
 /**
  * `entriesByKey` is the whole catalog, keyed by dotted key — the same map
  * `SettingsContextValue.entriesByKey` already carries. `currentValues` is
- * the *effective* value (staged wins over stored) of every key the document
- * mentions, keyed the same way; a key the document names that has no entry
+ * the *stored* value, the one in effect, of every key the document mentions,
+ * keyed the same way; a key the document names that has no entry
  * here reads as `undefined`, same as "unset".
  *
  * A secret always gets a line when it is present in the document: the API

@@ -117,6 +117,19 @@ export function mergeResetError(
   return previous ? `${previous}; ${line}` : line;
 }
 
+/**
+ * What is still staged after `sent` was saved: every key staged or changed
+ * while the save ran. The save's own values are gone from it, by identity
+ * first, since a composite value is compared field by field.
+ */
+export function stagedSince(pending: Pending, sent: Pending): Pending {
+  return Object.fromEntries(
+    Object.entries(pending).filter(
+      ([key, value]) => !(key in sent && (value === sent[key] || deepEqual(value, sent[key])))
+    )
+  );
+}
+
 /** What the page says when a save is refused over keys changed since it loaded them. */
 export function conflictMessage(keys: string[]): string {
   const one = keys.length === 1;
@@ -153,7 +166,15 @@ export function useSettings() {
    * Apply sends (`loadedVersions`). A ref: it is read at apply time and never
    * drawn. */
   const baseVersions = useRef<Record<string, string | null>>({});
+  /* What a save under way was sent with, and what is staged now, for the edits
+   * made while it runs. */
+  const sending = useRef<Pending | null>(null);
+  const staged = useRef<Pending>(pending);
+  useEffect(() => {
+    staged.current = pending;
+  }, [pending]);
 
+  /** Reads the schema and the values again; the values, or null if it failed. */
   const reload = useCallback(async () => {
     setLoading(true);
     setLoadError(null);
@@ -164,9 +185,11 @@ export function useSettings() {
       ]);
       setSchema(s);
       setValues(v.values);
+      return v.values;
     } catch (e) {
       if (isForbidden(e)) setForbidden(true);
       else setLoadError(getErrorMessage(e));
+      return null;
     } finally {
       setLoading(false);
     }
@@ -225,7 +248,13 @@ export function useSettings() {
   const stage = useCallback(
     (key: string, value: unknown) => {
       const entry = entries.get(key);
-      const saved = key in values ? values[key].value : entry?.default;
+      // While a save runs, the value it carries is the one an edit starts from.
+      const saved =
+        sending.current && key in sending.current
+          ? sending.current[key]
+          : key in values
+            ? values[key].value
+            : entry?.default;
       const revert = !entry?.secret && deepEqual(value, saved);
       baseVersions.current = revert
         ? withoutBaseVersions(baseVersions.current, [key])
@@ -303,6 +332,7 @@ export function useSettings() {
       password = answer;
     }
     setSaving(true);
+    sending.current = pending;
     setErrors({});
     setActionError(null);
     try {
@@ -312,11 +342,31 @@ export function useSettings() {
         password
       );
       setLastResult(res);
-      baseVersions.current = withoutBaseVersions(baseVersions.current, Object.keys(pending));
-      setPending({});
-      await reload();
+      // An edit made while the save ran was not in it: it stays staged, over
+      // the value just saved, whose version the reload below brings.
+      const sent = Object.keys(pending);
+      baseVersions.current = withoutBaseVersions(baseVersions.current, sent);
+      setPending((now) => stagedSince(now, pending));
+      sending.current = null;
+      const read = await reload();
+      if (read) {
+        const again = sent.filter((key) => key in staged.current);
+        baseVersions.current = loadedVersions(staged.current, read, {
+          ...withoutBaseVersions(baseVersions.current, again),
+        });
+      }
       return res;
     } catch (e) {
+      sending.current = null;
+      // An edit back to the stored value was one only over the refused save.
+      setPending((now) =>
+        Object.fromEntries(
+          Object.entries(now).filter(
+            ([key, value]) =>
+              value === pending[key] || !(key in values) || !deepEqual(value, values[key].value)
+          )
+        )
+      );
       if (e instanceof SettingsConflictError) {
         // Saved over, the change would drop what another writer stored since
         // this page loaded the key: its edit is dropped, the key reloaded,
