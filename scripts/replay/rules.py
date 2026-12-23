@@ -1434,7 +1434,7 @@ def _degradation(
     A stored reason that is the operator's choice (``pipeline.operator_choice``)
     is moved to the choices, as the judge node now lists it, and named.
     """
-    from malspark.pipeline.nodes import informational_reasons_in_force
+    from malspark.pipeline.nodes import informational_reasons
     from malspark.pipeline.operator_choice import SampleFacts, split_operator_choices
     from malspark.pipeline.outcome import corrected_reasons
     from malspark.pipeline.triage_pack import run_is_degraded
@@ -1459,7 +1459,7 @@ def _degradation(
         failures=tuple(run.ledger),
     )
     degraded = run_is_degraded(
-        grounded, informational=informational_reasons_in_force(run.isrs), facts=facts
+        grounded, informational=informational_reasons(run.isrs, grounded), facts=facts
     )
     degraded = degraded or bool(decided)
     if stored.get("degraded_mode") and not stored_reasons and not moved:

@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from malspark.pipeline.nodes import _written_report
+from malspark.pipeline.nodes import _written_report, informational_reasons
 from malspark.reporting.models import (
     FileHashes,
     KeyFinding,
@@ -44,9 +44,19 @@ def test_a_look_alike_of_a_recorded_host_is_rendered(layout: str) -> None:
     assert "rendering failed" not in HtmlRenderer(layout=layout).render(report)
 
 
+@pytest.mark.parametrize("recorded", ["\u0130x.example", "\u0130x.example".lower()])
+def test_a_recorded_host_with_a_dotted_capital_is_never_printed_live(recorded: str) -> None:
+    host = "\u0130x.example"
+    report = _report(executive_summary=f"It contacts {host} first.")
+    report.network = NetworkIOCs(domains=[NetworkDomain(fqdn=recorded)])
+    said = MarkdownRenderer().render(report)
+    assert host.replace(".", "[.]") in said
+    assert host not in said and recorded not in said
+
+
 def test_a_report_that_renders_is_written_as_before_and_records_nothing() -> None:
     report = _report()
-    assert _written_report(report) == MarkdownRenderer().render(report)
+    assert _written_report(report) == (MarkdownRenderer().render(report), [])
     assert report.degradation_reasons == []
 
 
@@ -61,12 +71,14 @@ def test_a_section_whose_addresses_cannot_be_told_is_written_by_the_strict_rule(
         return unlinked(text, keep)
 
     monkeypatch.setattr(markdown, "_hand_links_unlinked", _one_section_fails)
-    report = _report()
-    said = _written_report(report)
+    report = _report(run_summary={"degraded_mode": False, "degradation_reasons": ["one"]})
+    said, notes = _written_report(report)
     assert "Beacons to" in said and "could not be told from its other text (KeyError)" in said
     assert HOST not in said and "http://" not in said
     (reason,) = report.degradation_reasons
-    assert "section(s) of the Markdown report" in reason
+    assert "section(s) of the Markdown report" in reason and notes == [reason]
+    assert report.run_summary == {"degraded_mode": False, "degradation_reasons": ["one", reason]}
+    assert informational_reasons({}, [reason]) == [reason]
 
 
 def test_a_report_that_cannot_be_rendered_is_written_as_the_plain_page(
@@ -77,13 +89,14 @@ def test_a_report_that_cannot_be_rendered_is_written_as_the_plain_page(
 
     monkeypatch.setattr(MarkdownRenderer, "render", _boom)
     report = _report()
-    said = _written_report(report)
+    said, notes = _written_report(report)
     assert "Verdict: Malware" in said and "a" * 64 in said and "ev\\_0001" in said
     assert "Beacons to evil-site[.]example" in said
     assert HOST not in said and "http://" not in said and "ops@" not in said
     assert "\\<b\\>" in said
     (reason,) = report.degradation_reasons
-    assert "(KeyError)" in reason and HOST not in reason
+    assert "(KeyError)" in reason and HOST not in reason and notes == [reason]
+    assert informational_reasons({}, [reason]) == [reason]
 
 
 def test_a_part_the_plain_page_cannot_read_costs_no_other_part() -> None:
@@ -132,7 +145,15 @@ async def test_the_node_returns_the_plain_page_and_records_it(
 
     assert "report_error" not in result
     assert result["malware_report_markdown"].startswith("# Malware analysis report")
-    assert any(
-        "could not be rendered (KeyError)" in reason
-        for reason in result["malware_report"]["degradation_reasons"]
-    )
+    # Every surface a reader takes the limitations from, and no flag with them.
+    served = result["malware_report"]
+    for reasons in (
+        served["degradation_reasons"],
+        served["run_summary"]["degradation_reasons"],
+        result["run_summary"]["degradation_reasons"],
+        result["degradation_reasons"],
+    ):
+        assert sum("could not be rendered (KeyError)" in reason for reason in reasons) == 1
+    assert served["degraded_mode"] is False and "degraded_mode" not in result
+    assert not result["run_summary"].get("degraded_mode")
+    assert result["run_summary"]["elapsed_seconds"] == served["run_summary"]["elapsed_seconds"]

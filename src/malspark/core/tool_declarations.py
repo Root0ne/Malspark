@@ -71,7 +71,7 @@ import posixpath
 import re
 import shutil
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from functools import lru_cache, partial
 from pathlib import Path
@@ -947,32 +947,35 @@ class TechniqueField(BaseModel):
 
 
 # A whole number written with one kind of separator between its groups of digits.
+# No grouped number starts with a zero ("0,500" is a fraction), and one dot is
+# read as a decimal point, so dots separate groups only where there are two.
 _GROUPED_DIGITS_RE = re.compile(
-    r"[0-9]{1,3}(?P<mark>[,.'_ \u00a0\u2009\u202f\u2019])[0-9]{3}(?:(?P=mark)[0-9]{3})*"
+    r"[1-9][0-9]{0,2}(?:(?P<mark>[,'_ \u00a0\u2009\u202f\u2019])[0-9]{3}(?:(?P=mark)[0-9]{3})*"
+    r"|(?:\.[0-9]{3}){2,})"
 )
 
 
 def _written_count(text: str, name: str) -> int | None:
     """The count a text pattern's group ``name`` captured, its grouping separators left out.
 
-    ``None``, logged as a warning, for a text that is no whole number: a count
-    that cannot be read is not given, never zero.
+    ``None``, logged as a warning, for a text that is no whole number in plain
+    digits (a fraction, a sign, a word): a count that cannot be read is not
+    given, never zero and never a guess.
     """
     written = text.strip()
-    grouped = _GROUPED_DIGITS_RE.fullmatch(written)
-    if grouped is not None:
-        written = written.replace(grouped.group("mark"), "")
-    try:
-        return int(written)
-    except ValueError:
-        from malspark.core.logger import logger
+    if _GROUPED_DIGITS_RE.fullmatch(written):
+        written = re.sub(r"[^0-9]", "", written)
+    if written.isdecimal():
+        with suppress(ValueError):  # more digits than a number is read from
+            return int(written)
+    from malspark.core.logger import logger
 
-        logger.warning(
-            "A reputation answer's %s count is no number (%r); it is read as not given.",
-            name,
-            text[:40],
-        )
-        return None
+    logger.warning(
+        "A reputation answer's %s count is no number (%r); it is read as not given.",
+        name,
+        text[:40],
+    )
+    return None
 
 
 class ReputationFacts(BaseModel):

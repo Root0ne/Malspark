@@ -876,7 +876,9 @@ are informational while the analyst still has claims read
 (`nodes.informational_reasons_in_force`): they are listed in §13 with the
 other limitations and counted in the header's "Notes: … see §13" line, and
 they do not set `degraded_mode` (`triage_pack.run_is_degraded(reasons,
-informational=…)`). An answer none of whose claims was read, a failed stage
+informational=…)`). So are web requests whose address could not be read, further
+detonations not carried out, and a note on how the report's text was written
+(`nodes.informational_reasons`). An answer none of whose claims was read, a failed stage
 and any failed or missing tool still degrade the run; only the operator's
 choices (`pipeline.operator_choice`: a key never set, a server switched off, a
 tool a shared server withholds by policy) are listed apart and never do. The judge's RUN QUALITY

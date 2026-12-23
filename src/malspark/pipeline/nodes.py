@@ -4320,6 +4320,23 @@ def informational_reasons_in_force(isr_reports: Mapping[str, Any]) -> list[str]:
     return out
 
 
+def informational_reasons(isr_reports: Mapping[str, Any], reasons: Iterable[Any]) -> list[str]:
+    """Which of a run's recorded ``reasons`` are notes rather than a degraded run.
+
+    The answers' own (:func:`informational_reasons_in_force`), and those told
+    by their sentence: web requests whose address could not be read, further
+    detonations not carried out, and how the report's text was written. One
+    rule for the judge and for a stored run decided again. Raises what reading
+    the answers raises, so no caller takes a note for a loss unawares.
+    """
+    from malspark.pipeline.detonations import is_further_detonation_reason
+    from malspark.pipeline.sandbox_status import is_unread_addresses_reason
+
+    out = informational_reasons_in_force(isr_reports)
+    told = (is_unread_addresses_reason, is_further_detonation_reason, _is_writing_note)
+    return list(dict.fromkeys([*out, *(str(r) for r in reasons if any(is_(r) for is_ in told))]))
+
+
 def label_of(container: ServiceContainer, key: str) -> str:
     """The label an operator gave this agent, or its key. Never raises."""
     try:
@@ -4689,6 +4706,32 @@ def make_stage_agent_node(
 
         bound_agent: Any = None
 
+        def _not_answered(stopped: SpendCeilingStop) -> dict[str, Any]:
+            """The update of an analyst whose call the operator's spend ceiling did not admit.
+
+            Not a failed analyst: the stage says so, and the run's degradation
+            reason is the ceiling's own.
+            """
+            logger.warning("%s: not answered: %s.", agent_name, stopped)
+            _promoted = promoted_asks(agent)
+            return _closing(
+                {
+                    "reports": {
+                        agent_name: "",
+                        **{key: answer.to_text_summary() for key, answer in _promoted.items()},
+                    },
+                    "isr_reports": {agent_name: _empty_isr(agent_name), **_promoted},
+                    **_evidence_update(),
+                    **stage_record(
+                        stage,
+                        ran=True,
+                        agents=(agent_name,),
+                        agent_reasons={agent_name: f"not answered: {stopped}"},
+                        duration_ms=_elapsed_ms(),
+                    ),
+                }
+            )
+
         def _evidence_update() -> dict[str, Any]:
             """This agent's calls, drained, in the shape the state expects.
 
@@ -5004,28 +5047,7 @@ def make_stage_agent_node(
         except (AnalystError, LLMError, SpendCeilingStop) as e:
             stopped = _spend_stop_of(e)
             if stopped is not None:
-                # A call the operator's spend ceiling did not admit: not a failed
-                # analyst. The stage says so, and the run's degradation reason is
-                # the ceiling's own.
-                logger.warning("%s: not answered: %s.", agent_name, stopped)
-                _promoted = promoted_asks(agent)
-                return _closing(
-                    {
-                        "reports": {
-                            agent_name: "",
-                            **{key: answer.to_text_summary() for key, answer in _promoted.items()},
-                        },
-                        "isr_reports": {agent_name: _empty_isr(agent_name), **_promoted},
-                        **_evidence_update(),
-                        **stage_record(
-                            stage,
-                            ran=True,
-                            agents=(agent_name,),
-                            agent_reasons={agent_name: f"not answered: {stopped}"},
-                            duration_ms=_elapsed_ms(),
-                        ),
-                    }
-                )
+                return _not_answered(stopped)
             # Structured error event so Loki/Promtail
             # can aggregate ``event_type=analyst_error`` instead of regex-
             # scanning free-text. ``sample_hash`` is short-fingerprinted so
@@ -5073,6 +5095,9 @@ def make_stage_agent_node(
             if isinstance(e, FutureCancelled) and (job := current_job()) is not None:
                 # A cancelled job ends here; a call that cancelled itself is a crash.
                 job.check(f"while {agent_name} was analysing")
+            if (stopped := _spend_stop_of(e)) is not None:
+                # An error raised while the ceiling's refusal was being handled.
+                return _not_answered(stopped)
             logger.exception(
                 "%s analysis crashed with %s.",
                 agent_name,
@@ -7623,19 +7648,18 @@ def make_judge_node(
                         _degradation_reasons.append(_attribution)
             # Web requests the sandbox recorded under an address no reader can
             # take apart: a limitation, never a tentative verdict.
-            _address_notes = [
-                f"detonation {_name}: {_unread}" if _name else _unread
-                for _name, _report in _sandbox_reports
-                if (_unread := unread_addresses_reason(_report))
-            ]
-            _degradation_reasons.extend(r for r in _address_notes if r not in _degradation_reasons)
+            for _name, _report in _sandbox_reports:
+                _unread = unread_addresses_reason(_report)
+                if _unread:
+                    _unread = f"detonation {_name}: {_unread}" if _name else _unread
+                    if _unread not in _degradation_reasons:
+                        _degradation_reasons.append(_unread)
             # Further detonations agents asked for that were not carried out:
             # limitations, never a tentative verdict (``pipeline.detonations``).
             from malspark.pipeline.detonations import further_detonation_reasons
 
-            _detonation_notes = further_detonation_reasons(container)
             _degradation_reasons.extend(
-                r for r in _detonation_notes if r not in _degradation_reasons
+                r for r in further_detonation_reasons(container) if r not in _degradation_reasons
             )
             # A container we accept but cannot open. A .docm reaches here
             # legitimately — macro documents are among the commonest Windows
@@ -7789,12 +7813,9 @@ def make_judge_node(
                     failures=_sample_facts.failures,
                     without_reads=container.server_without_reads(),
                 )
-            _informational: list[str] = []
+            _informational = informational_reasons({}, _degradation_reasons)
             with suppress(Exception):
-                _informational = informational_reasons_in_force(isr_reports)
-            _informational.extend(
-                r for r in (*_address_notes, *_detonation_notes) if r not in _informational
-            )
+                _informational = informational_reasons(isr_reports, _degradation_reasons)
             _degraded_mode = run_is_degraded(
                 _degradation_reasons, informational=_informational, facts=_sample_facts
             )
@@ -8396,13 +8417,26 @@ def hold_the_report_in_progress(container: Any, report: Any) -> None:
         logger.debug("report_node: the report in progress was not held (%s).", exc)
 
 
-def _written_report(report: Any) -> str:
-    """The report's Markdown, whatever a value in it does to the writing of it.
+# How the sentences of :func:`_written_report` open.
+_WRITING_NOTE_RE = re.compile(
+    r"The addresses in \d+ section\(s\) of the Markdown report could not be told "
+    r"|The Markdown report could not be rendered \("
+)
+
+
+def _is_writing_note(reason: Any) -> bool:
+    """Whether ``reason`` says how the report's text was written: nothing the verdict rests on."""
+    return _WRITING_NOTE_RE.match(str(reason or "")) is not None
+
+
+def _written_report(report: Any) -> tuple[str, list[str]]:
+    """The report's Markdown, whatever a value in it does to the writing of it, and what to say.
 
     A section whose addresses cannot be made inert by their kind is written by
     the strict rule (``MarkdownRenderer``); a report that cannot be rendered at
     all is written as the plain page (``renderers.plain``). Either is recorded
-    among the report's degradation reasons, by the failure's class.
+    among the reasons of the report and of its run summary, by the failure's
+    class, and returned for the run's own channels.
     """
     from malspark.reporting.renderers import MarkdownRenderer
     from malspark.reporting.renderers.plain import plain_report
@@ -8424,9 +8458,21 @@ def _written_report(report: Any) -> str:
             f"The Markdown report could not be rendered ({type(exc).__name__}) and is written "
             "as a plain page of its main facts; the JSON report holds every section."
         )
-    if said and said not in report.degradation_reasons:
-        report.degradation_reasons.append(said)
-    return markdown
+    if not said:
+        return markdown, []
+    report.degradation_reasons = with_reasons(report.degradation_reasons, [said])
+    if report.run_summary:
+        report.run_summary = _summary_with_reasons(report.run_summary, [said])
+    _limitations_as_recorded(report)
+    return markdown, [said]
+
+
+def _summary_with_reasons(summary: Mapping[str, Any], added: Sequence[str]) -> dict[str, Any]:
+    """``summary`` with ``added`` among its degradation reasons, its degraded flag as it was."""
+    return {
+        **summary,
+        "degradation_reasons": with_reasons(summary.get("degradation_reasons"), added),
+    }
 
 
 def make_report_node(
@@ -9398,7 +9444,7 @@ def make_report_node(
         # published" over four published techniques, carried no section
         # naming the twenty it did not publish, and gave the judge stage's
         # clock as the run's.
-        markdown = _written_report(report)
+        markdown, _writing_notes = _written_report(report)
 
         logger.info(
             "report_node: built MalwareReport (verdict=%s, severity=%s, "
@@ -9430,12 +9476,21 @@ def make_report_node(
         # skipped the RunSummaryBuilder and the column is legitimately null.
         if _state_summary:
             result["run_summary"] = {**(state.get("run_summary") or {}), **_state_summary}
+        if _writing_notes and (state.get("run_summary") or _state_summary):
+            result["run_summary"] = _summary_with_reasons(
+                result.get("run_summary") or state.get("run_summary") or {}, _writing_notes
+            )
         if _static_summary:
             # The state's own flag and reasons, its own first, on the channels
             # the judge node writes them to, for every reader after this node.
             result["degraded_mode"] = True
             result["degradation_reasons"] = with_reasons(
                 state.get("degradation_reasons"), _static_reasons
+            )
+        if _writing_notes:
+            # A limitation of the text alone: the degraded flag stays as it is.
+            result["degradation_reasons"] = with_reasons(
+                result.get("degradation_reasons", state.get("degradation_reasons")), _writing_notes
             )
         if own:
             result["stage_results"] = own

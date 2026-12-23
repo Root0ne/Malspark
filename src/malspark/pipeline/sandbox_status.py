@@ -161,6 +161,30 @@ def launcher_attribution_reason(report: Any) -> str | None:
     )
 
 
+# How a reason that says the run has no sandbox observation opens, whichever of
+# its writers wrote it (the run's, the analyst's that reads the report, the
+# skipped analysts'). A reason that only mentions the sandbox does not.
+_NO_SANDBOX_RE = re.compile(r"(?:analysts skipped \()?no sandbox\b", re.IGNORECASE)
+
+
+def says_no_sandbox(reason: Any) -> bool:
+    """Whether ``reason`` says why the run has no sandbox observation."""
+    return _NO_SANDBOX_RE.match(str(reason or "").strip()) is not None
+
+
+# The sentence of :func:`unread_addresses_reason`, as the run lists it: its own,
+# or a further detonation's with the detonation named first.
+_UNREAD_ADDRESSES_RE = re.compile(
+    r"(?:detonation \S+: )?the address of \d+ web requests? "
+    r"in the sandbox report could not be read: "
+)
+
+
+def is_unread_addresses_reason(reason: Any) -> bool:
+    """Whether ``reason`` is the one :func:`unread_addresses_reason` writes."""
+    return _UNREAD_ADDRESSES_RE.match(str(reason or "")) is not None
+
+
 def unread_addresses_reason(report: Any) -> str | None:
     """The limitation where the sandbox recorded web requests whose address cannot be read.
 

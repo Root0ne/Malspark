@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from malspark.pipeline.nodes import informational_reasons
 from malspark.pipeline.sandbox_status import unread_addresses_reason
 from malspark.providers.sandbox.readers import required_reader
 from malspark.providers.sandbox_tools import sandbox_channels
@@ -80,6 +81,13 @@ def test_the_run_says_how_many_addresses_were_not_read() -> None:
     assert TRIAGE_UNREAD_URLS_CHANNEL in said and "evil" not in said
     one = unread_addresses_reason(sandbox_document(_read(_with_requests(UNREADABLE[:1]))))
     assert one is not None and "the address of 1 web request in" in one
+
+
+def test_it_is_a_note_wherever_a_run_s_reasons_are_read() -> None:
+    said = unread_addresses_reason(sandbox_document(_read(_with_requests(UNREADABLE))))
+    one = unread_addresses_reason(sandbox_document(_read(_with_requests(UNREADABLE[:1]))))
+    notes = [said, one, f"detonation d2: {said}"]
+    assert informational_reasons({}, [*notes, "no sandbox ran"]) == notes
 
 
 def test_a_report_with_none_says_nothing() -> None:

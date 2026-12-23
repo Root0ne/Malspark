@@ -53,6 +53,22 @@ def test_each_look_alike_letter_is_read_as_the_kind_it_matched() -> None:
     assert read(f"a{LONG_S}k@mail.example") == f"a{LONG_S}k[@]mail[.]example"
 
 
+@pytest.mark.parametrize("found", ["{}x.example", "{}X.EXAMPLE"])
+@pytest.mark.parametrize("letter", [DOTTED, DOTTED.lower(), DOTLESS, "i"])
+@pytest.mark.parametrize("recorded", [f"{DOTTED}x.example", f"{DOTTED}x.example".lower()])
+def test_a_recorded_value_with_a_dotted_capital_matches_every_way_it_is_written(
+    recorded: str, letter: str, found: str
+) -> None:
+    text = found.format(letter)
+    assert defang_text(f"to {text}.", [(recorded, "domain")]) == f"to {text.replace('.', '[.]')}."
+
+
+@pytest.mark.parametrize("found", ["stra\u00dfe.example", "STRA\u1e9eE.EXAMPLE"])
+def test_a_recorded_sharp_s_matches_itself_and_its_capital(found: str) -> None:
+    said = defang_text(f"to {found}.", [("stra\u00dfe.example", "domain")])
+    assert said == f"to {found.replace('.', '[.]')}."
+
+
 def test_a_look_alike_scheme_leaves_no_live_host() -> None:
     url = f"http{LONG_S}://evil.example/x"
     assert defang(url, "url") == "hxxps://evil[.]example/x"
@@ -93,6 +109,15 @@ class TestTheStrictRule:
             ("evil\u3002example", "evil[.]example"),
             ("evil&#46;example", "evil&amp;#46;example"),
             ("[x](//evil.example)", "[x] (//evil[.]example)"),
+            ("[.](//2130706433/x)", "[[.]] (//2130706433/x)"),
+            ("[:](//localhost/x)", "[:] (//localhost/x)"),
+            ("[:]: //localhost/x", "[:] : //localhost/x"),
+            ("[x]: \\//2130706433/p", "[x] : \\//2130706433/p"),
+            ("[x]: /\\/localhost", "[x] : /\\/localhost"),
+            ("[x]: http:2130706433/p", "[x] : http:2130706433/p"),
+            ("[x]: http:\\//localhost/p", "[x] : http:\\//localhost/p"),
+            ("[:]:ftp:2130706433/p", "[:] :ftp:2130706433/p"),
+            ("> [x]:\n> //localhost/p", "> [x] :\n> //localhost/p"),
             ("It ended. Then: nothing.", "It ended. Then: nothing."),
         ],
     )
@@ -103,6 +128,9 @@ class TestTheStrictRule:
         assert inert_text("hxxp://a[.]example b[@]c[.]example") == (
             "hxxp[:]//a[.]example b[@]c[.]example"
         )
+        for rest_of_an_address in ("[:]:1", "fe80[:]:1", "2001[:]db8[:]:a:"):
+            assert inert_text(rest_of_an_address) == rest_of_an_address
 
     def test_the_cost_grows_with_the_text(self) -> None:
         assert_scales(lambda n: "a.b:c@d//[.](&#46;" * n, 4_000, inert_text)
+        assert_scales(lambda n: "[:]:" + "a" * n + "[x]:" + " " * n, 60_000, inert_text)

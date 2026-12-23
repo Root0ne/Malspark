@@ -103,6 +103,16 @@ def defang(value: str, kind: str) -> str:
     return value
 
 
+def _dotted_spellings(value: str) -> tuple[str, ...]:
+    """``value``, and with a dotted capital I its lower-cased spelling, or the other way round.
+
+    That letter alone lower-cases to two characters (an ``i`` and a combining
+    dot), which no case-blind pattern reads as the one it came from.
+    """
+    capital, lowered = "\u0130", "i\u0307"
+    return (value, value.replace(capital, lowered), value.replace(lowered, capital))
+
+
 class ProseDefanger:
     """Defangs exactly the given indicators wherever they occur in a text.
 
@@ -117,19 +127,22 @@ class ProseDefanger:
     """
 
     def __init__(self, indicators: Iterable[tuple[str, str]]) -> None:
-        self._kinds: dict[str, str] = {}
         # The kinds by the key every match shares with its value: the pattern
         # is case-blind for any alphabet, which ``lower`` alone is not.
-        self._matched: dict[str, str] = {}
+        self._kinds: dict[str, str] = {}
+        spellings: dict[str, None] = {}
         for value, kind in indicators:
             written = str(value or "").strip()
             if written and defang(written, kind) != written:
-                self._kinds.setdefault(written.lower(), kind)
-                self._matched.setdefault(case_key(written), kind)
+                for spelling in _dotted_spellings(written):
+                    spellings[spelling] = None
+                    self._kinds.setdefault(case_key(spelling), kind)
         self._pattern: re.Pattern[str] | None = None
-        if self._kinds:
+        if spellings:
+            # Each value as it was written: a text matches itself, which its
+            # lower-cased form does not for every letter.
             alternatives = "|".join(
-                re.escape(value) for value in sorted(self._kinds, key=len, reverse=True)
+                re.escape(value) for value in sorted(spellings, key=len, reverse=True)
             )
             self._pattern = re.compile(
                 rf"(?<![A-Za-z0-9_.@-])(?:{alternatives})(?![A-Za-z0-9_-]|\.[A-Za-z0-9])",
@@ -139,15 +152,12 @@ class ProseDefanger:
     def __call__(self, text: str) -> str:
         if not text or self._pattern is None:
             return text
-        written = self._pattern.sub(lambda m: defang(m.group(0), self._kind_of(m.group(0))), text)
+        written = self._pattern.sub(
+            lambda m: defang(m.group(0), self._kinds.get(case_key(m.group(0)), "url")), text
+        )
         # A host defanged inside a URL the index does not hold would otherwise
         # leave the URL's scheme live in front of it.
         return _LIVE_SCHEME_BEFORE_DEFANGED_RE.sub(_renamed_scheme, written)
-
-    def _kind_of(self, found: str) -> str:
-        """The kind of the indicator ``found`` was matched as, in whatever case it is written."""
-        kind = self._kinds.get(found.lower())
-        return kind if kind is not None else self._matched.get(case_key(found), "url")
 
 
 def _renamed_scheme(match: re.Match[str]) -> str:
@@ -164,12 +174,14 @@ def defang_text(text: str, indicators: Iterable[tuple[str, str]]) -> str:
 # What :func:`inert_text` rewrites: a dot (an ideographic or full-width one too,
 # which a browser reads as one) with text after it, a mailbox's ``@``, the colon
 # of a scheme, the colons of an address, the ``&`` that opens a character
-# reference and the ``]`` a link's target follows; each already bracketed form
-# first, which stays as it is.
+# reference and the ``]`` a link's target follows, on the spot or after the
+# colon of a reference's definition, whatever that target is; each already
+# bracketed form first, which stays as it is where no target follows it (the
+# colon and digits after ``[:]`` are the rest of an address).
 _ANY_LIVE_MARK_RE = re.compile(
-    r"\[(?:\.|:|@|://)\]"
+    r"\[(?:\.|@|://)\](?![(:])|\[:\](?!\(|:(?![0-9A-Fa-f:]++(?![^\W_])))"
     r"|[.\u3002\uff0e\uff61](?=\S)|@|:(?=//)|(?<=[0-9A-Fa-f:]):(?=[0-9A-Fa-f:])"
-    r"|&(?=[#A-Za-z])|\](?=\()"
+    r"|&(?=[#A-Za-z])|\](?=[(:])"
 )
 _INERT_DOTS = frozenset(".\u3002\uff0e\uff61")
 

@@ -3877,17 +3877,16 @@ def _sandbox_statement(report: MalwareReport) -> str:
 
 def _sandbox_reason(report: MalwareReport) -> str:
     """Why the run had no sandbox observation, in the words the run recorded, or ``""``."""
+    from malspark.pipeline.sandbox_status import says_no_sandbox
+
     for stage in (report.run_summary or {}).get("stages") or []:
         if not isinstance(stage, dict):
             continue
-        for agent, reason in (stage.get("agent_reasons") or {}).items():
-            # A crash's own words may name the sandbox; they say nothing of it.
-            if str(reason).startswith(f"{agent} crashed"):
-                continue
-            if "sandbox" in str(reason).lower():
+        for reason in (stage.get("agent_reasons") or {}).values():
+            if says_no_sandbox(reason):
                 return _one_line(reason)
     for reason in report.degradation_reasons:
-        if "sandbox" in reason.lower():
+        if says_no_sandbox(reason):
             return _one_line(reason)
     return ""
 

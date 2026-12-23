@@ -50,6 +50,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import functools
+import re
 import threading
 import time
 import typing
@@ -994,6 +995,15 @@ def on_entry(
 # ---------------------------------------------------------------------------
 # The run's limitations
 # ---------------------------------------------------------------------------
+
+
+# How each sentence of :func:`further_detonation_reasons` opens.
+_FURTHER_REASON_RE = re.compile(r"further detonation (?:\S+ )?asked for by ")
+
+
+def is_further_detonation_reason(reason: Any) -> bool:
+    """Whether ``reason`` is one :func:`further_detonation_reasons` writes."""
+    return _FURTHER_REASON_RE.match(str(reason or "")) is not None
 
 
 def further_detonation_reasons(container: Any) -> list[str]:

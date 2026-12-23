@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import logging
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -14,11 +15,19 @@ from malspark.agents.judge_agent import JudgeVerdict
 from malspark.agents.run_evidence_corpus import CorpusState
 from malspark.core import cancellation
 from malspark.core.exceptions import ConfigurationError, DataLoadError
+from malspark.core.spend import SpendCeilingStop
 from malspark.pipeline import nodes
 from malspark.pipeline.events import FAILURE_REASON_CHARS, masked_failure
 from malspark.pipeline.nodes import _grounding_evidence, make_judge_node, make_stage_agent_node
+from malspark.pipeline.sandbox_status import (
+    SYNTHETIC_KEY,
+    says_no_sandbox,
+    unread_addresses_reason,
+)
+from malspark.pipeline.validation import partial_grounding_reason
 from malspark.reporting.renderers.markdown import _sandbox_reason
 from malspark.schemas.evidence import EvidenceCounter
+from malspark.schemas.sandbox_report import TRIAGE_UNREAD_URLS_CHANNEL
 from malspark.schemas.stix_models import Bundle
 from tests.stages import ANALYSIS_STAGE
 from tests.unit.pipeline.test_degraded_mode_at_the_judge_node import _Container, _state
@@ -71,6 +80,16 @@ class TestTheAnalystNode:
         assert SECRET not in said and "/home/operator" not in said
         assert any(r.exc_info for r in caplog.records), "the traceback is in the log"
 
+    def test_an_error_raised_over_a_spend_stop_is_not_answered(self) -> None:
+        error = KeyError("odd")
+        error.__context__ = SpendCeilingStop("the job's spend ceiling is reached")
+        update = _crashed(error)
+        assert update["reports"]["static"] == ""
+        (record,) = update["stage_results"].values()
+        assert record["agent_reasons"]["static"] == (
+            "not answered: the job's spend ceiling is reached"
+        )
+
     @pytest.mark.parametrize(
         "error", [cancellation.JobCancelled("stop"), KeyboardInterrupt(), asyncio.CancelledError()]
     )
@@ -98,14 +117,40 @@ class TestTheMaskedReason:
     def test_a_failure_with_no_words_is_its_class(self) -> None:
         assert masked_failure(ValueError()) == "ValueError"
 
-    def test_a_crash_that_names_the_sandbox_is_not_why_there_is_none(self) -> None:
-        from types import SimpleNamespace
 
-        stages = [{"agent_reasons": {"static": "static crashed (KeyError: 'sandbox')"}}]
-        report: Any = SimpleNamespace(
-            run_summary={"stages": stages}, degradation_reasons=["no sandbox configured"]
+class TestWhyThereIsNoSandbox:
+    """Only a reason that says so is printed as why; one that mentions the sandbox is not."""
+
+    def _why(self, reasons: list[str], agent_reason: str = "") -> str:
+        stages = [{"agent_reasons": {"static": agent_reason}}]
+        report: Any = SimpleNamespace(run_summary={"stages": stages}, degradation_reasons=reasons)
+        return _sandbox_reason(report)
+
+    def test_a_reason_about_something_else_is_passed_over(self) -> None:
+        channels = {TRIAGE_UNREAD_URLS_CHANNEL: [{"url": "odd"}]}
+        unread = unread_addresses_reason({"channels": channels})
+        partial = partial_grounding_reason(
+            CorpusState(
+                complete=False,
+                why=nodes.CORPUS_NOT_READ.format(what="the sandbox report's values", error="E"),
+            )
         )
-        assert _sandbox_reason(report) == "no sandbox configured"
+        returned = "further detonation d2 asked for by static returned no sandbox report"
+        others = [unread or "", partial, returned]
+        assert all("sandbox" in reason for reason in others)
+        crashed = "static crashed (KeyError: 'no sandbox')"
+        assert self._why(others, crashed) == ""
+        assert self._why([*others, "no sandbox configured"], crashed) == "no sandbox configured"
+
+    def test_every_sentence_that_says_so_is_read(self) -> None:
+        for said in (
+            nodes.sandbox_degradation_reason(None),
+            nodes.sandbox_degradation_reason(None, "HTTP 503"),
+            nodes.sandbox_degradation_reason({SYNTHETIC_KEY: True}),
+            nodes.skipped_analysts_reason(nodes.NO_SANDBOX_DATA_REASON, ["dynamic"]),
+        ):
+            assert said is not None and says_no_sandbox(said)
+        assert self._why([], nodes.SYNTHETIC_SANDBOX_REASON) == nodes.SYNTHETIC_SANDBOX_REASON
 
 
 class TestTheGroundingEvidence:
