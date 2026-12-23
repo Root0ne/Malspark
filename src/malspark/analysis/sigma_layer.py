@@ -138,10 +138,11 @@ class SigmaMatch:
 # Python's regex cache never held them and a thousand events took minutes.
 #
 # The compiled rule evaluates exactly as the per-pair evaluator did: the same
-# regular expression per value, the same order over conditions, children and
-# event fields, the same matched-fields dict, and an error (a value whose
-# regex does not compile, a condition pySigma cannot parse) raised at the same
-# point of the evaluation it was raised at before.
+# answer per value (a value with ``*`` by its pieces, ``_wildcard_search``), the
+# same order over conditions, children and event fields, the same matched-fields
+# dict, and an error (a value whose regex does not compile, a condition pySigma
+# cannot parse) raised at the same point of the evaluation it was raised at
+# before.
 # ---------------------------------------------------------------------------
 
 
@@ -177,6 +178,64 @@ def _regex_source(val: Any, strict: bool) -> tuple[str, int]:
         return (f"^{pattern}$" if strict else pattern), 0
     pat = re.escape(str(val))
     return (f"^{pat}$" if strict else pat), 0
+
+
+def _wildcard_search(val: SigmaString, strict: bool) -> Callable[[str], Any]:
+    """The search ``_regex_source``'s expression makes for a value with ``*``, in linear time.
+
+    That expression tries every way to share the text out between its ``*``,
+    which costs a power of the text's length. The pieces between them have a
+    length of their own (a ``?`` is one character), so taking each at the first
+    place it fits after the one before leaves the most text to the rest: the
+    pieces fit in that order or not at all. ``strict`` holds the first piece
+    to the start of the text and the last to its end, or to just before one
+    final line break, where ``$`` also matches.
+    """
+    pieces = [""]
+    widths = [0]
+    for part in val.s:
+        if part == SpecialChars.WILDCARD_MULTI:
+            pieces.append("")
+            widths.append(0)
+        elif part == SpecialChars.WILDCARD_SINGLE:
+            pieces[-1] += "(?s:.)"
+            widths[-1] += 1
+        else:
+            pieces[-1] += re.escape(str(part))
+            widths[-1] += len(str(part))
+    compiled = [re.compile(piece, re.IGNORECASE) if piece else None for piece in pieces]
+    head = compiled.pop(0) if strict else None
+    tail = compiled.pop() if strict else None
+    between = [piece for piece in compiled if piece is not None]
+    if head is None and tail is None and len(between) == 1:
+        return between[0].search
+
+    def search(text: str) -> bool:
+        at = 0
+        if head is not None:
+            found = head.match(text)
+            if found is None:
+                return False
+            at = found.end()
+        for piece in between:
+            found = piece.search(text, at)
+            if found is None:
+                return False
+            at = found.end()
+        if tail is None:
+            return True
+        ends = (len(text), len(text) - 1) if text.endswith("\n") else (len(text),)
+        starts = [end - widths[-1] for end in ends]
+        return any(start >= at and tail.match(text, start) is not None for start in starts)
+
+    return search
+
+
+def _search_of(val: Any, source: str, flags: int, strict: bool) -> Callable[[str], Any]:
+    """What finds a Sigma value in a text: truthy where ``source`` would match it."""
+    if isinstance(val, SigmaString) and SpecialChars.WILDCARD_MULTI in val.s:
+        return _wildcard_search(val, strict)
+    return re.compile(source, re.IGNORECASE | flags).search
 
 
 def _is_path_anchored(val: Any) -> bool:
@@ -315,7 +374,7 @@ def _compile_leaf(node: ConditionFieldEqualsValueExpression, strict: bool) -> _S
     tested = frozenset({field or "keywords"})
     try:
         source, flags = _regex_source(node.value, strict)
-        search = re.compile(source, re.IGNORECASE | flags).search
+        search = _search_of(node.value, source, flags, strict)
     except Exception as exc:  # noqa: BLE001 — raised where the evaluation reaches it
         return _Shape(
             _raiser(exc), _tri_raiser(exc), ("error", id(node)), None, True, path_fields, tested
