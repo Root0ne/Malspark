@@ -12,7 +12,7 @@ import uuid
 from collections.abc import Iterator
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 import sqlalchemy as sa
@@ -84,6 +84,14 @@ class _Awaited:
 
     def begin_nested(self) -> _Nested:
         return _Nested(self.session)
+
+
+@pytest.fixture(autouse=True)
+def _no_worker_holds_a_job(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Redis answers that no worker holds a job of the sample any more."""
+    redis = MagicMock(aclose=AsyncMock())
+    redis.mget = AsyncMock(side_effect=lambda keys: [None] * len(keys))
+    monkeypatch.setattr(module, "_owners_redis", lambda: redis)
 
 
 @pytest.fixture
