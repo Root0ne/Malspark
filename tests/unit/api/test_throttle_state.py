@@ -16,10 +16,11 @@ class _Flaky:
             raise ConnectionError("refused")
         return True
 
-    async def delete(self, key: str) -> int:
+    async def eval(self, script: str, _numkeys: int, *args: str) -> int:
         if self.down:
             raise ConnectionError("refused")
-        self.deleted.append(key)
+        assert script == throttle.CONSUME_SCRIPT
+        self.deleted.append(args[0])
         return 1
 
 
@@ -83,7 +84,7 @@ class _LeakyOnCommand:
     async def ping(self) -> bool:
         return True
 
-    async def delete(self, key: str) -> int:
+    async def eval(self, *_args: object) -> int:
         raise Exception(self._message)
 
 

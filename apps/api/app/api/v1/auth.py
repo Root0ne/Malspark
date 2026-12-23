@@ -10,6 +10,8 @@ Hardening applied:
       new ``jti`` and invalidates the previous one. Re-using a previously
       rotated token revokes every session of the account (its token
       generation moves on), logs an audit event and forces re-authentication.
+      The refresh cookie is set only when the store took the new ``jti``; one
+      the store has no record of is refused, and nothing is revoked.
     * A password change needs the current password and a bearer session (an
       API key is refused), and revokes every earlier session and API key of
       the account.
@@ -125,6 +127,28 @@ def _delete_cookie(response: Response, name: str) -> None:
 def _clear_refresh_cookie(response: Response) -> None:
     for name in (REFRESH_COOKIE, PREVIOUS_REFRESH_COOKIE):
         _delete_cookie(response, name)
+
+
+async def _open_refresh_session(
+    response: Response, user: User, token_data: dict, refresh_days: int
+) -> None:
+    """Mint a refresh token and set its cookie, when the store took the token's id.
+
+    An id the store does not hold can never be refreshed, so without the store
+    the caller is signed in for its access token's life only. The refresh
+    cookies the browser holds are cleared then: the one just consumed would
+    read as a replay later, and one of an earlier sign-in is not this session.
+    """
+    token, jti = create_refresh_token(token_data)
+    if await refresh_token_register(str(user.id), jti):
+        _set_refresh_cookie(response, token, refresh_days)
+        return
+    _clear_refresh_cookie(response)
+    logger.warning(
+        "The session store did not take the refresh session of user=%s: no refresh cookie is "
+        "set, and the sign-in ends with its access token.",
+        user.id,
+    )
 
 
 def _email_tag(email: str) -> str:
@@ -268,9 +292,7 @@ async def login(
     refresh_days = await runtime_config.get("jwt_refresh_token_expire_days")
 
     token_data = session_claims(user)
-    refresh, jti = create_refresh_token(token_data)
-    await refresh_token_register(str(user.id), jti)
-    _set_refresh_cookie(response, refresh, refresh_days)
+    await _open_refresh_session(response, user, token_data, refresh_days)
 
     await _audit(db, user.id, "auth.login.success", request=request)
     logger.info("Login successful: user=%s", user.id, extra={"user_id": str(user.id)})
@@ -339,8 +361,11 @@ async def refresh_token(
     inside ``refresh_reuse_grace_seconds`` from the same client is refused
     without revoking anything or touching the cookie, from another client it
     revokes as above; both are audited as ``auth.refresh.reuse_in_grace`` with
-    ``fingerprint_match``. A token minted under an earlier generation is
-    refused as revoked without moving the generation again.
+    ``fingerprint_match``. A jti the store has no record of, consumed or
+    active, is unknown (the store lost it, or never held it): refused, nothing
+    revoked, audited as ``auth.refresh.unknown``. A token minted under an
+    earlier generation is refused as revoked without moving the generation
+    again.
     """
     malspark_refresh = _refresh_cookie(request, malspark_refresh)
     if not malspark_refresh:
@@ -407,6 +432,12 @@ async def refresh_token(
                     content={"detail": "Refresh token was just rotated; use the current session."},
                 )
             reason = "refresh_reuse_other_client"
+        elif not grace.consumed:
+            # No proof of an earlier use: the store came back empty, or never
+            # took this id. The cookie is dead either way, and is cleared.
+            await _audit(db, user_uuid, "auth.refresh.unknown", request=request)
+            logger.warning("Refresh rejected: the session store has no record of the session.")
+            return _refresh_refused("Session is no longer known; sign in again.")
         return await _revoke_for_reuse(db, request, user, user_uuid, reason)
 
     if not user or not user.is_active:
@@ -419,9 +450,7 @@ async def refresh_token(
     refresh_days = await runtime_config.get("jwt_refresh_token_expire_days")
 
     token_data = session_claims(user)
-    new_refresh, new_jti = create_refresh_token(token_data)
-    await refresh_token_register(str(user.id), new_jti)
-    _set_refresh_cookie(response, new_refresh, refresh_days)
+    await _open_refresh_session(response, user, token_data, refresh_days)
 
     await _audit(db, user.id, "auth.refresh.success", request=request)
     return {
@@ -540,9 +569,7 @@ async def update_me(
             await runtime_config.get("jwt_access_token_expire_minutes")
             refresh_days = await runtime_config.get("jwt_refresh_token_expire_days")
             token_data = session_claims(user)
-            new_refresh, new_jti = create_refresh_token(token_data)
-            await refresh_token_register(str(user.id), new_jti)
-            _set_refresh_cookie(response, new_refresh, refresh_days)
+            await _open_refresh_session(response, user, token_data, refresh_days)
             access_token = create_access_token(token_data)
             await audit.record(
                 "auth.sessions.revoked",

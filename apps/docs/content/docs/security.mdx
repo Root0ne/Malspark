@@ -19,7 +19,17 @@ Two credentials are accepted, and an explicit one wins.
   exchanges the cookie for a new pair, `POST /auth/logout` clears it. Refresh
   tokens are registered and consumed by `jti`, so a used one cannot be
   replayed: a replay revokes every session and API key of the account and is
-  audited (`auth.refresh.reuse_detected`, `auth.sessions.revoked`). A second
+  audited (`auth.refresh.reuse_detected`, `auth.sessions.revoked`). What proves
+  a replay is the record a token's use leaves in Redis, kept until that token
+  would have expired. A token Redis has no record of (its data was lost) is
+  refused with a 401 and audited as `auth.refresh.unknown`, and nothing is
+  revoked: the user signs in again. An older copy of Redis's data brings back as
+  unused every token used since the copy was made, so delete the keys
+  `auth:refresh:*` after restoring one; everybody then signs in again. While Redis cannot be reached a
+  sign-in, a refresh and a password change set no refresh cookie and clear the
+  one the browser held: the caller is signed in for the access token's lifetime
+  only, and the API's log says so. A refresh attempted during the outage is
+  refused with a 401 that keeps the cookie. A second
   use within `refresh_reuse_grace_seconds` is compared by client. The window
   is 0 (off: every second use is a replay) or at least 10 s, the console's
   worst case rounded up: its refresh lease (7 s), its prompt retry (1 s), one

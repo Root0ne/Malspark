@@ -122,7 +122,8 @@ def offline(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         audit=AsyncMock(),
         record=AsyncMock(),
         consume=AsyncMock(return_value=True),
-        grace=AsyncMock(return_value=GraceLookup(readable=True, fingerprint=None)),
+        # Past the grace window, with the record of the first use still held.
+        grace=AsyncMock(return_value=GraceLookup(readable=True, fingerprint=None, consumed=True)),
         fingerprints=[],
         failure=AsyncMock(),
         accounts={},
@@ -382,7 +383,7 @@ def _replay_in_grace(offline: SimpleNamespace, stored: str) -> tuple[Any, Any, A
     rotated, rotated_jti = create_refresh_token(session_claims(user))
     client = _auth_client(_db_returning(user))
     offline.consume.return_value = False
-    offline.grace.return_value = GraceLookup(readable=True, fingerprint=stored)
+    offline.grace.return_value = GraceLookup(readable=True, fingerprint=stored, consumed=True)
     client.cookies.set(REFRESH_COOKIE, rotated)
     return user, rotated_jti, client.post("/api/v1/auth/refresh")
 
@@ -510,9 +511,10 @@ async def test_consume_and_grace_are_one_redis_round_trip(
     assert redis.calls == [
         (
             throttle.ROTATE_SCRIPT,
-            2,
+            3,
             "auth:refresh:u1:j1",
             "auth:refresh:grace:u1:j1",
+            "auth:refresh:consumed:u1:j1",
             "fp",
             str(API_DEFAULTS["refresh_reuse_grace_seconds"]),
         )
@@ -532,7 +534,7 @@ async def test_the_rotate_script_leaves_no_gap_between_consume_and_grace(
     redis = fakeredis.FakeAsyncRedis(decode_responses=True)
     window = _window(monkeypatch, API_DEFAULTS["refresh_reuse_grace_seconds"])
     monkeypatch.setattr(throttle, "_redis", AsyncMock(return_value=redis))
-    await redis.set("auth:refresh:u1:j1", "1")
+    await redis.set("auth:refresh:u1:j1", "1", ex=1000)
 
     first, second = await asyncio.gather(
         throttle.refresh_token_rotate("u1", "j1", "fp-a"),
@@ -542,17 +544,18 @@ async def test_the_rotate_script_leaves_no_gap_between_consume_and_grace(
     # Exactly one consumed it, and the grace record holds that one's client.
     assert sorted([first, second]) == [False, True]
     winner = "fp-a" if first else "fp-b"
-    assert await throttle.refresh_token_grace("u1", "j1") == GraceLookup(True, winner)
+    assert await throttle.refresh_token_grace("u1", "j1") == GraceLookup(True, winner, True)
     assert await redis.exists("auth:refresh:u1:j1") == 0
     ttl = await redis.ttl("auth:refresh:grace:u1:j1")
     assert 0 < ttl <= API_DEFAULTS["refresh_reuse_grace_seconds"]
-    # A jti never active opens no window; a window of 0 writes no record.
+    # A jti never active opens no window; a window of 0 writes no grace
+    # record, and the record of the use is kept either way.
     assert await throttle.refresh_token_rotate("u1", "never", "fp") is False
     assert await throttle.refresh_token_grace("u1", "never") == GraceLookup(True, None)
     window["refresh_reuse_grace_seconds"] = 0
-    await redis.set("auth:refresh:u1:j2", "1")
+    await redis.set("auth:refresh:u1:j2", "1", ex=1000)
     assert await throttle.refresh_token_rotate("u1", "j2", "fp") is True
-    assert await throttle.refresh_token_grace("u1", "j2") == GraceLookup(True, None)
+    assert await throttle.refresh_token_grace("u1", "j2") == GraceLookup(True, None, True)
 
 
 def test_the_grace_window_must_be_shorter_than_the_access_token() -> None:

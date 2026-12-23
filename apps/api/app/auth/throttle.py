@@ -5,6 +5,9 @@ Availability is tracked, not assumed. When Redis is unreachable:
 - refresh-token consumption FAILS CLOSED (``False``): reuse detection is
   blind, so no refresh token is honoured until the store is back; a user
   loses at most one access-token lifetime;
+- a new refresh token's id is not stored, and ``refresh_token_register`` says
+  so: the caller sets no refresh cookie, and the sign-in lasts as long as its
+  access token;
 - the login lock FAILS OPEN (``False``): failing closed would lock every
   account for the length of the outage;
 - failures are still not recorded (nowhere to record them).
@@ -35,6 +38,10 @@ _REFRESH_KEY = "auth:refresh:{user_id}:{jti}"
 # between tabs, refused without revoking anything; from another client it is
 # a replay.
 _REFRESH_GRACE_KEY = "auth:refresh:grace:{user_id}:{jti}"
+# Written when a refresh token is consumed, for the rest of that token's life:
+# the record that proves a later presentation is a second use. An id with no
+# record at all was never stored here, or the store lost it: unknown, not reuse.
+_REFRESH_CONSUMED_KEY = "auth:refresh:consumed:{user_id}:{jti}"
 _LOGIN_FAIL_KEY = "auth:login:fail:{email}"
 
 RETRY_AFTER_S = 30.0
@@ -104,11 +111,15 @@ def throttle_state() -> dict[str, object]:
     return observability.throttle.as_dict()
 
 
-async def refresh_token_register(user_id: str, jti: str) -> None:
-    """Mark a refresh token's jti as active."""
+async def refresh_token_register(user_id: str, jti: str) -> bool:
+    """Mark a refresh token's jti as active; whether the store took it.
+
+    ``False`` means no later refresh could honour the token, so the caller must
+    not hand it out.
+    """
     r = await _redis()
     if r is None:
-        return
+        return False
     key = _REFRESH_KEY.format(user_id=user_id, jti=jti)
     ttl = await runtime_config.get("jwt_refresh_token_expire_days") * 86400
     try:
@@ -118,6 +129,20 @@ async def refresh_token_register(user_id: str, jti: str) -> None:
             "refresh_token_register failed: %s", type(exc).__name__
         )
         await _mark_down(exc)
+        return False
+    return True
+
+
+# Consume the active jti and keep the record of it for as long as the token had
+# left to live. KEYS[1] is the active key, KEYS[2] the consumed key. Returns 1
+# when the jti was active and is now consumed, else 0.
+CONSUME_SCRIPT = (
+    "local left = redis.call('PTTL', KEYS[1]) "
+    "local deleted = redis.call('DEL', KEYS[1]) "
+    "if deleted == 1 and left > 0 then "
+    "redis.call('SET', KEYS[2], '1', 'PX', left) end "
+    "return deleted"
+)
 
 
 async def refresh_token_consume(user_id: str | None, jti: str) -> bool:
@@ -132,9 +157,14 @@ async def refresh_token_consume(user_id: str | None, jti: str) -> bool:
     r = await _redis()
     if r is None:
         return False
-    key = _REFRESH_KEY.format(user_id=user_id, jti=jti)
     try:
-        return bool(await r.delete(key))
+        deleted = await r.eval(
+            CONSUME_SCRIPT,
+            2,
+            _REFRESH_KEY.format(user_id=user_id, jti=jti),
+            _REFRESH_CONSUMED_KEY.format(user_id=user_id, jti=jti),
+        )
+        return bool(int(deleted))
     except Exception as exc:  # noqa: BLE001
         logger.debug(  # nosemgrep: python.lang.security.audit.logging.logger-credential-leak.python-logger-credential-disclosure — logs only the exception's class name, never the exception itself  # noqa: E501
             "refresh_token_consume failed: %s", type(exc).__name__
@@ -143,14 +173,18 @@ async def refresh_token_consume(user_id: str | None, jti: str) -> bool:
         return False
 
 
-# Consume the active jti and open its grace window in one step. Two separate
-# commands left a gap in which a second request found the jti neither active
-# nor in grace and was read as a replay, revoking every session. KEYS[1] is
-# the active key, KEYS[2] the grace key; ARGV[1] the client fingerprint,
-# ARGV[2] the window in seconds (0 opens none). Returns 1 when the jti was
-# active and is now consumed, else 0.
+# Consume the active jti, keep the record of it (as ``CONSUME_SCRIPT``) and open
+# its grace window in one step. Separate commands left a gap in which a second
+# request found the jti neither active nor in grace and was read as a replay,
+# revoking every session. KEYS[1] is the active key, KEYS[2] the grace key,
+# KEYS[3] the consumed key; ARGV[1] the client fingerprint, ARGV[2] the window in
+# seconds (0 opens none). Returns 1 when the jti was active and is now consumed,
+# else 0.
 ROTATE_SCRIPT = (
+    "local left = redis.call('PTTL', KEYS[1]) "
     "local deleted = redis.call('DEL', KEYS[1]) "
+    "if deleted == 1 and left > 0 then "
+    "redis.call('SET', KEYS[3], '1', 'PX', left) end "
     "if deleted == 1 and tonumber(ARGV[2]) > 0 then "
     "redis.call('SET', KEYS[2], ARGV[1], 'EX', tonumber(ARGV[2])) end "
     "return deleted"
@@ -158,10 +192,16 @@ ROTATE_SCRIPT = (
 
 
 class GraceLookup(NamedTuple):
-    """A grace record read back: ``readable`` False when the store failed."""
+    """What the store holds of a refused jti: ``readable`` False when the store failed.
+
+    ``fingerprint`` is the grace record's, within the window; ``consumed`` is
+    whether the store holds proof that the jti was used, in the window or after
+    it. Neither: the id is unknown to the store.
+    """
 
     readable: bool
     fingerprint: str | None
+    consumed: bool = False
 
 
 async def refresh_token_rotate(user_id: str | None, jti: str, fingerprint: str) -> bool:
@@ -181,9 +221,10 @@ async def refresh_token_rotate(user_id: str | None, jti: str, fingerprint: str) 
     try:
         deleted = await r.eval(
             ROTATE_SCRIPT,
-            2,
+            3,
             _REFRESH_KEY.format(user_id=user_id, jti=jti),
             _REFRESH_GRACE_KEY.format(user_id=user_id, jti=jti),
+            _REFRESH_CONSUMED_KEY.format(user_id=user_id, jti=jti),
             fingerprint,
             str(max(grace, 0)),
         )
@@ -197,21 +238,29 @@ async def refresh_token_rotate(user_id: str | None, jti: str, fingerprint: str) 
 
 
 async def refresh_token_grace(user_id: str | None, jti: str) -> GraceLookup:
-    """The fingerprint stored when this jti was rotated, if within the window."""
+    """Whether this jti was consumed, and by which client if within the grace window."""
     if not user_id or not jti:
         return GraceLookup(readable=True, fingerprint=None)
     r = await _redis()
     if r is None:
         return GraceLookup(readable=False, fingerprint=None)
     try:
-        value = await r.get(_REFRESH_GRACE_KEY.format(user_id=user_id, jti=jti))
+        grace, consumed = await r.mget(
+            _REFRESH_GRACE_KEY.format(user_id=user_id, jti=jti),
+            _REFRESH_CONSUMED_KEY.format(user_id=user_id, jti=jti),
+        )
     except Exception as exc:  # noqa: BLE001
         logger.debug(  # nosemgrep: python.lang.security.audit.logging.logger-credential-leak.python-logger-credential-disclosure — logs only the exception's class name, never the exception itself  # noqa: E501
             "refresh_token_grace failed: %s", type(exc).__name__
         )
         await _mark_down(exc)
         return GraceLookup(readable=False, fingerprint=None)
-    return GraceLookup(readable=True, fingerprint=str(value) if value is not None else None)
+    return GraceLookup(
+        readable=True,
+        fingerprint=str(grace) if grace is not None else None,
+        # A grace record is written by the consumption itself.
+        consumed=consumed is not None or grace is not None,
+    )
 
 
 async def record_login_failure(email: str) -> None:
