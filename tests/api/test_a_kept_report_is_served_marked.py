@@ -126,13 +126,14 @@ async def test_the_report_list_carries_the_mark() -> None:
     def _listed(reason: str | None) -> Any:
         row = _row(reason)
         row.created_at = None
-        row.job = SimpleNamespace(sample=SimpleNamespace(original_filename="a.exe"))
+        row.original_filename = "a.exe"
+        row.findings_count = 0
         return row
 
     count = MagicMock()
     count.scalar.return_value = 2
     page = MagicMock()
-    page.scalars.return_value.all.return_value = [_listed(NOTE), _listed(None)]
+    page.all.return_value = [_listed(NOTE), _listed(None)]
     db = MagicMock()
     db.execute = AsyncMock(side_effect=[count, page])
 

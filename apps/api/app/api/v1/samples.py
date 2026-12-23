@@ -24,6 +24,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFil
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import raiseload
 
 from app.config import settings
 from app.database import get_db
@@ -438,6 +439,8 @@ async def list_samples(
     query = (
         select(Sample)
         .where(Sample.uploaded_by == user.id)
+        # The rows alone: a sample brings its jobs, and they their reports.
+        .options(raiseload(Sample.jobs), raiseload(Sample.sandbox_reports))
         .order_by(Sample.created_at.desc())
         .offset((page - 1) * page_size)
         .limit(page_size)

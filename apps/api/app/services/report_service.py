@@ -18,7 +18,7 @@ from malspark.reporting.stated_host_values import listed_only
 from malspark.reporting.string_row_form import exported_form, string_row_forms
 from malspark.schemas.judgement import BENIGN_INDICATOR_TYPE, UNKNOWN_INDICATOR_TYPE
 from malspark.schemas.stix_models import tlp_name, with_current_property_names
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -27,7 +27,8 @@ from app.database import end_read_transaction
 from app.logging_config import get_logger
 from app.logsafe import log_safe
 from app.models.job import AnalysisJob
-from app.models.report import AnalysisReport
+from app.models.report import AgentFinding, AnalysisReport
+from app.models.sample import Sample
 from app.models.user import User
 from app.services.audit_chain import record_report_deletion
 from app.services.render_pool import run_render
@@ -514,54 +515,64 @@ class ReportService:
         page_size: int = 20,
     ) -> dict:
         """List all reports for the user's jobs with pagination."""
-        from sqlalchemy import func
-        from sqlalchemy.orm import selectinload
-
-        base_query = (
-            select(AnalysisReport)
-            .options(selectinload(AnalysisReport.job).selectinload(AnalysisJob.sample))
-            .join(AnalysisJob, AnalysisReport.job_id == AnalysisJob.id)
-            .where(AnalysisJob.created_by == user.id)
-        )
-
-        # Count
+        owned = AnalysisJob.created_by == user.id
         count_result = await self.db.execute(
-            select(func.count()).select_from(base_query.subquery())
+            select(func.count())
+            .select_from(AnalysisReport)
+            .join(AnalysisJob, AnalysisReport.job_id == AnalysisJob.id)
+            .where(owned)
         )
         total = count_result.scalar() or 0
 
-        # Fetch page
-        result = await self.db.execute(
-            base_query.order_by(AnalysisReport.created_at.desc())
+        # The columns the list answers with, and no report row: a row brings its
+        # stored report, its findings and its whole transcript with it.
+        findings_count = (
+            select(func.count())
+            .select_from(AgentFinding)
+            .where(AgentFinding.report_id == AnalysisReport.id)
+            .correlate(AnalysisReport)
+            .scalar_subquery()
+        )
+        page_rows = await self.db.execute(
+            select(
+                AnalysisReport.id,
+                AnalysisReport.job_id,
+                Sample.original_filename,
+                AnalysisReport.verdict,
+                AnalysisReport.overall_confidence,
+                AnalysisReport.malware_category,
+                AnalysisReport.created_at,
+                AnalysisReport.mitre_techniques,
+                AnalysisReport.incomplete_reason,
+                findings_count.label("findings_count"),
+            )
+            .join(AnalysisJob, AnalysisReport.job_id == AnalysisJob.id)
+            .outerjoin(Sample, AnalysisJob.sample_id == Sample.id)
+            .where(owned)
+            .order_by(AnalysisReport.created_at.desc())
             .offset((page - 1) * page_size)
             .limit(page_size)
         )
-        reports = result.scalars().all()
 
-        # Enrich with computed fields for the frontend
         items: list[dict] = []
-        for report in reports:
-            sample_filename = (
-                report.job.sample.original_filename
-                if report.job and report.job.sample
-                else "unknown"
-            )
-            mitre = report.mitre_techniques or []
-            findings = report.agent_findings or []
+        for row in page_rows.all():
+            mitre = row.mitre_techniques
             items.append(
                 {
-                    "id": str(report.id),
-                    "job_id": str(report.job_id),
-                    "sample_filename": sample_filename,
-                    "verdict": report.verdict,
-                    "overall_confidence": report.overall_confidence,
-                    "malware_category": report.malware_category,
-                    "created_at": report.created_at.isoformat() if report.created_at else None,
+                    "id": str(row.id),
+                    "job_id": str(row.job_id),
+                    "sample_filename": (
+                        "unknown" if row.original_filename is None else row.original_filename
+                    ),
+                    "verdict": row.verdict,
+                    "overall_confidence": row.overall_confidence,
+                    "malware_category": row.malware_category,
+                    "created_at": row.created_at.isoformat() if row.created_at else None,
                     "techniques_count": len(mitre) if isinstance(mitre, list) else 0,
-                    "findings_count": len(findings),
+                    "findings_count": row.findings_count,
                     # A report kept from a job that failed after it was built
                     # says so in the list too; ``None`` for a completed run.
-                    "incomplete_reason": report.incomplete_reason,
+                    "incomplete_reason": row.incomplete_reason,
                 }
             )
 

@@ -1,0 +1,26 @@
+### Changed
+
+- **The login lock counts attempts per account and client address, before the
+  password is checked.** Somebody failing on your account from elsewhere no longer
+  locks you out, attempts sent at once get no more than the maximum, and password
+  confirmations have a count of their own, one per account. An IPv6 client counts as
+  its /64, for the rate limiter too, so the hosts of one IPv6 LAN share a count.
+  While Redis is down the lock is off, as before, and each uncounted attempt is now
+  logged. The security page says what the lock does not stop.
+
+### Fixed
+
+- **The rate limiter runs a failing route once** and reads every
+  `X-Forwarded-For` line, from the right past the trusted proxies, with or without a
+  port behind their address.
+- **A live feed that lost Redis closes its sockets** (code 1013), so the console
+  connects again and is sent what it missed, where it used to stay open and silent.
+- **A connection test runs on the stored values behind the masks**, never sends a
+  mask as a credential, and shows no credential in its error text. Its audit row
+  is written whatever was staged, and names every address and command the test was
+  pointed at that is not the stored one, and every environment variable a server was
+  given another value for: by name, and by its host where the value is one.
+- **A connection test refuses an address HTTP clients may read differently** (one that
+  cannot be parsed, or holds a backslash, white space or a control character) before
+  it sends the stored credential.
+- **The job, sample and report lists read only the columns they show.**
