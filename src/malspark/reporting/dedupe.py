@@ -31,6 +31,7 @@ import re
 from collections.abc import Callable
 from typing import Any
 
+from malspark.core.text_case import case_key
 from malspark.schemas.stix_pattern import Comparison, canonical_pattern, read_comparisons
 
 # The two ways an analyst writes an address it does not want a reader to open,
@@ -77,7 +78,7 @@ def canonical_value(value: Any, *, fold_case: bool = True, strip: bool = True) -
     """
     raw = str(value or "")
     text = _DEFANGED_RE.sub(
-        lambda hit: _DEFANGED[hit.group(0).lower()], raw.strip() if strip else raw
+        lambda hit: _DEFANGED[case_key(hit.group(0))], raw.strip() if strip else raw
     )
     return text.lower() if fold_case else text
 

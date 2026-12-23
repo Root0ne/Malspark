@@ -68,6 +68,7 @@ from malspark.core.declared_reading import (
 )
 from malspark.core.logger import logger
 from malspark.core.spend import validation_retry
+from malspark.core.text_case import case_key
 from malspark.core.undeclared_tools import (
     code_kind,
     declared_auto_name_pattern,
@@ -12205,7 +12206,7 @@ def _key_numbers(text: str) -> dict[str, frozenset[int]]:
                 value = (
                     int(number.group(1))
                     if number.group(1)
-                    else _SMALL_NUMBER_WORDS[number.group(2).lower()]
+                    else _SMALL_NUMBER_WORDS[case_key(number.group(2))]
                 )
                 found.setdefault(key.group(0).lower(), set()).add(value)
     return {key: frozenset(numbers) for key, numbers in found.items()}
