@@ -86,6 +86,7 @@ export default function AnalysisFrame({ id, children }: { id: string; children: 
   useEffect(() => {
     let cancelled = false;
     let failures = 0;
+    let reportFailures = 0;
 
     async function refetchReport(terminal = false) {
       if (cancelled) return;
@@ -101,7 +102,15 @@ export default function AnalysisFrame({ id, children }: { id: string; children: 
         // (`reportFetchError`).
         if (!cancelled) {
           const message = reportFetchError(err, terminal);
-          if (message) setReportError(message);
+          if (message || terminal) setReportError(message);
+          // The run has ended and nothing polls any more, so a failure the
+          // API may recover from is asked again here, as a failed poll is.
+          const failure = pollFailure(err);
+          if (terminal && failure.kind === "retry") {
+            const delay = pollDelay(reportFailures, failure.retryAfterMs);
+            reportFailures += 1;
+            setTimeout(() => { if (!cancelled) refetchReport(true); }, delay);
+          }
         }
       }
     }
@@ -284,7 +293,7 @@ export default function AnalysisFrame({ id, children }: { id: string; children: 
   const failure = jobFailure(job?.status, job?.error_message);
   const pollBanner = pollNotice(apiError, apiAvailable, pollStopped);
 
-  const facts = headerFacts(report, job);
+  const facts = headerFacts(report, job, reportError);
   const ctx = useMemo<AnalysisCtx>(
     () => ({ jobId: id, job, report, loading, reportError, showEvidence, openChat: facts.askable ? openChat : null }),
     [id, job, report, loading, reportError, showEvidence, facts.askable, openChat],
@@ -330,6 +339,7 @@ export default function AnalysisFrame({ id, children }: { id: string; children: 
             jobId={id}
             job={job}
             report={report}
+            reportError={reportError}
             loading={loading}
             theme={theme}
             onTheme={setTheme}

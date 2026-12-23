@@ -135,10 +135,10 @@ export function formatStageDuration(ms: number): string {
   const value = Number(ms) || 0;
   if (value <= 0) return "";
   if (value < 1000) return `${value} ms`;
-  if (value < 60_000) return `${(value / 1000).toFixed(1)} s`;
-  const minutes = Math.floor(value / 60_000);
-  const seconds = Math.round((value % 60_000) / 1000);
-  return `${minutes}m ${seconds}s`;
+  // The bound is where the tenths round up to a minute.
+  if (value < 59_950) return `${(value / 1000).toFixed(1)} s`;
+  const seconds = Math.round(value / 1000);
+  return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 }
 
 export interface StageTiming {

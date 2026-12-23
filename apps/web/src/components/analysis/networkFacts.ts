@@ -123,13 +123,14 @@ export function endpointCounts(
  * The counts the Network tab leads with: the endpoints the capture and the
  * binary's own strings name (a hard-coded C2 domain is not "0 domains"), and
  * how many of the capture's endpoints were found suspicious. A value the IOC
- * table serves as its form is neither a domain nor a suspicious endpoint.
+ * table serves as its form is neither a domain nor a suspicious endpoint. With
+ * no network block nothing was judged: `suspicious` is `null`, not none.
  */
 export function networkCounts(mr: MalwareReport): {
   domains: number;
   ips: number;
   urls: number;
-  suspicious: number;
+  suspicious: number | null;
 } {
   const n = mr.network;
   const staticIocs = (mr.static?.interesting_strings ?? []).filter(
@@ -137,7 +138,7 @@ export function networkCounts(mr: MalwareReport): {
   );
   const forms = formValues(mr);
   const counts = endpointCounts(n, staticIocs, forms);
-  if (!n) return { ...counts, suspicious: 0 };
+  if (!n) return { ...counts, suspicious: null };
   const suspicious =
     n.domains.filter((d) => d.is_suspicious && !forms.has(valueKey(d.fqdn))).length +
     n.ips.filter((i) => i.is_suspicious).length;

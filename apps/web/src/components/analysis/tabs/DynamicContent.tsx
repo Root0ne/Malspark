@@ -16,7 +16,7 @@ import { hasSection, sectionsForTab } from "@/components/analysis/reportSections
 import { dynamicAnalystClaims } from "@/components/analysis/dynamicClaims";
 import AnalystFindings from "@/components/analysis/AnalystFindings";
 import DetonationMark from "@/components/analysis/DetonationMark";
-import { observedParts } from "@/lib/detonationMarks";
+import { observedParts, writtenText } from "@/lib/detonationMarks";
 import {
   processGroups,
   seenInText,
@@ -47,7 +47,7 @@ const GROUPINGS: { key: Grouping; label: string }[] = [
 
 /** The words a process group is headed and named by, for the groups that are no one process. */
 function processGroupTitle(group: ProcessGroup): string {
-  if (group.kind === "process") return `Process ${group.pid}${group.name ? ` (${group.name})` : ""}`;
+  if (group.kind === "process") return `Process ${group.pid}${group.name ? ` (${writtenText(group.name)})` : ""}`;
   if (group.kind === "spans") return `Seen in ${group.processes} processes`;
   return "No process named";
 }
@@ -244,7 +244,7 @@ export function BehavioursBlock({
                     <h3 className="text-xs font-semibold text-text-primary">
                       {proc.kind === "process" ? (
                         <>
-                          {proc.name || "Process"} <span className="font-mono text-text-muted">pid {proc.pid}</span>
+                          {writtenText(proc.name) || "Process"} <span className="font-mono text-text-muted">pid {proc.pid}</span>
                         </>
                       ) : (
                         processGroupTitle(proc)
@@ -298,9 +298,9 @@ export function BehavioursBlock({
                     <tr key={i} className="hover:bg-bg-hover">
                       <td className="px-4 py-2 text-xs text-text-muted">{r.operation}</td>
                       <td className="px-4 py-2 text-xs font-mono text-text-secondary">{r.hive}</td>
-                      <td className="px-4 py-2 text-xs font-mono text-status-blue break-all">{r.key}</td>
-                      <td className="px-4 py-2 text-xs font-mono text-text-secondary">{r.value_name || "-"}</td>
-                      <td className="px-4 py-2 text-xs text-text-secondary break-all">{r.new_value || "-"}</td>
+                      <td className="px-4 py-2 text-xs font-mono text-status-blue break-all">{writtenText(r.key)}</td>
+                      <td className="px-4 py-2 text-xs font-mono text-text-secondary">{writtenText(r.value_name) || "-"}</td>
+                      <td className="px-4 py-2 text-xs text-text-secondary break-all">{writtenText(r.new_value) || "-"}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -417,7 +417,7 @@ function Cell({ value, name }: { value: unknown; name: string }) {
   /* The platform's mark of the detonations that observed the row, said as every tab says it. */
   if (name.endsWith(`, ${OBSERVED_IN}`) && Array.isArray(value) && observedParts(value as ObservedIn[]))
     return <DetonationMark marks={value as ObservedIn[]} />;
-  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return <>{String(value)}</>;
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return <>{writtenText(value)}</>;
   return <StructuredCell value={value} name={name} />;
 }
 

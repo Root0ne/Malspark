@@ -102,6 +102,13 @@ describe("the evidence records", () => {
     expect(mount.textContent).toContain("No records were stored");
   });
 
+  it("says its filters hold only what the pages opened so far name", async () => {
+    const entry = (n: number) => ({ id: `${n}`, entry_id: `ev_${n}`, stage: "analysis", agent: "static", server: null, tool: "pe_info", ok: true, duration_ms: 5, seq: n, args: null, output: "x", structured: null, created_at: null });
+    vi.spyOn(api, "getJobEvidence").mockResolvedValue({ entries: [entry(1), entry(2)], total: 120 } as never);
+    await draw("completed");
+    expect(mount.textContent).toContain("The filters list what the 2 records opened so far name, of 120");
+  });
+
   it("does not know about a job it has not read", async () => {
     vi.spyOn(api, "getJobEvidence").mockResolvedValue({ entries: [], total: 0 } as never);
     await draw(null);

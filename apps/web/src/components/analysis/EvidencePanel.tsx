@@ -31,6 +31,7 @@ import {
   mergeOptions,
   outputPreview,
   pageCount,
+  partialOptionsNote,
   structuredOutput,
   withFilter,
   type EvidenceFilters,
@@ -73,6 +74,9 @@ export default function EvidencePanel({ jobId }: { jobId: string }) {
   const [entries, setEntries] = useState<EvidenceEntry[]>([]);
   const [total, setTotal] = useState(0);
   const [options, setOptions] = useState(EMPTY_OPTIONS);
+  /* The records the filters' values were gathered from, and how many there are. */
+  const [read, setRead] = useState<ReadonlySet<string>>(new Set());
+  const [held, setHeld] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<Set<string>>(() => new Set(initial ? [deepLink] : []));
   const [fullOutput, setFullOutput] = useState<Set<string>>(new Set());
@@ -111,6 +115,9 @@ export default function EvidencePanel({ jobId }: { jobId: string }) {
         setEntries(response.entries);
         setTotal(response.total);
         setOptions((current) => mergeOptions(current, response.entries));
+        setRead((current) => new Set([...current, ...response.entries.map((entry) => entry.entry_id)]));
+        // A filtered answer counts its matches, never more than the ledger holds.
+        setHeld((current) => Math.max(current, response.total));
         setError(null);
       })
       .catch((err: unknown) => {
@@ -149,6 +156,7 @@ export default function EvidencePanel({ jobId }: { jobId: string }) {
   };
 
   const pages = pageCount(total);
+  const optionsNote = partialOptionsNote(read.size, held);
   const filtered = Boolean(filters.stage || filters.agent || filters.tool);
   const live = useMemo(() => liveCalls(events), [events]);
   /* The feed's calls stand in for a ledger that holds none at all. */
@@ -203,6 +211,8 @@ export default function EvidencePanel({ jobId }: { jobId: string }) {
             )}
           </div>
         </div>
+
+        {optionsNote && <p className="border-b border-border-light px-4 py-2 text-[11px] text-text-muted">{optionsNote}</p>}
 
         {error && (
           <p className="px-4 py-3 text-xs text-status-red" role="alert">

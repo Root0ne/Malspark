@@ -134,6 +134,19 @@ export function mergeOptions(
   };
 }
 
+/**
+ * What the filters leave out, or `null` when they leave out nothing. Their
+ * values are gathered from the records read, so while a page is unread an
+ * agent or a tool missing from them is not one that made no call.
+ */
+export function partialOptionsNote(recordsRead: number, recordsHeld: number): string | null {
+  if (recordsRead >= recordsHeld) return null;
+  return (
+    `The filters list what the ${recordsRead} records opened so far name, of ${recordsHeld}; ` +
+    "a value only later pages name is not in them yet."
+  );
+}
+
 /** One tool call as the live feed tells it, before its record is stored. */
 export interface LiveCall {
   id: string;

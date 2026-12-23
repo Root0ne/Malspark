@@ -3,6 +3,7 @@
 import type { EvidenceSection, PersistenceKind, PersistenceMechanism } from "@/types/malware-report";
 import { ArtifactSections } from "@/components/analysis/ArtifactTable";
 import { CitedText } from "@/components/analysis/EvidenceChips";
+import { writtenText } from "@/lib/detonationMarks";
 
 const KIND_LABELS: Record<PersistenceKind, string> = {
   // Windows (PE)
@@ -112,11 +113,11 @@ export default function PersistenceList({
               </div>
               <div className="mt-2 space-y-1.5">
                 <Row label="Target">
-                  <code className="text-xs font-mono text-status-blue break-all">{p.target}</code>
+                  <code className="text-xs font-mono text-status-blue break-all">{writtenText(p.target)}</code>
                 </Row>
                 {p.payload && (
                   <Row label="Payload">
-                    <code className="text-xs font-mono text-text-secondary break-all">{p.payload}</code>
+                    <code className="text-xs font-mono text-text-secondary break-all">{writtenText(p.payload)}</code>
                   </Row>
                 )}
                 {p.evidence_ref && (

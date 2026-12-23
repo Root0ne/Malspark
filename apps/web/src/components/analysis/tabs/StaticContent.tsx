@@ -92,7 +92,10 @@ export default function StaticContent({ report }: { report: ReportDetailDTO }) {
   const sectionRows = (t: StructureTab) =>
     t === "resources" ? 0 : slots.structure[t].reduce((n, s) => n + (s.rows?.length || s.items?.length || 0), 0);
   const tabCount = (t: StructureTab) => typedCount[t] + sectionRows(t);
-  const structureEmpty = STRUCTURE_TABS.every((t) => tabCount(t.key) === 0) && techniqueHits.length === 0;
+  /* A table that was not read whole is no empty one. */
+  const structurePartial = Boolean(staticData?.sections_partial?.length || staticData?.imports_partial?.length);
+  const structureEmpty =
+    STRUCTURE_TABS.every((t) => tabCount(t.key) === 0) && techniqueHits.length === 0 && !structurePartial;
   const structureTitle = fileType ? `${fileTypeLabel(fileType)} details` : "File structure";
 
   return (
@@ -138,6 +141,7 @@ export default function StaticContent({ report }: { report: ReportDetailDTO }) {
             >
               {tab === "sections" && (
                 <>
+                  <PartialNote what="section table" notes={staticData?.sections_partial} />
                   <ArtifactSections sections={slots.structure.sections} />
                   {showsExtractedSections && staticData && staticData.sections.length > 0 && (
                     <div {...scrollRegion("Sections")} className={`overflow-x-auto rounded border border-border-light ${SCROLL_REGION_FOCUS}`}>
@@ -187,6 +191,7 @@ export default function StaticContent({ report }: { report: ReportDetailDTO }) {
 
               {tab === "imports" && (
                 <>
+                  <PartialNote what="list of imports" notes={staticData?.imports_partial} />
                   <ArtifactSections sections={slots.structure.imports} />
                   {showsImports && staticData && staticData.imports.length > 0 && (
                     <div {...scrollRegion("Imports")} className={`overflow-x-auto rounded border border-border-light ${SCROLL_REGION_FOCUS}`}>
@@ -509,6 +514,23 @@ export default function StaticContent({ report }: { report: ReportDetailDTO }) {
           {fileType ? <code>{fileTypeLabel(fileType)}</code> : "sample"}.
         </p>
       )}
+    </div>
+  );
+}
+
+/** Said over a table the run did not read whole, with the reasons it recorded; nothing over a whole one. */
+function PartialNote({ what, notes }: { what: string; notes: string[] | undefined }) {
+  if (!notes?.length) return null;
+  return (
+    <div role="note" className="rounded border border-status-orange/30 bg-status-orange/10 px-3 py-2 text-xs text-text-primary">
+      <p>This {what} may be incomplete: a name missing from it is not shown to be absent from the file.</p>
+      <ul className="mt-1 list-disc space-y-0.5 pl-5 text-text-secondary">
+        {[...new Set(notes)].map((note) => (
+          <li key={note} className="break-words">
+            {note}
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

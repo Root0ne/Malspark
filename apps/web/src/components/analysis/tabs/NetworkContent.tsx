@@ -12,6 +12,7 @@ import { ArtifactSections } from "@/components/analysis/ArtifactTable";
 import DetonationMark from "@/components/analysis/DetonationMark";
 import { isCoveredBySection, sectionsForTab } from "@/components/analysis/reportSections";
 import { endpointReputation, reputationTooltip, verdictWords } from "@/components/analysis/reputation";
+import { writtenText } from "@/lib/detonationMarks";
 import { domainFacts, formValues, ipFacts, valueKey } from "@/components/analysis/networkFacts";
 import StructuredValue, { StructuredCell } from "@/components/analysis/StructuredValue";
 import {
@@ -23,6 +24,7 @@ import {
   hostSource,
   hostSuspicious,
   sourceExplanation,
+  trafficWords,
   urlHost,
   type HostRow,
 } from "@/components/analysis/networkView";
@@ -95,7 +97,7 @@ export default function NetworkContent({ report }: { report: ReportDetailDTO }) 
                         onClick={(e) => setDetail({ kind: "host", row, opener: e.currentTarget })}
                         className="text-left font-mono text-xs text-status-blue break-all hover:underline"
                       >
-                        {row.host}
+                        {writtenText(row.host)}
                         {row.kind === "ip" && row.ip.port !== null && (
                           <span className="text-text-secondary">
                             :{row.ip.port}
@@ -155,10 +157,10 @@ export default function NetworkContent({ report }: { report: ReportDetailDTO }) 
                   <td className="px-4 py-2 align-top font-mono text-xs text-status-blue break-all">
                     {d.observed_in?.length ? (
                       <>
-                        <span>{d.fqdn}</span> <DetonationMark marks={d.observed_in} compact />
+                        <span>{writtenText(d.fqdn)}</span> <DetonationMark marks={d.observed_in} compact />
                       </>
                     ) : (
-                      d.fqdn
+                      writtenText(d.fqdn)
                     )}
                   </td>
                   <td className="px-4 py-2 align-top text-xs text-text-secondary break-all">
@@ -218,8 +220,8 @@ export default function NetworkContent({ report }: { report: ReportDetailDTO }) 
       >
         <div className="space-y-3">
           <p className="text-xs text-text-muted">
-            Extracted from the binary&apos;s strings — potential C2 or network endpoints that were not
-            observed on the wire during analysis.
+            Extracted from the binary&apos;s strings: potential C2 or network endpoints. A string alone
+            does not say whether the sample contacts it{showsStaticIocs ? "; the Traffic column says what this run recorded" : ""}.
           </p>
           {showsStaticIocs ? (
             <div {...scrollRegion("Endpoints in the sample's strings")} className={`-mx-4 overflow-x-auto ${SCROLL_REGION_FOCUS}`}>
@@ -228,6 +230,7 @@ export default function NetworkContent({ report }: { report: ReportDetailDTO }) 
                   <tr className="border-y border-border-light">
                     <Th>Kind</Th>
                     <Th>Value</Th>
+                    <Th>Traffic</Th>
                     <Th>Notes</Th>
                   </tr>
                 </thead>
@@ -235,7 +238,8 @@ export default function NetworkContent({ report }: { report: ReportDetailDTO }) 
                   {staticIocs.slice(0, shownOf("strings")).map((s, i) => (
                     <tr key={`${s.kind}-${s.value}-${i}`} className="hover:bg-bg-hover">
                       <td className="px-4 py-2 text-xs text-text-muted">{s.kind}</td>
-                      <td className="px-4 py-2 font-mono text-xs text-status-blue break-all">{s.value}</td>
+                      <td className="px-4 py-2 font-mono text-xs text-status-blue break-all">{writtenText(s.value)}</td>
+                      <td className="px-4 py-2 text-xs text-text-secondary">{trafficWords(net, s)}</td>
                       <td className="px-4 py-2 text-xs text-text-secondary">{s.notes || "-"}</td>
                     </tr>
                   ))}
@@ -269,7 +273,7 @@ export default function NetworkContent({ report }: { report: ReportDetailDTO }) 
 
       <Drawer
         open={detail !== null}
-        title={detail ? (detail.kind === "host" ? detail.row.host : "HTTP request") : ""}
+        title={detail ? (detail.kind === "host" ? writtenText(detail.row.host) : "HTTP request") : ""}
         onClose={() => setDetail(null)}
         returnFocusTo={detail?.opener ?? null}
       >
@@ -308,18 +312,18 @@ function RequestTable({
                 <button
                   type="button"
                   onClick={(e) => onOpen(u, e.currentTarget)}
-                  title={u.url}
+                  title={writtenText(u.url)}
                   className="block max-w-full truncate text-left font-mono text-xs text-status-blue hover:underline"
                 >
-                  {u.url}
+                  {writtenText(u.url)}
                 </button>
               ) : (
-                <code className="font-mono text-xs text-status-blue break-all">{u.url}</code>
+                <code className="font-mono text-xs text-status-blue break-all">{writtenText(u.url)}</code>
               )}
               <DetonationMark marks={u.observed_in} compact />
             </td>
-            <td className="max-w-[14rem] truncate px-4 py-2 align-top text-xs text-text-muted" title={u.user_agent || undefined}>
-              {u.user_agent || "-"}
+            <td className="max-w-[14rem] truncate px-4 py-2 align-top text-xs text-text-muted" title={writtenText(u.user_agent) || undefined}>
+              {writtenText(u.user_agent) || "-"}
             </td>
           </tr>
         ))}
@@ -406,11 +410,11 @@ function RequestDetail({ url, hosts }: { url: NetworkURL; hosts: HostRow[] }) {
   return (
     <dl className="space-y-3 text-sm">
       <Pair label="URL">
-        <code className="break-all font-mono text-xs">{url.url}</code>
+        <code className="break-all font-mono text-xs">{writtenText(url.url)}</code>
       </Pair>
       <Pair label="Method">{url.method ?? "Not recorded"}</Pair>
       <Pair label="Response status">{url.status ?? "Not recorded"}</Pair>
-      <Pair label="User agent">{url.user_agent || "Not recorded"}</Pair>
+      <Pair label="User agent">{writtenText(url.user_agent) || "Not recorded"}</Pair>
       {url.source && (
         <Pair label="Seen by">
           {url.source} — {sourceExplanation(url.source)}
