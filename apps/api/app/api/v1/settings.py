@@ -11,7 +11,6 @@ from typing import Any
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import JSONResponse
-from malspark.core.model_assignments import endpoint_label
 from malspark.core.plugins import ALLOW_LIST_KEY
 from malspark.core.previous_name import under_current_name
 from malspark.core.settings_annotations import (
@@ -21,8 +20,8 @@ from malspark.core.settings_annotations import (
     read_as_current,
 )
 from malspark.core.settings_masking import mask_left_in
-from malspark.core.settings_overrides import redact_url
 from malspark.pipeline.conditions import validate_condition
+from malspark.utils.written_forms import controls_written_out
 from pydantic import BaseModel, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -83,12 +82,16 @@ from app.services.report_formats_lock import (
 from app.services.server_map import SERVER_MAP_KEY, TOKEN_MASK
 from app.services.settings_catalog_api import catalog_index, full_catalog, resolved_catalog
 from app.services.settings_probes import (
+    _failure_detail,
+    address_label,
     candidate_settings,
     context_window_facts,
     known_probe,
     run_agent_probe,
     run_mcp_probe,
     run_probe,
+    staged_as_stored,
+    staged_destinations,
     with_staged_sources,
 )
 from app.services.settings_service import (
@@ -1074,6 +1077,17 @@ async def import_values(
     )
 
 
+def _staged(
+    values: dict[str, Any], stored: dict[str, Any], *, server: str | None = None
+) -> tuple[dict[str, Any], ProbeResponse | None]:
+    """The staged values as the test reads them, or the test's answer where it cannot run."""
+    try:
+        return staged_as_stored(values, stored, server=server), None
+    except SettingsValidationError as exc:
+        detail = "; ".join(f"{key}: {why}" for key, why in exc.errors.items())
+        return values, ProbeResponse(ok=False, latency_ms=0, detail=controls_written_out(detail))
+
+
 async def _probe_response(coro: Awaitable[Any]) -> ProbeResponse:
     """One probe's answer, as a 200 whatever happens.
 
@@ -1089,44 +1103,43 @@ async def _probe_response(coro: Awaitable[Any]) -> ProbeResponse:
         result = await coro
     except (Exception, BaseExceptionGroup) as exc:  # noqa: BLE001 - reported, never raised
         logger.warning("probe failed before it ran: %s", type(exc).__name__)
-        # Through ``redact_url``: what reaches this fence is a driver error —
+        # Through ``_failure_detail``: what reaches this fence is a driver error —
         # arq, Redis, Qdrant — and a driver names the connection string it was
         # configured with, password and all.
-        return ProbeResponse(
-            ok=False, latency_ms=0, detail=redact_url(f"{type(exc).__name__}: {exc}")
-        )
+        return ProbeResponse(ok=False, latency_ms=0, detail=_failure_detail(exc))
     return ProbeResponse(**vars(result))
 
 
-# The words that mark a staged value as an address. A probe is *pointed* at
-# one of these, and that is the part of a probe worth writing down.
-_ADDRESS_WORDS = ("url", "endpoint", "dsn", "host")
+def _endpoints_called(details: dict[str, Any] | None) -> set[str]:
+    """The endpoints an LLM or agent probe reports having called, as labels.
 
-
-def _endpoints_reached(values: dict[str, Any], details: dict[str, Any] | None) -> list[str]:
-    """Every endpoint this probe was pointed at, as labels rather than values.
-
-    Two sources, because two kinds of probe answer differently: the pairs an
-    LLM or agent probe reports having called, and the staged values that named
-    an address for every other one. Each goes through ``endpoint_label``, so
-    the row names the server and never the credential in front of it.
+    A label (``address_label``) names the server and never the credential in
+    front of it.
     """
-    found: list[str] = []
-    for pair in (details or {}).get("completions") or []:
-        if isinstance(pair, dict):
-            found.append(endpoint_label(str(pair.get("endpoint") or "")))
-    for key, value in (values or {}).items():
-        leaf = str(key).rsplit(".", 1)[-1].lower()
-        if isinstance(value, str) and any(word in leaf for word in _ADDRESS_WORDS):
-            found.append(endpoint_label(value))
-    return sorted({label for label in found if label})
+    labels = {
+        address_label(str(pair.get("endpoint") or ""))
+        for pair in (details or {}).get("completions") or []
+        if isinstance(pair, dict)
+    }
+    return labels - {""}
+
+
+def _recordable(value: Any) -> Any:
+    """A row's text, or its list of texts, with every unprintable character written out.
+
+    PostgreSQL refuses a NUL and a lone surrogate, and with either the whole row.
+    """
+    if isinstance(value, list):
+        return [_recordable(item) for item in value]
+    return controls_written_out(value) if isinstance(value, str) else value
 
 
 async def _record_the_probe(
     request: Request,
     user: User,
     probe: str,
-    body: ProbeRequest,
+    staged: dict[str, Any],
+    stored: dict[str, Any],
     response: ProbeResponse,
     **extra: Any,
 ) -> None:
@@ -1136,21 +1149,38 @@ async def _record_the_probe(
     store, so a staged endpoint is sent the *stored* credential — a secret the
     console never shows in the clear. Saving that endpoint is audited and
     gated; pointing a probe at it was neither, and this is the record that
-    closes it. The staged keys are named so a reader can see the endpoint did
-    not come from the store; their values are not.
+    closes it: every address and command line the staged values name that is
+    not the stored one (``staged_destinations``), a tool server's and an
+    enrichment source's among them, and the name of every environment variable
+    a server is given another value for, never the value. The staged keys are
+    named so a reader can see the endpoint did not come from the store; their
+    values are not.
+
+    A test that sent something leaves a row, whatever the staged entry looks
+    like: what cannot be read is said to be so, never a reason for no row.
     """
+    try:
+        endpoints, commands, env = staged_destinations(staged, stored)
+    except Exception as exc:  # noqa: BLE001 - the test has been sent; its row is written
+        logger.warning("a test's staged values could not be read: %s", type(exc).__name__)
+        endpoints, commands, env = ["(unreadable staged values)"], [], []
+    if commands:
+        extra["commands"] = commands
+    if env:
+        extra["env"] = env
+    details = {
+        "probe": probe,
+        "endpoints": sorted({*endpoints, *_endpoints_called(response.details)}),
+        "staged": sorted(staged),
+        "ok": bool(response.ok),
+        **extra,
+    }
     await audit_record(
         "settings.probe",
         resource_type="settings",
         resource_id=probe,
         user_id=user.id,
-        details={
-            "probe": probe,
-            "endpoints": _endpoints_reached(body.values, response.details),
-            "staged": sorted(body.values or {}),
-            "ok": bool(response.ok),
-            **extra,
-        },
+        details={name: _recordable(value) for name, value in details.items()},
         ip=_client_ip(request),
     )
 
@@ -1181,16 +1211,18 @@ async def test_mcp_server(
     await end_read_transaction(db)
     from malspark.core.served_declarations import snapshot_served
 
+    staged, refused = _staged(body.values, stored, server=server)
     # What this process held for the server before the test lists it.
     before = snapshot_served(f"mcp:{server}")
-    response = await _probe_response(
-        run_mcp_probe(server, body.values, stored, confirmed_calls=body.confirmed_calls)
+    response = refused or await _probe_response(
+        run_mcp_probe(server, staged, stored, confirmed_calls=body.confirmed_calls)
     )
     await _record_the_probe(
         request,
         user,
         "mcp",
-        body,
+        staged,
+        stored,
         response,
         server=server,
         confirmed_calls=sorted(body.confirmed_calls),
@@ -1201,7 +1233,8 @@ async def test_mcp_server(
     # (``app.services.served_declarations_store``).
     from app.services import served_declarations_store
 
-    await served_declarations_store.keep_probe_listing(db, server, stored, body.values, before)
+    if refused is None:
+        await served_declarations_store.keep_probe_listing(db, server, stored, staged, before)
     return response
 
 
@@ -1340,6 +1373,7 @@ async def test_agent(
     nothing has ever answered for.
     """
     stored = await SettingsService(db).load_overrides()
+    staged, refused = _staged(body.values, stored)
     # The definition is resolved; the call to the model is not this
     # transaction's business and may take the whole probe budget.
     await end_read_transaction(db)
@@ -1353,15 +1387,16 @@ async def test_agent(
 
     candidate = {
         split_key(key)[1]: value
-        for key, value in {**stored, **body.values}.items()
+        for key, value in {**stored, **staged}.items()
         if key.startswith("core.")
     }
     allowed = stored.get(ALLOW_LIST_KEY)
-    running = selected_plugins(candidate, allowed, ("llm", "static", "sandbox"), name)
-    await load_in_background(allowed, running, TIMEOUT)
-    response = await _probe_response(run_agent_probe(name, body.values, stored))
+    if refused is None:
+        running = selected_plugins(candidate, allowed, ("llm", "static", "sandbox"), name)
+        await load_in_background(allowed, running, TIMEOUT)
+    response = refused or await _probe_response(run_agent_probe(name, staged, stored))
     await _write_down_what_was_reached(db, (response.details or {}).get("completions") or [])
-    await _record_the_probe(request, user, "agent", body, response, agent=name)
+    await _record_the_probe(request, user, "agent", staged, stored, response, agent=name)
     return response
 
 
@@ -1375,15 +1410,16 @@ async def test_probe(
     db: AsyncSession = Depends(get_db),
 ) -> ProbeResponse:
     stored = await SettingsService(db).load_overrides()
-    if not known_probe(probe, with_staged_sources(stored, body.values)):
+    staged, refused = _staged(body.values, stored)
+    if not known_probe(probe, with_staged_sources(stored, staged)):
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"unknown probe: {probe}")
     # An LLM probe is allowed five minutes at a third-party endpoint; the read
     # that prepared it ends here rather than waiting for the answer.
     await end_read_transaction(db)
-    response = await _probe_response(run_probe(probe, body.values, stored))
+    response = refused or await _probe_response(run_probe(probe, staged, stored))
     if probe == "llm":
         await _write_down_what_was_reached(db, (response.details or {}).get("completions") or [])
-    await _record_the_probe(request, user, probe, body, response)
+    await _record_the_probe(request, user, probe, staged, stored, response)
     return response
 
 

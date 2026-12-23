@@ -12,17 +12,22 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import ipaddress
+import re
+import string
 import time
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
+from urllib.parse import urlsplit
 
 import httpx
 from malspark.core.config import MCPServerConfig, builtin_env_allow
 from malspark.core.logger import logger
 from malspark.core.model_assignments import endpoint_for, endpoint_label
 from malspark.core.plugins import ALLOW_LIST_KEY, PLUGIN_GROUPS
+from malspark.core.settings_catalog import names_a_credential_value
 from malspark.core.settings_overrides import build_settings, redact_url, split_key
 from malspark.core.tool_declarations import SANDBOX_ROLE
 from malspark.llm.provider_base import COMPLETION_MAX_TOKENS as _COMPLETION_MAX_TOKENS
@@ -35,8 +40,9 @@ from pydantic import ValidationError
 from redis.asyncio import Redis
 
 from app.config import settings as api_settings
+from app.services.server_map import SERVER_MAP_KEY
 from app.services.server_map import TOKEN_MASK as _TOKEN_MASK
-from app.services.settings_catalog_api import API_DEFAULTS
+from app.services.settings_catalog_api import API_DEFAULTS, catalog_index
 
 TIMEOUT = 10.0
 
@@ -877,7 +883,7 @@ async def probe_mcp(v: dict[str, Any]) -> ProbeResult:
     except FileNotFoundError as exc:
         return ProbeResult(False, _ms(t0), f"{exc} not found on PATH")
     except Exception as exc:  # noqa: BLE001 — reported to the operator, never raised
-        return ProbeResult(False, _ms(t0), f"{type(exc).__name__}: {exc}")
+        return ProbeResult(False, _ms(t0), _failure_detail(exc))
     withheld = _withheld(config)
     if confirmed:
         from malspark.core.declaration_proposals import plan_calls
@@ -953,6 +959,368 @@ def _merge_server_entry(
             continue
         merged[key] = value
     return merged
+
+
+def _with_default_servers(stored: dict[str, Any]) -> dict[str, Any]:
+    """``stored`` with the shipped servers the stored map does not hold.
+
+    The console shows a server nobody saved with its shipped values, masked the
+    same way, so what a mask stands for may be a shipped value.
+    """
+    held = stored.get(SERVER_MAP_KEY)
+    shipped = {
+        name: config.model_dump(mode="json")
+        for name, config in build_settings({}).mcp.servers.items()
+    }
+    return {**stored, SERVER_MAP_KEY: {**shipped, **(held if isinstance(held, dict) else {})}}
+
+
+def staged_as_stored(
+    values: dict[str, Any], stored: dict[str, Any], *, server: str | None = None
+) -> dict[str, Any]:
+    """The staged values a test runs on: what came back masked is what is stored.
+
+    The console posts the settings as it was shown them, so an untouched
+    ``env`` value, credential argument or URL arrives as the mask. Each is read
+    as a save reads it (``settings_service.unmasked_changes``), so the test
+    reaches what a run would, and no mask is ever sent as a credential: one
+    with nothing stored behind it is dropped where a save drops it (an ``env``
+    value, a server's token, an entry's own key, a secret setting) and refused
+    elsewhere (``SettingsValidationError``, naming the field), and so is an address
+    HTTP clients may read differently. ``server`` keeps only that entry of a staged
+    tool-server map: a test of one server is not refused for another's.
+    """
+    from app.services.server_map import _keep_masked_env
+    from app.services.settings_service import NESTED_SECRET_MAPS, unmasked_changes
+
+    index = catalog_index()
+    current = stored
+    staged: dict[str, Any] = {}
+    for key, value in values.items():
+        entry = index.get(key)
+        if entry is not None and entry.secret and value == _TOKEN_MASK:
+            continue
+        staged[key] = value
+    servers = staged.get(SERVER_MAP_KEY)
+    if isinstance(servers, dict):
+        if server is not None:
+            staged[SERVER_MAP_KEY] = {k: v for k, v in servers.items() if k == server}
+        current = _with_default_servers(stored)
+    staged = unmasked_changes(staged, current, index)
+    servers = staged.get(SERVER_MAP_KEY)
+    if isinstance(servers, dict):
+        staged[SERVER_MAP_KEY] = {
+            name: _with_stored_secret(entry, current[SERVER_MAP_KEY].get(name), "auth_token")
+            for name, entry in _keep_masked_env(servers, current[SERVER_MAP_KEY]).items()
+        }
+    for spec in NESTED_SECRET_MAPS:
+        entries = staged.get(spec.key)
+        if isinstance(entries, dict):
+            held = stored.get(spec.key)
+            staged[spec.key] = {
+                name: _with_stored_secret(
+                    entry, held.get(name) if isinstance(held, dict) else None, spec.field
+                )
+                for name, entry in entries.items()
+            }
+    _refuse_unreadable_addresses(staged)
+    return staged
+
+
+def _refuse_unreadable_addresses(staged: dict[str, Any]) -> None:
+    """Raise ``SettingsValidationError`` for an address two HTTP clients may read differently.
+
+    A test sends stored credentials along, so the host its audit row names has to be
+    the host called. Held to that are the fields a request goes to
+    (:func:`_a_request_goes_to`): a setting of its own, a tool server's ``url`` and,
+    inside another composite, each one that holds a ``://``.
+    """
+    from app.services.settings_service import SettingsValidationError
+
+    refused: dict[str, str] = {}
+    for key, value in staged.items():
+        leaf = str(key).rsplit(".", 1)[-1]
+        pending: list[tuple[tuple[str, ...], Any]] = [((), value)]
+        while pending:
+            path, item = pending.pop()
+            if isinstance(item, dict):
+                pending.extend(((*path, str(k)), v) for k, v in item.items())
+            elif isinstance(item, list):
+                pending.extend((path, v) for v in item)
+            elif isinstance(item, str) and _a_request_goes_to(key, path):
+                address = not path or key == SERVER_MAP_KEY or "://" in item
+                why = _unreadable_address(item) if address else ""
+                if why:
+                    refused[key] = f"{'.'.join((leaf, *path))} {why}"
+    if refused:
+        raise SettingsValidationError(refused)
+
+
+def _unreadable_address(text: str) -> str:
+    """Why ``text`` names no one host to every HTTP client, or ``""``.
+
+    The reasons ``credential_in_clear_refusal`` states for plain http.
+    """
+    if any(ch == "\\" or ch.isspace() or ord(ch) < 32 or 127 <= ord(ch) < 160 for ch in text):
+        return (
+            "holds a backslash, white space or a control character, which HTTP clients "
+            "read differently: the stored credential could go to another host than the one named"
+        )
+    try:
+        parts = urlsplit(text)
+        parts.port  # noqa: B018 - read for the ValueError an unusable port raises
+    except ValueError:
+        return "cannot be read as an address, so where it sends the stored credential is not known"
+    return ""
+
+
+def _with_stored_secret(entry: Any, stored_entry: Any, field: str) -> Any:
+    """``entry`` with a masked ``field`` read as the stored one, or left out when none is."""
+    if not isinstance(entry, dict) or entry.get(field) != _TOKEN_MASK:
+        return entry
+    kept = {k: v for k, v in entry.items() if k != field}
+    held = stored_entry.get(field) if isinstance(stored_entry, dict) else None
+    return {**kept, field: held} if held and held != _TOKEN_MASK else kept
+
+
+# The words that mark a staged value as an address. A probe is *pointed* at
+# one of these, and that is the part of a probe worth writing down.
+_ADDRESS_WORDS = ("url", "endpoint", "dsn", "host")
+
+
+class Destinations(NamedTuple):
+    """Where the staged values point a test, beyond what is stored."""
+
+    endpoints: list[str]
+    commands: list[str]
+    # The names of the environment variables a server is given another value for.
+    env: list[str]
+
+
+def staged_destinations(staged: dict[str, Any], stored: dict[str, Any]) -> Destinations:
+    """Where the staged values point a test, for its audit row.
+
+    A test sends stored credentials along, so the row names each address the
+    stored settings do not hold: a setting of its own that names one, and, inside
+    a composite (a tool server, an enrichment source, an agent's model), every
+    field that differs from the stored entry's and is one a request goes to
+    (:func:`_a_request_goes_to`) or holds an address. A server's staged command
+    line is a destination too, with its credentials masked. ``staged`` is what
+    :func:`staged_as_stored` answered.
+
+    A value may be a credential just typed in, so one whose name says so is never
+    read as an address. An environment variable is named by the operator, not by
+    this platform: its name is recorded, and of its value an address with a scheme,
+    or the whole of one that has the form of a host.
+    """
+    from app.services.server_map import _stored_env
+
+    servers = staged.get(SERVER_MAP_KEY)
+    current = stored
+    if isinstance(servers, dict):
+        shown = _with_default_servers(stored)[SERVER_MAP_KEY]
+        # A variable is compared under the name the console shows and sends it by.
+        shown = {
+            name: {**entry, "env": _stored_env(shown, name)} if isinstance(entry, dict) else entry
+            for name, entry in shown.items()
+        }
+        current = {**stored, SERVER_MAP_KEY: shown}
+    endpoints: list[str] = []
+    for key, value in staged.items():
+        leaf = str(key).rsplit(".", 1)[-1]
+        if isinstance(value, str):
+            if _a_request_goes_to(key, ()):
+                endpoints.append(address_label(value))
+            continue
+        # Each value with its path, the stored one, and whether it is a variable's.
+        pending: list[tuple[tuple[str, ...], Any, Any, bool]] = [
+            ((), value, current.get(key), False)
+        ]
+        while pending:
+            path, item, held, variable = pending.pop()
+            name = path[-1] if path else leaf
+            if isinstance(item, dict):
+                before = held if isinstance(held, dict) else {}
+                inside = variable or name == "env"
+                pending.extend(((*path, str(k)), v, before.get(k), inside) for k, v in item.items())
+            elif isinstance(item, list):
+                known = held if isinstance(held, list) else []
+                pending.extend((path, v, v if v in known else None, variable) for v in item)
+            elif isinstance(item, str) and item != held and not names_a_credential_value(name):
+                if not variable and _a_request_goes_to(key, path):
+                    endpoints.append(address_label(item))
+                elif variable and "://" not in item and _is_a_host(item):
+                    endpoints.append(item)
+                elif variable or not _never_called(key, path):
+                    endpoints.extend(map(address_label, _addresses_in(item)))
+    commands: list[str] = []
+    variables: set[str] = set()
+    for name, entry in servers.items() if isinstance(servers, dict) else ():
+        held = current[SERVER_MAP_KEY].get(name)
+        before = held if isinstance(held, dict) else {}
+        if not isinstance(entry, dict):
+            continue
+        # A field the entry leaves out is the stored one's (``_merge_server_entry``).
+        env_before = _mapping(before.get("env"))
+        env = _mapping(entry.get("env", env_before))
+        changed = {
+            k for k in {**env_before, **env} if env.get(k) not in (env_before.get(k), _TOKEN_MASK)
+        }
+        # A name holds no ``=``: what stands behind one is a value typed in with it.
+        variables.update(str(k).partition("=")[0] or "(no name)" for k in changed)
+        command = entry.get("command", before.get("command"))
+        if not command:
+            continue
+        line = [command, *_listed(entry.get("args", before.get("args")))]
+        if line != [before.get("command"), *_listed(before.get("args"))]:
+            tokens = [entry.get("auth_token"), before.get("auth_token")]
+            commands.append(_shown_line(line, tokens, env, env_before, changed))
+    return Destinations(
+        sorted({label for label in endpoints if label}), sorted(set(commands)), sorted(variables)
+    )
+
+
+def _shown_line(
+    line: list[Any],
+    tokens: list[Any],
+    env: dict[Any, Any],
+    env_before: dict[Any, Any],
+    changed: set[Any],
+) -> str:
+    """A command line as the audit row holds it.
+
+    The entry's own credentials, staged and stored, are masked wherever one is
+    written again: a staged line may be made of stored words. What a
+    variable's value is decides for the ones whose name marks no credential: a
+    changed one of the form of a host is where the test goes and stays, any other
+    changed one is masked where it stands whole, so that a short one takes no
+    part of an address or a word with it.
+    """
+    from malspark.core.settings_masking import SNAPSHOT_MASK, masked_args
+
+    variables = [*env.items(), *env_before.items()]
+    secrets = [*tokens, *(v for k, v in variables if names_a_credential_value(str(k)))]
+    typed = [v for v in secrets if v and isinstance(v, str)]
+
+    def _written(words: list[Any]) -> str:
+        shown = " ".join(map(_argument, masked_args(words, _TOKEN_MASK)))
+        return redact_url(shown, literals=typed)
+
+    whole: set[str] = set()
+    for name in changed:
+        value = env.get(name)
+        if names_a_credential_value(str(name)) or not value or not isinstance(value, str):
+            continue
+        if not _is_a_host(value):
+            # As typed, and as the masking of the line leaves it.
+            whole |= {value, _written([value])}
+    text = _written(line)
+    if not whole:
+        return text
+    either = "|".join(map(re.escape, sorted(whole, key=len, reverse=True)))
+    return re.sub(rf"(?<![\w.-])(?:{either})(?![\w.-])", SNAPSHOT_MASK, text)
+
+
+# A host with or without a scheme and a port, and a name of one with a dot in it. The
+# last part is no longer than the longest top-level domain, 24 characters: a token
+# written in parts with dots between them is no name.
+_HOST = re.compile(
+    r"(?:[A-Za-z][A-Za-z0-9+.-]*://)?(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+)(?::[0-9]{1,5})?"
+)
+_DOTTED_NAME = re.compile(r"(?:[A-Za-z0-9_-]{1,63}\.)+[A-Za-z][A-Za-z0-9-]{0,23}\.?")
+
+
+def _is_a_host(text: str) -> bool:
+    """Whether ``text`` has the form of a host: a dotted name, an IP address or localhost."""
+    with contextlib.suppress(ValueError):
+        return "%" not in text and bool(ipaddress.ip_address(text))
+    found = _HOST.fullmatch(text)
+    if found is None:
+        return False
+    host = found.group(1)
+    if host.lower() == "localhost":
+        return True
+    with contextlib.suppress(ValueError):
+        return bool(ipaddress.ip_address(host.strip("[]")))
+    return len(host) <= 253 and _DOTTED_NAME.fullmatch(host) is not None
+
+
+def address_label(address: str) -> str:
+    """``endpoint_label`` of an address somebody typed in, which may be none at all.
+
+    One with a backslash or white space where its host stands names none: clients
+    end the host at different places.
+    """
+    authority = re.split(r"[/?#]", address.partition("://")[2] or address, maxsplit=1)[0]
+    if "\\" in authority or any(map(str.isspace, authority)):
+        return "(unparseable endpoint)"
+    try:
+        return endpoint_label(address)
+    except ValueError:
+        return "(unparseable endpoint)"
+
+
+def _names_an_address(name: str) -> bool:
+    lowered = name.lower()
+    return any(w in lowered for w in _ADDRESS_WORDS) and not names_a_credential_value(name)
+
+
+# Fields named as an address that hold none a test calls: links printed for a
+# reader, and the path expressions a sandbox's answer is read with.
+_PRINTED_LINKS = "reference_urls"
+_PATH_EXPRESSIONS = "core.sandbox.rest.mapping."
+# What a server's process is started with; an address in it is the process's to call.
+_LAUNCH_FIELDS = ("command", "args", "env")
+
+
+def _never_called(key: str, path: tuple[str, ...]) -> bool:
+    """Whether the field at ``path`` inside the setting ``key`` is one no test calls.
+
+    ``path`` holds the names of the mappings around it and its own, none for the
+    setting itself. An operator names entries as they like, so a name is read only
+    where the field itself stands.
+    """
+    if key == SERVER_MAP_KEY:
+        return path[1:] != ("url",) and not {*path[1:2]} & {*_LAUNCH_FIELDS}
+    leaf = key.rsplit(".", 1)[-1]
+    return _PRINTED_LINKS in (leaf, *path[-1:]) or key.startswith(_PATH_EXPRESSIONS)
+
+
+def _a_request_goes_to(key: str, path: tuple[str, ...]) -> bool:
+    """Whether a request of a test goes to the field at ``path`` inside the setting ``key``.
+
+    In the tool-server map that is an entry's ``url`` alone; elsewhere every field
+    named as an address, but for those :func:`_never_called` names.
+    """
+    if key == SERVER_MAP_KEY:
+        return path[1:] == ("url",)
+    name = path[-1] if path else key.rsplit(".", 1)[-1]
+    return _names_an_address(name) and not _never_called(key, path)
+
+
+def _mapping(value: Any) -> dict[Any, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _listed(value: Any) -> list[Any]:
+    """``value`` where it is a list; a malformed entry's arguments are none."""
+    return value if isinstance(value, list) else []
+
+
+def _argument(item: Any) -> str:
+    """One word of a command line; what is no word is named by its type, not written out."""
+    return str(item) if isinstance(item, str | int | float) else f"<{type(item).__name__}>"
+
+
+def _addresses_in(text: str) -> list[str]:
+    """Every ``scheme://...`` written in ``text``, each up to the next white space."""
+    found: list[str] = []
+    for word in text.split():
+        head, mark, rest = word.partition("://")
+        if mark:
+            scheme = head[len(head.rstrip(string.ascii_letters + string.digits + "+.-")) :]
+            found.append(f"{scheme}://{rest}")
+    return found
 
 
 async def run_mcp_probe(
@@ -1148,7 +1516,7 @@ async def probe_agent(v: dict[str, Any]) -> ProbeResult:
         try:
             answered, said, completions, llm = await _ask_each_model(settings, name)
         except Exception as exc:  # noqa: BLE001 — reported to the operator, never raised
-            return ProbeResult(False, _ms(t0), f"{type(exc).__name__}: {exc}")
+            return ProbeResult(False, _ms(t0), _failure_detail(exc))
         return ProbeResult(
             answered,
             _ms(t0),
@@ -1219,7 +1587,7 @@ async def probe_agent(v: dict[str, Any]) -> ProbeResult:
         resolved = task.result()
     except Exception as exc:  # noqa: BLE001 — reported to the operator, never raised
         await container.aclose()
-        return ProbeResult(False, _ms(t0), f"{type(exc).__name__}: {exc}")
+        return ProbeResult(False, _ms(t0), _failure_detail(exc))
 
     # From here on, the container is open and must close on every exit —
     # a successful report, an unexpected failure while assembling one, or a
@@ -1238,7 +1606,7 @@ async def probe_agent(v: dict[str, Any]) -> ProbeResult:
                     ToolRef(kind="mcp", server=key), job_key
                 )
             except Exception as exc:  # noqa: BLE001 — degrades this server, not the probe
-                servers.append({"key": key, "tools": [], "status": f"{type(exc).__name__}: {exc}"})
+                servers.append({"key": key, "tools": [], "status": _failure_detail(exc)})
                 continue
             servers.append(
                 {
@@ -1281,7 +1649,7 @@ async def probe_agent(v: dict[str, Any]) -> ProbeResult:
             },
         )
     except Exception as exc:  # noqa: BLE001 — reported to the operator, never raised
-        return ProbeResult(False, _ms(t0), f"{type(exc).__name__}: {exc}")
+        return ProbeResult(False, _ms(t0), _failure_detail(exc))
     finally:
         await container.aclose()
 

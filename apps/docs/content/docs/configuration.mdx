@@ -452,8 +452,24 @@ the caller did not stage comes from the store — including the credential. That
 means a staged endpoint is sent the stored key for that provider, which is a
 secret the console never shows in the clear. Every probe therefore writes one
 audit row (`settings.probe`) naming the probe, the endpoints it was pointed at
-(as labels: scheme and host), the keys that were staged for it and whether it
-succeeded. The values themselves are never in the row. The routes are admin-only, and each call is recorded.
+(as labels: scheme and host), a tool server's command line where it is not the
+stored one (`commands`, its credentials masked), the names of the environment
+variables a server is given another value for (`env`), the keys that were staged
+for it and whether it succeeded. A staged address HTTP clients may read differently
+(one that cannot be parsed, or holds a backslash, white space or a control
+character) is refused before anything is sent, and the row says the test failed; a
+server's `env` and `args` are not held to that, and an address there that nobody can
+parse is written as `(unparseable endpoint)`. No request goes to a link printed for a
+reader (`reference_urls`) or to a path expression (`sandbox.rest.mapping`): neither is
+refused for that or named in the row.
+
+A changed variable whose name marks no credential and whose value has the form of a
+host (a dotted name, an IP address or `localhost`, with or without a scheme and a
+port) is recorded with that host and stays readable in the command line; of any
+other value with a scheme the scheme and host are recorded, and the value is masked
+in the command line where it stands whole. Stored secrets, and every value under a
+name that marks a credential, are masked wherever they occur. The routes are
+admin-only, and each call is recorded.
 
 ### Enrichment sources
 
