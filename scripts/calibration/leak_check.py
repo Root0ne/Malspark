@@ -68,7 +68,7 @@ SHIPPED: dict[str, str] = {
 }
 # Tracked tables copied from a third party, not written by this project.
 THIRD_PARTY: dict[str, str] = {
-    "data/tlds-alpha-by-domain.txt": "IANA's root zone list",
+    "data/tlds-alpha-by-domain.list": "IANA's root zone list",
     "data/windows_export_names_v1.json": "export names from the Wine project's DLL spec files",
     "data/attck_techniques.json": "MITRE ATT&CK's technique table",
     "data/attck_valid_ids.json": "MITRE ATT&CK's technique ids",

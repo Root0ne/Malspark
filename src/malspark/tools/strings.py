@@ -677,7 +677,7 @@ _TWO_PART_PUBLIC_SUFFIXES = frozenset(
 # not a shortened list, keep compile artefacts out. ".onion" is not in the
 # root zone: hidden services have a fixed address shape that a dedicated
 # pattern validates.
-TLD_LIST_PATH = Path(__file__).resolve().parents[3] / "data" / "tlds-alpha-by-domain.txt"
+TLD_LIST_PATH = Path(__file__).resolve().parents[3] / "data" / "tlds-alpha-by-domain.list"
 
 
 def read_tld_list(text: str) -> tuple[str, frozenset[str]]:
