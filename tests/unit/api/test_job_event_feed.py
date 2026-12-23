@@ -237,11 +237,11 @@ class TestALatePublisherContinuesTheNumbering:
         assert len(session.statements) == 1, "the highest stored number is asked for once"
 
     def test_a_run_in_flight_is_never_renumbered(self) -> None:
-        """The seed is ``NX`` and only for a counter Redis does not hold."""
-        session = _Session(highest_seq=70)
+        """A counter ahead of the table is a live run's, and is counted on from."""
+        session = _Session(highest_seq=4)
         redis_conn = _FakeRedis()
         job_id = str(uuid.uuid4())
-        redis_conn.counters[f"analysis:{job_id}:seq"] = 4
+        redis_conn.counters[f"analysis:{job_id}:seq"] = 70
 
         async def run() -> None:
             _start_event_feed(job_id, _factory(session))
@@ -249,7 +249,7 @@ class TestALatePublisherContinuesTheNumbering:
             await stop_feed(job_id)
 
         asyncio.run(run())
-        assert [row.seq for row in session.added] == [5]
+        assert [row.seq for row in session.added] == [71]
 
     def test_a_publish_with_no_feed_asks_the_table_nothing(self) -> None:
         """Without a row being written there is nothing to collide with."""

@@ -46,7 +46,7 @@ from malspark.pipeline.outcome import absent_analysis_message
 from malspark.providers.errors import AttachedReportRefused, ProviderError
 from pydantic import ValidationError
 from sqlalchemy import Select, delete, func, select, update
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.config import get_settings, settings
@@ -721,7 +721,9 @@ class _JobEventBuffer:
     analysis, not part of it. A batch that will not insert is dropped with a
     warning rather than retried, because the events it holds are already on
     the socket and in the Redis stream, and a retry queue that grows during a
-    database outage is a second failure on top of the first.
+    database outage is a second failure on top of the first. One that meets a
+    number the table already holds loses only the rows with such a number
+    (``_store_the_rest``).
     """
 
     BATCH = 50
@@ -790,9 +792,12 @@ class _JobEventBuffer:
         try:
             from app.models.job_event import JobEvent
 
-            async with self.db_session() as db:
-                db.add_all([JobEvent(job_id=uuid.UUID(self.job_id), **row) for row in rows])
-                await db.commit()
+            try:
+                async with self.db_session() as db:
+                    db.add_all([JobEvent(job_id=uuid.UUID(self.job_id), **row) for row in rows])
+                    await db.commit()
+            except IntegrityError:
+                await self._store_the_rest(rows)
         except Exception as exc:  # noqa: BLE001 — the feed never costs a run
             logger.warning(
                 "Could not persist %d event(s) for job %s (%s).",
@@ -801,6 +806,36 @@ class _JobEventBuffer:
                 exc,
                 extra={"job_id": self.job_id, "component": "pubsub"},
             )
+
+    async def _store_the_rest(self, rows: list[dict[str, Any]]) -> None:
+        """Write the rows of a refused batch whose number is free, and log how many were not.
+
+        On a session of its own: the one the batch was refused on is rolled
+        back. A row whose number the table holds is taken as a duplicate; any
+        other refusal (the job's row gone) is raised.
+        """
+        from sqlalchemy.dialects.postgresql import insert
+
+        from app.models.job_event import JobEvent
+
+        job_uuid = uuid.UUID(self.job_id)
+        statement = (
+            insert(JobEvent)
+            .values([{"id": uuid.uuid4(), "job_id": job_uuid, **row} for row in rows])
+            .on_conflict_do_nothing(constraint="uq_job_events_job_seq")
+            .returning(JobEvent.seq)
+        )
+        async with self.db_session() as db:
+            stored = (await db.execute(statement)).scalars().all()
+            await db.commit()
+        logger.warning(
+            "%d of %d event(s) for job %s were not stored: the table already holds their "
+            "sequence numbers.",
+            len(rows) - len(stored),
+            len(rows),
+            self.job_id,
+            extra={"job_id": self.job_id, "component": "pubsub"},
+        )
 
 
 # The jobs this process is persisting a feed for. ``_publish_event`` is called
@@ -830,22 +865,50 @@ async def _stop_event_feed(job_id: str) -> None:
     """
     buffer = _EVENT_BUFFERS.pop(job_id, None)
     _LAST_SEQ.pop(job_id, None)
+    _HANDED_OUT.pop(job_id, None)
     _EVENT_REPLACED.pop(job_id, None)
     if buffer is not None:
         await buffer.flush()
 
 
-# The per-job sequence counter, and the last number this process handed out
-# for each job. Redis ``INCR`` is the source of truth — it is atomic, so two
-# publishers cannot be given the same number — and the local map is both a
-# mirror of it and the fallback for a Redis that is refusing writes: a feed
-# with no counter at all is a feed a client cannot resume, which is worse than
-# one whose numbering restarts after an outage.
+# The per-job sequence counter, and the highest number this process knows to be
+# taken for each job. Redis ``INCR`` counts — it is atomic, so two publishers
+# cannot be given the same number — and the local map is both a mirror of it
+# and the floor under it: a counter that was lost, or that stood still while
+# Redis was away and the numbers were made here, is counted on from the floor
+# and brought back up to it, so a number is never given twice and the
+# numbering never goes back.
 _LAST_SEQ: dict[str, int] = {}
+# Every number this process handed out, per job, until its feed stops: what
+# tells a number Redis counted from one that was meanwhile made here.
+_HANDED_OUT: dict[str, set[int]] = {}
 
 
 def _seq_key(job_id: str) -> str:
     return f"analysis:{job_id}:seq"
+
+
+async def _raise_the_counter(redis_conn: aioredis.Redis, job_id: str, at_least: int) -> None:
+    """Bring the job's Redis counter up to ``at_least``. Never lowers it, never raises.
+
+    By an ``INCRBY`` of what is missing rather than a ``SET``: a number another
+    publisher takes between the read and the write is then stepped over, never
+    given out again. What that costs is a gap, which a reader of the feed
+    resumes across like any other.
+    """
+    key = _seq_key(job_id)
+    try:
+        held = int(await redis_conn.get(key) or 0)
+        if held < at_least:
+            await redis_conn.incrby(key, at_least - held)
+            await redis_conn.expire(key, STREAM_TTL_SECONDS)
+    except Exception as exc:  # noqa: BLE001 — numbering never costs an event
+        logger.debug(
+            "Could not bring the event counter of job %s up to date (%s).",
+            job_id,
+            type(exc).__name__,
+            extra={"job_id": job_id, "component": "pubsub"},
+        )
 
 
 async def seed_seq_from_the_table(
@@ -861,27 +924,19 @@ async def seed_seq_from_the_table(
     never fails a run. The same "published but not stored" the enrichment event
     was fixed for.
 
-    So before such an event is published, the counter is set to the highest
-    number the table holds for that job, and only when Redis holds none: ``NX``
-    rather than a plain ``SET``, so a live run's counter is never overwritten
-    by a straggler. Returns the number it seeded with, or ``None`` when there
-    was nothing to do.
+    So before such an event is published, the counter is brought up to the
+    highest number the table holds for that job: set to it when Redis holds
+    none (``NX``), and raised by the difference when Redis holds a lower one,
+    which a Redis that lost its keys mid-run does. A counter that is ahead, a
+    live run's, is left as it is. Returns the highest stored number, whether or
+    not Redis could be told, or ``None`` when nothing is stored or the table
+    could not be read.
 
     Callers do not have to remember this: ``_next_seq`` runs it for every job
     whose feed is being persisted, before it hands out that job's first number
     in this process. This is the body it runs.
-
-    One window this does not close: a counter that expires between the
-    ``EXISTS`` here and the ``INCR`` that follows numbers from 1 again. The key
-    lives 24 hours and every ``INCR`` refreshes it, so the window is the few
-    microseconds between two Redis calls on a job whose counter was about to
-    expire anyway; the row that collides is dropped by a feed that never fails
-    a run, as it was before any of this.
     """
-    key = _seq_key(job_id)
     try:
-        if await redis_conn.exists(key):
-            return None
         from app.models.job_event import JobEvent
 
         async with db_session() as db:
@@ -893,7 +948,7 @@ async def seed_seq_from_the_table(
             await db.commit()
         if not highest:
             return None
-        await redis_conn.set(key, int(highest), nx=True, ex=STREAM_TTL_SECONDS)
+        highest = int(highest)
     except Exception as exc:  # noqa: BLE001 — numbering never costs an event
         logger.debug(
             "Could not continue the event numbering for job %s (%s).",
@@ -902,7 +957,17 @@ async def seed_seq_from_the_table(
             extra={"job_id": job_id},
         )
         return None
-    return int(highest)
+    try:
+        if not await redis_conn.set(_seq_key(job_id), highest, nx=True, ex=STREAM_TTL_SECONDS):
+            await _raise_the_counter(redis_conn, job_id, highest)
+    except Exception as exc:  # noqa: BLE001 — the number read stands without Redis
+        logger.debug(
+            "Could not seed the event counter of job %s (%s).",
+            job_id,
+            type(exc).__name__,
+            extra={"job_id": job_id},
+        )
+    return highest
 
 
 async def _seed_seq_once(redis_conn: aioredis.Redis, job_id: str) -> None:
@@ -912,8 +977,8 @@ async def _seed_seq_once(redis_conn: aioredis.Redis, job_id: str) -> None:
     to publish late: a task that re-opens an old job's feed and forgets the
     seed loses its event to the unique constraint, and there is no way to see
     that from the call site. So the publisher does it, once per job per
-    process — the first number is the only one that can collide, every later
-    one comes from a counter this process advanced.
+    process — every later number is above the one the table answered with here,
+    which is kept as the floor whether or not Redis could be told.
 
     Only for a job whose feed is being persisted. Without a buffer there is no
     row to collide with, and the query would buy nothing.
@@ -923,42 +988,59 @@ async def _seed_seq_once(redis_conn: aioredis.Redis, job_id: str) -> None:
     buffer = _EVENT_BUFFERS.get(job_id)
     if buffer is None:
         return
-    await seed_seq_from_the_table(redis_conn, buffer.db_session, job_id)
+    highest = await seed_seq_from_the_table(redis_conn, buffer.db_session, job_id)
+    if highest is not None:
+        _LAST_SEQ[job_id] = max(highest, _LAST_SEQ.get(job_id, 0))
 
 
 async def _next_seq(redis_conn: aioredis.Redis, job_id: str) -> int:
-    """The next sequence number for this job's feed. Never raises."""
+    """The next sequence number for this job's feed. Never raises.
+
+    Above every number this process knew to be taken when it asked, and never
+    one it has handed out: Redis's count when it is that, otherwise the next
+    one up from here, with the counter then brought up to it.
+    """
     await _seed_seq_once(redis_conn, job_id)
+    floor = _LAST_SEQ.get(job_id, 0)
+    counted: int | None = None
     try:
-        seq = int(await redis_conn.incr(_seq_key(job_id)))
+        counted = int(await redis_conn.incr(_seq_key(job_id)))
     except Exception as exc:  # noqa: BLE001 — a counter never costs a run
         logger.debug(
             "Event sequence INCR failed (%s); numbering locally.",
             exc,
             extra={"job_id": job_id, "component": "pubsub"},
         )
-        seq = _LAST_SEQ.get(job_id, 0) + 1
+    # From here to the two writes below there is no await, so two coroutines
+    # interleaving here cannot both read the same previous value.
+    handed_out = _HANDED_OUT.setdefault(job_id, set())
+    if counted is not None and counted > floor and counted not in handed_out:
+        seq = counted
     else:
-        # Only the ``INCR`` decides the number. A failing TTL refresh used to
-        # land in the same ``except`` and throw away a number Redis had
-        # already advanced past, so the fallback handed out a value the next
-        # successful ``INCR`` would hand out again — a duplicate ``seq`` under
-        # two publishers, and an integrity error on the batch that carried it.
-        #
-        # The same 24 h the stream gets: the counter is only meaningful while
-        # there is a stream to read alongside it, and the table keeps its own
-        # copy of every number for the replay after that.
-        try:
-            await redis_conn.expire(_seq_key(job_id), STREAM_TTL_SECONDS)
-        except Exception as exc:  # noqa: BLE001 — a TTL never costs a number
-            logger.debug(
-                "Event sequence TTL refresh failed (%s); the number stands.",
-                exc,
-                extra={"job_id": job_id, "component": "pubsub"},
-            )
-    # Written without an await in between, so two coroutines interleaving here
-    # cannot both read the same previous value.
+        seq = max(floor, _LAST_SEQ.get(job_id, 0)) + 1
+    handed_out.add(seq)
     _LAST_SEQ[job_id] = max(seq, _LAST_SEQ.get(job_id, 0))
+    if counted is None:
+        return seq
+    if seq != counted:
+        await _raise_the_counter(redis_conn, job_id, seq)
+    # Only the ``INCR`` decides the number. A failing TTL refresh used to
+    # land in the same ``except`` and throw away a number Redis had
+    # already advanced past, so the fallback handed out a value the next
+    # successful ``INCR`` would hand out again — a duplicate ``seq`` under
+    # two publishers, and an integrity error on the batch that carried it.
+    #
+    # The same 24 h the stream gets: the counter is only meaningful while
+    # there is a stream to read alongside it, and the table keeps its own
+    # copy of every number for the replay after that.
+    try:
+        await redis_conn.expire(_seq_key(job_id), STREAM_TTL_SECONDS)
+    except Exception as exc:  # noqa: BLE001 — a TTL never costs a number
+        logger.debug(
+            "Event sequence TTL refresh failed (%s); the number stands.",
+            exc,
+            extra={"job_id": job_id, "component": "pubsub"},
+        )
     return seq
 
 

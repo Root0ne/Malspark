@@ -123,8 +123,9 @@ async def redis_stub() -> MagicMock:
 
 
 def _heartbeats(redis: MagicMock) -> list[str]:
-    """The keys this run claimed, in the order it claimed them."""
-    return [str(call.args[0]) for call in redis.set.call_args_list]
+    """The keys this run claimed, in the order it claimed them; its feed's counter is no claim."""
+    keys = [str(call.args[0]) for call in redis.set.call_args_list]
+    return [key for key in keys if not key.endswith(":seq")]
 
 
 def _released(redis: MagicMock) -> list[str]:

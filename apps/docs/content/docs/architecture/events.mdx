@@ -102,10 +102,17 @@ was. The console already tolerates an event that arrives after the run.
 
 The counter itself is a Redis key with the stream's 24-hour life, and the rows
 outlive it by `core.events.retention_days`. So before that late event is
-numbered, the counter is seeded from the table — the highest `seq` the job
-holds, set only when Redis has none — and the number continues where the run
-left off instead of starting again at 1 and colliding with the row that has it
-(`uq_job_events_job_seq`). Enriching a month-old report is exactly that case.
+numbered, the counter is brought up to the table — the highest `seq` the job
+holds, set when Redis has none and raised when Redis has a lower one — and the
+number continues where the run left off instead of starting again at 1 and
+colliding with the row that has it (`uq_job_events_job_seq`). Enriching a
+month-old report is exactly that case.
+
+During a run the publisher keeps its own floor under the counter. While Redis
+is away it numbers on from there, and a counter that comes back lost or behind
+is counted past and brought up to it, so no number is given twice and the
+numbering never goes back. A batch that meets a number the table already holds
+stores its other rows and logs how many it left out.
 
 **What never travels.** Tool arguments and results go out as short summaries,
 and every string of every event — a message's text and its report, a
