@@ -14,10 +14,20 @@ from malspark.core.undeclared_tools import holds_code
 LINE = "{address}{sep}48 89 e5  mov rbp, rsp"
 
 
-@pytest.mark.parametrize("head", ["deadbeef", "deadbeef:", "deadbeef 48", "0x401000 mov", "1000"])
-def test_a_long_run_of_blanks_is_read_once(head: str) -> None:
+# How often each text is read: one reading of the smaller text is too quick to time.
+@pytest.mark.parametrize(
+    ("head", "times"),
+    [
+        ("deadbeef", 300),
+        ("deadbeef:", 300),
+        ("deadbeef 48", 100),
+        ("0x401000 mov", 100),
+        ("1000", 300),
+    ],
+)
+def test_a_long_run_of_blanks_is_read_once(head: str, times: int) -> None:
     def read(text: str) -> None:
-        for _ in range(100):
+        for _ in range(times):
             assert not holds_code(text)
 
     assert_scales(lambda n: f"{head}{' ' * n}!", 20_000, read)

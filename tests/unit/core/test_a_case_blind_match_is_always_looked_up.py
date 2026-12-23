@@ -132,5 +132,10 @@ class TestTheStrictRule:
             assert inert_text(rest_of_an_address) == rest_of_an_address
 
     def test_the_cost_grows_with_the_text(self) -> None:
-        assert_scales(lambda n: "a.b:c@d//[.](&#46;" * n, 4_000, inert_text)
-        assert_scales(lambda n: "[:]:" + "a" * n + "[x]:" + " " * n, 60_000, inert_text)
+        def read(text: str) -> None:
+            # One reading of the smaller text is too quick to time.
+            for _ in range(10):
+                inert_text(text)
+
+        assert_scales(lambda n: "a.b:c@d//[.](&#46;" * n, 4_000, read)
+        assert_scales(lambda n: "[:]:" + "a" * n + "[x]:" + " " * n, 60_000, read)

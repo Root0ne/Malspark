@@ -71,7 +71,7 @@ def test_a_long_command_line_costs_its_length(strict: bool) -> None:
 
     def repeated_search(text: str) -> None:
         # One search of the smaller text is too quick to time.
-        for _ in range(20):
+        for _ in range(160):
             search(text)
 
     assert_scales(lambda size: "net use" + " \\\\" * size, 200_000, repeated_search)
