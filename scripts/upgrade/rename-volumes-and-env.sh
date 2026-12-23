@@ -17,11 +17,13 @@
 # Each copy is proven: the script lists both volumes (every entry's type, size,
 # mode, owner, name and content) and compares the lists. A proven copy is
 # recorded as an empty volume named <target>_copy-proven_<run>, so a later run
-# knows it after the new stack has written to it. A copy that fails, is
-# interrupted or does not match is removed again: only the volume this run
-# created. A target that already exists is never written into or removed;
-# without its record it is compared with its source, and where the two differ
-# the script stops. --keep-target NAME leaves such a target as it is and goes on.
+# knows it after the new stack has written to it. A later run also lists the
+# source again: one that changed since (the old stack ran after the copy) is not
+# proven any more, and the script stops. A copy that fails, is interrupted or
+# does not match is removed again: only the volume this run created. A target
+# that already exists is never written into or removed; without its record it is
+# compared with its source, and where the two differ the script stops.
+# --keep-target NAME leaves such a target as it is and goes on.
 #
 # Env file: every key that starts with MALJAN_ becomes MALSPARK_ in place (a
 # copy of the file is kept beside it first). Only key names are printed, never
@@ -60,7 +62,7 @@ keep_targets=()
 old_bucket=0
 
 usage() {
-  sed -n '2,42p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,44p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [ $# -gt 0 ]; do
@@ -89,6 +91,7 @@ echo "== Malspark upgrade ($mode) =="
 run_id="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 COPY_LABEL="$NEW.upgrade.copy"
 SOURCE_LABEL="$NEW.upgrade.source"
+LISTING_LABEL="$NEW.upgrade.listing"   # on a record: the digest of the source as it was copied
 copier=
 copier_pid=
 creating=       # the target this run is creating and has not proven yet
@@ -161,19 +164,28 @@ same_content() {
   [ -n "$listing" ] && [ "$listing" = "$target" ]
 }
 
-# Whether an earlier run recorded $2 as a complete copy of $1.
-recorded_copy() {
+# The digest of $1 as an earlier run recorded it with its complete copy $2;
+# empty without such a record.
+recorded_digest() {
   local id
   id="$(volume_label "$2" "$COPY_LABEL")"
-  [ -n "$id" ] && [ "$(volume_label "${2}_copy-proven_$id" "$SOURCE_LABEL")" = "$1" ]
+  [ -n "$id" ] || return 0
+  [ "$(volume_label "${2}_copy-proven_$id" "$SOURCE_LABEL")" = "$1" ] || return 0
+  volume_label "${2}_copy-proven_$id" "$LISTING_LABEL"
 }
 
 existing_target() {
-  local from="$1" to="$2" name
-  if recorded_copy "$from" "$to"; then
-    echo "  skip $from -> $to: an earlier run copied it and recorded the copy as complete"
-    proven+=("$from")
-    return
+  local from="$1" to="$2" name recorded listing
+  recorded="$(recorded_digest "$from" "$to")"
+  if [ -n "$recorded" ] && [ "$apply" -eq 1 ]; then
+    ensure_image
+    listing="$(volume_listing "$from")" || stop "$from could not be listed"
+    if [ "${listing##* }" = "$recorded" ]; then
+      echo "  skip $from -> $to: an earlier run copied it and recorded the copy as complete," \
+        "and $from is unchanged since"
+      proven+=("$from")
+      return
+    fi
   fi
   for name in ${keep_targets[@]+"${keep_targets[@]}"}; do
     if [ "$name" = "$to" ]; then
@@ -182,10 +194,27 @@ existing_target() {
       return
     fi
   done
+  if [ "$apply" -eq 0 ] && [ -n "$recorded" ]; then
+    echo "  check $from -> $to: an earlier run recorded the copy as complete;" \
+      "--apply lists $from again and stops if it changed since"
+    return
+  fi
   if [ "$apply" -eq 0 ]; then
     echo "  check $from -> $to: $to already exists and no run recorded it as a complete copy;" \
       "--apply compares the two and stops where they differ"
     return
+  fi
+  if [ -n "$recorded" ]; then
+    cat >&2 <<EOF
+  stop: $from changed after an earlier run copied it into $to: the old stack ran
+  again, so $to lacks what it wrote. Neither was changed. Keep $from, and either
+    - if the new stack's data in $to is the data you want, run this again with
+      --keep-target $to; or
+    - if the old stack's data in $from is, and only then, remove the copy, with
+      everything the new stack wrote to it: docker volume rm $to
+      and run this again.
+EOF
+    exit 1
   fi
   ensure_image
   if same_content "$from" "$to"; then
@@ -206,14 +235,16 @@ EOF
 }
 
 copy_volume() {
-  local from="$1" to="$2" key="$3" entries bytes
-  if docker volume inspect "$to" >/dev/null 2>&1; then
-    existing_target "$from" "$to"
-    return
-  fi
-  if [ -n "$(docker ps -q --filter "volume=$from")" ]; then
+  local from="$1" to="$2" key="$3" busy entries bytes
+  busy="$(docker ps -q --filter "volume=$from")" \
+    || stop "docker ps failed, so nothing shows whether a container uses $from"
+  if [ -n "$busy" ]; then
     echo "  skip $from -> $to: a running container uses $from; stop the old stack first"
     unproven=$((unproven + 1))
+    return
+  fi
+  if docker volume inspect "$to" >/dev/null 2>&1; then
+    existing_target "$from" "$to"
     return
   fi
   if [ "$apply" -eq 0 ]; then
@@ -240,7 +271,7 @@ copy_volume() {
   copier_pid=
   same_content "$from" "$to" || stop "the copy of $from into $to does not match its source"
   docker volume create --label "$COPY_LABEL=$run_id" --label "$SOURCE_LABEL=$from" \
-    "${to}_copy-proven_$run_id" >/dev/null || stop "the copy into $to could not be recorded"
+    --label "$LISTING_LABEL=${listing##* }" "${to}_copy-proven_$run_id" >/dev/null || stop "the copy into $to could not be recorded"
   creating=
   proven+=("$from")
   read -r entries bytes _ <<<"$listing"

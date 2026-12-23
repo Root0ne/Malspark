@@ -32,7 +32,7 @@ pytestmark = [
     ),
 ]
 
-# FAKE_FAIL names what goes wrong: pull, create-<pattern>, copy, short or hang.
+# FAKE_FAIL names what goes wrong: pull, ps, create-<pattern>, copy, short or hang.
 FAKE_DOCKER = r"""
 import fnmatch, json, os, shutil, subprocess, sys, time
 from pathlib import Path
@@ -75,6 +75,8 @@ elif args[0] == "pull":
         sys.exit("no route to the registry")
     (state / "image").touch()
 elif args[0] == "ps":
+    if fail == "ps":
+        sys.exit("the daemon does not answer")
     if any(arg == "volume=" + os.environ.get("FAKE_BUSY", "-") for arg in args):
         print("c0ffee")
 elif args[0] == "run":
@@ -267,6 +269,41 @@ def test_a_source_in_use_is_not_copied_and_withholds_the_advice(host: Host) -> N
     done = host.run("--apply", busy=f"{PREVIOUS_NAME}_pgdata")
     assert host.files(PG) is None and host.files(REDIS) == {"dump.rdb": "keys"}
     assert ADVICE not in done.stdout and "Do not remove them" in done.stdout
+
+
+def test_a_source_written_after_the_copy_stops_the_run_and_changes_nothing(host: Host) -> None:
+    old = f"{PREVIOUS_NAME}_pgdata"
+    host.run("--apply")
+    (host.state / "volumes" / old / "data" / "later").write_text("row", encoding="utf-8")
+    before = (host.files(old), host.files(PG))
+    done = host.run("--apply")
+    assert done.returncode != 0
+    assert (host.files(old), host.files(PG)) == before
+    assert f"{old} changed after an earlier run copied it" in done.stderr
+    assert f"--keep-target {PG}" in done.stderr and f"{ADVICE}{PG}\n" in done.stderr
+    assert ADVICE not in done.stdout and f"{ADVICE}{old}" not in done.stderr
+    assert not any(line.startswith("volume rm") for line in host.log())
+
+    kept = host.run("--apply", "--keep-target", PG)
+    assert kept.returncode == 0, kept.stderr
+    assert ADVICE not in kept.stdout and "Do not remove them" in kept.stdout
+    subprocess.run(["rm", "-r", str(host.state / "volumes" / PG)], check=True)
+    again = host.run("--apply")
+    assert again.returncode == 0, again.stderr
+    assert host.files(PG) == before[0] and ADVICE in again.stdout
+
+
+def test_a_source_in_use_on_a_later_run_withholds_the_advice(host: Host) -> None:
+    host.run("--apply")
+    done = host.run("--apply", busy=f"{PREVIOUS_NAME}_pgdata")
+    assert f"a running container uses {PREVIOUS_NAME}_pgdata" in done.stdout
+    assert ADVICE not in done.stdout and "Do not remove them" in done.stdout
+
+
+def test_a_use_that_cannot_be_read_stops_the_run(host: Host) -> None:
+    done = host.run("--apply", fail="ps")
+    assert done.returncode != 0 and "docker ps failed" in done.stderr
+    assert host.files(PG) is None and ADVICE not in done.stdout
 
 
 def test_the_plan_creates_nothing_and_gives_no_advice(host: Host) -> None:

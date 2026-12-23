@@ -30,16 +30,23 @@ file), or `maljan_<volume>` where `COMPOSE_PROJECT_NAME` or `-p` said so.
 (an `alpine` container; `--image` picks another), labelled as the compose
 project's own. The image is fetched before any volume is created. After each
 copy the script lists both volumes (every entry's type, size, mode, owner,
-name and content, so a large store takes a while) and compares the lists; a copy that failed, was interrupted or does not
-match is removed again, and the script stops with a non-zero exit. A complete
+name and content, so a large store takes a while) and compares the lists; a copy
+that failed, was interrupted or does not match is removed again, and the script
+stops with a non-zero exit. A complete
 copy is recorded as an empty volume named `<target>_copy-proven_<run>`, which
 you can remove together with the old volumes.
 
 A target that already exists is never written into or removed. If an earlier
-run recorded it, it is skipped. Otherwise it is compared with its source, and
-where the two differ the script stops: either remove the target yourself, if it
+run recorded it and the old volume is unchanged since, it is skipped. Otherwise
+it is compared with its source, and where the two differ the script stops: either remove the target yourself, if it
 is an unfinished copy or an empty volume, or, if the new stack already runs on
 it, go on with `--keep-target <volume>`.
+
+Starting the old stack after the copy makes the copy stale: what it writes is
+only in the old volume. The next run sees that the old volume changed, changes
+nothing and stops. Go on with `--keep-target <volume>` if the new stack's data
+is the data you want; if the old stack's is, remove the target yourself and run
+the script again.
 
 A volume a running container still uses is skipped. The script tells you to
 remove the old volumes only when every copy is proven. If two old projects

@@ -133,6 +133,31 @@ class TestASecretOnlyBootstrapEnvHolds:
         assert dev.env_init(checkout, {}) == 0
         assert _docker(checkout)["QDRANT_API_KEY"] == WORD
 
+    @pytest.mark.parametrize("database", ["cases", "my%20cases"])
+    def test_the_url_s_user_and_database_come_with_its_password(
+        self, checkout: Path, capsys: pytest.CaptureFixture[str], database: str
+    ) -> None:
+        url = f"postgresql+asyncpg://ops%40site:{WORD}@127.0.0.1:5432/{database}"
+        _write(checkout, "bootstrap.env", DATABASE_URL=url)
+        assert dev.env_init(checkout, {}) == 0
+        docker = _docker(checkout)
+        assert (docker["POSTGRES_USER"], docker["POSTGRES_DB"]) == ("ops@site", database)
+        assert _boot(checkout)["DATABASE_URL"] == url
+        line = next(ln for ln in capsys.readouterr().out.splitlines() if "taken from" in ln)
+        assert "POSTGRES_DB" in line and "POSTGRES_USER" in line and "ops" not in line
+
+    @pytest.mark.parametrize("held", [{"POSTGRES_USER": "app"}, {"POSTGRES_PASSWORD": OTHER}])
+    def test_a_user_or_a_password_docker_env_holds_is_not_mixed_with_the_url_s(
+        self, checkout: Path, held: dict[str, str]
+    ) -> None:
+        url = f"postgresql+asyncpg://ops:{WORD}@127.0.0.1:5432/cases"
+        _write(checkout, "docker/.env", **held)
+        _write(checkout, "bootstrap.env", DATABASE_URL=url)
+        assert dev.env_init(checkout, {}, force=True) == 0
+        docker = _docker(checkout)
+        assert docker.get("POSTGRES_USER") == held.get("POSTGRES_USER")
+        assert "POSTGRES_DB" not in docker
+
     def test_an_example_s_values_are_none(self, checkout: Path) -> None:
         shutil.copy(checkout / "bootstrap.env.example", checkout / "bootstrap.env")
         assert dev.env_init(checkout, {}) == 0
@@ -164,6 +189,44 @@ class TestASecretOnlyBootstrapEnvHolds:
         for text in (capsys.readouterr().out, "\n".join(report)):
             line = next(ln for ln in text.splitlines() if "SETTINGS_ENCRYPTION_KEY" in ln)
             assert line.endswith("run env init --force to take it from bootstrap.env")
+
+
+class TestASecretWhoseLastLineIsEmpty:
+    def test_docker_env_s_earlier_line_is_used_and_said(
+        self, checkout: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        assert dev.env_init(checkout, {}) == 0
+        path = checkout / "docker" / ".env"
+        lines = [ln for ln in path.read_text("utf-8").splitlines() if "SETTINGS_ENC" not in ln]
+        names = [f"SETTINGS_ENCRYPTION_KEY={value}" for value in (OTHER, KEY, "")]
+        path.write_text("\n".join([*names[:2], *lines, names[2]]) + "\n", encoding="utf-8")
+        capsys.readouterr()
+
+        assert dev.env_init(checkout, {}) == 0
+        quiet = dict(probe=lambda argv: None, in_use=lambda host, port: False)
+        report = dev.doctor_report(checkout, {"PATH": ""}, filesystem=lambda p: None, **quiet)
+        for text in (capsys.readouterr().out, "\n".join(report)):
+            line = next(ln for ln in text.splitlines() if "docker/.env SETTINGS_ENC" in ln)
+            assert line.endswith("run env init --force to use the value on its earlier line")
+
+        assert dev.env_init(checkout, {}, force=True) == 0
+        assert _docker(checkout)["SETTINGS_ENCRYPTION_KEY"] == KEY
+        out = capsys.readouterr().out
+        assert "(generated: none)" in out and KEY not in out
+        assert "docker/.env: the last line holds no value for SETTINGS_ENCRYPTION_KEY" in out
+
+    def test_bootstrap_env_s_earlier_line_is_taken_and_said(
+        self, checkout: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        url = f"postgresql+asyncpg://ops:{WORD}@127.0.0.1:5432/cases"
+        text = f"JWT_SECRET_KEY={KEY}\nDATABASE_URL={url}\nJWT_SECRET_KEY=\nDATABASE_URL=\n"
+        (checkout / "bootstrap.env").write_text(text, encoding="utf-8")
+        assert dev.env_init(checkout, {}) == 0
+        docker, after = _docker(checkout), _boot(checkout)
+        assert docker["JWT_SECRET_KEY"] == after["JWT_SECRET_KEY"] == KEY
+        assert docker["POSTGRES_PASSWORD"] == WORD and after["DATABASE_URL"] == url
+        out = capsys.readouterr().out
+        assert "bootstrap.env: the last line holds no value for DATABASE_URL, JWT_SECRET" in out
 
 
 class TestAFileThatWouldLoseSomethingIsCopiedFirst:
