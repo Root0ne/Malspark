@@ -8,7 +8,8 @@ Test tiers:
      routing wiring, tool binding, and response extraction.
   2. **Live LLM (optional):** Real Gemini API + mock tools — verifies that
      a real model can discover and invoke tools in the ReAct loop.
-     Skipped unless ``GOOGLE_API_KEY`` is set.
+     It costs money, so it runs only where ``MALSPARK_TEST_LIVE_GEMINI=1``
+     asks for it; a key in the environment is not a request.
 """
 
 from __future__ import annotations
@@ -210,19 +211,22 @@ class TestToolRoutingMechanism:
 
 
 # ---------------------------------------------------------------------------
-# Group 2: Live LLM tests (optional — requires GOOGLE_API_KEY)
+# Group 2: Live LLM tests (optional — runs only where it is asked for)
 # ---------------------------------------------------------------------------
 
-_HAS_GEMINI_KEY = bool(os.environ.get("GOOGLE_API_KEY"))
+LIVE_VARIABLE = "MALSPARK_TEST_LIVE_GEMINI"
 
 
-@pytest.mark.skipif(not _HAS_GEMINI_KEY, reason="GOOGLE_API_KEY not set")
+@pytest.mark.skipif(
+    os.environ.get(LIVE_VARIABLE) != "1",
+    reason=f"a live model call is made only with {LIVE_VARIABLE}=1",
+)
 class TestLiveGeminiToolRouting:
     """Live integration: real Gemini LLM + mock tools.
 
     These tests call the Gemini API to verify that the model can discover
-    and invoke tools within the ReAct loop. They are skipped in CI unless
-    ``GOOGLE_API_KEY`` is set.
+    and invoke tools within the ReAct loop. They run only with
+    ``MALSPARK_TEST_LIVE_GEMINI=1``, and then need ``GOOGLE_API_KEY``.
     """
 
     @pytest.fixture
