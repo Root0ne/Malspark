@@ -17,6 +17,7 @@ import gzip
 import io
 import lzma
 import random
+import sys
 import tarfile
 from collections.abc import Callable
 from pathlib import Path
@@ -259,3 +260,32 @@ def test_a_stream_cut_inside_its_first_header_is_no_tar_or_a_said_stop(
     for cut in range(1, min(len(whole), 400), 3):
         path.write_bytes(whole[:cut])
         _as_it_was_or_said(path, tmp_path / "whole")
+
+
+@pytest.mark.parametrize("before", [0, 2])
+def test_long_name_headers_in_a_row_end_the_listing_where_they_stand(
+    tmp_path: Path, before: int
+) -> None:
+    """The tar reader calls itself once per long-name header; what it listed before stays."""
+    long_name = tarfile.TarInfo("././@LongLink")
+    long_name.type = tarfile.GNUTYPE_LONGNAME
+    long_name.size = 1
+    header = long_name.tobuf(tarfile.GNU_FORMAT) + b"a".ljust(tarfile.BLOCKSIZE, b"\0")
+    members = b"".join(tarfile.TarInfo(f"member{n}").tobuf() for n in range(before))
+    path = tmp_path / "names.tar"
+    path.write_bytes(members + header * sys.getrecursionlimit() + bytes(2 * tarfile.BLOCKSIZE))
+
+    answer = binary.archive_list(str(path))
+
+    assert [m["name"] for m in answer["members"]] == [f"member{n}" for n in range(before)]
+    assert (answer["format"], answer["total"], answer["truncated"]) == ("tar", before, True)
+    assert "RecursionError" in answer["listing_stopped"]
+    assert f"stopped after {before} members" in answer["listing_stopped"]
+
+
+def test_the_pack_line_says_a_listing_stopped() -> None:
+    from malspark.pipeline.triage_pack import _archive
+
+    whole = {"format": "tar", "members": [], "total": 0}
+    assert _archive(whole) == "tar, 0 members"
+    assert "before the listing stopped" in _archive({**whole, "listing_stopped": "why"})

@@ -22,6 +22,8 @@ import lzma
 import os
 import re
 import stat
+import subprocess
+import sys
 import tarfile
 import zipfile
 import zlib
@@ -31,6 +33,7 @@ from typing import Any
 from malspark.core.delivery_limits import SAMPLE_UPLOAD_MAX_BYTES
 from malspark.core.logger import logger
 from malspark.core.paths import resolve_data
+from malspark.tools import sevenzip_child
 
 # The default packer catalog. Passed explicitly so this module never reads
 # ``Settings``; an operator pointing the pipeline at a different catalog hands
@@ -90,6 +93,36 @@ TAR_LISTING_BROKEN = (
     "the listing stopped after {members} members: the tar stream broke there ({error}); the "
     "member or header being read there and everything after it are neither listed nor counted "
     "in total"
+)
+# How many bytes a 7z archive's compressed header may inflate to: the names,
+# sizes and times of several hundred thousand members fit.
+SEVENZIP_HEADER_CAP = 64 * 1024 * 1024
+# The address space and the time the child that reads a 7z header is given
+# (``sevenzip_child``).
+SEVENZIP_MEMORY_BYTES = 2 * 1024 * 1024 * 1024
+SEVENZIP_SECONDS = 60
+# What the answer says when that child was stopped, or ended with no answer,
+# and when the host could not set its memory cap.
+SEVENZIP_OVER_TIME = (
+    "reading the archive's header was not finished in {seconds} s, so no member is listed"
+)
+SEVENZIP_NO_ANSWER = (
+    "the process reading the archive's header ended without an answer (exit code {ended}), so no "
+    "member is listed"
+)
+SEVENZIP_NO_MEMORY_CAP = "the memory cap could not be applied; the 7z header was read without it"
+# Why an OLE2 file's allocation table is not read (``_ole_refusal``, ``_OleReader``).
+OLE_SECTOR_SIZE = (
+    "the header states sectors of {size} bytes, smaller than the {header}-byte header itself, so "
+    "no stream is listed"
+)
+OLE_TABLE_OVER_FILE = (
+    "the header states {stated} allocation table sectors where a file of this size needs "
+    "{needed}, so no stream is listed"
+)
+OLE_READ_OVER_FILE = (
+    "the allocation table names the same sectors over and over: reading it took more than "
+    "{bound} bytes from a file of {size}, so no stream is listed"
 )
 # Why a relationship part was not read, as ``relationship_parts_unread`` says it.
 RELATIONSHIP_PART_DOCUMENT_TYPE = (
@@ -1268,6 +1301,8 @@ _TAR_STREAM_ERRORS: tuple[type[BaseException], ...] = (
     OSError,
     zlib.error,
     lzma.LZMAError,
+    # The tar reader calls itself once per long-name or pax header in a row.
+    RecursionError,
 )
 
 
@@ -1301,23 +1336,28 @@ def _tar_members(target: Path, limit: int) -> dict[str, Any] | None:
                 archive = tarfile.open(fileobj=stream, mode="r|", bufsize=tarfile.BLOCKSIZE)
             except next_opener:
                 continue
-            try:
-                while True:
-                    info = archive.next()
-                    if info is None:
-                        break
-                    total += 1
-                    if len(members) < limit:
-                        members.append(
-                            {"name": info.name, "size": int(info.size), "is_dir": info.isdir()}
-                        )
-            except _TAR_STREAM_ERRORS as exc:
-                # A stream that breaks after its first header is a listing
-                # cut there, said so, not an exception out of the tool.
+            except RecursionError as exc:
+                # Long-name headers from the first on: a tar all the same, cut there.
                 error = f"{type(exc).__name__}: {exc}"
                 stopped = TAR_LISTING_BROKEN.format(members=total, error=error)
-            finally:
-                archive.close()
+            else:
+                try:
+                    while True:
+                        info = archive.next()
+                        if info is None:
+                            break
+                        total += 1
+                        if len(members) < limit:
+                            members.append(
+                                {"name": info.name, "size": int(info.size), "is_dir": info.isdir()}
+                            )
+                except _TAR_STREAM_ERRORS as exc:
+                    # A stream that breaks after its first header is a listing
+                    # cut there, said so, not an exception out of the tool.
+                    error = f"{type(exc).__name__}: {exc}"
+                    stopped = TAR_LISTING_BROKEN.format(members=total, error=error)
+                finally:
+                    archive.close()
         except _ArchiveStreamCapReached:
             stopped = TAR_LISTING_STOPPED.format(members=total, bound=bound)
         finally:
@@ -1335,31 +1375,70 @@ def _tar_members(target: Path, limit: int) -> dict[str, Any] | None:
 
 
 def _sevenzip_members(target: Path, limit: int) -> dict[str, Any]:
+    """The members a 7z archive's header lists, read in a child of its own (``sevenzip_child``).
+
+    The header declares how much py7zr allocates to read it, so the reading
+    is given a header size, an address space and a time, each stated when it
+    is what stopped the listing.
+    """
     try:
-        import py7zr  # type: ignore[import-not-found]
+        import py7zr  # type: ignore[import-not-found]  # noqa: F401 - the child's library
     except ImportError:
         return _missing("py7zr", "archive_list")
-    try:
-        with py7zr.SevenZipFile(target, mode="r") as archive:
-            infos = archive.list()
-    except Exception as exc:  # noqa: BLE001 — an encrypted header is an answer
-        return {"error": f"7z read failed: {type(exc).__name__}: {exc}", "tool": "archive_list"}
-    members = [
-        {
-            "name": info.filename,
-            "size": int(info.uncompressed or 0),
-            "compressed": int(info.compressed or 0),
-            "crc": f"{info.crc32:08x}" if info.crc32 else "",
-            "is_dir": bool(info.is_directory),
-        }
-        for info in infos[:limit]
-    ]
-    return {
+    answer = _sevenzip_answer(target, limit)
+    if answer.get("missing"):
+        return _missing("py7zr", "archive_list")
+    if refused := answer.get("refused"):
+        return {"error": f"7z read refused: {refused}", "tool": "archive_list"}
+    if failed := answer.get("error"):
+        return {"error": f"7z read failed: {failed}", "tool": "archive_list"}
+    listed: dict[str, Any] = {
         "format": "7z",
-        "members": members,
-        "total": len(infos),
-        "truncated": len(infos) > limit,
+        "members": answer["members"],
+        "total": answer["total"],
+        "truncated": answer["total"] > limit,
     }
+    if not answer.get("capped"):
+        listed["memory_cap"] = SEVENZIP_NO_MEMORY_CAP
+    return listed
+
+
+def _sevenzip_answer(target: Path, limit: int) -> dict[str, Any]:
+    """What ``sevenzip_child`` answers for one archive, or why it gave no answer."""
+    from malspark.agents.subprocess_env import child_env
+    from malspark.tools import children
+
+    command = [
+        sys.executable,
+        "-I",
+        str(Path(sevenzip_child.__file__)),
+        str(target.resolve()),
+        *(str(n) for n in (limit, SEVENZIP_HEADER_CAP, SEVENZIP_MEMORY_BYTES, SEVENZIP_SECONDS)),
+    ]
+    process = subprocess.Popen(  # noqa: S603 - our interpreter and entry, a resolved path
+        command,
+        env=child_env(server="7z"),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
+    # Only while it runs: a reaped child's pid can be another process's.
+    children.register(
+        lambda: children.kill_process_group(process.pid) if process.returncode is None else None
+    )
+    try:
+        written, _ = process.communicate(timeout=SEVENZIP_SECONDS)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.communicate()
+        return {"refused": SEVENZIP_OVER_TIME.format(seconds=SEVENZIP_SECONDS)}
+    try:
+        answer = json.loads(written)
+    except ValueError:
+        answer = None
+    if not isinstance(answer, dict):
+        return {"error": SEVENZIP_NO_ANSWER.format(ended=process.returncode)}
+    return answer
 
 
 def _gzip_member(target: Path) -> dict[str, Any]:
@@ -1482,6 +1561,61 @@ def document_info(path: str) -> dict[str, Any]:
     return {"error": "not an OLE2, OOXML or PDF document", "tool": "document_info"}
 
 
+# The compound file header's size, and how many allocation table sectors it
+# names itself; a longer table is named by sectors of its own (the DIFAT).
+_OLE_HEADER = 512
+_OLE_HEADER_TABLE_SECTORS = 109
+
+
+class _OleReadPastBound(Exception):
+    """An OLE2 reader asked for more bytes than the file accounts for; the message says so."""
+
+
+class _OleReader(sevenzip_child.HeldReader):
+    """An OLE2 file read with no request past its end, and stopped once it is read over and over.
+
+    A sector's size is the header's to state, and olefile asks for a whole
+    sector; the sectors a chain names may repeat. Listing the streams reads
+    the allocation table and the directory once, less than the file holds;
+    the bound is twice the file and one mebibyte.
+    """
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(path)
+        self.bound = 2 * self.size + 1024 * 1024
+        self.taken = 0
+
+    def read(self, size: int | None = -1, /) -> bytes:
+        data = super().read(size)
+        self.taken += len(data)
+        if self.taken > self.bound:
+            raise _OleReadPastBound(OLE_READ_OVER_FILE.format(bound=self.bound, size=self.size))
+        return data
+
+
+def _ole_refusal(held: _OleReader) -> str:
+    """Why the header's own numbers cannot be this file's, or ``""``; the file is left at its start.
+
+    olefile adds one sector at a time to a table it copies, so a table longer
+    than the file needs costs its square. A table four times too long is
+    still read, as a file cut short has one longer than it needs.
+    """
+    header = held.read(_OLE_HEADER)
+    held.seek(0)
+    if len(header) < _OLE_HEADER:
+        return ""
+    sector = 1 << min(int.from_bytes(header[30:32], "little"), 63)
+    if sector < _OLE_HEADER:
+        return OLE_SECTOR_SIZE.format(size=sector, header=_OLE_HEADER)
+    stated = int.from_bytes(header[44:48], "little")
+    chained = int.from_bytes(header[72:76], "little")
+    sectors = -(-held.size // sector)
+    needed = -(-sectors // (sector // 4))
+    if chained and stated > max(_OLE_HEADER_TABLE_SECTORS, 4 * needed):
+        return OLE_TABLE_OVER_FILE.format(stated=stated, needed=needed)
+    return ""
+
+
 def _ole_info(target: Path) -> dict[str, Any]:
     try:
         import olefile  # type: ignore[import-not-found]
@@ -1500,8 +1634,13 @@ def _ole_info(target: Path) -> dict[str, Any]:
             remediation=_missing_library_remedy(),
         )
     try:
-        with olefile.OleFileIO(str(target)) as ole:
-            streams = ["/".join(parts) for parts in ole.listdir()]
+        with _OleReader(target) as held:
+            if refused := _ole_refusal(held):
+                return {"error": f"OLE2 read refused: {refused}", "tool": "document_info"}
+            with olefile.OleFileIO(held) as ole:
+                streams = ["/".join(parts) for parts in ole.listdir()]
+    except _OleReadPastBound as exc:
+        return {"error": f"OLE2 read refused: {exc}", "tool": "document_info"}
     except Exception as exc:  # noqa: BLE001
         return {"error": f"OLE2 read failed: {type(exc).__name__}: {exc}", "tool": "document_info"}
     lowered = [s.lower() for s in streams]

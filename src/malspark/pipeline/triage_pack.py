@@ -4711,6 +4711,8 @@ def _archive(data: dict[str, Any]) -> str:
     members = [m for m in (data.get("members") or []) if isinstance(m, dict)]
     names = [str(m.get("name") or "") for m in members]
     text = f"{data.get('format') or 'archive'}, {data.get('total', len(members))} members"
+    if data.get("listing_stopped"):
+        text = f"{text} read before the listing stopped, more may follow"
     return f"{text} ({_sample_names(names, path=True)})" if names else text
 
 
