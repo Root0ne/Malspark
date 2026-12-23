@@ -2621,6 +2621,7 @@ class ServiceContainer:
         not this text.
         """
         from malspark.core.safe_json import dumps
+        from malspark.parsers.network_parser import unavailable_network
         from malspark.schemas.sandbox_document import place
 
         # Passed on only where the source declares a boundary.
@@ -2641,6 +2642,7 @@ class ServiceContainer:
                 text = self.parser_registry.create("network").parse(network)
             except KeyError:
                 text = compact(network)
+            text += unavailable_network(sandbox_report)
             return self.loader.chunk_text(agent_name, text, room=room, **declared)
         if source == "sandbox.behavior":
             try:
