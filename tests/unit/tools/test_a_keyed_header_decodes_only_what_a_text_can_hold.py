@@ -3,9 +3,10 @@
 A stored key with a text length may stand at any offset, so a section can be
 filled with headers that each state most of the section. The span is decoded a
 piece at a time and left at the first byte no text could hold, and the bytes
-all the headers of one range decode are bounded; an answer that met the bound
-says so. The whole decoding it replaces is inlined below: the two must find the
-same texts. Work is counted in bytes decoded, never timed.
+all the headers of one range decode past their first piece are bounded; an
+answer that met the bound says so. The whole decoding it replaces is inlined
+below: the two must find the same texts. Work is counted in bytes decoded,
+never timed.
 """
 
 from __future__ import annotations
@@ -134,19 +135,31 @@ def _image(raw: bytes) -> Image:
 
 
 def test_a_range_that_meets_the_bound_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
-    raw = _blob(b"connect to the first host\0", KEY, 2) + _blob(b"then to the second\0", KEY, 2)
+    # Each text is longer than the first piece, which is no part of the bound.
+    first, second = (b" ".join([b"connect to the", which] * 4) for which in (b"first", b"other"))
+    raw = _blob(first + b"\0", KEY, 2) + _blob(second + b"\0", KEY, 2)
     whole = sb.decode(_image(raw), schemes=("xor_keyed_header",))
-    assert [item.text for item in whole.items] == [
-        b"connect to the first host",
-        b"then to the second",
-    ]
+    assert [item.text for item in whole.items] == [first, second]
     assert sb._keyed_unread_said(whole) == {}
 
-    monkeypatch.setattr(sb, "_KEYED_WORK_FLOOR", 30)
+    monkeypatch.setattr(sb, "_KEYED_WORK_FLOOR", len(first) + 1 - sb._FIRST_PIECE)
     monkeypatch.setattr(sb, "_KEYED_WORK_TIMES", 0)
     cut = sb.decode(_image(raw), schemes=("xor_keyed_header",))
-    assert [item.text for item in cut.items] == [b"connect to the first host"]
+    assert [item.text for item in cut.items] == [first]
     assert "1 places" in sb._keyed_unread_said(cut)[sb.KEYED_UNREAD]
+
+
+def test_places_that_fail_in_their_first_piece_leave_the_bound_to_a_text() -> None:
+    # A key of one byte and four printable characters, over and over: more
+    # first pieces than the bound holds, and no text; then a real one.
+    filler = (b"\x01\x81" + bytes(c ^ 0x81 for c in b"abcd")) * 20_000
+    assert 20_000 * sb._FIRST_PIECE > sb._KEYED_WORK_FLOOR > sb._KEYED_WORK_TIMES * len(filler)
+    raw = filler + _blob(b"connect to the first host\0", KEY, 2)
+    sb.WORK.clear()
+    decoded = sb.decode(_image(raw), schemes=("xor_keyed_header",))
+    assert b"connect to the first host" in [item.text for item in decoded.items]
+    assert sb._keyed_unread_said(decoded) == {}
+    assert sb.WORK["keyed"] <= 3 * sb._FIRST_PIECE * len(raw)
 
 
 def test_the_pack_line_says_what_was_left_unread() -> None:

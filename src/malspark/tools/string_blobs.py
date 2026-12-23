@@ -125,9 +125,9 @@ one is real and not referred to by address.
 
 Nothing is limited by default: ``limit`` pages the answer only when asked. One
 bound is on the work, not the answer: the texts stated behind stored keys may
-overlap, and one range of the file decodes at most eight times its size for
-them (a mebibyte for a small one). An answer that met it says so under
-``keyed_headers_unread``.
+overlap, and past the first piece of each, one range of the file decodes at most
+eight times its size for them (a mebibyte for a small one). An answer that met
+it says so under ``keyed_headers_unread``.
 """
 
 from __future__ import annotations
@@ -693,13 +693,15 @@ def _printable_heads(array: np.ndarray, key_length: int, gap: int) -> np.ndarray
     return kept
 
 
-# How many bytes the keyed headers of one range may decode in all: many times
-# what its texts can hold, as headers whose texts overlap may each decode the
-# same bytes, and a floor for a small range.
+# How many bytes the keyed headers of one range may decode in all past each
+# one's first piece: many times what its texts can hold, as headers whose texts
+# overlap may each decode the same bytes, and a floor for a small range.
 _KEYED_WORK_TIMES = 8
 _KEYED_WORK_FLOOR = 1 << 20
 _NOT_PRINTABLE = bytes(byte for byte in range(256) if byte not in _PRINTABLE)
-# How much of a text is decoded first, and at most at a time.
+# How much of a text is decoded first, and at most at a time. The first piece
+# is every place's own: a byte opens a header of one key length, in three
+# layouts, so all of them together cost a fixed multiple of the range.
 _FIRST_PIECE = 64
 _LARGEST_PIECE = 1 << 16
 
@@ -712,12 +714,17 @@ class _KeyedWork:
         # The headers whose text was not decoded, or not to its end.
         self.unread = 0
 
-    def take(self, count: int) -> bool:
-        """Whether ``count`` more bytes may be decoded; a header refused them is counted."""
-        if self.left < count:
-            self.unread += 1
-            return False
-        self.left -= count
+    def take(self, count: int, first: bool) -> bool:
+        """Whether ``count`` more bytes may be decoded; a header refused them is counted.
+
+        A header's ``first`` piece always may, and leaves the bound as it was:
+        places that only look like a header cannot use up what a text needs.
+        """
+        if not first:
+            if self.left < count:
+                self.unread += 1
+                return False
+            self.left -= count
         WORK["keyed"] += count
         return True
 
@@ -732,7 +739,7 @@ def _to_nul(raw: bytes, start: int, key: bytes, work: _KeyedWork) -> int | None:
     step = _FIRST_PIECE
     while at < len(raw):
         stop = min(len(raw), at + max(len(key), step - step % len(key)))
-        if not work.take(stop - at):
+        if not work.take(stop - at, at == start):
             return None
         piece = _repeat_xor(raw[at:stop], key)
         nul = piece.find(b"\0")
@@ -762,7 +769,7 @@ def _stated_text(raw: bytes, start: int, length: int, key: bytes, work: _KeyedWo
         # starts at the key's first byte and at a character's.
         pairs = 2 * len(key)
         stop = min(end, at + max(pairs, step - step % pairs))
-        if not work.take(stop - at):
+        if not work.take(stop - at, at == start):
             return None
         piece = _repeat_xor(raw[at:stop], key)
         pieces.append(piece)
@@ -1397,9 +1404,9 @@ def _keyed_unread_said(decoded: Decoded) -> dict[str, str]:
         return {}
     return {
         KEYED_UNREAD: f"{decoded.keyed_unread} places that read as a stored key were "
-        f"not decoded to their text's end: the texts they state in one range of the file "
-        f"overlap, and decoding them takes more than {_KEYED_WORK_TIMES} times its size; a text "
-        "there may be missing from the results"
+        f"not decoded to their text's end: decoding the texts stated in one range of the file "
+        f"takes more than {_KEYED_WORK_TIMES} times its size; a text there may be missing from "
+        "the results"
     }
 
 
