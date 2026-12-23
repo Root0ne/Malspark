@@ -755,6 +755,28 @@ def bind_refusal(bind: str, token: str) -> str:
     return ""
 
 
+def open_host_check(mcp: Any, bind: str) -> None:
+    """Let a server bound beyond loopback answer the names it is reached by.
+
+    FastMCP built with its default host (loopback) turns on the MCP SDK's DNS
+    rebinding guard with only loopback names allowed, so a request from the
+    worker to ``http://analysis-mcp:8098/mcp`` was refused with 421 ("Invalid
+    Host header"). Beyond loopback ``bind_refusal`` has already required the
+    bearer token, which a rebound browser page does not hold, so the Host
+    check is turned off there; on loopback it stays as the SDK sets it.
+    """
+    if bind in _LOOPBACK:
+        return
+    settings = getattr(mcp, "settings", None)
+    if settings is None or not hasattr(settings, "transport_security"):
+        return
+    try:
+        from mcp.server.transport_security import TransportSecuritySettings
+    except ImportError:  # an SDK older than the guard has nothing to turn off
+        return
+    settings.transport_security = TransportSecuritySettings(enable_dns_rebinding_protection=False)
+
+
 def serve(mcp: Any, argv: Sequence[str] | None = None) -> None:
     """Run ``mcp`` over streamable HTTP, or over stdio when ``--stdio`` is given."""
     logging.basicConfig(stream=sys.stderr, level=logging.INFO)
@@ -771,5 +793,6 @@ def serve(mcp: Any, argv: Sequence[str] | None = None) -> None:
         logger.error("%s", refused)
         raise SystemExit(1)
     port = int(os.environ.get(PORT_ENV, "8080"))
+    open_host_check(mcp, bind)
     app = mcp.streamable_http_app()
     uvicorn.run(BearerGate(app, token) if token else app, host=bind, port=port, log_level="info")

@@ -48,6 +48,12 @@ def test_base_env_carries_no_secret() -> None:
     assert env["PATH"] == "/usr/bin" and env["JAVA_HOME"] == "/opt/jdk"
 
 
+def test_the_account_name_reaches_the_child() -> None:
+    """capa and FLOSS call getpass.getuser(); a uid with no passwd entry needs USER."""
+    env = child_env(source={"PATH": "/usr/bin", "USER": "malspark", "LOGNAME": "malspark"})
+    assert env["USER"] == env["LOGNAME"] == "malspark"
+
+
 def test_allow_list_and_extra_are_the_only_additions() -> None:
     env = child_env(
         {"GHIDRA_INSTALL_DIR": "/opt/ghidra"}, allow=("VIRUSTOTAL_API_KEY",), source=FAKE

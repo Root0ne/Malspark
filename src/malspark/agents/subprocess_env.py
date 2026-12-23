@@ -26,9 +26,14 @@ from typing import Any
 from malspark.core.logger import logger
 from malspark.core.platform_secrets import is_platform_secret
 
+# ``USER`` and ``LOGNAME`` name the account: a child run under a uid with no
+# passwd entry (a container started with the host user's id) answers
+# ``getpass.getuser()`` from them, which capa and FLOSS both call.
 BASE_KEYS = (
     "PATH",
     "HOME",
+    "USER",
+    "LOGNAME",
     "LANG",
     "LC_ALL",
     "LC_CTYPE",
