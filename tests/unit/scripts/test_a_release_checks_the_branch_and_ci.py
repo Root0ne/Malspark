@@ -14,6 +14,7 @@ import re
 import subprocess
 import tomllib
 import urllib.error
+import urllib.parse
 from email.message import Message
 from pathlib import Path
 from typing import Any
@@ -161,18 +162,64 @@ def test_an_outage_is_waited_out_and_never_read_as_an_answer() -> None:
         gate.wait_for_checks(refused, wait_seconds=600, sleep=_never)
 
 
-def test_every_page_of_the_check_runs_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
-    pages = [[{"n": n} for n in range(100)], [{"n": 100}]]
+def _github(
+    monkeypatch: pytest.MonkeyPatch,
+    pushes: list[dict[str, Any]],
+    checks: list[dict[str, Any]],
+) -> list[str]:
+    """Answer the gate's requests from two lists, a page at a time; returns the URLs asked."""
     asked: list[str] = []
 
     def opened(request: Any) -> tuple[bytes, dict[str, str]]:
         asked.append(request.full_url)
-        return json.dumps({"check_runs": pages[len(asked) - 1]}).encode(), {}
+        url = urllib.parse.urlsplit(request.full_url)
+        query = dict(urllib.parse.parse_qsl(url.query))
+        page = slice((int(query["page"]) - 1) * 100, int(query["page"]) * 100)
+        if url.path == "/repos/o/r/actions/runs":
+            wanted = (query["head_sha"], query["event"], query["branch"])
+            assert wanted == ("abc", "push", "main")
+            return json.dumps({"workflow_runs": pushes[page]}).encode(), {}
+        assert url.path == "/repos/o/r/commits/abc/check-runs"
+        return json.dumps({"check_runs": checks[page]}).encode(), {}
 
     monkeypatch.setattr(gate, "_open", opened)
+    return asked
+
+
+def _read() -> Any:
+    return gate.read_checks(gate.check_runs("o/r", "abc", "", "https://api.example"))
+
+
+PUSH, PULL_REQUEST = {"id": 10}, {"id": 20}
+
+
+def test_only_the_push_runs_on_main_answer_for_the_commit(monkeypatch: pytest.MonkeyPatch) -> None:
+    pushed = [_run(check, check_suite=PUSH) for check in gate.REQUIRED_CHECKS]
+    lint = "Lint & Format"
+    failed = [_run(lint, "failure", check_suite=PUSH), *pushed[1:]]
+
+    passed_later = _run(lint, id=9, check_suite=PULL_REQUEST)
+    _github(monkeypatch, [{"check_suite_id": 10}], [*failed, passed_later])
+    assert _read() == ({lint: "failure"}, [])
+
+    cancelled_later = _run(lint, "cancelled", id=9, check_suite=PULL_REQUEST)
+    _github(monkeypatch, [{"check_suite_id": 10}], [*pushed, cancelled_later])
+    assert _read() == ({}, [])
+
+
+def test_a_commit_with_no_push_run_yet_is_waited_for(monkeypatch: pytest.MonkeyPatch) -> None:
+    passed = [_run(check, check_suite=PULL_REQUEST) for check in gate.REQUIRED_CHECKS]
+    _github(monkeypatch, [], passed)
+    assert _read() == ({}, list(gate.REQUIRED_CHECKS))
+
+
+def test_every_page_of_both_lists_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    pushes = [{"check_suite_id": n} for n in range(101)]
+    checks = [{"n": n, "check_suite": {"id": n}} for n in range(101)]
+    asked = _github(monkeypatch, pushes, checks)
     runs = gate.check_runs("o/r", "abc", "", "https://api.example")
     assert [run["n"] for run in runs] == list(range(101))
-    assert [url.rsplit("page=", 1)[1] for url in asked] == ["1", "2"]
+    assert [url.rsplit("&page=", 1)[1] for url in asked] == ["1", "2", "1", "2"]
 
 
 def _job_names(workflow: str) -> set[str]:
@@ -300,7 +347,7 @@ def test_the_gate_reads_the_whole_history_and_can_write_nothing() -> None:
     job = _release_jobs()["gate"]
     checkout = job["steps"][0]
     assert checkout["with"]["fetch-depth"] == 0
-    assert set(job["permissions"].values()) == {"read"}
+    assert job["permissions"] == {"contents": "read", "checks": "read", "actions": "read"}
     (run,) = [run for run in _runs(job) if "release_gate.py commit" in run]
     waited = int(run.rsplit("--wait-minutes ", 1)[1])
     assert waited < job["timeout-minutes"], "the job would be cut before it says why"

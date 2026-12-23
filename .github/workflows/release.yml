@@ -20,7 +20,9 @@ jobs:
   # Every other job needs this one: nothing is built, signed or pushed for a
   # commit that is not on main or whose required checks have not succeeded
   # there (scripts/ci/release_gate.py names them). A tag is often pushed while
-  # they still run, so the job waits for them, two hours at most.
+  # they still run, so the job waits for them, two hours at most. It guards
+  # against a mistaken tag: the tagged commit brings this file and the script,
+  # so who may create a tag is the tag ruleset's to say.
   gate:
     name: The commit may be released
     runs-on: ubuntu-latest
@@ -28,6 +30,7 @@ jobs:
     permissions:
       contents: read
       checks: read
+      actions: read
     steps:
       # The whole history, to tell whether main holds the commit.
       - name: Checkout

@@ -9,8 +9,9 @@
                                              prints the digest already published as ``I:V``, or
                                              nothing when that version is not published
 
-``commit`` waits for checks that are still running, up to ``--wait-minutes``; a
-check that failed ends the wait at once. ``image`` fails when the version is
+``commit`` reads the checks of the push to ``main``, not those of a pull request
+with the same head. It waits for checks that are still running, up to
+``--wait-minutes``; a check that failed ends the wait at once. ``image`` fails when the version is
 published with other images than the ones in ``DIR``: a published version keeps
 its digest. The release workflow (``.github/workflows/release.yml``) runs all
 three; ``moving`` and ``image`` print ``name=value`` lines for ``GITHUB_OUTPUT``.
@@ -94,7 +95,7 @@ class Checks(NamedTuple):
 
 
 def read_checks(runs: Iterable[dict[str, Any]]) -> Checks:
-    """Where the required checks stand, each by its newest run on the commit.
+    """Where the required checks stand, each by its newest run among ``runs``.
 
     Only GitHub Actions' own runs count: any app with access may post a check
     under any name. A check with no run yet is waiting, since a job appears
@@ -161,15 +162,15 @@ def _open(request: urllib.request.Request) -> tuple[bytes, dict[str, str]]:
         return response.read(), {k.lower(): v for k, v in response.headers.items()}
 
 
-def check_runs(repository: str, sha: str, token: str, api_url: str) -> list[dict[str, Any]]:
-    """Every check run on the commit, the latest of each per suite, over all pages."""
+def _listed(url: str, query: dict[str, str], key: str, token: str) -> list[dict[str, Any]]:
+    """The entries under ``key`` in GitHub's answer, over all pages."""
     found: list[dict[str, Any]] = []
     page = 1
     while True:
-        query = urllib.parse.urlencode({"filter": "latest", "per_page": 100, "page": page})
+        paged = urllib.parse.urlencode({**query, "per_page": 100, "page": page})
         body, _headers = _open(
             urllib.request.Request(
-                f"{api_url}/repos/{repository}/commits/{sha}/check-runs?{query}",
+                f"{url}?{paged}",
                 headers={
                     "Authorization": f"Bearer {token}",
                     "Accept": "application/vnd.github+json",
@@ -177,11 +178,26 @@ def check_runs(repository: str, sha: str, token: str, api_url: str) -> list[dict
                 },
             )
         )
-        runs = json.loads(body)["check_runs"]
-        found.extend(runs)
-        if len(runs) < 100:
+        entries = json.loads(body)[key]
+        found.extend(entries)
+        if len(entries) < 100:
             return found
         page += 1
+
+
+def check_runs(repository: str, sha: str, token: str, api_url: str) -> list[dict[str, Any]]:
+    """The check runs of the workflows a push to ``main`` started on the commit.
+
+    A pull request whose head is the same commit leaves runs under the same
+    names, on a merge with its base; those say nothing about ``main``. Without
+    a push run the list is empty, so every check is waiting.
+    """
+    repo = f"{api_url}/repos/{repository}"
+    push = {"head_sha": sha, "event": "push", "branch": "main"}
+    pushed = _listed(f"{repo}/actions/runs", push, "workflow_runs", token)
+    suites = {run["check_suite_id"] for run in pushed}
+    runs = _listed(f"{repo}/commits/{sha}/check-runs", {"filter": "latest"}, "check_runs", token)
+    return [run for run in runs if run["check_suite"]["id"] in suites]
 
 
 # ---------------------------------------------------------------- the tags

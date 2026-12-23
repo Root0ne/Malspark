@@ -9,7 +9,13 @@ Before it builds anything, the workflow checks that the tagged commit is on
 two hours for checks that are still running; if they have not finished by then,
 or one failed, the run stops and says what to rerun. The checks are the ones
 `REQUIRED_CHECKS` names in `scripts/ci/release_gate.py`: the branch protection's
-own, as a push to `main` runs them.
+own, as the push to `main` ran them. A pull request's runs on the same commit do
+not count.
+
+This guards against a mistaken tag, not against an account that may push one:
+the tagged commit brings its own `release.yml` and its own gate. Who may create
+a `v*` tag is decided by the tag ruleset
+([owner steps](docs/scorecard-owner-steps.md#release-tags)).
 
 ## What a release ships
 
@@ -86,7 +92,9 @@ shipped something wrong is not moved: release the fix as the next version.
 The wheel or sdist against its provenance and its signature:
 
 ```bash
-gh attestation verify malspark-1.2.3-py3-none-any.whl --repo Root0ne/Malspark
+gh attestation verify malspark-1.2.3-py3-none-any.whl --repo Root0ne/Malspark \
+  --signer-workflow Root0ne/Malspark/.github/workflows/release.yml \
+  --source-ref refs/tags/v1.2.3
 
 cosign verify-blob malspark-1.2.3-py3-none-any.whl \
   --bundle malspark-1.2.3-py3-none-any.whl.sigstore.json \
@@ -97,7 +105,9 @@ cosign verify-blob malspark-1.2.3-py3-none-any.whl \
 An image:
 
 ```bash
-gh attestation verify oci://ghcr.io/root0ne/malspark-backend:1.2.3 --repo Root0ne/Malspark
+gh attestation verify oci://ghcr.io/root0ne/malspark-backend:1.2.3 --repo Root0ne/Malspark \
+  --signer-workflow Root0ne/Malspark/.github/workflows/release.yml \
+  --source-ref refs/tags/v1.2.3
 
 cosign verify ghcr.io/root0ne/malspark-backend:1.2.3 \
   --certificate-identity "https://github.com/Root0ne/Malspark/.github/workflows/release.yml@refs/tags/v1.2.3" \

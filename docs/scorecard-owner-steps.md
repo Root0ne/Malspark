@@ -80,11 +80,19 @@ too.
 
 ### Release tags
 
-No rule protects a `v*` tag today, so one can be moved or deleted. Add a
-ruleset (*Settings → Rules → Rulesets → New tag ruleset*): enforcement active,
-target tags matching `v*`, with **Restrict updates** and **Restrict
-deletions**, and no bypass. Creating a tag stays allowed. The release workflow
-checks the commit a tag names, not whether the tag was moved.
+No rule protects a `v*` tag today, so any account with write access can
+create, move or delete one. Add two rulesets (*Settings → Rules → Rulesets →
+New tag ruleset*), each with enforcement active and target tags matching `v*`:
+
+- **Restrict creations**, with only the repository admin role on the bypass
+  list.
+- **Restrict updates** and **Restrict deletions**, with an empty bypass list.
+  They are a ruleset of their own because a bypass covers every rule of its
+  ruleset.
+
+The release workflow's own gate does not replace the first one. A tag runs the
+`release.yml` and the gate script of the commit it names, so a tag on a commit
+that changed them is checked by the changed ones, or not at all.
 
 ## 3. The Best Practices badge (CII-Best-Practices reads 0)
 
