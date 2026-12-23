@@ -550,26 +550,87 @@ def _sections_over_one_block(count: int, size: int = 0x4000) -> Image:
     )
 
 
-def test_bytes_many_sections_name_are_decoded_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    decoded: list[int] = []
+def _decoded(image: Image, monkeypatch: pytest.MonkeyPatch) -> tuple[dict[str, Any], int]:
+    """The index of ``image`` and how many instructions were decoded for it."""
+    decoded = [0]
     real = artefact_index.decode
 
     def counted(code: Any, at: int, is64: bool) -> Any:
-        decoded.append(at)
+        decoded[0] += 1
         return real(code, at, is64)
 
-    monkeypatch.setattr(artefact_index, "decode", counted)
-    artefact_index.index_image(_sections_over_one_block(1))
-    one = len(decoded)
-    decoded.clear()
-    answer = artefact_index.index_image(_sections_over_one_block(40))
-    assert len(decoded) == one
-    # The second section's function is known, and where its code went is said.
-    assert answer["functions_known"] == 2
+    with monkeypatch.context() as patched:
+        patched.setattr(artefact_index, "decode", counted)
+        return artefact_index.index_image(image), decoded[0]
+
+
+def test_bytes_many_sections_name_are_decoded_twice_at_most(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, one = _decoded(_sections_over_one_block(1), monkeypatch)
+    answer, many = _decoded(_sections_over_one_block(40), monkeypatch)
+    # Once for the first section, once for all that are past the file's size.
+    assert many == 2 * one
+    # The third section's function is known, and where its code went is said.
+    assert answer["functions_known"] == 3
     assert answer["undecoded_functions"] == answer[artefact_index.SHARED_BYTES] == 1
-    assert answer["undecoded"] == [hex(BASE + TEXT_RVA + 0x4000)]
+    assert answer["undecoded"] == [hex(BASE + TEXT_RVA + 2 * 0x4000)]
     said = artefact_index.head_text(answer, 0)
     assert "1 of them at bytes of the file another section names too" in said
+    assert "functions reached only through these unread copies are not known" in said
+
+
+def test_two_sections_over_the_same_bytes_are_each_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    _, one = _decoded(_sections_over_one_block(1), monkeypatch)
+    answer, two = _decoded(_sections_over_one_block(2), monkeypatch)
+    assert two == 2 * one
+    assert answer["functions_known"] == 2
+    assert answer["undecoded_functions"] == 0
+    assert artefact_index.SHARED_BYTES not in answer
+
+
+def _copied(decoys: int) -> Image:
+    """Two functions in ``.text``, each taking a text, and ``decoys`` sections below over its bytes.
+
+    From a decoy's address the same instructions take no text: only the
+    functions of ``.text`` say what the program does.
+    """
+    size, text_rva = 0x1000, 0x100000
+    data_rva = text_rva + size
+    entry = _lea(text_rva, data_rva) + _call(text_rva + 7, text_rva + 0x800) + b"\xc3"
+    second = _lea(text_rva + 0x800, data_rva + 0x20) + b"\xc3"
+    code = entry.ljust(0x800, b"\xcc") + second.ljust(0x800, b"\xcc")
+    texts = b"the entry's own text".ljust(0x20, b"\0") + b"the other function's text\0"
+    below = [0x1000 * (index + 1) for index in range(decoys)]
+    starts = [*below, text_rva]
+    return Image(
+        data=code + texts,
+        image_base=BASE,
+        is64=True,
+        size_of_image=data_rva + 0x1000,
+        sections=[
+            *(Section(f".d{i}", rva, size, 0, size, 0x60000020) for i, rva in enumerate(below)),
+            Section(".text", text_rva, size, 0, size, 0x60000020),
+            Section(".rdata", data_rva, len(texts), size, len(texts), 0x40000040),
+        ],
+        function_starts=starts,
+        function_ends=[start + 0x20 for start in starts],
+        function_owners=list[int | None](starts),
+    )
+
+
+def test_sections_below_the_entry_points_take_nothing_from_its_functions() -> None:
+    text_rva = 0x100000
+    info = ("ev_1", {"entry_point": text_rva})
+
+    def rows(decoys: int) -> list[dict[str, Any]]:
+        answer = artefact_index.index_image(_copied(decoys), pe_info=info)
+        return [row for row in answer["rows"] if int(row["offset"], 16) >= text_rva]
+
+    alone = rows(0)
+    assert [len(row["plain_strings"]) for row in alone] == [1, 1]
+    assert rows(1) == alone
+    assert rows(5) == alone
 
 
 def test_sections_that_share_nothing_say_nothing_of_it() -> None:

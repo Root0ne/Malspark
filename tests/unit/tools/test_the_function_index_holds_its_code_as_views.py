@@ -6,7 +6,7 @@ naming a whole file of size S cost about 3 x N x S bytes (200 sections over
 4 MB took 1.6 GB). The sections are now views of the file's bytes, a second
 section starting at the same address is not viewed (its bytes never answered
 for that address), and the marks are made a page at a time where the walk
-goes, one set for the bytes several sections share. Memory is counted (bytes
+goes. Memory is counted (bytes
 held for marks, bytes copied), never timed.
 The image is laid out by the test; nothing is a real program.
 """
@@ -79,11 +79,12 @@ def test_many_sections_over_one_file_hold_no_copy_and_mark_what_is_walked(
     for code in readers[0].code.values():
         assert isinstance(code, memoryview)
         assert code.obj is readers[0].image.data
-    # The bytes are decoded once, for the first section: its call names one
-    # function, and the other 63 sections' functions are said to stop there.
+    # The first section fills the file's size, so the others share one reading:
+    # in two sections the call names a function, and the other 62 sections'
+    # functions are said to stop at bytes already read.
     assert one["functions_known"] == 2
-    assert many["functions_known"] == 64 + 1
-    assert many[artefact_index.SHARED_BYTES] == 63
+    assert many["functions_known"] == 64 + 2
+    assert many[artefact_index.SHARED_BYTES] == 62
 
 
 def test_a_section_at_an_address_another_already_holds_is_not_viewed(
