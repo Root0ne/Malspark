@@ -102,6 +102,33 @@ class TestEachSurfaceIsUnits:
         assert ended.value.code == 2
 
 
+class TestTheMarkdownIsWrittenAsTheNodeWritesIt:
+    def test_an_ordinary_report_has_no_file_of_the_node_s_own(
+        self, rendered: tuple[Path, dict[str, Any], Any]
+    ) -> None:
+        _run, _record, files = rendered
+        assert "report.written.md" not in files["build"]
+
+    def test_a_report_that_cannot_be_rendered_shows_the_plain_page_and_its_sentence(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from malspark.reporting.renderers import MarkdownRenderer
+
+        def _fails(*_args: Any, **_kwargs: Any) -> str:
+            raise ValueError("no text")
+
+        run = stored_run(tmp_path)
+        monkeypatch.setattr(MarkdownRenderer, "render", _fails)
+        record, files = rs.render_run(run, modes=("build",))
+        said = "The Markdown report could not be rendered (ValueError)"
+        page = "This report could not be rendered in full (ValueError)"
+        assert page in files["build"]["report.written.md"]
+        full = json.loads(files["build"]["full.json"])
+        assert any(said in reason for reason in full["degradation_reasons"])
+        lines = [u["text"] for u in _units(record, "build", rs.FILE_LINES)]
+        assert any(page in line for line in lines) and any(said in line for line in lines)
+
+
 class TestNotProduced:
     def test_a_column_the_row_lacks_is_not_produced_with_its_reason(self, tmp_path: Path) -> None:
         run = stored_run(tmp_path, stix_bundle=None, mitre_techniques=None)
