@@ -190,7 +190,13 @@ def test_streams_with_sectors_of_their_own_cost_their_number(tmp_path: Path) -> 
         return str(sample)
 
     assert len(binary.document_info(written(4_000))["streams"]) == 4_000
-    assert_scales(written, 4_000, binary.document_info)
+
+    def read(path: str) -> None:
+        # One reading of the smaller file is too quick to time on a fast machine.
+        for _ in range(4):
+            binary.document_info(path)
+
+    assert_scales(written, 4_000, read)
 
 
 @pytest.mark.parametrize("shift", [24, 32])
