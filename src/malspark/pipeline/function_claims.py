@@ -22,7 +22,8 @@ statement of absence ("does not use X"), and looks for each, in this order:
 
 A value any of them holds holds; nothing else excuses one. A value is the
 cited function's only where the claim gives it to it: the function the claim
-names last before the value in its sentence, or, in a claim that names no
+names last before the value in its sentence, the next one where the sentence
+says the value between them is called or used by it, or, in a claim that names no
 function at all, the cited one; any other value is recorded with why. API names are
 compared without regard to case, a module written in front
 (``kernel32.dll!Name``) read off, and the ANSI and wide spellings read as one
@@ -191,6 +192,7 @@ UNATTRIBUTED = (
 )
 BEFORE_ANY_NAME = "the value comes before any function its sentence names"
 NO_NAME_IN_ITS_SENTENCE = "the value's sentence names no function"
+BETWEEN_TWO_NAMES = "the value stands between two functions either of which may be its own"
 GIVEN_ELSEWHERE = (
     'no: the claim gives "{value}" to {address}, which no function whose listing it cites '
     "reaches through its callees"
@@ -1348,7 +1350,7 @@ def check_function_claims(
         strings: list[str] = []
         given = _attribution(sentence, about, reached, facts)
         for value, at, api in named_here:
-            owner, stands = given(at)
+            owner, stands = given(at, value)
             if owner is None:
                 out.not_checked.append(
                     f"claim {number}: "
@@ -1416,6 +1418,23 @@ def _first_start(
     return starts[0]
 
 
+# What gives a value to the function named after it: "CreateFileW is called by
+# 0x401000". Read right before the function's name, in a short window.
+_GIVEN_TO_THE_NEXT = re.compile(
+    r"(?:\b(?P<many>are|were)\s++|\b(?:is|was|gets|being)\s++)?(?:only\s++|also\s++)?"
+    r"\b(?:called|used|invoked|referenced|resolved|reached)\s++(?:by|from|in)\s++"
+    r"(?:the\s++)?(?:(?:function|routine|sub)\s++(?:at\s++)?)?[`\"'(]?$",
+    re.IGNORECASE,
+)
+_GIVEN_WINDOW = 64
+# What may stand between a value and those words when the value is one of the
+# list they speak of: names, marks and the words that join them.
+_REST_OF_A_LIST = re.compile(
+    r"(?:[\s,&/`\"'()]++|(?:and|or|both|also)\b|(?=\w*[A-Z0-9_])[\w.!]++)*+", re.ASCII
+)
+_LIST_WINDOW = 200
+
+
 def _attribution(
     sentence: str,
     about: Sequence[DecompiledFunction],
@@ -1430,7 +1449,9 @@ def _attribution(
     it in its own sentence. With no mention before it there, it goes with the
     cited functions only when the claim names no function at all: a claim that
     names a function anywhere gives such a value to nobody, and the record says
-    where the value stands.
+    where the value stands. Between two mentions, a value the sentence says is
+    called or used by the second ("X is called by F") is the second's, and one
+    that may belong to that list or to the first is nobody's.
     """
     from bisect import bisect_right
 
@@ -1453,11 +1474,34 @@ def _attribution(
     mentions.sort()
     places = [where for where, _owner in mentions]
     clauses = _clause_starts(sentence)
+    passives = [
+        _GIVEN_TO_THE_NEXT.search(sentence, max(0, where - _GIVEN_WINDOW), where)
+        for where in places
+    ]
 
-    def given(at: int) -> tuple[str | None, str]:
+    def given(at: int, value: str = "") -> tuple[str | None, str]:
         """``(owner, where the value stands)``; the second says why when there is none."""
         k = bisect_right(places, at - 1) - 1
         clause = bisect_right(clauses, at)
+        end = at + len(value)
+        passive = passives[k + 1] if k + 1 < len(places) else None
+        if (
+            passive is not None
+            and k >= 0
+            and bisect_right(clauses, places[k]) == clause
+            and end <= passive.start() <= end + _LIST_WINDOW
+            and bisect_right(clauses, places[k + 1]) == clause
+        ):
+            between = sentence[end : passive.start()]
+            if not between.strip(" \t`\"'()"):
+                return mentions[k + 1][1], ""
+            # Several names are called by the function after them: this one may
+            # be the first of them, or the last of what the function before
+            # it is said to call.
+            if (passive.group("many") or passives[k] is not None) and _REST_OF_A_LIST.fullmatch(
+                between
+            ):
+                return None, BETWEEN_TWO_NAMES
         if k >= 0 and bisect_right(clauses, places[k]) == clause:
             return mentions[k][1], ""
         if not mentions:
