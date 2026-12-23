@@ -3,7 +3,7 @@
 The judge is asked at most twice. Whatever becomes of the second call (an
 error, a spend ceiling, an answer that states no verdict), it never replaces a
 verdict the first answer stated, nor does a word nobody can read unless that
-verdict was Benign; the choice between the two is one table. An answer
+verdict was Benign and the word is not; the choice between the two is one table. An answer
 that states its verdict beside the assessment, beside an object the bundle
 cannot hold, on a line of its own or inside a wrapper is read as stated.
 """
@@ -705,6 +705,55 @@ class TestALeafThatCouldNotBeRead:
         assert self._rows(verdict) == ([] if own else [("x_malspark_assessment.severity", False)])
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("given", [True, False], ids=["supplied", "not supplied"])
+    @pytest.mark.parametrize("retry_gives", [True, False], ids=["the retry gives", "the first"])
+    async def test_is_not_called_absent_where_the_other_answer_supplies_it(
+        self, given: bool, retry_gives: bool
+    ) -> None:
+        """The bundle that takes the verdict wrote the leaf itself, and nobody can read it."""
+        severity = {"severity": {"rating": "High", "rationale": "injects"}}
+        gives = _cut(_said("Malware", 0.8, **(severity if given else {})))
+        takes = {**MALWARE_ONLY, "x_malspark_assessment": {"severity": "none"}}
+        verdict = await _verdict(*((takes, gives) if retry_gives else (gives, takes)))
+
+        assessment = verdict.bundle.x_malspark_assessment
+        assert assessment is not None and assessment.verdict == "Malware"
+        assert (assessment.severity is not None) is given
+        # The first answer's leaf was put to the judge; the retry's was not.
+        absent = [("x_malspark_assessment.severity", retry_gives)]
+        assert self._rows(verdict) == ([] if given else absent)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("retry_gives", [True, False], ids=["the retry gives", "the first"])
+    @pytest.mark.parametrize(
+        ("path", "leaf"),
+        [
+            ("family.evidence_ids", {"family": {"name": "Qakbot", "evidence_ids": 5}}),
+            ("severity.rationale", {"severity": {"rating": "High", "rationale": 5}}),
+        ],
+    )
+    async def test_an_empty_default_is_no_value(
+        self, path: str, leaf: dict[str, Any], retry_gives: bool
+    ) -> None:
+        """A list or a text the schema fills in empty is still a leaf left absent."""
+        gives = _cut({"verdict": "Malware", **leaf})
+        verdict = await _verdict(*((MALWARE_ONLY, gives) if retry_gives else (gives, MALWARE_ONLY)))
+
+        assert self._rows(verdict) == [(f"x_malspark_assessment.{path}", False)]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("own", [True, False], ids=["the first's own", "the retry's"])
+    async def test_a_confidence_of_zero_is_a_value(self, own: bool) -> None:
+        """The retry's number goes with its verdict, whatever the first wrote there."""
+        first = {**MALWARE_ONLY, "x_malspark_assessment": {"confidence": 85}}
+        gives = _cut({"verdict": "Malware"} if own else _said("Malware", 0.0))
+        verdict = await _verdict(first, gives)
+
+        assert stated_confidence(verdict.bundle) == (None if own else 0.0)
+        absent = [("x_malspark_assessment.confidence", True)]
+        assert self._rows(verdict) == (absent if own else [])
+
+    @pytest.mark.asyncio
     async def test_is_a_degradation_reason_of_the_run(self) -> None:
         from malspark.agents.judge_postprocess import ASSESSMENT_UNREADABLE_REASON
         from malspark.pipeline.nodes import make_judge_node
@@ -725,7 +774,7 @@ class TestALeafThatCouldNotBeRead:
 
 
 class TestAWordInPlaceOfTheAssessment:
-    """Nobody can read it as the judge's verdict, so a first Benign does not stand over it."""
+    """Nobody can read it as the judge's verdict: a first Benign gives way to any but Benign."""
 
     @staticmethod
     def _bundle(word: Any) -> dict[str, Any]:
@@ -737,12 +786,57 @@ class TestAWordInPlaceOfTheAssessment:
         [{**FIRST, "x_malspark_assessment": _said("Benign", 0.9)}, "Verdict: Benign."],
         ids=["a bundle", "a line"],
     )
-    async def test_a_first_benign_gives_way(self, first: Any) -> None:
-        verdict = await _verdict(first, self._bundle("Malware"))
+    @pytest.mark.parametrize("word", ["Malware", "Suspicious", "Not malware", ["Malware"]])
+    async def test_a_first_benign_gives_way(self, first: Any, word: Any) -> None:
+        verdict = await _verdict(first, self._bundle(word))
 
         assert decide_from_bundle(verdict.bundle) == "Malware"
         assert stated_confidence(verdict.bundle) is None
         assert VERDICT_RETRY_FAILED_CODE not in _codes(verdict)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("first", "confidence"),
+        [
+            ({**FIRST, "x_malspark_assessment": _said("Benign", 0.9)}, 0.9),
+            ("Verdict: Benign.", None),
+        ],
+        ids=["a bundle", "a line"],
+    )
+    @pytest.mark.parametrize("objects", [[MALWARE], [UNGROUNDED]], ids=["malware", "indicator"])
+    @pytest.mark.parametrize("word", ["Benign", "**benign**.", ["Benign"]])
+    async def test_a_benign_said_twice_is_benign(
+        self, first: Any, confidence: float | None, objects: list[Any], word: Any
+    ) -> None:
+        retry = {**self._bundle(word), "objects": objects}
+        verdict = await _verdict(first, retry)
+
+        assert decide_from_bundle(verdict.bundle) == "Benign"
+        assert stated_confidence(verdict.bundle) == confidence
+        # The word is named: as how the retry failed, or under the verdict put over it.
+        code = VERDICT_RETRY_FAILED_CODE if confidence else "verdict.unrecognised"
+        (row,) = [v for v in verdict.violations if v.code == code]
+        assert "where x_malspark_assessment takes an object" in row.message
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("first", ["Verdict: Benign.", _said("Benign", 0.9)])
+    @pytest.mark.parametrize("value", [0.9, 0, 1, True, False, [0.9], [True, 3], [["N/A"]]])
+    async def test_what_holds_no_text_is_no_word(self, first: Any, value: Any) -> None:
+        whole = {**FIRST, "x_malspark_assessment": first}
+        verdict = await _verdict(first if isinstance(first, str) else whole, self._bundle(value))
+
+        assert decide_from_bundle(verdict.bundle) == "Benign"
+        assert "verdict.unrecognised" not in _codes(verdict)
+        if not isinstance(first, str):
+            assert SILENT in _failure(verdict)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("value", [["Malware", 0.9], [{"label": "Malware"}, 0.9], [[1, "bad"]]])
+    async def test_a_list_that_holds_text_is_one(self, value: Any) -> None:
+        first = {**FIRST, "x_malspark_assessment": _said("Benign", 0.9)}
+        verdict = await _verdict(first, self._bundle(value))
+
+        assert decide_from_bundle(verdict.bundle) == "Malware"
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("nothing", ["N/A", None, [], {}, [{"malware_category": "loader"}]])

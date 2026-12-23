@@ -1158,7 +1158,7 @@ An entry id the judge's verdict names, in its assessment or any object, that the
 
 ### `verdict.unrecognised`
 
-No comment names its meaning; the message at `malspark.agents.judge_agent:JudgeAgent.give_verdict._keep` reads: "\<own>; the verdict its first answer states is published."
+What is recorded when the judge writes a verdict nobody can read. In the bundle that is published: the judge is asked once for one of the known words, and until it gives one the run publishes the inconclusive verdict and no confidence. In a second answer whose bundle takes the verdict the first one states: that verdict is published, and the row names the word that was not used.
 
 - **Raised at** `malspark.agents.judge_agent:JudgeAgent.give_verdict._keep`, `malspark.pipeline.validation:stated_verdict_violations`
 - **Constant** `malspark.pipeline.validation:UNRECOGNISED_VERDICT_CODE`

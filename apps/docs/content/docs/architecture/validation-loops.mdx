@@ -484,9 +484,10 @@ Five rules follow from the statement:
   that states none, or a word nobody can read, does not displace a verdict
   the first answer states: a whole first bundle stands, and where the first
   was no bundle its verdict is written into the retry's. A word written in
-  place of the whole assessment counts as one nobody can read. Only a first
-  Benign gives way to such a word, and the retry's bundle is then read as if
-  it were the only answer. A retry that is no bundle (prose, cut or wrapped
+  place of the whole assessment counts as one nobody can read; a number or
+  `true` there is no word. Only a first Benign gives way to such a word, unless
+  the word is Benign itself, and the retry's bundle is then read as if it were
+  the only answer. A retry that is no bundle (prose, cut or wrapped
   JSON, JSON without `objects`) leaves a first bundle and its objects
   standing: its verdict is written into one that states none, and it replaces
   one that states a verdict only by an assessment it closed. Of two answers
@@ -494,8 +495,9 @@ Five rules follow from the statement:
   the first if it states one. A verdict goes into the other bundle with the
   assessment it stood in and a `verdict.assessment_relocated` row, and that
   bundle's own confidence is dropped: it was given for no verdict or for
-  another word. A field of that assessment that could not be read keeps its
-  `verdict.assessment_unreadable` row, and a retry's own unreadable word
+  another word. A field of either assessment that could not be read keeps its
+  `verdict.assessment_unreadable` row only where the published bundle holds no
+  value for it, and a retry's own unreadable word
   under the verdict put over it is recorded as `verdict.unrecognised`. Prose
   states a verdict here only as a line of its own outside the JSON; "if the
   verdict is malware" counts only where neither answer was a bundle. After a

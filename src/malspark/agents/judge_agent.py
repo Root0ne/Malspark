@@ -719,13 +719,20 @@ def answer_that_stands(first: JudgeAnswer, second: JudgeAnswer) -> tuple[bool, J
     never lost to an answer that has none, but for a second answer that closed
     an assessment of its own: that is the judge's correction.
     """
+    from malspark.pipeline.outcome import normalise_verdict
+
     if second.kind == "unanswered":
         return False, None
     if second.kind == "whole":
         if second.stated is not None or first.stated is None:
             return True, None
-        if second.unreadable and first.stated == "Benign":
-            # The later word may say the opposite, and nobody can read it.
+        if (
+            second.unreadable
+            and first.stated == "Benign"
+            and normalise_verdict(second.unreadable) != "Benign"
+        ):
+            # The later word may say the opposite, and nobody can read it. The
+            # word Benign, wherever it is written, does not.
             return True, None
         return (False, None) if first.kind == "whole" else (True, first)
     if first.kind == "whole":
@@ -2812,11 +2819,14 @@ def _unasked_unreadable_leaves(
 
 
 def _is_absent_at(bundle: Bundle, path: str) -> bool:
-    """Whether ``bundle`` holds no value at the dotted ``path`` of an assessment row."""
+    """Whether ``bundle`` holds no value at the dotted ``path`` of an assessment row.
+
+    A leaf left out may stand as the empty text or list the schema fills in.
+    """
     value: Any = bundle
     for name in path.split("."):
         value = getattr(value, name, None)
-    return value is None
+    return value is None or value == "" or value == []
 
 
 def verdict_bundle_checks(
@@ -5150,14 +5160,18 @@ class JudgeAgent(BudgetMeter):
         def _carry_unread(giver: JudgeAnswer, bundle: Bundle) -> None:
             """Record what could not be read beside the verdict ``giver`` gives, once a leaf.
 
-            Not one ``bundle``, which has taken the verdict, holds a value of its
-            own for: nothing is absent there. The loop marks each one the judge
-            was never shown as not asked.
+            Not one ``bundle``, which has taken the verdict, holds a value for,
+            whichever answer wrote that value and whichever the unreadable one:
+            nothing is absent there. The loop marks each one the judge was never
+            shown as not asked.
             """
             have = {v.path for v in shape if v.code == ASSESSMENT_UNREADABLE_CODE}
-            shape.extend(
-                v for v in giver.unread if v.path not in have and _is_absent_at(bundle, v.path)
-            )
+            rows = [*shape, *(v for v in giver.unread if v.path not in have)]
+            shape[:] = [
+                v
+                for v in rows
+                if v.code != ASSESSMENT_UNREADABLE_CODE or _is_absent_at(bundle, v.path)
+            ]
 
         def _keep(first: Bundle, last: Bundle) -> Bundle:
             """The bundle that stands of the judge's two answers (``answer_that_stands``).
@@ -6305,13 +6319,27 @@ class JudgeAgent(BudgetMeter):
 
     @staticmethod
     def _word_for_an_assessment(data: Mapping[str, Any]) -> str:
-        """What ``data`` writes in place of an assessment that is no object, or ``""``."""
+        """The word ``data`` writes in place of an assessment that is no object, or ``""``.
+
+        Only text is a word: a string, or a list that holds one. A list of one
+        string is that string, as ``read_assessment`` reads a list of one item.
+        """
         from malspark.pipeline.outcome import written_verdict_text
         from malspark.schemas.judgement import read_assessment
         from malspark.schemas.stix_models import ASSESSMENT_PROPERTY
 
         written = data.get(ASSESSMENT_PROPERTY)
-        return "" if read_assessment(written)[0] is not None else written_verdict_text(written)
+        if read_assessment(written)[0] is not None:
+            return ""
+        if isinstance(written, list) and len(written) == 1 and isinstance(written[0], str):
+            written = written[0]
+        held = [written]
+        for value in held:
+            if isinstance(value, (list, dict)):
+                held.extend(value.values() if isinstance(value, dict) else value)
+        if not any(isinstance(value, str) and written_verdict_text(value) for value in held):
+            return ""
+        return written_verdict_text(written)
 
     @staticmethod
     def _read_from_text(text: str) -> str | None:
