@@ -653,7 +653,7 @@ def test_stored_score_files_read_to_what_dev_s_reader_read(
     # the stored runs live in a main checkout's ignored folders; beside this worktree or above it
     main = next((c for c in (root, *root.parents) if (c / ".superpowers").is_dir()), None)
     if main is None:
-        pytest.skip("the stored score files are not present")
+        pytest.skip("the stored runs' score files are not on this machine")
     import hashlib
 
     checked = 0
@@ -688,7 +688,7 @@ def test_stored_score_files_read_to_what_dev_s_reader_read(
     record_property("stored_files_checked", checked)
     print(f"stored score files checked against dev's reader: {checked} of {len(golden)}")
     if not checked:
-        pytest.skip("none of the stored score files is present")
+        pytest.skip("the stored runs' score files are not on this machine")
 
 
 def test_score_files_dev_s_reader_refuses_are_refused_alike_without_a_table() -> None:

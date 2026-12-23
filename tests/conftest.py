@@ -430,7 +430,7 @@ def pytest_collection_finish(session: pytest.Session) -> None:
 
 
 def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
-    """The session ends with how many golden cases compared nothing for want of a source."""
+    """The session ends with how many tests had no golden source or no stored run to read."""
     report_absent_fixture_skips(terminalreporter)
 
 

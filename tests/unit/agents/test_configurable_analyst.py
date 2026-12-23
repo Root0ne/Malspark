@@ -168,7 +168,7 @@ def test_a_genuine_answer_starting_with_warn_is_not_mistaken_for_a_degradation()
 # JSON carried an absolute ``analysis_file_path``, and called every one of its
 # MCP tools with the *bare filename* instead: {"file_path": "<sha>.exe"}.
 # Qu1cksc0pe resolved that against its own working directory and reported
-# "File not found: /home/user/tools/Qu1cksc0pe/<sha>.exe".
+# "File not found: /home/someone/tools/Qu1cksc0pe/<sha>.exe".
 #
 # The static role has never had this problem because its human turn opens with
 # an explicit "use the one above verbatim" line. A generic agent's prompt is

@@ -101,7 +101,7 @@ class TestPinPaths:
         seen: list[dict[str, Any]] = []
         pinned = pin_paths([_tool("identify_file", seen)], default_path=LOCAL)
 
-        pinned[0].invoke({"file_path": "/home/user/Belleges/kingston/abc123.exe"})
+        pinned[0].invoke({"file_path": "/home/someone/samples/abc123.exe"})
 
         assert seen[0]["file_path"] == LOCAL
 
