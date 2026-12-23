@@ -8,7 +8,9 @@
  * same split `pipelineSteps.ts` uses.
  */
 
+import type { RunEvent } from "@/lib/runStore";
 import type { EvidenceEntry, EvidenceQuery } from "@/types/evidence";
+import { jobFinished } from "@/lib/runFailure";
 import { MAX_STRUCTURED_DEPTH, losslessJson, nestingDepth } from "@/components/analysis/structuredValue";
 
 /** One page of the ledger. Large enough that most runs fit on one or two. */
@@ -130,6 +132,85 @@ export function mergeOptions(
     agent: add("agent", entries.map((e) => e.agent)),
     tool: add("tool", entries.map((e) => e.tool)),
   };
+}
+
+/** One tool call as the live feed tells it, before its record is stored. */
+export interface LiveCall {
+  id: string;
+  /** The record it will be stored under; empty while it runs. */
+  evidenceId: string;
+  stage: string;
+  agent: string;
+  tool: string;
+  args: string;
+  /** Null while the call runs. */
+  ok: boolean | null;
+  durationMs: number;
+}
+
+/**
+ * The calls the feed has told of, newest first.
+ *
+ * A finish names no call, so it closes the oldest open one of the same stage,
+ * agent and tool, which is how the conversation pairs them. A finish whose
+ * start is not in the feed is a call of its own.
+ */
+export function liveCalls(events: readonly RunEvent[]): LiveCall[] {
+  const calls: LiveCall[] = [];
+  const open = new Map<string, LiveCall[]>();
+  const text = (value: unknown) => (typeof value === "string" ? value : "");
+  for (const { type, data, order } of events) {
+    if (type !== "tool_call_started" && type !== "tool_call_finished") continue;
+    const [stage, agent, tool] = [text(data.stage), text(data.agent), text(data.tool)];
+    const key = JSON.stringify([stage, agent, tool]);
+    const waiting = open.get(key) ?? [];
+    open.set(key, waiting);
+    let call = type === "tool_call_finished" ? waiting.shift() : undefined;
+    if (!call) {
+      call = {
+        id: String(order),
+        evidenceId: "",
+        stage,
+        agent,
+        tool,
+        args: text(data.args_summary),
+        ok: null,
+        durationMs: 0,
+      };
+      calls.push(call);
+      if (type === "tool_call_started") waiting.push(call);
+    }
+    if (type === "tool_call_finished") {
+      call.evidenceId = text(data.evidence_id);
+      call.ok = data.ok !== false;
+      call.durationMs = Number(data.duration_ms ?? 0) || 0;
+    }
+  }
+  return calls.reverse();
+}
+
+/**
+ * What an empty ledger means.
+ *
+ * The records are stored when the run ends, so only a finished run without
+ * any made no call, and not even that one when its feed told of some.
+ * `jobStatus` is null while the job itself has not been read.
+ */
+export function emptyLedgerNote(
+  jobStatus: string | null,
+  filtered: boolean,
+  live: number,
+): string {
+  if (filtered) return "No call on this run matches these filters.";
+  if (jobStatus === null) return "The job has not been read, so what it recorded is not known yet.";
+  if (!jobFinished(jobStatus)) {
+    return live > 0
+      ? "The analysis is still running. These are its calls so far, newest first; each one's arguments and output can be opened here once the run has ended."
+      : "The analysis is still running. Its calls are listed here as it makes them.";
+  }
+  return live > 0
+    ? "No records were stored for this run. Its live feed told of the calls below, newest first."
+    : "This run recorded no tool calls.";
 }
 
 export const EMPTY_OPTIONS: Record<keyof EvidenceFilters, string[]> = {
