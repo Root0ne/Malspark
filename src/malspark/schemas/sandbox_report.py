@@ -22,9 +22,10 @@ import json
 import re
 from collections import deque
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any, cast
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, urlsplit
 
 from pydantic import (
     BaseModel,
@@ -62,7 +63,7 @@ def _int(value: Any) -> int:
     """Best-effort int coercion; malformed sandbox data becomes ``0``, never a crash."""
     try:
         return int(value or 0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0
 
 
@@ -913,7 +914,8 @@ def _split_host_port(value: str) -> tuple[str, int | None]:
         return value, None
     host, sep, port_str = value.rpartition(":")
     if sep and port_str.isdigit():
-        return _unbracketed(host), int(port_str)
+        with suppress(ValueError):  # digits that write no number ("²"): no port
+            return _unbracketed(host), int(port_str)
     return _unbracketed(value), None
 
 
@@ -1812,7 +1814,7 @@ def _sample_process_tree(task: dict[str, Any], sample: dict[str, Any]) -> _Linea
     # Each process by its id in one text form (``pid_of``): an id of a type
     # that cannot be one is not stated, and the process is not keyed.
     processes = [
-        (pid_of(p.get("procid")), p) for p in task.get("processes") or [] if isinstance(p, dict)
+        (pid_of(p.get("procid")), p) for p in _list(task.get("processes")) if isinstance(p, dict)
     ]
     listed = [(procid, p) for procid, p in processes if procid]
     parent = {procid: pid_of(p.get("procid_parent")) for procid, p in listed}
@@ -2646,6 +2648,11 @@ _TRIAGE_REQUEST_READ: frozenset[str] = frozenset(_TRIAGE_REQUEST_PARTS)
 # none): ``task.network.requests.<kind>``, so each such kind is counted by
 # its channel's rows.
 TRIAGE_UNREAD_REQUESTS_CHANNEL = "task.network.requests"
+# The HTTP requests whose address cannot be taken apart (a port that is no
+# port, a bracket never closed), each kept whole per task: no host, port or
+# path is read from one, and the run says how many there were
+# (``pipeline.sandbox_status.unread_addresses_reason``).
+TRIAGE_UNREAD_URLS_CHANNEL = f"{TRIAGE_UNREAD_REQUESTS_CHANNEL}.unreadable_address"
 # How many kinds of unread request rows a task keeps a channel each, and the
 # longest name such a kind's channel takes: the rows of every further kind,
 # or of a kind with a longer name, join the channel of rows of no kind, each
@@ -2718,6 +2725,23 @@ def _triage_exchanges(
             # An answer with nothing it answers: kept whole, never read as a request.
             unread.extend(kept)
     return exchanges, unread
+
+
+def _read_url(value: Any) -> SplitResult | None:
+    """A request's address taken apart, ``None`` for one whose host or port cannot be read."""
+    try:
+        parsed = urlsplit(str(value or ""))
+        _ = parsed.hostname, parsed.port  # each raises on what it cannot read
+    except ValueError:
+        return None
+    return parsed
+
+
+def _marks(value: Any) -> list[Any]:
+    """A signature's marks: the items as given, or the one value held in place of a list."""
+    if isinstance(value, list | tuple | dict | str):
+        return list(value)
+    return [value] if value else []
 
 
 def _flow_id(value: Any) -> str:
@@ -2853,7 +2877,8 @@ def _header(headers: Any, name: str) -> str:
 def _status(value: Any) -> Any:
     """An HTTP status as the answer gives it, a status written as its digits read as its number."""
     if isinstance(value, str) and value.strip().isascii() and value.strip().isdigit():
-        return int(value.strip())
+        with suppress(ValueError):  # more digits than a number is read from
+            return int(value.strip())
     return value
 
 
@@ -2925,7 +2950,9 @@ def triage_overview_to_sandbox_report(
     flow's ASN/country) and ``network.requests`` (DNS and HTTP exchanges,
     each part read under every name the task report writes it under,
     :data:`_TRIAGE_REQUEST_PARTS`; a row with no part read is kept whole in a
-    channel of its kind, :data:`TRIAGE_UNREAD_REQUESTS_CHANNEL`), and each
+    channel of its kind, :data:`TRIAGE_UNREAD_REQUESTS_CHANNEL`, and so is an
+    HTTP request whose address cannot be read,
+    :data:`TRIAGE_UNREAD_URLS_CHANNEL`), and each
     task's ``dumped`` files for ``dropped_files``. Every one of these
     is mapped into the *consumer* shape (``network.dns`` rows as
     ``{request, type, answers: [{data}]}``, ``network.tcp``/``udp`` rows as
@@ -2972,7 +2999,7 @@ def triage_overview_to_sandbox_report(
             elif block not in _TRIAGE_TASK_READ:
                 _keep_task_block(channels, f"task.{block}", str(task_name), value)
         lineage = _sample_process_tree(task, sample)
-        for proc in task.get("processes") or []:
+        for proc in _list(task.get("processes")):
             if not isinstance(proc, dict):
                 continue
             pid_key = "procid" if proc.get("procid") else "pid"
@@ -3065,6 +3092,7 @@ def triage_overview_to_sandbox_report(
             labels = {TRIAGE_UNREAD_KINDS_FOLDED_KEY: len(folded)} if folded and not kind else {}
             _keep_task_block(channels, channel, str(task_name), kept, labels)
 
+        unread_urls: list[dict[str, Any]] = []
         for parts, req_extra in exchanges:
             domain_req = parts.get(_DNS_QUESTION)
             domain_resp = parts.get(_DNS_ANSWER)
@@ -3125,8 +3153,18 @@ def triage_overview_to_sandbox_report(
                     )
                 network.domains.extend(str(q.get("name") or "") for q in questions)
 
-            if web_req is not None:
-                parsed_url = urlsplit(str(web_req.get("url") or ""))
+            parsed_url = _read_url(web_req.get("url")) if web_req is not None else None
+            if web_req is not None and parsed_url is None:
+                # The request is kept whole beside the ones read, and counted
+                # by its channel's rows.
+                unread_urls.append(
+                    {
+                        **req_extra,
+                        "http_request": web_req,
+                        **({"http_response": web_resp} if web_resp is not None else {}),
+                    }
+                )
+            elif web_req is not None and parsed_url is not None:
                 http_row: dict[str, Any] = {
                     "host": parsed_url.hostname or "",
                     "uri": parsed_url.path or "/",
@@ -3149,6 +3187,7 @@ def triage_overview_to_sandbox_report(
                 if http_extra:
                     http_row["extra"] = http_extra
                 network.http.append(http_row)
+        _keep_task_block(channels, TRIAGE_UNREAD_URLS_CHANNEL, str(task_name), unread_urls)
     network.hosts = list(hosts_by_ip.values())
 
     return SandboxReport(
@@ -3174,13 +3213,12 @@ def triage_overview_to_sandbox_report(
                 name=str(s.get("name") or ""),
                 description=str(s.get("desc") or s.get("name") or ""),
                 severity=_int(s.get("score")),
-                marks=list(s.get("indicators") or []),
+                marks=_marks(s.get("indicators")),
                 ttp_tags=_as_str_list(s.get("ttp")),
                 pids=_triage_indicator_pids(s.get("indicators")),
                 extra={k: v for k, v in s.items() if k not in _TRIAGE_SIGNATURE_READ},
             )
-            for s in (overview.get("signatures") or [])
-            if isinstance(s, dict)
+            for s in _rows(overview.get("signatures"))
         ],
         # The configurations, droppers and credentials Triage extracted, as
         # its overview and its task reports list them.

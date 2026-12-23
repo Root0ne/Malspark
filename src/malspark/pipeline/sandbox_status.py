@@ -161,6 +161,28 @@ def launcher_attribution_reason(report: Any) -> str | None:
     )
 
 
+def unread_addresses_reason(report: Any) -> str | None:
+    """The limitation where the sandbox recorded web requests whose address cannot be read.
+
+    ``None`` with none. Counted from the channel the reader keeps them whole in
+    (``schemas.sandbox_report.TRIAGE_UNREAD_URLS_CHANNEL``).
+    """
+    from malspark.schemas.sandbox_document import channel_rows, place
+    from malspark.schemas.sandbox_report import TRIAGE_UNREAD_URLS_CHANNEL
+
+    channels = place(report, "channels") if isinstance(report, Mapping) else None
+    held = channels.get(TRIAGE_UNREAD_URLS_CHANNEL) if isinstance(channels, Mapping) else None
+    count = len(channel_rows(held) or ()) if isinstance(held, list) else 0
+    if not count:
+        return None
+    noun, it, was = ("request", "it is", "was") if count == 1 else ("requests", "they are", "were")
+    return (
+        f"the address of {count} web {noun} in the sandbox report could not be read: {it} not "
+        f"among the requests listed, and {was} kept as recorded in the report's channel "
+        f"{TRIAGE_UNREAD_URLS_CHANNEL}"
+    )
+
+
 def launch_statement(
     record: Any, attribution: str = "", unattributed: int = 0, files: tuple[int, int] = (0, 0)
 ) -> str:

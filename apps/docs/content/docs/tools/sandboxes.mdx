@@ -134,7 +134,10 @@ such unread rows, of names up to 64 characters; the rows of every further
 kind, or of a longer name, join the `task.network.requests` channel of rows
 of no kind, each labelled with how many kinds the task folded into it
 (`request_kinds_folded`), so no row is cut and a kind the reader reads is
-never among them. Each reader writes the process a flow or a request names,
+never among them. An HTTP request whose address cannot be taken apart (a port
+out of range, a bracket never closed) is kept whole in the
+`task.network.requests.unreadable_address` channel instead of among the HTTP
+rows, and the run's limitations say how many there were. Each reader writes the process a flow or a request names,
 by the id the report's process list gives it, under one key
 (`platform_process`) in one text form, read from the field its format states
 it under (`ReportReader.traffic_process_fields`: a Triage task report's
