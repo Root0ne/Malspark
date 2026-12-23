@@ -2,6 +2,7 @@
 
 import {
   createContext,
+  Fragment,
   useContext,
   useState,
   useEffect,
@@ -12,7 +13,10 @@ import {
 import { useRouter } from "next/navigation";
 import { api } from "./api";
 import { ApiError } from "./errors";
-import { refreshWithPromptRetry, waitForNewToken } from "./refreshLock";
+import { mayLeave } from "./leaveGuard";
+import { readClaims, refreshDelay } from "./refreshDelay";
+import { LEASE_MS, refreshWithPromptRetry, waitForNewToken, withRefreshLock } from "./refreshLock";
+import { SESSION_ENDED_EVENT } from "./sessionEnd";
 import { currentSignOutGeneration, noteSignOut } from "./sessionRenewal";
 
 interface AuthUser {
@@ -56,6 +60,14 @@ function isSessionRejection(error: unknown): boolean {
   return error instanceof Error && error.message === "Unauthorized";
 }
 
+/** The API answered and said no (a deactivated account), as opposed to an
+ *  outage, a timeout or a rate limit, which say nothing about the session. */
+function isRefusal(error: unknown): boolean {
+  return (
+    error instanceof ApiError && error.status >= 400 && error.status < 500 && ![408, 429].includes(error.status)
+  );
+}
+
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 /* ── Auth bypass (local dev) ───────────────────────────── */
@@ -70,26 +82,6 @@ const DEV_USER: AuthUser = {
   full_name: "Dev User",
   role: "admin",
 };
-
-/* ── JWT helpers ───────────────────────────────────────── */
-
-function decodeJwtExpiry(token: string): number | null {
-  try {
-    const payload = token.split(".")[1];
-    if (!payload) return null;
-    // JWT payloads are base64*url*: `-` and `_` instead of `+` and `/`, and no
-    // padding. `atob` takes standard base64, and WebKit's is stricter than V8's
-    // about both — feeding it the raw segment threw there for any token whose
-    // payload happened to contain those characters, and the caller then fell
-    // back to a blanket 14-minute refresh window without anyone noticing.
-    const base64 = payload.replace(/-/g, "+").replace(/_/g, "/");
-    const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, "=");
-    const decoded = JSON.parse(atob(padded));
-    return typeof decoded.exp === "number" ? decoded.exp * 1000 : null;
-  } catch {
-    return null;
-  }
-}
 
 /**
  * Refresh exactly once across every open tab.
@@ -167,18 +159,19 @@ async function refreshOnce(
 
 function scheduleRefresh(
   accessToken: string,
+  fresh: boolean,
   onSuccess: (access: string) => void,
   onFailure: (error: unknown) => void,
   onAlreadyRefreshed: (access: string) => void
 ): ReturnType<typeof setTimeout> {
-  const expiry = decodeJwtExpiry(accessToken);
-  const msUntilExpiry = expiry ? expiry - Date.now() : 14 * 60 * 1000; // default 14 min
-  const msBefore = Math.max(msUntilExpiry - 60_000, 5_000); // refresh 60s before expiry, min 5s
-
   return setTimeout(() => {
     void refreshOnce(accessToken, onSuccess, onFailure, onAlreadyRefreshed);
-  }, msBefore);
+  }, refreshDelay(accessToken, Date.now(), fresh));
 }
+
+/** How long a sign-out waits for the server: the longest another tab can hold
+ *  the refresh lock, and one request of its own. */
+const SIGN_OUT_WAIT_MS = 2 * LEASE_MS;
 
 /* ── Provider ──────────────────────────────────────────── */
 
@@ -187,14 +180,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(AUTH_DISABLED ? DEV_USER : null);
   const [loading, setLoading] = useState(!AUTH_DISABLED);
   const [authError, setAuthError] = useState<string | null>(null);
+  /** The check failed because the API said no, not because nothing answered. */
+  const [authRefused, setAuthRefused] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  /** Moves when another account takes the session over: every page under the
+   *  provider is then built again, with nothing of the last account in it. */
+  const [accountEpoch, setAccountEpoch] = useState(0);
+  /** Whose session this tab shows, from the token it was last armed with. */
+  const accountRef = useRef<string | null>(null);
+  const signedInRef = useRef(false);
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Cycle-break refs so
-  // ``startRefreshTimer`` and ``logout`` can reference one another
+  // ``startRefreshTimer`` and ``signOut`` can reference one another
   // without tripping React Compiler's access-before-declared rule.
   // Both functions are declared once; the refs are populated by the
   // mount-time effect below and reused by every subsequent call.
-  const startRefreshTimerRef = useRef<((token: string) => void) | null>(null);
-  const logoutRef = useRef<(() => void) | null>(null);
+  const startRefreshTimerRef = useRef<((token: string, fresh: boolean) => void) | null>(null);
+  const signOutRef = useRef<(() => void) | null>(null);
 
   const clearRefreshTimer = useCallback(() => {
     if (refreshTimerRef.current) {
@@ -204,25 +206,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const startRefreshTimer = useCallback(
-    (accessToken: string) => {
+    (accessToken: string, fresh: boolean) => {
       clearRefreshTimer();
+      accountRef.current = readClaims(accessToken).sub;
       refreshTimerRef.current = scheduleRefresh(
         accessToken,
+        fresh,
         // Re-arm through the ref so this always reaches the latest closure (a
         // future dep change on startRefreshTimer would otherwise leave the call
         // site bound to the original).
-        (access) => startRefreshTimerRef.current?.(access),
+        (access) => startRefreshTimerRef.current?.(access, true),
         (err) => {
           // Only a *rejected* credential ends the session. A connection
           // failure or a 500 says nothing about the token — signing out there
           // turned every backend blip into a forced logout. Re-arm instead;
           // the delay floors at 5 s once the token's expiry has passed, so
           // this retries until the API answers or genuinely refuses.
-          if (isSessionRejection(err)) logoutRef.current?.();
-          else startRefreshTimerRef.current?.(accessToken);
+          if (isSessionRejection(err)) signOutRef.current?.();
+          else startRefreshTimerRef.current?.(accessToken, false);
         },
         // Another tab refreshed first: adopt its token and re-arm on that.
-        (access) => startRefreshTimerRef.current?.(access),
+        (access) => startRefreshTimerRef.current?.(access, true),
       );
     },
     [clearRefreshTimer]
@@ -250,6 +254,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setAuthError(
           err instanceof Error ? err.message : "Could not reach the server"
         );
+        setAuthRefused(isRefusal(err));
       }
     } finally {
       setLoading(false);
@@ -271,10 +276,55 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     fetchUser();
     const accessToken = localStorage.getItem("access_token");
     if (accessToken) {
-      startRefreshTimer(accessToken);
+      startRefreshTimer(accessToken, false);
     }
     return () => clearRefreshTimer();
   }, [fetchUser, startRefreshTimer, clearRefreshTimer]);
+
+  useEffect(() => {
+    signedInRef.current = user !== null;
+  }, [user]);
+
+  /* The session is the browser's, not this tab's: what another tab, or a
+   * request the API refused for good, does to it is followed here. */
+  useEffect(() => {
+    if (AUTH_DISABLED) return;
+    const end = () => {
+      if (!signedInRef.current) return;
+      clearRefreshTimer();
+      noteSignOut();
+      setAuthError(null);
+      setUser(null);
+    };
+    const onStorage = (event: StorageEvent) => {
+      // `key` is null when the whole storage was cleared.
+      if (event.key !== null && event.key !== "access_token") return;
+      const token = event.key === null ? null : event.newValue;
+      if (!token) {
+        end();
+        return;
+      }
+      const account = readClaims(token).sub;
+      if (account === accountRef.current) {
+        startRefreshTimer(token, true);
+        return;
+      }
+      if (!signedInRef.current) return;
+      // Renewals under way belong to the account that left.
+      noteSignOut();
+      startRefreshTimer(token, true);
+      setUser(null);
+      setLoading(true);
+      setAccountEpoch((n) => n + 1);
+      void fetchUser();
+    };
+    window.addEventListener("storage", onStorage);
+    window.addEventListener(SESSION_ENDED_EVENT, end);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener(SESSION_ENDED_EVENT, end);
+    };
+  }, [clearRefreshTimer, fetchUser, startRefreshTimer]);
 
   useEffect(() => {
     if (AUTH_DISABLED) return;
@@ -295,7 +345,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     const tokens = await api.login(email, password);
     localStorage.setItem("access_token", tokens.access_token);
-    startRefreshTimer(tokens.access_token);
+    startRefreshTimer(tokens.access_token, true);
     await fetchUser();
   };
 
@@ -308,7 +358,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await login(email, password);
   };
 
-  const logout = useCallback(async () => {
+  const signOut = useCallback(async () => {
     if (AUTH_DISABLED) {
       // Auth is disabled — logout is a no-op; keep the dev user logged in.
       return;
@@ -316,23 +366,36 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     clearRefreshTimer();
     // A renewal still running must not store its token after this.
     noteSignOut();
+    // Out here at once, in this tab and (through `storage`) in every other.
+    localStorage.removeItem("access_token");
+    setSigningOut(true);
     // The refresh cookie is HttpOnly, so only the server can clear it; a
     // failed request here (offline, server down) must still sign the user
-    // out locally, hence the swallow rather than a rethrow.
-    await api.logout().catch(() => undefined);
-    localStorage.removeItem("access_token");
+    // out locally, hence the swallow rather than a rethrow. Under the refresh
+    // lock, so another tab's refresh cannot set a new cookie after it, and
+    // bounded by the lock's lease, so a server that never answers cannot keep
+    // the page here.
+    await Promise.race([
+      withRefreshLock((signal) => api.logout(signal)).catch(() => undefined),
+      new Promise((resolve) => setTimeout(resolve, SIGN_OUT_WAIT_MS)),
+    ]);
     setUser(null);
     window.location.href = "/login";
   }, [clearRefreshTimer]);
 
+  /** Signing out by the reader's own hand, which asks about unsaved edits. */
+  const logout = useCallback(() => {
+    if (mayLeave("/login")) void signOut();
+  }, [signOut]);
+
   // Sync the cycle-break refs
   // after both functions are constructed. Runs once per render so
   // ``startRefreshTimer``'s closures always invoke the current
-  // ``logout`` / ``startRefreshTimer`` rather than stale captures.
+  // ``signOut`` / ``startRefreshTimer`` rather than stale captures.
   useEffect(() => {
     startRefreshTimerRef.current = startRefreshTimer;
-    logoutRef.current = logout;
-  }, [startRefreshTimer, logout]);
+    signOutRef.current = signOut;
+  }, [startRefreshTimer, signOut]);
 
   return (
     <AuthContext.Provider
@@ -347,7 +410,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         canSignOut: !AUTH_DISABLED,
       }}
     >
-      {authError ? <SessionCheckFailed error={authError} onRetry={retryAuth} /> : children}
+      {signingOut ? (
+        <p role="status" className="min-h-screen flex items-center justify-center text-sm text-text-secondary">
+          Signing out…
+        </p>
+      ) : authError ? (
+        <SessionCheckFailed error={authError} refused={authRefused} onRetry={retryAuth} onSignOut={logout} />
+      ) : (
+        <Fragment key={accountEpoch}>{children}</Fragment>
+      )}
     </AuthContext.Provider>
   );
 }
@@ -362,10 +433,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
  */
 function SessionCheckFailed({
   error,
+  refused,
   onRetry,
+  onSignOut,
 }: {
   error: string;
+  /** The API answered, and `error` is its answer. */
+  refused: boolean;
   onRetry: () => void;
+  onSignOut: () => void;
 }) {
   return (
     <div
@@ -374,14 +450,20 @@ function SessionCheckFailed({
     >
       <div className="max-w-md w-full bg-bg-surface border border-status-red/20 rounded p-5 space-y-3">
         <h1 className="text-sm font-medium text-status-red">
-          Could not reach the server
+          {refused ? "The server refused this session" : "Could not reach the server"}
         </h1>
-        <p className="text-sm text-text-muted leading-relaxed">
-          Your session could not be verified because the API did not respond.
-          You have <strong>not</strong> been signed out — this is a connection
-          problem, not an expired login.
-        </p>
-        <p className="text-xs text-text-muted font-mono break-all">{error}</p>
+        {refused ? (
+          <p className="text-sm text-text-muted leading-relaxed">{error}</p>
+        ) : (
+          <>
+            <p className="text-sm text-text-muted leading-relaxed">
+              Your session could not be verified because the API did not respond.
+              You have <strong>not</strong> been signed out — this is a connection
+              problem, not an expired login.
+            </p>
+            <p className="text-xs text-text-muted font-mono break-all">{error}</p>
+          </>
+        )}
         <button
           type="button"
           onClick={onRetry}
@@ -389,6 +471,15 @@ function SessionCheckFailed({
         >
           Try again
         </button>
+        {refused && (
+          <button
+            type="button"
+            onClick={onSignOut}
+            className="ml-2 text-sm px-3 py-1.5 border border-border rounded hover:bg-bg-surface"
+          >
+            Sign out
+          </button>
+        )}
       </div>
     </div>
   );

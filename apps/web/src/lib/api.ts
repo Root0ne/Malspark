@@ -14,6 +14,7 @@ import { ApiError, detailMessage, getErrorMessage, parseRetryAfter } from "@/lib
 import type { ProfileUpdateBody, ProfileUpdateResponse } from "@/lib/profileUpdate";
 import { withRefreshLock } from "@/lib/refreshLock";
 import { refreshAccessToken } from "@/lib/refreshRequest";
+import { endRefusedSession } from "@/lib/sessionEnd";
 import { renewSession, type Renewal } from "@/lib/sessionRenewal";
 import { SettingsConflictError, SettingsValidationError } from "@/types/settings";
 import { exportUnreadable } from "@/lib/settingsExport";
@@ -195,6 +196,10 @@ export interface ReportDetailDTO {
    *  analyst whose call it cites). Absent or `null` when no section is
    *  placed; every section is then placed by its key. */
   section_tabs?: Record<string, string> | null;
+  /** Set on a report whose stored STIX bundle was rendered under an earlier
+   *  publish rule than the tables it is served beside: what that means for
+   *  the bundle. Absent or `null` when both are of one rule. */
+  stix_note?: string | null;
   /** Set on a report kept from a run that failed after the report was built:
    *  where the run failed and the error id. Absent or `null` on a report of a
    *  completed run. */
@@ -514,9 +519,7 @@ class ApiClient {
     );
 
     if (res.status === 401 || (res.status === 403 && (await res.clone().json().catch(() => ({})))?.detail === "Not authenticated")) {
-      if (typeof window !== "undefined") {
-        localStorage.removeItem("access_token");
-      }
+      endRefusedSession();
       throw new ApiError("Unauthorized", res.status);
     }
 
@@ -551,9 +554,7 @@ class ApiClient {
       },
     }));
     if (res.status === 401) {
-      if (typeof window !== "undefined") {
-        localStorage.removeItem("access_token");
-      }
+      endRefusedSession();
       throw new ApiError("Unauthorized", res.status);
     }
     if (res.status === 422) {
@@ -592,9 +593,7 @@ class ApiClient {
     });
 
     if (res.status === 401) {
-      if (typeof window !== "undefined") {
-        localStorage.removeItem("access_token");
-      }
+      endRefusedSession();
       throw new ApiError("Unauthorized", res.status);
     }
 
@@ -622,9 +621,7 @@ class ApiClient {
     });
 
     if (res.status === 401) {
-      if (typeof window !== "undefined") {
-        localStorage.removeItem("access_token");
-      }
+      endRefusedSession();
       throw new ApiError("Unauthorized", res.status);
     }
 
@@ -649,9 +646,7 @@ class ApiClient {
     }));
 
     if (res.status === 401 || (res.status === 403 && (await res.clone().json().catch(() => ({})))?.detail === "Not authenticated")) {
-      if (typeof window !== "undefined") {
-        localStorage.removeItem("access_token");
-      }
+      endRefusedSession();
       throw new ApiError("Unauthorized", res.status);
     }
 
@@ -733,10 +728,10 @@ class ApiClient {
     return refreshAccessToken(this.baseUrl, fetch, signal);
   }
 
-  logout() {
+  logout(signal?: AbortSignal) {
     return this.request<Record<string, never>>(
       "/api/v1/auth/logout",
-      { method: "POST", credentials: "include" },
+      { method: "POST", credentials: "include", signal },
       { renew: false }
     );
   }
@@ -1117,7 +1112,7 @@ class ApiClient {
       headers: token ? { Authorization: `Bearer ${token}` } : ({} as Record<string, string>),
     }));
     if (res.status === 401) {
-      if (typeof window !== "undefined") localStorage.removeItem("access_token");
+      endRefusedSession();
       throw new ApiError("Unauthorized", res.status);
     }
     if (!res.ok) {
