@@ -30,6 +30,7 @@ return nothing.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -1644,20 +1645,38 @@ def _api_counts(
     and API, else the number of calls the report lists for it. A pid several
     processes held names none of them: its calls are told apart by the row
     each is nested under, and its statistics, which are not, are read only
-    where no process is asked by name. Also how many calls carry neither a pid
-    nor a process while one is asked, and the pids left out as shared.
+    where no process is asked by name. Statistics under a process's name, read
+    without case, are that process's. A call whose row states no pid is
+    counted already where statistics under its process's name, or under a key
+    that no process row holds, state its API. Also how many calls carry neither
+    a pid nor a process while one is asked, and the shared pids whose
+    statistics state more calls than are listed under their rows.
     """
     wanted = (process or "").strip().lower()
     names: dict[str, set[str]] = {}
+    # By a process's name, in lower case: the pids its rows state, and one spelling.
+    pids: dict[str, set[str]] = {}
+    spelt: dict[str, str] = {}
+    # The neutral report writes a pid the sandbox did not state as 0.
+    no_pid = ("", "0")
+    # Per API, how many named rows that state no pid list it.
+    nameless: Counter[str] = Counter()
     for proc in _list_at(report, "processes") or []:
         if isinstance(proc, dict):
             called = str(proc.get("process_name") or proc.get("name") or "")
-            names.setdefault(_pid_text(proc), set()).add(called)
+            own_pid = _pid_text(proc)
+            names.setdefault(own_pid, set()).add(called)
+            if called:
+                pids.setdefault(called.lower(), set()).add(own_pid.lower())
+                spelt.setdefault(called.lower(), called)
+            if called and own_pid in no_pid:
+                rows = [row for row in proc.get("calls") or [] if isinstance(row, dict)]
+                nameless.update({str(row.get("api") or "") for row in rows})
 
     def label(pid: str) -> str:
-        """The one name every process that held ``pid`` has, else the pid."""
-        held = names.get(pid, set()) if pid else set()
-        return (next(iter(held)) if len(held) == 1 else "") or pid
+        """The one name every process that held ``pid`` has, else ``pid``, spelt as a row does."""
+        held = {one.lower(): one for one in sorted(names.get(pid, ()))} if pid else {}
+        return (next(iter(held.values())) if len(held) == 1 else "") or spelt.get(pid.lower(), pid)
 
     def asked(pid: str, called: str | None) -> bool:
         return not wanted or wanted in {
@@ -1671,26 +1690,37 @@ def _api_counts(
         return bool(wanted) and wanted != pid.lower() and len(held) > 1 and wanted in held
 
     calls = _calls_by_holder(report)
-    listed = {
+    listed = Counter(
         (pid, str(call.get("api") or "")) for pid, called, call in calls if called is not None
-    }
+    )
     stated = _stated_counts(report)
-    stated_apis = {api for _pid, api in stated}
+    owned = {pid.lower() for pid in names if pid not in no_pid}.union(pids)
+    unheld = Counter(api for key, api in stated if key.lower() not in owned)
+    # The pairs whose stated count is in the answer, each key in lower case.
+    taken: set[tuple[str, str]] = set()
     counts: dict[str, int] = {}
     callers: dict[str, set[str]] = {}
     shared: dict[str, None] = {}
     for (pid, api), count in stated.items():
         if shared_with_asked(pid):
-            if (pid, api) not in listed:
+            if count > listed[(pid, api)]:
                 shared[pid] = None
             continue
-        if not asked(pid, None):
+        # A name that one pid alone holds answers for that pid too.
+        if not asked(pid, None) and pids.get(pid.lower()) != {wanted}:
             continue
         counts[api] = counts.get(api, 0) + count
-        # The rows that hold a shared pid's calls name their own process below.
-        if label(pid) and not (len(names.get(pid, ())) > 1 and (pid, api) in listed):
+        taken.add((pid.lower(), api))
+        # The rows that hold the calls name their own process below: under a
+        # shared pid, and where every key no process row holds can be one of them.
+        by_row = len(names.get(pid, ())) > 1 and (pid, api) in listed
+        if not wanted and pid.lower() not in owned:
+            by_row = unheld[api] <= nameless[api]
+        if label(pid) and not by_row:
             callers.setdefault(api, set()).add(label(pid))
 
+    stated_apis = {api for _pid, api in taken}
+    unowned_apis = {api for key, api in taken if key not in owned}
     first_call: dict[str, dict[str, Any]] = {}
     left_out = 0
     for pid, holder, call in calls:
@@ -1707,13 +1737,20 @@ def _api_counts(
             continue
         if not asked(pid, holder):
             continue
-        # Counted already where the statistics state it: under its pid, or,
-        # for a call with no pid, under a pid the call does not say.
-        by_stats = (pid, api) in stated if pid else api in stated_apis
-        counts.setdefault(api, 0)
-        if not by_stats or shared_with_asked(pid):
-            counts[api] += 1
+        # Counted already where the statistics state it: under its pid or its
+        # process's name, or, for a call that states no pid, under a key it can
+        # be of: any for a flat one, one no process row holds for a nested one.
         caller = holder or label(pid)
+        called = caller.lower()
+        by_stats = (pid.lower(), api) in taken or (called, api) in taken
+        if not by_stats and pid in no_pid:
+            by_stats = api in (stated_apis if holder is None else unowned_apis)
+            # More such keys than rows: the row is one of the processes they name.
+            if by_stats and holder and unheld[api] > nameless[api]:
+                caller = ""
+        counts.setdefault(api, 0)
+        if not by_stats:
+            counts[api] += 1
         if caller:
             callers.setdefault(api, set()).add(caller)
         first_call.setdefault(api, call)

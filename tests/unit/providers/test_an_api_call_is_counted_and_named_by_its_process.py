@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from malspark.providers.sandbox_tools import sandbox_api_calls
 
 
@@ -47,6 +49,59 @@ class TestTheCount:
         report = _report(apistats={"1": {"Z": 3}}, calls=[{"api": "Z"}, {"api": "Y"}])
         assert _rows(sandbox_api_calls(report)) == [("Z", 3, ["1"]), ("Y", 1, [])]
 
+    def test_a_row_with_no_pid_has_its_calls_counted_as_listed(self) -> None:
+        nameless = _proc(None, "a.exe", "Z")
+        report = _report(nameless, _proc(2, "b.exe", "Z"), apistats={"2": {"Z": 5}})
+        assert _rows(sandbox_api_calls(report, process="a.exe")) == [("Z", 1, ["a.exe"])]
+        assert _rows(sandbox_api_calls(report)) == [("Z", 6, ["a.exe", "b.exe"])]
+
+    @pytest.mark.parametrize("pid", [None, 0])
+    def test_a_row_with_no_pid_is_not_counted_beside_statistics_no_row_holds(
+        self, pid: int | None
+    ) -> None:
+        report = _report(_proc(pid, "a.exe", *["Z"] * 5), apistats={"1": {"Z": 5}})
+        assert _rows(sandbox_api_calls(report)) == [("Z", 5, ["a.exe"])]
+        assert _rows(sandbox_api_calls(report, process="a.exe")) == [("Z", 5, ["a.exe"])]
+        # A row that holds its pid has its own statistics; these are not the other's.
+        both = _report(_proc(pid, "a.exe", "Z"), _proc(2, "b.exe", "Z"), apistats={"2": {"Z": 5}})
+        assert _rows(sandbox_api_calls(both)) == [("Z", 6, ["a.exe", "b.exe"])]
+
+    @pytest.mark.parametrize("key", ["a.exe", "A.EXE"])
+    @pytest.mark.parametrize("pid", [None, 0, 7])
+    def test_statistics_under_a_process_s_name_are_that_process_s(
+        self, pid: int | None, key: str
+    ) -> None:
+        report = _report(_proc(pid, "a.exe", *["Z"] * 5), apistats={key: {"Z": 50}})
+        for process in (None, "a.exe", *(["7"] if pid else [])):
+            assert _rows(sandbox_api_calls(report, process=process)) == [("Z", 50, ["a.exe"])]
+
+    @pytest.mark.parametrize("key", ["a.exe", "A.EXE"])
+    def test_a_flat_call_is_of_the_name_its_pid_has(self, key: str) -> None:
+        flat = [{"pid": 7, "api": "Z"}] * 5
+        report = _report(_proc(7, "a.exe"), apistats={key: {"Z": 5}}, calls=flat)
+        for process in (None, "a.exe", "7"):
+            assert _rows(sandbox_api_calls(report, process=process)) == [("Z", 5, ["a.exe"])]
+
+    def test_a_name_two_pids_hold_answers_for_neither_pid(self) -> None:
+        report = _report(
+            _proc(7, "a.exe", *["Z"] * 5), _proc(8, "a.exe", "Z"), apistats={"a.exe": {"Z": 50}}
+        )
+        assert _rows(sandbox_api_calls(report, process="7")) == [("Z", 5, ["a.exe"])]
+        for process in (None, "a.exe"):
+            assert _rows(sandbox_api_calls(report, process=process)) == [("Z", 50, ["a.exe"])]
+
+    def test_a_key_is_named_where_the_rows_without_a_pid_are_fewer(self) -> None:
+        stats = {"1": {"Z": 5}, "2": {"Z": 3}}
+        one = _proc(None, "a.exe", "Z")
+        [row] = sandbox_api_calls(_report(one, apistats=stats))["apis"]
+        assert (row["count"], row["processes"], row["process_count"]) == (8, ["1", "2"], 2)
+        both = _report(one, _proc(None, "b.exe", "Z"), apistats=stats)
+        assert _rows(sandbox_api_calls(both)) == [("Z", 8, ["a.exe", "b.exe"])]
+
+    def test_the_sandbox_s_lower_count_stands_beside_rows_without_a_pid(self) -> None:
+        report = _report(_proc(None, "a.exe", *["Z"] * 5), apistats={"1": {"Z": 2}})
+        assert _rows(sandbox_api_calls(report)) == [("Z", 2, ["a.exe"])]
+
     def test_nothing_is_said_of_a_floor_where_every_call_was_read(self) -> None:
         assert "counts_statement" not in sandbox_api_calls(_report(_proc(1, "a.exe", "Z")))
 
@@ -78,3 +133,15 @@ class TestAReusedPid:
         asked = sandbox_api_calls(shared, process="a.exe")
         assert _rows(asked) == [("NtOpenFile", 1, ["a.exe"])]
         assert asked["left_out_shared_pids"] == ["200"]
+
+    def test_a_shared_pid_is_named_where_its_statistics_state_more_than_is_listed(self) -> None:
+        def asked(stated: int) -> dict[str, Any]:
+            report = _report(
+                _proc(200, "a.exe", "NtOpenFile"),
+                _proc(200, "b.exe", "NtOpenFile"),
+                apistats={"200": {"NtOpenFile": stated}},
+            )
+            return sandbox_api_calls(report, process="a.exe")
+
+        assert asked(7)["left_out_shared_pids"] == ["200"]
+        assert "left_out_shared_pids" not in asked(2), "every stated call is listed"
