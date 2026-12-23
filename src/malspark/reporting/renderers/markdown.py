@@ -94,7 +94,7 @@ from malspark.reporting.dedupe import (
     printed_signatures,
     signature_identity_without_processes,
 )
-from malspark.reporting.defang import ProseDefanger, defang
+from malspark.reporting.defang import ProseDefanger, defang, inert_text
 from malspark.reporting.judge_reasons import (
     JUDGE_REASON_WIDTH,
     judge_reasons_shown,
@@ -360,6 +360,14 @@ def _section_5_prose(ta: Any, number: str) -> list[TechnicalSubsection | None]:
     return [getattr(ta, name, None) for name in SECTION_5_PROSE[number]] if ta else []
 
 
+def strict_note(exc: BaseException) -> str:
+    """What a reader is told of text whose addresses the strict rule wrote."""
+    return (
+        "The addresses in this part of the report could not be told from its other text "
+        f"({type(exc).__name__}), so every dot, colon and at sign one could hold is bracketed."
+    )
+
+
 class MarkdownRenderer:
     """Render a complete ``MalwareReport`` as a single markdown string.
 
@@ -378,6 +386,8 @@ class MarkdownRenderer:
         # empty for the Markdown export, which prints the stub as it always did.
         self._failed_marker = failed_marker
         self._layout = checked(layout)
+        # The sections the closing pass wrote by the strict rule (:meth:`_inert`).
+        self.strict_sections = 0
 
     def render(self, report: MalwareReport) -> str:
         return self.render_with_notes(report)[0]
@@ -481,10 +491,7 @@ class MarkdownRenderer:
         # so "https&#58;//evil&#46;example" would become a live link there.
         # A link into the evidence bundle or to a note's anchor the renderer did not set
         # aside prints as its characters: only the platform cites (T-814).
-        defanged = [
-            _hand_links_unlinked(_defanged_text(text, ctx.run_values), ctx.keep)
-            for text in sections
-        ]
+        defanged = [self._inert(text, ctx) for text in sections]
         # Code is read only where no line may open an HTML block, anywhere in
         # the render; the fences are followed across the sections in order.
         looked = _ReferenceScan()
@@ -493,6 +500,19 @@ class MarkdownRenderer:
         scan = _ReferenceScan(reads_code=looked.reads_code)
         read = [ctx.restore(_escaped_references(text, scan)) for text in defanged]
         return "\n\n".join(text.rstrip() for text in read if text).rstrip() + "\n"
+
+    def _inert(self, text: str, ctx: _Context) -> str:
+        """One section with every address in it inert: by its kind, else by the strict rule.
+
+        The strict rule (``defang.inert_text``) reads what was set aside to
+        print as written too, says so under the section, and is counted.
+        """
+        try:
+            return _hand_links_unlinked(_defanged_text(text, ctx.run_values), ctx.keep)
+        except Exception as exc:  # noqa: BLE001 — a section is never lost to its closing pass
+            logger.exception("markdown_renderer: a section is written by the strict rule.")
+            self.strict_sections += 1
+            return f"{inert_text(ctx.restore(text)).rstrip()}\n\n_{strict_note(exc)}_"
 
     def _safe_section(self, name: str, fn: Callable[[], str]) -> str:
         """Run a section renderer, return a stub on failure.
@@ -3860,7 +3880,10 @@ def _sandbox_reason(report: MalwareReport) -> str:
     for stage in (report.run_summary or {}).get("stages") or []:
         if not isinstance(stage, dict):
             continue
-        for reason in (stage.get("agent_reasons") or {}).values():
+        for agent, reason in (stage.get("agent_reasons") or {}).items():
+            # A crash's own words may name the sandbox; they say nothing of it.
+            if str(reason).startswith(f"{agent} crashed"):
+                continue
             if "sandbox" in str(reason).lower():
                 return _one_line(reason)
     for reason in report.degradation_reasons:
