@@ -17,6 +17,8 @@ import struct
 from collections.abc import Callable
 from typing import Any
 
+import pytest
+
 from malspark.tools import artefact_index
 from malspark.tools.pe_image import Image, Section
 from tests.linear_cost import assert_ratio
@@ -529,3 +531,48 @@ class TestTheCostGrowsWithTheFunctionsAndTheCalls:
         assert all(
             len(row["capa"]) == 1 and len(row["decoded_strings"]) == 1 for row in answer["rows"]
         )
+
+
+def _sections_over_one_block(count: int, size: int = 0x4000) -> Image:
+    """``count`` code sections in a row over the same bytes, each calling the next."""
+    code = _call(0, size) + b"\x90" * (size - 6) + b"\xc3"
+    return Image(
+        data=code,
+        image_base=BASE,
+        is64=True,
+        size_of_image=TEXT_RVA + size * count,
+        sections=[
+            Section(f".t{i}", TEXT_RVA + i * size, size, 0, size, 0x60000020) for i in range(count)
+        ],
+        function_starts=[TEXT_RVA],
+        function_ends=[TEXT_RVA + size],
+        function_owners=[TEXT_RVA],
+    )
+
+
+def test_bytes_many_sections_name_are_decoded_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    decoded: list[int] = []
+    real = artefact_index.decode
+
+    def counted(code: Any, at: int, is64: bool) -> Any:
+        decoded.append(at)
+        return real(code, at, is64)
+
+    monkeypatch.setattr(artefact_index, "decode", counted)
+    artefact_index.index_image(_sections_over_one_block(1))
+    one = len(decoded)
+    decoded.clear()
+    answer = artefact_index.index_image(_sections_over_one_block(40))
+    assert len(decoded) == one
+    # The second section's function is known, and where its code went is said.
+    assert answer["functions_known"] == 2
+    assert answer["undecoded_functions"] == answer[artefact_index.SHARED_BYTES] == 1
+    assert answer["undecoded"] == [hex(BASE + TEXT_RVA + 0x4000)]
+    said = artefact_index.head_text(answer, 0)
+    assert "1 of them at bytes of the file another section names too" in said
+
+
+def test_sections_that_share_nothing_say_nothing_of_it() -> None:
+    answer = artefact_index.index_image(_sections_over_one_block(1))
+    assert artefact_index.SHARED_BYTES not in answer
+    assert "another section" not in artefact_index.head_text(answer, 0)
