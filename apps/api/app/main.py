@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import Depends, FastAPI, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings, settings
@@ -502,6 +503,26 @@ async def stored_value_refused_response(_request: Any, exc: Exception) -> Any:
     return JSONResponse(status_code=409, content={"detail": str(exc), "refused": refused})
 
 
+async def refused_request_response(_request: Any, exc: Exception) -> Any:
+    """422 for a request that does not fit its schema, as FastAPI answers one.
+
+    The answer repeats what was sent, and JSON may carry a lone surrogate, which
+    UTF-8 cannot encode: written in ASCII the same answer always leaves. What was
+    sent is left out where it holds a ``NaN`` or an infinity, which are no JSON.
+    """
+    import json
+
+    from fastapi.encoders import jsonable_encoder
+
+    errors = jsonable_encoder(exc.errors()) if isinstance(exc, RequestValidationError) else []
+    try:
+        body = json.dumps({"detail": errors}, separators=(",", ":"), allow_nan=False)
+    except ValueError:
+        errors = [{k: v for k, v in error.items() if k != "input"} for error in errors]
+        body = json.dumps({"detail": errors}, separators=(",", ":"))
+    return Response(status_code=422, content=body, media_type="application/json")
+
+
 def create_app() -> FastAPI:
     """Build and configure the FastAPI application."""
     docs_enabled = settings.debug
@@ -563,6 +584,9 @@ def create_app() -> FastAPI:
         SecurityHeadersMiddleware,
         enable_hsts=not settings.debug,
     )
+
+    # ── A request that does not fit its schema ───────────────
+    app.add_exception_handler(RequestValidationError, refused_request_response)
 
     # ── A refused stored setting ─────────────────────────────
     # Any route that reads the core settings while a stored value is refused

@@ -141,5 +141,5 @@ uv run malspark memory purge-low-quality --dry-run
 | `--include-errors` / `--skip-errors` | include | Also purge cases recorded with an analyst error. |
 | `--dry-run` | off | Count what would be removed, and remove nothing. |
 
-The same purge is available to an administrator through
-`POST /api/v1/system/ltm/purge`.
+The same purge is available to a signed-in administrator through
+`POST /api/v1/system/ltm/purge`; an API key is refused.

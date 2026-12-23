@@ -66,6 +66,7 @@ from app.schemas.settings import (
 )
 from app.services import attck_cache, credential_bootstrap
 from app.services.agent_map import AGENT_DEFINITIONS_KEY, with_imported_categories
+from app.services.audit import client_address
 from app.services.audit import record as audit_record
 from app.services.mapping_preview import PREVIEW_MAX_BYTES, preview_mapping
 from app.services.plugins import (
@@ -145,10 +146,6 @@ async def _settings_body_bound() -> int:
 
 async def _preview_body_bound() -> int:
     return PREVIEW_MAX_BYTES
-
-
-def _client_ip(request: Request) -> str | None:
-    return request.client.host if request.client else None
 
 
 async def _effective_servers(db: AsyncSession) -> list[str]:
@@ -694,7 +691,9 @@ async def patch_values(
                 # Under the lock, so an accept between the read and the save
                 # is never taken for this save's change.
                 detects_before = await _declared_detects(db)
-            res = await SettingsService(db).save(changes, user_id=user.id, ip=_client_ip(request))
+            res = await SettingsService(db).save(
+                changes, user_id=user.id, ip=await client_address(request)
+            )
     except SettingsValidationError as exc:
         return JSONResponse(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, content={"errors": exc.errors}
@@ -762,7 +761,9 @@ async def reset_group(
         return refused
     try:
         async with report_formats_serialised(db, needed=touches_report_formats(keys)):
-            removed = await SettingsService(db).reset(keys, user_id=user.id, ip=_client_ip(request))
+            removed = await SettingsService(db).reset(
+                keys, user_id=user.id, ip=await client_address(request)
+            )
     except SettingsValidationError as exc:
         return JSONResponse(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, content={"errors": exc.errors}
@@ -789,7 +790,7 @@ async def reset_key(
     try:
         async with report_formats_serialised(db, needed=touches_report_formats([key])):
             removed = await SettingsService(db).reset(
-                [key], user_id=user.id, ip=_client_ip(request)
+                [key], user_id=user.id, ip=await client_address(request)
             )
     except SettingsValidationError as exc:
         return JSONResponse(
@@ -1053,7 +1054,9 @@ async def import_values(
         return refused
     try:
         async with report_formats_serialised(db, needed=touches_report_formats(values)):
-            res = await SettingsService(db).save(values, user_id=user.id, ip=_client_ip(request))
+            res = await SettingsService(db).save(
+                values, user_id=user.id, ip=await client_address(request)
+            )
     except SettingsValidationError as exc:
         return JSONResponse(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, content={"errors": exc.errors}
@@ -1064,7 +1067,7 @@ async def import_values(
             resource_type="settings",
             user_id=user.id,
             details={"keys": sorted(res.applied), "count": len(res.applied)},
-            ip=_client_ip(request),
+            ip=await client_address(request),
         )
     runtime_config.invalidate()
     core_settings_cache.invalidate()
@@ -1181,7 +1184,7 @@ async def _record_the_probe(
         resource_id=probe,
         user_id=user.id,
         details={name: _recordable(value) for name, value in details.items()},
-        ip=_client_ip(request),
+        ip=await client_address(request),
     )
 
 
@@ -1294,7 +1297,9 @@ async def obtain_server_credential(
         current if isinstance(current, dict) else {}, key, token
     )
     try:
-        await service.save({SERVER_MAP_KEY: updated}, user_id=user.id, ip=_client_ip(request))
+        await service.save(
+            {SERVER_MAP_KEY: updated}, user_id=user.id, ip=await client_address(request)
+        )
     except SettingsValidationError as exc:
         return JSONResponse(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, content={"errors": exc.errors}
@@ -1307,7 +1312,7 @@ async def obtain_server_credential(
             "server": log_safe(key),
             "facts": {log_safe(k): log_safe(v) for k, v in facts.items()},
         },
-        ip=_client_ip(request),
+        ip=await client_address(request),
     )
     runtime_config.invalidate()
     core_settings_cache.invalidate()
@@ -1590,7 +1595,7 @@ async def attck_check(
         resource_id="attck",
         user_id=user.id,
         details={"outcome": answer.get("outcome"), "reason": answer.get("reason") or ""},
-        ip=_client_ip(request),
+        ip=await client_address(request),
     )
     return AttckCheckResponse(**answer)
 
@@ -1618,7 +1623,7 @@ async def attck_update(
         resource_id="attck",
         user_id=user.id,
         details={"job_id": job_id},
-        ip=_client_ip(request),
+        ip=await client_address(request),
     )
     return AttckUpdateStarted(job_id=job_id)
 

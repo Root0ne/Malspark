@@ -33,7 +33,6 @@ import asyncio
 import gzip
 import hashlib
 import inspect
-import json
 import uuid
 import zlib
 from datetime import UTC, datetime
@@ -200,7 +199,8 @@ async def _read_payload(file: UploadFile, db: AsyncSession) -> tuple[bytes, dict
         # the body, but a large body is still seconds of work, so it is read in
         # a worker thread and never holds the event loop.
         payload = await asyncio.to_thread(_parsed, body)
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except ValueError as exc:
+        # Not text, not JSON, or a number longer than the interpreter reads.
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "File is not valid JSON") from exc
     if not isinstance(payload, dict):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "A sandbox report must be a JSON object")
@@ -795,7 +795,7 @@ async def accept_report_format(
             await SettingsService(db).save(
                 {REPORT_FORMATS_KEY: formats, ALLOWED_FORMATS_KEY: allowed},
                 user_id=user.id,
-                ip=request.client.host if request.client else None,
+                ip=await audit.client_address(request),
             )
         except SettingsValidationError as exc:
             await db.rollback()
