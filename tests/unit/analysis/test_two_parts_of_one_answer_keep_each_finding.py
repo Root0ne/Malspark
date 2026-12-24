@@ -146,6 +146,9 @@ def test_an_entry_cited_for_an_absence_stays_cited_for_it(
     [
         ("[ev_0002]; no write was observed in [ev_0003]", "[ev_0002]; NOT IN: NONE"),
         ("no match in [ev_0001]", "[ev_0002]; NOT IN: [ev_0003]"),
+        ("[ev_0002]; the write is unobserved in [ev_0003]", "[ev_0002]; NOT IN: NONE"),
+        ('"no write was observed" [ev_0003]', "[ev_0002]; NOT IN: NONE"),
+        ("`not found` in [ev_0003]", "[ev_0002]; NOT IN: NONE"),
     ],
 )
 @pytest.mark.parametrize("silent_first", [True, False])
@@ -161,9 +164,10 @@ def test_a_line_that_denies_in_words_is_not_joined_to_one_that_states(
     assert {c.evidence_ref for c in merged.claims} == {silent, stating}
 
 
-def test_a_sentence_that_denies_is_not_joined_to_one_that_states() -> None:
-    text = "The sample does not encode its strings."
-
+@pytest.mark.parametrize(
+    "text", ["The sample does not encode its strings.", "A write of the strings is unobserved."]
+)
+def test_a_sentence_that_denies_is_not_joined_to_one_that_states(text: str) -> None:
     merged = merge_chunk_isrs(
         [_isr(_claim(text, "[ev_0001]")), _isr(_claim(text, "[ev_0002]; NOT IN: [ev_0001]"))]
     )

@@ -78,13 +78,15 @@ def with_evidence_of(kept: ClaimEvidence, other: ClaimEvidence) -> ClaimEvidence
     other states nothing but holds a negation: only its own words say what each
     of its ids is for, and a line that states is not read by its words.
     """
-    from malspark.pipeline.validation import _holds_a_negation
+    from malspark.pipeline.validation import _holds_a_negation, _negates
 
     line = kept.evidence_ref
     said, others = stated_absences(line), stated_absences(other.evidence_ref)
     if (said is None) != (others is None):
         silent = kept if said is None else other
-        if _holds_a_negation(f"{silent.claim} {silent.evidence_ref}"):
+        words = f"{silent.claim} {silent.evidence_ref}"
+        # The second also reads a denial inside a quotation, as the support reader does.
+        if _holds_a_negation(words) or _negates(words):
             return None
     written, cited = _ids(line), _ids(other.evidence_ref)
     absent = others or frozenset()

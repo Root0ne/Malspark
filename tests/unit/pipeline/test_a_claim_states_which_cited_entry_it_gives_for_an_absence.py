@@ -358,6 +358,7 @@ def test_a_revision_that_cites_an_entry_for_an_absence_now_is_a_change() -> None
     [
         "Not in: any run did the sample connect [ev_0009].",
         "Not in: the resources, which I could not open; see [ev_0009] for the packer.",
+        "Not in: none of the runs did it connect [ev_0009].",
     ],
 )
 def test_a_sentence_that_opens_with_the_label_s_words_is_no_evidence(sentence: str) -> None:

@@ -40,7 +40,7 @@ _LABEL_FOLLOWS = frozenset(";.,|]([\n—–-")
 _MARKS = frozenset(" \t*_`")
 _SAID_OF_RE = re.compile(r"\b(?:is|are|was|were|be|been|being)[\s*_`]*$", re.IGNORECASE)
 _SAID_OF_REACH = 20
-_VALUE_FOLLOWS_RE = re.compile(r"[\s*_`]*+(?:[\[(]|ev_\d|none\b)", re.IGNORECASE)
+_VALUE_FOLLOWS_RE = re.compile(r"[\s*_`]*+(?:[\[(]|ev_\d|(none\b))", re.IGNORECASE)
 # A label whose value says that no entry is cited for an absence, and says no more.
 _NONE_RE = re.compile(
     r"[\s*_`(\[]*+(?:none|nothing|n/a|[—–-])[ \t*_`)\]]*+(?=[.;,\n]|$)", re.IGNORECASE
@@ -74,11 +74,17 @@ def _value_follows(text: str, end: int) -> bool:
 def opens_with_label(line: str) -> bool:
     """Whether ``line`` begins with the label and its value, marks and spaces before it aside.
 
-    "Not in: any run did it connect" is a sentence and no label.
+    "Not in: any run did it connect" and "Not in: none of the runs" are sentences
+    and no label.
     """
     opening = line.lstrip(" \t*_`")
     label = _LABEL_RE.match(opening)
-    return label is not None and _value_follows(opening, label.end())
+    if label is None:
+        return False
+    value = _VALUE_FOLLOWS_RE.match(opening, label.end())
+    if value is not None and value[1]:
+        return _NONE_RE.match(opening, label.end()) is not None
+    return _value_follows(opening, label.end())
 
 
 def _labels(text: str) -> list[tuple[int, int]]:
