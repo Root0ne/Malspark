@@ -8,7 +8,9 @@ words. Every sentence and id here is made up for the test.
 from __future__ import annotations
 
 import json
+from unittest.mock import patch
 
+from malspark.agents.base_agent import BaseAnalyst
 from malspark.analysis.stated_absence import absences_of
 from malspark.pipeline.validation import ABSENCE_NOT_STATED_CODE, CLAIM_WITHOUT_CONFIDENCE_CODE
 from malspark.schemas.evidence import LedgerEntry
@@ -58,3 +60,19 @@ def test_beside_another_finding_it_is_asked_and_the_answer_is_read() -> None:
         # Answered or not, both claims stand.
         assert [c.technique_id for c in result.claims] == ["T1547.001", None]
         assert absences_of(result.claims[0]) == read
+
+
+def test_the_kept_entries_are_read_for_an_open_claim_and_for_no_other() -> None:
+    fixed = NO_CONFIDENCE.format(line="CONFIDENCE: 0.7\n")
+    own = [LedgerEntry(id="ev_0002", tool="any_reader", output="window")]
+    for first, is_open in (
+        (OPEN.format(stated=""), True),
+        (OPEN.format(stated="; NOT IN: NONE"), False),
+    ):
+        # The entry is one of an earlier loop: only the kept entries hold it.
+        analyst = _Analyst([first + fixed], own)
+        with patch.object(BaseAnalyst, "_kept_map_entries", return_value=list(RUN)) as kept:
+            _check(analyst, first + NO_CONFIDENCE.format(line=""))
+        (turns,) = analyst.seen_turns
+        assert ("only observation of a run" in str(turns[-1].content)) is is_open
+        assert kept.called is is_open

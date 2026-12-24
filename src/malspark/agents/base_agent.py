@@ -11261,10 +11261,11 @@ class BaseAnalyst(BudgetMeter, ABC):
         def _with_absences(found: list[Violation]) -> list[Violation]:
             # The claims that leave open what their one run observation is
             # cited for, put beside a question the turn asks anyway: like the
-            # branches they open no turn and never cost an answer.
+            # branches they open no turn and never cost an answer. The kept
+            # entries are read only where a claim is open for the question.
             try:
                 pack = list(getattr(self, "pack_entries", None) or ())
-                return with_absence_questions(found, isr, [*pack, *_code_entries()])
+                return with_absence_questions(found, isr, lambda: [*pack, *_code_entries()])
             except Exception as exc:  # noqa: BLE001
                 self.logger.warning(
                     "%s: the absence questions were not asked (%s).",

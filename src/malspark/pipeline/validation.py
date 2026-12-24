@@ -19444,7 +19444,9 @@ def _negated_for_its_technique(
 ABSENCE_NOT_STATED_CODE = "isr.absence_not_stated"
 
 
-def absence_not_stated_violations(isr: Any, ledger: Sequence[Any] | None) -> list[Violation]:
+def absence_not_stated_violations(
+    isr: Any, ledger: Sequence[Any] | Callable[[], Sequence[Any]] | None
+) -> list[Violation]:
     """The claims to ask which cited entry they give for an absence.
 
     A claim is asked where the answer decides its support: it names a
@@ -19453,13 +19455,13 @@ def absence_not_stated_violations(isr: Any, ledger: Sequence[Any] | None) -> lis
     finding (``Violation.question_only``): it is put beside the findings of a
     turn that is sent anyway and opens none, and left unanswered the claim is
     read by its words (:func:`_negated_for_its_technique`). One question per
-    claim block. Empty without a ledger.
+    claim block. Empty without a ledger. A ledger handed over as a callable is
+    read once, and only where a claim's own words leave the question open.
     """
     from malspark.analysis.evidence_roots import READING_RUN, run_roots
 
-    entries = list(ledger or ())
     claims = list(getattr(isr, "claims", None) or [])
-    if not entries or not claims:
+    if not ledger or not claims:
         return []
     agent = str(getattr(isr, "agent_id", "") or "")
     blocks = claim_block_indexes(claims)
@@ -19475,6 +19477,9 @@ def absence_not_stated_violations(isr: Any, ledger: Sequence[Any] | None) -> lis
         if not _holds_a_negation(said):
             continue
         if roots is None:
+            entries = list((ledger() if callable(ledger) else ledger) or ())
+            if not entries:
+                return []
             roots = run_roots(entries)
         held = roots.sources_of_statement(said, [*sorted(entry_ids_in(said)), *item_ids_in(ref)])
         observed = [ref_id for ref_id, (reading, _r) in held.items() if reading == READING_RUN]
@@ -20129,7 +20134,9 @@ def with_exit_branches(
 
 
 def with_absence_questions(
-    violations: Sequence[Violation], candidate: Any, ledger: Sequence[Any] | None
+    violations: Sequence[Violation],
+    candidate: Any,
+    ledger: Sequence[Any] | Callable[[], Sequence[Any]] | None,
 ) -> list[Violation]:
     """``violations`` with the open absences of ``candidate`` put beside them.
 
