@@ -581,15 +581,27 @@ def test_every_store_reads_the_column_on_a_worker_thread_before_its_transaction(
     from app.worker import analysis_worker
 
     assert "asyncio.to_thread(_mitre_column" in inspect.getsource(analysis_worker._technique_column)
+    # The two transactions that write a report take the column they are handed
+    # and read none themselves.
+    for writer in (analysis_worker._store_the_completion, analysis_worker._store_a_kept_report):
+        body = inspect.getsource(writer)
+        assert body.count("await _store_the_report(") == 1
+        assert "_technique_column(" not in body
     source = inspect.getsource(analysis_worker)
-    calls = [m.start() for m in re.finditer(r"await _store_the_report\(", source)]
-    assert len(calls) == 3
-    previous = 0
-    for call in calls:
-        opened = source.rindex("async with db_session() as db:", 0, call)
-        assert source.find("await _technique_column(", previous, opened) >= 0
-        assert "technique_column=" in source[call : source.index("\n            )", call)]
-        previous = call
+    assert len(re.findall(r"await _store_the_report\(", source)) == 2
+    # And every caller of either reads it first, then hands it over.
+    stores = {
+        analysis_worker._store_the_finished_run: "await store_through_an_outage(",
+        analysis_worker.keep_the_built_report: "await _store_a_kept_report(",
+        analysis_worker.keep_the_stopped_run: "await _store_a_kept_report(",
+    }
+    for caller, store in stores.items():
+        body = inspect.getsource(caller)
+        opened = body.index(store)
+        assert 0 <= body.find("await _technique_column(") < opened
+        assert "technique_column=" in body[opened:]
+    assert len(re.findall(r"await _store_a_kept_report\(", source)) == 2
+    assert source.count("_store_the_completion,") == 1
 
 
 def test_a_report_that_publishes_no_technique_says_so_and_describes_none() -> None:

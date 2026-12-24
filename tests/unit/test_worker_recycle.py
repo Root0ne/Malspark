@@ -9,16 +9,16 @@ hard-locked and a later analysis crawled for 25 minutes against a full swap:
   path is the one worth pinning — it is easy to write a teardown that only
   covers the two obvious exits.
 * **Recycle.** ``after_job_end`` exits the process when RSS is past its
-  ceiling. It has to fire only above the threshold, and it must schedule the
-  signal rather than raise, because it runs inside arq's own bookkeeping.
+  ceiling. It has to fire only above the threshold, and it must hold the
+  worker's one slot until the stop reaches it, so no further job starts.
 """
 
 from __future__ import annotations
 
+import asyncio
 import os
 import signal
-from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -26,39 +26,37 @@ from app.worker import analysis_worker
 
 
 class TestRecycleFiresOnlyWhenBloated:
-    @staticmethod
-    def _loop_spy() -> Any:
-        loop = MagicMock()
-        loop.call_later = MagicMock()
-        return loop
-
     @pytest.mark.asyncio
     async def test_a_small_worker_is_left_alone(self) -> None:
-        loop = self._loop_spy()
         with (
             patch("malspark.core.memprobe.rss_mb", return_value=1200.0),
-            patch("asyncio.get_running_loop", return_value=loop),
+            patch("os.kill") as kill,
         ):
             await analysis_worker._recycle_if_bloated({})
-        loop.call_later.assert_not_called()
+        kill.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_a_bloated_worker_schedules_its_own_exit(self) -> None:
-        loop = self._loop_spy()
+    async def test_a_bloated_worker_signals_itself_and_keeps_its_slot(self) -> None:
+        """The hook does not return until arq's stop cancels it, and then not as cancelled.
+
+        arq gives the slot back once this returns, and it may already be
+        waiting for it with the next job.
+        """
         with (
             patch("malspark.core.memprobe.rss_mb", return_value=9001.0),
-            patch("asyncio.get_running_loop", return_value=loop),
+            patch("os.kill") as kill,
         ):
-            await analysis_worker._recycle_if_bloated({})
+            hook = asyncio.create_task(analysis_worker._recycle_if_bloated({}))
+            await asyncio.wait({hook}, timeout=0.05)
+            assert not hook.done(), "the slot is held until the worker is stopped"
+            hook.cancel()
+            await asyncio.wait({hook}, timeout=5)
 
-        loop.call_later.assert_called_once()
-        delay, func, pid, sig = loop.call_later.call_args[0]
-        assert delay > 0, "must return to arq before the signal lands"
-        assert func is os.kill
-        assert pid == os.getpid()
         # SIGTERM, not SIGKILL: arq's handler runs on_shutdown, which closes the
         # database engine and the Redis pool.
-        assert sig == signal.SIGTERM
+        kill.assert_called_once_with(os.getpid(), signal.SIGTERM)
+        # arq gathers its jobs before on_shutdown; a cancelled one would skip it.
+        assert hook.done() and not hook.cancelled()
 
     @pytest.mark.asyncio
     async def test_an_unread_rss_says_once_that_the_ceiling_is_not_applied(
@@ -69,16 +67,15 @@ class TestRecycleFiresOnlyWhenBloated:
         import threading
 
         monkeypatch.setattr(analysis_worker, "_RSS_UNREAD_SAID", threading.Event())
-        loop = self._loop_spy()
         with (
             patch("malspark.core.memprobe.rss_mb", return_value=None),
-            patch("asyncio.get_running_loop", return_value=loop),
+            patch("os.kill") as kill,
             caplog.at_level(logging.WARNING),
         ):
             await analysis_worker._recycle_if_bloated({})
             await analysis_worker._recycle_if_bloated({})
 
-        loop.call_later.assert_not_called()
+        kill.assert_not_called()
         said = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
         expected = analysis_worker.RSS_CEILING_NOT_APPLIED.format(
             limit=analysis_worker._RSS_RESTART_MB

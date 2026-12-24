@@ -24,6 +24,7 @@ from app.worker.analysis_worker import (
     ARQ_NO_JOB_TIMEOUT,
     JOB_OWNER_TTL_SECONDS,
     STOP_CANCEL,
+    STOP_ERROR,
     STOP_SHUTDOWN,
     STOP_TIMEOUT,
     STOP_UNEXPLAINED,
@@ -134,6 +135,16 @@ class TestTheClock:
             f"{why} 61 s into the run, while node report was running. The report kept is "
             "partial: it holds what the run produced before it stopped, and nothing the run "
             "would have done after it."
+        )
+
+    def test_the_note_of_a_run_its_pipeline_failed_names_the_error_s_class_and_id(self) -> None:
+        note = stop_note(
+            STOP_ERROR, seconds=61.2, where="while node report was running", error="KeyError, id 0f"
+        )
+        assert note == (
+            "Stopped by an error (KeyError, id 0f) 61 s into the run, while node report was "
+            "running. The report kept is partial: it holds what the run produced before it "
+            "stopped, and nothing the run would have done after it."
         )
 
 

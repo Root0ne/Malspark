@@ -16,9 +16,16 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import yaml
-from tests.integration._session_probe import SessionFactory, fake_job, fake_sample, rows_for
+from tests.integration._session_probe import (
+    ReachableStore,
+    SessionFactory,
+    fake_job,
+    fake_sample,
+    rows_for,
+)
 
 from app.worker import analysis_worker as worker_module
+from app.worker import enrich_worker
 
 COMPOSE = Path(__file__).resolve().parents[3] / "docker" / "docker-compose.yml"
 
@@ -35,6 +42,12 @@ def test_docker_waits_as_long_as_the_worker_s_own_shutdown_bounds_add_up_to() ->
     assert worker_module.shutdown_budget_seconds() == 110
 
 
+def test_docker_waits_as_long_for_the_enrichment_worker_s() -> None:
+    services = yaml.safe_load(COMPOSE.read_text())["services"]
+    grace = _seconds(str(services["enrichment-worker"]["stop_grace_period"]))
+    assert grace == enrich_worker.enrichment_shutdown_budget_seconds()
+
+
 @pytest.fixture(autouse=True)
 def _isolated(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     from app import config as api_config
@@ -47,7 +60,7 @@ def _isolated(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     monkeypatch.setattr(rc.runtime_config, "_overrides", _allowed)
     api_config._settings = None
     with (
-        patch("minio.Minio", side_effect=ConnectionError("no object store here")),
+        patch("minio.Minio", return_value=ReachableStore()),
         patch.dict(
             "os.environ",
             {"MALSPARK_MOCK_MODE": "true", "UPLOAD_TEMP_DIR": str(tmp_path / "tmp")},

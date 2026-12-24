@@ -27,6 +27,7 @@ from app.worker import analysis_worker as worker_module
 from app.worker.analysis_worker import run_analysis
 from tests.integration._session_probe import (
     JobRow,
+    ReachableStore,
     SessionFactory,
     fake_job,
     fake_sample,
@@ -51,12 +52,12 @@ def _isolated_runtime_settings(monkeypatch: pytest.MonkeyPatch):
 
 
 @pytest.fixture(autouse=True)
-def _no_object_store(tmp_path: Path):
+def _object_store(tmp_path: Path):
     from app import config as api_config
 
     api_config._settings = None
     with (
-        patch("minio.Minio", side_effect=ConnectionError("no object store here")),
+        patch("minio.Minio", return_value=ReachableStore()),
         patch.dict(
             "os.environ",
             {

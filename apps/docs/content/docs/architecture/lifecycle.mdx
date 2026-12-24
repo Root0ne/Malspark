@@ -23,7 +23,11 @@ description: "How a sample upload becomes an analysis job: the two arq worker pr
    store actually holds.
 3. The worker takes the job, re-reads the configuration from the settings
    store, downloads the sample from MinIO and mirrors it into `SAMPLES_DIR`
-   so the Ghidra container can read it through its bind mount.
+   so the Ghidra container can read it through its bind mount. A store that is
+   out of reach or answers with a server error is asked again after 1, 2 and
+   4 s (`SAMPLE_READ_PAUSES`); an object that is not there is not. A sample
+   that cannot be read fails the job with that reason before any model is
+   called.
 4. The pipeline runs. Each stage publishes an event on the Redis channel for
    that job; the API relays it to the console over
    `/ws/analysis/{job_id}`. Publishing is best effort — the database row is
@@ -31,6 +35,20 @@ description: "How a sample upload becomes an analysis job: the two arq worker pr
    record.
 5. The report is written to Postgres and becomes available under
    `/api/v1/reports/...` in every rendering the report service supports.
+   From the moment the graph has returned, storing its result is one unit. A
+   shutdown that arrives meanwhile waits for it, within `STOP_KEEP_GRACE`
+   (10 s), and the job then ends as the finished job it is; past the grace the
+   store is abandoned and the job is marked `failed` with that reason. While
+   PostgreSQL cannot be reached the store is tried again, each time on a
+   session of its own, after a pause of 1, 2 and then 5 s
+   (`STORE_RETRY_PAUSES`). An attempt with no answer in 60 s
+   (`STORE_ATTEMPT_SECONDS`) is cut off and counts as one that could not reach
+   the database, and no new attempt starts once five minutes have passed since
+   the first (`STORE_WAIT_SECONDS`). The owner heartbeat goes on, the log says
+   what is waited for, and before each new attempt the worker reads whether the
+   last one was committed after all, so nothing is stored twice. A shutdown
+   that arrives in a pause ends the pause, so the store is tried again at once.
+   An error the database gives for what it was handed is never tried again.
    A run that fails after its report was built keeps the report. The graph
    runs as a stream (`astream` in the modes `ainvoke` itself uses, so a run
    that completes ends in the same state), and `MalsparkApp.built_report` holds
@@ -45,15 +63,18 @@ description: "How a sample upload becomes an analysis job: the two arq worker pr
    sentence is added to the report's and the run summary's degradation
    reasons, so the console's degraded banner, the header notice beside the
    failure note and the markdown and HTML renderings all say the report is
-   incomplete. The job stays `failed`. A graph that returned and a result the
-   worker then refused — an absent analysis, a report node that answered with
-   an error — keeps nothing. Neither does a run that was cancelled, by the
-   operator or by arq's job timeout, after its report was built: both reach
-   the pipeline as a cancellation (`CancelledError`, `JobCancelled`), not as a
-   failure, and the job ends `cancelled` or is swept, not `failed`. A report
-   stored against it would be a result for a run somebody stopped, and the
-   worker leaving on a timeout is a process going down with no session to
-   store it in. Only the report node's own update is merged into the state it
+   incomplete. The job stays `failed`. A graph that raises before its report was
+   built keeps what its completed steps produced (`MalsparkApp.latest_state`),
+   as a stopped run does: a run summary and a partial report whose
+   `incomplete_reason` says that an error stopped the run, its class and error
+   id, how far into the run and in which step. A graph that returned and a
+   result the worker then refused — an absent analysis, a report node that
+   answered with an error — keeps nothing. A run that was stopped — by the
+   operator's cancel, by `core.job_timeout` or by its worker shutting down —
+   reaches the pipeline as a cancellation (`CancelledError`, `JobCancelled`)
+   and keeps what it produced the same way (see
+   [Configuration](/docs/configuration/)); the job ends `cancelled` for the
+   operator's cancel and `failed` for the others. Only the report node's own update is merged into the state it
    was built from: the report stage waits for every stage it depends on, so
    no node of a team finishes in the report's step (the stage-graph test pins
    that the report runs in a step of its own).
@@ -163,14 +184,34 @@ is running is never swept whatever Redis says. If Redis cannot be read, nothing
 is touched and the reason is logged once, because ownership cannot be
 established without it and guessing costs somebody else's run.
 
+The same passes remove the sample copies a killed worker left. Each copy has a
+hold beside it that names its job; a hold older than one TTL whose job has no
+owner heartbeat, asked twice 45 s apart, is released, and the copy goes with
+the last hold on it. A copy a live job shares stays. The sweep by age (24 h)
+still runs when a worker starts, for files no hold names.
+
+Deleting a sample asks the heartbeat too. The delete is refused (409) while a
+worker still holds one of the sample's jobs, which it does for a moment after a
+cancel has ended the job's row, and refused (503) when Redis cannot say.
+
 A run that ends in `CancelledError` is told apart by the cancel flag the API
 writes when somebody presses stop (`analysis:{job_id}:cancel`, which the
 heartbeat also polls). The flag is there: the operator asked, so the task
 writes `cancelled` on the row through a session of its own, whether the
-heartbeat noticed or the cancel landed between two of its polls. No flag: arq's
-`job_timeout` or a worker shutting down, where the process is going away and
-writing a row races its own teardown — the heartbeat goes with it, so the next
-sweep pass marks the job failed within ten minutes.
+heartbeat noticed or the cancel landed between two of its polls. The job
+timeout is the heartbeat's own reading of its clock. Neither: the worker is
+shutting down, and the task keeps what the run produced and marks the job
+`failed` with that reason, each within the grace the shutdown has for it. A
+shutdown that arrives before the pipeline has started marks the job `failed`
+too. Only a worker that is killed, that cannot reach the database while it
+stops, or that gets a second stop signal while it records how a run ended
+leaves its row `running`, for the next sweep pass to mark failed within ten
+minutes.
+
+A worker whose memory passed `WORKER_RSS_RESTART_MB` ends itself after the job
+that took it there. It keeps its one slot until arq's own stop path has begun,
+so it takes no further job: what is queued stays queued for the worker the
+supervisor starts next.
 
 A cancel stops the run as well as marking it. Each job carries one
 cancellation (`malspark.core.cancellation`), bound for the whole run: every graph
@@ -197,9 +238,17 @@ the shutdown hook arms a guard on the interpreter's own exit, which ends the
 process with status 1, naming the threads, if a non-daemon thread is still
 alive `EXIT_GRACE` (10 s) after the exit began, and does nothing otherwise.
 The shutdown hook's Redis and database closes are each held to the same
-grace. SIGTERM therefore ends the worker within 10 s for the pipeline, the
-job's teardown (`WORKER_TEARDOWN_TIMEOUT`, 60 s), 2 × 10 s for the closes and
-10 s at exit.
+grace. SIGTERM therefore ends the worker within 10 s for the pipeline, 10 s for
+keeping or storing the run (`STOP_KEEP_GRACE`), the job's teardown
+(`WORKER_TEARDOWN_TIMEOUT`, 60 s), 2 × 10 s for the closes and 10 s at exit:
+110 s, which is the `stop_grace_period` the compose file gives the worker. A
+store abandoned at its grace has its job's row marked in the pipeline's 10 s,
+which a run whose graph has returned does not use.
+
+The enrichment worker's shutdown waits the same way for the answers its
+lookups had received to be stored, 10 s, then closes their tool servers, Redis,
+the audit anchor and the engine, 10 s each: its `stop_grace_period` is 50 s. An
+enrichment that is stopped or fails part-way keeps those answers.
 
 ## What a request holds while it waits on somebody else
 

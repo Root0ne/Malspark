@@ -193,8 +193,8 @@ async def test_the_worker_gives_up_a_missing_row_after_the_wait(
     )
 
     assert result == {"status": "error", "message": "Job not found"}
-    selects = [s for s in statements if str(s).startswith("SELECT")]
-    assert len(selects) == 4
+    reads = [s for s in statements if str(s).startswith("SELECT analysis_jobs.")]
+    assert len(reads) == 4
     assert any(str(s).startswith("UPDATE analysis_jobs") for s in statements)
 
 

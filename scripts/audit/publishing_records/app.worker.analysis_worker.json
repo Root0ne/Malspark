@@ -21,10 +21,10 @@
   },
   {
    "function": "app.worker.analysis_worker:stop_note",
-   "condition": "prints on a stopped job's row and its partial report: the reason by the kind of stop (job timeout, operator cancel, worker shutdown, any other cancellation), then how far into the run and where the pipeline was",
-   "basis": ["the stop kind", "seconds into the run", "Cancellation.where_stopped", "core.job_timeout"],
-   "test": "tests/unit/api/test_the_job_timeout_is_a_setting.py::TestTheClock::test_each_stop_note_is_said_whole",
-   "text_digest": "21459aad194d3c9d5564db22159776ea38e7498b32cc09aca644647dcd6c14d6"
+   "condition": "prints on a stopped job's row and its partial report: the reason by the kind of stop (job timeout, operator cancel, worker shutdown, an error the pipeline raised, any other cancellation), then how far into the run and where the pipeline was",
+   "basis": ["the stop kind", "the error's class and the id of its log entries", "seconds into the run", "Cancellation.where_stopped", "core.job_timeout"],
+   "test": ["tests/unit/api/test_the_job_timeout_is_a_setting.py::TestTheClock::test_each_stop_note_is_said_whole", "tests/unit/api/test_the_job_timeout_is_a_setting.py::TestTheClock::test_the_note_of_a_run_its_pipeline_failed_names_the_error_s_class_and_id"],
+   "text_digest": "0e8c4a10bc54d95cc894b78465a88f912ff74edae66b8b655353279cbd38d512"
   }
  ]
 }

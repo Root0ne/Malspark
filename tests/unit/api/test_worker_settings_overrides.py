@@ -89,3 +89,65 @@ def test_a_sandbox_report_id_forces_the_upload_provider():
 def test_an_explicit_provider_still_loses_to_an_attached_report():
     s = build_job_settings({}, {"sandbox_provider": "cape2", "sandbox_report_id": "x"})
     assert s.sandbox.provider == "upload"
+
+
+def _team_with_two_debates() -> dict:
+    """A stored team whose debates carry options of their own, one asking for more rounds."""
+
+    def _debate(key: str, after: str, options: dict) -> dict:
+        return {"key": key, "kind": "debate", "depends_on": [after], "debate": options}
+
+    return {
+        "agents.profiles": {
+            "two_debates": {
+                "stages": [
+                    {"key": "analysis", "kind": "analysis", "agents": ["static"]},
+                    _debate("first", "analysis", {"consensus_threshold": 0.6}),
+                    _debate("second", "first", {"max_rounds": 7, "sycophancy_check": False}),
+                    {
+                        "key": "verdict",
+                        "kind": "verdict",
+                        "agents": ["judge"],
+                        "depends_on": ["second"],
+                    },
+                    {
+                        "key": "report",
+                        "kind": "report",
+                        "agents": ["reporter"],
+                        "depends_on": ["verdict"],
+                    },
+                ]
+            }
+        },
+        "agents.profile": "two_debates",
+    }
+
+
+def _debates(settings) -> dict:
+    stages = settings.agents.profiles[settings.agents.profile].stages
+    return {stage.key: stage.debate for stage in stages if stage.kind == "debate"}
+
+
+def test_a_job_s_round_limit_reaches_a_debate_with_options_of_its_own():
+    from malspark.pipeline.routing import ConsensusRouter
+
+    settings = build_job_settings(_team_with_two_debates(), {"max_iterations": 1})
+    debates = _debates(settings)
+    assert {key: options.max_rounds for key, options in debates.items()} == {
+        "first": 1,
+        "second": 1,
+    }
+    # Only the round limit is the job's: the stage's other options stand.
+    assert debates["first"].consensus_threshold == 0.6
+    assert debates["second"].sycophancy_check is False
+    for stage in settings.agents.profiles["two_debates"].stages:
+        if stage.kind == "debate":
+            assert ConsensusRouter(settings, stage=stage)._max_rounds == 1
+
+
+def test_a_job_that_sets_no_limit_leaves_each_debate_its_own():
+    debates = _debates(build_job_settings(_team_with_two_debates(), {}))
+    assert {key: options.max_rounds for key, options in debates.items()} == {
+        "first": 3,
+        "second": 7,
+    }
