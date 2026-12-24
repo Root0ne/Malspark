@@ -3,7 +3,8 @@
 Tools around ``GoReSym`` in an image of its own (``Dockerfile``); see
 ``README.md``. GoReSym reads the Go runtime's own tables in the file (its
 pclntab, its moduledata and build info) for PE, ELF and Mach-O, stripped or
-not; nothing of the sample runs.
+not; nothing of the sample runs. The pinned release finds those tables in
+programs built with Go up to :data:`NEWEST_GO`.
 """
 
 from __future__ import annotations
@@ -23,6 +24,11 @@ except ModuleNotFoundError:  # A checkout keeps it in a directory of its own.
 SERVER = "goresym"
 # The release the image pins (``Dockerfile``); the install hint names it.
 GORESYM_VERSION = "3.4.1"
+# The newest Go release whose programs that release reads: in a program of Go
+# 1.27 it finds no pclntab, stripped or not. The tools' descriptions name it,
+# and CI has the image read a program built with it
+# (``scripts/ci/sidecar_reads.py``).
+NEWEST_GO = "1.26"
 PROGRAM = sidecar.Program(
     name="GoReSym",
     command=("GoReSym",),
@@ -114,12 +120,13 @@ async def _goresym(path: str, flags: list[str], go_version: str) -> dict[str, An
     said = str(document.get("error") or "")
     if said or ran.returncode != 0:
         said = said or ran.said or f"exited with {ran.returncode}"
-        code = (
-            sidecar.UNSUPPORTED_FORMAT
-            if any(marker in said for marker in _NOT_GO)
-            else sidecar.TOOL_FAILED
-        )
-        raise sidecar.ToolFailure(code, f"GoReSym: {said}")
+        if any(marker in said for marker in _NOT_GO):
+            raise sidecar.ToolFailure(
+                sidecar.UNSUPPORTED_FORMAT,
+                f"GoReSym: {said}; the file is not Go, or was built with a Go release after "
+                f"{NEWEST_GO}, which this GoReSym does not read",
+            )
+        raise sidecar.ToolFailure(sidecar.TOOL_FAILED, f"GoReSym: {said}")
     return document
 
 
@@ -169,7 +176,7 @@ async def go_symbols(
     addresses). ``standard_library`` adds the standard library's functions
     after the program's own; ``file_paths`` adds the source file paths the
     pclntab names; ``go_version`` overrides the detected Go version, which a
-    stripped binary may need.
+    stripped binary may need. Reads programs built with Go up to 1.26.
     """
 
     async def work() -> dict[str, Any]:
@@ -191,7 +198,8 @@ async def go_types(path: str, go_version: str = "") -> dict[str, Any]:
 
     Each type as GoReSym reconstructs it: its address, name, kind and, where
     it could, its Go declaration. ``go_version`` overrides the detected Go
-    version, which type parsing depends on.
+    version, which type parsing depends on. Reads programs built with Go up
+    to 1.26.
     """
 
     async def work() -> dict[str, Any]:
@@ -215,7 +223,8 @@ async def go_strings(path: str, go_version: str = "") -> dict[str, Any]:
     """Recover the strings a Go binary embeds, from its string internment table.
 
     Go strings are not NUL-terminated, so a plain strings pass runs them
-    together; these are cut where Go itself cuts them.
+    together; these are cut where Go itself cuts them. Reads programs built
+    with Go up to 1.26.
     """
 
     async def work() -> dict[str, Any]:
