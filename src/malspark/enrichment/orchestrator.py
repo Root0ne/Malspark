@@ -245,6 +245,7 @@ async def enrich_malware_report(
         return malware_report
 
     ready = sorted((s for s in sources if s.configured), key=lambda s: s.source.order)
+    put: set[Question] = set()
     own_client = http_client is None
     client = http_client or httpx.AsyncClient(timeout=30.0)
     try:
@@ -261,6 +262,7 @@ async def enrich_malware_report(
             sources=[s for s in ready if s.answers("domain")],
             asker=asker,
             cap=max_lookups_per_kind,
+            put=put,
         )
         ips_unasked = await _enrich_ips(
             ips,
@@ -268,8 +270,12 @@ async def enrich_malware_report(
             asker=asker,
             whois=whois,
             cap=max_lookups_per_kind,
+            put=put,
         )
     finally:
+        # An enrichment stopped here leaves the earlier statement standing, but
+        # for the questions it has asked: the cap did not leave those out.
+        _take_the_asked_out(malware_report, put)
         if own_client:
             await client.aclose()
 
@@ -291,16 +297,41 @@ async def enrich_malware_report(
     return malware_report
 
 
+# A question put about a value: its kind, the value, and what was asked of it.
+Question = tuple[str, str, str]
+
+
+def _take_the_asked_out(malware_report: dict[str, Any], put: set[Question]) -> None:
+    """Take the questions in ``put`` out of the report's not-asked statement."""
+    stated = malware_report.get(NOT_ASKED_KEY)
+    if not put or not isinstance(stated, list):
+        return
+    kept: list[Any] = []
+    for row in stated:
+        if isinstance(row, dict):
+            value = (str(row.get("kind")), str(row.get("value")))
+            left = [q for q in row.get("questions") or [] if (*value, str(q)) not in put]
+            if not left:
+                continue
+            row = {**row, "questions": left}
+        kept.append(row)
+    malware_report[NOT_ASKED_KEY] = kept
+
+
 async def _ask_reputation(
     row: dict[str, Any],
     sources: Sequence[ReadySource],
     asker: SourceAsker,
     kind: str,
     value: str,
+    put: set[Question],
 ) -> None:
     """Keep the first record a source gives, and note what each other source said.
 
-    Which did not answer and which hold no record are kept on the row.
+    Which did not answer and which hold no record are kept on the row, also
+    where the enrichment is stopped between two sources: the one being asked
+    then keeps its earlier state. ``put`` is given the question once a source
+    was asked it.
 
     A row that holds a record is asked about only at the sources that owe an
     answer, each of them. The first record replaces the held one, and a later
@@ -314,29 +345,33 @@ async def _ask_reputation(
     silent: list[str] = []
     empty: list[str] = []
     replaced = False
-    for source in _still_to_ask(row, sources):
-        said = await asker.answer(source, kind, value)
-        if said.state == "not_asked":
-            continue
-        asked.add(source.key)
-        if said.state == "not_answered":
-            silent.append(source.key)
-        elif said.state == "no_record":
-            empty.append(source.key)
-        if said.record is None:
-            continue
-        rep = _judged(said.record, source)
-        held_malicious = had and calls_malicious(row.get("reputation"))
-        if calls_malicious(rep) or not (held_malicious or replaced):
-            _keep(row, rep)
-            replaced = True
-        if not had:
-            break
-    for name, before, now in (
-        (NOT_ANSWERED_KEY, not_answered(row), silent),
-        (NO_RECORD_KEY, no_record(row), empty),
-    ):
-        keep_keys(row, name, [*(key for key in before if key not in asked), *now])
+    try:
+        for source in _still_to_ask(row, sources):
+            said = await asker.answer(source, kind, value)
+            if said.state == "not_asked":
+                continue
+            asked.add(source.key)
+            if said.state == "not_answered":
+                silent.append(source.key)
+            elif said.state == "no_record":
+                empty.append(source.key)
+            if said.record is None:
+                continue
+            rep = _judged(said.record, source)
+            held_malicious = had and calls_malicious(row.get("reputation"))
+            if calls_malicious(rep) or not (held_malicious or replaced):
+                _keep(row, rep)
+                replaced = True
+            if not had:
+                break
+    finally:
+        for name, before, now in (
+            (NOT_ANSWERED_KEY, not_answered(row), silent),
+            (NO_RECORD_KEY, no_record(row), empty),
+        ):
+            keep_keys(row, name, [*(key for key in before if key not in asked), *now])
+        if asked:
+            put.add((kind, value, "reputation"))
 
 
 def _judged(rep: dict[str, Any], source: ReadySource) -> dict[str, Any]:
@@ -376,8 +411,12 @@ async def _enrich_domains(
     sources: Sequence[ReadySource],
     asker: SourceAsker,
     cap: int,
+    put: set[Question],
 ) -> tuple[int, list[dict[str, Any]]]:
-    """Ask about the domains; the count left aside, and the rows the cap left unasked."""
+    """Ask about the domains; the count left aside, and the rows the cap left unasked.
+
+    ``put`` is given each question as it is asked.
+    """
     skipped = 0
     if not sources:
         return skipped, []
@@ -407,7 +446,7 @@ async def _enrich_domains(
     # all comes before one that only waits for a source that did not answer.
     askable.sort(key=_has_successful_rep)
     for dom in askable[:cap]:
-        await _ask_reputation(dom, sources, asker, "domain", str(dom["fqdn"]))
+        await _ask_reputation(dom, sources, asker, "domain", str(dom["fqdn"]), put)
     unasked = [
         {"kind": "domain", "value": str(dom["fqdn"]), "questions": ["reputation"], "cap": cap}
         for dom in askable[cap:]
@@ -442,8 +481,12 @@ async def _enrich_ips(
     asker: SourceAsker,
     whois: WhoisClient,
     cap: int,
+    put: set[Question],
 ) -> list[dict[str, Any]]:
-    """Ask about the addresses; the rows the cap left unasked, with the questions not asked."""
+    """Ask about the addresses; the rows the cap left unasked, with the questions not asked.
+
+    ``put`` is given each question as it is asked.
+    """
     askable: list[dict[str, Any]] = []
     # A geography no database here can answer is no question left to ask.
     geography = whois.has_geography()
@@ -479,15 +522,18 @@ async def _enrich_ips(
     for ip in askable[:cap]:
         address = str(ip["address"])
         if _reputation_lacking(ip, sources):
-            await _ask_reputation(ip, sources, asker, "ip", address)
+            await _ask_reputation(ip, sources, asker, "ip", address, put)
         if not asn_settled(ip):
             asn = await whois.asn_lookup(address)
+            put.add(("ip", address, "asn"))
             if asn:
                 ip["asn"] = asn
             elif address in whois.asn_answered:
                 ip[ASN_ASKED_KEY] = True
         if not ip.get("geo"):
             geo = whois.geoip(address)
+            if geography:
+                put.add(("ip", address, "geo"))
             if geo:
                 ip["geo"] = geo
     unasked: list[dict[str, Any]] = []

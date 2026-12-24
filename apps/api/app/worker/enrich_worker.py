@@ -488,22 +488,22 @@ async def enrich_threat_intel(
 
     state = ENRICHMENT_STOPPED
     try:
-        updated = await enrich_malware_report(
-            payload,
-            sources=sources,
-            max_lookups_per_kind=await runtime_config.get("enrichment_max_lookups"),
-            tool_caller=tools,
-            tool_arguments=tools.arguments if tools is not None else None,
-            memory_store=memory_store,
-            on_ask=_asking,
-            memory_owner=memory_owner,
-        )
-        state = ENRICHMENT_DONE
-    except Exception as exc:  # noqa: BLE001
-        logger.error("enrich: orchestrator failed (%s)", exc, exc_info=True)
-        return {"status": "error", "error": str(exc)[:200]}
-    finally:
         try:
+            updated = await enrich_malware_report(
+                payload,
+                sources=sources,
+                max_lookups_per_kind=await runtime_config.get("enrichment_max_lookups"),
+                tool_caller=tools,
+                tool_arguments=tools.arguments if tools is not None else None,
+                memory_store=memory_store,
+                on_ask=_asking,
+                memory_owner=memory_owner,
+            )
+            state = ENRICHMENT_DONE
+        except Exception as exc:  # noqa: BLE001
+            logger.error("enrich: orchestrator failed (%s)", exc, exc_info=True)
+            return {"status": "error", "error": str(exc)[:200]}
+        finally:
             if state == ENRICHMENT_STOPPED and asks.asked_any:
                 # Failed, timed out or cancelled after it began asking: the
                 # answers it received are kept, and what it asked until then is
@@ -516,31 +516,34 @@ async def enrich_threat_intel(
                     asked=asks.rows(_servers()),
                     withheld=tools.withheld_rows() if tools is not None else [],
                 )
-        finally:
-            if tools is not None:
-                try:
-                    await asyncio.wait_for(tools.aclose(), timeout=ENRICH_CLOSE_GRACE)
-                except TimeoutError:
-                    logger.warning("enrich: closing the tool servers took too long; left open.")
 
-    asked = asks.rows(_servers())
-    withheld = tools.withheld_rows() if tools is not None else []
-    # The answers are paid for: a shutdown waits for them to be stored, and a
-    # database that cannot be reached is waited for.
-    waiting = StoreWait()
-    written = await through_a_shutdown(
-        write_under_lock(
-            db_session_factory,
-            report_uuid,
-            lambda stored, column: disclosed_enrichment(
-                enrichment_laid_over(stored, updated, as_read), column, asked, withheld=withheld
+        asked = asks.rows(_servers())
+        withheld = tools.withheld_rows() if tools is not None else []
+        # The answers are paid for: a shutdown waits for them to be stored, and a
+        # database that cannot be reached is waited for.
+        waiting = StoreWait()
+        written = await through_a_shutdown(
+            write_under_lock(
+                db_session_factory,
+                report_uuid,
+                lambda stored, column: disclosed_enrichment(
+                    enrichment_laid_over(stored, updated, as_read), column, asked, withheld=withheld
+                ),
+                waiting=waiting,
             ),
+            grace=ENRICH_STORE_GRACE,
             waiting=waiting,
-        ),
-        grace=ENRICH_STORE_GRACE,
-        waiting=waiting,
-        what=f"Storing the enrichment of report {report_uuid}",
-    )
+            what=f"Storing the enrichment of report {report_uuid}",
+        )
+    finally:
+        # After the store, so that a shutdown while they close costs no answer,
+        # and in this task: closing a connection from another task than the one
+        # that opened it cancels the one that opened it.
+        if tools is not None:
+            try:
+                await asyncio.wait_for(tools.aclose(), timeout=ENRICH_CLOSE_GRACE)
+            except TimeoutError:
+                logger.warning("enrich: closing the tool servers took too long; left open.")
     if not written:
         # Superseded by a re-run while the lookups were in flight. The
         # enrichment belongs to a report that no longer exists.

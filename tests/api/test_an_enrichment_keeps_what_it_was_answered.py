@@ -8,10 +8,12 @@ import uuid
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 
 from app.worker import enrich_worker, lasting_store
 from app.worker.enrich_worker import enrich_threat_intel
+from malspark.enrichment.declared import EnrichmentSource, ReadySource
 
 ANSWER = {"source": "intel", "malicious": 3}
 
@@ -68,10 +70,10 @@ class _Db:
         return session
 
 
-async def _enrich(db: _Db, lookups: Any, *, pause: float = 0.0) -> dict[str, Any]:
+async def _enrich(db: _Db, lookups: Any, *, pause: float = 0.0, cap: int = 25) -> dict[str, Any]:
     values = {
         "enrichment_enabled": True,
-        "enrichment_max_lookups": 25,
+        "enrichment_max_lookups": cap,
         "enrichment_sources": {},
         "enrichment_reputation_servers": False,
     }
@@ -205,6 +207,171 @@ async def test_a_shutdown_in_a_pause_stores_the_answers_when_the_database_is_bac
     task.cancel()
     await asyncio.wait({task}, timeout=8)
     assert row.stored["network"]["domains"][0]["reputation"] == ANSWER
+
+
+# ── stopped between two questions, or after the last ────────────────
+
+FIRST, SECOND = "8.8.8.8", "9.9.9.9"
+
+
+def _source(key: str, order: int) -> ReadySource:
+    block = {
+        "kinds": ["ip"],
+        "order": order,
+        "requests": {"ip": {"url": f"https://{key}.example/{{value}}"}},
+        "record": [{"name": "malicious", "path": "/malicious", "read": "count"}],
+        "malicious_when": [{"field": "malicious", "at_least": 1}],
+        "rate_limit_seconds": 0.0,
+    }
+    return ReadySource(key=key, source=EnrichmentSource.model_validate(block))
+
+
+def _address(value: str, **over: Any) -> dict[str, Any]:
+    return {"address": value, "source": "sandbox", "asn": "AS1", "geo": "US", **over}
+
+
+def _unasked(value: str, *questions: str) -> dict[str, Any]:
+    return {"kind": "ip", "value": value, "questions": list(questions), "cap": 1}
+
+
+async def _stopped_while_asked(
+    row: _Row, hangs: tuple[str, str], cap: int = 1, **said: Any
+) -> None:
+    """Run the real lookups over ``row``; stop them while ``hangs``, a source and value, is asked.
+
+    ``said`` is what each other source answers: a status, or a record.
+    """
+    asked = asyncio.Event()
+
+    async def _wire(request: httpx.Request) -> httpx.Response:
+        key = request.url.host.split(".")[0]
+        if (key, request.url.path.strip("/")) == hangs:
+            asked.set()
+            await asyncio.Event().wait()
+        answer = said[key]
+        return (
+            httpx.Response(answer) if isinstance(answer, int) else httpx.Response(200, json=answer)
+        )
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(_wire))
+    from malspark.enrichment import enrich_malware_report
+
+    async def _lookups(payload: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+        return await enrich_malware_report(payload, http_client=client, **kwargs)
+
+    sources = [_source("a", 1), _source("b", 2)]
+    async with client:
+        with patch(
+            "app.services.enrichment_sources.ready_sources", AsyncMock(return_value=sources)
+        ):
+            task = asyncio.create_task(_enrich(_Db(row), _lookups, cap=cap))
+            await asyncio.wait_for(asked.wait(), 10)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+
+@pytest.mark.asyncio
+async def test_a_stop_between_two_sources_keeps_that_the_first_has_answered() -> None:
+    held = {"source": "c", "malicious": 0}
+    row = _Row(
+        domains=[],
+        ips=[_address(FIRST, reputation=held, reputation_not_answered=["a", "b"])],
+    )
+    await _stopped_while_asked(row, ("b", FIRST), a={"malicious": 3})
+    [ip] = row.stored["network"]["ips"]
+    assert ip["reputation"]["source"] == "a" and ip["is_suspicious"] is True
+    assert ip["reputation_not_answered"] == ["b"], "the one being asked still owes its answer"
+
+
+@pytest.mark.parametrize(
+    ("answer", "name"), [(500, "reputation_not_answered"), (404, "reputation_no_record")]
+)
+@pytest.mark.asyncio
+async def test_a_stop_between_two_sources_keeps_what_the_first_said_without_a_record(
+    answer: int, name: str
+) -> None:
+    row = _Row(domains=[], ips=[_address(FIRST)])
+    await _stopped_while_asked(row, ("b", FIRST), a=answer)
+    [ip] = row.stored["network"]["ips"]
+    said = {key: ip[key] for key in ip if key.startswith("reputation")}
+    assert said == {name: ["a"]}
+
+
+@pytest.mark.parametrize("answer", [{"malicious": 3}, 500], ids=["a record", "silent again"])
+@pytest.mark.asyncio
+async def test_a_value_asked_before_the_stop_is_not_said_to_be_left_out_by_the_cap(
+    answer: Any,
+) -> None:
+    held = {"source": "c", "malicious": 0}
+    row = _Row(
+        domains=[],
+        ips=[
+            _address(FIRST, reputation=held, reputation_not_answered=["a", "b"]),
+            _address(SECOND, reputation=held, reputation_not_answered=["a", "b"]),
+        ],
+    )
+    row.stored["enrichment_not_asked"] = [
+        _unasked(FIRST, "reputation"),
+        _unasked(SECOND, "reputation"),
+    ]
+    await _stopped_while_asked(row, ("b", FIRST), a=answer)
+    assert row.stored["enrichment_not_asked"] == [_unasked(SECOND, "reputation")]
+
+
+@pytest.mark.asyncio
+async def test_a_network_asked_without_an_answer_is_not_said_to_be_left_out_by_the_cap() -> None:
+    row = _Row(domains=[], ips=[_address(FIRST, asn=None), _address(SECOND, asn=None)])
+    row.stored["enrichment_not_asked"] = [
+        _unasked(FIRST, "reputation", "asn"),
+        _unasked(SECOND, "reputation", "asn"),
+    ]
+    with patch(
+        "malspark.enrichment.orchestrator.WhoisClient.asn_lookup", AsyncMock(return_value=None)
+    ):
+        await _stopped_while_asked(row, ("a", SECOND), cap=2, a={"malicious": 0})
+    assert row.stored["enrichment_not_asked"] == [_unasked(SECOND, "reputation", "asn")]
+
+
+class _Tools:
+    """The tool servers of one enrichment, whose close does not end by itself."""
+
+    def __init__(self) -> None:
+        self.closing = asyncio.Event()
+        self.closed_by: Any = None
+
+    def servers(self) -> dict[str, Any]:
+        return {}
+
+    def withheld_rows(self) -> list[dict[str, str]]:
+        return []
+
+    def arguments(self, server: str, tool: str) -> dict[str, str]:
+        return {}
+
+    async def aclose(self) -> None:
+        self.closed_by = asyncio.current_task()
+        self.closing.set()
+        await asyncio.Event().wait()
+
+
+@pytest.mark.asyncio
+async def test_a_shutdown_while_the_tool_servers_close_keeps_the_answers() -> None:
+    row, tools = _two_domains(), _Tools()
+    with (
+        patch("app.services.enrichment_sources.asks_a_server", return_value=True),
+        patch("app.services.enrichment_sources.ready_sources", AsyncMock(return_value=[])),
+        patch("app.services.enrichment_tools.ServerToolCaller", return_value=tools),
+        patch.object(enrich_worker.runtime_config, "core", AsyncMock(return_value=None)),
+    ):
+        task = asyncio.create_task(_enrich(_Db(row), _answers_one))
+        await asyncio.wait_for(tools.closing.wait(), 10)
+        task.cancel()
+        await asyncio.wait({task}, timeout=10)
+    assert row.stored["network"]["domains"][0]["reputation"] == ANSWER
+    # A server's connection is closed by the task that opened it: closing it from
+    # another one cancels the job.
+    assert tools.closed_by is task
 
 
 # ── the long-term memory it reads ───────────────────────────────────
