@@ -150,6 +150,61 @@ def _every(period: int, slower: float) -> Callable[[int], float]:
     return lambda run: slower if run % period == 0 else 1.0
 
 
+class TestOnAMachineFasterThanTheOneASizeWasStatedOn:
+    """A size is stated where the test is written; another machine may be five times as fast."""
+
+    @staticmethod
+    def _machine(monkeypatch: pytest.MonkeyPatch) -> _Machine:
+        machine = _Machine(lambda _run: 1.0)
+        clock = machine.clock
+        monkeypatch.setattr(linear_cost, "_clock_of", lambda _clock, _whole: clock)
+        monkeypatch.setitem(linear_cost._GRAIN, clock, 1e-9)
+        return machine
+
+    @pytest.mark.parametrize("small", [0.0019, 0.0011, 0.0005])
+    def test_linear_work_under_the_floor_is_read_over_repeated_calls(
+        self, monkeypatch: pytest.MonkeyPatch, small: float
+    ) -> None:
+        machine = self._machine(monkeypatch)
+        read = assert_ratio(machine.work(small), machine.work(8 * small), 24)
+        assert read == pytest.approx((small, 8 * small)), "the times are given per call"
+
+    @pytest.mark.parametrize("small", [0.0019, 0.0011, 0.0005])
+    def test_quadratic_work_under_the_floor_still_fails(
+        self, monkeypatch: pytest.MonkeyPatch, small: float
+    ) -> None:
+        machine = self._machine(monkeypatch)
+        with pytest.raises(AssertionError, match=r"took 64\.0 times as long.*each run \d+ calls"):
+            assert_ratio(machine.work(small), machine.work(64 * small), 24)
+
+    def test_an_allowance_stays_one_call_s(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Limit 8 plus 10 ms on a small run of 1 ms: 18 ms.
+        machine = self._machine(monkeypatch)
+        assert_ratio(machine.work(0.001), machine.work(0.0179), 8, floor=0.01 / 8)
+        with pytest.raises(AssertionError, match="limit 8 plus"):
+            assert_ratio(machine.work(0.001), machine.work(0.0181), 8, floor=0.01 / 8)
+
+    def test_a_size_too_small_for_any_machine_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        machine = self._machine(monkeypatch)
+        with pytest.raises(TooShortToMeasure, match="grow the input"):
+            assert_ratio(machine.work(0.0003), machine.work(0.0024), 24)
+
+    def test_assert_scales_reads_the_size_the_test_states(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        machine = self._machine(monkeypatch)
+        built: list[int] = []
+
+        def build(size: int) -> Callable[[], None]:
+            built.append(size)
+            return machine.work(size * 1e-6)
+
+        assert assert_scales(build, 1_000) == pytest.approx((0.001, 0.008))
+        assert built == [1_000, 8_000]
+
+
 class TestUnderSimulatedLoad:
     def test_a_burst_of_load_on_the_large_runs_does_not_fail_linear_work(self) -> None:
         # Runs 0 (warm-up), then small, large, small, large ...: the load lands

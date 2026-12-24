@@ -67,14 +67,18 @@ spinning behind it: its time would be read as the measured call's.
 small call takes about 20 ms or more where the test is written, since another
 machine may be five times as fast: a ratio over a small run of a few
 clock ticks says nothing about the code, and a quadratic call whose small run
-is that short passes any limit. :func:`assert_ratio` fails a measure whose
-best small run is under :data:`FLOOR_SECONDS`, so such a test cannot pass by
-being too fast to measure; :func:`assert_scales_grown` grows the input instead.
+is that short passes any limit. Where the best small run is under
+:data:`FLOOR_SECONDS`, :func:`assert_ratio` repeats both calls alike, which
+leaves the ratio what it is at the stated size, as long as a machine
+:data:`FASTER_MACHINE` times as fast explains it. It fails a shorter one, so a
+test cannot pass by being too small to measure; :func:`assert_scales_grown`
+grows the input instead.
 """
 
 from __future__ import annotations
 
 import gc
+import math
 import os
 import sys
 import time
@@ -88,6 +92,7 @@ except ImportError:  # Windows, whose default clock is the thread's anyway
     resource = None  # type: ignore[assignment]
 
 __all__ = [
+    "FASTER_MACHINE",
     "FLOOR_SECONDS",
     "GRAINS",
     "GROWN_SECONDS",
@@ -131,8 +136,12 @@ ROUNDS = 3
 ROUND_DRIFT = 1.3
 
 # The least a small run may take: under it the clock's grain is the ratio, and
-# the measure fails rather than read it.
+# the measure repeats the call or fails rather than read it.
 FLOOR_SECONDS = 0.002
+
+# How many times as fast as the machine a size was stated on another may be: a
+# small run under the floor by no more than this is repeated, a shorter one refused.
+FASTER_MACHINE = 5.0
 
 # What a small run is grown to span where the measure chooses the size: far
 # enough over the floor that a size chosen on a stretch five times slower than
@@ -153,7 +162,7 @@ _GRAIN: dict[Callable[[], float], float] = {}
 
 
 class TooShortToMeasure(AssertionError):
-    """The small run took under :data:`FLOOR_SECONDS`: the ratio says nothing about the code."""
+    """The small run is too far under :data:`FLOOR_SECONDS` to say anything about the code."""
 
 
 def calls(call: Callable[[], Any]) -> int:
@@ -368,14 +377,17 @@ def assert_ratio(
     not in the small time. The bound is ``limit * small + limit * floor``:
     ``floor`` is a test's additive allowance, so ``large < a * small + b`` is
     ``limit=a, floor=b / a`` and keeps that bound exactly; without it the
-    bound is ``limit * small``. A best small time under
-    :data:`FLOOR_SECONDS` fails whatever the floor: grow the input until the
-    small run is measurable.
+    bound is ``limit * small``. Where the best small time is under
+    :data:`FLOOR_SECONDS`, both calls are repeated until the small one spans
+    :data:`GROWN_SECONDS`; one over :data:`FASTER_MACHINE` times under it
+    fails whatever the floor: grow the input until the small run is measurable.
     With ``self_timed`` each call returns the seconds it measured itself (a
     child process timing its own work), and the clock is not read.
     Where the default clock's tick is coarse (Windows), each timed run
     repeats both calls as often as it takes the small one to span
-    :data:`GRAINS` ticks; the times and the floor are per call all the same.
+    :data:`GRAINS` ticks. However often the calls are repeated, the times and
+    the floor are per call. A call timed by the test's own clock, or by itself,
+    is never repeated.
     Each round is ``repeats`` pairs, judged by :func:`held_over_rounds`.
     Returns the best small and large times that held, per call: the first
     round's, a later round's own, or the best of every round, in that order.
@@ -389,17 +401,24 @@ def assert_ratio(
         small()
     gc.collect()
     times = 1
-    coarse = not self_timed and clock is None
-    if coarse:
-        times = _runs_to_span_the_clock(small, clocked)
-        if times > 1:
-            small, large, floor = repeated(small, times), repeated(large, times), floor * times
+    may_repeat = not self_timed and clock is None
+
+    def repeat(runs: int) -> None:
+        nonlocal small, large, floor, times
+        small, large, floor = repeated(small, runs), repeated(large, runs), floor * runs
+        times *= runs
+
+    if may_repeat and (spanning := _runs_to_span_the_clock(small, clocked)) > 1:
+        repeat(spanning)
 
     def one_round() -> dict[str, float]:
         best_small, best_large = _best_pair(small, large, repeats, measure)
         return {"small": best_small, "large": best_large}
 
     first = one_round()
+    if may_repeat and FLOOR_SECONDS / FASTER_MACHINE <= first["small"] < FLOOR_SECONDS:
+        repeat(math.ceil(GROWN_SECONDS / first["small"]))
+        first = one_round()
     if first["small"] < FLOOR_SECONDS:
         raise TooShortToMeasure(
             f"the small run of {what} took {first['small'] * 1000:.2f} ms, under the "
