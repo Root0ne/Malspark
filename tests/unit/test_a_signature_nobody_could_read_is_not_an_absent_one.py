@@ -91,6 +91,7 @@ class TestACondition:
         assert evaluate("triage.has_signature == False", ctx) is False
         assert evaluate("triage.has_signature == None", ctx) is True
         assert evaluate("not triage.has_signature", ctx) is False
+        assert evaluate("triage.has_signature != True", ctx) is True
 
     @pytest.mark.parametrize(
         ("expr", "holds"),
