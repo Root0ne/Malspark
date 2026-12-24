@@ -475,6 +475,6 @@ MinIO volume.
 | Secrets show as set but the provider behaves as unconfigured | `SETTINGS_ENCRYPTION_KEY` changed. The service logs one warning per row it cannot open and falls back to the default. Restore the old key or re-enter the secrets. |
 | `Storage service unavailable` on upload | MinIO is unreachable, or `UPLOAD_TEMP_DIR` is not writable. `GET /health?deep=true` distinguishes the two. |
 | The API container is killed and restarts | It hit its 4 GB ceiling. Jobs and their results are not lost: the worker runs them. If it repeats, raise the service's `mem_limit` and `memswap_limit` together. |
-| The worker container is killed and restarts mid-analysis | It hit its 8 GB ceiling. The startup sweep repairs the job row it was holding. The worker runs one analysis at a time, so there is no concurrency to lower: raise `mem_limit` and `WORKER_RSS_RESTART_MB` together. |
+| The worker container is killed and restarts mid-analysis | It hit its 8 GB ceiling. The startup sweep repairs the job row it was holding. The worker runs one analysis at a time, so there is no concurrency to lower: raise `mem_limit`, `memswap_limit` and `WORKER_RSS_RESTART_MB` together. |
 | The first analysis after a rebuild is very slow | The ATT&CK embedding cache was discarded. It lives in the `attck_cache` volume; keep it across recreations, or prebuild it. |
 | A source edit has no effect | The production stack bakes the frontend and runs the worker under plain `arq`. `make fe-rebuild` and `make worker-restart`, or use `make dev-up`. |
