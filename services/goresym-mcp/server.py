@@ -123,8 +123,9 @@ async def _goresym(path: str, flags: list[str], go_version: str) -> dict[str, An
         if any(marker in said for marker in _NOT_GO):
             raise sidecar.ToolFailure(
                 sidecar.UNSUPPORTED_FORMAT,
-                f"GoReSym: {said}; the file is not Go, or was built with a Go release after "
-                f"{NEWEST_GO}, which this GoReSym does not read",
+                f"GoReSym: {said}; it says this of a file that is not Go, of a Go program "
+                "that is packed or whose tables were altered, and of one built with a release "
+                f"after {NEWEST_GO}",
             )
         raise sidecar.ToolFailure(sidecar.TOOL_FAILED, f"GoReSym: {said}")
     return document

@@ -534,9 +534,12 @@ class TestGoReSym:
         code, message = _error(answer)
         assert code == "unsupported_format"
         assert message.startswith("GoReSym: Failed to parse file: no valid pclntab found; ")
-        # A Go program of a later release reads the same, so the answer does
-        # not say that the file is not Go.
-        assert f"built with a Go release after {goresym.NEWEST_GO}" in message
+        # Several files read the same, so the answer names each possibility
+        # and states none of them of this file.
+        assert message.endswith(
+            "it says this of a file that is not Go, of a Go program that is packed or whose "
+            f"tables were altered, and of one built with a release after {goresym.NEWEST_GO}"
+        )
 
     def test_each_tool_says_the_newest_go_release_it_reads(self) -> None:
         for tool in (goresym.go_symbols, goresym.go_types, goresym.go_strings):
