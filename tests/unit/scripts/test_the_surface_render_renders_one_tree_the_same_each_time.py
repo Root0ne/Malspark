@@ -20,7 +20,8 @@ from scripts.replay import render_surfaces as rs
 
 from tests.unit.scripts._surfaces_render_run import stored_run
 
-_STORED_CLOCK = "2026-01-02T03:04:05Z"
+# As the export writes a time: to the millisecond, three digits always.
+_STORED_CLOCK = "2026-01-02T03:04:05.000Z"
 _INDICATOR = "Single-instance mutex fixture-mutex"
 
 
