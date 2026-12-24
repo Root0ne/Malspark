@@ -236,7 +236,12 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   `file_only_processes`, as `<image> (procid N)` by the one key below, a
   stored row by its `procid`, and as `<image>` where no id is stated), and
   the publish rule's `no:` and the IOC table's context name them with both
-  facts. Each reader
+  facts. Where the task's signatures record a process of the tree acting on
+  that outside process (an indicator with a source in the tree and that process
+  as its target: a write into its memory, a thread created in it), the row
+  states it (`acted_on_by`: the process and the signature's name) and the
+  sentence names both beside the process; the flow stays outside the tree and
+  the judge, told that link, decides the address. Each reader
   writes the process a flow or a request names, by the id the report's
   process list gives it, under one key (`platform_process`) in one text form,
   read from the field its format states it under; the rule reads that key
@@ -426,7 +431,8 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   (`ENDPOINTS_ROW_SHAPE`). The publish rule
   (`stix_renderer.sandbox_row_kwargs`, asked through `emulation_kwargs` by the
   table, the export, `/iocs` and the judge's values alike) holds back a
-  sandbox address the tree did not make, and a well-known benign name the
+  sandbox address the tree did not make, a URL on a well-known benign name
+  that no record places in the tree, and such a name the
   guest resolved — Windows resolves through its DNS service, so a name is
   judged by what it is — until the judge's indicator keeps it. **A model's
   list never overrides what the sandbox says about a value.** An analyst's
@@ -831,7 +837,9 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   publish rule, exactly as the report's own row for that value is asked
   (`stix_renderer.judge_value_answer`): with the network row's source and
   reputation where the block has one, as the sample's identity for its own
-  digest, and otherwise as the string sweep's with the run's second-source
+  digest, as the sandbox's record of a file, digest, key or mutex (a file named
+  by its name alone is every recorded file of that name), and otherwise as the
+  string sweep's with the run's second-source
   record. The judge asserting a value is not a second source. A refused value
   declines the indicator (`stix.indicator_not_published`); the judge's own
   bundle keeps it. The builder stores the judge's single-comparison values on
@@ -944,7 +952,17 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   Sigma and Suricata drafts (`reporting.detection_signatures`) are generated
   after the export. A YARA string or a Suricata alert matches on the IOC
   table's rows published `yes`; the import names a rule fired on are not
-  YARA strings, since an import is not an indicator. A Sigma selection names a
+  YARA strings, since an import is not an indicator. A YARA string is the
+  value's text where it is plain ASCII, else its bytes in UTF-8 and UTF-16LE,
+  compared in the case written. A DNS alert matches the published name and the
+  names under it, not a name that only holds its letters (`dotprefix`,
+  `endswith`). A URL alert matches the host alone, whole, without port, user or
+  fragment; an `https` URL's request is encrypted, so its alert matches the name
+  the handshake states (`tls.sni`), or the address where the URL names one: every
+  connection to that host, whatever its path, which a comment above the rule says.
+  Where the host alone is all a rule could compare and it is a well-known benign
+  one, the draft holds a comment in place of the rule. A
+  Sigma selection names a
   registry key or an image path only when the table publishes it or a sandbox
   recorded it, and the sandbox's own signature names (`sigma_admits`); an
   analyst's persistence target the table does not publish selects nothing,
@@ -953,7 +971,9 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   under such a key selects the key with the value's name (`RegistryMod.value_name`,
   read from the call's value-name argument, `sandbox_tools._REGISTRY_VALUE_NAME_ARGS`;
   each value written to one key is a row of its own) and what its data names,
-  as does the payload of a persistence record on such a key: every path the
+  as does the payload of a persistence record on such a key, where a record places
+  the writer in the sample's process tree (the others are counted in the reason a
+  run without a Sigma draft gives): every path the
   data names, read by `sandbox_report.command_line_paths`, a program of the
   sample's own as the image, and after a program Windows ships each further
   path in the field that records the data (`Details` in a registry event,

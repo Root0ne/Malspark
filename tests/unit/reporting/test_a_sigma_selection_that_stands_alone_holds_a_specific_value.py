@@ -33,6 +33,7 @@ from malspark.reporting.models import (
     MalwareReport,
     ObservedIn,
     PersistenceMechanism,
+    ProcessNode,
     RegistryMod,
     SampleIdentity,
     SandboxSignature,
@@ -83,11 +84,15 @@ def _report(
         technical_analysis=TechnicalAnalysis(host_identifiers=with_held_in(identifiers, entries)),
         ttp_mappings=mappings or [],
         dynamic=DynamicBehavior(
+            process_tree=[ProcessNode(pid=1, name=f"{'7' * 64}.exe")],
             registry_mods=[
                 RegistryMod(hive="HKCU", key=key, operation="create") for key in keys or []
-            ]
+            ],
         ),
-        persistence=persistence or [],
+        # Each registered by the sample's process, where the test names no other.
+        persistence=[
+            one.model_copy(update={"pids": one.pids or ["1"]}) for one in persistence or []
+        ],
     )
     report.consolidated_iocs = [*build_consolidated_iocs(report), *(sandbox_rows or [])]
     # What the replay's drafts read (``scripts.replay.rules._drafts``).

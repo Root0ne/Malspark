@@ -29,6 +29,7 @@ from malspark.reporting.builder import (
     build_consolidated_iocs,
     evidence_index_row,
 )
+from malspark.reporting.dedupe import full_hive
 from malspark.reporting.detonation_marks import entry_marks, with_technique_marks
 from malspark.reporting.models import (
     EvidenceIndexRow,
@@ -207,7 +208,7 @@ class TestTheSurfaces:
     def test_every_sigma_draft_names_its_later_values(self, report: MalwareReport) -> None:
         docs = [yaml.safe_load(r.body) for r in report.detection_signatures if r.kind == "sigma"]
         first = next(d for d in docs if d["logsource"].get("category") == "registry_event")
-        assert f"{VALUES['registry key']}: {MARK}" in first["description"]
+        assert f"{full_hive(VALUES['registry key'])}: {MARK}" in first["description"]
         task = next(d for d in docs if d["logsource"].get("service") == "security")
         assert f"{VALUES['scheduled task']}: {MARK}" in task["description"]
 

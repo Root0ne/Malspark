@@ -259,6 +259,31 @@ class STIXObject(_SpecConformantModel):
     # empty, and so absent from the dump, elsewhere.
     object_marking_refs: list[str] = Field(default_factory=list)
 
+    @field_serializer(
+        "created",
+        "modified",
+        "valid_from",
+        "valid_until",
+        "first_seen",
+        "last_seen",
+        "start_time",
+        "stop_time",
+        "first_observed",
+        "last_observed",
+        "published",
+        when_used="json-unless-none",
+        check_fields=False,
+    )
+    def _to_the_millisecond(self, value: datetime) -> str:
+        """STIX 2.1 asks ``created`` and ``modified`` for millisecond precision.
+
+        Written with three digits always: a whole second would otherwise be
+        written with none, and be refused.
+        """
+        return (
+            _as_utc(value).astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        )
+
 
 # A property of a judge object that the platform's model for its type does not
 # declare, or declares and cannot hold as written, or declares and the export
@@ -510,7 +535,7 @@ class ConfidenceAnnotatedRelationship(STIXObject):
     x_malspark_support: str | None = None
     x_malspark_support_note: str | None = None
     # See ``OBSERVED_IN_PROPERTY``.
-    x_malspark_observed_in: list[dict[str, str]] | None = None
+    x_malspark_observed_in: list[dict[str, Any]] | None = None
 
     @field_validator("start_time", "stop_time", mode="after")
     @classmethod
@@ -557,6 +582,16 @@ def produced_by(obj: STIXObject, producer: str) -> STIXObject:
     names, and whether that one is kept, is the renderer's decision.
     """
     return obj.model_copy(update={"created_by_ref": producer})
+
+
+def spelled_as(indicator: Indicator, pattern: str) -> Indicator:
+    """A copy of ``indicator`` with its pattern in the spelling a conforming tool matches.
+
+    For a pattern that names what the indicator's own does, a registry hive by
+    its full name for one: a spelling, never another value. The object given
+    keeps what its author wrote.
+    """
+    return indicator.model_copy(update={"pattern": pattern})
 
 
 def crediting_only(obj: Any, agents: list[str]) -> Any:
@@ -640,6 +675,8 @@ class ObservedData(STIXObject):
     last_observed: datetime = Field(default_factory=get_utcnow)
     number_observed: int = 1
     object_refs: list[str] = Field(default_factory=list)
+    # See ``OBSERVED_IN_PROPERTY``.
+    x_malspark_observed_in: list[dict[str, Any]] | None = None
 
 
 # The namespace STIX 2.1 derives Cyber-observable ids in (section 2.9).

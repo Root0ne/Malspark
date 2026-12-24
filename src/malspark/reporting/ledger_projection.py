@@ -45,7 +45,14 @@ from malspark.core.logger import logger
 from malspark.core.tool_declarations import first, select
 from malspark.reporting import tool_kinds
 from malspark.reporting.code_constants import hash_standing
-from malspark.reporting.dedupe import distinct_signatures, process_identity, signature_identity
+from malspark.reporting.dedupe import (
+    REGISTRY_KINDS,
+    distinct_signatures,
+    hive_spellings,
+    indicator_fingerprint,
+    process_identity,
+    signature_identity,
+)
 from malspark.reporting.models import (
     DirectedText,
     DynamicBehavior,
@@ -76,6 +83,8 @@ from malspark.reporting.models import (
 from malspark.schemas.evidence import build_entry, format_entry_id
 from malspark.schemas.sandbox_document import LINEAGE_KEY, joined_url, pid_of, signature_pids
 from malspark.schemas.sandbox_report import (
+    ACTED_ON_KEY,
+    ACTED_ON_MORE_KEY,
     FLOW_PROCESS_KEY,
     LINEAGE_DISPUTED_KEY,
     LINEAGE_FILE,
@@ -144,7 +153,7 @@ def traffic_maker(row: Any) -> bool | tuple[str, str] | None:
     if held.get(LINEAGE_KEY) == LINEAGE_LAUNCHER:
         return ("launcher", named)
     if held.get(SAMPLE_TREE_KEY) is False:
-        return ("outside", named)
+        return ("outside", named + _acted_on_words(held))
     if held.get(LINEAGE_DISPUTED_KEY):
         return ("disputed", named)
     if held.get(PROCESS_UNLISTED_KEY) is True:
@@ -205,6 +214,31 @@ def traffic_makers(row: Any) -> list[bool | tuple[str, str] | None]:
     return [traffic_maker(row)]
 
 
+def _acted_on_words(row: Mapping[str, Any]) -> str:
+    """The sandbox's record of the sample's processes acting on the one a row names, as the words
+    after its name (``ACTED_ON_KEY``); ``""`` where the row states none."""
+    said: list[str] = []
+    acting = row.get(ACTED_ON_KEY)
+    for one in acting if isinstance(acting, list) else []:
+        procid = pid_of(one.get(TRAFFIC_PROCESS_KEY)) if isinstance(one, dict) else ""
+        if not procid:
+            continue
+        image = str(one.get("process") or "").strip()
+        signature = str(one.get("signature") or "").strip()
+        said.append(
+            (f"{image} (procid {procid})" if image else f"procid {procid}")
+            + (f' under its signature "{signature}"' if signature else "")
+        )
+    if not said:
+        return ""
+    more = " and further processes of the tree" if row.get(ACTED_ON_MORE_KEY) else ""
+    return (
+        ", which the sandbox records a process of the sample's tree acting on: "
+        + " and ".join(said)
+        + more
+    )
+
+
 def _flow_process_named(row: Mapping[str, Any], image: str) -> str:
     """A flow's process as an address's reason names it: ``<image> (procid N)``, or its image alone.
 
@@ -214,7 +248,7 @@ def _flow_process_named(row: Mapping[str, Any], image: str) -> str:
     stated is never printed.
     """
     procid = pid_of(row.get(TRAFFIC_PROCESS_KEY)) or pid_of(row.get(STORED_TRAFFIC_PROCESS_FIELD))
-    return f"{image} (procid {procid})" if procid else image
+    return (f"{image} (procid {procid})" if procid else image) + _acted_on_words(row)
 
 
 def _flows_left_out(row: Any) -> bool:
@@ -499,6 +533,31 @@ def _rows_of(artifact: Any) -> list[list[str]]:
 # ---------------------------------------------------------------------------
 
 
+# The digests an identity tool names a file by, those of its likeness included.
+_DIGEST_NAMES = frozenset({"md5", "sha1", "sha256", "sha512", "imphash", "ssdeep", "tlsh"})
+
+
+def sample_digests(ledger: list[LedgerEntry], sha256: Any = "") -> frozenset[str]:
+    """Every digest of the sample the identity tools' answers hold, lower case.
+
+    ``sha256`` is the routed one: an answer that states another is of another
+    file (one unpacked from the sample), whose digests are not the sample's.
+    """
+    routed = str(sha256 or "").strip().lower()
+    found: set[str] = set()
+    for _entry, data in _payloads(ledger, *_IDENTITY_KINDS):
+        nested = data.get("hashes")
+        held = {
+            str(key).lower(): value.strip().lower()
+            for facts in (nested if isinstance(nested, dict) else {}, data)
+            for key, value in facts.items()
+            if str(key).lower() in _DIGEST_NAMES and isinstance(value, str) and value.strip()
+        }
+        if not routed or held.get("sha256", routed) == routed:
+            found.update(held.values())
+    return frozenset(found)
+
+
 def identity_from_ledger(
     ledger: list[LedgerEntry],
     *,
@@ -761,6 +820,8 @@ def static_from_ledger(ledger: list[LedgerEntry]) -> StaticAnalysis | None:
             static.permissions.extend(str(name) for name in permissions)
         if data.get("pdb_path"):
             static.pdb_path = str(data["pdb_path"])
+        if isinstance(data.get("packer_signatures"), list):
+            static.packer_checked = True
         rows = [row for row in data.get("packer_signatures") or [] if row]
         packers = [
             str(row.get("name") or row) if isinstance(row, dict) else str(row) for row in rows
@@ -903,6 +964,7 @@ def static_from_ledger(ledger: list[LedgerEntry]) -> StaticAnalysis | None:
     static.delay_imports = _once(static.delay_imports, lambda row: (row.dll, row.function))
     # One whole read holds every row any other read holds; with none, each
     # read says why it may hold part of them.
+    static.imports_read = bool(import_reads)
     if import_reads and all(import_reads):
         static.imports_partial = import_reads
     static.exports = list(dict.fromkeys(static.exports))
@@ -1590,7 +1652,9 @@ def network_from_ledger(
     from malspark.extractors.network_extractor import (
         _assess_domain,
         _is_emittable_domain,
+        address_as_a_host,
         address_is_publishable,
+        without_port,
     )
 
     network = NetworkIOCs()
@@ -1603,6 +1667,12 @@ def network_from_ledger(
     observed: dict[tuple[str, str], list[ObservedIn]] = {}
 
     def _add(kind: str, value: str, source: _DomainSource = "strings") -> None:
+        address = address_as_a_host(value) if kind == "domain" else ""
+        if address:
+            # A host field holding an address names that address, not a domain.
+            kind, value = "ip", address
+        elif kind == "domain":
+            value = without_port(value)
         _put(kind, value, source)
         mark = marking[0]
         if mark is None or not (value or "").strip():
@@ -1903,7 +1973,11 @@ def network_from_ledger(
             # though it had been read out of the file's bytes.
             url = _http_url(row, host)
             _add("url", url, "sandbox")
+            asked_of = address_as_a_host(host)
             for made in traffic_makers(row):
+                if asked_of and made is True:
+                    # A request of the sample's tree reached the address it names.
+                    attributed.setdefault(asked_of, []).append(True)
                 if host:
                     _made("domain", value_key("domain", host), made, whole, "requests")
                 if url:
@@ -2147,40 +2221,24 @@ def _listed_key(row: NetworkIP | NetworkDomain | NetworkURL) -> str:
 
 
 def value_key(kind: str, value: Any) -> str:
-    """One spelling of a value for every lookup: an address canonical, anything else folded.
+    """One spelling of a value for every lookup: the key the table merges its rows by.
 
-    An address loses its brackets and is written in its compressed lower-case
-    form; a URL has its scheme and its host lower-cased (a trailing dot off the
-    host) and its path, query and fragment as written, since a server may read
-    those by case; any other value is lower-cased with a trailing dot taken
-    off. The sightings are keyed with it and looked up with it, so a spelling
-    cannot miss.
+    ``indicator_fingerprint`` decides what two writers of one value share, so
+    a lookup answers for exactly the values that share a row: a value whose
+    case is part of it (a mutex, a user agent, a POSIX path, a URL's path and
+    its user part) keeps its case here as there. A path and a registry key are
+    written with backslashes, one separator for a run of them. An address is
+    read by ``address_key``, the form the network rows are written in.
     """
     text = str(value or "").strip()
     if kind == "ip":
         canonical = address_key(text.strip("[]"))
         if _parses_as_an_address(canonical):
             return canonical
-    if kind == "path":
-        # One separator, run or not, either way round: a path a STIX file
-        # names in its directory is read back joined by one separator.
-        unc = text.startswith(("\\\\", "//"))
-        folded = _PATH_SEPARATORS_RE.sub("\\\\", text.lower())
-        return (("\\" if unc else "") + folded).rstrip(".")
-    if kind == "url":
-        parts = _URL_PARTS_RE.match(text)
-        if parts is not None and (parts.group("scheme") or parts.group("rest")):
-            host = parts.group("host").lower()
-            host = host[:-1] if host.endswith(".") else host
-            return (parts.group("scheme") or "").lower() + host + parts.group("rest")
-    return text.lower().rstrip(".")
-
-
-_PATH_SEPARATORS_RE = re.compile(r"[\\\\/]+")
-# A URL as its scheme, its authority and the rest (path, query, fragment).
-_URL_PARTS_RE = re.compile(
-    r"^(?P<scheme>[A-Za-z][A-Za-z0-9+.\-]*://)?(?P<host>[^/?#]*)(?P<rest>.*)$", re.S
-)
+    key = indicator_fingerprint(kind, text)[1]
+    if kind == "path" or kind in REGISTRY_KINDS:
+        return key.replace("/", "\\")
+    return key
 
 
 def _strings_in(value: Any) -> Iterator[str]:
@@ -2234,9 +2292,9 @@ def tool_sightings(
     spellings: dict[str, list[str]] = {}
     for kind, value in values:
         key = value_key(kind, value)
-        searched = searched_spelling(kind, value)
-        if key and searched and searched not in spellings.setdefault(key, []):
-            spellings[key].append(searched)
+        for searched in searched_spellings(kind, value):
+            if key and searched not in spellings.setdefault(key, []):
+                spellings[key].append(searched)
     seen: dict[str, list[tuple[str, str]]] = {}
     queried: dict[str, list[tuple[str, str]]] = {}
     holders = _every_holder(
@@ -2300,11 +2358,22 @@ def searched_spelling(kind: str, value: Any) -> str:
     return str(value or "").strip().lower().rstrip(".")
 
 
+def searched_spellings(kind: str, value: Any) -> list[str]:
+    """Each spelling a value is searched for: a registry key under every name of its hive."""
+    said = searched_spelling(kind, value)
+    if not said:
+        return []
+    return [one.lower() for one in hive_spellings(said)] if kind in REGISTRY_KINDS else [said]
+
+
 def sighting_keys(kind: str, value: Any) -> list[str]:
-    """The keys a value's sightings may be held under: ``value_key``, then the stored spelling."""
-    return list(
-        dict.fromkeys(k for k in (value_key(kind, value), searched_spelling(kind, value)) if k)
-    )
+    """The keys a value's sightings may be held under: ``value_key``, then the stored spellings.
+
+    A stored report may hold a key in one case where ``value_key`` now keeps
+    the case the value was written in.
+    """
+    key = value_key(kind, value)
+    return list(dict.fromkeys(k for k in (key, key.lower(), searched_spelling(kind, value)) if k))
 
 
 # The artifact kinds that list a network value as an indicator: the analyst's
@@ -3627,25 +3696,50 @@ def persistence_from_ledger(ledger: list[LedgerEntry]) -> list[PersistenceMechan
     own and changes nothing the platform counts or matches.
     """
     out: list[PersistenceMechanism] = []
-    seen: set[tuple[str, str]] = set()
+    seen: dict[tuple[str, str, str], PersistenceMechanism] = {}
+    # The named values of each key: a record that names none adds nothing beside them.
+    named: set[tuple[str, str]] = set()
 
-    def _add(kind: str, target: str, payload: str, technique: str | None, ref: str) -> None:
+    def _add(
+        kind: str,
+        target: str,
+        payload: str,
+        technique: str | None,
+        ref: str,
+        value_name: str | None = None,
+        pids: Sequence[str] = (),
+    ) -> None:
         target = (target or "").strip()
         if not target:
             return
-        key = (kind, target.lower())
-        if key in seen:
+        # One mechanism for each value under a key: what a value starts is its own.
+        place = (kind, target.lower())
+        key = (*place, (value_name or "").lower())
+        held = seen.get(key)
+        if held is not None:
+            # The first record's row stands; a further record of the same
+            # value adds the processes it names.
+            held.pids.extend(pid for pid in pids if pid not in held.pids)
             return
-        seen.add(key)
-        out.append(
-            PersistenceMechanism(
-                kind=kind,  # type: ignore[arg-type]
-                target=target,
-                payload=payload,
-                technique_id=technique,
-                evidence_ref=ref,
-            )
+        if value_name:
+            named.add(place)
+            bare = seen.get((*place, ""))
+            if bare is not None and not bare.payload and bare.technique_id is None:
+                # The key's own creation, which this value now stands for.
+                del seen[(*place, "")]
+                out[:] = [one for one in out if one is not bare]
+        elif place in named and not payload:
+            return
+        seen[key] = PersistenceMechanism(
+            kind=kind,  # type: ignore[arg-type]
+            target=target,
+            payload=payload,
+            technique_id=technique,
+            evidence_ref=ref,
+            value_name=value_name,
+            pids=list(pids),
         )
+        out.append(seen[key])
 
     # An autostart key an agent read through a sandbox registry tool is
     # persistence where the sample created or wrote it: a read, a delete, or a
@@ -3658,7 +3752,15 @@ def persistence_from_ledger(ledger: list[LedgerEntry]) -> list[PersistenceMechan
             autostart = _autostart_kind(key)
             if autostart is None or row.get("operation") not in _PERSISTING_OPERATIONS:
                 continue
-            _add(autostart, key, str(row.get("value") or ""), None, entry.id)
+            _add(
+                autostart,
+                key,
+                str(row.get("value") or ""),
+                None,
+                entry.id,
+                value_name=_opt(row.get("value_name")),
+                pids=_pids_of(row.get("pids")),
+            )
 
     for entry, data in _payloads(ledger, "sandbox_services"):
         for name in data.get("services") or []:
@@ -3689,6 +3791,7 @@ def persistence_from_ledger(ledger: list[LedgerEntry]) -> list[PersistenceMechan
                 _matched_registry_value(row),
                 technique,
                 entry.id,
+                pids=_matched_pids(row),
             )
 
     return out
@@ -3723,6 +3826,12 @@ def _matched_registry_key(row: dict[str, Any]) -> str:
         if isinstance(value, str) and value.strip():
             return value.strip()
     return ""
+
+
+def _matched_pids(row: dict[str, Any]) -> list[str]:
+    """The process the event a Sigma rule matched names as its writer, by id; ``[]`` for none."""
+    pid = pid_of(_matched_fields(row).get("ProcessId"))
+    return [pid] if pid else []
 
 
 def _matched_registry_value(row: dict[str, Any]) -> str:

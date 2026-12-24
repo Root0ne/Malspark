@@ -92,6 +92,7 @@ from malspark.reporting.dedupe import (
     distinct_processes,
     distinct_signatures,
     printed_signatures,
+    registry_record,
     signature_identity_without_processes,
 )
 from malspark.reporting.defang import ProseDefanger, defang, inert_text
@@ -130,6 +131,7 @@ from malspark.reporting.models import (
     DraftNotBuilt,
     LimitationInventory,
     MalwareReport,
+    PersistenceMechanism,
     ProcessNode,
     RegistryMod,
     SandboxSignature,
@@ -1119,7 +1121,7 @@ class MarkdownRenderer:
                 measured.append(
                     _row(
                         mech.kind,
-                        _code_span(_whole(ctx.plain(mech.target))),
+                        _code_span(_whole(ctx.plain(mech.target))) + _named_value(mech, ctx.plain),
                         _code_span(_whole(ctx.plain(mech.payload))) if mech.payload else "-",
                         mech.technique_id or "-",
                         ctx.source_of(mech.evidence_ref),
@@ -8814,6 +8816,14 @@ def _process_tree_lines(
     for child in node.children:
         out.extend(_process_tree_lines(child, depth + 1, plain))
     return out
+
+
+def _named_value(mech: PersistenceMechanism, plain: Callable[[str], str]) -> str:
+    """The value a persistence row registers, after its key; ``""`` where the key ends in it."""
+    _key, name, path = registry_record(mech.target, mech.value_name)
+    if not name or path == mech.target.strip():
+        return ""
+    return f", value {_code_span(_whole(plain(name)))}"
 
 
 def _registry_row(reg: RegistryMod, plain: Callable[[str], str] = lambda text: text) -> str:

@@ -754,7 +754,7 @@
     ]
   },
   "registry_keys": {
-    "criterion": "A registry key every Windows installation has, without its hive. A key under the Services key named after a Windows service is one too.",
+    "criterion": "A registry key every Windows installation has, or one at the same place on each that Windows starts programs from, without its hive; its 32-bit copy under Wow6432Node is the same key. A key under the Services key named after a Windows service is one too.",
     "source": "The registry layout of a clean installation as Microsoft documents it (Run keys, Explorer and shell-folder keys, Winlogon, Services, Control).",
     "entries": [
       "software",
@@ -766,6 +766,7 @@
       "software\\microsoft\\windows\\currentversion",
       "software\\microsoft\\windows\\currentversion\\run",
       "software\\microsoft\\windows\\currentversion\\runonce",
+      "software\\microsoft\\windows\\currentversion\\runonceex",
       "software\\microsoft\\windows\\currentversion\\runservices",
       "software\\microsoft\\windows\\currentversion\\runservicesonce",
       "software\\microsoft\\windows\\currentversion\\policies\\explorer\\run",

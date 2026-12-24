@@ -15,8 +15,10 @@ import pytest
 
 from malspark.reporting.builder import MalwareReportBuilder
 from malspark.reporting.models import (
+    DynamicBehavior,
     MalwareReport,
     PersistenceMechanism,
+    ProcessNode,
     StaticAnalysis,
     StringIOC,
 )
@@ -81,9 +83,15 @@ class TestIndicatorTypes:
         ]
         report.persistence = [
             PersistenceMechanism(
-                kind="service", target="/data/local/tmp/payload.so", payload="", technique_id=None
+                kind="service",
+                target="/data/local/tmp/payload.so",
+                payload="",
+                technique_id=None,
+                pids=["1"],
             )
         ]
+        # The service is the sample's own record: its process registered it.
+        report.dynamic = DynamicBehavior(process_tree=[ProcessNode(pid=1, name="rat.exe")])
         bundle = ExtendedSTIXRenderer().render(report, base_bundle=None)
         inds = [o for o in bundle.objects if isinstance(o, Indicator)]
         file_name = [i for i in inds if i.pattern.lstrip().startswith("[file:name")]

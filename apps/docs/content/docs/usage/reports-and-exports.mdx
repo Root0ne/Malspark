@@ -259,7 +259,11 @@ identity (the sample's SHA-256 and the time the report was built) and what
 identifies the object — its kind and its pattern, name or relationship ends;
 the sample's own malware object by the report alone — and written in the
 UUID version 4 form STIX asks for. Every `created`, `modified` and
-`valid_from` the platform writes is the time the report was built. The ids are
+`valid_from` the platform writes is the time the report was built, to the
+millisecond, except on the objects every report shares (the technique objects
+and the producer's identity), whose times are fixed so that a consumer holds one
+version of each. A `valid_from` the judge wrote is replaced too, and the run
+records that it was. The ids are
 stable per report, not across reports: the report rendered again is the same
 bundle, and a consumer importing it again holds one object per object, while
 another run of the same sample is a bundle of other ids. The technique

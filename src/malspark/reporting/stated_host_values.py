@@ -61,6 +61,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
+from malspark.agents._indicator_denylists import IOC_FILE_EXTENSIONS
 from malspark.core.paths import resolve_data
 
 DEFAULT_KINDS = "data/host_identifier_kinds_v1.json"
@@ -364,12 +365,21 @@ def _all_known(parts: Sequence[str], catalogue: Catalogue) -> bool:
 _DRIVE_NAMES = frozenset({"%systemdrive%", "%homedrive%"})
 
 
+def _is_a_file(parts: Sequence[str], at: int) -> bool:
+    """Whether component ``at`` is a path's last and ends as a program, a script or a library."""
+    return at == len(parts) - 1 and parts[at].lower().endswith(tuple(IOC_FILE_EXTENSIONS))
+
+
 def _in_the_users_folder(parts: Sequence[str], at: int) -> bool:
     """Whether component ``at`` stands where a profile's name does: right after a ``users``
     component that is the users folder, directly under a drive (a letter or an environment
     name for one) or the first component of a path written without one (``Users\\x``, as
-    the catalogue read it before). ``C:\\Temp\\Users\\x`` holds no profile's name."""
+    the catalogue read it before). ``C:\\Temp\\Users\\x`` holds no profile's name, and a
+    path's last component that ends as a program or a script does is a file in the users
+    folder (``C:\\Users\\run.exe``)."""
     if at < 1 or parts[at - 1] != "users":
+        return False
+    if _is_a_file(parts, at):
         return False
     if at == 1:
         return True
@@ -390,7 +400,10 @@ def past_known_folders(value: str) -> str:
     chain = _known_chain([part.lower() for part in parts], catalogue)
     at = 0
     while at < len(parts) and _known_component(
-        parts[at].lower(), parts[at - 1].lower() if at else "", catalogue, chain[at]
+        parts[at].lower(),
+        parts[at - 1].lower() if at and not _is_a_file(parts, at) else "",
+        catalogue,
+        chain[at],
     ):
         at += 1
     return "\\".join(parts[at:])
@@ -413,9 +426,17 @@ def _sample_name(report: Any) -> str:
 
 
 def _hiveless(value: str) -> str:
+    """A key as the catalogue writes one: no hive, lower case, no 32-bit redirection.
+
+    Windows keeps a 32-bit program's ``Software\\X`` in ``Software\\Wow6432Node\\X``,
+    so a key below that component is the key without it.
+    """
     from malspark.reporting.detection_signatures import hiveless_key
 
-    return "\\".join(_components(hiveless_key(value, value_suffix=False)))
+    parts = _components(hiveless_key(value, value_suffix=False))
+    if len(parts) > 2 and parts[:2] == ["software", "wow6432node"]:
+        del parts[1]
+    return "\\".join(parts)
 
 
 # Why the key of a service in the catalogue's list is every host's: true of
@@ -563,12 +584,25 @@ _DRIVE, _ROOT, _FOLDER, _NAME = range(4)
 _FOLLOWING = {_DRIVE: (_ROOT,), _ROOT: (_FOLDER, _NAME), _FOLDER: (_FOLDER, _NAME), _NAME: ()}
 
 
+def _with_32_bit(names: Iterable[str]) -> list[str]:
+    """Each key or value, and the 32-bit copy Windows keeps of one under ``Software``."""
+    top = "software\\"
+    node = f"{top}wow6432node\\"
+    named = set(names)
+    copies = {
+        node + name[len(top) :]
+        for name in named
+        if name.startswith(top) and not f"{name}\\".startswith(node)
+    }
+    return sorted(named | copies)
+
+
 @lru_cache(maxsize=1)
 def _shipped_paths() -> _ShippedPaths:
     """The shipped paths, derived once from the catalogue's names and folders."""
     catalogue = benign_catalogue()
-    keys = [f"\\{key}\\" for key in catalogue.registry_keys]
-    keys += [f"\\{value}" for value in catalogue.registry_values]
+    keys = [f"\\{key}\\" for key in _with_32_bit(catalogue.registry_keys)]
+    keys += [f"\\{value}" for value in _with_32_bit(catalogue.registry_values)]
     keys += [
         f"\\{services}\\{service}\\"
         for services in sorted(_SERVICES_KEYS)

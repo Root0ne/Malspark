@@ -35,6 +35,7 @@ from malspark.reporting.models import (
     FileHashes,
     HostIdentifier,
     MalwareReport,
+    ProcessNode,
     RegistryMod,
     SampleIdentity,
     TechnicalAnalysis,
@@ -185,7 +186,9 @@ def _sandbox(mods: list[RegistryMod]) -> MalwareReport:
         verdict="Malware",
         overall_confidence=0.9,
         malware_category="ransomware",
-        dynamic=DynamicBehavior(registry_mods=mods),
+        dynamic=DynamicBehavior(
+            process_tree=[ProcessNode(pid=1, name=f"{'7' * 64}.exe")], registry_mods=mods
+        ),
     )
     report.consolidated_iocs = build_consolidated_iocs(report)
     return MalwareReportBuilder.attach_detection_signatures(report)
@@ -219,6 +222,7 @@ class TestTheSigmaBuilderFollows:
                     key="SYSTEM\\CurrentControlSet\\Services\\Spooler\\Parameters",
                     value_name="ExampleValue7731",
                     operation="modify",
+                    pids=["1"],
                 )
             ]
         )

@@ -81,6 +81,7 @@ from malspark.reporting.renderers.markdown import (
     _item,
     _left_out,
     _link_target,
+    _named_value,
     _observed_cell,
     _one_line,
     _paragraph_line,
@@ -1992,6 +1993,7 @@ class _Analyst:
                 _row(
                     mech.kind,
                     _code_span(_whole(ctx.plain(mech.target)))
+                    + _named_value(mech, ctx.plain)
                     + self.notes.marker([mech.evidence_ref or ""]),
                     _code_span(_whole(ctx.plain(mech.payload))) if mech.payload else "-",
                     mech.technique_id or "-",

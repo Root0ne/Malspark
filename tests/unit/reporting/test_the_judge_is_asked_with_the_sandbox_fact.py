@@ -597,7 +597,7 @@ class TestAHostRowIsAskedAsAFlowIs:
         (found,) = self._asked(f"[mutex:name = '{self.MUTEX}']")
 
         assert found.code == UNATTRIBUTED_INDICATOR_CODE
-        assert found.subject == f"mutex:{self.MUTEX.lower()}"
+        assert found.subject == f"mutex:{self.MUTEX}"
         assert "and the publish rule found no process that created it. Keep" in found.message
         # The finding is said once.
         assert found.message.count("found no process") == 1
@@ -763,7 +763,7 @@ class TestAPidTheSandboxKeptDecidesTheQuestion:
         found = unattributed_indicator_violations(bundle, facts)
 
         assert [v.subject for v in found] == [
-            f"mutex:{self.SUMMARY_MUTEX.lower()}",
+            f"mutex:{self.SUMMARY_MUTEX}",
             f"registry:{self.LOST_KEY.lower()}",
             f"path:{self.LOST_FILE.lower()}",
         ]
@@ -1146,7 +1146,7 @@ class TestFromTheSandboxToTheExport:
 
         (found,) = unattributed_indicator_violations(bundle, facts)
 
-        assert found.subject == f"mutex:{self.LOST_MUTEX.lower()}"
+        assert found.subject == f"mutex:{self.LOST_MUTEX}"
         assert "the publish rule found no process that created it" in found.message
         # Untold, the keep publishes nothing; answered, it publishes.
         assert not publishes(self._rows(report)[self.LOST_MUTEX])

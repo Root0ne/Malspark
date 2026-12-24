@@ -30,6 +30,7 @@ from malspark.reporting.models import (
     FileHashes,
     MalwareReport,
     PersistenceMechanism,
+    ProcessNode,
     RegistryMod,
     SampleIdentity,
 )
@@ -181,7 +182,9 @@ def _chunks() -> list[list[str]]:
 def _payload_report(payloads: list[str]) -> MalwareReport:
     report = _bare_report(
         persistence=[
-            PersistenceMechanism(kind="registry_run", target=f"HKCU\\{RUN}", payload=payload)
+            PersistenceMechanism(
+                kind="registry_run", target=f"HKCU\\{RUN}", payload=payload, pids=["1"]
+            )
             for payload in payloads
         ]
     )
@@ -214,7 +217,9 @@ def _bare_report(**kwargs: Any) -> MalwareReport:
         verdict="Malware",
         overall_confidence=0.9,
         malware_category="ransomware",
-        dynamic=DynamicBehavior(**kwargs),
+        dynamic=DynamicBehavior(
+            process_tree=[ProcessNode(pid=1, name=f"{'7' * 64}.exe")], **kwargs
+        ),
         persistence=persistence,
     )
     report.consolidated_iocs = build_consolidated_iocs(report)

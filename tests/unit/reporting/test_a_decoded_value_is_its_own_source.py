@@ -234,7 +234,8 @@ class TestAMalwareVerdict:
 
         assert BENIGN not in _exported(report)
         assert _published(report, BENIGN) == (
-            f"no: {RECOVERED_BY_EMULATION}, ev_0012, but it is a well-known benign host"
+            f"no: {RECOVERED_BY_EMULATION}, ev_0012, but it is a well-known benign host "
+            "(an operating system or browser vendor's own service)"
         )
 
 
@@ -303,8 +304,7 @@ class TestAPublicSuffixName:
     def test_a_benign_name_under_a_country_second_level_is_known(self) -> None:
         from malspark.extractors import network_extractor
 
-        name = next(iter(network_extractor._BENIGN_DOMAINS))
-        assert network_extractor.is_well_known_benign_host(f"cdn.{name}")
+        assert network_extractor.is_well_known_benign_host("cdn.microsoft.com")
         assert not network_extractor.is_well_known_benign_host("example.co.uk")
 
     def test_a_list_name_under_a_country_second_level_is_its_registered_name(self) -> None:

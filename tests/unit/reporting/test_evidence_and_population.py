@@ -279,9 +279,25 @@ class TestTechnicalSectionsSeeTheirOwnMeasurements:
 
     def test_no_packer_is_stated_rather_than_omitted(self) -> None:
         """An absent key reads as "not measured"; "no packer was identified" is
-        itself a finding."""
-        facts = bundle_for("packing_obfuscation", _report(static=StaticAnalysis()))["facts"]
+        itself a finding, where a check for one answered."""
+        checked = _report(static=StaticAnalysis(packer_checked=True))
+        facts = bundle_for("packing_obfuscation", checked)["facts"]
         assert facts["packer_detected"] is False
+
+    def test_what_nothing_measured_is_not_stated(self) -> None:
+        """No check for a packer answered and no import table was read: neither
+        "no packer" nor "no imports" is a finding."""
+        for section in ("packing_obfuscation", "string_resolution"):
+            facts = bundle_for(section, _report(static=StaticAnalysis()))["facts"]
+            assert not {"packer_detected", "static_import_count"} & set(facts)
+
+    def test_a_part_of_the_import_tables_is_counted_as_a_part(self) -> None:
+        static = StaticAnalysis(
+            imports=[ImportRow(dll="a.dll", function="f")], imports_partial=["ev_0003"]
+        )
+        facts = bundle_for("string_resolution", _report(static=static))["facts"]
+        assert facts["static_import_count"] == 1
+        assert facts["static_import_count_is_of_part"] == ["ev_0003"]
 
     def test_the_discovery_section_sees_discovery_apis_only(self) -> None:
         facts = bundle_for("discovery", self._measured())["facts"]

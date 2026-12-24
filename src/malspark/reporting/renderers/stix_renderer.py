@@ -32,7 +32,7 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, S
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from malspark.agents._indicator_denylists import (
@@ -52,11 +52,15 @@ from malspark.agents._indicator_denylists import (
 from malspark.agents.run_evidence_corpus import read_of_entry as _read_of_entry
 from malspark.analysis.corroboration import support_sentence
 from malspark.analysis.technique_ids import written_technique_id
+from malspark.core.builtin_declarations import OBSERVING_KINDS
 from malspark.core.logger import logger
 from malspark.core.previous_name import PREVIOUS_NAME
 from malspark.core.tool_declarations import select
 from malspark.extractors.network_extractor import (
+    address_as_a_host,
     address_is_publishable,
+    background_host_category,
+    background_name_category,
     corroboration_reason,
     host_failure,
     host_is_public,
@@ -65,9 +69,11 @@ from malspark.extractors.network_extractor import (
     is_public_resolver,
     is_shared_hosting_tenant,
     is_well_known_benign_host,
+    quoted_host_text,
     url_corroboration_reason,
     url_failure,
     url_host,
+    without_port,
 )
 from malspark.pipeline.events import safe_finding_value
 from malspark.reporting import tool_kinds
@@ -78,7 +84,15 @@ from malspark.reporting.call_bindings import (
     distinctive_user_agent_token,
     reads_as_a_browser_user_agent,
 )
-from malspark.reporting.dedupe import distinct_processes, process_identity
+from malspark.reporting.dedupe import (
+    REGISTRY_KINDS,
+    distinct_processes,
+    full_hive,
+    hive_spellings,
+    indicator_fingerprint,
+    process_identity,
+    registry_record,
+)
 from malspark.reporting.ledger_report import ANALYST_SECTION_SOURCES
 from malspark.reporting.models import (
     EmulatedStrings,
@@ -109,6 +123,9 @@ from malspark.schemas.sandbox_report import (
     PLACED_OUTSIDE,
     PLACED_UNSETTLED,
     PLACED_UNSTATED,
+    PROCESS_TASK_KEY,
+    SAMPLE_TREE_KEY,
+    TRAFFIC_PROCESS_KEY,
     ProcessTrees,
     process_placement,
     sample_process_trees,
@@ -142,6 +159,7 @@ from malspark.schemas.stix_models import (
     crediting_only,
     json_canonical,
     produced_by,
+    spelled_as,
     tlp_marking,
 )
 from malspark.schemas.stix_pattern import (
@@ -150,9 +168,11 @@ from malspark.schemas.stix_pattern import (
     read_comparisons,
     stray_backslash_values,
     unknown_object_types,
+    with_comparisons,
+    with_values,
 )
 from malspark.tools.call_sites import passed_to_words
-from malspark.tools.strings import CUT_QUOTED
+from malspark.tools.strings import _KNOWN_TLDS, CUT_QUOTED
 
 _SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 
@@ -289,6 +309,18 @@ def _record_indicator_cap(ledger: Any | None, *, removed: int) -> None:
 
 # The times a judge writes about the run, which the export does not carry.
 _JUDGE_RUN_TIMES = ("valid_until", "first_seen", "last_seen", "start_time", "stop_time")
+
+
+def _wrote_valid_from(obj: Any, stamp: datetime) -> bool:
+    """Whether the judge wrote an indicator's ``valid_from``, or the model's clock filled it.
+
+    A stored bundle states both alike, since the property is required. The
+    clock's value has a part of a second and falls within the run; a model
+    writes whole seconds, or a date it copied.
+    """
+    at = obj.valid_from
+    at = at if at.tzinfo is not None else at.replace(tzinfo=UTC)
+    return bool(at.microsecond == 0 or abs(stamp - at) > timedelta(days=1))
 
 
 class Declined(tuple[str, str]):
@@ -556,6 +588,60 @@ def _names_any(obj: Any, ids: set[str]) -> bool:
     return str(getattr(obj, "source_ref", "")) in ids or str(getattr(obj, "target_ref", "")) in ids
 
 
+def _as_consumers_match_it(indicator: Indicator, report: Any) -> Indicator:
+    """``indicator`` with the spellings of its pattern that match a conforming observation.
+
+    Each registry key under its hive's full name, as STIX 2.1 writes it; a
+    domain name without a port, which no name has; and one path naming a key
+    and a value of it, where the run records it as that value
+    (:func:`registry_places`), as the key and the value's name. Only that
+    comparison is rewritten, so a qualifier and every other comparison stay as
+    the judge wrote them; an operator other than ``=`` keeps its operand. A
+    copy: the judge's bundle keeps what it wrote.
+    """
+
+    def _spelled(comparison: Any) -> str:
+        if "matches" in comparison.operator:
+            return str(comparison.literal)
+        if comparison.path == _REGISTRY_KEY_PATH:
+            return full_hive(comparison.literal)
+        if comparison.path == "domain-name:value":
+            return without_port(comparison.literal)
+        return str(comparison.literal)
+
+    comparisons = read_comparisons(indicator.pattern)
+    # A key paired with the name it already ends in is named without it.
+    paired = {
+        comparisons[key].literal: comparisons[name].literal
+        for name, key in _registry_pairs(indicator.pattern, comparisons).items()
+    }
+
+    def _written(comparison: Any) -> list[str]:
+        if comparison.path != _REGISTRY_KEY_PATH:
+            return []
+        if comparison.literal in paired:
+            name = paired[comparison.literal]
+            key, _name, path = registry_record(comparison.literal, name)
+            if path != comparison.literal.strip():
+                return []
+            return _value_comparisons(key, "")[:1]
+        value = _recorded_value(report, comparison.literal)
+        return _value_comparisons(value.key, value.name) if value is not None else []
+
+    pattern = with_values(with_comparisons(indicator.pattern, _written), _spelled)
+    if pattern == indicator.pattern:
+        return indicator
+    return spelled_as(indicator, pattern)
+
+
+def _value_comparisons(key: str, name: str) -> list[str]:
+    """The two comparisons a registry value is named by: its key, and its name under it."""
+    return [
+        f"{_REGISTRY_KEY_PATH} = '{_escape_stix(full_hive(key))}'",
+        f"{_VALUE_NAME_PATH} = '{_escape_stix(name)}'",
+    ]
+
+
 def _onto(edge: Any, stood_in: set[str], stand_in: str) -> Any:
     """A copy of a judge relationship naming the stand-in where it named a declined object."""
     update = {
@@ -670,6 +756,18 @@ def _endpoint_is_readable(operator: str) -> bool:
     return not any(word in operator for word in _UNREADABLE_OPERATORS)
 
 
+def domain_failure(value: Any) -> str:
+    """Why ``value`` is no domain name that could exist, ``""`` when it is one.
+
+    An address passes the host test and is no name: a consumer matching a
+    domain on it matches nothing. It is published as the address it is.
+    """
+    if address_as_a_host(value):
+        return f"{quoted_host_text(str(value).strip())} is an address, not a domain name"
+    # A request's host may carry its port, which is no part of the name.
+    return host_failure(without_port(value))
+
+
 def _endpoint_is_publishable(kind: str, literal: str) -> bool:
     """Whether an export could carry this value at all, whoever wrote it down.
 
@@ -681,7 +779,7 @@ def _endpoint_is_publishable(kind: str, literal: str) -> bool:
     if kind == "url":
         return url_failure(literal) == ""
     if kind == "domain-name":
-        return host_is_public(literal)
+        return domain_failure(literal) == ""
     if kind == "email-addr":
         return email_is_publishable(literal)
     if kind == "file":
@@ -706,7 +804,7 @@ def _endpoint_is_publishable(kind: str, literal: str) -> bool:
 def _host_test_reason(kind: str, literal: str) -> str:
     """The host test's reason where :func:`_endpoint_is_publishable` asks it, else ``""``."""
     if kind == "domain-name":
-        return host_failure(literal)
+        return domain_failure(literal)
     if kind == _ENDPOINT_KIND:
         try:
             ipaddress.ip_address(str(literal).strip().strip("[]"))
@@ -792,7 +890,7 @@ def pattern_problem(pattern: str) -> tuple[str, str] | None:
 
 
 def _judge_indicator_unpublished(
-    indicator: Indicator, rows: Sequence[Any]
+    indicator: Indicator, rows: Sequence[Any], report: Any = None
 ) -> tuple[str, str] | None:
     """Why this judge indicator is not carried, or ``None``: a value it names no row publishes.
 
@@ -814,7 +912,7 @@ def _judge_indicator_unpublished(
         if publishes(row.published) or key not in answers:
             answers[key] = row.published or ""
     for value in asserted_values(indicator.pattern or ""):
-        answer = answers.get((value.kind, _value_key(value.kind, value.value)))
+        answer = answers.get(_row_key(value, answers, report))
         if publishes(answer):
             continue
         said = answer or "no: no row of the report's IOC table names it"
@@ -848,6 +946,24 @@ def _judge_indicator_unpublished(
     if not asserted_values(indicator.pattern or "") and rule_values(indicator.pattern or ""):
         return (UNPUBLISHED_VALUE_CODE, asserts_no_value_sentence(named))
     return None
+
+
+def _row_key(value: Any, held: Collection[tuple[str, str]], report: Any = None) -> tuple[str, str]:
+    """The ``(kind, key)`` among ``held`` that a value a pattern names stands under.
+
+    A registry path may name a key or a value of one, and a pattern that
+    writes it whole as the key does not say which: it is what ``report``
+    records at that path (:func:`kind_as_recorded`), and where ``held`` has
+    no row of that kind, the row of the other kind at the same path.
+    """
+    kind = str(value.kind)
+    if report is not None:
+        kind = kind_as_recorded(report, kind, value.value)
+    key = _value_key(kind, value.value)
+    other = {"registry": "registry_value", "registry_value": "registry"}.get(kind, "")
+    if (kind, key) not in held and (other, key) in held:
+        return (other, key)
+    return (kind, key)
 
 
 def asserts_no_value_sentence(named: str) -> str:
@@ -1072,12 +1188,12 @@ class ExtendedSTIXRenderer:
                     continue
                 if isinstance(moved, Indicator):
                     declined = _judge_indicator_problem(moved) or _judge_indicator_unpublished(
-                        moved, table
+                        moved, table, report
                     )
                     if declined:
                         self.declined.append(declined)
                         continue
-                    carried.append(moved)
+                    carried.append(_as_consumers_match_it(moved, report))
                     continue
                 objects.append(moved)
             self.unlinked = _unlinked_techniques(base_bundle, gone)
@@ -1098,7 +1214,11 @@ class ExtendedSTIXRenderer:
         #    A Benign verdict gets none: the fallback used to mint one on every
         #    run, so the object a Benign export declines above was replaced by
         #    an identical one two steps later.
-        malware_id = None if benign else self._find_malware_id(objects)
+        #    A malware object the export declined is stood in for by the sample's
+        #    own, whatever other malware object the judge wrote: that one is not
+        #    the declined one, and what the judge said of the declined one is
+        #    not said of it.
+        malware_id = None if benign or stood_in else self._find_malware_id(objects)
         # The family the run states (the judge's, else the sandbox's), or none
         # for a placeholder: "Unknown" is no family to export an object for.
         family = stated_family(report.attribution.family)
@@ -1107,13 +1227,17 @@ class ExtendedSTIXRenderer:
 
             # A category the judge states as none names no malware.
             category = None if stated_none(report.malware_category) else report.malware_category
-            malware_name = family or category or "unknown"
+            # The judge's own object named for the family stands for it: the
+            # sample's object is then a variant of it, never a second family.
+            family_id = _malware_named(objects, family) if family else None
+            own_family = family if family_id is None else None
+            malware_name = own_family or category or "unknown"
             malware_obj = Malware(
                 name=str(malware_name),
                 description=f"Sample {report.identity.hashes.sha256}",
                 # Named for the family the run states, it stands for that
                 # family; named for a category or ``unknown``, for this sample.
-                is_family=bool(family),
+                is_family=bool(own_family),
                 malware_types=with_category_types(
                     [report.malware_category] if report.malware_category else [],
                     report.malware_category,
@@ -1122,14 +1246,22 @@ class ExtendedSTIXRenderer:
                 # this object's; a name from the category or ``unknown`` has
                 # none in the record.
                 x_malspark_evidence_refs=(
-                    self._family_refs(report, ledger_order) if family else None
+                    self._family_refs(report, ledger_order) if own_family else None
                 ),
             )
             objects.append(malware_obj)
             malware_id = malware_obj.id
-            if family:
+            if own_family:
                 minted_family_id = malware_obj.id
-        elif malware_id is not None and family and not _names_the_family(objects, family):
+            if family_id is not None:
+                objects.append(
+                    Relationship(
+                        relationship_type="variant-of",
+                        source_ref=malware_id,
+                        target_ref=family_id,
+                    )
+                )
+        elif malware_id is not None and family and _malware_named(objects, family) is None:
             # The judge's malware objects stand for this one sample, and the
             # run states a family: the family's own object is added beside
             # them, and the judge's object, unedited, is a variant of it.
@@ -1462,7 +1594,9 @@ class ExtendedSTIXRenderer:
         The times the judge writes about the run — ``valid_until``,
         ``first_seen``, ``last_seen``, ``start_time``, ``stop_time`` — are not
         carried: nothing in the run's record dates them, and a time the platform
-        cannot ground is not published. A kill-chain phase of a chain the
+        cannot ground is not published. An indicator's ``valid_from`` is
+        ``stamp`` for the same reason, and one the judge wrote is recorded
+        (:func:`_wrote_valid_from`). A kill-chain phase of a chain the
         platform does not know is not carried either. Each is recorded, and the
         judge's own bundle keeps it as written. Returns those records.
         """
@@ -1485,6 +1619,17 @@ class ExtendedSTIXRenderer:
                             f"{named!r} carries {attribute}, a time the run's record does not "
                             "ground, so the export does not carry it; the judge's own bundle "
                             "keeps it as written.",
+                        )
+                    )
+            if getattr(obj, "valid_from", None) is not None:
+                without["valid_from"] = stamp
+                if _wrote_valid_from(obj, stamp):
+                    declined.append(
+                        Declined(
+                            PROPERTY_NOT_CARRIED_CODE,
+                            f"{named!r} carries valid_from, a time the run's record does not "
+                            "ground, so the export states the time the report was built; the "
+                            "judge's own bundle keeps it as written.",
                         )
                     )
             phases = getattr(obj, "kill_chain_phases", None) or []
@@ -1515,18 +1660,22 @@ class ExtendedSTIXRenderer:
         return None
 
 
-def _names_the_family(objects: list[Any], family: str) -> bool:
-    """Whether a malware object in ``objects`` is named for ``family``, whatever its case.
+def _malware_named(objects: list[Any], family: str) -> str | None:
+    """The id of the malware object in ``objects`` named for ``family``, whatever its case.
 
     An object named for the family stands for it as its judge wrote it: one
     with ``is_family: false`` is the judge's answer to the question asked of
     exactly that (``stix.is_family_contradicts_family``), and it stands.
     """
     wanted = family.strip().casefold()
-    return any(
-        getattr(obj, "type", "") == "malware"
-        and str(getattr(obj, "name", "") or "").strip().casefold() == wanted
-        for obj in objects
+    return next(
+        (
+            str(obj.id)
+            for obj in objects
+            if getattr(obj, "type", "") == "malware"
+            and str(getattr(obj, "name", "") or "").strip().casefold() == wanted
+        ),
+        None,
     )
 
 
@@ -1735,6 +1884,19 @@ def _relinked_refs(obj: Any, remap: Mapping[str, str]) -> Any:
     return obj.model_copy(update=update) if update else obj
 
 
+# The time every export states for an object all of them share: STIX lets no
+# object's ``created`` change, and a consumer holding two reports holds the
+# object once. A constant, as the TLP markings' is.
+_SHARED_OBJECT_TIME = datetime(2025, 1, 1, tzinfo=UTC)
+
+
+def _is_shared(obj: Any) -> bool:
+    """Whether every report exports this object under one id: a technique, or the producer."""
+    return getattr(obj, "type", "") == "attack-pattern" or (
+        str(getattr(obj, "id", "")) == PRODUCER_IDENTITY_ID
+    )
+
+
 def _with_stable_ids(
     objects: list[Any],
     sample: str,
@@ -1751,12 +1913,14 @@ def _with_stable_ids(
     every reference to its old id follows it. Relationships are
     derived last, from ends already moved. Two objects that the recipe cannot
     tell apart (two notes, two edges of one type between the same ends) are
-    told apart by their order in the bundle. ``created`` and ``modified`` are
-    ``stamp`` on every object, and so is ``valid_from`` where nobody wrote one:
-    the time the report was built, which the stored report keeps, never the
-    time of the render. A re-rendered report is then the same bundle, and a
-    consumer importing it again holds one object per object. ``renamed``, when
-    given, is filled with ``{the id an object came with: its derived id}``.
+    told apart by their order in the bundle. ``created``, ``modified`` and an
+    indicator's ``valid_from`` are ``stamp``: the time the report was built,
+    which the stored report keeps, never the time of the render. A technique
+    object and the producer's identity are the same object in every report, so
+    their two times are the same in every report (:data:`_SHARED_OBJECT_TIME`).
+    A re-rendered report is then the same bundle, and a consumer importing it
+    again holds one object per object. ``renamed``, when given, is filled with
+    ``{the id an object came with: its derived id}``.
     """
     report = (sample, _stamp_key(stamp))
     used: set[str] = {
@@ -1793,8 +1957,8 @@ def _with_stable_ids(
             update["id"] = remap[old_id]
         for name in ("created", "modified"):
             if name in type(obj).model_fields:
-                update[name] = stamp
-        if "valid_from" in type(obj).model_fields and "valid_from" not in obj.model_fields_set:
+                update[name] = _SHARED_OBJECT_TIME if _is_shared(obj) else stamp
+        if "valid_from" in type(obj).model_fields:
             update["valid_from"] = stamp
         out.append(obj.model_copy(update=update) if update else obj)
     if renamed is not None:
@@ -2003,8 +2167,8 @@ def _relinked(obj: Any, remap: dict[str, str]) -> tuple[Any, str]:
     moved = obj.model_copy(update=update)
     if str(getattr(obj, "relationship_type", "") or "") != "uses" or target not in remap:
         return moved, ""
-    technique = str(getattr(obj, "x_malspark_technique_id", "") or "").strip().upper()
-    return moved, technique or remap[target]
+    # The technique the edge points at, whatever id it is labelled with.
+    return moved, remap[target]
 
 
 def _rejected_pattern_ids(base_bundle: Bundle, remap: dict[str, str]) -> dict[str, str]:
@@ -2262,6 +2426,9 @@ STRING_IOC_KINDS: tuple[str, ...] = (
     "crypto_wallet",
     "other",
 )
+# Every kind the rule may answer with a pattern: the sweep's, and a registry
+# value named under its key, which a sandbox's record or the judge names.
+_PATTERNED_KINDS = (*STRING_IOC_KINDS, "registry_value")
 
 
 # A folder written from a drive (``C:\\``) or a share (``\\\\server\\``).
@@ -2355,7 +2522,7 @@ def _separator_of(directory: str) -> str:
     return "\\" if is_windows_directory(directory) else "/"
 
 
-def indicator_pattern(kind: str, value: str) -> str | None:
+def indicator_pattern(kind: str, value: str, *, value_name: str = "") -> str | None:
     """The STIX pattern for one indicator value, or ``None`` for a kind with none.
 
     The one place in the tree a pattern is written. A path that wrote its own
@@ -2376,23 +2543,25 @@ def indicator_pattern(kind: str, value: str) -> str | None:
     if kind == "url":
         return f"[url:value = '{quoted}']"
     if kind == "domain":
-        return f"[domain-name:value = '{quoted}']"
+        # An address is no domain name: a domain object matches none.
+        return None if address_as_a_host(value) else f"[domain-name:value = '{quoted}']"
     if kind == "email":
         return f"[email-addr:value = '{quoted}']"
     if kind == "mutex":
         return f"[mutex:name = '{quoted}']"
     if kind == "registry":
-        return f"[windows-registry-key:key = '{quoted}']"
+        # STIX 2.1 names a key by its hive's full name.
+        return f"[windows-registry-key:key = '{_escape_stix(full_hive(value))}']"
     if kind == "registry_value":
         # A value is named under its key (STIX ``windows-registry-key`` and
-        # its ``values``): the key and the value's name, one observation.
-        key, _, name = value.rpartition("\\")
+        # its ``values``): the key and the value's name, one observation. The
+        # name begins where the record says, else after the last separator.
+        key, name, whole = registry_record(value, value_name)
+        if not name or whole != value.strip():
+            key, _, name = value.rpartition("\\")
         if not key or not name:
             return None
-        return (
-            f"[windows-registry-key:key = '{_escape_stix(key)}' AND "
-            f"windows-registry-key:values[*].name = '{_escape_stix(name)}']"
-        )
+        return f"[{' AND '.join(_value_comparisons(key, name))}]"
     if kind == "folder":
         # A folder rooted at a drive or a share is a STIX ``directory``; a bare
         # folder name is no path, and has no object.
@@ -2658,6 +2827,23 @@ def reads_as_a_host_in_the_bytes(domain: Any) -> bool:
     return _LAST_LABEL_RE.match(labels[-1]) is not None
 
 
+def _mailbox_host_stands(value: Any, corroborated_by: str) -> bool:
+    """Whether a mailbox read out of the file's bytes names a host after its ``@``.
+
+    A second source that holds the mailbox answers what its capitals leave
+    open: a note writes ``DECRYPT@EXAMPLE.COM`` as readily. A part whose last
+    label is no name the DNS root holds, and a member access
+    (:func:`_spelled_as_code`), stay code whatever holds them.
+    """
+    domain = str(value or "").strip().rsplit("@", 1)[-1]
+    if reads_as_a_host_in_the_bytes(domain):
+        return True
+    if not corroborated_by or _spelled_as_code(domain):
+        return False
+    last = domain.lower().rpartition(".")[2]
+    return reads_as_a_host_in_the_bytes(domain.lower()) and (last == "onion" or last in _KNOWN_TLDS)
+
+
 def path_names_a_file(value: Any) -> bool:
     """Whether this literal names a file rather than a directory or a root.
 
@@ -2703,12 +2889,54 @@ def catalogue_path_reason(value: str) -> str:
     return benign_reason(kind, str(value or "").strip()) if kind is not None else ""
 
 
+# The catalogue's word for a registry row's kind: a key, and a value named under its key.
+_REGISTRY_WORDS = {"registry": "registry key", "registry_value": "registry value"}
+
+
+def catalogue_registry_reason(kind: str, value: Any) -> str:
+    """Why the catalogue calls a registry key or value every Windows host's, or ``""``.
+
+    The analysis route's own test (``stated_host_values.benign_reason``), asked
+    whoever recorded the row and whoever names it: an indicator on such a key
+    matches every Windows host. What the sample wrote under it is a value of
+    its own, named with its key (:func:`registry_value_path`).
+    """
+    from malspark.reporting.stated_host_values import benign_reason, typed_kind
+
+    typed = typed_kind(_REGISTRY_WORDS.get(kind, ""))
+    return benign_reason(typed, str(value or "").strip()) if typed is not None else ""
+
+
+# Beside the refusal of a value every host has: what of it can be the sample's.
+DATA_ALONE_IS_THE_SAMPLE_S = (
+    "every host has its key and its name, and only the data written there can be the sample's"
+)
+
+
+def registry_value_path(key: Any, name: Any) -> str:
+    """A registry value as it is named: the whole path of it (``dedupe.registry_record``)."""
+    return registry_record(key, name)[2]
+
+
+def _catalogue_reason(kind: str, value: str, *, from_strings: bool, shape_asked: bool) -> str:
+    """The catalogue's refusal of one row, or ``""``: a registry row's, and a path's of the text.
+
+    ``shape_asked`` is whether the path's shape already refuses it, which is
+    then its reason.
+    """
+    if kind in REGISTRY_KINDS:
+        return catalogue_registry_reason(kind, value)
+    if kind == "path" and from_strings and not shape_asked:
+        return catalogue_path_reason(value)
+    return ""
+
+
 def _string_path_shape(value: str) -> str:
     """Why a path the string sweep read is not the shape of a file the sample uses, or ``""``.
 
     A build's own path, a bundled runtime's class reference, and a value with
     no listed extension that names no system location (``IOC_FILE_EXTENSIONS``,
-    ``IOC_OS_RESOURCE_PREFIXES``).
+    :func:`_looks_like_real_path`).
     """
     text = str(value or "").strip()
     if COMPILE_ARTIFACT_RE.search(text):
@@ -2929,6 +3157,9 @@ def _evidence_reason(
         from malspark.reporting.stated_host_values import stated_reason, stated_refusal
 
         return None if stated_refusal(stated, verdict) else stated_reason(stated)
+    if kind in REGISTRY_KINDS and catalogue_registry_reason(kind, value):
+        # Every Windows host's, whoever recorded it and whoever names it.
+        return None
     if bound:
         # Never under a Benign verdict, nor one the judge stated no confidence
         # for, as a value only a recovering tool read (``_emulation_admits``).
@@ -2944,7 +3175,7 @@ def _evidence_reason(
         token = distinctive_user_agent_token(value) if kind == "user_agent" else ""
         # A browser-shaped one is published for the token the browsers do not send.
         return f"{bound}; {carries_its_own_token(token)}" if token else bound
-    if unattributed and kind in HOST_KINDS:
+    if unattributed and kind in ASKED_HOST_KINDS:
         # A host row no process of the sample's tree made is not its
         # observation: it is published only on the judge's keep against that fact.
         return _kept_with_the_fact(kept_by, unattributed)
@@ -2966,7 +3197,7 @@ def _evidence_reason(
             return _kept_by_a_model(kept_by)
         source = "strings"
     if kind == "domain":
-        if not host_is_public(value):
+        if domain_failure(value):
             return None
         if in_published_url and host_rides_a_url(value):
             return f"the host of {in_published_url}, which this run publishes"
@@ -2999,7 +3230,7 @@ def _evidence_reason(
         # A URL on an address answers as the address does: never on a public
         # resolver, and on an address the sandbox did not attribute to the
         # sample's tree only when the judge kept it.
-        if is_public_resolver(host.strip("[]")):
+        if is_public_resolver(host.strip("[]")) or _on_an_unpublished_address(value, source):
             return None
         if unattributed and host_is_public(host):
             return _kept_with_the_fact(kept_by, unattributed, kept_address) or _recovered_and_held(
@@ -3018,10 +3249,9 @@ def _evidence_reason(
         # more than one the judge asserted: whether its domain part reads as a
         # host at all. The capitalisation in a byte image is the program's own,
         # and an attribute access capitalises what it reaches into.
-        if str(source or "").strip().lower() in (
-            "",
-            "strings",
-        ) and not reads_as_a_host_in_the_bytes(str(value).rsplit("@", 1)[-1]):
+        if str(source or "").strip().lower() in ("", "strings") and not _mailbox_host_stands(
+            value, corroborated_by
+        ):
             return None
     if kind == "path" and not path_names_a_file(value):
         return None
@@ -3052,7 +3282,7 @@ def _evidence_reason(
     # behaviour a detection rule reads, not a value a blocklist or the /iocs
     # feed matches on, and STIX has no pattern this export writes for one. The
     # rule answers it — no — rather than leaving it to whichever path asks.
-    if kind not in STRING_IOC_KINDS or indicator_pattern(kind, value) is None:
+    if kind not in _PATTERNED_KINDS or indicator_pattern(kind, value) is None:
         return None
     if str(source or "").strip().lower() not in ("", "strings"):
         return str(source)
@@ -3087,15 +3317,16 @@ def _published_url_hosts(report: Any) -> dict[str, tuple[str, str]]:
     for row in (_field(network, "urls") or []) if network is not None else []:
         url = str(_field(row, "url") or "").strip()
         source = str(_field(row, "source") or "strings")
-        if url and (
-            indicator_publish_reason(
+        # The answer the URL's own row prints, a value the launch supplied among it.
+        if url and publishes(
+            publish_answer(
                 "url",
                 url,
                 source,
                 _host_reputation(report, url_host(url)),
+                report=report,
                 **{**emulation_kwargs(report, "url", url), "verdict": stated_verdict(report)},
             )
-            is not None
         ):
             _carry(url, source)
     judged = [
@@ -3138,7 +3369,16 @@ def _kept_with_the_fact(kept_by: str, unattributed: str, kept_address: str = "")
 JUDGE_KEPT_WHEN_TOLD = "the judge when asked with the sandbox's fact"
 # The same keep of a URL the judge named itself, answered about its host.
 JUDGE_KEPT_WHEN_TOLD_OF_ITS_HOST = "the judge when asked with its host's fact"
-_JUDGE_KEPT_WHEN_TOLD = frozenset({JUDGE_KEPT_WHEN_TOLD, JUDGE_KEPT_WHEN_TOLD_OF_ITS_HOST})
+# The keep of a registry value whose key the judge named, answered about the
+# values the sandbox recorded under that key.
+JUDGE_KEPT_WHEN_TOLD_OF_ITS_KEY = "the judge when asked with the facts of the values under its key"
+_JUDGE_KEPT_WHEN_TOLD = frozenset(
+    {
+        JUDGE_KEPT_WHEN_TOLD,
+        JUDGE_KEPT_WHEN_TOLD_OF_ITS_HOST,
+        JUDGE_KEPT_WHEN_TOLD_OF_ITS_KEY,
+    }
+)
 # Why a judge's keep of such a value publishes nothing, by what the run summary
 # records: the question first raised by the judge's last answer, with no turn
 # left to ask it; or no question recorded at all (a report stored before the
@@ -3150,6 +3390,9 @@ JUDGE_QUESTION_NOT_RECORDED = "no question with this fact is recorded for this r
 # The same keep in a run whose stored ``validation.feedback`` is ``record_only``:
 # no finding was put to the judge, so no turn was missing either.
 JUDGE_NOT_ASKED_WITH_THE_FACT = "the judge was not asked about it with this fact"
+
+# A value past the ones a question about its key names.
+KEY_QUESTION_LEFT_IT_OUT = "the question about that key did not name this value"
 
 # The states the run summary gives a judge's keep of such a value.
 FACT_ANSWERED = "answered"
@@ -3172,19 +3415,23 @@ def _judge_answered_the_fact(report: Any, subject: str) -> str:
     answer (``asked: "false"``), :data:`FACT_NOT_ASKED` for that row in a run
     whose stored ``validation.feedback`` is ``record_only``, where nothing was
     asked at all, and :data:`FACT_NOT_RECORDED` when no question about it is
-    recorded. Read from the run summary being rendered, never from the live
+    recorded. A stored subject naming a registry key by its hive's short name is
+    the question about that key. Read from the run summary being rendered, never from the live
     settings: a stored run is exported again later.
     """
     from malspark.pipeline.validation import UNATTRIBUTED_INDICATOR_CODE
 
+    subject = _subject_as_keyed(subject)
     summary = _field(report, "run_summary")
     validation = summary.get("validation") if isinstance(summary, dict) else None
-    rows = [
-        row
+    asked = [
+        (_subject_as_keyed(str(row.get("subject") or "")), row)
         for row in (validation.get("unresolved") if isinstance(validation, dict) else None) or []
-        if isinstance(row, dict)
-        and row.get("code") == UNATTRIBUTED_INDICATOR_CODE
-        and str(row.get("subject") or "") == subject
+        if isinstance(row, dict) and row.get("code") == UNATTRIBUTED_INDICATOR_CODE
+    ]
+    # A run stored its subjects in one case where a value now keeps its own.
+    rows = [row for held, row in asked if held == subject] or [
+        row for held, row in asked if held == subject.lower()
     ]
     if any(
         str(row.get("answered") or "") == "true" and str(row.get("asked") or "") != "false"
@@ -3198,6 +3445,16 @@ def _judge_answered_the_fact(report: Any, subject: str) -> str:
             return FACT_NOT_ASKED
         return FACT_ASKED_TOO_LATE
     return FACT_NOT_RECORDED
+
+
+def _subject_as_keyed(subject: str) -> str:
+    """A question's subject with a registry path under the key it has now, one kind for all.
+
+    One path is one question, whether the pattern asked about wrote it as a
+    key or as a value of one.
+    """
+    kind, _, value = subject.partition(":")
+    return f"registry:{_value_key(kind, value)}" if kind in REGISTRY_KINDS else subject
 
 
 def question_subject(kind: str, key: str) -> str:
@@ -3217,7 +3474,13 @@ def question_subject(kind: str, key: str) -> str:
 
 
 def _the_judge_s_keep(
-    report: Any, kind: str, key: str, said: dict[str, str], *, what: str = "it"
+    report: Any,
+    kind: str,
+    key: str,
+    said: dict[str, str],
+    *,
+    what: str = "it",
+    its_key: str = "",
 ) -> dict[str, str]:
     """``said`` with the judge's keep standing only on its answer to the sandbox's fact.
 
@@ -3228,6 +3491,8 @@ def _the_judge_s_keep(
     names. Every other keep passes through. The answer is read under the
     subject the question named (:func:`question_subject`): a URL's is its
     host's, and a URL kept so is named as kept with its host's fact.
+    ``its_key`` is the key of a registry value the judge named by its key
+    alone: the question asked about that key is then the value's.
     """
     if not said.get("unattributed") or said.get("untold"):
         # No fact to ask about, or the row already carries the answer (a URL
@@ -3241,11 +3506,13 @@ def _the_judge_s_keep(
         return said
     others = [by for by in kept if not by.startswith("the judge")]
     out = dict(said)
-    subject = question_subject(kind, key)
+    subject = question_subject("registry", its_key) if its_key else question_subject(kind, key)
     state = _judge_answered_the_fact(report, subject)
     if state == FACT_ANSWERED:
         own = subject == f"{kind}:{key}"
         told = JUDGE_KEPT_WHEN_TOLD if own else JUDGE_KEPT_WHEN_TOLD_OF_ITS_HOST
+        if its_key:
+            told = JUDGE_KEPT_WHEN_TOLD_OF_ITS_KEY
         out["kept_by"] = ", ".join([told, *others])
     else:
         out["kept_by"] = ", ".join(others)
@@ -3257,8 +3524,135 @@ def _the_judge_s_keep(
     return out
 
 
+# How many of the values recorded under one key a question names: one it does
+# not name is not asked about, and the question says how many those are.
+_VALUES_ASKED = 20
+
+
+def _key_form(key: Any) -> str:
+    """A key in the one form its spellings share: no hive, one case, the 32-bit copy as the key.
+
+    A judge writes the plain key (``HKCU\\...\\Run``) for a value the sandbox
+    recorded under the guest user's own hive or in the 32-bit copy.
+    """
+    from malspark.reporting.stated_host_values import _hiveless
+
+    return _hiveless(full_hive(key))
+
+
+def _untold_under(report: Any, key: str) -> list[tuple[str, RegistryPlace]]:
+    """``(value key, value)`` of each value under ``key`` that is not the sample's tree's own."""
+    index = _sandbox_host_index(report)
+    return [
+        (one, value)
+        for one, value in _values_under_keys(report).get(_key_form(key), {}).items()
+        if index.get(("registry_value", one))
+    ]
+
+
+def _values_under_keys(report: Any) -> dict[str, dict[str, RegistryPlace]]:
+    """``{key: {value key: value}}`` for each named value the sandbox recorded being written.
+
+    Each key in the form its spellings share (:func:`_key_form`).
+    """
+
+    def _build() -> dict[str, dict[str, RegistryPlace]]:
+        out: dict[str, dict[str, RegistryPlace]] = {}
+        wrote = [
+            (_field(mod, "key"), _field(mod, "value_name"))
+            for mod in _field(_field(report, "dynamic"), "registry_mods") or []
+            if _field(mod, "operation") in ("create", "modify")
+        ]
+        wrote += [
+            (_field(mech, "target"), _field(mech, "value_name"))
+            for mech in _field(report, "persistence") or []
+            if _field(mech, "kind") == "registry_run"
+        ]
+        for at, name in wrote:
+            if at and name:
+                value = RegistryPlace("registry_value", *registry_record(at, name))
+                under = out.setdefault(_key_form(value.key), {})
+                under.setdefault(_value_key("registry_value", value.path), value)
+        return out
+
+    return _memo(report, "values_under_keys", _build)  # type: ignore[no-any-return]
+
+
+def _judge_s_key_of(report: Any, key: str) -> str:
+    """The key every host has that the judge named and the value of ``key`` stands under, or ``""``.
+
+    The first one the judge was asked about and kept, where several of its
+    spellings name that key, else the first.
+    """
+
+    def _build() -> dict[str, list[str]]:
+        named: dict[str, list[str]] = {}
+        for item in _judge_items(report):
+            value = str(_field(item, "value") or "")
+            if _field(item, "kind") == "registry" and catalogue_registry_reason("registry", value):
+                named.setdefault(_key_form(value), []).append(_value_key("registry", value))
+        return named
+
+    def _forms() -> dict[str, str]:
+        held = _values_under_keys(report)
+        return {one: form for form, values in held.items() for one in values}
+
+    named: dict[str, list[str]] = _memo(report, "judge_s_catalogue_keys", _build)
+    if not named:
+        return ""
+    forms: dict[str, str] = _memo(report, "forms_of_the_values", _forms)
+    keys = named.get(forms.get(key, ""), [])
+    for one in keys if len(keys) > 1 else ():
+        if _judge_answered_the_fact(report, question_subject("registry", one)) == FACT_ANSWERED:
+            return one
+    return keys[0] if keys else ""
+
+
+def _fact_of_the_values_under(report: Any, key: str) -> str:
+    """What the judge is told of a key every host has: the values written under it, by name.
+
+    ``""`` where every value the sandbox recorded under it is the sample's own
+    or none is recorded: the key itself is no indicator, and each such value
+    has its own row. Else the values no record attributes to the sample's
+    tree, by their names and with why, the first :data:`_VALUES_ASKED` of them,
+    and by the key the sandbox recorded where that is spelled otherwise (another
+    hive's, or the 32-bit copy).
+    """
+    untold = _untold_under(report, key)
+    if not untold:
+        return ""
+    index = _sandbox_host_index(report)
+    by_why: dict[tuple[str, str], list[str]] = {}
+    for one, value in untold[:_VALUES_ASKED]:
+        same = _value_key("registry", value.key) == _value_key("registry", key)
+        under = "it" if same else f"'{value.key}'"
+        why = index[("registry_value", one)]
+        by_why.setdefault((under, why), []).append(f"'{value.name}'")
+    parts = [
+        f"the sandbox recorded the value{'s' if len(names) > 1 else ''} {' and '.join(names)} "
+        f"written under {under} and {why}"
+        for (under, why), names in by_why.items()
+    ]
+    left = len(untold) - _VALUES_ASKED
+    if left > 0:
+        parts.append(f"{left} more values under it are not named here and are not asked about")
+    own = len(_values_under_keys(report)[_key_form(key)]) - len(untold)
+    if own:
+        parts.append(
+            f"a process of the sample's process tree wrote {own} other "
+            f"value{'s' if own > 1 else ''} under it"
+        )
+    return "; ".join(parts)
+
+
 def sandbox_facts_for_the_judge(
-    network: Any, dynamic: Any = None, persistence: Any = None, sample: Any = None
+    network: Any,
+    dynamic: Any = None,
+    persistence: Any = None,
+    sample: Any = None,
+    *,
+    ledger: Iterable[Any] | None = None,
+    cited: Iterable[str] = (),
 ) -> Any:
     """``(kind, value) -> fact`` for the judge's question, or ``None`` with no sandbox block.
 
@@ -3269,10 +3663,18 @@ def sandbox_facts_for_the_judge(
     tree has its fact too (:func:`sandbox_host_kwargs`), when it is a value
     the rule could publish at all (:func:`_host_value_could_publish`): the same
     keep, against the same kind of fact, decides it. A Run key one of the
-    run's ``persistence`` mechanisms names is that mechanism's row
-    (:func:`persistence_run_keys`) and is not asked about. ``sample`` is the
+    run's ``persistence`` mechanisms names answers for the processes that
+    wrote it like any other, and a key every Windows host has for the values
+    written under it (:func:`_fact_of_the_values_under`). A file, a digest, a
+    key, a mutex or a mailbox no record is of, which the sandbox's records or an
+    entry of ``ledger`` only mention (a command line, a read, another
+    process's record), has that as its fact (:func:`_only_mentioned`), and so
+    has one held by an entry that could confirm it and no claim cites:
+    ``cited`` holds the ids the run's claims cite, as the publish rule reads
+    them once the report is built. ``sample`` is the
     routed identity (``file_name``, ``sha256``) the sample's process tree is
     found by (:func:`sample_process_tree`); without it no process is the sample's.
+    Its ``digests`` are what else the run holds the sample by.
     Read from the blocks the report will be built from, before the judge's
     verdict exists, so nothing about the judge's own keep is in it. The
     lookups are built once here, so asking about every value of a bundle reads
@@ -3283,31 +3685,45 @@ def sandbox_facts_for_the_judge(
     from types import SimpleNamespace
 
     known = sample if isinstance(sample, Mapping) else {}
+    own = _own_digests(known, dynamic)
     identity = {
         "file_name": str(known.get("file_name") or ""),
         "hashes": {"sha256": str(known.get("sha256") or "")},
     }
     facts = SimpleNamespace(
-        network=network, dynamic=dynamic, identity=identity, judge_indicators=[], run_summary={}
+        network=network,
+        dynamic=dynamic,
+        persistence=persistence,
+        identity=identity,
+        judge_indicators=[],
+        run_summary={},
     )
     with one_reading(facts):
         reading = _READING.get()
         _network_index(facts)
         host_index = _sandbox_host_index(facts)
-    run_keys = persistence_run_keys(persistence)
+    entries = list(ledger or ())
+    claimed = frozenset(str(one) for one in cited)
 
     def _fact(kind: str, value: str) -> str:
         try:
-            if kind in HOST_KINDS:
-                if not _host_value_could_publish(kind, value):
-                    return ""
-                if kind == "registry" and str(value or "").strip().lower() in run_keys:
-                    return ""
-                return host_index.get((kind, _value_key(kind, value))) or ""
-            # The network rows through the reading the lookups were built in.
+            # Every row through the reading the lookups were built in.
             token = _READING.set(reading)
             try:
-                return str(sandbox_row_kwargs(facts, kind, value).get("unattributed") or "")
+                if kind not in ASKED_HOST_KINDS:
+                    return str(sandbox_row_kwargs(facts, kind, value).get("unattributed") or "")
+                if kind == "hash" and value.strip().lower() in own:
+                    # The sample's own digest is its identity, whatever holds it.
+                    return ""
+                kind = kind_as_recorded(facts, kind, value)
+                if kind == "registry" and catalogue_registry_reason(kind, value):
+                    return _fact_of_the_values_under(facts, value)
+                if not _host_value_could_publish(kind, value):
+                    return ""
+                why = _host_fact(host_index, kind, value)
+                if why is not None:
+                    return why
+                return _mentioned_in_the_run(facts, entries, claimed, kind, value)
             finally:
                 _READING.reset(token)
         except Exception as exc:  # noqa: BLE001 — a fact not read asks nothing
@@ -3317,17 +3733,24 @@ def sandbox_facts_for_the_judge(
     return _fact
 
 
-def persistence_run_keys(mechanisms: Any) -> dict[str, str]:
-    """``{folded key: key}`` for each Run key a persistence mechanism names.
+def _own_digests(known: Mapping[str, Any], dynamic: Any) -> frozenset[str]:
+    """Every digest the run holds of the sample, lower case: what no question is asked about.
 
-    Such a key is that mechanism's row, answered as a persistence record
-    (``builder.build_consolidated_iocs``), never as the sandbox's write.
+    The routed SHA-256, the digests the identity tools gave (``digests``), and
+    those of a file the sandbox recorded whose record holds one of them.
     """
-    return {
-        str(_field(mech, "target")).strip().lower(): _field(mech, "target")
-        for mech in mechanisms or []
-        if _field(mech, "kind") == "registry_run" and str(_field(mech, "target") or "").strip()
-    }
+    own = {str(known.get("sha256") or ""), *(str(one) for one in known.get("digests") or ())}
+    own = {one.strip().lower() for one in own if one.strip()}
+    for op in _field(dynamic, "file_operations") or []:
+        if isinstance(op, Mapping):
+            held = {str(op.get(name) or "").strip().lower() for name in _DIGEST_FIELDS} - {""}
+            if held & own:
+                own |= held
+    return frozenset(own)
+
+
+# The digests a record of a file names it by.
+_DIGEST_FIELDS = ("md5", "sha1", "sha256", "sha512")
 
 
 def _host_value_could_publish(kind: str, value: str) -> bool:
@@ -3342,7 +3765,11 @@ def _host_value_could_publish(kind: str, value: str) -> bool:
         return path_names_a_file(value)
     if kind == "hash":
         return _is_a_whole_digest(value)
-    return kind in STRING_IOC_KINDS and indicator_pattern(kind, value) is not None
+    if kind == "email":
+        return email_is_publishable(value)
+    if kind in REGISTRY_KINDS and catalogue_registry_reason(kind, value):
+        return False
+    return kind in _PATTERNED_KINDS and indicator_pattern(kind, value) is not None
 
 
 def _recovery_refusal(recovered: str, verdict: Any, host: str) -> str:
@@ -3793,6 +4220,10 @@ HOST_FOUND_UNDECIDED = (
 HOST_FOUND_UNSETTLED = "could not place {numbers} in or outside the sample's process tree"
 HOST_FOUND_IN_TREE = "matched {numbers} to {which} of the sample's process tree"
 HOST_FOUND_OUTSIDE = "matched {numbers} to {which} outside the sample's process tree"
+# Where the listing names no process of the sample, being listed places nothing.
+HOST_FOUND_NO_SAMPLE = (
+    "matched {numbers} to {which} and found no process of the sample in the process list it read"
+)
 HOST_FOUND_DISPUTED = "matched {numbers} to {who} whose lineage the report's two facts dispute"
 HOST_FOUND_NAME_OUTSIDE = "matched the process {names} to no process of the sample's process tree"
 # A number a record of a further detonation names where no process list the
@@ -3806,7 +4237,10 @@ HOST_LISTING = "the process list it read"
 # The field a record names its writer's number under, as the sentence names it.
 _PID_FIELD_WORDS = {"pid": "pid", "pids": "pid", "process_id": "process id"}
 # The host kinds that answer for the process that made them.
-HOST_KINDS = frozenset({"hash", "path", "registry", "mutex"})
+HOST_KINDS = frozenset({"hash", "path", "registry", "registry_value", "mutex"})
+# The kinds the judge is asked about with a host record's fact: a mailbox is no
+# record of its own, and a record may mention one.
+ASKED_HOST_KINDS = HOST_KINDS | {"email"}
 # Why a host row the sandbox recorded is not published on its own: the guest
 # writes temporary files, zone keys and mutexes under every process, the
 # sample's included, and only the judge's indicator says which of them mark
@@ -3913,6 +4347,11 @@ def _not_the_sample_s(record: Any, trees: ProcessTrees, did: str, unlisted: str 
     )
 
 
+def _names_the_sample(trees: ProcessTrees) -> bool:
+    """Whether a listing names any process of the sample, or one that may be its."""
+    return any(tree.pids or tree.unsettled or tree.disputed for tree in trees.by_task.values())
+
+
 def _host_findings(records: list[Any], trees: ProcessTrees, unlisted: str = "") -> list[str]:
     """What the rule found for each number ``records`` name, one phrase per kind of finding.
 
@@ -3980,7 +4419,8 @@ def _host_findings(records: list[Any], trees: ProcessTrees, unlisted: str = "") 
             found.append(HOST_FOUND_IN_TREE.format(numbers=numbers, which=which))
         elif place == WRITER_OUTSIDE:
             which = "a listed process" if one else "listed processes"
-            found.append(HOST_FOUND_OUTSIDE.format(numbers=numbers, which=which))
+            said = HOST_FOUND_OUTSIDE if _names_the_sample(trees) else HOST_FOUND_NO_SAMPLE
+            found.append(said.format(numbers=numbers, which=which))
         elif place == WRITER_DISPUTED:
             found.append(HOST_FOUND_DISPUTED.format(numbers=numbers, who=who or "a process"))
     return found
@@ -4002,6 +4442,154 @@ def _host_unattributed(
     if not found:
         return HOST_ROW_NONE_FOUND.format(did=did)
     return HOST_ROW_NOT_PLACED.format(did=did, found=" and ".join(f"it {f}" for f in found))
+
+
+class _Placer:
+    """Each detonation's process tree, and what it says of a sandbox record's process.
+
+    One reading of the report's process listings for every question that asks
+    whose a record is: the host rows' (:func:`_sandbox_host_index`) and the
+    second source's (:func:`_corroborating_values`, :func:`second_source_reads`).
+    """
+
+    def __init__(self, report: Any) -> None:
+        from malspark.reporting.ledger_projection import FIRST_DETONATION
+
+        dynamic = _field(report, "dynamic")
+        identity = _field(report, "identity")
+        self._named = str(_field(identity, "file_name") or "")
+        self._sha256 = str(_field(_field(identity, "hashes"), "sha256") or "")
+        kept = _field(dynamic, "detonation_trees") or {}
+        self._first = FIRST_DETONATION
+        self.listings: dict[str, list[Any]] = {
+            FIRST_DETONATION: list(_field(dynamic, "process_tree") or []),
+            **{str(name): list(nodes or []) for name, nodes in kept.items()},
+        }
+        # A report that carries no ``detonation_trees`` places every record in
+        # the job's own, as it was written.
+        self._apart = bool(kept)
+        self._trees: dict[str, ProcessTrees] = {}
+        self._images: dict[str, dict[str, bool]] = {}
+
+    def unlisted(self, detonation: str) -> str:
+        """``detonation`` where it is a further one whose tree lists no process, else ``""``."""
+        if detonation == self._first or self.listings.get(detonation):
+            return ""
+        return detonation
+
+    def tree(self, detonation: str) -> ProcessTrees:
+        if detonation not in self._trees:
+            self._trees[detonation] = sample_process_trees(
+                self.listings.get(detonation, []), self._named, self._sha256
+            )
+        return self._trees[detonation]
+
+    def marks(self, record: Any) -> list[str]:
+        """The detonations a record is placed in: the ones it was observed in, else the job's."""
+        from malspark.reporting.detonation_marks import detonation_named
+        from malspark.reporting.ledger_projection import marks_of
+
+        try:
+            marks = marks_of(record)
+        except ValueError:
+            # A mark of no detonation's form names none: the job's own.
+            marks = []
+        stated = [
+            (detonation_named(one.detonation) if self._apart else "") or self._first
+            for one in marks
+        ]
+        return list(dict.fromkeys(stated)) or [self._first]
+
+    def why(self, record: Any, mark: str, did: str) -> str | None:
+        return _not_the_sample_s(record, self.tree(mark), did, self.unlisted(mark))
+
+    def outside(self, record: Mapping[str, Any], mark: str) -> bool:
+        """Whether every process ``record`` numbers is a listed one outside the tree.
+
+        A listing that names no process of the sample places nothing outside it.
+        """
+        from malspark.schemas.sandbox_report import WRITER_OUTSIDE
+
+        task = str(record.get("task") or "") or None
+        pids = record.get("pids") or []
+        trees = self.tree(mark)
+        return (
+            bool(pids)
+            and _names_the_sample(trees)
+            and all(trees.place(pid, task) == WRITER_OUTSIDE for pid in pids)
+        )
+
+    def is_the_sample_s(self, record: Any, marks: Sequence[str] = ()) -> bool:
+        """Whether a process of the sample's tree made ``record``, in any detonation it is of."""
+        return any(self.why(record, mark, "recorded") == "" for mark in marks or self.marks(record))
+
+    def made_by(self, process: Any, marks: Sequence[str] = ()) -> bool:
+        """Whether the process a view names, by its image or its number, is the sample's.
+
+        An image names every listed process of that name: a common one
+        (``svchost.exe``) is the sample's only where each of them is in its
+        tree, in a detonation the record is of. A name no process list holds is
+        read as any record's (:func:`_not_the_sample_s`).
+        """
+        record = _made_by(process)
+        if "process" not in record:
+            return self.is_the_sample_s(record, marks)
+        name = _last_component(record["process"]).lower()
+        listed = [self._of_the_tree(mark).get(name) for mark in marks or (self._first,)]
+        if not any(found is not None for found in listed):
+            return self.is_the_sample_s({"process": name}, marks)
+        return any(bool(found) for found in listed)
+
+    def _of_the_tree(self, detonation: str) -> dict[str, bool]:
+        """Each listed image, lower case, with whether every process of it is of the tree."""
+        if detonation not in self._images:
+            images: dict[str, bool] = {}
+            for node in self._nodes(detonation):
+                name = _last_component(_field(node, "name")).lower()
+                if name:
+                    # A listed process without a number is known by its name alone.
+                    own = (
+                        self._is_of_the_tree(node, detonation)
+                        if _field(node, "pid") not in (None, "")
+                        else self.is_the_sample_s({"process": name}, (detonation,))
+                    )
+                    images[name] = images.get(name, True) and own
+            self._images[detonation] = images
+        return self._images[detonation]
+
+    def _nodes(self, detonation: str) -> Iterator[Any]:
+        stack = list(self.listings.get(detonation, []))
+        while stack:
+            node = stack.pop()
+            stack.extend(_field(node, "children") or [])
+            yield node
+
+    def _is_of_the_tree(self, node: Any, detonation: str) -> bool:
+        record = {"pid": _field(node, "pid"), "task": _field(node, "task")}
+        return self.is_the_sample_s(record, (detonation,))
+
+    def images(self) -> list[str]:
+        """The image of each process of the sample's tree, in every detonation, as listed."""
+        return [
+            str(_field(node, "name") or "")
+            for detonation in self.listings
+            for node in self._nodes(detonation)
+            if self._is_of_the_tree(node, detonation)
+        ]
+
+
+def _placer(report: Any) -> _Placer:
+    placer: _Placer = _memo(report, "placer", lambda: _Placer(report))
+    return placer
+
+
+def _last_component(path: Any) -> str:
+    return re.split(r"[\\/]", str(path or "").strip())[-1]
+
+
+# The kind a sandbox's path is also looked up under by its last component, for
+# a judge's indicator that names a file by its name alone.
+_FILE_NAME = "file name"
 
 
 def _sandbox_host_index(report: Any) -> dict[tuple[str, str], str]:
@@ -4030,41 +4618,15 @@ def _sandbox_host_index(report: Any) -> dict[tuple[str, str], str]:
     written. In a launched
     detonation the launcher is not the sample: neither the submitted file nor
     the sandbox's mark names it, so a record of its process is placed outside
-    the sample's tree.
+    the sample's tree. A written path is also held under its last component
+    (:data:`_FILE_NAME`), over every record of a file of that name.
     """
-    from malspark.reporting.detonation_marks import detonation_named
-    from malspark.reporting.ledger_projection import FIRST_DETONATION, marks_of
 
     def _build() -> dict[tuple[str, str], str]:
         dynamic = _field(report, "dynamic")
-        if dynamic is None:
+        if dynamic is None and not _field(report, "persistence"):
             return {}
-        identity = _field(report, "identity")
-        named = str(_field(identity, "file_name") or "")
-        sha256 = str(_field(_field(identity, "hashes"), "sha256") or "")
-        kept = _field(dynamic, "detonation_trees") or {}
-        listings: dict[str, list[Any]] = {
-            FIRST_DETONATION: list(_field(dynamic, "process_tree") or []),
-            **{str(name): list(nodes or []) for name, nodes in kept.items()},
-        }
-        # A report that carries no ``detonation_trees`` places every record in
-        # the job's own, as it was written.
-        apart = bool(kept)
-        trees: dict[str, ProcessTrees] = {}
-
-        def _unlisted(detonation: str) -> str:
-            """``detonation`` where it is a further one whose tree lists no process, else ``""``."""
-            if detonation == FIRST_DETONATION or listings.get(detonation):
-                return ""
-            return detonation
-
-        def _tree(detonation: str) -> ProcessTrees:
-            if detonation not in trees:
-                trees[detonation] = sample_process_trees(
-                    listings.get(detonation, []), named, sha256
-                )
-            return trees[detonation]
-
+        placer = _placer(report)
         held: dict[tuple[str, str], tuple[str, list[str | None]]] = {}
         # The records of each value, by the detonation each is placed in.
         placed: dict[tuple[str, str], dict[str, list[Any]]] = {}
@@ -4073,20 +4635,13 @@ def _sandbox_host_index(report: Any) -> dict[tuple[str, str], str]:
             text = str(value or "").strip()
             if not text:
                 return
-            key = (kind, _value_key(kind, text))
+            # A bare name says no system, and Windows, whose names fold, made most.
+            folded = text.lower() if kind == _FILE_NAME else _value_key(kind, text)
+            key = (kind, folded)
             _did, whys = held.setdefault(key, (did, []))
-            try:
-                marks = marks_of(record)
-            except ValueError:
-                # A mark of no detonation's form names none: the job's own.
-                marks = []
-            stated = [
-                (detonation_named(one.detonation) if apart else "") or FIRST_DETONATION
-                for one in marks
-            ]
-            for mark in dict.fromkeys(stated) or [FIRST_DETONATION]:
+            for mark in placer.marks(record):
                 placed.setdefault(key, {}).setdefault(mark, []).append(record)
-                whys.append(_not_the_sample_s(record, _tree(mark), did, _unlisted(mark)))
+                whys.append(placer.why(record, mark, did))
 
         for op in list(_field(dynamic, "file_operations") or []):
             if not isinstance(op, dict):
@@ -4094,11 +4649,29 @@ def _sandbox_host_index(report: Any) -> dict[tuple[str, str], str]:
             if op.get("operation") == "write":
                 _put("hash", op.get("sha256"), op, "wrote")
                 _put("path", op.get("path"), op, "wrote")
+                _put(_FILE_NAME, _last_component(op.get("path")), op, "wrote")
             elif op.get("operation") == "mutex":
                 _put("mutex", op.get("name"), op, "created")
+
+        def _put_registry(at: Any, name: Any, writers: dict[str, Any]) -> None:
+            # A value's record says who wrote under its key as well.
+            under, called, path = registry_record(at, name)
+            if called:
+                _put("registry_value", path, writers, "wrote")
+                _put("registry", under, writers, "wrote")
+            else:
+                _put(kind_as_recorded(report, "registry", at), at, writers, "wrote")
+
         for mod in list(_field(dynamic, "registry_mods") or []):
             if _field(mod, "operation") in ("create", "modify"):
-                _put("registry", _field(mod, "key"), {"pids": _field(mod, "pids")}, "wrote")
+                writers = {"pids": _field(mod, "pids")}
+                _put_registry(_field(mod, "key"), _field(mod, "value_name"), writers)
+        for mech in _field(report, "persistence") or []:
+            # A Run key a persistence mechanism names answers for its writer
+            # as the sandbox's own record of the key does.
+            if _field(mech, "kind") == "registry_run":
+                writers = {"pids": _field(mech, "pids") or []}
+                _put_registry(_field(mech, "target"), _field(mech, "value_name"), writers)
         out: dict[tuple[str, str], str] = {}
         for key, (did, whys) in held.items():
             if "" in whys:
@@ -4107,7 +4680,7 @@ def _sandbox_host_index(report: Any) -> dict[tuple[str, str], str]:
             definite = next((why for why in whys if why), None)
             out[key] = definite or " and ".join(
                 dict.fromkeys(
-                    _host_unattributed(records, _tree(mark), did, _unlisted(mark))
+                    _host_unattributed(records, placer.tree(mark), did, placer.unlisted(mark))
                     for mark, records in placed[key].items()
                 )
             )
@@ -4117,7 +4690,23 @@ def _sandbox_host_index(report: Any) -> dict[tuple[str, str], str]:
     return index
 
 
-def sandbox_host_kwargs(report: Any, kind: str, value: str) -> dict[str, str]:
+def _host_fact(index: Mapping[tuple[str, str], str], kind: str, value: str) -> str | None:
+    """What the sandbox's records say of a host value the judge names (:func:`_sandbox_host_index`).
+
+    A file named by its name alone is every recorded file of that name: the
+    sample's where one of them is, else another's for the reason they give.
+    A registry path is asked under the kind it is recorded as
+    (:func:`kind_as_recorded`). ``None`` where no record holds it.
+    """
+    why = index.get((kind, _value_key(kind, value)))
+    if why is None and kind == "path" and _last_component(value) == value.strip():
+        why = index.get((_FILE_NAME, value.strip().lower()))
+    return why
+
+
+def sandbox_host_kwargs(
+    report: Any, kind: str, value: str, *, by_name: bool = False
+) -> dict[str, str]:
     """``unattributed``, ``kept_by`` and ``untold`` for a host value the sandbox recorded.
 
     Empty for a value the sandbox did not record. A host row is published
@@ -4126,18 +4715,46 @@ def sandbox_host_kwargs(report: Any, kind: str, value: str) -> dict[str, str]:
     and a value no record attributes is the judge's only by its answer to the
     question that told it that fact, exactly as an unattributed flow is
     (:func:`_the_judge_s_keep`). The sandbox's own record of the value is never
-    its second source.
+    its second source. ``by_name`` asks a file named by its name alone, as a
+    judge's indicator may, of every recorded file of that name
+    (:func:`_host_fact`).
     """
     if kind not in HOST_KINDS:
         return {}
+    kind = kind_as_recorded(report, kind, value)
     key = _value_key(kind, value)
-    why = _sandbox_host_index(report).get((kind, key))
+    index = _sandbox_host_index(report)
+    why = _host_fact(index, kind, value) if by_name else index.get((kind, key))
     if why is None:
         return {}
+    kept = kept_kwargs(report, kind, key)
+    its_key = ""
+    if kind == "registry_value" and not kept["kept_by"]:
+        # The judge naming a key every host has points at what was written
+        # under it: the value carries the keep, the key is never published.
+        its_key = _judge_s_key_of(report, key)
+        if its_key:
+            kept["kept_by"] = "the judge's indicator on its key"
     if not why:
-        return kept_kwargs(report, kind, key)
-    said = {"unattributed": why, **kept_kwargs(report, kind, key)}
-    return _the_judge_s_keep(report, kind, key, said)
+        return kept
+    said = {"unattributed": why, **kept}
+    if its_key:
+        asked = {one for one, _path in _untold_under(report, its_key)[:_VALUES_ASKED]}
+        if key not in asked:
+            why = judge_not_told(KEY_QUESTION_LEFT_IT_OUT, "its key")
+            return {**said, "kept_by": "", "untold": why}
+    what = "its key" if its_key else "it"
+    return _the_judge_s_keep(report, kind, key, said, what=what, its_key=its_key)
+
+
+def writes_of_the_sample_s_tree(report: Any, kind: str, value: str) -> bool:
+    """Whether a record names a process of the sample's tree as writing a host value.
+
+    What the record says and no more: whether the run publishes the value is
+    its row's answer.
+    """
+    kind = kind_as_recorded(report, kind, value)
+    return _sandbox_host_index(report).get((kind, _value_key(kind, value))) == ""
 
 
 # Whose traffic a name, a URL or an address is where the sandbox names the
@@ -4236,6 +4853,18 @@ def name_made_by_reason(makers: Any, word: Callable[[str], str] = str) -> str:
 
 
 BENIGN_NAME_RESOLVED = "a well-known benign name the sandbox's guest resolved"
+# And of a URL on one that no record places in the sample's process tree.
+BENIGN_NAME_REQUESTED = (
+    "a request to a well-known benign name, which the sandbox's guest makes by itself"
+)
+
+
+def _of_its_category(reason: str, host: str) -> str:
+    """``reason`` with the kind of background host the name is, where the data file declares it."""
+    category = background_name_category(host)
+    return f"{reason} ({category})" if category else reason
+
+
 TENANT_NAME_RESOLVED = (
     "a tenant's name on shared hosting the sandbox's guest resolved, which no flow of the "
     "sample's process tree reached"
@@ -4524,7 +5153,8 @@ def sandbox_row_kwargs(report: Any, kind: str, value: str, *, what: str = "it") 
     elsewhere, or says nothing about which process made them — is the guest's
     traffic, and so is a well-known benign name a DNS lookup asked for (Windows
     resolves through its DNS service, never through the sample's tree, so a
-    name is judged by what it is), and so is a tenant's name on shared hosting
+    name is judged by what it is) and a URL on one that no record places in
+    the sample's tree, each named with its category, and so is a tenant's name on shared hosting
     the guest resolved and no flow of the tree reached through an address it
     resolved to. Either is published only when the judge's
     indicator kept it; an analyst's artifact listing it is named in the
@@ -4567,8 +5197,16 @@ def sandbox_row_kwargs(report: Any, kind: str, value: str, *, what: str = "it") 
         if row is None or _field(row, "source") != "sandbox":
             return {}
         why = url_made_by_reason(_field(row, "made_by")) or unplaced_traffic_reason(row, "url")
-        if not why or _field(row, "sample_process_tree") is True:
+        if _field(row, "sample_process_tree") is True:
             return {}
+        if not why:
+            # No record places the request: its host says whose it is, as a
+            # resolved name's does. Only a declared background host: a cloud's
+            # or a CDN's endpoint serves what a customer put there.
+            host = url_host(value)
+            if not background_host_category(host):
+                return {}
+            why = _of_its_category(BENIGN_NAME_REQUESTED, host)
     elif kind == "ip":
         if row is None or _field(row, "source") != "sandbox":
             return {}
@@ -4588,7 +5226,7 @@ def sandbox_row_kwargs(report: Any, kind: str, value: str, *, what: str = "it") 
         elif _field(row, "capture_only"):
             why = CAPTURE_TLS_NAME
         elif is_well_known_benign_host(key):
-            why = BENIGN_NAME_RESOLVED
+            why = _of_its_category(BENIGN_NAME_RESOLVED, key)
         elif is_shared_hosting_tenant(key) and not _a_tree_flow_reaches(report, row):
             # The guest's DNS lookup of a tenant's name is no evidence of the
             # name's own: the sample's tree reaching it is.
@@ -4823,6 +5461,12 @@ def unlisted_reasons(network: Any) -> dict[tuple[str, str], str]:
     return out
 
 
+def _on_an_unpublished_address(url: Any, source: Any) -> bool:
+    """Whether a URL's host is an address the rule refuses as an address."""
+    host = url_address(url)
+    return bool(host) and not address_is_publishable(host, source)
+
+
 def url_address(value: Any) -> str:
     """The address a URL's host is, as the publish rule's URL branch reads it; ``""`` for a name."""
     host = url_host(value).strip("[]")
@@ -4956,10 +5600,106 @@ def _judge_index(report: Any) -> frozenset[tuple[str, str]]:
                 str(_field(item, "kind") or ""),
                 _value_key(str(_field(item, "kind") or ""), _field(item, "value")),
             )
-            for item in _field(report, "judge_indicators") or []
+            for item in _judge_items(report)
         )
 
     return _memo(report, "judge_index", _build)  # type: ignore[no-any-return]
+
+
+def _judge_items(report: Any) -> list[Any]:
+    """The judge's indicator values, each registry one under the kind the sandbox recorded it as.
+
+    A judge writes a value of a key as one path (``...\\Run\\Updater``), which
+    a pattern on the key alone reads as a key: where the run records a value at
+    that path (:func:`registry_places`), the judge names that value.
+    """
+
+    def _build() -> list[Any]:
+        items = list(_field(report, "judge_indicators") or [])
+        if not any(str(_field(item, "kind") or "") == "registry" for item in items):
+            return items
+        return [
+            _under_the_kind(item, kind_as_recorded(report, "registry", _field(item, "value")))
+            if str(_field(item, "kind") or "") == "registry"
+            else item
+            for item in items
+        ]
+
+    return _memo(report, "judge_items", _build)  # type: ignore[no-any-return]
+
+
+def _under_the_kind(item: Any, kind: str) -> Any:
+    if _field(item, "kind") == kind:
+        return item
+    if isinstance(item, Mapping):
+        return {**item, "kind": kind}
+    if hasattr(item, "model_copy"):
+        return item.model_copy(update={"kind": kind})
+    from types import SimpleNamespace
+
+    return SimpleNamespace(**{**vars(item), "kind": kind})
+
+
+@dataclass(frozen=True)
+class RegistryPlace:
+    """What the run records at one registry path: a key, or a value with where its name begins."""
+
+    kind: str
+    key: str
+    name: str
+    path: str
+
+
+def registry_places(report: Any) -> dict[str, RegistryPlace]:
+    """``{value key of a path: what stands there}`` for each registry path the sandbox recorded.
+
+    A path is a value wherever a record names it as one, a value's name beside
+    its key (``dedupe.registry_record``), unless a record of a key being
+    created or changed names the same path and no value. A read names no
+    value, so it makes no key of a value's path, and a persistence mechanism
+    without a value's name stands for a key only where no value is recorded.
+    """
+
+    def _build() -> dict[str, RegistryPlace]:
+        places: dict[str, RegistryPlace] = {}
+
+        def _put(kind: str, at: Any, name: Any, *, over: bool = False) -> None:
+            key, called, path = registry_record(at, name)
+            folded = _value_key("registry", path)
+            if folded and (over or folded not in places):
+                places[folded] = RegistryPlace(kind, key, called, path)
+
+        mods = list(_field(_field(report, "dynamic"), "registry_mods") or [])
+        runs = [
+            mech
+            for mech in _field(report, "persistence") or []
+            if _field(mech, "kind") == "registry_run"
+        ]
+        for record, at in [*((mod, "key") for mod in mods), *((run, "target") for run in runs)]:
+            if _field(record, "value_name"):
+                _put("registry_value", _field(record, at), _field(record, "value_name"))
+        for mod in mods:
+            if _field(mod, "operation") in ("create", "modify") and not _field(mod, "value_name"):
+                _put("registry", _field(mod, "key"), "", over=True)
+        for run in runs:
+            if not _field(run, "value_name"):
+                _put("registry", _field(run, "target"), "")
+        return places
+
+    return _memo(report, "registry_places", _build)  # type: ignore[no-any-return]
+
+
+def _recorded_value(report: Any, path: Any) -> RegistryPlace | None:
+    """The registry value the sandbox recorded at ``path``, or ``None``."""
+    place = registry_places(report).get(_value_key("registry", path))
+    return place if place is not None and place.kind == "registry_value" else None
+
+
+def kind_as_recorded(report: Any, kind: str, value: Any) -> str:
+    """``registry_value`` for a registry path the sandbox recorded as a value, else ``kind``."""
+    if kind != "registry" or _recorded_value(report, value) is None:
+        return kind
+    return "registry_value"
 
 
 def judge_names_none_of(report: Any, kind: str, value: str) -> bool:
@@ -6111,13 +6851,17 @@ def _evidence_answer(
     # The host test decides and gives its reason: one function each
     # (``host_is_public`` is ``host_failure(h) == ""``, and a URL's is
     # ``url_failure``).
-    failure = host_failure(text) if kind == "domain" else url_failure(text) if kind == "url" else ""
+    failure = (
+        domain_failure(text) if kind == "domain" else url_failure(text) if kind == "url" else ""
+    )
     if kind == "domain" and failure:
         return refused(HOST_TEST_FOUND.format(reason=f"it fails the host test: {failure}"))
     if kind == "url" and failure:
         return refused(HOST_TEST_FOUND.format(reason=failure))
     if kind == "ip" and not address_is_publishable(text, source):
         return refused("not an address this run may publish")
+    if kind == "url" and _on_an_unpublished_address(text, source):
+        return refused(f"its host {url_address(text)} is not an address this run may publish")
     if kind == "domain" and in_published_url and is_well_known_benign_host(text):
         return not_kept_reason(
             f"{BENIGN_NAME_IN_A_URL} ({in_published_url})", mentioned_by, listed_by
@@ -6126,7 +6870,12 @@ def _evidence_answer(
         return not_kept_reason(
             f"{TENANT_NAME_IN_A_URL} ({in_published_url})", mentioned_by, listed_by
         )
-    if unattributed and kind in HOST_KINDS:
+    if not from_strings and kind in REGISTRY_KINDS and catalogue_registry_reason(kind, text):
+        return refused(
+            catalogue_registry_reason(kind, text),
+            facts=(DATA_ALONE_IS_THE_SAMPLE_S,) if kind == "registry_value" else (),
+        )
+    if unattributed and kind in ASKED_HOST_KINDS:
         return refused(unattributed, untold)
     if unattributed and kind in CAPTURE_KINDS:
         return refused(unattributed)
@@ -6153,11 +6902,7 @@ def _evidence_answer(
         return not_kept_reason(unattributed, mentioned_by, listed_by, recovery)
     if kind == "email" and not email_is_publishable(text):
         return refused(HOST_TEST_FOUND.format(reason=email_failure(text)))
-    if (
-        kind == "email"
-        and from_strings
-        and not reads_as_a_host_in_the_bytes(text.rsplit("@", 1)[-1])
-    ):
+    if kind == "email" and from_strings and not _mailbox_host_stands(text, corroborated):
         return refused("its domain part reads as code in the file, not as a host")
     if kind == "path" and not path_names_a_file(text):
         return refused("names a directory or a root, not a file")
@@ -6173,10 +6918,11 @@ def _evidence_answer(
     # it or, where none does, that the publish rule's lookup found none and
     # each holder an analyst section cites; a recovery of the value; and what
     # a search for a judge's value found.
-    catalogue = (
-        catalogue_path_reason(text)
-        if kind == "path" and from_strings and (judge_s_value or not _string_path_shape(text))
-        else ""
+    catalogue = _catalogue_reason(
+        kind,
+        text,
+        from_strings=from_strings,
+        shape_asked=kind == "path" and not judge_s_value and bool(_string_path_shape(text)),
     )
     if catalogue:
         found = (
@@ -6233,7 +6979,8 @@ def _evidence_answer(
             f"also a plain string in the file ({also_plain}), so not a value the sample hid"
         )
     if recovered and is_well_known_benign_host(url_host(text) if kind == "url" else text):
-        return refused(f"{recovered}, but it is a well-known benign host")
+        host = url_host(text) if kind == "url" else text
+        return refused(_of_its_category(f"{recovered}, but it is a well-known benign host", host))
     if recovered and kind == "url" and on_a_denied_url_host(text):
         return refused(f"{recovered}, but it is on a developer or package-registry host")
     if listed_only_by_an_analyst(kind, source):
@@ -6249,9 +6996,9 @@ def _evidence_answer(
         return refused("a command line is not an indicator this run publishes")
     if kind in BOUND_ONLY_KINDS:
         return refused(NOT_BOUND)
-    if kind != "hash" and (kind not in STRING_IOC_KINDS or indicator_pattern(kind, text) is None):
+    if kind != "hash" and (kind not in _PATTERNED_KINDS or indicator_pattern(kind, text) is None):
         return refused("the export has no object for this kind")
-    if judge_only and not seen_in:
+    if judge_only and not seen_in and not untold:
         return judge_only
     network = kind in NETWORK_KINDS
     holders = (
@@ -6284,11 +7031,11 @@ def _evidence_answer(
             recovered,
             source,
             # A judge's value the search was run for has no row of its own.
-            named_by=JUDGE_S_INDICATOR if judge_s_value and seen_in else "",
+            named_by=JUDGE_S_INDICATOR if judge_s_value and (seen_in or judge_only) else "",
         )
         if from_strings
         else f"its row's source is {source}",
-        facts=(*searched[:1], *holders, *searched[1:]),
+        facts=(*searched[:1], *holders, untold, *searched[1:]),
     )
 
 
@@ -6313,6 +7060,7 @@ def judge_value_answer(
     ``yes`` or ``no: <reason>``, as :func:`publish_answer` writes it.
     """
     text = str(value or "").strip()
+    kind = kind_as_recorded(report, kind, text)
     network = getattr(report, "network", None)
     # The verdict every row is asked under, so the judge's value reads the
     # verdict's table as the row of the same value does.
@@ -6324,7 +7072,7 @@ def judge_value_answer(
         return publish_answer(
             kind, text, BOUND_SOURCE, report=report, **{**said, "verdict": verdict}
         )
-    host = sandbox_host_kwargs(report, kind, text)
+    host = sandbox_host_kwargs(report, kind, text, by_name=True)
     if host:
         # A file, digest, key or mutex the sandbox recorded and attributes to
         # no process of the sample's tree: the judge's indicator for it is
@@ -6448,7 +7196,7 @@ def judge_value_answer(
         judge_s_value=True,
         report=report,
         # The search's own facts win over the emulation record's on a shared key.
-        **{**emulated, **sourced},
+        **{**emulated, **mentioned_kwargs(report, kind, text, corroborating), **sourced},
     )
 
 
@@ -6457,7 +7205,8 @@ def names_one_value(pattern: str) -> bool:
 
     The pattern holds exactly one comparison the comparison reader reads
     (:func:`read_comparisons`), a file's name paired with its directory
-    counted as one (:func:`_paired_directory`), and that comparison asserts a
+    counted as one (:func:`_paired_directory`), a registry value's name paired
+    with its key too (:func:`_registry_pairs`), and that comparison asserts a
     value (:func:`asserted_values`: an ``=``, or an ``IN`` of one member). So
     ``[file:name = 'x']`` names one value, and so does ``[file:name = 'x' AND
     file:parent_directory_ref.path = 'd']``. A comparison with an unquoted
@@ -6471,7 +7220,8 @@ def names_one_value(pattern: str) -> bool:
     """
     comparisons = read_comparisons(pattern)
     paired = _paired_directory(pattern, comparisons) is not None
-    return len(comparisons) - paired == 1 and bool(asserted_values(pattern))
+    paired_values = len(_registry_pairs(pattern, comparisons))
+    return len(comparisons) - paired - paired_values == 1 and bool(asserted_values(pattern))
 
 
 def export_accepts(pattern: str) -> bool:
@@ -6490,7 +7240,7 @@ def export_accepts(pattern: str) -> bool:
 
 
 def judge_values_given_a_row(
-    judged: Sequence[tuple[Any, str]], held: Mapping[tuple[str, str], str]
+    judged: Sequence[tuple[Any, str]], held: Mapping[tuple[str, str], str], report: Any = None
 ) -> set[tuple[str, str]]:
     """The ``(kind, key)`` of each judge value the judge's naming gives a row.
 
@@ -6509,6 +7259,8 @@ def judge_values_given_a_row(
     """
     answers = {(str(i.kind), _value_key(str(i.kind), i.value)): a for i, a in judged}
 
+    rows = {*held, *answers}
+
     def _published(key: tuple[str, str]) -> bool:
         # A row the table holds, else the row a carried indicator would give.
         return publishes(held[key]) if key in held else publishes(answers.get(key))
@@ -6521,7 +7273,7 @@ def judge_values_given_a_row(
             given.add(key)  # (ii), or a record stored before the patterns were
         elif any(
             export_accepts(p)
-            and all(_published((v.kind, _value_key(v.kind, v.value))) for v in asserted_values(p))
+            and all(_published(_row_key(v, rows, report)) for v in asserted_values(p))
             for p in named
         ):
             given.add(key)  # (i)
@@ -6535,13 +7287,13 @@ def judge_indicator_rows(report: Any, corpus: Any = None) -> list[tuple[Any, str
     export asks before it carries a judge indicator, so the three surfaces
     read one decision.
     """
-    rows = list(getattr(report, "judge_indicators", None) or [])
-    if not rows:
+    if not getattr(report, "judge_indicators", None):
         return []
     corroborating = _corroborating_values(report, corpus)
     with one_reading(report):
         return [
-            (row, judge_value_answer(report, row.kind, row.value, corroborating)) for row in rows
+            (row, judge_value_answer(report, row.kind, row.value, corroborating))
+            for row in _judge_items(report)
         ]
 
 
@@ -6554,12 +7306,13 @@ def sample_digest_role(label: str) -> str:
     return SAMPLE_IDENTITY_ROLE if label in _SAMPLE_IDENTITY_LABELS else SIMILARITY_ROLE
 
 
-def row_pattern(row: Any) -> str | None:
+def row_pattern(row: Any, report: Any = None) -> str | None:
     """The STIX pattern one row of the IOC table is matched by, or ``None`` for a kind with none.
 
     A digest is named by its length (a tool that recorded one without its
     algorithm is not taken at the label), and the sample's own by the table's
-    type for it; every other kind by :func:`indicator_pattern`.
+    type for it; every other kind by :func:`indicator_pattern`, a registry
+    value split where ``report``'s record of it says its name begins.
     """
     kind = str(_field(row, "kind") or "")
     value = str(_field(row, "value") or "").strip()
@@ -6568,7 +7321,8 @@ def row_pattern(row: Any) -> str | None:
         if str(_field(row, "source") or "") == "identity":
             return hash_pattern(label, value)
         return hash_pattern(digest_label(value) or "", value)
-    return indicator_pattern(kind, value)
+    named = _recorded_value(report, value) if kind == "registry_value" else None
+    return indicator_pattern(kind, value, value_name=named.name if named is not None else "")
 
 
 def _row_is_suspicious(row: Any, report: Any) -> bool:
@@ -6664,7 +7418,7 @@ def _carried_judge_record(
     """
     kind = str(_field(row, "kind") or "")
     key = _value_key(kind, _field(row, "value"))
-    for item in _field(report, "judge_indicators") or []:
+    for item in _judge_items(report):
         if (
             str(_field(item, "kind") or "") != kind
             or _value_key(kind, _field(item, "value")) != key
@@ -6676,7 +7430,7 @@ def _carried_judge_record(
             return True, (types[0] if types else None)
         for pattern, claimed in zip(patterns, types, strict=False):
             if export_accepts(pattern) and all(
-                (v.kind, _value_key(v.kind, v.value)) in published for v in asserted_values(pattern)
+                _row_key(v, published, report) in published for v in asserted_values(pattern)
             ):
                 return True, (claimed or None)
     return False, None
@@ -6770,29 +7524,39 @@ def _compared_values(pattern: str, asked: Any) -> list[ExportedValue]:
     """
     comparisons = read_comparisons(str(pattern or ""))
     directory = _paired_directory(pattern, comparisons)
-    registry_key = _paired_registry_key(pattern, comparisons)
+    pairs = _registry_pairs(pattern, comparisons)
+    keys_paired = set(pairs.values())
     found: list[ExportedValue] = []
-    for comparison in comparisons:
+    for at, comparison in enumerate(comparisons):
         if not comparison.readable or not asked(comparison.operator):
             continue
         value = comparison.literal.strip()
         kind, algorithm = _exported_kind(comparison)
+        if kind == "domain" and address_as_a_host(value):
+            # An address the judge wrote as a domain names that address.
+            kind, value = "ip", address_as_a_host(value)
+        elif kind == "domain":
+            value = without_port(value)
         if (comparison.object_type, comparison.prop) == _PARENT_PATH:
             kind = "" if directory is not None else kind
         elif kind == "path" and directory is not None:
             value = joined_path(directory, comparison.literal).strip()
-        elif kind == "registry" and registry_key is not None:
+        elif kind == "registry" and at in keys_paired:
             kind = ""
         elif kind == "registry_value":
-            if registry_key is None:
+            if at not in pairs:
                 kind = ""
             else:
-                value = f"{registry_key}\\{comparison.literal}".strip()
+                key = comparisons[pairs[at]].literal
+                value = registry_value_path(key, comparison.literal)
         if kind and value:
             found.append(ExportedValue(kind=kind, value=value, algorithm=algorithm))
     return found
 
 
+# The two properties a registry value is named by: its key and its own name.
+_REGISTRY_KEY_PATH = "windows-registry-key:key"
+_VALUE_NAME_PATH = "windows-registry-key:values[*].name"
 # What makes a pattern more than one conjunction of comparisons: an ``OR``, a
 # ``NOT``, a sequence or a temporal qualifier (read outside the quotes).
 _NOT_ONE_CONJUNCTION_RE = re.compile(
@@ -6824,28 +7588,38 @@ def _paired_directory(pattern: str, comparisons: list[Any]) -> str | None:
     return str(folder.literal)
 
 
-def _paired_registry_key(pattern: str, comparisons: list[Any]) -> str | None:
-    """The key a pattern names its one registry value under, as :func:`indicator_pattern` writes it.
+def _registry_pairs(pattern: str, comparisons: list[Any]) -> dict[int, int]:
+    """``{place of a value's name: place of its key}`` for each registry value a pattern names.
 
-    One ``windows-registry-key:key`` and one ``values[*].name``, both ``=``,
-    readable, in a pattern joined by ``AND`` alone (one object, as STIX reads
-    comparisons joined by ``AND`` in one bracket); else
-    ``None``, and a value's name alone names nothing the table holds.
+    A ``windows-registry-key:key`` and the ``values[*].name`` right after it,
+    joined by ``AND`` alone as :func:`indicator_pattern` writes them, whatever
+    the rest of the pattern joins the two to; and one key and one name in a
+    pattern joined by ``AND`` alone (one object, as STIX reads comparisons
+    joined by ``AND`` in one bracket), in either order. Both ``=`` and
+    readable. A value's name alone names nothing the table holds.
     """
-    keys = [c for c in comparisons if (c.object_type, c.prop) == ("windows-registry-key", "key")]
-    names = [
-        c
-        for c in comparisons
-        if (c.object_type, c.prop) == ("windows-registry-key", "values[*].name")
+    asks = [
+        comparison.path if comparison.readable and comparison.operator == "=" else ""
+        for comparison in comparisons
     ]
-    if len(keys) != 1 or len(names) != 1:
-        return None
-    key, name = keys[0], names[0]
-    if not (key.readable and name.readable) or key.operator != "=" or name.operator != "=":
-        return None
+    pairs = {
+        at: at - 1
+        for at in range(1, len(asks))
+        if asks[at] == _VALUE_NAME_PATH
+        and asks[at - 1] == _REGISTRY_KEY_PATH
+        and comparisons[at].joined_by_and
+    }
+    if pairs:
+        return pairs
+    keys = [at for at, one in enumerate(comparisons) if one.path == _REGISTRY_KEY_PATH]
+    names = [at for at, one in enumerate(comparisons) if one.path == _VALUE_NAME_PATH]
+    if len(keys) != 1 or len(names) != 1 or not (asks[keys[0]] and asks[names[0]]):
+        return {}
+    if comparisons[keys[0]].observation != comparisons[names[0]].observation:
+        return {}
     if _NOT_ONE_CONJUNCTION_RE.search(_QUOTED_RE.sub("''", str(pattern or ""))):
-        return None
-    return str(key.literal)
+        return {}
+    return {names[0]: keys[0]}
 
 
 def shape_is_asked_the_rule(comparison: Any) -> bool:
@@ -6892,7 +7666,7 @@ def exported_indicator_values(bundle: Any) -> list[ExportedValue]:
         pattern = str(obj.get("pattern") or "")
         claimed = next((str(t) for t in obj.get("indicator_types") or [] if t), "")
         for value in asserted_values(pattern):
-            key = (value.kind, value.value.lower())
+            key = (value.kind, indicator_fingerprint(value.kind, value.value)[1])
             held = found.get(key, value)
             if pattern in held.indicator_patterns:
                 continue
@@ -7126,7 +7900,7 @@ def _row_indicators(
             or _lifted_by_the_judge(row, report)
         ):
             continue
-        pattern = row_pattern(row)
+        pattern = row_pattern(row, report)
         if pattern is None:
             continue
         made = Indicator(
@@ -7230,6 +8004,11 @@ class SecondSources:
     # (``launch_echo.launch_echoed``): its entry, tool, detonation, whether an
     # analyst section cites it, and those values. A refusal names it.
     launch_echoes: tuple[tuple[str, str, str, bool, frozenset[str]], ...] = ()
+    # What records that confirm nothing hold, so a refusal can name them: each
+    # text of the sandbox's records, by what it is (:data:`LEFT_OUT`) and which
+    # record; and each entry's values, by entry, tool and what holds them.
+    mentions: tuple[tuple[str, str, str], ...] = ()
+    only_in: tuple[tuple[str, str, str, frozenset[str]], ...] = ()
 
     def __contains__(self, text: object) -> bool:
         """Whether any text that can confirm a value holds ``text``, as a plain search."""
@@ -7282,12 +8061,17 @@ def second_source(value: Any, corroborating: Any, *, path: bool = False) -> str:
     if not text:
         return ""
     cut = low in record.cut
-    if whole_as_held(text, record.observed, cut, path=path) or low.rstrip(".") in record.recovered:
+    # A registry key is one key under each name of its hive.
+    spellings = hive_spellings(text)
+    if (
+        any(whole_as_held(one, record.observed, cut, path=path) for one in spellings)
+        or low.rstrip(".") in record.recovered
+    ):
         return SECOND_SOURCE
     held = [
         (tool, standing)
         for _entry, tool, standing, cited, holds in record.reads
-        if cited and low in holds
+        if cited and any(one.lower() in holds for one in spellings)
     ]
     if any(standing == tool_kinds.OBSERVES for _tool, standing in held):
         return SECOND_SOURCE
@@ -7354,8 +8138,6 @@ def second_source_refusal(
     return "; ".join(second_source_refusal_parts(value, corroborating, network=network, path=path))
 
 
-# The key a row of the dynamic block holds its detonation marks under.
-_OBSERVED_IN = "observed_in"
 # How a cited read of a further detonation holding a value only in its launch
 # text is said (``launch_echo.launch_echoed``).
 LAUNCH_ECHO_HOLDS = (
@@ -7389,12 +8171,15 @@ def second_source_refusal_parts(
     a section that holds a cited entry beside one no analyst section cites;
     and a cited read of a further detonation that holds it only where it
     states that detonation's launch text (:data:`LAUNCH_ECHO_HOLDS`), by
-    detonation. On a ``network`` row no holder's kind is asked: every cited entry (of
-    whatever kind), every cited section and the section beside an uncited
-    entry is named with :data:`_NETWORK_RULE_DOES_NOT_ASK`, never with a
-    kind's standing. An entry no analyst section cites is not named. A
-    section holds a ``path`` value only as a whole path (:func:`whole_path_in`),
-    never as the leading directory of a longer one, as the rule reads it.
+    detonation; and each holder that does not confirm it
+    (:func:`_only_mentioned`: a record that only mentions it, an entry no
+    claim cites), but not on a network row. On a ``network`` row
+    no holder's kind is asked: every cited entry (of whatever kind), every
+    cited section and the section beside an uncited entry is named with
+    :data:`_NETWORK_RULE_DOES_NOT_ASK`, never with a kind's standing, and an
+    entry no analyst section cites is not named. A section holds a ``path`` value
+    only as a whole path (:func:`whole_path_in`), never as the leading
+    directory of a longer one, as the rule reads it.
     """
     record = _as_record(corroborating)
     text = str(value or "").strip()
@@ -7466,7 +8251,221 @@ def second_source_refusal_parts(
                 number=detonation[1:] if detonation.startswith("d") else detonation,
             )
         )
+    if not network:
+        said.extend(_only_mentioned(text, record, path=path))
     return tuple(said)
+
+
+# What a record that confirms nothing is, by the key a report keeps it under,
+# and why it does not count.
+LEFT_COMMAND = "command_line"
+LEFT_ACT = "act"
+LEFT_OTHER = "other_process"
+LEFT_UNNAMED = "no_process"
+LEFT_UNREAD = "unread_answer"
+LEFT_OUT: dict[str, tuple[str, str]] = {
+    LEFT_COMMAND: ("a command line", "which may only mention it"),
+    LEFT_ACT: (
+        "a recorded act",
+        "which the publish rule does not count as writing or creating or contacting it",
+    ),
+    LEFT_OTHER: (
+        "a record of a process",
+        "which the publish rule does not place in the sample's process tree",
+    ),
+    LEFT_UNNAMED: ("a record", "which names no process the publish rule can read"),
+    LEFT_UNREAD: ("an answer", "whose rows the publish rule cannot read"),
+}
+# Why an entry whose kind can confirm a value does not where no claim cites it.
+UNCITED_HOLDER = "and an entry confirms a value only where a claim cites it"
+# How many records of one kind a reason names; it counts the rest.
+_MENTIONS_NAMED = 3
+
+
+def _only_mentioned(value: Any, corroborating: Any, *, path: bool = False) -> tuple[str, ...]:
+    """Who holds a value without confirming it, in words: each holder, where and why not.
+
+    The sandbox's own records first (a command line, a read, a record of
+    another process), then each entry that holds it only in such a record, as
+    one sentence over every place; then each entry that could confirm it and
+    no claim cites (:data:`UNCITED_HOLDER`). "Only" is said where one holder
+    is all there is. ``()`` for none. Asked only of a value no second source
+    holds.
+    """
+    record = _as_record(corroborating)
+    text = str(value or "").strip()
+    if not text:
+        return ()
+    spellings = hive_spellings(text)
+    holds_it = whole_path_in if path else whole_value_in
+    found: dict[str, dict[str, None]] = {}
+    near = [one.lower() for one in spellings]
+    for left, where, held in record.mentions:
+        # The plain search first: most records hold no part of most values.
+        if any(one in held for one in near) and any(holds_it(one, held) for one in spellings):
+            found.setdefault(left, {})[where] = None
+    # Each entry with what holds the value in it, then the entries by that.
+    in_entry: dict[tuple[str, str], dict[str, None]] = {}
+    for entry, tool, left, values in record.only_in:
+        if left in LEFT_OUT and any(one in values for one in near):
+            in_entry.setdefault((tool, entry), {})[left] = None
+    alike: dict[tuple[str, ...], dict[str, list[str]]] = {}
+    for (tool, entry), lefts in in_entry.items():
+        alike.setdefault(tuple(lefts), {}).setdefault(tool, []).append(entry)
+    uncited: dict[str, list[str]] = {}
+    for entry, tool, standing, cited, holds in record.reads:
+        if not cited and standing != tool_kinds.REREADS and any(one in holds for one in near):
+            uncited.setdefault(tool, []).append(entry)
+    alone = bool(found) + len(alike) + bool(uncited) == 1
+    only = "only " if alone else ""
+    said: list[str] = []
+    if found:
+        places = [(_places_said(list(held)), LEFT_OUT[left][1]) for left, held in found.items()]
+        said.append(f"the sandbox records it {only}{_held_in(places)}")
+    for lefts_of, tools in alike.items():
+        said.append(
+            f"{_entries_said(tools)} {only}{_held_in([LEFT_OUT[left] for left in lefts_of])}"
+        )
+    sentence = ", and ".join(said)
+    apart = f"{_entries_said(uncited)}, {UNCITED_HOLDER}" if uncited else ""
+    return tuple(part for part in (sentence, apart) if part)
+
+
+def _places_said(names: list[str]) -> str:
+    """The records of one kind by name, the first :data:`_MENTIONS_NAMED`, the rest counted."""
+    more = len(names) - _MENTIONS_NAMED
+    return " and ".join(names[:_MENTIONS_NAMED]) + (f" and {more} more" if more > 0 else "")
+
+
+def _held_in(places: Iterable[tuple[str, str]]) -> str:
+    """Every place that holds a value, each with why it does not count there."""
+    return ", and ".join(f"in {where}, {why}" for where, why in places)
+
+
+def _entries_said(tools: Mapping[str, list[str]]) -> str:
+    """The entries that hold a value, by tool, with their verb."""
+    held = _tools_said([f"{tool} ({', '.join(ids)})" for tool, ids in tools.items()])
+    return f"{held} {'holds' if sum(map(len, tools.values())) == 1 else 'hold'} it"
+
+
+def mentioned_kwargs(report: Any, kind: str, value: str, corroborating: Any) -> dict[str, str]:
+    """The judge's keep of a value the run's records only mention (:func:`_only_mentioned`).
+
+    A file, a digest, a key, a mutex or a mailbox the judge's indicator names
+    and no second source holds: kept where the judge was asked with that fact
+    and kept its indicator (``unattributed`` and ``kept_by``), else ``untold``
+    says why its keep publishes nothing. Empty for any other value, and for one
+    that is refused whatever holds it (every host's, or cut out of a longer
+    string).
+    """
+    text = str(value or "").strip()
+    if kind not in ASKED_HOST_KINDS or (kind, _value_key(kind, text)) not in _judge_index(report):
+        return {}
+    record = _as_record(corroborating)
+    path = kind == "path"
+    if (
+        text.lower() in record.cut
+        or not _host_value_could_publish(kind, text)
+        or _catalogue_reason(kind, text, from_strings=True, shape_asked=False)
+        or second_source(text, record, path=path)
+    ):
+        return {}
+    fact = "; ".join(_only_mentioned(text, record, path=path))
+    if not fact:
+        return {}
+    said = _the_judge_s_keep(
+        report,
+        kind,
+        _value_key(kind, text),
+        {"unattributed": fact, "kept_by": "the judge's indicator"},
+    )
+    return {"untold": said["untold"]} if said.get("untold") else said
+
+
+def _mentioned_in_the_run(
+    report: Any, entries: Sequence[Any], cited: Collection[str], kind: str, value: str
+) -> str:
+    """:func:`_only_mentioned` read before the report exists, from the run's own entries.
+
+    ``""`` where a record that counts holds the value: it needs no keep against
+    a fact. An entry counts as it does once the report is built, where its kind
+    does and a claim cites it (``cited``); one no claim cites is named with
+    that, and the value is asked about.
+    """
+    from malspark.analysis.detonation_reads import later_detonation_name
+    from malspark.reporting.launch_echo import launch_echoed
+
+    text = str(value or "").strip()
+    path = kind == "path"
+    if _catalogue_reason(kind, text, from_strings=True, shape_asked=False):
+        return ""
+    record: SecondSources = _memo(report, "record", lambda: _corroborating_values(report))
+    if second_source(text, record, path=path):
+        return ""
+    holds_it = whole_path_in if path else whole_value_in
+    spellings = hive_spellings(text)
+    low = frozenset({text.lower()})
+
+    def _held(held: str) -> bool:
+        return any(holds_it(one, held) for one in spellings)
+
+    def _echoed(entry: Any) -> bool:
+        # A read of a further detonation holds no value only its launch text states.
+        if not later_detonation_name(entry):
+            return False
+        said = launch_echoed(
+            entry, [*low], lambda _value, held: _held(_written_strings(held).lower()), None
+        )
+        return bool(said)
+
+    read = _memo(report, "entry_records", lambda: _entry_records(report, entries))
+    only_in: list[tuple[str, str, str, frozenset[str]]] = []
+    reads: list[tuple[str, str, str, bool, frozenset[str]]] = []
+    for entry, tool, standing, counted, left in read:
+        entry_id = str(getattr(entry, "id", "") or "")
+        if _held(counted):
+            if _echoed(entry):
+                continue
+            if entry_id in cited:
+                return ""
+            reads.append((entry_id, tool, standing, False, low))
+            continue
+        found = [why for why, held in left.items() if _held(held)]
+        if found and not _echoed(entry):
+            only_in += [(entry_id, tool, why, low) for why in found]
+    whole = dataclasses.replace(record, only_in=tuple(only_in), reads=tuple(reads))
+    return "; ".join(_only_mentioned(text, whole, path=path))
+
+
+def _entry_records(
+    report: Any, entries: Sequence[Any]
+) -> list[tuple[Any, str, str, str, dict[str, str]]]:
+    """Each observing entry, its tool, its standing, its text that counts and the rest by why."""
+    from malspark.reporting.builder import evidence_index_row
+
+    placer = _placer(report)
+    out: list[tuple[Any, str, str, str, dict[str, str]]] = []
+    for entry in entries:
+        named = str(getattr(entry, "tool", "") or "")
+        row = evidence_index_row(entry)
+        if getattr(entry, "repeated_of", None) or _sweeps_the_strings(row, named):
+            continue
+        standing = tool_kinds.second_source_standing(row, named, _steps_run(entry))
+        if standing == tool_kinds.REREADS:
+            continue
+        kind = tool_kinds.kind_of(row) or tool_kinds.stored_platform_kind(row)
+        counted, left = _recorded_text(entry, None, placer, kind)
+        tool = tool_kinds.display_name(row, named)
+        out.append(
+            (
+                entry,
+                tool,
+                standing,
+                counted.lower(),
+                {why: held.lower() for why, held in left.items()},
+            )
+        )
+    return out
 
 
 def _tools_said(tools: list[str]) -> str:
@@ -7485,6 +8484,30 @@ def _cited_entries(report: Any) -> set[str]:
         if origin.startswith(ANALYST_SECTION_SOURCES):
             cited.update(str(eid) for eid in (getattr(section, "evidence_ids", None) or []))
     return cited
+
+
+def entries_the_claims_cite(isr_reports: Any, ledger: Iterable[Any]) -> frozenset[str]:
+    """The entries the run's claims cite, read before the report's sections exist.
+
+    What :func:`_cited_entries` reads of the sections built from the same
+    artefacts and findings (``ledger_report.build_sections``).
+    """
+    cited: set[str] = set()
+    for isr in (isr_reports or {}).values():
+        claims = [*(_field(isr, "artifacts") or []), *(_field(isr, "findings") or [])]
+        for claim in claims:
+            cited.update(str(one) for one in _field(claim, "evidence_ids") or [])
+    return frozenset(_with_what_they_repeat(cited, ledger))
+
+
+def _with_what_they_repeat(cited: set[str], entries: Iterable[Any]) -> set[str]:
+    """``cited`` with the entry each cited repeat was answered from: a claim citing a repeat
+    the guard answered from an earlier entry stands on that entry's answer."""
+    return cited | {
+        str(entry.repeated_of)
+        for entry in entries or ()
+        if getattr(entry, "repeated_of", None) and str(getattr(entry, "id", "")) in cited
+    }
 
 
 def _asked_values(report: Any) -> list[str]:
@@ -7531,18 +8554,271 @@ def _entry_text(entry: Any, corpus: Any) -> str:
     JSON is read for its strings (:func:`_written_strings`), so a path the
     answer escaped (``C:\\\\Temp``) is read as the path it is.
     """
+    parts = [_written_strings(_read_answer(entry, corpus))]
+    structured = getattr(entry, "structured", None)
+    if structured is not None:
+        parts.append("\n".join(_leaves(structured)))
+    return "\n".join(part for part in parts if part)
+
+
+# A sandbox view, or a section of one, whose rows are each some process's doing:
+# a row that names no process there is nobody's, never the sample's.
+_PROCESS_ROW_KINDS = frozenset(
+    {
+        "sandbox_processes",
+        "sandbox_registry",
+        "sandbox_dropped_files",
+        "sandbox_mutexes",
+        "sandbox_services",
+        "sandbox_api_calls",
+        # An event a rule matched is one process's act, in the event log's own fields.
+        "event_rules",
+    }
+)
+# The platform's kinds that watched the sample act, whose rows say who did what;
+# the other observing kinds recovered text from the file and record no act.
+_WATCHING_KINDS = OBSERVING_KINDS - {"emulated_strings", "decoded_strings", "api_hash_resolution"}
+_PROCESS_ROW_SECTIONS = frozenset(
+    {
+        "api_calls",
+        "commands",
+        "dropped",
+        "files",
+        "mutexes",
+        "processes",
+        "registry",
+        "services",
+    }
+)
+# The keys a tool's row states a process's number under, the report's own id
+# first and the event log's field last.
+_ROW_PID_KEYS = (TRAFFIC_PROCESS_KEY, "procid", *_PID_KEYS, "ProcessId")
+_ROW_TASK_KEYS = (PROCESS_TASK_KEY, "task")
+# The fields that hold a command line, which may only mention a value: lower
+# case, without the underscores one writer puts between the words.
+_COMMAND_KEYS = frozenset(
+    {"commandline", "cmdline", "cmd", "command", "commands", "parentcommandline"}
+)
+# The fields a row says what was done in, and the words of an act that wrote,
+# created and contacted nothing.
+_ACT_KEYS = ("operation", "op", "action", "EventType")
+_READ_ACT_RE = re.compile(
+    r"\b(?:quer(?:y|ies|ied)|reads?|enumerat\w*|delet\w*|access(?:ed)?"
+    r"|open(?:s|ed)?(?! for modification))\b",
+    re.IGNORECASE,
+)
+# The API calls whose arguments name what the call wrote, created or contacted.
+_MAKING_CALL_RE = re.compile(
+    r"write|setvalue|setinformation|createmutex|createmutant|createevent|createservice"
+    r"|createdirectory|connect|send|download|openurl|getaddrinfo|gethostby|dnsquery"
+    r"|copyfile|movefile",
+    re.IGNORECASE,
+)
+
+
+def _recorded_text(
+    entry: Any, corpus: Any, placer: _Placer, kind: str
+) -> tuple[str, dict[str, str]]:
+    """What an observing entry holds that can be a second source, and what it holds that cannot.
+
+    Two texts a value is found in: the one that counts, and by why it does not
+    (:data:`LEFT_OUT`) everything else the entry holds. A row that names a
+    process counts only where that process is of the sample's tree
+    (``sample_process_tree`` where the row states it, else the process listing
+    of the entry's detonation), and one that names several where each is; a row
+    of a view of processes' doings (:data:`_PROCESS_ROW_KINDS`) that names none
+    does not count, nor does a read, a query or a delete, nor a command line.
+    A tool the platform does not know to watch the sample (one that declares no
+    kind) is not known to number processes as the listing does: its row is left
+    out only where the listing places its process outside the tree. An answer
+    that is no record (prose, a decoder's text) is read whole.
+    """
+    from malspark.analysis.detonation_reads import later_detonation_name
+
+    watches = kind in _WATCHING_KINDS
+    structured = getattr(entry, "structured", None)
+    args = getattr(entry, "args", None)
+    said = _read_answer(entry, corpus)
+    records: list[Any] = [] if structured is None else [structured]
+    prose = ""
+    try:
+        records.append(json.loads(said))
+    except (ValueError, RecursionError):
+        prose = _written_strings(said)
+    section = next(
+        (
+            str(held.get("section") or "")
+            for held in (*records, args)
+            if isinstance(held, Mapping) and held.get("section")
+        ),
+        "",
+    )
+    strict = kind in _PROCESS_ROW_KINDS or (watches and section in _PROCESS_ROW_SECTIONS)
+    marks = [name] if (name := later_detonation_name(entry)) else []
+    leaves: list[str] = []
+    left: dict[str, list[str]] = {}
+    # Each value with whether the row it stands in counts: ``None`` before any
+    # row names a process, and the reason (:data:`LEFT_OUT`) once one is left out.
+    stack: list[tuple[Any, bool | str | None]] = [(record, None) for record in reversed(records)]
+    while stack:
+        value, counts = stack.pop()
+        if isinstance(value, Mapping):
+            if not isinstance(counts, str):
+                stated = _row_is_the_sample_s(value, placer, marks, watches)
+                counts = counts if stated is None else stated
+                if watches and _only_looked(value):
+                    counts = LEFT_ACT
+            made = value.get("pids")
+            if watches and isinstance(made, Mapping):
+                # The names an answer lists, with the processes that made each beside them.
+                stack.extend(
+                    (str(name), placer.is_the_sample_s({"pids": _listed(pids)}, marks))
+                    for name, pids in reversed(list(made.items()))
+                )
+                value = {key: _less(item, made) for key, item in value.items() if key != "pids"}
+            for key, item in reversed(list(value.items())):
+                if watches and str(key).lower().replace("_", "") in _COMMAND_KEYS:
+                    why = counts if isinstance(counts, str) else LEFT_COMMAND
+                    stack.append((item, LEFT_OTHER if counts is False else why))
+                    continue
+                stack.append((item, counts))
+                stack.append((str(key), counts))
+        elif isinstance(value, list | tuple):
+            stack.extend((item, counts) for item in reversed(value))
+        elif value is not None and not isinstance(value, bool):
+            if isinstance(counts, str):
+                left.setdefault(counts, []).append(_as_read(value))
+            elif counts or (counts is None and not strict):
+                leaves.append(_as_read(value))
+            else:
+                why = LEFT_UNNAMED if counts is None else LEFT_OTHER
+                left.setdefault(why, []).append(_as_read(value))
+    # A watcher's answer that states no rows cannot be placed: its record is read instead.
+    if prose and not (watches and (strict or records)):
+        leaves.append(prose)
+    elif prose and not records:
+        left.setdefault(LEFT_UNREAD, []).append(prose)
+    return "\n".join(leaves), {why: "\n".join(held) for why, held in left.items()}
+
+
+def _as_read(value: Any) -> str:
+    """One leaf of a record as text, an argument list printed with its escapes read as well."""
+    text = str(value)
+    return f"{text}\n{text.replace(chr(92) * 2, chr(92))}" if chr(92) * 2 in text else text
+
+
+def _listed(value: Any) -> list[Any]:
+    return list(value) if isinstance(value, list | tuple) else [value]
+
+
+def _less(value: Any, named: Mapping[Any, Any]) -> Any:
+    """A list of names without the ones ``named`` holds; any other value as it is."""
+    if not isinstance(value, list):
+        return value
+    return [one for one in value if not (isinstance(one, str) and one in named)]
+
+
+def _only_looked(row: Mapping[str, Any]) -> bool:
+    """Whether a row records an act that wrote, created and contacted nothing.
+
+    A field that says what was done is read on any row. A ``description`` is
+    read as one only where the row holds nothing nested: a signature's
+    describes the signature, and its indicators under it say what was done.
+    """
+    acts = [row.get(key) for key in _ACT_KEYS]
+    if not any(isinstance(item, Mapping | list | tuple) for item in row.values()):
+        acts.append(row.get("description"))
+    if any(isinstance(act, str) and _READ_ACT_RE.search(act) for act in acts):
+        return True
+    call = row.get("api")
+    return isinstance(call, str) and bool(call) and _MAKING_CALL_RE.search(call) is None
+
+
+def _row_is_the_sample_s(
+    row: Mapping[str, Any], placer: _Placer, marks: Sequence[str], watches: bool
+) -> bool | None:
+    """Whether a process of the sample's tree made a tool's row; ``None`` where it names none."""
+    stated = row.get(SAMPLE_TREE_KEY)
+    if isinstance(stated, bool):
+        return stated
+    process = row.get("process")
+    held = process if isinstance(process, Mapping) else row
+    keys = (*_ROW_PID_KEYS, "id", "guest_pid") if held is not row else _ROW_PID_KEYS
+    pid = next(
+        (held[k] for k in keys if held.get(k) not in (None, "", []) and not _maps(held[k])), None
+    )
+    task = next((str(row[k]) for k in _ROW_TASK_KEYS if row.get(k)), "")
+    record: dict[str, Any] = {"task": task}
+    image = row.get("Image")
+    if pid is not None:
+        record["pids"] = pid if isinstance(pid, list) else [pid]
+    elif isinstance(process, str) and process.strip():
+        record["process"] = process
+    elif isinstance(image, str) and image.strip():
+        # The event log names the process by its image's path.
+        record["process"] = _last_component(image)
+    else:
+        return _callers_are_the_sample_s(row, placer, marks, watches)
+    if watches:
+        if pid is None:
+            return placer.made_by(record["process"], marks)
+        return placer.is_the_sample_s(record, marks)
+    whys = [placer.outside(record, mark) for mark in marks or placer.marks(record)]
+    return None if not all(whys) else False
+
+
+def _maps(value: Any) -> bool:
+    return isinstance(value, Mapping)
+
+
+def _callers_are_the_sample_s(
+    row: Mapping[str, Any], placer: _Placer, marks: Sequence[str], watches: bool
+) -> bool | None:
+    """Whether every process a row lists as making it is the sample's; ``None`` where it lists none.
+
+    ``processes`` as names, as numbers, or as counts by number. A row that
+    counts more processes (``process_count``) than it names is not known to be
+    the sample's own.
+    """
+    listed = row.get("processes")
+    if isinstance(listed, Mapping) and not any(
+        isinstance(one, Mapping | list) for one in listed.values()
+    ):
+        named = list(listed)
+    elif isinstance(listed, list) and not any(isinstance(one, Mapping | list) for one in listed):
+        named = [one for one in listed if one not in (None, "")]
+    else:
+        return None
+    if not named:
+        return None
+    if not watches:
+        whys = [
+            placer.outside(record, mark)
+            for record in map(_made_by, named)
+            for mark in marks or placer.marks(record)
+        ]
+        return None if not all(whys) else False
+    counted = row.get("process_count")
+    if isinstance(counted, int) and counted > len(named):
+        return False
+    return all(placer.made_by(one, marks) for one in named)
+
+
+def _made_by(process: Any) -> dict[str, Any]:
+    """A record of the process a view names by its image, or by its number where it has none."""
+    text = str(process).strip()
+    return {"pids": [text]} if text.isdigit() else {"process": text}
+
+
+def _read_answer(entry: Any, corpus: Any) -> str:
+    """An entry's answer as the run saw it: the corpus's read of it, else its stored one."""
     read = ""
     if corpus is not None:
         try:
             read = _read_of_entry(corpus, str(entry.id))
         except Exception:  # noqa: BLE001 — the stored answer is read instead
             read = ""
-    said = read or str(getattr(entry, "output", "") or "")
-    parts = [_written_strings(said)]
-    structured = getattr(entry, "structured", None)
-    if structured is not None:
-        parts.append("\n".join(_leaves(structured)))
-    return "\n".join(part for part in parts if part)
+    return read or str(getattr(entry, "output", "") or "")
 
 
 def _written_strings(text: str) -> str:
@@ -7601,7 +8877,9 @@ def second_source_reads(
     only where it states that detonation's launch text
     (``launch_echo.launch_echoed``): such a value is recorded apart
     (``launch_echo``), with the detonation, and the entry is recorded for it
-    even where it holds no other. Built once at build time and stored on the
+    even where it holds no other. A value an entry holds only in a record
+    that confirms nothing is recorded apart too (``only_in``), by what that
+    record is (:data:`LEFT_OUT`). Built once at build time and stored on the
     report (``MalwareReport.second_source_reads``): the IOC table, the feed
     and the export read this one record.
     """
@@ -7613,20 +8891,17 @@ def second_source_reads(
         return []
     paths = _asked_paths(report)
     entries = list(ledger or ())
-    cited = _cited_entries(report)
-    # A claim citing a repeat the guard answered from an earlier entry stands
-    # on that entry's answer.
-    cited |= {
-        str(entry.repeated_of)
-        for entry in entries
-        if getattr(entry, "repeated_of", None) and str(getattr(entry, "id", "")) in cited
-    }
+    cited = _with_what_they_repeat(_cited_entries(report), entries)
     static = getattr(report, "static", None)
     cut = {
         str(row.value or "").strip().lower()
         for row in getattr(static, "interesting_strings", None) or []
         if getattr(row, "cut_from", None)
     }
+    # A registry key asked under one name of its hive is held under any.
+    asked_as = {one.lower(): value for value in reversed(asked) for one in hive_spellings(value)}
+    asked_as.update({value: value for value in asked})
+    placer = _placer(report)
     index = tool_kinds.index_by_id(getattr(report, "evidence_index", None) or [])
     reads: list[SecondSourceRead] = []
     for entry in entries:
@@ -7635,31 +8910,61 @@ def second_source_reads(
         row = index.get(entry_id)
         if not entry_id or getattr(entry, "repeated_of", None) or _sweeps_the_strings(row, named):
             continue
-        text = _entry_text(entry, corpus).lower()
-        if not text:
-            continue
-        holds = sorted(_held_asked(asked, text, cut, paths))
-        if not holds:
-            continue
+        standing = tool_kinds.second_source_standing(row, named, _steps_run(entry))
+        listed = row if row is not None else {"tool": named}
+        kind = tool_kinds.kind_of(listed) or tool_kinds.stored_platform_kind(listed)
+        reads_again = standing == tool_kinds.REREADS
+        left: dict[str, str] = {}
+        if reads_again:
+            text = _entry_text(entry, corpus)
+        else:
+            text, left = _recorded_text(entry, corpus, placer, kind)
+        held = _held_asked(asked_as, text.lower(), cut, paths)
+        holds = sorted({asked_as[value] for value in held})
+        # What an entry holds only where it confirms nothing, by why.
+        only_in = {
+            why: sorted({asked_as[value] for value in found} - {*holds})
+            for why, part in left.items()
+            if (found := _held_asked(asked_as, part.lower(), cut, paths))
+        }
+        detonation = later_detonation_name(entry)
+        stated = holds
+        if detonation and not reads_again:
+            # The launch text stands in the command line too, which confirms nothing.
+            whole = _entry_text(entry, corpus).lower()
+            held = _held_asked(asked_as, whole, cut, paths)
+            stated = sorted({*holds, *(asked_as[value] for value in held)})
         # A read of a further detonation holds no value only its launch text states.
-        echoed = launch_echoed(
-            entry,
-            holds,
-            lambda value, held: (
-                value in _held_asked([value], _written_strings(held).lower(), cut, paths)
-            ),
-            corpus,
+        echoed = (
+            launch_echoed(
+                entry,
+                stated,
+                lambda value, held: (
+                    value in _held_asked([value], _written_strings(held).lower(), cut, paths)
+                ),
+                corpus,
+            )
+            if stated
+            else []
         )
         holds = [value for value in holds if value not in echoed]
+        only_in = {
+            why: rest
+            for why, values in only_in.items()
+            if (rest := [value for value in values if value not in echoed])
+        }
+        if not holds and not echoed and not only_in:
+            continue
         reads.append(
             SecondSourceRead(
                 entry=entry_id,
                 tool=tool_kinds.display_name(row, named) if row is not None else named,
-                standing=tool_kinds.second_source_standing(row, named, _steps_run(entry)),
+                standing=standing,
                 cited=entry_id in cited,
                 holds=holds,
                 launch_echo=echoed,
-                detonation=later_detonation_name(entry) if echoed else "",
+                detonation=detonation if echoed else "",
+                only_in=only_in,
             )
         )
     return reads
@@ -7728,10 +9033,8 @@ def _corroborating_values(report: Any, corpus: Any = None) -> SecondSources:
     searched for whole values rather than by containment, and deliberately
     narrow about what confirms:
 
-    * what a sandbox watched — the process tree, the registry modifications,
-      the file operations, the notable API rows;
-    * what a persistence mechanism names;
-    * (never a row's detonation mark, ``observed_in``: the platform's words);
+    * what the sandbox recorded a process of the sample's tree writing,
+      creating or starting (:func:`_made_by_the_sample`);
     * an entry an analyst cited in an artefact or a finding whose kind
       observes the sample or recovers the value, or whose tool declares no
       kind (``tool_kinds.second_source_standing``): read from the build's
@@ -7746,22 +9049,7 @@ def _corroborating_values(report: Any, corpus: Any = None) -> SecondSources:
     """
     del corpus
     parts: list[str] = []
-    dynamic = getattr(report, "dynamic", None)
-    if dynamic is not None:
-        for node in list(getattr(dynamic, "process_tree", None) or []):
-            parts.extend(_process_text(node))
-        for mod in list(getattr(dynamic, "registry_mods", None) or []):
-            parts.extend(str(getattr(mod, field, "") or "") for field in ("key", "value", "data"))
-        # A row's detonation mark is the platform's words, never what was observed.
-        for operation in list(getattr(dynamic, "file_operations", None) or []):
-            if isinstance(operation, dict):
-                parts.extend(str(value) for key, value in operation.items() if key != _OBSERVED_IN)
-        for api in list(getattr(dynamic, "notable_apis", None) or []):
-            if isinstance(api, dict):
-                parts.extend(str(value) for key, value in api.items() if key != _OBSERVED_IN)
-    for mechanism in list(getattr(report, "persistence", None) or []):
-        parts.append(str(getattr(mechanism, "target", "") or ""))
-        parts.append(str(getattr(mechanism, "payload", "") or ""))
+    parts.extend(_made_by_the_sample(report))
 
     static = getattr(report, "static", None)
     sweep_rows = list(getattr(static, "interesting_strings", None) or [])
@@ -7852,14 +9140,136 @@ def _corroborating_values(report: Any, corpus: Any = None) -> SecondSources:
         },
         swept={value: tuple(held) for value, held in swept.items()},
         launch_echoes=launch_echoes,
+        mentions=tuple(_mentions(report)),
+        only_in=tuple(
+            (read.entry, read.tool, why, frozenset(str(value).lower() for value in values))
+            for read in recorded or ()
+            for why, values in read.only_in.items()
+        ),
     )
 
 
-def _process_text(node: Any) -> list[str]:
-    """One process node's name and command line, and its children's."""
-    out = [str(getattr(node, "name", "") or ""), str(getattr(node, "command_line", "") or "")]
-    for child in list(getattr(node, "children", None) or []):
-        out.extend(_process_text(child))
+# What a record of a written file names it by, whichever digest the sandbox took.
+_WRITTEN_AS = ("path", "name", *_DIGEST_FIELDS)
+
+
+def _registry_texts(key: Any, name: Any) -> list[str]:
+    """What a registry record is searched in: its key and its value's whole path.
+
+    Each as recorded and under its hive's full name, so a value of a signed-in
+    user's hive is found as ``HKEY_CURRENT_USER`` too. A persistence record of
+    another kind has its target alone.
+    """
+    under, _called, path = registry_record(key, name)
+    return list(dict.fromkeys((under, path, full_hive(under), full_hive(path))))
+
+
+def _made_by_the_sample(report: Any) -> list[str]:
+    """What the sandbox's records say a process of the sample's tree wrote, created or started.
+
+    Each written file's path, name and digest, each mutex, each registry value
+    created or changed with its key and data, what a persistence mechanism the
+    tree wrote names, and the images of the tree's own processes. A record of
+    another process, or of none the report places, is no second source, nor is
+    a registry read, nor a command line, which may only mention a value.
+    """
+    dynamic = _field(report, "dynamic")
+    placer = _placer(report)
+    parts: list[Any] = [] if dynamic is None else list(placer.images())
+    for op in _field(dynamic, "file_operations") or []:
+        if (
+            isinstance(op, dict)
+            and op.get("operation") in ("write", "mutex")
+            and placer.is_the_sample_s(op)
+        ):
+            parts.extend(op.get(name) for name in _WRITTEN_AS)
+    for mod in _field(dynamic, "registry_mods") or []:
+        if _field(mod, "operation") in ("create", "modify") and placer.is_the_sample_s(
+            {"pids": _field(mod, "pids")}
+        ):
+            parts.extend(_registry_texts(_field(mod, "key"), _field(mod, "value_name")))
+            parts.append(_field(mod, "new_value"))
+    for mech in _field(report, "persistence") or []:
+        if placer.is_the_sample_s({"pids": _field(mech, "pids") or []}):
+            parts.extend(_registry_texts(_field(mech, "target"), _field(mech, "value_name")))
+            parts.append(_field(mech, "payload"))
+    for call in _field(dynamic, "notable_apis") or []:
+        if _is_the_sample_s_call(call, placer):
+            parts.append(_as_read(call.get("arguments") or ""))
+    return [str(part) for part in parts if part]
+
+
+def _is_the_sample_s_call(call: Any, placer: _Placer) -> bool:
+    """Whether an API's row is of a call that writes, creates or contacts, made by the sample alone.
+
+    The row names its callers in one text, at most as many as the view lists:
+    a row that names that many may have more.
+    """
+    from malspark.providers.sandbox_tools import _CALLERS_PER_API
+
+    if not isinstance(call, Mapping) or not _MAKING_CALL_RE.search(str(call.get("api") or "")):
+        return False
+    named = [one for one in str(call.get("process") or "").split(", ") if one.strip()]
+    return 0 < len(named) < _CALLERS_PER_API and all(placer.made_by(one) for one in named)
+
+
+def _mentions(report: Any) -> list[tuple[str, str, str]]:
+    """Each record of the sandbox that confirms nothing: why (:data:`LEFT_OUT`), which, its text.
+
+    The other half of :func:`_made_by_the_sample`: every listed process's
+    command line, each read, query or delete, and each write, autostart record
+    and API call no process of the sample's tree is found to have made.
+    """
+    dynamic = _field(report, "dynamic")
+    placer = _placer(report)
+    out: list[tuple[str, str, str]] = []
+
+    def _say(left: str, where: str, held: Iterable[Any]) -> None:
+        text = "\n".join(_as_read(one) for one in held if one)
+        if text:
+            out.append((left, where, text.lower()))
+
+    def _whose(record: Mapping[str, Any]) -> str:
+        names = any(record.get(key) for key in (*_PID_KEYS, *_PROCESS_KEYS))
+        return LEFT_OTHER if names else LEFT_UNNAMED
+
+    for listing in placer.listings.values() if dynamic is not None else ():
+        stack = list(reversed(listing))
+        while stack:
+            node = stack.pop()
+            stack.extend(reversed(_field(node, "children") or []))
+            image = str(_field(node, "name") or "") or "a process"
+            where = f"the command line of {image} (pid {_field(node, 'pid')})"
+            _say(LEFT_COMMAND, where, [_field(node, "command_line")])
+    for op in _field(dynamic, "file_operations") or []:
+        if not isinstance(op, dict):
+            continue
+        held = [op.get(name) for name in _WRITTEN_AS]
+        act = str(op.get("operation") or "").strip()
+        if act not in ("write", "mutex"):
+            _say(LEFT_ACT, f"a file {act or 'operation'}", held)
+        elif not placer.is_the_sample_s(op):
+            _say(_whose(op), "a mutex record" if act == "mutex" else "a file write", held)
+    for mod in _field(dynamic, "registry_mods") or []:
+        texts = _registry_texts(_field(mod, "key"), _field(mod, "value_name"))
+        held = [*texts, _field(mod, "new_value")]
+        act = str(_field(mod, "operation") or "")
+        writers = {"pids": _field(mod, "pids")}
+        if act not in ("create", "modify"):
+            _say(LEFT_ACT, f"a registry {act or 'operation'}", held)
+        elif not placer.is_the_sample_s(writers):
+            _say(_whose(writers), "a registry write", held)
+    for mech in _field(report, "persistence") or []:
+        writers = {"pids": _field(mech, "pids") or []}
+        if not placer.is_the_sample_s(writers):
+            texts = _registry_texts(_field(mech, "target"), _field(mech, "value_name"))
+            kind = str(_field(mech, "kind") or "").replace("_", " ")
+            _say(_whose(writers), f"a {kind} record", [*texts, _field(mech, "payload")])
+    for call in _field(dynamic, "notable_apis") or []:
+        if isinstance(call, Mapping) and not _is_the_sample_s_call(call, placer):
+            api = str(call.get("api") or "")
+            left = _whose(call) if _MAKING_CALL_RE.search(api) else LEFT_ACT
+            _say(left, f"the {api or 'API'} call record", [call.get("arguments")])
     return out
 
 
@@ -7868,10 +9278,28 @@ def _looks_like_real_path(value: str) -> bool:
     for ext in IOC_FILE_EXTENSIONS:
         if lit_lower.endswith(ext):
             return True
-    for prefix in IOC_OS_RESOURCE_PREFIXES:
-        if value.startswith(prefix):
-            return True
-    return False
+    # A location is one in any case, on any drive.
+    return bool(_DRIVE_ROOT_RE.match(value)) or lit_lower.startswith(_RESOURCE_PREFIXES)
+
+
+_DRIVE_ROOT_RE = re.compile(r"[A-Za-z]:[\\/]")
+# The top-level folders of the Filesystem Hierarchy Standard the shared list
+# does not name: a file a sample leaves in one carries no extension as often as not.
+_UNIX_ROOTS = (
+    "/bin/",
+    "/boot/",
+    "/home/",
+    "/lib/",
+    "/lib64/",
+    "/media/",
+    "/mnt/",
+    "/opt/",
+    "/root/",
+    "/run/",
+    "/sbin/",
+    "/srv/",
+)
+_RESOURCE_PREFIXES = (*(prefix.lower() for prefix in IOC_OS_RESOURCE_PREFIXES), *_UNIX_ROOTS)
 
 
 # What an exported indicator's description says of why it is published.

@@ -452,7 +452,7 @@ class TestAValueTheSandboxHoldsUnderAnotherKind:
         from malspark.reporting.stated_host_values import host_kinds
 
         kinds = host_kinds()
-        assert kinds["registry value"].sandbox_kinds == ("registry",)
+        assert kinds["registry value"].sandbox_kinds == ("registry", "registry_value")
         assert kinds["file name"].sandbox_kinds == ("path",)
         assert kinds["file path"].sandbox_kinds == ("path",)
         assert kinds["mutex"].sandbox_kinds == ("mutex",)
@@ -755,10 +755,12 @@ class TestStix:
         pattern = indicator_pattern("registry_value", value)
 
         assert pattern == (
-            "[windows-registry-key:key = 'HKCU\\\\Software\\\\ExampleVendor7731' AND "
+            "[windows-registry-key:key = 'HKEY_CURRENT_USER\\\\Software\\\\ExampleVendor7731' AND "
             "windows-registry-key:values[*].name = 'state']"
         )
-        assert [(v.kind, v.value) for v in pattern_values(pattern)] == [("registry_value", value)]
+        assert [(v.kind, v.value) for v in pattern_values(pattern)] == [
+            ("registry_value", value.replace("HKCU", "HKEY_CURRENT_USER"))
+        ]
         assert indicator_pattern("folder", "C:\\ExampleVendor7731") == (
             "[directory:path = 'C:\\\\ExampleVendor7731']"
         )

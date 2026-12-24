@@ -607,7 +607,9 @@ def judge_sandbox_facts(
     sandbox attributes no flow, or no process, of the sample to
     (``stix_renderer.sandbox_facts_for_the_judge``), with the persistence a
     Run key is answered under and the routed identity (``sample``) the
-    sample's process tree is found by. ``None`` when neither block can be read: then
+    sample's process tree is found by, the ids the run's claims cite, which decide
+    whether an entry confirms a value, and every digest the run holds of the
+    sample, which is asked about under none. ``None`` when neither block can be read: then
     nothing is asked, and nothing such a question would have decided is
     published. A block that cannot be read asks nothing of its own values.
     ``sandbox_normalised_by`` is the reader of the job's report, as the job's
@@ -617,8 +619,12 @@ def judge_sandbox_facts(
         dynamic_from_ledger,
         network_from_ledger,
         persistence_from_ledger,
+        sample_digests,
     )
-    from malspark.reporting.renderers.stix_renderer import sandbox_facts_for_the_judge
+    from malspark.reporting.renderers.stix_renderer import (
+        entries_the_claims_cite,
+        sandbox_facts_for_the_judge,
+    )
 
     # Read as the report builder reads it: a repeat holds a note, not an answer.
     answered = [e for e in ledger or [] if not getattr(e, "repeated_of", None)]
@@ -646,7 +652,20 @@ def judge_sandbox_facts(
             type(exc).__name__,
         )
         dynamic, persistence = None, []
-    return sandbox_facts_for_the_judge(network, dynamic, persistence, sample)
+    known = dict(sample) if isinstance(sample, dict) else {}
+    try:
+        known["digests"] = sorted(sample_digests(answered, known.get("sha256")))
+        cited = entries_the_claims_cite(isr_reports, ledger)
+    except Exception as exc:  # noqa: BLE001 — what is not read leaves nothing out
+        logger.warning(
+            "Judge verdict: the sample's digests and the claims' citations could not be read "
+            "for the indicator question (%s).",
+            type(exc).__name__,
+        )
+        cited = frozenset()
+    return sandbox_facts_for_the_judge(
+        network, dynamic, persistence, known, ledger=answered, cited=cited
+    )
 
 
 def _sandbox_report_is_synthetic(state: AnalysisState) -> bool:

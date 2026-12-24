@@ -152,7 +152,6 @@ def test_the_string_count_names_the_strings_it_counts() -> None:
 
     report = _report(interesting_strings=[StringIOC(value="http://a.example/x", kind="url")])
     assert bundle_for("string_resolution", report)["facts"] == {
-        "static_import_count": 0,
         "strings_typed_as_indicators_count": 1,
         IMPORTS: {},
     }

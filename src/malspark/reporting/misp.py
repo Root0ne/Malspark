@@ -30,6 +30,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from malspark.core.previous_name import PREVIOUS_NAME
+from malspark.reporting.dedupe import REGISTRY_KINDS, full_hive, indicator_fingerprint
 from malspark.reporting.renderers.stix_renderer import (
     SAMPLE_IDENTITY_ROLE,
     digest_label,
@@ -233,10 +234,13 @@ def build_misp_attributes(
         kind, category = misp_type(row)
         if not kind:
             continue
-        key = (kind, value.lower())
+        key = (kind, indicator_fingerprint(getattr(row, "kind", None) or kind, value)[1])
         if key in seen:
             continue
         seen.add(key)
+        if getattr(row, "kind", None) in REGISTRY_KINDS:
+            # As the STIX pattern names it: the guest user's identifier is on no other machine.
+            value = full_hive(value)
         label = str(getattr(row, "type", "") or "")
         why = _reason(answer)
         cited = row_evidence(row)

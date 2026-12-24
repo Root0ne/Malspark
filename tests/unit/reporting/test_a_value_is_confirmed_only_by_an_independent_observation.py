@@ -17,6 +17,7 @@ token of its own. Each refusal states its reason in its first clause.
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pytest
@@ -24,6 +25,7 @@ import pytest
 from malspark.agents.run_evidence_corpus import RunEvidenceCorpus
 from malspark.core.builtin_declarations import OBSERVING_KINDS
 from malspark.reporting.builder import MalwareReportBuilder, build_consolidated_iocs
+from malspark.reporting.dedupe import full_hive
 from malspark.reporting.models import (
     DynamicBehavior,
     EmulatedStrings,
@@ -32,16 +34,19 @@ from malspark.reporting.models import (
     FileHashes,
     MalwareReport,
     ProcessNode,
+    RegistryMod,
     SampleIdentity,
     StaticAnalysis,
     StringIOC,
 )
 from malspark.reporting.renderers.stix_renderer import (
+    SECOND_SOURCE,
     ExtendedSTIXRenderer,
     confirmed_only_by_undeclared,
     corroborating_values,
     publish_answer,
     publishes,
+    second_source,
     second_source_reads,
 )
 from malspark.schemas.evidence import LedgerEntry
@@ -102,6 +107,11 @@ def _report(
     )
 
 
+def _confirmation(report: MalwareReport, value: str, *, path: bool = False) -> str:
+    """What the string row's second source says, whichever other row holds the value."""
+    return second_source(value, corroborating_values(report), path=path)
+
+
 def _answer(report: MalwareReport, value: str) -> str:
     rows = [row for row in build_consolidated_iocs(report) if row.value == value]
     assert rows, value
@@ -109,7 +119,7 @@ def _answer(report: MalwareReport, value: str) -> str:
 
 
 def _exported(report: MalwareReport, value: str) -> bool:
-    escaped = value.replace("\\", "\\\\")
+    escaped = full_hive(value).replace("\\", "\\\\")
     bundle = ExtendedSTIXRenderer().render(report)
     return any(
         escaped in str(getattr(obj, "pattern", ""))
@@ -165,13 +175,14 @@ class TestAnObservationConfirms:
         report = _report(
             StringIOC(kind="registry", value=REGISTRY_KEY),
             dynamic=DynamicBehavior(
-                process_tree=[
-                    ProcessNode(pid=4, name="reg.exe", command_line=f"reg add {REGISTRY_KEY}")
-                ]
+                process_tree=[ProcessNode(pid=4, name="sample.bin")],
+                registry_mods=[
+                    RegistryMod(hive="HKCU", key=REGISTRY_KEY, operation="create", pids=["4"])
+                ],
             ),
         )
 
-        assert publishes(_answer(report, REGISTRY_KEY))
+        assert _confirmation(report, REGISTRY_KEY) == SECOND_SOURCE
 
 
 class TestTheDecisionIsPerEntry:
@@ -321,13 +332,12 @@ class TestAToolThatDeclaresNoKind:
             _finding("ev_0004"),
             index=[_row("ev_0004", "my_sandbox", None)],
             dynamic=DynamicBehavior(
-                process_tree=[ProcessNode(pid=4, name="a.exe", command_line=f"a.exe {self.MUTEX}")]
+                process_tree=[ProcessNode(pid=4, name="sample.bin")],
+                file_operations=[{"operation": "mutex", "name": self.MUTEX, "pid": 4}],
             ),
         )
 
-        answer = _answer(report, self.MUTEX)
-        assert publishes(answer)
-        assert not confirmed_only_by_undeclared(answer)
+        assert _confirmation(report, self.MUTEX) == SECOND_SOURCE
 
     def test_the_build_counts_what_an_undeclared_tool_alone_confirmed(self) -> None:
         report = MalwareReportBuilder(
@@ -441,7 +451,7 @@ class TestACutIsNoWholeValue:
 
 
 def _exported_with(report: MalwareReport, value: str, corpus: RunEvidenceCorpus) -> bool:
-    escaped = value.replace("\\", "\\\\")
+    escaped = full_hive(value).replace("\\", "\\\\")
     bundle = ExtendedSTIXRenderer().render(report, corpus=corpus)
     return any(
         escaped in str(getattr(obj, "pattern", ""))
@@ -546,31 +556,31 @@ class TestAnObservationOutranksACut:
         report = _report(
             StringIOC(kind="path", value=self.INSTALLED, cut_from=token),
             dynamic=DynamicBehavior(
-                file_operations=[{"operation": "create", "path": self.INSTALLED}]
+                process_tree=[ProcessNode(pid=4, name="sample.bin")],
+                file_operations=[{"operation": "write", "path": self.INSTALLED, "pid": 4}],
             ),
         )
 
-        answer = _answer(report, self.INSTALLED)
-        assert publishes(answer), answer
+        assert _confirmation(report, self.INSTALLED, path=True) == SECOND_SOURCE
 
     def test_a_key_of_another_shape_a_process_set(self) -> None:
         key = "HKCU\\Software\\Vendor\\Relay\\Updater"
         report = _report(
             StringIOC(kind="registry", value=key, cut_from=f"{key}=1"),
             dynamic=DynamicBehavior(
-                process_tree=[
-                    ProcessNode(pid=7, name="reg.exe", command_line=f'reg add "{key}" /f')
-                ]
+                process_tree=[ProcessNode(pid=7, name="sample.bin")],
+                registry_mods=[RegistryMod(hive="HKCU", key=key, operation="create", pids=["7"])],
             ),
         )
 
-        assert publishes(_answer(report, key))
+        assert _confirmation(report, key) == SECOND_SOURCE
 
     def test_a_fragment_the_observation_holds_only_inside_a_longer_token(self) -> None:
         report = _report(
             StringIOC(kind="path", value="C:\\Relay\\run", cut_from="C:\\Relay\\run_old"),
             dynamic=DynamicBehavior(
-                file_operations=[{"operation": "create", "path": "C:\\Relay\\run_old"}]
+                process_tree=[ProcessNode(pid=4, name="sample.bin")],
+                file_operations=[{"operation": "write", "path": "C:\\Relay\\run_old", "pid": 4}],
             ),
         )
 
@@ -587,13 +597,15 @@ class TestAnObservationOutranksACut:
                 _row("ev_0110", "sbx", "sandbox_dropped_files"),
                 _row("ev_0111", "sbx2", "sandbox_dropped_files"),
             ],
+            dynamic=DynamicBehavior(process_tree=[ProcessNode(pid=4, name="sample.bin")]),
         )
-        inside = [
-            LedgerEntry(
-                id="ev_0110", agent="dynamic", tool="sbx", output="InstallPath=C:\\Relay\\run"
-            )
-        ]
-        whole = [LedgerEntry(id="ev_0111", agent="dynamic", tool="sbx2", output=f"wrote {value}")]
+
+        def wrote(entry: str, tool: str, text: str) -> LedgerEntry:
+            rows = json.dumps({"items": [{"path": text, "pid": 4}]})
+            return LedgerEntry(id=entry, agent="dynamic", tool=tool, output=rows)
+
+        inside = [wrote("ev_0110", "sbx", f"InstallPath={value}")]
+        whole = [wrote("ev_0111", "sbx2", value)]
 
         def answer(ledger: list[LedgerEntry]) -> str:
             recorded = report.model_copy(
