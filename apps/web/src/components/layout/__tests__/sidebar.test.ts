@@ -33,6 +33,7 @@ afterEach(() => {
 it("links the source code, named while the rail is collapsed too", () => {
   const link = mount.querySelector<HTMLAnchorElement>('a[aria-label="Source code and licence"]');
   expect(link?.href).toBe("https://github.com/Root0ne/Malspark");
+  expect(link?.target).toBe("_blank");
   expect(link?.rel).toContain("noopener");
   expect(mount.querySelector("nav")?.contains(link)).toBe(false);
 });

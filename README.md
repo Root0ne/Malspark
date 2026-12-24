@@ -211,14 +211,16 @@ return:
 - whoever changes it and lets others use it over a network offers those users the
   source code of that version.
 
-Using it inside your own organisation does not oblige you to publish anything. The
-licence text decides, not this summary.
+Running it unchanged, or changing it for yourself alone, obliges you to nothing. If
+others in your organisation use your changed version over a network, offer them its
+source code; you need not publish it to anyone else. The licence text decides, not
+this summary.
 
 The licence covers the documentation and the images too. The [third-party
 parts](THIRD-PARTY-NOTICES.md) of this repository keep their publishers' terms. The
-name Malspark and the logo may stay in copies of the software and may be used to
-refer to it; no other right to use them is granted ([NOTICE](NOTICE)). Versions
-published under the MIT licence keep it.
+licence grants no trademark rights in the name Malspark or the logo, except that they
+may stay in copies of the software and may be used to refer to it
+([NOTICE](NOTICE)). Versions published under the MIT licence keep it.
 
 The third-party rule sets Malspark can use carry their own licences and are not
 redistributed here; `make external` fetches them, licence files included.

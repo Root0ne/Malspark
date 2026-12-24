@@ -7,7 +7,7 @@ their own licence files and are not listed here.
 
 | Part | Files | Terms |
 | :--- | :--- | :--- |
-| MITRE ATT&CK | `data/attck_techniques.json`, `data/attck_valid_ids.json`, `data/attck_retired_ids.json`, and the technique ids and names quoted elsewhere | [ATT&CK terms](#mitre-attck) |
+| MITRE ATT&CK | `data/attck_techniques.json`, `data/attck_valid_ids.json`, `data/attck_retired_ids.json`, and the technique ids, names and definitions quoted or restated elsewhere, as in `data/attck_technique_cards.json` | [ATT&CK terms](#mitre-attck) |
 | MABEL dataset | `data/attck_case_corpus_v1.json`, `data/family_fingerprints_mabel_v1.json`, both made from it | [MIT](#mabel) |
 | scikit-learn's English stop words | `data/english_stopwords_v1.json` | BSD-3-Clause, printed in the file |
 | Export names from Wine's `.spec` files | `data/windows_export_names_v1.json` | The names only, no code or comment; the `.spec` files are LGPL-2.1-or-later |
@@ -17,6 +17,7 @@ their own licence files and are not listed here.
 | ghidra-mcp | `scripts/dev/patches/ghidra-mcp-v5.6.0.patch`, `tests/fixtures/tools/ghidra_mcp_schema.json`, `tests/fixtures/tools/reverser_ghidra_tool_definitions.json` | [Apache-2.0](#ghidra-mcp) |
 | radare2-mcp | `tests/fixtures/tools/r2mcp_tool_definitions.json` | [MIT](#radare2-mcp) |
 | VirusTotal's tool listing | `tests/fixtures/virustotal_listing.json`, `tests/fixtures/golden/mcp_tools/virustotal.json`, the `virustotal` part of `tests/fixtures/mcp_schema_corpus/schemas.json` | VirusTotal's, kept as test data |
+| Reports of a public sandbox | `tests/fixtures/sandbox/triage_live/`, `tests/fixtures/sandbox/triage_live_pick_with_profile_timeout/` | The sandbox operator's, kept as test data |
 | Qwen3 chat template | `tests/fixtures/qwen3_chat_template.jinja` | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |
 
 ## MITRE ATT&CK

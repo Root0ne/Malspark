@@ -15,6 +15,8 @@ import sys
 import tomllib
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[2]
 SPDX = "AGPL-3.0-only"
 NOTICES = (ROOT / "THIRD-PARTY-NOTICES.md").read_text(encoding="utf-8")
@@ -55,6 +57,17 @@ def test_every_notice_names_the_one_copyright_holder() -> None:
     # A tool sidecar's image holds this module, and the notice with it.
     module = _text("services/cli-sidecar/cli_sidecar.py")
     assert f"\n{HOLDER}\nSPDX-License-Identifier: {SPDX}\n" in module
+
+
+def test_the_notice_and_the_readme_name_the_licence() -> None:
+    for path in ("NOTICE", "README.md"):
+        text = " ".join(_text(path).split())
+        assert "GNU Affero General Public License, version 3" in text, path
+    assert "/badge/licence-AGPL--3.0-" in _text("README.md")
+    # Section 7(e) allows a refusal of trademark rights only: the licence itself
+    # covers the logo's file.
+    assert "no rights under trademark law" in " ".join(_text("NOTICE").split())
+    assert "[LICENSE](LICENSE)" in _text("CONTRIBUTING.md")
 
 
 def test_every_package_states_the_licence() -> None:
@@ -103,3 +116,29 @@ def test_the_images_carry_the_licence_files() -> None:
     for dockerfile in sidecars:
         text = dockerfile.read_text(encoding="utf-8")
         assert "\nCOPY cli-sidecar/LICENSE cli-sidecar/cli_sidecar.py " in text, dockerfile
+
+
+def test_each_published_image_states_the_licence_of_this_repository_s_own_files() -> None:
+    jobs = yaml.safe_load(_text(".github/workflows/release.yml"))["jobs"]
+    files = {row["name"]: row["file"] for row in jobs["images"]["strategy"]["matrix"]["include"]}
+    (build,) = [step for step in jobs["images"]["steps"] if step.get("id") == "build"]
+    (labels,) = [step for step in jobs["images"]["steps"] if step.get("id") == "meta"]
+    (lists,) = [step for step in jobs["manifests"]["steps"] if step.get("id") == "meta"]
+    key = "org.opencontainers.image.licenses="
+
+    # Another project's program keeps the labels its own Dockerfile states.
+    stated = {
+        name: found.group(1)
+        for name, file in files.items()
+        if (found := re.search(r'image\.licenses="([^"]+)"', _text(file)))
+    }
+    assert stated == {"minio": "AGPL-3.0-or-later"}
+    assert build["with"]["labels"] == (
+        "${{ matrix.name != 'minio' && steps.meta.outputs.labels || '' }}"
+    )
+    assert labels["with"]["labels"].strip() == f"{key}${{{{ env.LICENSES }}}}"
+    assert lists["with"]["annotations"].strip() == (
+        f"{key}${{{{ matrix.name == 'minio' && '{stated['minio']}' || env.LICENSES }}}}"
+    )
+    for job in (jobs["images"], jobs["manifests"]):
+        assert job["env"]["LICENSES"] == SPDX

@@ -42,6 +42,7 @@ who installs the program on the worker's host instead.
 
 Copyright (c) 2026 Düzgün Küçük (https://github.com/Root0ne/Malspark)
 SPDX-License-Identifier: AGPL-3.0-only
+Additional term on the name and the logo: NOTICE in that repository.
 """
 
 from __future__ import annotations
