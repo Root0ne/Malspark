@@ -464,6 +464,30 @@ class TestRunFacts:
         assert _row(diff, "tools", "floss")["status"] == ADDED
         assert _row(diff, "tools", "capa")["status"] == REMOVED
 
+    def test_what_each_job_spent_is_compared_beside_the_provider_s_figure(self, stored) -> None:
+        first = copy.deepcopy(stored["document"])
+        first["run_summary"]["tokens"]["cost"] = 0.5
+        first["run_summary"]["spend"] = {"ceiling_usd": 10.0, "spent_usd": 1.0}
+        second = copy.deepcopy(first)
+        second["run_summary"]["spend"] = {"spent_usd": 8.0, "note": "no price for m"}
+
+        diff = diff_runs(_record(first, None), _record(second, None, rid="2"))
+
+        metered = _row(diff, "run", "spend:spent_usd")
+        assert metered["status"] == CHANGED
+        assert metered["label"] == "Spent by the job's spend meter (USD)"
+        assert {"field": "value", "a": 1.0, "b": 8.0} in metered["changes"]
+        # What the figure leaves out stands beside it.
+        assert metered["b"]["not_counted"] == "no price for m"
+        reported = _row(diff, "run", "tokens:cost")
+        assert reported["status"] == UNCHANGED
+        assert reported["label"] == "Cost reported by the provider (USD)"
+
+    def test_a_run_that_metered_no_spend_has_no_such_row(self, stored) -> None:
+        keys = {row["key"] for row in _section(_pair(stored), "run")["rows"]}
+
+        assert "spend:spent_usd" not in keys
+
     def test_a_summary_with_estimated_tokens_shows_no_count(self, stored) -> None:
         def edit(doc: dict[str, Any]) -> None:
             doc["run_summary"]["tokens"]["estimated_calls"] = 2
@@ -803,8 +827,28 @@ class TestADraftBundleIsNotCompared:
 
         assert section["recorded"] == {"a": False, "b": True}
         assert any("Run A" in n and "draft, not compared" in n for n in section["notes"])
-        assert section["counts"][UNCHANGED] == 0
-        assert section["counts"][ADDED] + section["counts"][REMOVED] == 1
+        assert section["rows"] == []
+        assert set(section["counts"].values()) == {0}
+
+    @pytest.mark.parametrize(("draft_a", "draft_b"), [(True, False), (False, True), (True, True)])
+    def test_no_object_of_either_run_is_counted_or_called_absent(
+        self, draft_a: bool, draft_b: bool
+    ) -> None:
+        diff = diff_runs(self._run("Emotet", draft=draft_a), self._run("Qakbot", draft=draft_b))
+        section = _section(diff, "stix")
+
+        assert section["rows"] == []
+        assert len(section["notes"]) == draft_a + draft_b
+        assert all("no object is counted as added or removed" in n for n in section["notes"])
+
+    def test_a_draft_beside_a_run_without_a_bundle_says_both(self) -> None:
+        without = RunRecord(report_id="r", job_id="j")
+        section = _section(diff_runs(self._run("Emotet", draft=True), without), "stix")
+
+        assert section["rows"] == []
+        drafted, absent = section["notes"]
+        assert "Run A" in drafted and "draft, not compared" in drafted
+        assert absent == "Run B's record holds nothing for this section."
 
     def test_two_published_bundles_are_compared_as_before(self) -> None:
         section = _section(

@@ -751,8 +751,8 @@ the Verdict row, and the confidence and severity rows say so in a note.
 | `c2_channels` | the channel name |
 | `capability_profile` | the behaviour category of `static.api_capabilities` |
 | `detection` | engine and rule name from the `yara_matches`, `sigma_matches` and `capa_capabilities` sections |
-| `stix` | STIX type and an identifying property: the ATT&CK id, an indicator's pattern, a name (as written, and compared), a value, a file's SHA-256 or name, a registry key, a directory path; a relationship by its type and both ends' keys, a sighting by what it sights. Any other object pairs only with an identical object, id included |
-| `run` | the fact: profile, analysts, models per agent, token figures, wall time, job duration, degraded |
+| `stix` | STIX type and an identifying property: the ATT&CK id, an indicator's pattern, a name (as written, and compared), a value, a file's SHA-256 or name, a registry key, a directory path; a relationship by its type and both ends' keys, a sighting by what it sights. Any other object pairs only with an identical object, id included. Where either run holds only the judge's unpublished draft, the section has no rows and a note says that the draft is not compared |
+| `run` | the fact: profile, analysts, models per agent, token figures, the cost the provider reported and what the job's spend meter counted (`run_summary.spend.spent_usd`), wall time, job duration, degraded |
 | `tools` | the tool name of `run_summary.evidence.by_tool` |
 | `degradation` | exact text only |
 
