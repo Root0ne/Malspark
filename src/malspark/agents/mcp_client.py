@@ -30,7 +30,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from pydantic import Field, ValidationError
 
-from malspark.agents.answer_blocks import answer_text, embedded_text
+from malspark.agents.answer_blocks import answer_parts, answer_text, embedded_text
 from malspark.agents.argument_schema import (
     PLAIN_TYPES,
     UnusableSchema,
@@ -1522,44 +1522,37 @@ class MCPLangChainToolkit:
             if guard is not None:
                 guard.answered()
                 settled = True
-            from malspark.llm.context_window import output_limit
+            from malspark.llm.context_window import note_answer_beside, output_limit
 
             # One limit for the whole call: the text's guardrail, the structure
             # beside it and an error's detail are held to the same number.
             limit = output_limit(self._max_output_chars, self._context_budget)
+            # On a thread: writing out and shortening a five-megabyte answer is
+            # CPU-bound and synchronous, and this is a coroutine serving an agent.
+            said, beside, content = await asyncio.to_thread(
+                answer_parts, result.content, getattr(result, "structuredContent", None)
+            )
             if result.isError:
                 # The server's words, with any credential in a URL masked.
                 return await asyncio.to_thread(
                     lambda: self._held_error(
                         "tool_returned_error",
                         tool_name,
-                        self._said_text(
-                            answer_text(
-                                result.content, getattr(result, "structuredContent", None)
-                            ).strip()
-                        ),
+                        self._said_text(f"{said}\n{beside}".strip()),
                         limit,
                     )
                 )
-            # On a thread: writing out and shortening a five-megabyte answer is
-            # CPU-bound and synchronous, and this is a coroutine serving an agent.
-            shown = await asyncio.to_thread(
-                lambda: self._apply_output_guardrail(
-                    answer_text(result.content, getattr(result, "structuredContent", None)),
-                    narrowing,
-                    limit,
-                )
-            )
+            note_answer_beside(beside)
+            shown = await asyncio.to_thread(self._apply_output_guardrail, said, narrowing, limit)
             # The server's own structured answer, when it gave one and it is no
             # larger than what the model could be shown, rides on the text to
             # the ledger; the text the model reads is unchanged. It is noted
             # for the call either way, so an entry that cannot keep it keeps a
             # reference to it whole (``schemas.evidence_spill``).
-            content = getattr(result, "structuredContent", None)
             from malspark.llm.context_window import note_answer_structure
 
             note_answer_structure(content)
-            if not isinstance(content, dict) or not content or limit <= 0:
+            if not content or limit <= 0:
                 return shown
             # Parsing the text and sizing the structure are CPU-bound too.
             return await asyncio.to_thread(with_structured_content, shown, content, limit)

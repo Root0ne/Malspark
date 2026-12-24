@@ -498,6 +498,7 @@ class EvidenceRecorder:
         whole_structure: dict[str, Any] | None = None,
         hints: Any = None,
         failure_note: Callable[[], str] | None = None,
+        beside: str = "",
     ) -> LedgerEntry:
         """Append one entry and return it, so the caller can quote its id.
 
@@ -538,6 +539,11 @@ class EvidenceRecorder:
         sentence the platform adds to its remediation (an address outside the
         loaded image, ``agents.image_range``), after the server's own
         remediation, which keeps the headline.
+
+        ``beside`` is what the model is told under the answer of the content no
+        text can show (``agents.answer_blocks.answer_parts``). It is no part of
+        the answer, so the entry does not hold it; the run's corpus does, since
+        the model reads it.
 
         A call with a ``null`` the tool boundary dropped or the transport
         withheld (``agents.null_arguments``) names each such field on
@@ -608,7 +614,7 @@ class EvidenceRecorder:
         # answer is the earlier entry's, and the corpus already has it.
         if self.corpus is not None and not repeated_of:
             try:
-                self.corpus.remember(entry.id, tool, output)
+                self.corpus.remember(entry.id, tool, f"{output}\n{beside}" if beside else output)
             except Exception:  # noqa: BLE001 — a record is never worth a lost call
                 pass
         emit_tool_call_finished(
@@ -2097,6 +2103,16 @@ def out_of_image_notice(noted: Sequence[str]) -> str:
     return f"\n\n[platform] {note}" if note else ""
 
 
+def beside_notice(entry_id: str, beside: str) -> str:
+    """What stands under an answer for the content of it that no text can show, else ``""``.
+
+    ``beside`` holds the lines that name it (``agents.answer_blocks.answer_parts``).
+    The server wrote the types and addresses in them, so they are shown as its
+    answers are (``agents.tool_fence``).
+    """
+    return f"\n\nThe answer also holds:\n{fenced(entry_id, beside)}" if beside else ""
+
+
 REPAIRED_NOTICE = (
     "\n\nThe arguments for this call stopped in the middle and were closed off "
     "before it ran. Read the answer against what you meant to ask, and call it "
@@ -2564,6 +2580,17 @@ def _record_tool(
         if line and not reserved and isinstance(context_budget, ContextBudget):
             context_budget.charge(len(line), recorder.agent)
         return line
+
+    def _said_beside(entry_id: str, beside: str) -> str:
+        """:func:`beside_notice`, charged; ``""`` where the conversation has no room for it."""
+        from malspark.llm.context_window import ContextBudget
+
+        notice = beside_notice(entry_id, beside)
+        if isinstance(context_budget, ContextBudget) and not context_budget.room_for(
+            len(notice), recorder.agent
+        ):
+            return ""
+        return _charged(notice)
 
     def _the_room_is_gone(kwargs: dict[str, Any]) -> str | None:
         """The line a call gets once this agent's conversation has no room left.
@@ -3227,6 +3254,7 @@ def _record_tool(
         waited_ms: int = 0,
         mark: Any = None,
         fresh: bool = False,
+        beside: str = "",
     ) -> str:
         text = result_text(value)
         raw = _was_repaired(kwargs)
@@ -3251,6 +3279,9 @@ def _record_tool(
         )
         holder = recorder.holder_of(holder) if holder else None
         given = _as_given(text, whole)
+        if beside:
+            # Two answers are equal only where what stands beside them is too.
+            given = f"{given}\n{beside}"
         times = _times_given(kwargs, given)
         same = ""
         if holder:
@@ -3288,7 +3319,10 @@ def _record_tool(
             structured_content=None if same else structured_content_of(value),
             whole=whole,
             whole_structure=whole_structure,
+            beside=beside,
         )
+        # Nothing is said beside an answer there was no room to show.
+        under = "" if not_shown is not None else _said_beside(holder or entry.id, beside)
         # Kept by the entry's id, so a read-again answer of it names this
         # tool's paging arguments, not its own.
         recorder.note_narrowing(entry.id, narrowing)
@@ -3332,7 +3366,7 @@ def _record_tool(
             repaired = REPAIRED_NOTICE if raw is not None else ""
             unchanged = _steering(kwargs, None, times)
             return (
-                f"[{holder}]\n{fenced(str(holder), text)}{repaired}{shortened}{complete}"
+                f"[{holder}]\n{fenced(str(holder), text)}{repaired}{shortened}{complete}{under}"
                 f"\n\n{same}{unchanged}"
             )
         if repeats is not None and entry.ok and function is not None:
@@ -3359,7 +3393,7 @@ def _record_tool(
             kwargs,
             judged,
             text,
-            partial=bool(shortened or partial),
+            partial=bool(shortened or partial or beside),
             not_shown=not_shown,
             cut=cut,
             whole=whole,
@@ -3371,7 +3405,7 @@ def _record_tool(
         text = fenced(entry.id, text)
         if raw is not None:
             text = f"{text}{REPAIRED_NOTICE}"
-        text = f"{text}{shortened}{complete}{_charged(out_of_image_notice(noted))}"
+        text = f"{text}{shortened}{complete}{under}{_charged(out_of_image_notice(noted))}"
         # ``text``, not ``entry.output``: the ledger trims what it stores, and
         # what the model reads is not the ledger's business. The size of a tool
         # result in a prompt is decided where it has always been decided —
@@ -3600,6 +3634,7 @@ def _record_tool(
                     waited_ms=waited,
                     mark=mark,
                     fresh=fresh,
+                    beside=call_answer.beside,
                 )
             except SampleNotOpened as exc:
                 if not taken and _answered_too_late(token):
@@ -3673,6 +3708,7 @@ def _record_tool(
                     waited_ms=waited,
                     mark=mark,
                     fresh=fresh,
+                    beside=call_answer.beside,
                 )
             except asyncio.CancelledError:
                 # The loop is over and the call with it. It was made, so it is

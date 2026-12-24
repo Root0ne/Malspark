@@ -1904,6 +1904,9 @@ class CallAnswer:
     (:func:`note_answer_line_room`); the recorder charges the line otherwise.
     ``began`` is the monotonic time the call left for its server, after any wait
     for a slot (:func:`note_call_began`); ``None`` where nothing noted it.
+    ``beside`` names what the answer holds that no text can show, where the
+    answer cannot hold a line of it itself (:func:`note_answer_beside`); ``""``
+    where there is nothing to say.
     """
 
     not_shown: int | None = None
@@ -1912,6 +1915,7 @@ class CallAnswer:
     structure: dict[str, Any] | None = None
     line_room: bool = False
     began: float | None = None
+    beside: str = ""
 
 
 _CALL_ANSWER: ContextVar[CallAnswer | None] = ContextVar("malspark_call_answer", default=None)
@@ -1954,6 +1958,13 @@ def note_answer_structure(content: Any) -> None:
     answer = _CALL_ANSWER.get()
     if answer is not None and isinstance(content, dict) and content:
         answer.structure = content
+
+
+def note_answer_beside(said: str) -> None:
+    """Note, for the call being answered, what is said under its answer and is no part of it."""
+    answer = _CALL_ANSWER.get()
+    if answer is not None:
+        answer.beside = str(said)
 
 
 def note_answer_line_room() -> None:
