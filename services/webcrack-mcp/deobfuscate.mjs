@@ -36,6 +36,7 @@ const CLOSE = "</script";
 const CDATA_OPEN = "<![CDATA[";
 const CDATA_CLOSE = "]]>";
 const UTF8 = new TextDecoder("utf-8", { fatal: false });
+const UTF16LE = new TextDecoder("utf-16le", { fatal: false, ignoreBOM: true });
 
 function parseArguments(argv) {
   const options = { unpack: true, unminify: true, deobfuscate: true, jsx: false, mangle: false };
@@ -60,19 +61,34 @@ function cdataInner(source) {
   return source.slice(first + CDATA_OPEN.length, last - CDATA_CLOSE.length);
 }
 
+// How a file is scanned: its text with every index at a fixed number of bytes,
+// where its text begins, and what decodes a part of it for webcrack. A file
+// that opens with a UTF-16 byte order mark (Windows Script Host runs one) is
+// scanned as its UTF-16 code units, two bytes each; any other as latin1, one
+// character per byte, its scripts decoded as UTF-8.
+function reading(bytes) {
+  const little = bytes[0] === 0xff && bytes[1] === 0xfe;
+  if (!little && !(bytes[0] === 0xfe && bytes[1] === 0xff)) {
+    const text = bytes.toString("latin1");
+    const body = text.startsWith("\xef\xbb\xbf") ? 3 : 0;
+    return { text, width: 1, body, decode: (start, end) => UTF8.decode(bytes.subarray(start, end)) };
+  }
+  const whole = bytes.subarray(0, bytes.length - (bytes.length % 2));
+  const text = UTF16LE.decode(little ? whole : Buffer.from(whole).swap16());
+  return { text, width: 2, body: 1, decode: (start, end) => text.slice(start || 1, end) };
+}
+
 // The scripts of a file, each with the byte offsets of its text in the file
-// (start inclusive, end exclusive; a byte order mark counts). The file is
-// scanned as latin1, one character per byte, so every index is a byte offset;
-// each script's own bytes are decoded as UTF-8 for webcrack. One pass of
+// (start inclusive, end exclusive; a byte order mark counts). One pass of
 // indexOf over a lowercased copy: an unterminated <script tag or block ends
 // the scan, so no input makes it more than linear.
 export function scripts(bytes) {
-  const latin1 = bytes.toString("latin1");
-  const lower = latin1.toLowerCase();
-  const body = latin1.startsWith("\xef\xbb\xbf") ? 3 : 0;
+  const { text, width, body, decode } = reading(bytes);
+  // ASCII letters alone: another letter's lower case may be longer than it.
+  const lower = text.replace(/[A-Z]+/g, (letters) => letters.toLowerCase());
   // Markup first: the file's own words decide, never its name.
-  if (!/^\s*</.test(latin1.slice(body, body + 4096)) || !lower.includes(OPEN)) {
-    return [{ index: 0, language: "javascript", start: 0, end: bytes.length, source: UTF8.decode(bytes) }];
+  if (!/^\s*</.test(text.slice(body, body + 4096)) || !lower.includes(OPEN)) {
+    return [{ index: 0, language: "javascript", start: 0, end: bytes.length, source: decode(0, text.length) }];
   }
   const found = [];
   let at = 0;
@@ -91,14 +107,14 @@ export function scripts(bytes) {
     let end = lower.indexOf(CLOSE, start);
     const closed = end >= 0;
     if (!closed) end = lower.length;
-    const attributes = latin1.slice(open + OPEN_LENGTH, tagEnd);
+    const attributes = text.slice(open + OPEN_LENGTH, tagEnd);
     const language = (LANGUAGE.exec(attributes) || [, "javascript"])[1];
     found.push({
       index: found.length,
       language: language.toLowerCase(),
-      start,
-      end,
-      source: cdataInner(UTF8.decode(bytes.subarray(start, end))),
+      start: start * width,
+      end: end * width,
+      source: cdataInner(decode(start, end)),
     });
     if (!closed) break;
     const closeEnd = lower.indexOf(">", end + CLOSE.length);

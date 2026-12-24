@@ -276,7 +276,8 @@ class TestServerCapabilities:
 
         Two shapes of real timeout. A tool that takes one as an argument
         declares that argument's default; a server whose every tool reaches
-        the network under one client budget declares that budget. A cell that
+        the network under one client budget declares that budget, once for
+        each request the tool makes. A cell that
         says ``null`` for a tool that gives up after a minute is the one
         structure whose premise is that it was computed lying about it.
         """
@@ -292,7 +293,9 @@ class TestServerCapabilities:
             if parameter is not None and parameter.default is not inspect.Parameter.empty:
                 assert said == parameter.default, (server, name, said, parameter.default)
             elif shared is not None and "check_" in name:
-                assert said == shared, (server, name, said, shared)
+                # An address is asked of each service in turn, one budget each.
+                asked = len(module._ip_keys()) if name == "check_ip_reputation" else 1
+                assert said == shared * asked, (server, name, said, shared)
             else:
                 assert said is None, (server, name, said)
 

@@ -482,3 +482,13 @@ class TestAStoredProseAnswer:
         record = reputation_of(entry)
 
         assert record is not None and record.malicious is None
+
+
+@pytest.mark.parametrize(("keys", "services"), [((VT,), 1), ((ABUSE,), 1), (KEYS, 2)])
+def test_an_address_lookup_declares_the_time_of_every_service_it_asks(
+    monkeypatch: pytest.MonkeyPatch, keys: tuple[str, ...], services: int
+) -> None:
+    module = _load(monkeypatch, *keys)
+    declared = {needs.name: needs.timeout_s for needs in module.TOOL_NEEDS}
+    assert declared["check_ip_reputation"] == services * module.HTTP_TIMEOUT_S
+    assert declared["check_hash"] == module.HTTP_TIMEOUT_S

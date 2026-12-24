@@ -121,7 +121,8 @@ TOOL_NEEDS: list[ToolNeeds] = [
     ToolNeeds(
         "check_ip_reputation",
         _ip_keys(),
-        timeout_s=HTTP_TIMEOUT_S,
+        # Each service it has a key for is asked in turn, each for this long.
+        timeout_s=HTTP_TIMEOUT_S * len(_ip_keys()),
         remediation=(
             "set VIRUSTOTAL_API_KEY or ABUSEIPDB_API_KEY (either answers an address) "
             "in Settings and run the probe again"
