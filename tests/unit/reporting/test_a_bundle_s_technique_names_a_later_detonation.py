@@ -75,15 +75,17 @@ def test_a_technique_with_no_mark_reads_as_it_did(section: str) -> None:
     assert _listed(section, _report())[2] == "T1027 Obfuscated Files or Information"
 
 
-# The two bundles as 8fe0ba5db builds them for the report with one detonation.
+# The two bundles of the report with one detonation, as a whole.
 PINNED = {
-    "executive_summary": "e84f6f2d540be3cc8dc04171ee02b9c99eff713c5f46a7ee0f716763464c0f47",
-    "mitigations": "c9915ff5cbed94a5410b27c686946b046ddaf3eea4548db32b728fde9eb4b6ae",
+    "executive_summary": "45cb4d098f12cf22756bb07cc6981c05160c614ad47c1902871fd73a7a4786f4",
+    "mitigations": "3fe3ee83d2ef884f7cba871ffe9d0790648f5d6a2a107a1f80e72bcab257122f",
 }
 
 
 @pytest.mark.parametrize("section", list(PINNED))
 def test_a_run_with_one_detonation_bundles_the_same(section: str) -> None:
     bundle = bundle_for(section, _report(later=False))
+    # No signing check looked at this sample.
+    assert bundle["binary"]["is_signed"] == "not checked"
     text = json.dumps(bundle, sort_keys=True, default=str)
     assert hashlib.sha256(text.encode("utf-8")).hexdigest() == PINNED[section]
