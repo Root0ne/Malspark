@@ -454,8 +454,9 @@ secret the console never shows in the clear. A staged key a save would refuse as
 unknown is refused in the same words before anything starts, and every probe writes
 one audit row (`settings.probe`) naming the probe, the endpoints it was pointed at
 (as labels: scheme and host), the command line of a tool server or of a provider's
-own server (`static.r2`, `static.ghidra`, `sandbox.cape2.mcp`) where the staged
-values make it another than the stored one (`commands`, its credentials masked),
+own server (`static.r2`, `static.ghidra`, `sandbox.cape2.mcp`, each block in
+`core.providers`) where the staged values make it another than the stored one
+(`commands`, its credentials masked),
 the names of the environment variables a server is given another value for (`env`),
 the keys that were staged for it and whether it succeeded. A staged address HTTP
 clients may read differently (one that cannot be parsed, or holds a backslash, white

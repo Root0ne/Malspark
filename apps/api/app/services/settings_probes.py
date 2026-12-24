@@ -1212,18 +1212,23 @@ def _provider_launches(
 ) -> list[tuple[dict[str, Any], dict[str, Any]]]:
     """What each provider's own server block the staged values touch is started with.
 
+    A provider's block is a setting per field, or an entry of the one map that holds
+    the third-party providers' blocks, staged as a whole.
     Each as a tool server's entry, staged and stored, read from the settings the
     test is built from. Values the settings model refuses start nothing.
     """
-    from malspark.core.tool_declarations import block_at, provider_blocks
+    from malspark.core.tool_declarations import PROVIDER_BLOCKS_PATH, block_at, provider_blocks
 
     from app.services.server_map import env_under_current_names
 
-    paths = [
+    touched = {
         path
-        for path in sorted(set(provider_blocks().values()))
+        for path in provider_blocks().values()
         if any(f"{key}.".startswith(f"core.{path}.") for key in staged)
-    ]
+    }
+    ids = _mapping(staged.get(f"core.{PROVIDER_BLOCKS_PATH}"))
+    touched |= {f"{PROVIDER_BLOCKS_PATH}.{name}" for name in ids if isinstance(name, str)}
+    paths = sorted(touched)
     if not paths:
         return []
 

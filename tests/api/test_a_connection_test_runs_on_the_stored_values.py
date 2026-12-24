@@ -408,6 +408,48 @@ def test_a_provider_s_stored_command_line_is_not_named(staged: dict[str, Any]) -
     assert settings_probes.staged_destinations(staged, stored).commands == []
 
 
+def _block(command: str) -> dict[str, Any]:
+    return {"enabled": True, "transport": "stdio", "command": command, "args": ["--x"]}
+
+
+@pytest.mark.parametrize(
+    ("staged", "lines"),
+    [
+        ({"one": _block("/bin/one")}, ["/bin/one --x"]),
+        ({"one": _block("/bin/one"), "two": _block("/bin/two")}, ["/bin/one --x", "/bin/two --x"]),
+        ({"kept": _block("/bin/other")}, ["/bin/other --x"]),
+        ({"kept": _block("/bin/kept")}, None),
+        ({"kept": _block("/bin/kept"), "one": _block("/bin/one")}, ["/bin/one --x"]),
+        # What is no map of blocks starts nothing.
+        (["/bin/one"], None),
+        ("/bin/one", None),
+    ],
+)
+def test_the_agent_test_s_row_names_the_command_of_a_third_party_provider_s_block(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, staged: Any, lines: list[str] | None
+) -> None:
+    asked = AsyncMock(return_value=ProbeResult(True, 1, "ok"))
+    monkeypatch.setattr(settings_module, "run_agent_probe", asked)
+    monkeypatch.setattr(
+        settings_module.SettingsService,
+        "load_overrides",
+        AsyncMock(return_value={"core.providers": {"kept": _block("/bin/kept")}}),
+    )
+    answer = world.client.post(
+        "/api/v1/settings/test/agent",
+        params={"name": "static"},
+        json={"values": {"core.providers": staged}},
+    )
+    assert answer.status_code == 200, answer.text
+    (row,) = world.rows
+    assert row.get("commands") == lines and row["staged"] == ["core.providers"]
+
+
+def test_a_block_s_id_that_is_no_text_names_nothing() -> None:
+    staged = {"core.providers": {5: _block("/bin/one")}}
+    assert settings_probes.staged_destinations(staged, {}).commands == []
+
+
 def test_a_provider_s_command_line_is_masked_as_a_server_s(
     world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:

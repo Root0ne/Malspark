@@ -534,6 +534,13 @@ def test_a_host_that_only_one_task_id_makes_the_base_s_is_refused():
         )
 
 
+@pytest.mark.parametrize("base", ["http://[", "https://h.test:bad"])
+def test_a_base_url_that_cannot_be_read_is_refused_as_itself(base):
+    cfg = _with_path("status.path", "https://elsewhere.example.test/{other}", base)
+    with pytest.raises(ProviderConfigurationError, match=r"^sandbox\.rest\.base_url "):
+        RestSandboxProvider.from_settings(cfg)
+
+
 @pytest.mark.parametrize("path", [*ELSEWHERE[3:], *FILLED_ELSEWHERE])
 def test_a_submit_path_leaves_the_host_only_as_an_address_of_its_own(path):
     with pytest.raises(ProviderConfigurationError, match=r"sandbox\.rest\.submit\.path "):

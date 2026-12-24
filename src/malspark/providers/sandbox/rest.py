@@ -103,6 +103,19 @@ def _named_host(address: str) -> tuple[str, bytes] | None:
     return url.scheme, url.netloc
 
 
+def _validate_base_url(base_url: str) -> None:
+    """Reject a base URL the client cannot read, before a path is compared with it."""
+    try:
+        _named_host(base_url)
+    except (ValueError, httpx.InvalidURL) as exc:
+        from malspark.providers.errors import ProviderConfigurationError
+
+        raise ProviderConfigurationError(
+            "sandbox.rest.base_url cannot be read as an address: write a scheme and a host, "
+            "with a port where it needs one"
+        ) from exc
+
+
 def _keeps_the_host(label: str, base_url: str, path: str) -> bool:
     """Whether ``path`` names no other host than the base URL's, whatever its task id is."""
     try:
@@ -180,6 +193,7 @@ class RestSandboxProvider(SandboxProvider):
         rest = cfg.sandbox.rest
         if not rest.base_url:
             raise ProviderConfigurationError("sandbox.rest.base_url is required")
+        _validate_base_url(rest.base_url)
         _validate_task_id_template("status.path", rest.status.path)
         _validate_task_id_template("report.path", rest.report.path)
         if rest.report.pcap_path:
