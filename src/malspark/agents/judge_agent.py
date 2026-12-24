@@ -305,11 +305,11 @@ _ESCAPED_BUNDLE = '\\"bundle\\"'
 def unescaped_bundle(text: str) -> str:
     """``text`` with the bundle it holds as a JSON string written plain, else ``text`` itself.
 
-    Only where the whole answer, a code fence around it taken off, is that
-    string, or an object whose one property is: the string is taken off the
-    bundle, one level and no more, and what is left is read as the same answer
-    written plain. A string beside anything else, or one that holds no bundle,
-    stays the text it is. Linear in ``text``.
+    Only where the whole answer, a code fence around it taken off, is that one
+    string: it is taken off the bundle, one level and no more, and what is left
+    is read as the same answer written plain. A string under a property or
+    beside anything else, or one that is not one bundle as written, stays the
+    text it is. Linear in ``text``.
     """
     import json
 
@@ -320,26 +320,10 @@ def unescaped_bundle(text: str) -> str:
         body = body[3:-3].removeprefix("json").strip()
     try:
         outer = json.loads(body)
+        held = json.loads(outer) if isinstance(outer, str) else None
     except (ValueError, RecursionError):
         return text
-    if isinstance(outer, str):
-        return outer if _held_bundle(outer) is not None else text
-    if isinstance(outer, dict) and len(outer) == 1:
-        ((name, inner),) = outer.items()
-        held = _held_bundle(inner)
-        if held is not None:
-            return json.dumps({name: held}, ensure_ascii=False)
-    return text
-
-
-def _held_bundle(value: Any) -> dict[str, Any] | None:
-    """The bundle ``value`` is the JSON text of, whole and nothing beside it, or ``None``."""
-    from malspark.utils.json_cleaner import safe_parse_json
-
-    if not isinstance(value, str) or value.lstrip()[:1] != "{" or value.rstrip()[-1:] != "}":
-        return None
-    held = safe_parse_json(value)
-    return held if isinstance(held, dict) and held.get("type") == "bundle" else None
+    return outer if isinstance(held, dict) and held.get("type") == "bundle" else text
 
 
 def _verdict_text(answer: Any) -> str:
@@ -6470,8 +6454,9 @@ class JudgeAgent(BudgetMeter):
 
         Only text is a word: a string, or a list that holds one. A list whose
         only text is one of the known verdicts, beside its confidence or in a
-        list of its own, is that verdict; one that holds two different texts is
-        written out whole, since which one is the judge's cannot be read.
+        list of its own, is that verdict; one that holds two different texts, or
+        a true or false that may take the word back, is written out whole, since
+        what the judge meant cannot be read.
         """
         from malspark.pipeline.outcome import normalise_verdict, written_verdict_text
         from malspark.schemas.judgement import read_assessment
@@ -6487,7 +6472,8 @@ class JudgeAgent(BudgetMeter):
         if not texts:
             return ""
         words = {normalise_verdict(text) for text in texts}
-        if isinstance(written, list) and len(words) == 1 and _holds_no_object(written):
+        single = len(words) == 1 and not any(isinstance(leaf, bool) for leaf in leaves)
+        if isinstance(written, list) and single and _holds_no_object(written):
             word = words.pop()
             if word is not None:
                 return word

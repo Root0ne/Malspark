@@ -806,25 +806,25 @@ their ids and tools, with the reason "no pack room"), read at the same bound
 every agent is shown the pack at. So a pass is never skipped unsaid, and no
 fact an earlier line states gives way to a pass.
 
-The pack states facts and draws no conclusion, and it never fails a job: a
-tool that raises or answers with an error is an entry with `ok=False` and a
-degradation reason `triage.<tool>_failed`, the next tool runs, and a
-reputation lookup that has no enabled server is an entry saying so rather than
-a silence. A failure that a later equal call of the run made good before the
-verdict is no longer such a reason: it neither marks the run degraded nor tells
-the judge to weigh its confidence, and it stays on the record among the redone
-calls (`run_summary.evidence.redone`). An answer of a server step or of the
-reputation lookup that the tool-output guardrail cut is recorded as cut, and
-its line says how much was left out before it states what is there. The pack's
-facts — `has_signature`, `reputation_malicious`, `rule_hits` and
-`hits["<key>"]` (the rules that matched in every rule-matching answer
-recorded so far, by kind, by declared corroboration name and by server; the
-legacy `yara_hits` and `capa_hits` keep the pack's own counts) — are readable
-by every later stage's `when` condition as `triage.<field>`, and `run_summary.triage` records how many
-entries it wrote, how many failed and how long it took. It declines, with the
-reason recorded, when `triage.enabled` is off, when the stage withholds the
-built-in tools, or when there is no sample on disk to read. The `measurement`
-baseline has no triage stage at all.
+The pack states facts and draws no conclusion, and it never fails a job: a tool
+that raises or answers with an error is an entry with `ok=False` and a
+degradation reason `triage.<tool>_failed`, the next tool runs, and a reputation
+lookup that has no enabled server is an entry saying so rather than a silence.
+A failure that a later equal call to the same server made good before the
+verdict, with an answer that is not empty, is no longer such a reason: it
+neither marks the run degraded nor tells the judge to weigh its confidence, and
+it stays on the record among the redone calls (`run_summary.evidence.redone`).
+An answer of a server step that the tool-output guardrail cut is recorded as
+cut, and its line says how much was left out before it states what is there.
+The pack's facts — `has_signature`, `reputation_malicious`, `rule_hits` and
+`hits["<key>"]` (the rules that matched in every rule-matching answer recorded
+so far, by kind, by declared corroboration name and by server; the legacy
+`yara_hits` and `capa_hits` keep the pack's own counts) — are readable by every
+later stage's `when` condition as `triage.<field>`, and `run_summary.triage`
+records how many entries it wrote, how many failed and how long it took. It
+declines, with the reason recorded, when `triage.enabled` is off, when the
+stage withholds the built-in tools, or when there is no sample on disk to read.
+The `measurement` baseline has no triage stage at all.
 
 **Every model reads it.** `triage_pack.render_pack` turns the entries into one
 line each — `[ev_0001] identity: pe windows, 4,486,656 bytes, …`,

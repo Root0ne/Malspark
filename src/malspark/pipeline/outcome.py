@@ -416,23 +416,6 @@ def nothing_was_analysed(evidence_entries: Any, isr_reports: Any) -> bool:
     return not any(getattr(isr, "claims", None) for isr in values)
 
 
-def states_the_verdict(bundle: Any, decision: str) -> bool:
-    """Whether the bundle's assessment states ``decision``, the verdict the run publishes."""
-    assessment = getattr(bundle, "x_malspark_assessment", None)
-    return assessment is not None and normalise_verdict(assessment.verdict) == decision
-
-
-def fallback_states_its_verdict(bundle: Any) -> bool:
-    """Whether a bundle this pipeline built carries the verdict the judge's own answer stated.
-
-    The answer was no bundle and stated its assessment whole: the verdict and
-    what stands beside it are the judge's, so the run lost nothing of either.
-    """
-    return getattr(bundle, "x_malspark_fallback_verdict", None) is not None and states_the_verdict(
-        bundle, decide_from_bundle(bundle)
-    )
-
-
 # What a degraded run's header says of a judge whose answer or turn went wrong:
 # how the reason for it opens, and the clause for it. The reasons whose own
 # words are the clause are told by ``agents.judge_agent``'s constants.

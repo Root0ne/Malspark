@@ -486,9 +486,10 @@ def standing_reasons(reasons: Iterable[Any] | None, ledger: Iterable[Any]) -> li
 
     A failed step's reason goes only when every failed call of the pack behind
     it was redone (``reporting.redone_calls``, the map the run summary's
-    ``evidence.redone`` lists it by): what the step was to establish is on the
-    record then, and the run lost nothing. A reason no failed entry of the
-    pack stands behind stays, and so does every other one. Never raises.
+    ``evidence.redone`` lists it by) by the server that failed, with an answer
+    that says something: what the step was to establish is on the record then,
+    and the run lost nothing. A reason no failed entry of the pack stands
+    behind stays, and so does every other one. Never raises.
     """
     held = [str(reason) for reason in reasons or []]
     if not any(_FAILED_RE.match(reason) for reason in held):
@@ -497,17 +498,32 @@ def standing_reasons(reasons: Iterable[Any] | None, ledger: Iterable[Any]) -> li
         from malspark.reporting.redone_calls import redone_failures
 
         entries = sorted(ledger, key=lambda entry: entry.seq)
-        redone = {row["entry_id"] for row in redone_failures(entries)}
+        failed = [
+            entry
+            for entry in entries
+            if entry.agent == PIPELINE
+            and not (entry.ok or entry.repeated_of or _was_not_made(entry))
+        ]
+        redone: set[str] = set()
+        for server in {entry.server for entry in failed}:
+            own = [e for e in entries if e.server == server and not (e.ok and _says_nothing(e))]
+            redone.update(row["entry_id"] for row in redone_failures(own))
         made_good: dict[str, bool] = {}
-        for entry in entries:
-            if entry.agent != PIPELINE or entry.ok or entry.repeated_of or _was_not_made(entry):
-                continue
+        for entry in failed:
             reason = failure_reason(_failed_step(entry))
             made_good[reason] = made_good.get(reason, True) and entry.id in redone
     except Exception as exc:  # noqa: BLE001 — a redo that could not be read redoes nothing
         logger.warning("triage pack: redone failures were not read (%s).", type(exc).__name__)
         return held
     return [reason for reason in held if not made_good.get(reason, False)]
+
+
+def _says_nothing(entry: LedgerEntry) -> bool:
+    """Whether an answer is blank, or an empty JSON value and nothing else."""
+    said = (entry.output or "").strip()
+    if not said:
+        return not entry.structured
+    return len(said) < 16 and "".join(said.split()) in {"{}", "[]", "null", '""'}
 
 
 def _failed_step(entry: LedgerEntry) -> str:
@@ -4380,10 +4396,11 @@ def _line_of(entry: LedgerEntry) -> str:
     shown, data = _shown(entry)
     render = _RENDERERS.get(shown)
     answer = reputation_of(entry) if lookup else None
-    # Before the answer: a line too long for its room is cut at its end.
-    partial = cut_note(entry)
+    # Before the answer: a line too long for its room is cut at its end. The
+    # lookup's line states its counts alone.
+    partial = "" if lookup else cut_note(entry)
     if answer is not None:
-        return f"[{entry.id}] {REPUTATION_STEP}: {partial}{_reputation_facts(entry, answer)}"
+        return f"[{entry.id}] {REPUTATION_STEP}: {_reputation_facts(entry, answer)}"
     if getattr(entry, "truncated", False) and not entry.output:
         # apply_budget dropped the result; "recorded" would read as one.
         return f"[{entry.id}] {label}: output dropped (evidence byte budget); call the tool for it"

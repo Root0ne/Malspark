@@ -1,9 +1,9 @@
-"""The degraded mark and its sentence say what the run lost, and nothing it did not.
+"""The degraded mark's sentence says what the run lost, and nothing it did not.
 
-An answer that was no bundle and stated its assessment whole gave the run its
-verdict: the reason is listed and the run is not marked. Any other fault of the
-judge's answer keeps the mark, and the header names the fault: such a run had
-all the evidence it gathered, so it is not said to have had less.
+A fault of the judge's answer marks the run, an answer that was no bundle too
+when it stated its assessment whole: the rest of what it wrote is lost. The
+header names the fault: such a run had all the evidence it gathered, so it is
+not said to have had less.
 """
 
 from __future__ import annotations
@@ -53,7 +53,7 @@ def _fallback(assessment: dict[str, Any] | None, decision: str = "Malware") -> B
     return Bundle.model_validate(held)
 
 
-def _judged(bundle: Bundle, *codes: tuple[str, str], pack: tuple[str, ...] = ()) -> dict[str, Any]:
+def _judged(bundle: Bundle, *codes: tuple[str, str]) -> dict[str, Any]:
     container = _Container(EvidenceCounter())
     judge = container.get_judge_agent(role="judge")
     judge.give_verdict = AsyncMock(
@@ -64,7 +64,7 @@ def _judged(bundle: Bundle, *codes: tuple[str, str], pack: tuple[str, ...] = ())
             fed_back={},
         )
     )
-    return asyncio.run(make_judge_node(container)(_state(list(pack))))
+    return asyncio.run(make_judge_node(container)(_state([])))
 
 
 def _header(reasons: list[str], degraded: bool = True) -> str:
@@ -79,38 +79,24 @@ _FELL_BACK = (VERDICT_FALLBACK_CODE, VERDICT_FALLBACK_REASON)
 _STATED = {"verdict": "Malware", "confidence": 0.9}
 
 
-class TestAFallbackThatKeptTheStatedVerdict:
-    def test_it_is_listed_and_does_not_mark_the_run(self) -> None:
-        update = _judged(_fallback(_STATED), _FELL_BACK)
+class TestAFallback:
+    @pytest.mark.parametrize("assessment", [_STATED, None, {"verdict": "Benign"}])
+    def test_it_marks_the_run_whatever_the_answer_stated(self, assessment: Any) -> None:
+        update = _judged(_fallback(assessment), _FELL_BACK)
 
-        assert update["final_decision"] == "Malware"
-        assert update["verdict_fallback"]["stated"] is True
         assert update["degradation_reasons"] == [VERDICT_FALLBACK_REASON]
-        assert update["degraded_mode"] is False
-        assert update["run_summary"]["degraded_mode"] is False
+        assert update["degraded_mode"] is True
+        assert update["run_summary"]["degraded_mode"] is True
 
-    def test_nor_does_the_retry_that_failed_over_it(self) -> None:
+    def test_so_does_the_retry_that_failed_over_it(self) -> None:
         said = f"{VERDICT_RETRY_FAILED_TEXT_REASON}: it answered with no text"
         update = _judged(_fallback(_STATED), _FELL_BACK, (VERDICT_RETRY_FAILED_CODE, said))
 
-        assert update["degraded_mode"] is False
+        assert update["degraded_mode"] is True
         assert update["degradation_reasons"] == [
             VERDICT_FALLBACK_REASON,
             VERDICT_RETRY_FAILED_TEXT_REASON,
         ]
-
-    def test_a_loss_beside_it_still_marks_the_run(self) -> None:
-        update = _judged(_fallback(_STATED), _FELL_BACK, pack=("triage.capa_failed",))
-        assert update["degraded_mode"] is True
-
-    @pytest.mark.parametrize("assessment", [None, {"verdict": "Benign", "confidence": 0.9}])
-    def test_a_verdict_the_answer_did_not_state_whole_marks_it(self, assessment: Any) -> None:
-        assert _judged(_fallback(assessment), _FELL_BACK)["degraded_mode"] is True
-
-    def test_a_retry_that_failed_over_a_whole_bundle_marks_it(self) -> None:
-        bundle = Bundle.model_validate({"objects": [], "x_malspark_assessment": _STATED})
-        update = _judged(bundle, (VERDICT_RETRY_FAILED_CODE, VERDICT_RETRY_FAILED_REASON))
-        assert update["degraded_mode"] is True
 
 
 def _stating(verdict: Any) -> Bundle:

@@ -1,9 +1,9 @@
 """An answer the output guardrail cut reaches the pack's readers as a cut one.
 
-The pack's reputation lookup and its server steps file what the guardrail did
-to the answer as an agent's own call does: how much was cut, that none of it
-was handed over, and the answer whole for the job's store. The pack's line then
-says so before the answer, in the words an agent reads under its own.
+The pack's server steps file what the guardrail did to the answer as an agent's
+own call does: how much was cut, that none of it was handed over, and the
+answer whole for the job's store. The pack's line then says so before the
+answer, in the words an agent reads under its own.
 """
 
 from __future__ import annotations
@@ -94,57 +94,42 @@ def _step(tool: _Tool, monkeypatch: pytest.MonkeyPatch) -> LedgerEntry:
     return entry
 
 
-def _lookup(tool: _Tool, monkeypatch: pytest.MonkeyPatch) -> LedgerEntry:
-    """The entry the reputation lookup writes for the answer ``tool`` gives."""
-    import malspark.core.reputation as reputation
-
-    found = SimpleNamespace(server="mine", tool="list_parts", hash_argument="hash", enabled=True)
-    monkeypatch.setattr(reputation, "pack_lookups", lambda *_a, **_k: [found])
-    return nodes._reputation_lookup(_container(tool), HASH)(_recorder())
-
-
-_BOTH = pytest.mark.parametrize("ask", [_step, _lookup], ids=["a server step", "the lookup"])
-
-
-@_BOTH
 class TestWhatTheGuardrailDid:
     def test_a_cut_is_filed_and_said_before_the_answer(
-        self, ask: Any, monkeypatch: pytest.MonkeyPatch
+        self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         tool = _Tool("first part, second", lambda: note_answer_cut(1234))
-        entry = ask(tool, monkeypatch)
+        entry = _step(tool, monkeypatch)
 
         assert entry.ok and entry.truncated and entry.chars_dropped == 1234
         line = render_pack([entry], 5_000)
         assert f"(Completeness: {CUT}. {UNKNOWN}.) first part, second" in line
 
-    def test_the_words_are_the_ones_an_agent_reads(
-        self, ask: Any, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        entry = ask(_Tool("first part", lambda: note_answer_cut(1234)), monkeypatch)
+    def test_the_words_are_the_ones_an_agent_reads(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        entry = _step(_Tool("first part", lambda: note_answer_cut(1234)), monkeypatch)
         own = completeness_notice("first part", cut=1234)
 
         assert CUT in own and UNKNOWN in own
         assert CUT in render_pack([entry], 5_000)
 
     def test_an_answer_none_of_which_was_shown_is_filed_as_that(
-        self, ask: Any, monkeypatch: pytest.MonkeyPatch
+        self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         tool = _Tool("no room was left for it", lambda: note_answer_not_shown(9_000))
-        entry = ask(tool, monkeypatch)
+        entry = _step(tool, monkeypatch)
 
         assert answer_not_shown(entry)
         assert "9,000 characters" in render_pack([entry], 5_000)
 
     def test_the_part_beside_the_answer_that_was_left_out_is_said(
-        self, ask: Any, monkeypatch: pytest.MonkeyPatch
+        self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         beside = Beside(documents="a file", whole="a file and more", dropped=1234)
-        entry = ask(_Tool("two parts", lambda: note_answer_beside(beside)), monkeypatch)
+        entry = _step(_Tool("two parts", lambda: note_answer_beside(beside)), monkeypatch)
         assert CUT in render_pack([entry], 5_000)
 
     def test_the_whole_answer_is_handed_to_the_recorder(
-        self, ask: Any, monkeypatch: pytest.MonkeyPatch
+        self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         kept: list[Any] = []
         real = EvidenceRecorder.record
@@ -155,13 +140,13 @@ class TestWhatTheGuardrailDid:
 
         monkeypatch.setattr(EvidenceRecorder, "record", _spy)
         notes = (lambda: note_answer_cut(1234), lambda: note_answer_whole("all of it"))
-        ask(_Tool("all", *notes), monkeypatch)
+        _step(_Tool("all", *notes), monkeypatch)
         assert kept == ["all of it"]
 
     def test_an_answer_handed_over_whole_reads_as_it_did(
-        self, ask: Any, monkeypatch: pytest.MonkeyPatch
+        self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        entry = ask(_Tool(json.dumps({"parts": ["a"]})), monkeypatch)
+        entry = _step(_Tool(json.dumps({"parts": ["a"]})), monkeypatch)
 
         assert not entry.truncated and not entry.chars_dropped
         assert "Completeness" not in render_pack([entry], 5_000)

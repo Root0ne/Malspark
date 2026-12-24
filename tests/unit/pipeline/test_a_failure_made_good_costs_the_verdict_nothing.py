@@ -3,7 +3,8 @@
 The step's reason leaves the run's degradation reasons, the judge is not told
 to weigh its confidence for it, and the run summary keeps the failed call among
 the redone ones. A failure nothing redid, one redone only in part and one whose
-later answer asked another question stay what they were.
+later answer asked another question, came from another server or said nothing
+stay what they were.
 """
 
 from __future__ import annotations
@@ -11,6 +12,8 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 from unittest.mock import AsyncMock
+
+import pytest
 
 from malspark.agents.judge_agent import JudgeVerdict
 from malspark.pipeline.nodes import evidence_summary, make_judge_node
@@ -35,7 +38,7 @@ def _entry(
 def _lookup(seq: int, *, sha256: str = _HASH, **more: Any) -> LedgerEntry:
     if more.get("agent", "pipeline") == "pipeline":
         more["pack_step"] = {"v": 1, "id": "reputation"}
-    return _entry(seq, "ask_the_vendor", args={"hash": sha256}, server="vendor", **more)
+    return _entry(seq, "ask_the_vendor", args={"hash": sha256}, **{"server": "vendor", **more})
 
 
 class TestTheReasonsThatStand:
@@ -64,6 +67,18 @@ class TestTheReasonsThatStand:
         assert standing_reasons([_LOOKUP], [failed, _lookup(11, ok=False)]) == [_LOOKUP]
         cut = _lookup(11, agent="static", chars_dropped=50, truncated=True)
         assert standing_reasons([_LOOKUP], [failed, cut]) == [_LOOKUP]
+
+    def test_another_server_s_answer_makes_nothing_good(self) -> None:
+        failed, other = _lookup(10, ok=False), _lookup(11, agent="static", server="other")
+        assert standing_reasons([_LOOKUP], [failed, other]) == [_LOOKUP]
+        own = _lookup(12, agent="static")
+        assert standing_reasons([_LOOKUP], [failed, other, own]) == []
+
+    @pytest.mark.parametrize("said", ["{}", "[]", "null", " { } ", '""', ""])
+    def test_an_empty_answer_makes_nothing_good(self, said: str) -> None:
+        failed, empty = _lookup(10, ok=False), _lookup(11, agent="static", output=said)
+        assert standing_reasons([_LOOKUP], [failed, empty]) == [_LOOKUP]
+        assert standing_reasons([_LOOKUP], [failed, empty, _lookup(12, agent="static")]) == []
 
     def test_a_step_redone_for_one_of_its_two_calls_still_stands(self) -> None:
         ledger = [

@@ -883,6 +883,8 @@ class TestAWordInPlaceOfTheAssessment:
             ["Benign", "Malware"],
             ["Benign", 0.9, "not sure"],
             [{"was": "Benign"}, 0.9],
+            ["Benign", False],
+            [["Benign"], [True, 0.9]],
         ],
     )
     async def test_a_list_that_holds_text_is_one(self, value: Any) -> None:

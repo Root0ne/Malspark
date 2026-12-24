@@ -172,10 +172,8 @@ from malspark.pipeline.outcome import (
     VERDICT_READ_FALLBACK,
     corrected_reasons,
     decide_from_bundle,
-    fallback_states_its_verdict,
     normalise_verdict,
     read_stated_verdict,
-    states_the_verdict,
     unrecognised_verdict_reason,
     unstated_verdict_reason,
     verdict_for_run,
@@ -1806,9 +1804,6 @@ def _reputation_lookup(container: ServiceContainer, sha256: str) -> Any:
             declared_name=tool_name,
             output=output,
             beside=answered.beside,
-            cut=answered.cut,
-            not_shown=answered.not_shown,
-            whole=answered.whole,
             started_at=wall_clock,
             duration_ms=int((time.monotonic() - started) * 1000),
         )
@@ -8086,12 +8081,9 @@ def make_judge_node(
             # model stands behind — and before this it reached the reader as an
             # ordinary verdict with a slightly emptier STIX object.
             _verdict_codes = {v.code for v in verdict.violations}
-            # Where that answer stated its assessment whole, the verdict is the
-            # judge's own and nothing of it was lost: said, and no mark.
-            _kept_as_stated = fallback_states_its_verdict(verdict.bundle)
             if VERDICT_FALLBACK_CODE in _verdict_codes:
                 _degradation_reasons.append(VERDICT_FALLBACK_REASON)
-                _degraded_mode = _degraded_mode or not _kept_as_stated
+                _degraded_mode = True
             if VERDICT_TIMEOUT_CODE in _verdict_codes:
                 _degradation_reasons.append(VERDICT_TIMEOUT_REASON)
                 _degraded_mode = True
@@ -8111,7 +8103,7 @@ def make_judge_node(
             _retry_failed = retry_failed_reason(verdict.violations)
             if _retry_failed:
                 _degradation_reasons.append(_retry_failed)
-                _degraded_mode = _degraded_mode or not _kept_as_stated
+                _degraded_mode = True
             # A leaf of the judge's assessment that could not be read is
             # published absent; the reader is told which.
             _absent_leaves = [
@@ -8258,7 +8250,11 @@ def make_judge_node(
                     # Whether the unreadable answer had stated its assessment
                     # whole, with the verdict this run publishes: then the
                     # confidence beside that verdict is the judge's own.
-                    "stated": states_the_verdict(bundle, decision),
+                    "stated": bool(
+                        isinstance(bundle, Bundle)
+                        and bundle.x_malspark_assessment is not None
+                        and normalise_verdict(bundle.x_malspark_assessment.verdict) == decision
+                    ),
                 }
 
             # What the analysts and the judge were told and did not fix. Both

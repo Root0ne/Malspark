@@ -28,7 +28,12 @@ from malspark.core.reputation import (
     read_answer,
     reputation_of,
 )
-from malspark.llm.context_window import Beside, note_answer_beside
+from malspark.llm.context_window import (
+    Beside,
+    note_answer_beside,
+    note_answer_cut,
+    note_answer_whole,
+)
 from malspark.pipeline.nodes import _reputation_asked, _reputation_lookup
 from malspark.pipeline.run_state import render_run_state
 from malspark.pipeline.triage_pack import PIPELINE, reason_sentence, render_pack, run_pack
@@ -220,6 +225,28 @@ class TestThePackAsksIt:
         (entry,) = [e for e in result.entries if e.server == "hashrep"]
         assert (entry.output, entry.embedded_text) == (json.dumps(ANSWER), "embedded words")
         assert entry.structured == ANSWER and result.facts.reputation_malicious == 9
+
+    def test_an_answer_the_guardrail_cut_keeps_its_counts_and_its_row(
+        self, installed: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        settings = installed(_settings(hashrep=INVENTED))
+
+        def _read() -> tuple[Any, ...]:
+            result, _ = _ask(settings, tmp_path, json.dumps(ANSWER))
+            (entry,) = [e for e in result.entries if e.server == "hashrep"]
+            row = _reputation_row(MarkdownRenderer().render(_report([entry])))
+            return result.facts.reputation_malicious, entry.reputation, render_pack([entry], 0), row
+
+        whole = _read()
+
+        async def cut(tool: _Tool, args: dict[str, Any]) -> str:
+            note_answer_cut(1234)
+            note_answer_whole(tool.answer + " and more")
+            return tool.answer
+
+        monkeypatch.setattr(_Tool, "ainvoke", cut)
+        assert _read() == whole
+        assert whole[0] == 9 and "9" in whole[3]
 
     def test_its_failure_reads_as_a_reputation_failure(
         self, installed: Any, tmp_path: Path

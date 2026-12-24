@@ -1,8 +1,8 @@
 """A verdict bundle sent as a JSON string is read as the bundle written plain.
 
-One level of escaping is taken off, and only where the answer is that string,
-or an object whose one property is. A string beside anything else, one escaped
-twice and one that holds no bundle stay the text they are.
+One level of escaping is taken off, and only where the whole answer is that one
+string. A string under a property or beside anything else, one escaped twice and
+one that is not one bundle as written stay the text they are.
 """
 
 from __future__ import annotations
@@ -47,17 +47,15 @@ def test_both_readers_read_it_as_the_plain_one(written: str) -> None:
     assert stated_indicators_in(written) == stated_indicators_in(PLAIN) == [UNGROUNDED]
 
 
-def test_one_property_that_holds_it_reads_as_the_plain_wrapper() -> None:
-    written, plain = json.dumps({"answer": PLAIN}), json.dumps({"answer": FIRST})
-    assert unescaped_bundle(written) == plain
-    assert stated_assessment_in(written) == stated_assessment_in(plain) is not None
-
-
 @pytest.mark.parametrize(
     "text",
     [
         PLAIN,
         json.dumps(ESCAPED),
+        json.dumps({"answer": PLAIN}),
+        json.dumps(f"{json.dumps(BENIGN)}\n{PLAIN}"),
+        json.dumps(PLAIN[:-1]),
+        json.dumps('{"type": "bundle", "x": ' + "[" * 100_000),
         json.dumps({"note": PLAIN, "verdict": "Benign"}),
         json.dumps({"type": "bundle", "objects": [{"type": "note", "content": PLAIN}]}),
         json.dumps([PLAIN]),
@@ -70,6 +68,10 @@ def test_one_property_that_holds_it_reads_as_the_plain_wrapper() -> None:
     ids=[
         "plain",
         "escaped twice",
+        "under a property",
+        "two bundles",
+        "a bundle that lacks its end",
+        "nested too deep",
         "beside another property",
         "inside a bundle",
         "in a list",
@@ -82,6 +84,20 @@ def test_one_property_that_holds_it_reads_as_the_plain_wrapper() -> None:
 )
 def test_any_other_text_stays_as_it_is(text: str) -> None:
     assert unescaped_bundle(text) == text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "first",
+    [json.dumps({"answer": json.dumps(BENIGN)}), json.dumps(f"{json.dumps(BENIGN)}\n{PLAIN}")],
+    ids=["under a property", "two bundles"],
+)
+async def test_the_judge_is_asked_again_for_any_other_form(first: str) -> None:
+    verdict = await _verdict(first, FIRST)
+
+    assert decide_from_bundle(verdict.bundle) == "Malware"
+    assert verdict.bundle.x_malspark_fallback_verdict is None
+    assert verdict.written == FIRST
 
 
 @pytest.mark.asyncio
