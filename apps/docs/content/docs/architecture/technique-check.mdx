@@ -1311,25 +1311,31 @@ state, phase or stage in it is neither a word of completion nor a number, when
 it gives a progress or a percentage below 100, or when it is a short text in
 words of waiting (`awaits_its_answer`). A percentage inside the items of a list,
 or beside a status that is a word of completion, is a share of something and is
-not read; a progress is read everywhere, but for one of at most 1 beside such a
-status. A status that is only a number leaves an answer unsettled, so its call
-runs again. In doubt an answer is pending, so a finished one that gives a word of
+not read; a progress is read everywhere, but for one equal to 1 beside such a status,
+which is the whole of a progress counted from 0 to 1 (0 and 0.4 are pending). A
+status that is only a number leaves an answer unsettled, so its call runs again. In doubt an answer is pending, so a finished one that gives a word of
 its own as its status ("Status: malicious") is taken for a pending one: that
 costs another run, while the opposite mistake would leave the agent without its
 result. A failure is pending only when it says to wait or to try again; a status
 or a percentage in it says what went wrong. When a call that ran gives the same
 answer three times in a row, the model is told so as a fact, with the entry
-that holds the first of them (`unchanged_notice`). Each pointer names the
+that holds the first of them (`unchanged_notice`). Answers are compared as the
+tool gave them, not as they were shown: the room of the conversation shrinks
+with every turn, so one long answer is cut shorter each time and is still the
+same answer, while two that differ only past the cut are two. A page of an entry
+read again is compared by where it starts, for the same reason. Of equal answers
+the entry named is the one that holds most. Each pointer names the
 ledger id that holds the answer and says how to read it again and page through
 it (`read_evidence` with that `evidence_id`, `offset` and `limit`).
 
 The repeat stop is a stall limit, not a cap on tool use
 (`RepeatGuard.ENDS_AT`, 8). Two things count toward it, each on its own: a call
 answered with a pointer, and a run of a tool known to change nothing that gave
-a third or later equal answer that is finished (`RepeatGuard.stalled`). The
+a third or later equal answer that is finished (`RepeatGuard.stalled`); one
+whose status is only a number does not say that it is (`may_be_waited_for`). The
 seventh says the next one ends the loop. Every other run, of a tool that may
 change something or that nothing is known of, or with an answer or a failure
-read as pending, may have done something each time or be waiting for its result.
+read as pending, or with a number as the status of its answer, may have done something each time or be waiting for its result.
 Such a call (tool and arguments) is counted by itself, and it ends the loop only
 when it gives its 32nd equal answer (`RepeatGuard.LONG_ENDS_AT`) and at least as
 long has passed since the first of them as the platform itself waits for a

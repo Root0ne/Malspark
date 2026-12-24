@@ -4,10 +4,12 @@ That is a call of a tool known to be read-only, whose last answer is settled,
 with no call that may change state on its server since. Everything else runs as
 often as it is asked: a pending answer, a failure, a call of a tool nothing
 says is read-only. The third equal answer in a row is told to the model as a
-fact. A loop that keeps collecting them ends as stalled: soon where the calls
-are known to change nothing and their answers are finished. For any other tool
-and for a pending answer it takes one call's 32nd equal answer and the time the
-platform itself would wait for a sandbox.
+fact. An answer the conversation had no room for whole is compared as the tool
+gave it, however little of it was shown. A loop that keeps collecting them ends
+as stalled: soon where the calls are known to change nothing and their answers
+are finished. For any other tool, for a pending answer and for one with a number
+as its status it takes one call's 32nd equal answer and the time the platform
+itself would wait for a sandbox.
 """
 
 from __future__ import annotations
@@ -29,8 +31,11 @@ from malspark.agents.evidence_recorder import (
     record_tools,
     seeded_repeat_guard,
 )
+from malspark.agents.mcp_client import MCPLangChainToolkit
+from malspark.agents.tool_answer_clearing import read_evidence_tool
 from malspark.agents.tool_pinning import READ_ONLY_METADATA_KEY, SERVER_METADATA_KEY
 from malspark.core.config import Settings
+from malspark.llm import context_window as cw
 from malspark.schemas.evidence import EvidenceCounter, LedgerEntry, build_entry
 from tests.linear_cost import assert_scales
 
@@ -229,6 +234,10 @@ class TestAStall:
             (PENDING, True),
             (PENDING, None),
             ("Status: malicious", True),
+            ('{"id": 4, "status": 1}', True),
+            ('{"id": 4, "status": "1"}', True),
+            ('{"task": {"state": 2}}', True),
+            ("Status: 1", True),
             (ConnectionError("busy, retry later"), True),
             (ConnectionError("not listening"), None),
         ],
@@ -238,6 +247,10 @@ class TestAStall:
             "pending",
             "pending-undeclared",
             "read-as-pending",
+            "number",
+            "number-as-text",
+            "number-within",
+            "number-in-prose",
             "pending-failure",
             "undeclared-failure",
         ],
@@ -260,6 +273,16 @@ class TestAStall:
         assert "ends this analysis" in answers[-2]
         assert not any("ends this analysis" in said for said in answers[:-2])
         assert guard.stalled == 0
+
+    def test_a_failure_with_a_number_as_its_status_ends_the_loop_on_the_short_count(self) -> None:
+        gone = [ConnectionError("HTTP status: 403")] * 40
+        tools, _recorder, guard = _loop(_tool("read", gone, [], server="s", read_only=True))
+
+        answers = []
+        while not guard.ending_the_loop():
+            answers.append(tools["read"].invoke(ASK))
+
+        assert len(answers) == RepeatGuard.ENDS_AT + 2
 
     def test_a_service_slower_than_the_count_is_waited_for(self) -> None:
         clock = _Clock()
@@ -409,6 +432,175 @@ class TestAStall:
         assert guard.ending_the_loop() is False
 
 
+class _Room:
+    """A conversation of a real window, whose tool answers a real guardrail cuts to its room."""
+
+    def __init__(self, tokens: int, *, cap: int = 0) -> None:
+        self.budget = cw.ContextBudget(cw.WindowFact(tokens, cw.PROBED, "props"), reply_tokens=8192)
+        self.kit = MCPLangChainToolkit(max_output_chars=cap, context_budget=self.budget)
+        self.held = 0
+
+    def tool(self, answers: Any, calls: list[str], *, read_only: bool | None) -> Any:
+        tool = _tool("ask", answers, calls, server="s", read_only=read_only)
+        given = tool.func
+        tool.func = lambda item="": self.kit._apply_output_guardrail(given(item))
+        return tool
+
+    def loop(self, tool: Any, guard: RepeatGuard | None = None) -> tuple[Any, Any, RepeatGuard]:
+        recorder, guard = EvidenceRecorder("static"), guard or RepeatGuard()
+        (recorded,) = record_tools([tool], recorder, guard, context_budget=self.budget)
+        return recorded, recorder, guard
+
+    def ask(self, tool: Any, args: dict[str, Any] | None = None) -> str:
+        """One turn: the call, and the conversation weighed with its answer in it."""
+        answer = str(tool.invoke(args or ASK))
+        self.weighs(self.held + len(answer))
+        return answer
+
+    def weighs(self, chars: int) -> None:
+        self.held = chars
+        self.budget.note_conversation("static", chars)
+
+
+LONG_TEXT = "".join(f"row {n} of the answer\n" for n in range(6_000))
+LONG_PENDING = json.dumps({"status": "running", "log": [f"{n} " * 40 for n in range(1_000)]})
+
+
+class TestAnAnswerCutToItsRoom:
+    """The room shrinks with every turn, so one answer is shown shorter each time."""
+
+    @pytest.mark.parametrize(
+        ("answer", "read_only", "second"),
+        [(LONG_TEXT, None, True), (LONG_TEXT, False, True), (LONG_PENDING, True, False)],
+        ids=["undeclared", "may-change", "pending"],
+    )
+    def test_the_model_is_told_and_the_guard_s_own_count_ends_the_loop(
+        self, answer: str, read_only: bool | None, second: bool
+    ) -> None:
+        calls: list[str] = []
+        room, clock = _Room(200_000), _Clock()
+        tool, recorder, guard = room.loop(
+            room.tool(answer, calls, read_only=read_only),
+            RepeatGuard(wait_seconds=WAIT, clock=clock),
+        )
+
+        answers: list[str] = []
+        while not guard.ending_the_loop() and len(answers) < 40:
+            clock.now += WAIT
+            # Old answers leave the conversation, never as much as comes in.
+            room.weighs(room.held * 9 // 10)
+            answers.append(room.ask(tool))
+            guard.turn_passed()
+
+        assert all(entry.truncated for entry in recorder.entries), "every one was cut"
+        assert len({entry.chars_dropped for entry in recorder.entries}) > 20, "each to its room"
+        assert ("the second call to ask" in answers[1]) is second
+        assert "the same answer 3 times in a row, the first in [ev_0001]" in answers[2]
+        assert len(calls) == len(answers) == RepeatGuard.LONG_ENDS_AT
+        assert "ends this analysis" in answers[-2] and "ends this analysis" not in answers[-3]
+
+    def test_it_is_told_before_a_smaller_room_is_gone(self) -> None:
+        calls: list[str] = []
+        room = _Room(32_000)
+        tool, _recorder, _guard = room.loop(room.tool(LONG_TEXT, calls, read_only=None))
+
+        answers: list[str] = []
+        while not room.budget.out_of_room("static") and len(answers) < 40:
+            answers.append(room.ask(tool))
+
+        assert "the second call to ask" in answers[1]
+        told = [f"the same answer {n} times in a row" in a for n, a in enumerate(answers, 1)]
+        assert len(answers) > 4 and all(told[2:-1])
+        assert "in a row" not in answers[-1], "none of the last answer was shown"
+
+    def test_a_settled_read_only_one_is_pointed_at_where_most_of_it_is_held(self) -> None:
+        calls: list[str] = []
+        room = _Room(200_000)
+        tool, recorder, _guard = room.loop(room.tool(LONG_TEXT, calls, read_only=True))
+
+        answers = [room.ask(tool) for _ in range(3)]
+
+        first, second = recorder.entries[:2]
+        assert len(calls) == 2 and first.chars_dropped < second.chars_dropped
+        assert "the answer above is also in [ev_0001]" in answers[1]
+        assert "the result is in [ev_0001]" in answers[2]
+        assert "that answer is complete" not in answers[2], "what the ledger shows was cut"
+        assert "that answer was finished, though it was cut to fit" in answers[2]
+
+    @pytest.mark.parametrize("nothing", [False, True], ids=["less", "nothing"])
+    def test_one_shown_longer_than_before_is_the_one_named_from_then_on(
+        self, nothing: bool
+    ) -> None:
+        calls: list[str] = []
+        room = _Room(200_000)
+        full = room.budget.tool_budget_chars()
+        tool, recorder, _guard = room.loop(room.tool(LONG_TEXT, calls, read_only=True))
+        room.weighs(full - (900 if nothing else 60_000))
+        room.ask(tool)
+        room.budget._no_room.clear()
+        room.weighs(0)
+
+        answers = [room.ask(tool) for _ in range(2)]
+
+        assert len(recorder.entries[1].output) > len(recorder.entries[0].output)
+        assert "is also in" not in answers[0]
+        assert "gave the same answer as in [ev_0001], which holds less of it" in answers[0]
+        assert "the result is in [ev_0002]" in answers[1]
+
+    def test_two_answers_that_differ_past_the_cut_are_not_equal(self) -> None:
+        calls: list[str] = []
+        room = _Room(1_000_000, cap=4_000)
+        given = [f"{LONG_TEXT}{n}" for n in range(4)]
+        tool, recorder, guard = room.loop(room.tool(given, calls, read_only=True))
+
+        answers = [room.ask(tool) for _ in range(2)]
+
+        assert len({entry.output for entry in recorder.entries}) == 1, "they are shown the same"
+        assert "second call" not in answers[1]
+        assert guard.equal_answers("ask", ASK, given[1]) == 2
+        assert guard.equal_answers("ask", ASK, given[2]) == 1
+
+    def test_an_answer_that_first_fitted_and_then_did_not_is_the_same(self) -> None:
+        room = _Room(200_000)
+        tool, recorder, _guard = room.loop(room.tool(LONG_TEXT[:60_000], [], read_only=None))
+
+        room.ask(tool)
+        room.weighs(room.budget.tool_budget_chars() - 60_000)
+        second = room.ask(tool)
+
+        assert [entry.truncated for entry in recorder.entries] == [False, True]
+        assert "the answer above is also in [ev_0001]" in second
+
+    @pytest.mark.parametrize("page", [{}, {"offset": 100}], ids=["whole", "a-page"])
+    def test_an_entry_read_again_is_the_same_however_much_is_shown(
+        self, page: dict[str, int]
+    ) -> None:
+        room = _Room(200_000)
+        reader = read_evidence_tool(lambda _id: LONG_TEXT, room.kit)
+        tool, recorder, guard = room.loop(reader)
+        recorder.record(tool="ask", args={}, server="s", output=LONG_TEXT)
+
+        answers = []
+        while not guard.ending_the_loop() and len(answers) < 40:
+            room.weighs(room.held * 9 // 10)
+            answers.append(room.ask(tool, {"evidence_id": "ev_0001", **page}))
+
+        assert len(answers[0]) > len(answers[1]) > len(answers[2])
+        assert "the same answer 3 times in a row" in answers[2]
+        assert len(answers) == RepeatGuard.ENDS_AT + 2
+
+    def test_two_pages_are_two_answers(self) -> None:
+        room = _Room(200_000)
+        tool, recorder, guard = room.loop(read_evidence_tool(lambda _id: LONG_TEXT, room.kit))
+        recorder.record(tool="ask", args={}, server="s", output=LONG_TEXT)
+
+        for offset in range(0, 60_000, 2_000):
+            args = {"evidence_id": "ev_0001", "offset": offset, "limit": 2_000}
+            assert "in a row" not in room.ask(tool, args)
+
+        assert (guard.stalled, guard.refused_repeats) == (0, 0)
+
+
 class TestAnEarlierLoopsCalls:
     def _earlier(self, server: str) -> LedgerEntry:
         return build_entry(
@@ -497,6 +689,12 @@ class TestWhatAwaitsItsAnswer:
             ('{"status": "completed", "progress": "1%"}', True),
             ('{"status": "running", "progress": 0.5}', True),
             ('{"progress": 1.0}', True),
+            ('{"status": "ok", "progress": 1}', False),
+            ('{"status": "ok", "progress": "1"}', False),
+            ('{"status": "ok", "progress": 0}', True),
+            ('{"status": "ok", "progress": "0"}', True),
+            ('{"status": "ok", "progress": 0.4}', True),
+            ('{"status": "ok", "progress": "0.4"}', True),
             # A share of something is no progress of the work.
             ('{"status": "ok", "percent": 12}', False),
             ('{"status": "completed", "progress": 1.0}', False),
@@ -554,6 +752,8 @@ class TestWhatAwaitsItsAnswer:
             ('{"status": "completed", "progress": 1.0}', True),
             ('{"progress": 40}', False),
             ('{"status": "ok", "progress": 40}', False),
+            ('{"status": "ok", "progress": 0}', False),
+            ('{"status": "ok", "progress": 0.4}', False),
             # A number as a status says nothing of whether the work is over.
             ('{"status": "1"}', False),
             ("Status: 1", False),

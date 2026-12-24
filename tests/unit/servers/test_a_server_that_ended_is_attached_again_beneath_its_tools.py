@@ -13,6 +13,7 @@ where that differs.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import signal
 import socket
@@ -313,7 +314,18 @@ class TestOverHttp:
             probe.bind(("127.0.0.1", 0))
             port = probe.getsockname()[1]
         script = _script(tmp_path)
+        # What was started may be a launcher of the interpreter that serves, so the
+        # server is known by the pid it wrote itself.
         started: list[subprocess.Popen[bytes]] = []
+        ended: list[int] = []
+
+        def serving() -> list[int]:
+            noted = tmp_path / "launches"
+            return [int(line) for line in noted.read_text().split()] if noted.exists() else []
+
+        def end(pid: int) -> None:
+            os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+            ended.append(pid)
 
         def listens() -> bool:
             with socket.socket() as asked:
@@ -329,24 +341,30 @@ class TestOverHttp:
                 )
             )
             await _until(listens)
-            return started[-1].pid
+            return serving()[-1]
 
         async def scenario() -> tuple[int, int, str, list[str]]:
             first = await start()
             async with _Kit(tmp_path, url=f"http://127.0.0.1:{port}/mcp") as kit:
                 before = await kit.ask("pid")
-                started[0].kill()
+                end(first)
                 await asyncio.to_thread(started[0].wait, 10)
+                await _until(lambda: not listens())
                 second = await start()
                 return first, second, before, [await kit.ask("pid") for _ in range(2)]
 
         try:
             first, second, before, after = _bounded(scenario)
         finally:
+            for pid in serving():
+                if pid not in ended:
+                    with contextlib.suppress(OSError):
+                        end(pid)
             for process in started:
                 process.kill()
                 process.wait(10)
 
+        assert first != second
         assert f"pid {first}" in before
         assert f"pid {second}" in after[-1], "at most one call notices"
 

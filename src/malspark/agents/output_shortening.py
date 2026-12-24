@@ -567,8 +567,8 @@ def shortening_sentence(narrowing: Any = (), *, key: str = BOOKKEEPING_KEY) -> s
     """What the model is told about an answer that had to be shortened.
 
     It names the key the arithmetic is under, says that asking again the same
-    way returns the same answer, and names this tool's own arguments that
-    reach what was left out. A tool that offers none says so and stops there:
+    way gets the answer shortened again, to the room there is then, and names
+    this tool's own arguments that reach what was left out. A tool that offers none says so and stops there:
     a hint to "try different arguments" on a tool with nothing to vary is how
     a loop spends its steps re-issuing one call.
 
@@ -578,8 +578,8 @@ def shortening_sentence(narrowing: Any = (), *, key: str = BOOKKEEPING_KEY) -> s
     named = ", ".join(f"`{name}`" for name in narrowing_arguments(narrowing))
     head = (
         f"\n\nThis answer did not fit and was shortened; `{key}` says which parts were cut "
-        "and how much of each is missing. An identical call whose answer is as "
-        "long is shortened the same way"
+        "and how much of each is missing. An identical call is shortened again, "
+        "to the room there is then"
     )
     if not named:
         return f"{head}, and this tool takes no argument that narrows or pages it."

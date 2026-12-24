@@ -904,7 +904,7 @@ class TestWhatTheRecordThenHolds:
         assert BOOKKEEPING_KEY in said
         assert "`pattern`" in said
         assert "`limit`" in said and "`offset`" in said
-        assert "An identical call whose answer is as long is shortened the same way" in said
+        assert "An identical call is shortened again, to the room there is then" in said
 
     def test_the_arguments_named_are_the_ones_the_schema_offered(self) -> None:
         """Read off the tool's own schema, never guessed from its name."""

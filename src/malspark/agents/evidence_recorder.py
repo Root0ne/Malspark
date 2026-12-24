@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import math
 import re
 import threading
 import time
@@ -960,8 +961,10 @@ def aggregate_members(
 class _LastAnswer:
     """What a call answered when it was last asked, as :class:`RepeatGuard` compares it."""
 
-    # The entry a later identical call is pointed at.
+    # The entry a later identical call is pointed at: of equal answers, the one
+    # that holds most, and how many characters it holds (``math.inf``: all).
     entry_id: str
+    held: float
     digest: str
     # How many times in a row the call has given this answer, and the entry of
     # the first of them. An answer served from an entry is not given again.
@@ -1027,7 +1030,8 @@ class RepeatGuard:
     # taken as stalled and ended, what was gathered synthesised as a spent
     # step budget would have it. So many calls that did run and gave a third
     # or later equal answer are the same stall (``stalled``), where the tool is
-    # known to change nothing and the answer is finished. Any other such call
+    # known to change nothing and the answer is finished (a number as its
+    # status does not say so, :func:`may_be_waited_for`). Any other such call
     # may have done something or be waiting for its result, so it is counted
     # by itself (``_LongRun``) and ends the loop only when it is that call's
     # ``LONG_ENDS_AT``th equal answer, the platform's own longest wait for a
@@ -1384,7 +1388,11 @@ class RepeatGuard:
         return last.entry_id if last is not None else self._first.get(key)
 
     def equal_answers(self, tool: str, kwargs: dict[str, Any], text: str) -> int:
-        """How many times in a row this call has answered ``text``, this answer included."""
+        """How many times in a row this call has answered ``text``, this answer included.
+
+        ``text`` is the answer as the tool gave it: what the conversation has
+        room for differs from turn to turn.
+        """
         last = self._last.get(self._lookup_key(tool, kwargs))
         return last.in_a_row + 1 if last is not None and last.digest == _digest(text) else 1
 
@@ -1487,8 +1495,9 @@ class RepeatGuard:
         entry_id: str,
         *,
         text: str = "",
+        held: float = math.inf,
         settled: bool = False,
-        pending: bool = False,
+        waited_for: bool = False,
         mark: Any = None,
         ran: bool = True,
         fresh: bool = False,
@@ -1496,16 +1505,20 @@ class RepeatGuard:
     ) -> None:
         """Record what the call answered, and the entry that holds it.
 
-        ``text`` is the answer, kept as its digest. ``settled`` says that a
-        later identical call may be pointed at it, ``mark`` is its server's
-        change mark when it started (:meth:`answered_by`), and ``pending`` says
-        that the answer is one to wait on. ``ran`` is false for an answer
-        served from an entry. ``reads_only`` says the tool is known to change
-        nothing: its finished equal answers end the loop at ``ENDS_AT``, every
-        other call by its own count and time (``LONG_ENDS_AT``). Any new answer starts the counts again
-        (:meth:`new_answer`). Of a run of equal
-        answers the first entry stays the one named; ``fresh`` is a fresh run
-        that answered, whose own entry is named from here on.
+        ``text`` is the answer as the tool gave it, kept as its digest, and
+        ``held`` how many characters of it the entry holds, ``math.inf`` where
+        it holds all. ``settled`` says that a later identical call may be
+        pointed at it, ``mark`` is its server's change mark when it started
+        (:meth:`answered_by`), and ``waited_for`` says that the answer does not
+        say the work is finished (:func:`may_be_waited_for`). ``ran`` is false
+        for an answer served from an entry. ``reads_only`` says the tool is
+        known to change nothing: its finished equal answers end the loop at
+        ``ENDS_AT``, every other call by its own count and time
+        (``LONG_ENDS_AT``). Any new answer starts the counts again
+        (:meth:`new_answer`). Of a run of equal answers the first entry stays
+        the one named until another holds more of the answer; ``fresh`` is a
+        fresh run that answered, whose own entry is named from here on unless
+        it holds less.
         """
         key = self._lookup_key(tool, kwargs)
         in_a_row = self.equal_answers(tool, kwargs, text)
@@ -1515,12 +1528,15 @@ class RepeatGuard:
         last = self._last.get(key)
         if last is not None and in_a_row > 1:
             first_id = last.first_id
-            entry_id = entry_id if fresh else last.entry_id
+            if held < last.held or (held == last.held and not fresh):
+                entry_id, held = last.entry_id, last.held
             in_a_row -= 0 if ran else 1
         self._count[key] = self._count.get(key, 0) + 1
         self._first.setdefault(key, entry_id)
-        self._last[key] = _LastAnswer(entry_id, _digest(text), in_a_row, first_id, settled, mark)
-        if ran and not (reads_only and not pending):
+        self._last[key] = _LastAnswer(
+            entry_id, held, _digest(text), in_a_row, first_id, settled, mark
+        )
+        if ran and (waited_for or not reads_only):
             self._note_a_long_run(key)
         elif ran and in_a_row >= self.UNCHANGED:
             self.stalled += 1
@@ -1573,8 +1589,9 @@ def _work_part_way(node: Mapping[Any, Any], *, listed: bool) -> bool:
 
     A percentage is not read inside the items of a list (``listed``) nor
     beside a status that is a word of completion, where it is a share of
-    something. A progress is read everywhere, but for one of at most 1 beside
-    such a status: that counts from 0 to 1, and the status says it is whole.
+    something. A progress is read everywhere, but for one equal to 1 beside
+    such a status: counted from 0 to 1 that is the whole of it. Any other one
+    is in doubt, and so is part way.
     """
     completed = any(
         _PHASE_KEY_RE.search(str(key))
@@ -1588,16 +1605,16 @@ def _work_part_way(node: Mapping[Any, Any], *, listed: bool) -> bool:
         if _SHARE_KEY_RE.search(str(key)) and "progress" not in str(key).lower():
             if not listed and not completed:
                 return True
-        elif not completed or not _at_most_one(value):
+        elif not completed or not _exactly_one(value):
             return True
     return False
 
 
-def _at_most_one(value: Any) -> bool:
-    """Whether a progress is a number from 0 to 1; ``in_progress`` is a yes, and "1%" a percentage."""
+def _exactly_one(value: Any) -> bool:
+    """Whether a progress is the number 1; ``in_progress`` is a yes, and "1%" a percentage."""
     if isinstance(value, str) and "%" not in value:
-        return float(value) <= 1
-    return type(value) in (int, float) and value <= 1
+        return float(value) == 1
+    return type(value) in (int, float) and value == 1
 
 
 def _unsettling(key: Any, value: Any, status_key: re.Pattern[str], settled: frozenset[str]) -> bool:
@@ -1775,6 +1792,35 @@ def awaits_its_answer(entry: Any) -> bool:
             if ok and _a_phase(key, value):
                 return True
     return False
+
+
+def may_be_waited_for(entry: Any) -> bool:
+    """Whether an answer leaves open that the work goes on: a pending one, or a number as its status.
+
+    A number says nothing of the work's end, so equal answers of either kind
+    end a loop only at the long limit (``RepeatGuard.LONG_ENDS_AT``). A status
+    is read where :func:`holds_a_settled_answer` reads one, at every depth. A
+    failure is waited for only where it is pending.
+    """
+    if awaits_its_answer(entry):
+        return True
+    if not bool(getattr(entry, "ok", True)):
+        return False
+    structured = getattr(entry, "structured", None)
+    if not isinstance(structured, Mapping | list | tuple):
+        return _a_number_as_status(str(getattr(entry, "output", "") or ""))
+    return any(
+        _DEEP_STATUS_KEY_RE.search(str(key)) and _a_number(value)
+        for node, _listed in _structures(structured)
+        for key, value in node.items()
+    )
+
+
+def _a_number(value: Any) -> bool:
+    """Whether a field's value is a number, or a text that is one and nothing more."""
+    if isinstance(value, str):
+        return _NUMBER_ALONE_RE.fullmatch(value.strip()) is not None
+    return type(value) in (int, float)
 
 
 def entry_server(entry: Any) -> str:
@@ -2032,9 +2078,9 @@ def shortened_notice(text: str, *, narrowing: Sequence[str] = ()) -> str:
     repaired-arguments notice is: the model is the one that can ask again for
     the part it did not get. The answer already carries the arithmetic under
     its own key; this says what that key is, that asking again the same way
-    gets the same answer, and which of this tool's own arguments reach what
-    was left out — a model that met a shortened answer three times re-issued
-    the identical call each time.
+    gets it shortened again, to the room there is then, and which of this
+    tool's own arguments reach what was left out — a model that met a
+    shortened answer three times re-issued the identical call each time.
 
     ``narrowing`` is read off the schema the tool offered, in
     ``output_shortening.narrowing_arguments``, and the guardrail that
@@ -2142,6 +2188,7 @@ def repeat_notice(
     narrowing: Sequence[str] = (),
     *,
     last_warning: bool = False,
+    cut: bool = False,
 ) -> str:
     """What the model is told instead of the same answer a third time.
 
@@ -2162,12 +2209,14 @@ def repeat_notice(
 
     It says what the model already has: the ledger id that holds the answer,
     and how to read it again and page through it where the conversation no
-    longer shows it.
+    longer shows it. ``cut`` says that entry holds a cut answer, which is
+    finished and not complete.
     """
+    state = "was finished, though it was cut to fit" if cut else "is complete"
     return (
         f"You already called {tool} with these arguments; the result is in [{entry_id}]. "
-        "It was not run again: that answer is complete, and no call that may change what the "
-        "tool reads has run since. Do not call it again with these arguments; "
+        f"It was not run again: that answer {state}, and no call that "
+        "may change what the tool reads has run since. Do not call it again with these arguments; "
         f"{_do_something_else(tool, narrowing)}{_read_it_again(entry_id)}"
         f"{_ENDING_SENTENCE if last_warning else ''}"
     )
@@ -2218,6 +2267,7 @@ def served_repeat_notice(
     failed: bool = False,
     fresh: bool = False,
     runs_again: bool = False,
+    holds_less: bool = False,
 ) -> str:
     """The steering appended to the second identical call, which is still served.
 
@@ -2235,14 +2285,19 @@ def served_repeat_notice(
     call still runs fresh once (:func:`with_fresh_run`): the pointer comes
     after that run. ``runs_again`` is a call the guard will run however often
     it is asked (``RepeatGuard.answered_by``), of which no refusal is
-    announced.
+    announced. ``holds_less`` says the entry holds less of the answer than is
+    shown above, each having been cut to the room there was.
     """
     what_happened = (
         f"This call to {tool} failed the same way before, in [{entry_id}]"
         if failed
         else (
-            f"This is the second call to {tool} with these arguments and the answer above is "
-            f"also in [{entry_id}]"
+            f"This is the second call to {tool} with these arguments and "
+            + (
+                f"it gave the same answer as in [{entry_id}], which holds less of it"
+                if holds_less
+                else f"the answer above is also in [{entry_id}]"
+            )
         )
     )
     other = _do_something_else(tool, narrowing)
@@ -2613,7 +2668,13 @@ def _record_tool(
             )
         if not repeats.first_touch_of_seed(name, kwargs):
             repeats.note_repeat(refused=True)
-        notice = repeat_notice(name, first, narrowing, last_warning=repeats.warning_of_the_end())
+        notice = repeat_notice(
+            name,
+            first,
+            narrowing,
+            last_warning=repeats.warning_of_the_end(),
+            cut=bool(recorder.cut_of(first) or repeats.recorded_cut(first)),
+        )
         # Filed as a repeat of the entry that holds the answer, and the model
         # is handed the notice with no id of its own: an id here would be one
         # a report could cite for evidence that does not exist.
@@ -2634,7 +2695,7 @@ def _record_tool(
         text: str,
         *,
         entry: LedgerEntry | None = None,
-        shown: bool = True,
+        held: float = math.inf,
         mark: Any = None,
         fresh: bool = False,
     ) -> None:
@@ -2645,8 +2706,10 @@ def _record_tool(
         path the sidecar will never read — free to be re-run for the whole step
         budget with nobody told. ``entry`` is the call's own, ``None`` for an
         answer served from an earlier one, which is settled or it would not
-        have been served. ``shown`` is false for an answer the conversation had
-        no room for: the model never read it, so it is not pointed at.
+        have been served. ``text`` is the answer as the tool gave it
+        (:func:`_as_given`) and ``held`` how much of it was shown and is in the
+        entry: nothing of one the conversation had no room for, which the
+        model never read, so it is not pointed at.
         ``fresh`` is a fresh run that answered (``RepeatGuard.note``).
         """
         if repeats is None:
@@ -2661,8 +2724,9 @@ def _record_tool(
             kwargs,
             entry_id,
             text=text,
-            settled=shown and settled and not pending,
-            pending=pending,
+            held=held,
+            settled=held > 0 and settled and not pending,
+            waited_for=entry is not None and not repeat and may_be_waited_for(entry),
             mark=None if reads_evidence else mark,
             ran=entry is not None,
             fresh=fresh,
@@ -2929,6 +2993,20 @@ def _record_tool(
         """How many times in a row the call has now answered ``text``; asked before :func:`_note`."""
         return repeats.equal_answers(name, kwargs, text) if repeats is not None else 1
 
+    def _as_given(text: str, whole: str | None) -> str:
+        """The answer as the tool gave it, which is what two answers are compared by.
+
+        ``text`` is what the room of the conversation left of it. The room
+        shrinks with every turn, so one answer is cut shorter each time.
+        """
+        return whole if whole is not None else text
+
+    def _held(text: str, cut: int | None, not_shown: int | None = None) -> float:
+        """How much of the answer its entry holds: all of it (``math.inf``), or what a cut left."""
+        if not_shown is not None:
+            return 0
+        return len(text) if cut else math.inf
+
     def _steering(
         kwargs: dict[str, Any],
         repeated: str | None,
@@ -2937,6 +3015,7 @@ def _record_tool(
         failed: bool = False,
         fresh: bool = False,
         pending: bool = False,
+        waited_for: bool = False,
     ) -> str:
         """What is appended to an answer given before, and nothing to one that is new.
 
@@ -2945,13 +3024,14 @@ def _record_tool(
         was noted. ``times`` is how many times in a row the call has given this
         answer, ``fresh`` an answer from the ledger whose fresh run is open.
         A ``pending`` answer is steered nowhere: its call is to be made again,
-        and it is told only of the end its loop comes to.
+        and it is told only of the end its loop comes to. ``waited_for`` says
+        which of the two limits that end is (:func:`may_be_waited_for`).
         """
         if repeats is None:
             return ""
         if times >= RepeatGuard.UNCHANGED:
             ends = ""
-            if reads_only and not pending:
+            if reads_only and not waited_for:
                 ends = _STALL_SENTENCE if repeats.warning_of_a_stall() else ""
             elif repeats.warning_of_a_long_stall(name, kwargs):
                 ends = _LONG_STALL_SENTENCE
@@ -2974,6 +3054,8 @@ def _record_tool(
             failed=failed,
             fresh=fresh,
             runs_again=not fresh and repeats.answered_by(name, kwargs, _mark_now()) is None,
+            # Another entry is named from here on only where it holds more.
+            holds_less=repeats.repeat_of(name, kwargs) != repeated,
         )
         return f"\n\n{notice}"
 
@@ -3001,6 +3083,7 @@ def _record_tool(
         text: str,
         repeated: str | None,
         cut: int | None,
+        whole: str | None,
     ) -> str | None:
         """A read-again answer, filed and shown as a repeat of the entry it reads; ``None`` if unfiled.
 
@@ -3009,7 +3092,7 @@ def _record_tool(
         byte budget and the run's corpus hold the answer once and no second
         citable id exists; the model reads the answer under the original id.
         """
-        from malspark.agents.tool_answer_clearing import read_again_note
+        from malspark.agents.tool_answer_clearing import read_again_note, same_page
 
         wanted = str(kwargs.get("evidence_id") or "").strip().lower()
         holder = recorder.holder_of(wanted)
@@ -3037,11 +3120,13 @@ def _record_tool(
             ran=False,
             cut=cut,
         )
-        times = _times_given(kwargs, text)
-        _note(kwargs, holder, text, entry=entry)
+        paged = bool(kwargs.get("offset") or kwargs.get("limit"))
+        given = same_page(text) if paged else _as_given(text, whole)
+        times = _times_given(kwargs, given)
+        _note(kwargs, holder, given, entry=entry, held=_held(text, cut))
         # A page read past what the entry stored is read by the model and by no
         # corpus entry yet: kept under its own key, so a value on it is found.
-        if recorder.corpus is not None and (kwargs.get("offset") or kwargs.get("limit")):
+        if recorder.corpus is not None and paged:
             recorder.corpus.remember(
                 f"{holder}@{kwargs.get('offset') or 0}+{kwargs.get('limit') or ''}", name, text
             )
@@ -3069,7 +3154,6 @@ def _record_tool(
             from malspark.agents.tool_answer_clearing import read_evidence_narrowing
 
             held_narrowing = read_evidence_narrowing()
-        paged = bool(kwargs.get("offset") or kwargs.get("limit"))
         complete = _charged(
             completeness_notice(
                 text,
@@ -3103,7 +3187,7 @@ def _record_tool(
         text = result_text(value)
         raw = _was_repaired(kwargs)
         if reads_evidence and not_shown is None:
-            read = _read_again(kwargs, started, wall_clock, text, repeated, cut)
+            read = _read_again(kwargs, started, wall_clock, text, repeated, cut, whole)
             if read is not None:
                 return read
         # The function a decompile answered with, and the entry that already
@@ -3122,7 +3206,8 @@ def _record_tool(
             repeats.function_entry(function, text) if repeats is not None and not fresh else None
         )
         holder = recorder.holder_of(holder) if holder else None
-        times = _times_given(kwargs, text)
+        given = _as_given(text, whole)
+        times = _times_given(kwargs, given)
         same = ""
         if holder:
             same = (
@@ -3168,9 +3253,9 @@ def _record_tool(
         _note(
             kwargs,
             entry.repeated_of or entry.id,
-            text,
+            given,
             entry=entry,
-            shown=not_shown is None,
+            held=_held(text, cut, not_shown),
             mark=mark,
             fresh=fresh and entry.ok,
         )
@@ -3243,8 +3328,16 @@ def _record_tool(
         # ``failed=not entry.ok``: a tool that answers with an error twice is
         # repeating a failure, and the notice that calls it an answer reads as
         # if the model already has what it asked for.
+        # Nothing is said beside an answer there was no room to show.
+        if not_shown is not None:
+            return f"[{entry.id}]\n{text}"
         said = _steering(
-            kwargs, repeated, times, failed=not entry.ok, pending=awaits_its_answer(entry)
+            kwargs,
+            repeated,
+            times,
+            failed=not entry.ok,
+            pending=awaits_its_answer(entry),
+            waited_for=may_be_waited_for(entry),
         )
         return f"[{entry.id}]\n{text}{said}"
 
@@ -3285,7 +3378,12 @@ def _record_tool(
         times = _times_given(kwargs, message)
         _note(kwargs, entry.id, message, entry=entry)
         said_before = _steering(
-            kwargs, repeated, times, failed=True, pending=awaits_its_answer(entry)
+            kwargs,
+            repeated,
+            times,
+            failed=True,
+            pending=awaits_its_answer(entry),
+            waited_for=may_be_waited_for(entry),
         )
         # The failure's type is the platform's word; a third party's message
         # may repeat what the call was given or what the sample holds, so it
