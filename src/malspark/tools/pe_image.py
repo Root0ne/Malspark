@@ -49,7 +49,7 @@ from array import array
 from bisect import bisect_right
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, overload
 
@@ -62,8 +62,9 @@ _CODE = 0x00000020
 # IMAGE_SCN_MEM_DISCARDABLE: debug information and relocations, which the
 # program does not read as data.
 _DISCARDABLE = 0x02000000
-# IMAGE_FILE_MACHINE_AMD64.
+# IMAGE_FILE_MACHINE_AMD64 and IMAGE_FILE_MACHINE_I386.
 _AMD64 = 0x8664
+_I386 = 0x14C
 # The exception directory's index in the data directory array.
 _EXCEPTION_DIRECTORY = 3
 # The import directory's index.
@@ -147,6 +148,11 @@ NAMES_NOT_READ = (
     "{functions} import entries and {dlls} import descriptors name no readable function or "
     "DLL name (no NUL within the name's bound or its section, or an address outside every "
     "section), and are stated without one"
+)
+# Said when the import directory stands where nothing of the file is mapped.
+DIRECTORY_NOT_MAPPED = (
+    "the header names an import directory at rva {rva:#x}, which is in no section's file bytes "
+    "and not in the headers; no import was read"
 )
 # Said when descriptors' address tables overlap.
 TABLES_OVERLAP = (
@@ -371,6 +377,8 @@ class Image:
     sections: list[Section] = field(default_factory=list)
     # The COFF header's machine field (0x8664 for AMD64, 0x14c for i386).
     machine: int = 0
+    # How many bytes from the file's start the loader maps at the image base.
+    headers_size: int = 0
     # The ranges of ``.pdata``, sorted by their begin: the begin, the end
     # (exclusive) and the start of the function each belongs to (a chained
     # fragment's primary entry), ``None`` when a chain could not be followed.
@@ -558,6 +566,14 @@ class Image:
         self.outside_source = source
 
     @property
+    def decodes(self) -> bool:
+        """Whether its code is x86 or x64, which is all the instruction decoder reads.
+
+        An image built with no machine stated is taken for one.
+        """
+        return self.machine in (0, _I386, _AMD64)
+
+    @property
     def function_table(self) -> str:
         """Which table the functions come from, said in the answers."""
         if self.function_starts:
@@ -578,6 +594,11 @@ class Image:
                 f"{self.outside_source}, {len(self.outside_starts)} function starts (they list "
                 "where functions start, not where they end: each place states the nearest start "
                 "at or before it in the same section as after_function_start, and no function)"
+            )
+        if not self.decodes:
+            return (
+                f"not read (the exception directory is read for x64 images, and this one's "
+                f"machine is {self.machine:#06x}; addresses are stated without a function)"
             )
         return "none (the image lists no functions; addresses are stated without one)"
 
@@ -853,6 +874,7 @@ def parse(data: bytes) -> Image:
             (image_base,) = struct.unpack_from("<I", data, optional + 28)
             directories = optional + 96
         (size_of_image,) = struct.unpack_from("<I", data, optional + 56)
+        (headers_size,) = struct.unpack_from("<I", data, optional + 60)
         (directory_count,) = struct.unpack_from("<I", data, directories - 4)
     except struct.error as exc:
         raise NotAPortableExecutable(f"truncated optional header: {exc}") from exc
@@ -874,6 +896,7 @@ def parse(data: bytes) -> Image:
         size_of_image=size_of_image,
         sections=sections,
         machine=machine,
+        headers_size=min(headers_size, len(data)),
     )
     if directory_count > _IMPORT_DIRECTORY:
         entry = directories + _IMPORT_DIRECTORY * 8
@@ -1331,10 +1354,25 @@ def _read_imports(image: Image) -> ImportSlots:
     tables; past that the rest are not read. ``image.imports_note`` says so,
     says when address tables overlap, and says how many entries and
     descriptors name no readable name.
+
+    The loader maps the headers too, so a directory that stands there and in
+    no section is read there; one that stands nowhere the file is mapped is
+    said to be unread.
     """
     slots = ImportSlots(image)
     if image.import_directory is None:
         return slots
+    asked = image
+    directory = image.import_directory[0]
+    at = image.offset_of_rva(directory)
+    if at is None and directory < image.headers_size:
+        held = image.headers_size
+        # Last in the list, so a section that holds an address is read first.
+        image = replace(
+            image, sections=[*image.sections, Section("", 0, held, 0, held, 0)], _covers={}
+        )
+        slots = ImportSlots(image)
+        at = directory
     data = image.data
     width = slots.width
     budget = len(data) // width
@@ -1345,7 +1383,8 @@ def _read_imports(image: Image) -> ImportSlots:
     # are read once for it.
     last_name: tuple[int, bool] | None = None
     last_table: tuple[int, int] | None = None
-    at = image.offset_of_rva(image.import_directory[0])
+    if at is None:
+        notes.append(DIRECTORY_NOT_MAPPED.format(rva=directory))
     while at is not None and at + 20 <= len(data):
         lookup, _stamp, _chain, name_rva, address = struct.unpack_from("<IIIII", data, at)
         if not (lookup or name_rva or address):
@@ -1375,5 +1414,5 @@ def _read_imports(image: Image) -> ImportSlots:
         notes.append(TABLES_OVERLAP.format(descriptors=overlapping, slots=named_twice))
     if unread_functions or unread_dlls:
         notes.append(NAMES_NOT_READ.format(functions=unread_functions, dlls=unread_dlls))
-    image.imports_note = "; ".join(notes)
+    asked.imports_note = "; ".join(notes)
     return slots

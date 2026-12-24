@@ -1,0 +1,10 @@
+### Fixed
+
+- **A Claude answer whose stream ended early is a connection error, not a short answer.** A stream that ended without its closing event and that Malspark did not end itself is asked again like any dropped connection.
+- **A model list moves on when an account has no credit left.** HTTP 402 and the providers' own billing errors are answered by the next model instead of failing the agent, and are not asked again on the same one.
+- **The next model on a list is sent only the reasoning it can read.** Reasoning blocks another provider's model wrote are left out of the copy it is sent; the run's history keeps them.
+- **A provider's longer `Retry-After` is honoured where there is time for it.** The last model on a list, or a model with no list, is waited for as long as the running loop's own time allows (at most 1800 seconds in a loop with no limit) instead of being asked again after a few seconds. A list with a next model still moves on after thirty. A wait of more than thirty seconds is shown in the job's progress with its length and its reason.
+- **An answer that ended at the window, or was refused, says so.** An ending at the context window counts as a cut answer, and a refusal is named a refusal: the run summary lists them under "Refused Answers". An output cap larger than the window is still reported as a configuration fault.
+- **The connection test asks as a run asks.** It names the output cap in the field the run uses, and a thinking model that spent the test's tokens on thought has answered.
+- **A local server's text is written one way in every turn.** Re-reading an unchanged chat template no longer forgets which spans the tokenizer called plain text, so the same sample text keeps its spelling and the server's prompt cache holds.
+- **JSON a model wrote correctly is read as it was written.** The repair for comments, trailing commas and single quotes runs only on an answer that does not parse, and it leaves double-quoted strings alone, so a URL or a comma inside one is never taken for a fault.

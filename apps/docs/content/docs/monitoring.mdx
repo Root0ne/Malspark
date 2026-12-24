@@ -18,9 +18,16 @@ a bare and a Kubernetes-style liveness probe work without extra configuration.
   result as data. An in-process backend answers without I/O; a backend id no
   registered builder knows is reported with `ok: null` and `detail: "not
   configured"`, never as a failure, and one whose package failed to load with
-  `ok: false`, `detail: "unavailable"` and the reason in `error`. `status` becomes `degraded` when Postgres
-  or Redis is unreachable and `degraded_optional` when only MinIO or the memory
-  store is, so use the deep form for readiness and the bare form for liveness.
+  `ok: false`, `detail: "unavailable"` and the reason in `error`. Any other failure
+  is named by its kind alone, since the endpoint asks for no credential; the API's
+  log carries the text.
+  - When Postgres or Redis is unreachable, or the bucket lets an anonymous caller
+    in, `status` is `degraded`, `unavailable` names the component and the answer
+    is a **503**, which is what takes an instance out of rotation.
+  - When only MinIO or the memory store does not answer, `status` is
+    `degraded_optional` and the answer stays a 200.
+
+  Use the deep form for readiness and the bare form for liveness.
 
 Operational detail — throttle state and dropped audit rows — lives on
 `GET /api/v1/system/status`, where those fields are returned to admin callers

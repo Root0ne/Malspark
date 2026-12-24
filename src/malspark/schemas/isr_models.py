@@ -16,7 +16,7 @@ import re
 from collections.abc import Sequence
 from typing import Any, Literal, get_args
 
-from pydantic import BaseModel, Field, PrivateAttr, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
 
 # What a claim carrying an id the catalogue does not have is labelled with,
 # wherever it is printed. One string so the ISR summary the judge reads, the
@@ -47,6 +47,15 @@ def retry_added_marker(revision_round: int) -> str:
     return f"added by a tool-less retry, round {int(revision_round)}"
 
 
+def revision_name(revision_round: int) -> str:
+    """The turn a merge read, as every sentence and mark about it names it.
+
+    Round 0 is the first answer's, so a merge under it is the one of the turn
+    in which a further detonation is read (``pipeline.detonations``).
+    """
+    return f"round-{int(revision_round)} revision" if int(revision_round) > 0 else "further turn"
+
+
 def carried_marker(revision_round: int, contested_by: Sequence[str] = (), beside: str = "") -> str:
     """The note on a claim in force a revision neither wrote again nor withdrew.
 
@@ -54,16 +63,15 @@ def carried_marker(revision_round: int, contested_by: Sequence[str] = (), beside
     (``pipeline.revision_merge``): a claim it leaves unwritten stays as it
     was, and carries this note from the first round that left it unwritten
     (``ClaimEvidence.carried_since_round``) to the judge's summary, the
-    transcript and the report. A claim the last merge carried beside a
-    revision claim that states it again without an address of it
-    (``ClaimEvidence.carried_beside``, :func:`carried_beside_marker`) says so
-    instead.
+    transcript and the report. A claim carried beside a later wording of it
+    that lacks a value it names (``ClaimEvidence.carried_beside``,
+    :func:`carried_beside_marker`) says so instead.
     """
     said = (
-        f"carried forward beside {beside}"
+        f"carried forward: the analyst's later wording is {beside}"
         if beside
         else (
-            f"carried forward: the round-{int(revision_round)} revision neither wrote it "
+            f"carried forward: the {revision_name(revision_round)} neither wrote it "
             "again nor withdrew it"
         )
     )
@@ -74,16 +82,28 @@ def carried_marker(revision_round: int, contested_by: Sequence[str] = (), beside
     return said
 
 
-def carried_beside_marker(revision_round: int, number: int, addresses: Sequence[str]) -> str:
-    """``ClaimEvidence.carried_beside``: the claim of the merged answer that states it again.
+def carried_beside_marker(revision_round: int, number: int, values: Sequence[str]) -> str:
+    """``ClaimEvidence.carried_beside``: the later wording of a carried claim, and what it lacks.
 
-    ``number`` is that claim's number in the answer the revision left in
-    force, ``addresses`` each address of the carried claim it does not state.
+    ``number`` is the later claim's number in the answer the revision left in
+    force, ``values`` each address, host, path, name, hash or number the
+    carried claim names and the later one does not; with none, the two differ
+    in their words. Read back by :func:`carried_beside_number`.
     """
+    names = f"names {', '.join(values)} instead and " if values else ""
     return (
-        f"claim {int(number)} of the answer the round-{int(revision_round)} revision left in "
-        f"force, which states it again without {', '.join(addresses)}"
+        f"claim {int(number)} of the answer the {revision_name(revision_round)} left in force; "
+        f"this earlier one {names}was not withdrawn"
     )
+
+
+_CARRIED_BESIDE_NUMBER = re.compile(r"claim ([0-9]{1,6}) of the answer ")
+
+
+def carried_beside_number(mark: str) -> int | None:
+    """The number of the later claim ``mark`` (:func:`carried_beside_marker`) names, or ``None``."""
+    found = _CARRIED_BESIDE_NUMBER.match(str(mark or ""))
+    return int(found.group(1)) if found else None
 
 
 def carried_note(claim: Any) -> str:
@@ -105,6 +125,23 @@ def carried_note(claim: Any) -> str:
     )
     ruled = [str(r) for r in getattr(claim, "limit_rulings", None) or [] if str(r)]
     return "; ".join([said, *ruled] if said else ruled)
+
+
+def beside_note(claim: Any) -> str:
+    """The note on a claim that stands beside a later wording of it, or ``""``.
+
+    Written with the claim's words wherever they are printed, so that the
+    earlier of the two is read as a version of the later and never as a
+    finding of its own.
+    """
+    beside = str(getattr(claim, "carried_beside", "") or "")
+    return carried_marker(0, beside=beside) if beside else ""
+
+
+def with_beside_note(text: str, claim: Any) -> str:
+    """``text``, the words of ``claim`` as a surface prints them, with :func:`beside_note`."""
+    note = beside_note(claim)
+    return f"{text} ({note})".lstrip() if note else text
 
 
 # The round note on a claim's line in a later mediation's claim list: what it
@@ -347,14 +384,14 @@ class ClaimEvidence(BaseModel):
         exclude_if=lambda value: not value,
     )
     # The claim of the merged answer that states this carried claim again
-    # without an address of it (``isr_models.carried_beside_marker``), set by
-    # the last merge that carried it so. Left out of the serialised claim
-    # when empty.
+    # without a value of it (``isr_models.carried_beside_marker``), with its
+    # number in the answer that stands, for as long as both claims stand. Left
+    # out of the serialised claim when empty.
     carried_beside: str = Field(
         default="",
         description=(
             "The claim of the merged answer that states this carried claim again without "
-            "an address of it, and those addresses."
+            "a value of it, and those values."
         ),
         exclude_if=lambda value: not value,
     )
@@ -478,9 +515,39 @@ class Finding(BaseModel):
     evidence_ids: list[str] = Field(
         default_factory=list, description="Ledger entry ids supporting this finding."
     )
+    # Which of ``evidence_ids`` are cited to say that something is not in them,
+    # as a claim says with ``NOT IN:`` on its evidence line
+    # (``analysis.stated_absence``). ``["NONE"]`` is an analyst saying that none
+    # is; ``None`` is one who did not say.
+    not_in_ids: list[str] | None = Field(
+        default=None,
+        description="Those of evidence_ids cited to say that something is not in them.",
+        exclude_if=lambda value: value is None,
+    )
     artifacts: list[Artifact] = Field(
         default_factory=list, description="Artifacts established alongside it."
     )
+
+    @field_validator("not_in_ids", mode="before")
+    @classmethod
+    def _read_not_in_ids(cls, value: Any) -> list[str] | None:
+        """The ids it names, or the word ``NONE`` alone; any other shape says nothing.
+
+        An optional statement never costs the finding it stands on.
+        """
+        # Imported here: ``analysis.stated_absence`` reads the ids of the schemas.
+        from malspark.analysis.stated_absence import ids_marked_absent
+
+        return ids_marked_absent(value)
+
+    @model_validator(mode="after")
+    def _cite_what_it_marks(self) -> Finding:
+        """An id marked and not listed is cited all the same: it joins ``evidence_ids``."""
+        listed = {i.strip().lower() for i in self.evidence_ids}
+        self.evidence_ids.extend(
+            i for i in self.not_in_ids or [] if i != "NONE" and i.lower() not in listed
+        )
+        return self
 
 
 # Why a question stays open, in the words an analyst picks from. A fixed set,

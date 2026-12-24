@@ -194,7 +194,7 @@ async def create_api_key(
     token generation: the next revocation of the account's sessions retires it.
     """
     await check_current_password(
-        user, req.current_password, request=request, action="api_key.create"
+        user, req.current_password, db=db, request=request, action="api_key.create"
     )
     raw_key, key_hash, prefix = _generate_api_key()
 

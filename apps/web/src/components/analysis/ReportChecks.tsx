@@ -1,6 +1,7 @@
 import type { MalwareReport } from "@/types/malware-report";
 import EvidenceChips from "./EvidenceChips";
 import SafeMarkdown from "./SafeMarkdown";
+import { carriedLabel } from "@/lib/conversation";
 import {
   claimTechniques,
   claimsNotDiscussed,
@@ -74,6 +75,7 @@ export default function ReportChecks({ mr }: { mr: MalwareReport }) {
             <ul className="space-y-1.5">
               {undiscussed.map((claim) => {
                 const techniques = claimTechniques(claim);
+                const carried = carriedLabel(claim);
                 return (
                   <li
                     key={`${claim.agent}-${claim.claim_number}`}
@@ -92,6 +94,11 @@ export default function ReportChecks({ mr }: { mr: MalwareReport }) {
                       regionName={`${claim.agent} claim ${claim.claim_number}`}
                       className=""
                     />
+                    {carried && (
+                      <span className="ml-2 text-[11px] text-text-muted [overflow-wrap:anywhere]">
+                        {carried}
+                      </span>
+                    )}
                     {(claim.missing ?? []).length > 0 && (
                       <span className="ml-2 text-[11px] text-text-muted">
                         not named in the body: {(claim.missing ?? []).join(", ")}

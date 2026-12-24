@@ -1214,6 +1214,8 @@ _OVERFLOW_SIGNATURES = (
     "context length",
     "context window",
     "context size",
+    "context limit",
+    "maximum number of tokens",
     # llama.cpp with context shift off, when prompt and reply together reach
     # the window: the prompt fitted and the reply ran out of room.
     "context shift",
@@ -1241,6 +1243,9 @@ _WINDOW_FULL_SIGNATURES = (
     "maximum context length",
     "context_length_exceeded",
     "prompt is too long",
+    # Anthropic, the prompt and the reply cap together; Gemini, the prompt alone.
+    "exceed context limit",
+    "exceeds the maximum number of tokens allowed",
 )
 
 
@@ -1249,11 +1254,30 @@ _WINDOW_FULL_SIGNATURES = (
 # is 32768 tokens and your request has 24808 input tokens".
 _REPLY_CAP_RE = re.compile(r"too large:\s*(\d[\d,]*)")
 _WINDOW_RE = re.compile(r"maximum context length is\s*(\d[\d,]*)")
+# The same as Anthropic states them: "input length and `max_tokens` exceed
+# context limit: 190000 + 32000 > 200000".
+_SUM_RE = re.compile(
+    r"exceed context limit:\s*\d[\d,]*\s*\+\s*(?P<cap>\d[\d,]*)\s*>\s*(?P<window>\d[\d,]*)"
+)
 
 
 def _number(written: str) -> int:
     """A count as a server wrote it, with or without thousands separators."""
     return int(written.replace(",", ""))
+
+
+def _typed_as_overflow(exc: BaseException) -> bool:
+    """Whether LangChain classed ``exc`` as a request past the model's context.
+
+    A 429 is not one, whatever its class: a quota counted in tokens is worded
+    alike and says nothing about the window.
+    """
+    from langchain_core import exceptions
+
+    kind = getattr(exceptions, "ContextOverflowError", None)
+    if not isinstance(kind, type) or not isinstance(exc, kind):
+        return False
+    return 429 not in (getattr(exc, "status_code", None), getattr(exc, "code", None))
 
 
 def window_full_error(exc: BaseException) -> bool:
@@ -1279,10 +1303,14 @@ def window_full_error(exc: BaseException) -> bool:
         if not packages & provider_error_packages():
             return False
         text = str(exc).lower()
-        if not any(signature in text for signature in _WINDOW_FULL_SIGNATURES):
+        named = any(signature in text for signature in _WINDOW_FULL_SIGNATURES)
+        if not named and not _typed_as_overflow(exc):
             return False
         if "max_tokens" not in text:
             return True
+        together = _SUM_RE.search(text)
+        if together is not None:
+            return _number(together["cap"]) < _number(together["window"])
         cap = _REPLY_CAP_RE.search(text)
         window = _WINDOW_RE.search(text)
         if cap is None or window is None:

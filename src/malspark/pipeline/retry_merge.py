@@ -37,7 +37,8 @@ merges nothing and says why (:attr:`RetryMerge.why`); the caller then asks the
 analyst once for its whole corrected answer. The doubts are a block written
 without its number or twice, a block left unread, a ``WITHDRAW`` line not
 read exactly or naming what the answer has not, a number both written and
-withdrawn, a sentence written as written under another number, a claim no
+withdrawn, a sentence written as written under another number, a claim written
+under the number of another that differs from it in a value it names, a claim no
 question was about written again with no value in common with the claim it
 replaces (or with no value on either side to compare), and a retry that wrote
 again a claim no question was about while it left a claim a question was
@@ -53,7 +54,12 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any
 
-from malspark.agents.claim_headings import CLAIM_HEAD_RE, LINE_PREFIX, heading_sentence
+from malspark.agents.claim_headings import (
+    CLAIM_HEAD_RE,
+    LINE_PREFIX,
+    WITHDRAW_LINE_RE,
+    heading_sentence,
+)
 from malspark.pipeline.claim_drops import claim_values, dropped_claims
 from malspark.schemas.isr_models import ROUND_NOTE_PATTERN
 
@@ -80,9 +86,6 @@ _WITHDRAW_FINDING_RE = re.compile(
     r"|:(?P<title>.*))$",
     re.IGNORECASE,
 )
-# Any line that begins with the word: one the two forms above do not read
-# exactly is a doubt, never a line passed over.
-_WITHDRAW_LINE_RE = re.compile(r"^" + LINE_PREFIX + r"withdraw\b", re.IGNORECASE)
 # A withdrawal of a claim written in other words anywhere on a line ("I
 # withdraw claim 2", "Claim 5 is withdrawn", "Retract claim 2", "Drop claim
 # 2"): a line that holds both a claim number and a withdrawing word, in either
@@ -757,12 +760,16 @@ class Withdrawals:
 
 
 def read_withdrawals(text: str) -> Withdrawals:
-    """The ``WITHDRAW`` lines of ``text``, in order, each read once from its start."""
+    """The ``WITHDRAW`` lines of ``text``, in order, each read once from its start.
+
+    Any line that begins with the word (``claim_headings.WITHDRAW_LINE_RE``): one
+    the two forms do not read exactly is a doubt, never a line passed over.
+    """
     claims: list[tuple[str, str, str]] = []
     findings: list[tuple[str, str, str]] = []
     unread = 0
     for line in str(text or "").splitlines():
-        if _WITHDRAW_LINE_RE.match(line) is None:
+        if WITHDRAW_LINE_RE.match(line) is None:
             heading = CLAIM_HEAD_RE.match(line)
             sentences = [line]
             if heading is not None:
@@ -1076,7 +1083,9 @@ def merge_retry(
             return _not_merged(f"the retry both wrote claim {number} again and withdrew it")
     numbered_sentence: dict[str, dict[str, None]] = {}
     for block in first_blocks:
-        numbered_sentence.setdefault(_sentence(block), {})[block.number] = None
+        # A claim withdrawn in the same retry is no other claim a block may write.
+        if block.number not in withdrawn_numbers:
+            numbered_sentence.setdefault(_sentence(block), {})[block.number] = None
     for block in retry_blocks:
         moved = numbered_sentence.get(_sentence(block)) or {}
         if moved and block.number not in moved:
@@ -1099,6 +1108,19 @@ def merge_retry(
                 f"the retry wrote again claim {block.number}, which no question was about, "
                 "with no value in common with it, so its number may not name that claim"
             )
+    # Read by the one identity a revision's merge reads claims by.
+    from malspark.pipeline.revision_merge import written_under_another_number
+
+    crossed = written_under_another_number(
+        [claim for block in first_blocks for claim in block.claims],
+        [(int(b.number), b.claims) for b in retry_blocks if b.number in by_number],
+        withdrawn={int(number) for number in withdrawn_numbers},
+    )
+    if crossed is not None:
+        return _not_merged(
+            f"the retry wrote what claim {crossed[1]} states as claim {crossed[0]}, so its "
+            "numbers do not name the claims of the answer being fixed"
+        )
     left = [
         number
         for number in sorted(asked_numbers, key=_digits_key)

@@ -24,7 +24,9 @@ When to upgrade to QdrantStore:
 
 from __future__ import annotations
 
-from malspark.memory.embeddings import cosine, encode_with_backend, model_backend_id
+from dataclasses import replace
+
+from malspark.memory.embeddings import cosine, encode_whole_with_backend, model_backend_id
 from malspark.memory.long_term_memory import (
     MemoryStoreDefaults,
     StoredCase,
@@ -68,7 +70,7 @@ class InMemoryStore(MemoryStoreDefaults):
             for entry in self._cases
             if not (entry[0].sample_id == case.sample_id and owner_key(entry[0].owner) == owner)
         ]
-        vector, backend = encode_with_backend(case.summary_text)
+        vector, backend = encode_whole_with_backend(case.summary_text)
         self._cases.append((case, vector, backend))
 
     def _vector_in(self, index: int, backend: str) -> list[float]:
@@ -81,7 +83,7 @@ class InMemoryStore(MemoryStoreDefaults):
         case, vector, made_by = self._cases[index]
         if made_by == backend:
             return vector
-        again, again_by = encode_with_backend(case.summary_text)
+        again, again_by = encode_whole_with_backend(case.summary_text)
         if again_by == model_backend_id():
             self._cases[index] = (case, again, again_by)
         return again if again_by == backend else []
@@ -114,7 +116,7 @@ class InMemoryStore(MemoryStoreDefaults):
             return []
 
         scope = owner_key(owner)
-        query_vec, backend = encode_with_backend(query)
+        query_vec, backend = encode_whole_with_backend(query)
         scored: list[tuple[float, StoredCase]] = []
         for index, (case, _vec, _by) in enumerate(self._cases):
             if exclude_sample_id and case.sample_id == exclude_sample_id:
@@ -123,7 +125,7 @@ class InMemoryStore(MemoryStoreDefaults):
                 continue
             scored.append((cosine(query_vec, self._vector_in(index, backend)), case))
         scored.sort(key=lambda pair: pair[0], reverse=True)
-        return [case for _, case in scored[:top_k]]
+        return [replace(case, similarity=score) for score, case in scored[:top_k]]
 
     def case_of(self, sample_id: str, owner: str | None = None) -> StoredCase | None:
         """The case stored for ``sample_id`` under ``owner`` (the unscoped one for ``None``)."""

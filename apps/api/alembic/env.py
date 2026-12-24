@@ -16,9 +16,11 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 # Alembic Config object
 config = context.config
 
-# Interpret the config file for Python logging
-if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+# Interpret the config file for Python logging, for the command line. A process
+# that runs the migrations beside its own work says so and keeps its logging, and
+# no logger made before this is silenced either way.
+if config.config_file_name is not None and config.attributes.get("configure_logger", True):
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 # Set the database URL from app settings. The option goes through
 # configparser's interpolation, where ``%`` starts a reference: a password

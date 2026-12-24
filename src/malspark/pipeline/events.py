@@ -360,7 +360,7 @@ def emit_agent_message(
     if report:
         body = str(report)
         if len(body) > REPORT_CHAR_LIMIT:
-            body = body[:REPORT_CHAR_LIMIT]
+            body = _cut_kept(body, REPORT_CHAR_LIMIT)
             payload["report_truncated"] = True
         payload["report"] = body
     emit(sink, AGENT_MESSAGE, payload)
@@ -601,8 +601,18 @@ _UNTIL = _UNTIL_CHARS + r"*"
 # URL can carry at all. A semicolon is legal in userinfo and a password
 # containing one used to end the run in front of the ``@`` — which handed
 # ``_shorten_url`` the *user* as the host and left the real host, the fragment
-# and the password standing in the text.
-_AUTHORITY = r"[^\s\"'`<>,)\]}/?#]*"
+# and the password standing in the text. A comma, a bracket and a single quote
+# are the same in a password, so what stands in front of the authority's last
+# ``@`` is read past them, but for a single quote that closes a value; with no
+# ``@`` they are the prose around the URL, and end it. A comma is a password's
+# only behind the ``:`` that opens one: ``http://a.example,me@b.example`` is a
+# URL and a mail address, and the host is the first.
+_USER_CHAR = r"(?:[^\s\"'`<>/?#{0}]|'(?![\s,;:)\]}}]))"
+_USERINFO = (
+    r"(?:" + _USER_CHAR.format(":") + r"*+:" + _USER_CHAR.format("") + r"*@"
+    r"|" + _USER_CHAR.format(",") + r"*@)?"
+)
+_AUTHORITY = _USERINFO + r"[^\s\"'`<>,)\]}/?#]*"
 # A path run ends later than any other run. A directory name may carry a
 # semicolon or a comma, and stopping at one cut the *prefix* off and left the
 # rest of the path — the intermediate directories — standing where the whole
@@ -615,6 +625,15 @@ _PATH_UNTIL = r"[^\s\"'`<>)\]}]*"
 # by ``\S+``, which used to swallow the closing quote of a JSON string — and
 # by the same *constant*, so the two cannot drift apart again.
 _SCHEME_AND_SECRET = re.compile(r"(?i)\b(bearer|basic|token)\s+" + _UNTIL_CHARS + r"+")
+# The words a sentence goes on with after "token" or "Basic" (``the token was
+# duplicated``, ``Visual Basic for Applications``): the grammar's own small
+# words, in lower case, which no secret is. A noun or a verb of content is not
+# here, because a short password spells one too.
+_SENTENCE_WORDS = frozenset(
+    "a an and are as at be been by can did does for from had has have if in into is it its may "
+    "must not of on or so than that the then these this those to via was were when where which "
+    "while who will with".split()
+)
 # 24 is above a CRC, a short hash prefix and a ledger id, and below every API
 # key shape this has met. The second alternative is the *standard* base64
 # alphabet, not the URL-safe one alone: an AWS secret key, a PKCS blob and
@@ -1857,11 +1876,14 @@ def _scheme_and_secret(found: re.Match[str]) -> str:
     in front of the label included (``Access Token Manipulation``), or with an
     alternative of a slash-joined name (``Token Impersonation``); and kept when
     what follows is a technique or tactic id of the table, bracketed or not
-    (``Make and Impersonate Token (T1134.003)``), which no credential is.
+    (``Make and Impersonate Token (T1134.003)``), which no credential is. A
+    small word of the sentence itself (``_SENTENCE_WORDS``) is kept too.
     Anything else after ``Bearer``, ``Basic`` or ``token`` is masked.
     """
     scheme = found.group(1)
     after = found.group(0)[len(scheme) :].strip().rstrip(".,;:!?")
+    if after in _SENTENCE_WORDS:
+        return found.group(0)
     _, ids = _attck_table()
     if after.lstrip("([{") in ids:
         return found.group(0)
@@ -2226,6 +2248,29 @@ def _scrubbed_cut(text: str, limit: int, *, layout: bool) -> str:
     return _cut_whole(scrubbed, limit, layout=layout, more=partial)
 
 
+# How much of a long text the head of its scrub is read from. Many times the
+# line it is cut to, so a head full of long paths is still long enough.
+_HEAD_WINDOW = 8192
+# What ends every run the scrub reads: no value, URL or path holds one of these.
+_RUN_ENDS = re.compile(r"[\s\"`<>]")
+
+
+def _scrub_head(text: str, limit: int) -> str:
+    """``scrub(text)`` as far as a cut at ``limit`` shows it, a long text read by its head.
+
+    The head ends right behind a character no run of the scrub holds, so every
+    run in it is whole, and twice ``limit`` of scrubbed text is asked of it:
+    what stands at its end is then never in the cut. Where the head gives less
+    (one long run, or a head that is nearly all masked), the whole text is read.
+    """
+    if len(text) > _HEAD_WINDOW:
+        end = max((found.end() for found in _RUN_ENDS.finditer(text, 0, _HEAD_WINDOW)), default=0)
+        said = scrub(text[:end])
+        if len(said) > 2 * limit:
+            return said
+    return scrub(text)
+
+
 def summarize_args(args: Any) -> str:
     """A tool call's arguments as one short, redacted line.
 
@@ -2270,7 +2315,7 @@ def summarize_result(output: Any, *, ok: bool = True, remediation: str = "") -> 
         headline = "the call failed"
         text = f"{headline}; {fix}" if fix else headline
     else:
-        text = scrub(output)
+        text = _scrub_head(str(output or ""), RESULT_SUMMARY_CHARS)
     return _cut_whole(text, RESULT_SUMMARY_CHARS)
 
 

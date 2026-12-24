@@ -24,6 +24,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFil
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import raiseload
 
 from app.config import settings
 from app.database import get_db
@@ -65,7 +66,9 @@ async def store_sample_bytes(*, storage_path: str, source: Any, content_type: st
     WebSocket frame and fails its own health check; in a thread it is one
     context switch.
     """
-    await asyncio.to_thread(_store_sample_bytes_blocking, storage_path, str(source), content_type)
+    await object_store.in_thread(
+        _store_sample_bytes_blocking, storage_path, str(source), content_type
+    )
 
 
 def _streaming_hashes(file: UploadFile, dest: Path, max_bytes: int) -> tuple[str, str, str, int]:
@@ -438,6 +441,8 @@ async def list_samples(
     query = (
         select(Sample)
         .where(Sample.uploaded_by == user.id)
+        # The rows alone: a sample brings its jobs, and they their reports.
+        .options(raiseload(Sample.jobs), raiseload(Sample.sandbox_reports))
         .order_by(Sample.created_at.desc())
         .offset((page - 1) * page_size)
         .limit(page_size)

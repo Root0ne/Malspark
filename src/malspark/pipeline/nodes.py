@@ -77,6 +77,7 @@ from malspark.llm.context_window import (
     current_agent,
     tokens_for_chars,
 )
+from malspark.llm.transient import not_repeated
 from malspark.loaders.binary_chunker import (
     SOURCE_SEPARATOR,
     ChunkStrategy,
@@ -173,6 +174,7 @@ from malspark.pipeline.outcome import (
     corrected_reasons,
     decide_from_bundle,
     normalise_verdict,
+    read_stated_verdict,
     unrecognised_verdict_reason,
     unstated_verdict_reason,
     verdict_for_run,
@@ -238,6 +240,7 @@ from malspark.pipeline.validation import (
 )
 from malspark.reporting.ledger_report import section_is_grounded
 from malspark.reporting.redone_calls import redone_failures
+from malspark.reporting.round_clock import RoundClock, round_clock
 from malspark.schemas.evidence import (
     LedgerEntry,
     apply_budget,
@@ -253,6 +256,7 @@ from malspark.schemas.isr_models import (
     carried_note,
     open_question_line,
     retry_added_marker,
+    revision_name,
 )
 from malspark.schemas.stix_models import Bundle, SimilarCases
 from malspark.schemas.tool_evidence import trim_output
@@ -615,7 +619,9 @@ def judge_sandbox_facts(
     sandbox attributes no flow, or no process, of the sample to
     (``stix_renderer.sandbox_facts_for_the_judge``), with the persistence a
     Run key is answered under and the routed identity (``sample``) the
-    sample's process tree is found by. ``None`` when neither block can be read: then
+    sample's process tree is found by, the ids the run's claims cite, which decide
+    whether an entry confirms a value, and every digest the run holds of the
+    sample, which is asked about under none. ``None`` when neither block can be read: then
     nothing is asked, and nothing such a question would have decided is
     published. A block that cannot be read asks nothing of its own values.
     ``sandbox_normalised_by`` is the reader of the job's report, as the job's
@@ -625,8 +631,12 @@ def judge_sandbox_facts(
         dynamic_from_ledger,
         network_from_ledger,
         persistence_from_ledger,
+        sample_digests,
     )
-    from malspark.reporting.renderers.stix_renderer import sandbox_facts_for_the_judge
+    from malspark.reporting.renderers.stix_renderer import (
+        entries_the_claims_cite,
+        sandbox_facts_for_the_judge,
+    )
 
     # Read as the report builder reads it: a repeat holds a note, not an answer.
     answered = [e for e in ledger or [] if not getattr(e, "repeated_of", None)]
@@ -654,7 +664,20 @@ def judge_sandbox_facts(
             type(exc).__name__,
         )
         dynamic, persistence = None, []
-    return sandbox_facts_for_the_judge(network, dynamic, persistence, sample)
+    known = dict(sample) if isinstance(sample, dict) else {}
+    try:
+        known["digests"] = sorted(sample_digests(answered, known.get("sha256")))
+        cited = entries_the_claims_cite(isr_reports, ledger)
+    except Exception as exc:  # noqa: BLE001 — what is not read leaves nothing out
+        logger.warning(
+            "Judge verdict: the sample's digests and the claims' citations could not be read "
+            "for the indicator question (%s).",
+            type(exc).__name__,
+        )
+        cited = frozenset()
+    return sandbox_facts_for_the_judge(
+        network, dynamic, persistence, known, ledger=answered, cited=cited
+    )
 
 
 def _sandbox_report_is_synthetic(state: AnalysisState) -> bool:
@@ -1087,7 +1110,7 @@ def revision_replacement_sentence(
     if after >= before:
         return ""
     return (
-        f"The {name} analyst's round-{int(revision_round)} revision replaced {before} "
+        f"The {name} analyst's {revision_name(revision_round)} replaced {before} "
         f"claim(s) with {after}."
     )
 
@@ -1099,14 +1122,18 @@ def revision_decided_nothing(isr: Any) -> bool:
     from the answer its validation retry left: a retry asked for after an
     empty revision writes claims, and those are not a decision about the
     claims in force. An agent whose revision path does not record it is read
-    from the answer it returned, as it always was.
+    from the answer it returned, as it always was. An answer of no claim that
+    withdraws one in a line read exactly (``retry_merge.read_withdrawals``)
+    decided that: the merge takes the claim out.
     """
+    from malspark.pipeline.retry_merge import read_withdrawals
+
+    wrote_none = not list(getattr(isr, "claims", None) or [])
+    if wrote_none and read_withdrawals(str(getattr(isr, "answer_text", "") or "")).claims:
+        return False
     if getattr(isr, "revision_wrote_no_claim", False) is True:
         return True
-    return (
-        not list(getattr(isr, "claims", None) or [])
-        and str(getattr(isr, "status", "") or "") == NO_STRUCTURED_REPORT_STATUS
-    )
+    return wrote_none and str(getattr(isr, "status", "") or "") == NO_STRUCTURED_REPORT_STATUS
 
 
 def answer_with_retry_additions(in_force: AgentISR, retried: Any, revision_round: int) -> AgentISR:
@@ -1118,8 +1145,9 @@ def answer_with_retry_additions(in_force: AgentISR, retried: Any, revision_round
     tools, so what it writes replaces nothing a tool call backed. A claim
     that states one in force again in substance (``claim_drops.claim_substance``:
     its values, the entries it cites, its technique and the rest of the key
-    ``unchanged_in_substance`` compares) is not written twice; how many were
-    left out so is logged. Its findings with a title the answer does not use,
+    ``unchanged_in_substance`` compares, but not which of the entries it cites
+    for an absence) is not written twice, and the one in force stands as it is;
+    how many were left out so is logged. Its findings with a title the answer does not use,
     its artifacts, its open questions and its disputes are added the same
     way, after the ones in force. ``in_force`` itself is not changed.
     """
@@ -1127,7 +1155,7 @@ def answer_with_retry_additions(in_force: AgentISR, retried: Any, revision_round
     from malspark.pipeline.retry_merge import folded_title
 
     def _key(claim: Any) -> Any:
-        return next(iter(claim_substance(SimpleNamespace(claims=[claim]))))
+        return next(iter(claim_substance(SimpleNamespace(claims=[claim]), absences=False)))
 
     held = {_key(claim) for claim in in_force.claims}
     added: list[ClaimEvidence] = []
@@ -2409,6 +2437,59 @@ def _adopted_from_the_hint_alone(
     return not any(own.get(str(eid).casefold()) is False for eid in cited)
 
 
+def _verdict_as_stated(bundle: Any, decision: str) -> str:
+    """``decision`` where it is the judge's own statement in a word this pipeline knows, else "".
+
+    A verdict the pipeline made up says nothing about the sample: no bundle, a
+    fallback, a word nobody can read, one read from the bundle's objects, or a
+    statement the run did not follow because nothing was analysed.
+    """
+    if (
+        not isinstance(bundle, Bundle)
+        or getattr(bundle, "x_malspark_fallback_verdict", None) is not None
+    ):
+        return ""
+    stated = read_stated_verdict(bundle).recognised
+    return stated if stated is not None and stated == decision else ""
+
+
+def _withdraw_what_is_contradicted(container: Any, report: Any, sample_id: str) -> None:
+    """Have the completed run remove the earlier marks its published verdict contradicts.
+
+    Decided from the report, whether or not this run holds a write of its own,
+    and only where the report publishes the verdict as the judge stated it
+    (``judged_verdict``). Another verdict than Malware leaves no mark; Malware
+    with a family of the judge's leaves that family's. A report naming no family,
+    or one another source named, contradicts none.
+    """
+    from malspark.memory.function_hash_store import names_no_family
+    from malspark.memory.long_term_memory import family_key
+    from malspark.reporting.models import stated_family
+
+    withdraw = getattr(container, "withdraw_function_hashes", None)
+    if not callable(withdraw):
+        return
+    # What the judge node decided on its own is decided again here.
+    container.pending_function_hash_withdrawal = None
+    judged = getattr(container, "judged_verdict", "")
+    if not judged or not sample_id or str(getattr(report, "verdict", "") or "") != judged:
+        return
+    if judged != FILED_VERDICT:
+        withdraw(sample_id)
+        return
+    attribution = getattr(report, "attribution", None)
+    if getattr(attribution, "family_source", None) not in (None, "judge"):
+        return
+    family = stated_family(getattr(attribution, "family", None))
+    key = family_key(family)
+    if not key or names_no_family(key):
+        return
+    held = getattr(container, "pending_function_hashes", None)
+    if isinstance(held, tuple) and len(held) >= 3 and family_key(held[2]) == key:
+        return  # the write itself removes what stands under another family
+    withdraw(sample_id, family)
+
+
 def _function_hash_attribution(
     container: ServiceContainer, state: AnalysisState, bundle: Any, decision: str = ""
 ) -> list[dict[str, Any]]:
@@ -2422,8 +2503,10 @@ def _function_hash_attribution(
     Suspicious or Benign verdict is a guess the corpus would teach every later
     sample as code reuse. A report node that follows drops the write unless
     the report publishes the same verdict and family
-    (``_file_only_the_published_family``). Runs only where attribution is on,
-    the static provider hashes functions, there is a mirror to read, and the
+    (``_file_only_the_published_family``). A verdict other than Malware that
+    the judge stated holds the removal of what earlier runs filed of this sample
+    instead (``_verdict_as_stated``). Runs only where attribution is on, the
+    static provider hashes functions, there is a mirror to read, and the
     configured memory backend keeps a function-hash store. Fail-safe; never
     affects the verdict.
     """
@@ -2460,6 +2543,12 @@ def _function_hash_attribution(
             from malspark.providers.base import StaticJobContext
 
             sample_id = state.get("file_hash", "") or ""
+            # A report node that follows decides on the published verdict.
+            judged = _verdict_as_stated(bundle, decision)
+            container.judged_verdict = judged
+            withdraw = getattr(container, "withdraw_function_hashes", None)
+            if judged and judged != FILED_VERDICT and callable(withdraw):
+                withdraw(str(sample_id))
             # The pack's whole read of the same program, when it made one;
             # hashed here only when it did not.
             functions = hashes_read(container, str(static_path))
@@ -4094,16 +4183,24 @@ def _remember_the_published_techniques(
         logger.warning("LTM: the case was not given the published techniques (%s).", exc)
 
 
-def _file_only_the_published_family(container: Any, report: Any) -> None:
+def _file_only_the_published_family(container: Any, report: Any, state: Any = None) -> None:
     """Drop the held function-hash write unless the report publishes its verdict and family.
 
     The judge holds the write under the family it named beside a Malware
     verdict; the report decides what is published, and a family it does not
-    publish as the judge's, beside Malware, is filed under nobody's name.
+    publish as the judge's, beside Malware, is filed under nobody's name. What
+    earlier runs filed is decided first, held write or not
+    (``_withdraw_what_is_contradicted``).
     Never raises.
     """
     from malspark.memory.long_term_memory import family_key
 
+    try:
+        _withdraw_what_is_contradicted(
+            container, report, str((state or {}).get("file_hash", "") or "")
+        )
+    except Exception as exc:  # noqa: BLE001 — the corpus never costs a report
+        logger.warning("Function-hash corpus: the published verdict was not read (%s).", exc)
     held = getattr(container, "pending_function_hashes", None)
     drop = getattr(container, "drop_function_hashes", None)
     if not isinstance(held, tuple) or len(held) < 3 or not callable(drop):
@@ -6390,6 +6487,46 @@ def _round_line_facts(
         return {}
 
 
+def answer_not_revised(
+    name: str, why: str, report: str, in_force: Any, revision_round: int
+) -> tuple[str, AgentISR]:
+    """The answer of an analyst with no data to revise: the one in force, its text and its claims.
+
+    ``report`` is the analyst's report in force and ``in_force`` its claims in
+    force: the first answer, or the last revision that stood. Both are handed
+    back together, so the next reader never meets the text of one answer
+    beside the claims of another. Declining to revise is the point; deleting
+    is not: the claims were made against data that existed when they were
+    written, and an empty answer in their place would lose evidence and make
+    the report say an analyst that produced several claims produced none. Only
+    an analyst that had none gets a fresh empty answer.
+    """
+    claims = list(getattr(in_force, "claims", None) or [])
+    if not claims:
+        logger.info(
+            "Agent '%s': no data to revise (%s) — keeping its report and "
+            "contributing no claims (round %d).",
+            name,
+            why,
+            revision_round,
+        )
+        return report, _empty_isr(name, revision_round=revision_round)
+    logger.info(
+        "Agent '%s': no data to revise (%s) — keeping its report and its "
+        "%d claim(s) in force (round %d).",
+        name,
+        why,
+        len(claims),
+        revision_round,
+    )
+    noted = getattr(in_force, "report_in_force", "")
+    if isinstance(noted, str) and noted not in ("", report):
+        # Noted when the answer was written; a merge has changed the report since.
+        in_force = in_force.model_copy()
+        in_force.note_report_in_force(report)
+    return report, in_force
+
+
 def make_revision_node(container: ServiceContainer, *, stage: Any = None) -> Any:
     """Factory: the revision node, where the analysts the mediation names revise."""
 
@@ -6499,33 +6636,9 @@ def make_revision_node(container: ServiceContainer, *, stage: Any = None) -> Any
                     )
             if got.absent:
                 not_asked.add(name)
-                # Declining to revise is the point; deleting is not (BUG 12).
-                # An analyst that made claims on round 0 keeps them — whatever
-                # the guard now says about round 1, those claims were made
-                # against data that existed at the time, and replacing them
-                # with an empty ISR both loses evidence and makes the report
-                # say "analysts produced no claims" about an analyst that
-                # produced several. Only an analyst that had nothing to begin
-                # with gets a fresh empty ISR.
-                _round0 = (state.get("isr_reports") or {}).get(name)
-                if _round0 is not None and getattr(_round0, "claims", None):
-                    logger.info(
-                        "Agent '%s': no data to revise (%s) — keeping its report and its "
-                        "%d round-0 claim(s) (round %d).",
-                        name,
-                        got.absent,
-                        len(_round0.claims),
-                        iteration,
-                    )
-                    return original_reports.get(name, ""), _round0
-                logger.info(
-                    "Agent '%s': no data to revise (%s) — keeping its report and "
-                    "contributing no claims (round %d).",
-                    name,
-                    got.absent,
-                    iteration,
+                return answer_not_revised(
+                    name, got.absent, reports_in_force.get(name, ""), kept_isrs.get(name), iteration
                 )
-                return original_reports.get(name, ""), _empty_isr(name, revision_round=iteration)
             data = got.text
             agent = container.get_agent(name)
             brief_agent(agent, state, container)
@@ -8411,7 +8524,10 @@ def make_judge_node(
             # APIConnectionError as well as AnalystError / LLMError. A failed final
             # verdict must degrade to a conservative "Suspicious" result, not abort
             # the run (and, in a batch eval, drop the whole sample).
-            logger.error("Judge verdict %s: %s", type(e).__name__, e or "")
+            # Where the spend ceiling refused to repeat the request that failed,
+            # each line below names it after the failure.
+            _not_repeated = not_repeated(e)
+            logger.error("Judge verdict %s: %s%s", type(e).__name__, e or "", _not_repeated)
             emit_agent_message(
                 container.event_sink,
                 speaker=JUDGE_AGENT_KEY,
@@ -8422,7 +8538,7 @@ def make_judge_node(
                 # goes to every reader of the run, and an exception's text can
                 # carry a path, a host or a credential.
                 text=(
-                    f"[ERROR] Judge failed ({describe_exception(e)}). "
+                    f"[ERROR] Judge failed ({describe_exception(e)}){_not_repeated}. "
                     "Falling back to a conservative Suspicious verdict; the run is "
                     "marked degraded and the report says why."
                 ),
@@ -8440,7 +8556,7 @@ def make_judge_node(
             # run summary is still written: without it the stages, the spend
             # and the coverage of a run whose judge failed were absent without
             # notice.
-            _judge_failed = f"judge failed ({type(e).__name__})"
+            _judge_failed = f"judge failed ({type(e).__name__}){_not_repeated}"
             # The reasons may not have been split yet: the judge can fail
             # before the body assembles them.
             _failed_reasons, _moved = split_operator_choices(_degradation_reasons, _not_configured)
@@ -8454,7 +8570,9 @@ def make_judge_node(
                 {
                     **_failed_record,
                     "final_decision": "Suspicious",
-                    "judge_report": f"[ERROR] Judge failed ({describe_exception(e)}).",
+                    "judge_report": (
+                        f"[ERROR] Judge failed ({describe_exception(e)}){_not_repeated}."
+                    ),
                     "stix_output": {},
                     "verdict_fallback": {
                         "decision": "Suspicious",
@@ -8941,18 +9059,22 @@ def make_report_node(
                 # only limit was the provider's ``request_timeout`` times
                 # the attempts in ``retry_on_connection_error``; those
                 # per-call deadlines are the bound that replaced it.
-                narrative_output = await asyncio.wait_for(
-                    narrative_agent.generate(
-                        report,
-                        state.get("isr_reports"),
-                        facts_block=_narrative_facts,
-                        run_state=_narrative_state,
-                        citable_ids=_citable_ids,
-                        items=_items,
-                        evidence=_entry_texts,
-                    ),
-                    timeout=narrative_seconds,
-                )
+                # Where a wait is configured, a correction ends before it.
+                with round_clock(
+                    None if narrative_seconds is None else RoundClock([narrative_seconds])
+                ):
+                    narrative_output = await asyncio.wait_for(
+                        narrative_agent.generate(
+                            report,
+                            state.get("isr_reports"),
+                            facts_block=_narrative_facts,
+                            run_state=_narrative_state,
+                            citable_ids=_citable_ids,
+                            items=_items,
+                            evidence=_entry_texts,
+                        ),
+                        timeout=narrative_seconds,
+                    )
             except TimeoutError:
                 waited = int(narrative_seconds or 0)
                 logger.error(
@@ -8968,8 +9090,11 @@ def make_report_node(
                 narrative_output = None
                 no_summary_because = f"the narrative round failed ({type(exc).__name__})"
             else:
+                # The round's own word: a ceiling, a failure or an answer that does
+                # not fit its schema each leave no narrative.
                 no_summary_because = (
-                    "the report model's answer did not fit its schema after its retry"
+                    str(getattr(narrative_agent, "unwritten", "") or "")
+                    or "the narrative round returned none"
                 )
             if narrative_output is not None:
                 narrative_dict = narrative_output.model_dump(mode="json")
@@ -9361,7 +9486,7 @@ def make_report_node(
         # run whose report printed three enterprise-only ids on an Android
         # sample said nothing about their not being published anywhere.
         _published_summary = _corroboration_with_publication(report, state)
-        _file_only_the_published_family(container, report)
+        _file_only_the_published_family(container, report, state)
         _remember_the_published_techniques(
             container,
             report,

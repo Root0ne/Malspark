@@ -320,6 +320,7 @@ _NOT_SENT = (
     ("llm/special_tokens.py", "<[^\\s<>]{1,64}>|"),
     ("agents/judge_agent.py", "<think>.*?"),
     ("agents/tool_fence.py", "<(?=<)"),
+    ("llm/answer_text.py", "<think>.*?"),
     ("analysis/directed_text.py", "<\\|(?:im_start"),
     ("core/undeclared_tools.py", "^[ \\t"),
     ("pipeline/exit_branches.py", "(?P<space>"),
@@ -373,8 +374,8 @@ def test_a_template_that_changes_between_reads_is_read_again(server: Any) -> Non
     assert special_tokens.written_out("<|im_start|>", url) == "\\x3c|im_start\\x7c>"
 
 
-def test_a_plain_text_verdict_of_an_older_read_is_asked_again(server: Any) -> None:
-    url, _ = server
+def test_a_newer_read_of_the_same_template_writes_a_text_the_same_way(server: Any) -> None:
+    url, handler = server
     _read(url)
     special_tokens.written_out("<b>", url)
     special_tokens.settle(url)
@@ -382,7 +383,13 @@ def test_a_plain_text_verdict_of_an_older_read_is_asked_again(server: Any) -> No
     _stale(url)
     special_tokens.prefetch(url)
     special_tokens.settle(url)
-    # The same template, a newer read: the old "plain text" is not believed until asked again.
+    # The same template, a newer read: what the tokenizer said of it still holds.
+    assert special_tokens.written_out("<b>", url) == "<b>"
+    handler.template = "{{ '" + START + "' }}"
+    _stale(url)
+    special_tokens.prefetch(url)
+    special_tokens.settle(url)
+    # Another template: the old "plain text" is not believed until asked again.
     assert special_tokens.written_out("<b>", url) != "<b>"
     special_tokens.settle(url)
     assert special_tokens.written_out("<b>", url) == "<b>"

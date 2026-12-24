@@ -26,6 +26,10 @@ definitions, so the definition's tool list is the only binding. `similar_cases` 
 ranking, which orders candidates well but crowds every value near 0.7 whether
 the match is right or not; `score_gate` is the TF-IDF alignment, which ranks
 worse but scores near zero for unrelated evidence — threshold on `score_gate`.
+The ranking reads the cached ATT&CK bundles, which refresh by themselves. A match
+whose id the shipped catalogue does not have is no candidate, because the other
+lookups would call it invalid; it is listed under `not_in_catalogue`, with a
+`note` naming the release the ids are checked against.
 
 ## Indices and degradation
 

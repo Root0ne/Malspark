@@ -21,7 +21,7 @@ import json
 from typing import Any
 from unittest.mock import MagicMock
 
-from malspark.agents.judge_agent import VERDICT_FALLBACK_CODE, JudgeAgent
+from malspark.agents.judge_agent import VERDICT_FALLBACK_CODE, JudgeAgent, JudgeVerdict
 from malspark.agents.judge_postprocess import (
     ASSESSMENT_RELOCATED_CODE,
     UNKNOWN_OBJECT_CODE,
@@ -38,6 +38,7 @@ ASSESSMENT: dict[str, Any] = {
 }
 
 MALWARE_ID = "malware--0f1e2d3c-4b5a-4968-8776-655443332211"
+FILES = [f"stage{n}.exe" for n in range(15)]
 
 
 def _stix_objects() -> list[dict[str, Any]]:
@@ -76,10 +77,10 @@ def _stix_objects() -> list[dict[str, Any]]:
         {
             "type": "indicator",
             "id": f"indicator--0f1e2d3c-4b5a-4968-8776-6554433332{n:02d}",
-            "pattern": f"[file:name = 'stage{n}.exe']",
+            "pattern": f"[file:name = '{name}']",
             "pattern_type": "stix",
         }
-        for n in range(15)
+        for n, name in enumerate(FILES)
     )
     return objects
 
@@ -101,6 +102,13 @@ def _judge(*answers: str) -> JudgeAgent:
     judge.token_ledger = None
     judge.truncation_ledger = None
     return judge
+
+
+def _verdict(judge: JudgeAgent) -> JudgeVerdict:
+    """The judge's verdict in a run whose evidence holds every file the indicators name."""
+    return asyncio.run(
+        judge.give_verdict(reports={"static": "it hollows"}, history=[], evidence_corpus={*FILES})
+    )
 
 
 class TestTheLiftItself:
@@ -163,7 +171,7 @@ class TestWhatTheRoundDoesWithIt:
     def test_the_answer_is_kept_and_no_verdict_falls_back(self) -> None:
         judge = _judge(_answer([*_stix_objects(), dict(ASSESSMENT)]))
 
-        verdict = asyncio.run(judge.give_verdict(reports={"static": "it hollows"}, history=[]))
+        verdict = _verdict(judge)
 
         assert len(verdict.bundle.objects) == 24
         assert verdict.bundle.x_malspark_fallback_verdict is None
@@ -172,7 +180,7 @@ class TestWhatTheRoundDoesWithIt:
     def test_the_assessment_is_read_from_where_it_was_moved_to(self) -> None:
         judge = _judge(_answer([*_stix_objects(), dict(ASSESSMENT)]))
 
-        verdict = asyncio.run(judge.give_verdict(reports={"static": "it hollows"}, history=[]))
+        verdict = _verdict(judge)
 
         assessment = verdict.bundle.x_malspark_assessment
         assert assessment is not None
@@ -181,7 +189,7 @@ class TestWhatTheRoundDoesWithIt:
     def test_the_move_costs_no_retry_and_is_counted(self) -> None:
         judge = _judge(_answer([*_stix_objects(), dict(ASSESSMENT)]))
 
-        verdict = asyncio.run(judge.give_verdict(reports={"static": "it hollows"}, history=[]))
+        verdict = _verdict(judge)
 
         assert verdict.retries == 0
         assert verdict.fed_back.get(ASSESSMENT_RELOCATED_CODE) == 1
@@ -199,7 +207,7 @@ class TestWhatTheRoundDoesWithIt:
             ),
         )
 
-        verdict = asyncio.run(judge.give_verdict(reports={"static": "it hollows"}, history=[]))
+        verdict = _verdict(judge)
 
         assert verdict.retries == 1
         assert verdict.fed_back.get(UNKNOWN_OBJECT_CODE) == 1

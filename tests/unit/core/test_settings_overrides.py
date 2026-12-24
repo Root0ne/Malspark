@@ -18,6 +18,16 @@ def test_nest_builds_nested_dict():
     assert ov.nest(input_dict) == expected
 
 
+@pytest.mark.parametrize("deeper_first", [True, False])
+def test_nest_leaves_the_values_it_is_given_alone(deeper_first):
+    held = {"old": {"command": "stored"}}
+    flat = {"mcp.servers": held, "mcp.servers.old.command": "other"}
+    if deeper_first:
+        flat = {"mcp": {"servers": held}, **dict(reversed(flat.items()))}
+    ov.nest(flat)
+    assert held == {"old": {"command": "stored"}}
+
+
 def test_flatten_is_inverse_of_nest_for_scalars():
     flat = {"a.b": 1, "a.c": "x", "d": [1, 2]}
     assert ov.flatten(ov.nest(flat)) == flat

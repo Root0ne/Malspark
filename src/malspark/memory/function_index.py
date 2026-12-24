@@ -44,6 +44,8 @@ class FunctionIndex:
     def __init__(self) -> None:
         # (chunk, L2-normalized embedding) in original chunk order.
         self._entries: list[tuple[TextChunk, list[float]]] = []
+        # What embedded them, and so embeds the queries (``embeddings.encode_corpus``).
+        self._backend = ""
 
     @classmethod
     def from_chunks(cls, chunks: list[TextChunk]) -> FunctionIndex:
@@ -51,7 +53,7 @@ class FunctionIndex:
         idx = cls()
         if not chunks:
             return idx
-        vectors = embeddings.encode_batch([c.content for c in chunks])
+        vectors, idx._backend = embeddings.encode_corpus([c.content for c in chunks])
         idx._entries = list(zip(chunks, vectors, strict=True))
         return idx
 
@@ -62,7 +64,7 @@ class FunctionIndex:
         """Return up to ``top_k`` (chunk, score) pairs ranked by cosine, score>0."""
         if not self._entries or not query.strip():
             return []
-        qv = embeddings.encode(query)
+        qv = embeddings.encode_for(self._backend, query)
         scored = [(chunk, embeddings.cosine(qv, vec)) for chunk, vec in self._entries]
         scored = [pair for pair in scored if pair[1] > 0.0]
         scored.sort(key=lambda p: p[1], reverse=True)

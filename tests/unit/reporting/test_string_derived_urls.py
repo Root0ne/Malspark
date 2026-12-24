@@ -54,6 +54,9 @@ CUT_OFF = (
 # the difference the two questions are there to keep.
 PLAUSIBLE = "https://fs01n5.sends"
 
+# A URL on a host no list declares as a service every machine talks to.
+OBSERVED = "https://c2.example7731.com/gate"
+
 REAL = (
     "http://schemas.microsoft.com/win/2004/08/events/event",
     "https://github.com/python/cpython/blob/abstract.c",
@@ -311,11 +314,18 @@ class TestWhatTheBundleCarries:
         assert not any("url:value" in pattern for pattern in _patterns(bundle))
 
     def test_an_observed_url_is(self) -> None:
+        report = _report([NetworkURL(url=OBSERVED, source="sandbox")])
+
+        bundle = ExtendedSTIXRenderer().render(report)
+
+        assert f"[url:value = '{OBSERVED}']" in _patterns(bundle)
+
+    def test_an_observed_url_on_a_well_known_host_waits_for_the_judge(self) -> None:
         report = _report([NetworkURL(url=REAL[0], source="sandbox")])
 
         bundle = ExtendedSTIXRenderer().render(report)
 
-        assert f"[url:value = '{REAL[0]}']" in _patterns(bundle)
+        assert not any("url:value" in pattern for pattern in _patterns(bundle))
 
     def test_the_judge_own_unpublishable_url_is_declined_and_recorded(self) -> None:
         base = Bundle.model_validate(
@@ -504,15 +514,14 @@ class TestNothingCapsTheExport:
 
     def test_a_bundle_under_the_cap_keeps_everything(self) -> None:
         base = Bundle.model_validate({"objects": self._judge_indicators(2)})
-        report = self._named(_report([NetworkURL(url=REAL[0], source="sandbox")]), base)
+        report = self._named(_report([NetworkURL(url=OBSERVED, source="sandbox")]), base)
 
         patterns = _patterns(ExtendedSTIXRenderer().render(report, base_bundle=base))
 
-        # The sample's hash, the URL and the judge's two file names. The other
-        # files the sandbox saw written are no indicator the judge names, so
-        # the table does not publish them. The URL's host is a well-known one,
-        # which does not follow its URL unless a model kept the host itself.
-        assert len(patterns) == 4
+        # The sample's hash, the URL with its host and the judge's two file
+        # names. The other files the sandbox saw written are no indicator the
+        # judge names, so the table does not publish them.
+        assert len(patterns) == 5
 
     def test_every_judge_hash_is_carried_beside_the_sample_s_own(self) -> None:
         judged = [

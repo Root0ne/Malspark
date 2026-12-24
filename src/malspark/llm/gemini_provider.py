@@ -92,8 +92,16 @@ class GeminiProvider(LLMProvider):
         candidates = payload.get("candidates")
         if not isinstance(candidates, list) or not candidates:
             return False
-        parts = ((candidates[0] or {}).get("content") or {}).get("parts") or []
-        return any(str(part.get("text") or "").strip() for part in parts)
+        first = candidates[0] or {}
+        parts = (first.get("content") or {}).get("parts") or []
+        if any(str(part.get("text") or "").strip() for part in parts):
+            return True
+        # A model that thinks before it writes may spend the probe's eight
+        # tokens on thought: no text, and the thought counted, or the end named
+        # as the cap. It answered.
+        usage = payload.get("usageMetadata")
+        thought = usage.get("thoughtsTokenCount") if isinstance(usage, dict) else None
+        return bool(thought) or first.get("finishReason") == "MAX_TOKENS"
 
     def __init__(self, config: Settings) -> None:
         self._config = config

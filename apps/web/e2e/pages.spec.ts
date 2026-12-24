@@ -314,6 +314,9 @@ test.describe("Audit log", () => {
       });
     });
     await page.goto("/audit");
+    // The form is in the served markup already: only an answer drawn by the page
+    // says that the page reads what is typed into it.
+    await expect(page.getByText("No audit logs found.")).toBeVisible();
 
     await page.getByLabel("Action").fill("settings");
     await page.getByRole("button", { name: "Filter" }).click();

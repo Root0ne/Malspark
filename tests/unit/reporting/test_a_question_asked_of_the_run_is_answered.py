@@ -384,6 +384,30 @@ class TestTheRound:
         assert result.degradations == ["the question round's prompt overflows"]
 
     @pytest.mark.asyncio
+    async def test_a_paid_answer_stands_where_the_ceiling_refuses_its_correction(self) -> None:
+        class _StoppedAtTheRetry(_Reporter):
+            async def ask(self, turns: list[Any], *, call: str, what: str) -> Any:
+                if self.turns:
+                    raise SpendCeilingStop("nothing is left for it")
+                return await super().ask(turns, call=call, what=what)
+
+        # The second answer rests on no coverage, which the round asks about.
+        reporter = _StoppedAtTheRetry(
+            {"answers": [_reply(1, "out_of_scope"), _reply(2, "limited_negative")]}
+        )
+
+        result = await answer_questions(reporter, _report(), QUESTIONS, ledger=LEDGER)
+
+        assert [a.outcome for a in result.answers] == ["out_of_scope", "not_determinable"]
+        assert result.answers[1].answered == "limited_negative"
+        assert result.degradations == [
+            "The question round's answer stands uncorrected, it was not asked again: "
+            "nothing is left for it."
+        ]
+        (row,) = result.tally.unresolved
+        assert (row["code"], row["asked"]) == (NEGATIVE_WITHOUT_COVERAGE_CODE, "false")
+
+    @pytest.mark.asyncio
     async def test_a_spend_ceiling_leaves_each_question_not_determinable_and_said(
         self,
     ) -> None:
@@ -576,6 +600,10 @@ class TestTheReport:
         # (C49, C47), with the ATT&CK table's note on the sources that table marks
         # `(rule match)` (T-845), and, of every shape, with the methodology's sentence on where
         # the JSON report holds the text a page cut was made from (T-780); the dump does not.
+        # Re-pinned when the bare Run key, which every Windows installation has, came to be
+        # published by no surface, and an autorun to be asked which process registered it:
+        # the row's answer and its MISP attribute, in the rich and hostile shapes, whose static
+        # block also came to say that a packer check and a read of the imports answered.
         name, build = shape
         golden = json.loads((GOLDEN / f"{name}.json").read_text(encoding="utf-8"))
         # The build stamps today's date into the report number, and the

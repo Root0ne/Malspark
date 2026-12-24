@@ -1,0 +1,120 @@
+name: Whole stack
+
+# The compose stack started as the documentation has an operator start it, and
+# one analysis run through it: Postgres, Redis, MinIO, Qdrant, the API, the
+# workers and the console on images built here. The model is a scripted server
+# of the job itself, so there is no provider, no key and, once the images are
+# there, no way out for a container. Not a required check
+# (docs/scorecard-owner-steps.md).
+# A schedule runs, and a dispatch can be started, only for a workflow file on
+# the default branch: the nightly run against dev first runs after the
+# promotion that brings this file there.
+on:
+  pull_request:
+    branches: ["main", "dev"]
+    paths:
+      - "docker/**"
+      - "services/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "apps/api/pyproject.toml"
+      - "apps/web/package.json"
+      - "apps/web/package-lock.json"
+      - "scripts/ci/whole_stack.py"
+      - "scripts/dev/malspark_dev.py"
+      - "scripts/rehearsal/**"
+      - ".github/workflows/whole-stack.yml"
+  schedule:
+    - cron: "23 2 * * *"
+  workflow_dispatch:
+
+# The workflow reads the repository and nothing else; it references no secrets.
+permissions:
+  contents: read
+
+# A newer push to a pull request makes its older run moot. Every other run is in
+# a group of its own.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  whole-stack:
+    name: One analysis through the compose stack
+    runs-on: ubuntu-24.04
+    # Over the steps' own limits together, so a step that runs into its limit
+    # still leaves time for the logs and the removal.
+    timeout-minutes: 120
+    env:
+      # The profiles docker/.env turns on, without Ghidra: its image is built
+      # from a checkout of its own and has a workflow of its own.
+      COMPOSE_PROFILES: qdrant
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event_name == 'schedule' && 'dev' || github.ref }}
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+
+      # The scripted model and the client that drives the run.
+      - name: Install dependencies
+        run: uv sync --frozen --all-packages
+
+      - name: Write the configuration files
+        run: uv run --no-project python scripts/dev/malspark_dev.py env init
+
+      - name: Build the images
+        timeout-minutes: 40
+        run: uv run --no-project python scripts/dev/malspark_dev.py docker-build
+
+      - name: Start the stack
+        timeout-minutes: 10
+        run: uv run --no-project python scripts/dev/malspark_dev.py docker-up
+
+      # What a container sends out of this machine is refused from here on;
+      # the services reach each other, the published ports and the scripted
+      # model without leaving it. The API's own answer comes first: a container
+      # that runs no curl at all would look like one that is shut in.
+      - name: Close the way out
+        timeout-minutes: 10
+        run: |
+          docker exec malspark-api curl -fsS --retry 60 --retry-delay 3 --retry-all-errors \
+            --max-time 15 -o /dev/null http://localhost:8000/health
+          out="$(ip -4 route show default | awk '{print $5; exit}')"
+          test -n "$out"
+          sudo iptables -I DOCKER-USER -o "$out" -j REJECT
+          if docker exec malspark-api curl -fsS --max-time 15 https://github.com > /dev/null 2>&1; then
+            echo "a container still reaches the internet" >&2
+            exit 1
+          fi
+
+      - name: Run one analysis
+        timeout-minutes: 45
+        run: |
+          gateway="$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')"
+          uv run --no-sync python scripts/ci/whole_stack.py run --stub-host "$gateway"
+
+      - name: Logs of the services
+        if: failure()
+        timeout-minutes: 5
+        run: uv run --no-sync python scripts/ci/whole_stack.py logs
+
+      - name: Remove the stack
+        if: always()
+        working-directory: docker
+        run: |
+          if [ ! -f .env ]; then
+            echo "docker/.env was never written, so nothing was brought up"
+            exit 0
+          fi
+          docker compose -f docker-compose.yml --profile '*' down -v

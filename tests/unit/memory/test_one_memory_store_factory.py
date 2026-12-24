@@ -424,7 +424,9 @@ class TestHealthProbesTheConfiguredBackend:
         _FakeQdrant.down = True
         component = self._memory_component(_settings("qdrant"))
         assert component["ok"] is False
-        assert "did not answer" in component["error"]
+        # The kind of failure: the store's own text names its address, and the
+        # endpoint asks for no credential.
+        assert component["error"] == "MemoryStoreError"
 
     def test_an_unregistered_backend_is_reported_not_configured(self) -> None:
         component = self._memory_component(SimpleNamespace(memory=SimpleNamespace(backend="x")))
@@ -717,7 +719,7 @@ class TestHealthNamesTheBackendOnEveryAnswer:
         )
         component = TestHealthProbesTheConfiguredBackend._memory_component(_settings("qdrant"))
         assert component["ok"] is False and component["backend"] == "qdrant"
-        assert "pw-123" not in component["error"]
+        assert component["error"] == "MemoryStoreError"
 
     def test_an_unreachable_store_names_its_backend(self) -> None:
         _FakeQdrant.down = True

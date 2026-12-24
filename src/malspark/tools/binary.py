@@ -35,32 +35,19 @@ from typing import Any
 from malspark.core.delivery_limits import SAMPLE_UPLOAD_MAX_BYTES
 from malspark.core.logger import logger
 from malspark.core.paths import resolve_data
+from malspark.extractors.sample_identity import (
+    MACHO_FAT_MAGICS,
+    MACHO_THIN_MAGICS,
+    certificate_table,
+)
 from malspark.tools import sevenzip_child
+from malspark.tools.pdf_markers import read_markers
 
 # The default packer catalog. Passed explicitly so this module never reads
 # ``Settings``; an operator pointing the pipeline at a different catalog hands
 # the same path to the tool.
 DEFAULT_PACKER_CATALOG = "data/packer_signatures_v1.json"
 
-_MACHO_THIN_MAGICS = (
-    b"\xfe\xed\xfa\xce",
-    b"\xce\xfa\xed\xfe",
-    b"\xfe\xed\xfa\xcf",
-    b"\xcf\xfa\xed\xfe",
-)
-_MACHO_FAT_MAGIC = b"\xca\xfe\xba\xbe"
-
-# PDF keywords that say a document can act rather than only be read.
-_PDF_MARKERS: tuple[str, ...] = (
-    "/JS",
-    "/JavaScript",
-    "/OpenAction",
-    "/AA",
-    "/Launch",
-    "/EmbeddedFile",
-    "/RichMedia",
-    "/URI",
-)
 _PDF_OBJECT_RE = re.compile(rb"\b\d+\s+\d+\s+obj\b")
 
 # OLE2 streams whose mere presence means the document carries VBA.
@@ -297,15 +284,40 @@ def pe_info(
         out["pdb_path"] = _pe_pdb_path(pe)
     if overlay:
         start = _overlay_offset(parsed_sections)
-        out["overlay"] = {
-            "offset": start,
-            "size": max(0, len(blob) - start) if start else 0,
-            "present": bool(start and len(blob) > start),
-        }
+        certificates = certificate_table(blob)
+        out["overlay"] = _overlay(blob, start, certificates)
+        if certificates is not None:
+            out["certificate_table"] = {
+                "offset": certificates[0],
+                "size": certificates[1] - certificates[0],
+            }
     out["packer_signatures"] = packer_section_matches(
         [s.name for s in parsed_sections], packer_catalog
     )
     return out
+
+
+def _overlay(blob: bytes, start: int, certificates: tuple[int, int] | None) -> dict[str, Any]:
+    """The bytes appended past the last section, the certificate table not among them.
+
+    A signature is appended the same way a payload is. The table is stated
+    beside the overlay (``certificate_table``), and the bytes before and after
+    it are the overlay; the zero bytes that align the table are neither.
+    """
+    if not start or len(blob) <= start:
+        return {"offset": start, "size": 0, "present": False}
+    if certificates is None or certificates[1] <= start:
+        return {"offset": start, "size": len(blob) - start, "present": True}
+    table, after = max(start, certificates[0]), len(blob) - certificates[1]
+    before = table - start
+    if before < 8 and not any(blob[start:table]):
+        before = 0
+    size = before + after
+    return {
+        "offset": start if before or not size else certificates[1],
+        "size": size,
+        "present": size > 0,
+    }
 
 
 def _decoded(value: Any) -> str:
@@ -509,7 +521,7 @@ def packer_section_matches(
 
 
 def elf_info(path: str) -> dict[str, Any]:
-    """Sections, imports, exports, and the segment/dynamic view pyelftools adds.
+    """Sections, imports, exports, and the segment and dynamic view.
 
     The interpreter path and the ``DT_NEEDED`` list are the two facts that most
     often decide what a Linux sample is: a static binary with no interpreter
@@ -521,6 +533,11 @@ def elf_info(path: str) -> dict[str, Any]:
     symbol is used for is the knowledge server's ``api_capability`` question,
     asked with ``platform="linux"`` so the answer comes from the catalogue's
     ELF vocabulary rather than its Win32 one.
+
+    A file whose section headers do not lead to its dynamic table runs all the
+    same: the table is then read through the program headers, which
+    ``dynamic_read_from`` says, and what could not be read there is named in
+    ``imports_unread``, never answered as an empty list alone.
     """
     target = Path(path)
     if not target.is_file():
@@ -560,15 +577,42 @@ def elf_info(path: str) -> dict[str, Any]:
     return out
 
 
+# Where the dynamic table was found when no section header led to it.
+ELF_READ_FROM_SEGMENT = "the program headers: no section header leads to the dynamic table"
+
+
+def _elf_segment_view(blob: bytes, segments: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """The dynamic view read through the program headers alone (``elf_dynamic``)."""
+    from malspark.extractors.elf_dynamic import read_dynamic_table
+
+    table = read_dynamic_table(blob)
+    view: dict[str, Any] = {
+        "segments": table.segments if segments is None else segments,
+        "dynamic": [
+            {"tag": tag, **({"value": value} if value else {})} for tag, value in table.tags
+        ],
+        "interp": table.interp,
+        **({"interp_cut": table.interp_cut} if table.interp_cut else {}),
+        "needed": table.needed,
+    }
+    if table.present:
+        view["dynamic_read_from"] = ELF_READ_FROM_SEGMENT
+    if table.unread:
+        view["imports_unread"] = table.unread
+    return view
+
+
 def _elf_dynamic_view(blob: bytes) -> dict[str, Any]:
-    """Program headers, the interpreter and the dynamic tags, when available."""
+    """Program headers, the interpreter and the dynamic tags."""
+    from malspark.extractors.elf_dynamic import interp_kept
+
     try:
         import io
 
         from elftools.elf.dynamic import DynamicSection  # type: ignore[import-not-found]
         from elftools.elf.elffile import ELFFile  # type: ignore[import-not-found]
     except ImportError:
-        return {"segments": [], "dynamic": [], "interp": None, "needed": []}
+        return _elf_segment_view(blob)
     try:
         elf = ELFFile(io.BytesIO(blob))
         segments = [
@@ -581,13 +625,16 @@ def _elf_dynamic_view(blob: bytes) -> dict[str, Any]:
             }
             for seg in elf.iter_segments()
         ]
-        interp = None
+        interp: str | None = None
+        interp_cut = ""
         for seg in elf.iter_segments():
             if str(seg.header.p_type) != "PT_INTERP":
                 continue
             read_interp = getattr(seg, "get_interp_name", None)
-            interp = str(read_interp()) if callable(read_interp) else None
+            if callable(read_interp):
+                interp, interp_cut = interp_kept(str(read_interp()))
             break
+        cut = {"interp_cut": interp_cut} if interp_cut else {}
         dynamic: list[dict[str, Any]] = []
         needed: list[str] = []
         for section in elf.iter_sections():
@@ -601,15 +648,25 @@ def _elf_dynamic_view(blob: bytes) -> dict[str, Any]:
                 if str(tag.entry.d_tag) == "DT_NEEDED" and value:
                     needed.append(str(value))
                 dynamic.append(entry)
-        return {
+        if not dynamic:
+            # A static binary has no dynamic segment either, and stays as it is.
+            return {**_elf_segment_view(blob, segments), "interp": interp, **cut}
+        view: dict[str, Any] = {
             "segments": segments,
             "dynamic": dynamic,
             "interp": interp,
+            **cut,
             "needed": needed,
         }
+        if elf.get_section_by_name(".dynsym") is None:
+            # The imports were looked for through the program headers instead.
+            unread = _elf_segment_view(blob, segments).get("imports_unread")
+            if unread:
+                view["imports_unread"] = unread
+        return view
     except Exception as exc:  # noqa: BLE001 — a malformed ELF still reports its sections
-        logger.debug("elf_info: dynamic view unavailable (%s)", exc)
-        return {"segments": [], "dynamic": [], "interp": None, "needed": []}
+        logger.debug("elf_info: dynamic view not read by its sections (%s)", exc)
+        return _elf_segment_view(blob)
 
 
 # ---------------------------------------------------------------------------
@@ -628,7 +685,7 @@ def macho_info(path: str) -> dict[str, Any]:
     if not target.is_file():
         return _no_file(path, "macho_info")
     blob = target.read_bytes()
-    if blob[:4] not in _MACHO_THIN_MAGICS and blob[:4] != _MACHO_FAT_MAGIC:
+    if blob[:4] not in MACHO_THIN_MAGICS and blob[:4] not in MACHO_FAT_MAGICS:
         return {"error": "not a Mach-O file", "tool": "macho_info"}
     try:
         from macholib.mach_o import LC_CODE_SIGNATURE  # type: ignore[import-not-found]
@@ -667,7 +724,7 @@ def macho_info(path: str) -> dict[str, Any]:
             }
         )
     return {
-        "fat": blob[:4] == _MACHO_FAT_MAGIC,
+        "fat": blob[:4] in MACHO_FAT_MAGICS,
         "slices": slices,
         "entitlements_present": b"<key>com.apple." in blob or b"entitlements" in blob.lower(),
         "size": len(blob),
@@ -1951,11 +2008,14 @@ def _relationship_reader(part: str, found: list[dict[str, str]]) -> Any:
 
 def _pdf_info(target: Path) -> dict[str, Any]:
     blob = target.read_bytes()
-    markers = {marker: blob.count(marker.encode("ascii")) for marker in _PDF_MARKERS}
-    return {
+    markers, encrypted, unread = read_markers(blob)
+    answer: dict[str, Any] = {
         "format": "pdf",
-        "markers": {name: count for name, count in markers.items() if count},
+        "markers": markers,
         "object_count": len(_PDF_OBJECT_RE.findall(blob)),
-        "encrypted": b"/Encrypt" in blob,
+        "encrypted": encrypted,
         "size": len(blob),
     }
+    if unread:
+        answer["markers_unread"] = unread
+    return answer

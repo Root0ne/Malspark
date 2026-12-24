@@ -179,7 +179,17 @@ registered, that the snapshot hides, or that does not build settings
 is not asked; the current report model is, and `model_source` says why. A job
 that ran as a mock is answered as one: it had no report model, so the answer
 is `not_determinable`. It is built as the report stage builds it, with the
-same output cap and the job's spend ceiling, and its calls are recorded as
+same output cap, under the spend ceiling the job itself has: what the job and
+its earlier follow-ups spent counts, and a question the rest does not pay for
+is a 409 that names what was spent, the ceiling and what the question needs.
+While a ceiling is set, a job's questions are asked one at a time and one API
+process asks at most four questions at once, whatever their jobs; the others
+wait. Each holds its place on a database connection of its own, outside the
+pool the routes use; where that connection cannot be opened the question is
+not asked and the answer is a 503 that says so. A request that is cancelled
+while the model answers, or before the answer is stored, leaves the usage of
+the calls it made, so a later question counts them.
+Its calls are recorded as
 `model_usage` events of the job under the call name `follow-up`, numbered from
 the job's event counter like every event of its feed (from the table, and said
 in `notes`, when Redis cannot be reached), so `GET /jobs/{job_id}/usage`
@@ -200,7 +210,8 @@ again, the record must verify under its key and name the row, and the chained
 audit row must hold the same record; a follow-up that does not match makes the
 answer `broken`, as does a chained follow-up whose row is gone while the report
 it names is stored (one gone with its report is noted). No transaction is held while the model answers. A
-job still `pending` or `running`, or one that stored no report, is a 409; a
+job still `pending` or `running`, or one that stored no report, is a 409, as is
+a question the job's spend ceiling has no room for; a
 report that predates the structured payload or does not read is a 422.
 `GET /jobs/{job_id}/follow-ups` lists the job's follow-ups, oldest first. Both
 are the job owner's alone, checked as the evidence page checks it: another
@@ -516,10 +527,18 @@ that opens mid-run; the stream expires after 24 hours, after which
 `run_summary.stages` is the record.
 
 The socket is held to the same account checks an HTTP route is. The handshake
-reads the account the token names and closes with 1008 when it is missing or
-deactivated, before it says anything about the job; while the socket streams,
-it reads that account again every minute and closes with 1008 the moment it is
-deactivated, rather than letting the feed run until the access token expires.
+reads the account the token names before it says anything about the job; while the
+socket streams, it reads that account again every minute and closes the moment it
+is deactivated, rather than letting the feed run until the access token expires.
+The close code says why, after the handshake is accepted:
+
+| Code | Why | What a client does |
+| :--- | :--- | :--- |
+| 4401 | No credential, an invalid or expired one, or an account that is missing, deactivated or whose session was revoked | Renews the token, then connects again |
+| 4400 | The path names no job id | Nothing: the request is wrong |
+| 4404 | No such run for this caller | Nothing |
+| 1013 | The feed behind the socket was lost (Redis dropped the subscription) | Connects again with `?since=` and is sent what it missed |
+
 Every string on the feed is scrubbed by the publisher — credential shapes
 replaced, URLs cut to scheme and host, host paths cut to file names — and a
 published failure names the kind of exception it was, never its message.
@@ -646,7 +665,8 @@ watched. A `sandbox` address is the sample's observation only when the
 sandbox report attributes a flow to it to the sample's process tree; one it
 attributes elsewhere, or does not attribute — every address a CAPE, REST or
 mock report records, since those carry no process on a flow — and a
-well-known benign name the guest resolved, and a name or a URL whose records
+well-known benign name the guest resolved, a URL on one that no record places
+in the tree, and a name or a URL whose records
 name only processes a part of a view names and the rule did not place, is
 published only when the judge
 keeps it as an indicator after it was asked once with the sandbox's fact
@@ -733,8 +753,8 @@ the Verdict row, and the confidence and severity rows say so in a note.
 | `c2_channels` | the channel name |
 | `capability_profile` | the behaviour category of `static.api_capabilities` |
 | `detection` | engine and rule name from the `yara_matches`, `sigma_matches` and `capa_capabilities` sections |
-| `stix` | STIX type and an identifying property: the ATT&CK id, an indicator's pattern, a name (as written, and compared), a value, a file's SHA-256 or name, a registry key, a directory path; a relationship by its type and both ends' keys, a sighting by what it sights. Any other object pairs only with an identical object, id included |
-| `run` | the fact: profile, analysts, models per agent, token figures, wall time, job duration, degraded |
+| `stix` | STIX type and an identifying property: the ATT&CK id, an indicator's pattern, a name (as written, and compared), a value, a file's SHA-256 or name, a registry key, a directory path; a relationship by its type and both ends' keys, a sighting by what it sights. Any other object pairs only with an identical object, id included. Where either run holds only the judge's unpublished draft, the section has no rows and a note says that the draft is not compared |
+| `run` | the fact: profile, analysts, models per agent, token figures, the cost the provider reported and what the job's spend meter counted (`run_summary.spend.spent_usd`), wall time, job duration, degraded |
 | `tools` | the tool name of `run_summary.evidence.by_tool` |
 | `degradation` | exact text only |
 
@@ -834,6 +854,15 @@ the platform's.
 - **Errors** — refusals are JSON with a `detail` string. 401 means the
   credential is missing, invalid or expired; 403 means the account is
   deactivated or lacks the role, and names the role the caller actually has.
+  The refusals a client may meet beside those of a route's own work:
+
+  | Status | Where | Means |
+  | :--- | :--- | :--- |
+  | 403 | a route that takes a signed-in session only, `POST /system/ltm/purge` among them | an API key was sent; sign in and send the access token |
+  | 413 | any route with a body | the body is over the route's bound, and the answer names the setting that holds it |
+  | 415 | `POST /samples/upload`, `POST /samples/{sample_id}/sandbox-reports` | the upload is not `multipart/form-data`, or its type is not one the settings accept |
+  | 429 | any route; sign-in and password confirmation | too many requests, or too many password attempts |
+  | 503 | `GET /health?deep=true` | Postgres or Redis is unreachable, or the sample bucket is open to anyone; `unavailable` names it |
 - **Correlation** — send `X-Request-ID` to tie your call to the server's log
   lines; the API echoes it back and generates one when it is absent.
 - **Rate limits** — requests are throttled per client address and path from the

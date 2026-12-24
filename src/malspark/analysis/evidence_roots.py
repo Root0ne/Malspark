@@ -2018,6 +2018,10 @@ class RunRoots:
                     hits.add(label)
         return hits, list(reasons)
 
+    def names_a_row_of(self, entry_id: str, text: str) -> bool:
+        """Whether ``text`` picks a row or a value out of the entry (:meth:`_named`)."""
+        return bool(self._named(text, self.of_entry(entry_id))[0])
+
     def of_item(self, item: str) -> tuple[str, str]:
         """``(root, "")`` for a sandbox item id this run's index holds, or ``("", why none)``."""
         found = str(item or "").strip().lower()

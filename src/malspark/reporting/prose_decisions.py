@@ -83,6 +83,34 @@ _AFFIRMED_RE = re.compile(
     r"(?<!\bnot\s)(?<!\bnot\syet\s)\b(?:confirm(?:s|ed|ing)?|verified|proven|corroborated)\b",
     re.I,
 )
+# A confirmation told right after a past doubt about one id ("T1055 was only a candidate
+# in triage, but the sandbox confirmed it.", "was a candidate at first, then corroborated
+# by the trace."), written down whole. Between the two stands a phrase of time or stage
+# and no other: after "in the import table" the table may be what was confirmed.
+_PAST_DOUBT_RE = re.compile(r"\b(?:was|were)\b", re.I)
+_AT_A_STAGE = (
+    r"(?:\s++(?:at\s++first|initially|(?:in|during|after)\s++(?:(?:the|an?)\s++)?"
+    r"(?:(?:first|initial)\s++)?(?:triage|static\s++analysis|round|pass)))?+"
+)
+_LATER = r"(?:then|later|since|subsequently)\s++"
+_CONFIRMED = r"(?:confirmed|verified|proven|corroborated)\b"
+# Who or what confirmed it, by the word for it: "the sandbox", "a memory dump", "round 2".
+# One analyst alone, a report or a rule is none of them.
+_CONFIRMER = (
+    r"(?:(?:(?:the|an?)\s++)?(?:(?:sandbox|dynamic|static|network|memory|second|later)\s++)?"
+    r"(?:sandbox|trace|capture|debugger|judge|run|dump|analyst|analysis|log)|round\s++\d++)\b"
+)
+# What ends it: the text, at once or after one phrase that says who or where. A sentence
+# after it may take the confirmation back.
+_AND_ENDS = (
+    rf"(?:\s++(?:(?:by|at|in|during)\s++{_CONFIRMER}|at\s++runtime))?+"
+    r"(?:\s*+\[ev_\d++\])*+\s*+[.!]?+\s*+\Z"
+)
+# Where the id it is about opens its sentence: after "the peer claims that" the
+# confirmation is the peer's.
+_OPENS_RE = re.compile(r"[.!?]\s\Z")
+# How far after a doubt its confirmation is read.
+_CONFIRMED_REACH = 200
 # A doubt that modifies the id it stands right before ("(possible T1620, not
 # remote injection)"): a closed set of words that say the writer is not sure,
 # never a word that names a behaviour. It binds only when the id is followed
@@ -223,13 +251,48 @@ def _ends_clause(clause: str, ids: list[re.Match[str]]) -> re.Match[str] | None:
     return last
 
 
-def _clauses(text: str) -> Iterator[tuple[str, str]]:
-    """Each clause of ``text`` (:data:`_CLAUSE_RE`) with the separator that ends it."""
+def _clauses(text: str) -> Iterator[tuple[int, str, str]]:
+    """Each clause of ``text`` (:data:`_CLAUSE_RE`): where it starts, the clause, and the
+    separator that ends it."""
     start = 0
     for end in _CLAUSE_RE.finditer(text):
-        yield text[start : end.start()], end.group(0)
+        yield start, text[start : end.start()], end.group(0)
         start = end.end()
-    yield text[start:], ""
+    yield start, text[start:], ""
+
+
+def _confirmed_after(sentence: str, at: int, tid: str, doubt: str) -> bool:
+    """Whether ``sentence`` goes on after ``doubt``, which ends at ``at``, by saying that
+    ``tid`` was then confirmed, and the text ends there.
+
+    The id opens its sentence, and the doubt is told as past. The confirmation is a
+    passive of "it" or the id, or of no subject after a joining word ("then confirmed by
+    the trace", "and confirmed"), or one a run, a record of it, an analyst or the judge
+    (:data:`_CONFIRMER`) made of "it" or the id; after "was unconfirmed" the log that "confirmed it"
+    may confirm the doubt, so there only the id will do. Read over a bounded stretch.
+    """
+    begins = at - len(doubt) - len(tid)
+    opens = not begins or _OPENS_RE.search(sentence[max(0, begins - 2) : begins])
+    if not opens or not _PAST_DOUBT_RE.search(doubt):
+        return False
+    said = sentence[at : at + _CONFIRMED_REACH]
+    if at + _CONFIRMED_REACH < len(sentence):
+        said += "\0"  # The sentence goes on: a form cut here has not ended.
+    named = re.escape(tid)
+    made_of = named if "confirmed" in doubt.lower() else rf"(?:it|{named})"
+    joined = r"(?:\s*+[,;]\s*+|\s++)(?:and|but)\s++"
+    return (
+        re.match(
+            rf"{_AT_A_STAGE}(?:(?:{joined}|\s*+[,;]\s*+)"
+            rf"(?:(?:it|{named})\s++(?:was|has\s++been)\s++(?:{_LATER})?{_CONFIRMED}"
+            rf"|{_LATER}{_CONFIRMED}"
+            rf"|(?:{_LATER})?{_CONFIRMER}\s++(?:{_LATER})?{_CONFIRMED}\s++{made_of})"
+            rf"|{joined}{_CONFIRMED}){_AND_ENDS}",
+            said,
+            re.I,
+        )
+        is not None
+    )
 
 
 def _doubted(sentence: str, published: set[str]) -> list[str]:
@@ -241,7 +304,9 @@ def _doubted(sentence: str, published: set[str]) -> list[str]:
     or open the next clause by pointing back at it when the id ends its
     clause (:data:`_POINTER_DOUBT_RE`). The last two, and a doubt that
     lasts "until" something, do not bind in a sentence that says something
-    is confirmed (:data:`_AFFIRMED_RE`); a doubt word, or a clause pointing
+    is confirmed (:data:`_AFFIRMED_RE`); one that follows its id does not where
+    the sentence tells it as past and then says that very id was confirmed
+    (:func:`_confirmed_after`). A doubt word, or a clause pointing
     back, does not bind after a denial (:data:`_DENIAL_RE`). A false mark
     reaches every surface, so a sentence the rule cannot bind is left
     unmarked.
@@ -251,7 +316,7 @@ def _doubted(sentence: str, published: set[str]) -> list[str]:
     affirmed = _AFFIRMED_RE.search(blanked) is not None
     last: re.Match[str] | None = None
     cut_by_colon = False
-    for clause, separator in _clauses(blanked):
+    for opens, clause, separator in _clauses(blanked):
         # The previous clause's last id, when nothing but its closers follows it.
         pointed = last.group(0).upper() if last is not None else ""
         if (
@@ -275,7 +340,19 @@ def _doubted(sentence: str, published: set[str]) -> list[str]:
                 tid in published
                 and tid not in found
                 and (
-                    (bound and not (affirmed and _UNTIL_RE.match(clause, bound.end())))
+                    (
+                        bound
+                        and not (
+                            affirmed
+                            and (
+                                _UNTIL_RE.match(clause, bound.end())
+                                # The sentence as written: a quoted word may qualify it.
+                                or _confirmed_after(
+                                    sentence, opens + bound.end(), tid, bound.group(0)
+                                )
+                            )
+                        )
+                    )
                     or (not affirmed and not denied and _doubt_before(clause, match, floor))
                 )
             ):

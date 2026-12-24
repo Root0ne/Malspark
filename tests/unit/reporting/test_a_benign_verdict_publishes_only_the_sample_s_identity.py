@@ -28,6 +28,7 @@ from malspark.reporting.models import (
     NetworkDomain,
     NetworkIOCs,
     SampleIdentity,
+    SecondSourceRead,
     StaticAnalysis,
     StringIOC,
 )
@@ -66,6 +67,13 @@ def _judge() -> dict[str, Any]:
     }
 
 
+def _watched(value: str) -> SecondSourceRead:
+    """A cited entry of a tool that watched the sample, whose answer holds ``value`` whole."""
+    return SecondSourceRead(
+        entry="ev_0009", tool="watcher", standing="observes", cited=True, holds=[value.lower()]
+    )
+
+
 def _report(verdict: str, confidence: float | None = 0.9) -> MalwareReport:
     """A report holding a value of every source: identity, similarity, network, strings, judge."""
     judge = _judge()
@@ -77,12 +85,10 @@ def _report(verdict: str, confidence: float | None = 0.9) -> MalwareReport:
         overall_confidence=confidence,
         malware_category="loader",
         network=NetworkIOCs(domains=[NetworkDomain(fqdn=OBSERVED, source="sandbox")]),
-        # A path the string sweep read that the sample's own process line names
-        # whole: a second source in this run records it.
+        # A path the string sweep read that a cited entry of a tool that watched
+        # the sample holds whole: a second source in this run records it.
         static=StaticAnalysis(interesting_strings=[StringIOC(kind="path", value=WRITTEN)]),
-        dynamic=DynamicBehavior(
-            process_tree=[{"pid": 1, "name": "sample.exe", "command_line": WRITTEN}]
-        ),
+        second_source_reads=[_watched(WRITTEN)],
         judge_indicators=[
             JudgeIndicator(kind=v.kind, value=v.value, algorithm=v.algorithm)
             for v in exported_indicator_values(judge)
@@ -274,15 +280,13 @@ class TestTheRowRecordsWhatTheExportCarries:
         assert table_row_record(row, report) == ("indicator", "compromised")
 
     def test_a_value_only_the_judge_names_is_withheld_under_benign(self) -> None:
-        # The judge names a file the sample's own process line holds whole: a
+        # The judge names a file a tool that watched the sample holds whole: a
         # second source publishes it under Malware, and the verdict withholds it.
         path = "C:\\Tools\\kit\\loader.exe"
 
         def report_for(verdict: str) -> MalwareReport:
             report = _report(verdict)
-            report.dynamic = DynamicBehavior(
-                process_tree=[{"pid": 1, "name": "sample.exe", "command_line": path}]
-            )
+            report.second_source_reads = [_watched(path)]
             report.judge_indicators = [JudgeIndicator(kind="path", value=path)]
             return report
 

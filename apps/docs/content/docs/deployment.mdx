@@ -117,7 +117,7 @@ for a worker that runs on the host.
 | `analysis-port`, `network-port` | `alpine/socat` (pinned by digest) | Each publishes its server's port (8098, 8099) on `BIND_ADDRESS` for a worker run on the host, under the server's profile. |
 | `volume-init` | `malspark-backend` | One-shot. Hands the sample mirror, upload staging, ATT&CK cache and Ghidra projects that root owns to `MALSPARK_UID:MALSPARK_GID`, changes nothing else, and stops the stack with the id to set if an entry belongs to anyone else. See *Volume ownership* below. |
 | `migrate` | `malspark-backend` | One-shot `alembic upgrade head`. Runs to completion before the API and the worker start; to upgrade, migrate before restarting either, since a built-in team stored before a seeding revision loads under a renamed key until that revision has run. |
-| `backend-api` | `malspark-backend` | The FastAPI service. |
+| `backend-api` | `malspark-backend` | The FastAPI service. Capped at 4 GB memory and swap: past it the kernel stops this container and `restart: unless-stopped` brings it back; a running analysis is the worker's and goes on. |
 | `backend-worker` | `malspark-backend` | The arq worker. Capped at 8 GB memory and swap; `WORKER_RSS_RESTART_MB` makes it exit between jobs before it gets there, and `restart: unless-stopped` brings it back. It runs one analysis at a time (`WorkerSettings.max_jobs = 1`): a job's settings, the values the event scrub masks and the API names its hash resolution read are held per process, so any other `max_jobs` is refused at startup with that reason. More analyses at once take more worker processes. |
 | `enrichment-worker` | `malspark-backend` | Runs the indicator lookups (VirusTotal, AbuseIPDB and the rest) on a queue of its own, two at a time, so they never hold the analysis worker's slot. The compose file sets `ENRICHMENT_DEDICATED_WORKER` on the API and the worker to send them here; drop that line with the service. |
 | `frontend` | built from `docker/Dockerfile.frontend` | The console. |
@@ -247,9 +247,9 @@ colima start --vm-type vz --vz-rosetta --memory 32 --cpu 8
 ```
 
 **Give the VM 24–32 GB of memory.** The default profiles' ceilings alone pass
-16 GB: the worker is capped at 8 GB, `ghidra-mcp` at 6 GB (`GHIDRA_MEM_LIMIT`)
-and `enrichment-worker` at 2 GB, on top of PostgreSQL, Redis, MinIO, Qdrant, the
-API and the frontend. A VM smaller than the sum has the kernel's OOM killer
+16 GB: the worker is capped at 8 GB, `ghidra-mcp` at 6 GB (`GHIDRA_MEM_LIMIT`),
+the API at 4 GB and `enrichment-worker` at 2 GB, on top of PostgreSQL, Redis,
+MinIO, Qdrant and the frontend. A VM smaller than the sum has the kernel's OOM killer
 stop a container mid-analysis. Each sidecar profile you turn on adds its own
 memory ceiling.
 
@@ -542,7 +542,8 @@ them.
   environment variables. `SETTINGS_ENCRYPTION_KEY` must be identical for the
   API and the worker deployments, or the worker cannot open the credentials the
   console stored. Point the liveness probe at `/healthz` and the readiness
-  probe at `/health?deep=true`. Run migrations as a Job before the rollout and
+  probe at `/health?deep=true`, which answers 503 while Postgres or Redis is
+  unreachable; give it a timeout above three seconds. Run migrations as a Job before the rollout and
   leave `RUN_MIGRATIONS_ON_STARTUP` false, so replicas do not race the same
   upgrade.
 - **systemd**: an `EnvironmentFile=` pointing at a root-owned copy of

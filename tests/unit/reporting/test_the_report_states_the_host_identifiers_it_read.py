@@ -203,12 +203,19 @@ class TestTheReportPrintsIt:
 
     def test_a_row_the_ioc_table_publishes_names_the_table_that_does(self) -> None:
         """The footer said no row was published, while the IOC table published some of them."""
-        from malspark.reporting.models import NetworkIOCs, NetworkIP, PersistenceMechanism
+        from malspark.reporting.models import (
+            DynamicBehavior,
+            NetworkIOCs,
+            NetworkIP,
+            PersistenceMechanism,
+            ProcessNode,
+        )
 
-        key = "HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+        key = "HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\Agent7731"
         address = "185.220.101.5"
         report = _report(
-            persistence=[PersistenceMechanism(kind="registry_run", target=key)],
+            persistence=[PersistenceMechanism(kind="registry_run", target=key, pids=["1"])],
+            dynamic=DynamicBehavior(process_tree=[ProcessNode(pid=1, name=f"{'a' * 64}.exe")]),
             network=NetworkIOCs(
                 ips=[NetworkIP(address=address, source="sandbox", sample_process_tree=True)]
             ),

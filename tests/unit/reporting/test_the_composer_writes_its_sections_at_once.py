@@ -563,7 +563,9 @@ class TestAgainstTheSequentialBase:
     were re-pinned when a row the host test refuses came to say the test's own reason
     (T-782a): the one refused domain row's answer is the only change. The Markdown and HTML
     digests also move with the methodology's sentence on where the JSON report holds the text
-    a page cut was made from (T-780).
+    a page cut was made from (T-780). The request bodies and the Markdown and HTML digests were
+    re-pinned when a signature no check looked for came to be called "not checked": that value is
+    the only change.
     """
 
     def test_the_requests_and_the_report_are_those_of_the_base(self) -> None:

@@ -32,7 +32,7 @@ import os
 import threading
 import uuid
 import weakref
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from contextlib import suppress
 from contextvars import ContextVar
 from dataclasses import replace
@@ -513,6 +513,7 @@ class ServiceContainer:
         memory_owner: str | None = None,
         ignore_earlier_runs: bool = False,
         isolated_memory: bool = False,
+        continues: tuple[float, Sequence[Any]] | None = None,
     ) -> None:
         self.config = config
         self.mock = mock
@@ -630,6 +631,15 @@ class ServiceContainer:
         # The function-hash corpus write the judge decided on, as
         # ``(store, sample_id, family, functions)``, held for the same reason.
         self.pending_function_hashes: Any = None
+        # A sample whose earlier function hashes the run's verdict no longer
+        # supports, as ``(sample_id, family still published or "")``, held for
+        # the same reason.
+        self.pending_function_hash_withdrawal: tuple[str, str] | None = None
+        # The verdict the judge stated in a known word and the run decided as
+        # stated, noted only where the function-hash corpus is in use; "" for
+        # one the pipeline made up. The report node decides by it whether the
+        # published verdict takes earlier marks back.
+        self.judged_verdict: str = ""
         # The function hashes the triage pack read for this job's mirrored
         # sample, as ``(mirror path, hashes)``, kept only when the read was
         # whole: the judge's attribution reads them here rather than hashing
@@ -781,7 +791,13 @@ class ServiceContainer:
         from malspark.core.spend import SpendMeter
 
         self._token_ledger = TokenLedger(spend=SpendMeter.from_settings(config))
-        self._plan_the_verdict_and_report(self._token_ledger.spend)
+        if continues is None:
+            self._plan_the_verdict_and_report(self._token_ledger.spend)
+        elif self._token_ledger.spend is not None:
+            # A question asked of a finished job: it continues that job's
+            # spend (US dollars so far, and its usage records), and writes no
+            # verdict and no report to keep anything aside for.
+            self._token_ledger.spend.start_from(*continues)
         # What each agent's requests were made of, measured as they are sent
         # (``core.input_meter``); the report node reads it into
         # ``run_summary.efficiency``.
@@ -811,6 +827,10 @@ class ServiceContainer:
             from malspark.pipeline.events import MODEL_USAGE, emit
 
             self._token_ledger.on_call = lambda row: emit(event_sink, MODEL_USAGE, row)
+            # And each long wait a provider asked for, while the agent is silent.
+            self._token_ledger.on_wait = lambda row: emit(
+                event_sink, "agent_progress", {**row, "phase": "waiting"}
+            )
 
         # What the report node has built so far, while it is still building
         # it: the deterministic report, then the narrative on it, with the
@@ -1158,6 +1178,7 @@ class ServiceContainer:
         anything was written.
         """
         wrote = self._remember_the_case()
+        wrote = self._withdraw_the_function_hashes() or wrote
         return self._remember_the_function_hashes() or wrote
 
     def _remember_the_case(self) -> bool:
@@ -1226,6 +1247,47 @@ class ServiceContainer:
             reason,
         )
         release_function_hash_store(held[0])
+
+    def withdraw_function_hashes(self, sample_id: str, keep_family: str = "") -> None:
+        """Once the job has completed, remove what earlier runs filed of ``sample_id``.
+
+        For a verdict that no longer supports those marks: one other than
+        Malware leaves none, and a published family other than the one held
+        leaves only its own (``keep_family``). Like the write itself it waits
+        for ``remember_the_run``, so a job that fails removes nothing.
+        """
+        if sample_id:
+            self.pending_function_hash_withdrawal = (sample_id, keep_family)
+
+    def _withdraw_the_function_hashes(self) -> bool:
+        held, self.pending_function_hash_withdrawal = self.pending_function_hash_withdrawal, None
+        if held is None:
+            return False
+        from malspark.core.settings_overrides import redact_url
+        from malspark.memory.long_term_memory import keeps_owners
+        from malspark.memory.store_factory import leased_function_hash_store
+
+        sample_id, keep_family = held
+        try:
+            with leased_function_hash_store(self.config) as store:
+                withdraw = getattr(store, "withdraw_sample", None)
+                if not callable(withdraw):
+                    return False
+                if self.memory_owner is not None and not keeps_owners(store):
+                    # Unscoped, it would reach every other owner's points.
+                    return False
+                removed = int(
+                    withdraw(sample_id, keep_family=keep_family, owner=self.memory_owner) or 0
+                )
+        except Exception as exc:  # noqa: BLE001 — the corpus never costs a completed job
+            # A store's error may carry its URL, and a URL may carry a password.
+            logger.warning(
+                "Function-hash corpus: earlier entries were not removed (%s). "
+                "The completed job is unaffected.",
+                redact_url(str(exc)),
+            )
+            return False
+        return removed > 0
 
     def _remember_the_function_hashes(self) -> bool:
         held, self.pending_function_hashes = self.pending_function_hashes, None

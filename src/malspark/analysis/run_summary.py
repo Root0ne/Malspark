@@ -211,6 +211,8 @@ VALIDATION_ANSWER_KEYS: tuple[str, ...] = (
     "retry_drops",
     "claims_unread_replaced",
     "retry_withdrawals",
+    "retry_withdrawals_set_aside",
+    "placeholder_claims",
 )
 
 
@@ -1060,6 +1062,37 @@ def _prompt_read(generation: Mapping[str, Any], row: Mapping[str, Any]) -> str:
     return "(whether this rate includes the prompt read is not recorded)"
 
 
+def refusal_lines(models: Mapping[str, Any] | None) -> list[str]:
+    """The answers a provider ended as refused, one line each; ``[]`` where there was none."""
+    refused = [
+        (agent, row)
+        for agent, block in sorted((models or {}).items())
+        for row in (block.get("refusals") or [])
+    ]
+    if not refused:
+        return []
+    return [
+        "## Refused Answers",
+        "",
+        f"{count_label(len(refused), 'answer')} ended as refused by the model or its provider:",
+        "",
+        *(
+            f"- `{agent}` ({row.get('model', '')}): {row.get('reason', '')}"
+            for agent, row in refused
+        ),
+        "",
+    ]
+
+
+def _file_refusals(models: dict[str, Any], snapshot: Mapping[str, Any]) -> None:
+    """The snapshot's refused answers, each under its agent's block of ``models``."""
+    for row in snapshot.get("refusals") or []:
+        block = models.setdefault(str(row.get("agent") or ""), {"turns": {}, "fallbacks": []})
+        block.setdefault("refusals", []).append(
+            {"model": str(row.get("model") or ""), "reason": str(row.get("reason") or "")}
+        )
+
+
 def spend_lines(spend: Any) -> list[str]:
     """The spend ceiling, what the run spent against it, and every model it could not price.
 
@@ -1102,6 +1135,8 @@ def _job_spend_lines(spend: dict[str, Any]) -> list[str]:
     ceiling = float(spend.get("ceiling_usd") or 0.0)
     spent = float(spend.get("spent_usd") or 0.0)
     unreported = int(spend.get("unreported_calls") or 0)
+    # Met in the report stage, the ceiling ended no tool phase.
+    writing = bool(spend.get("exhausted_stage"))
     lines = [
         (
             f"Spent at least {spent:.4f} USD of the {ceiling:.4f} USD ceiling; {unreported} "
@@ -1110,12 +1145,20 @@ def _job_spend_lines(spend: dict[str, Any]) -> list[str]:
             else f"Spent {spent:.4f} USD of the {ceiling:.4f} USD ceiling"
         )
         + (
-            " — reached, and the tool phases still running ended there"
+            (
+                " — reached while the verdict and the report were being written"
+                if writing
+                else " — reached, and the tool phases still running ended there"
+            )
             if spend.get("reached")
             else (
                 f" — exhausted at {float(spend.get('exhausted_at_usd') or 0.0):.4f} USD by "
-                f"{spend.get('exhausted_by') or 'a refusal'}: no further loop, chunk, ask or "
-                "round was started"
+                f"{spend.get('exhausted_by') or 'a refusal'}"
+                + (
+                    " while the verdict and the report were being written"
+                    if writing
+                    else ": no further loop, chunk, ask or round was started"
+                )
             )
             if spend.get("exhausted")
             else ""
@@ -1125,8 +1168,7 @@ def _job_spend_lines(spend: dict[str, Any]) -> list[str]:
     if estimated:
         lines.append(
             f"Of it, {float(spend.get('estimated_usd') or 0.0):.4f} USD is estimated for "
-            f"{estimated} call(s) ({spend.get('estimated_source') or 'estimated'}): the "
-            "prompt as uncached input and the generated pieces as output"
+            f"{estimated} call(s) ({spend.get('estimated_source') or 'estimated'})"
         )
     for model, source in sorted((spend.get("prices_from") or {}).items()):
         if source == "llm.model_prices":
@@ -1378,7 +1420,8 @@ class RunSummary:
     # another model answered because the one before it failed as a provider,
     # with that failure in words. ``retries: [{model, reason}]`` is present
     # only for an agent whose provider was asked again after a transient
-    # failure (``llm.transient``), one row per failed attempt. ``None`` on a
+    # failure (``llm.transient``), one row per failed attempt, and
+    # ``refusals``, of the same shape, one row per answer refused. ``None`` on a
     # run that recorded no turn.
     models: dict[str, Any] | None = None
     # The tool servers this run rested after a run of calls they did not answer:
@@ -1710,6 +1753,8 @@ class RunSummary:
             for agent, row in retried:
                 lines.append(f"- `{agent}` ({row.get('model', '')}): {row.get('reason', '')}")
             lines.append("")
+
+        lines += refusal_lines(self.models)
 
         if self.server_rests:
             lines += ["## Tool Servers Rested", ""]
@@ -2397,6 +2442,7 @@ class RunSummaryBuilder:
             block.setdefault("retries", []).append(
                 {"model": str(row.get("model") or ""), "reason": str(row.get("reason") or "")}
             )
+        _file_refusals(models, snapshot)
         self._models = models or None
         return self
 

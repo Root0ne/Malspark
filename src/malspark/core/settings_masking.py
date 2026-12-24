@@ -927,6 +927,50 @@ def _masked_assignment(arg: str, mask: str) -> str | None:
     return None
 
 
+# The same assignment anywhere inside an argument that is a command line of its
+# own (``sh -c "export API_KEY=v; run"``, ``--token=v`` in one): the name starts
+# where no name, path or flag character stands before it, and its value is the
+# shell word that follows, quotes and escapes included. Possessive, and each name
+# is read from its first character only, so both cost time linear in the argument.
+_ASSIGNMENT_INSIDE_RE = re.compile(r"(?<![A-Za-z0-9_.-])-*+([A-Za-z_][A-Za-z0-9_.-]*+)=")
+_SHELL_WORD_RE = re.compile(
+    r"(?:[^\s;&|()<>\"'`\\]++|\\.|\"(?:[^\"\\]++|\\.)*+\"?+|'[^']*+'?+)++", re.DOTALL
+)
+# A quote, or a backslash and what it escapes; and what is left of a string either quote opened.
+_QUOTE_RE = re.compile(r"\\.|[\"']", re.DOTALL)
+_QUOTED_REST = {
+    '"': re.compile(r"(?:[^\"\\]++|\\.)*+", re.DOTALL),
+    "'": re.compile(r"[^']*+"),
+}
+
+
+def _assignments_masked(arg: str, mask: str) -> str:
+    """``arg`` with the value of every credential's ``NAME=value`` in it masked.
+
+    Inside a quoted string (``-e "API_KEY=a b"``) the value is everything up to
+    the quote that closes it.
+    """
+    out: list[str] = []
+    done = read = 0
+    quote = ""
+    for found in _ASSIGNMENT_INSIDE_RE.finditer(arg) if "=" in arg else ():
+        start = found.end()
+        if found.start() < done or not _credential_name(found.group(1)):
+            continue
+        for mark in _QUOTE_RE.finditer(arg, read, found.start()):
+            # A backslash escapes nothing between single quotes.
+            if mark.group() == quote or (quote == "'" and mark.group().endswith("'")):
+                quote = ""
+            elif not quote and len(mark.group()) == 1:
+                quote = mark.group()
+        value = _QUOTED_REST[quote].match(arg, start) if quote else _SHELL_WORD_RE.match(arg, start)
+        read = stop = value.end() if value else start
+        if stop > start:
+            out += [arg[done:start], mask]
+            done = stop
+    return "".join([*out, arg[done:]])
+
+
 def masked_args(args: list[Any], mask: str = SNAPSHOT_MASK, *, by_value: bool = True) -> list[Any]:
     """A command line with every credential in it masked, and every URL in it.
 
@@ -938,7 +982,10 @@ def masked_args(args: list[Any], mask: str = SNAPSHOT_MASK, *, by_value: bool = 
     it is kept. And, whatever flag stands before it, the value of a ``NAME=value``
     whose name marks a credential (``-e API_KEY=T``, ``--env=TOKEN=T``) and of
     a ``Header: value`` whose header carries one (``-H "Authorization: T"``,
-    ``X-Api-Key: T``).
+    ``X-Api-Key: T``). An argument that is a command line itself has every
+    credential's ``NAME=value`` in it masked (``sh -c "export API_KEY=T; run"``);
+    one written there in any other form is not recognised, which is why a
+    credential belongs in the server's ``env``.
     """
     out: list[Any] = []
     after_flag = False
@@ -971,7 +1018,7 @@ def masked_args(args: list[Any], mask: str = SNAPSHOT_MASK, *, by_value: bool = 
             if whole is not None:
                 out.append(whole)
                 continue
-        out.append(masked_text(arg, mask, by_value=by_value))
+        out.append(_assignments_masked(masked_text(arg, mask, by_value=by_value), mask))
     return out
 
 

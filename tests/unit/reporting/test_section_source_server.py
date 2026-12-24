@@ -98,7 +98,7 @@ def test_a_platform_server_section_follows_its_agents_declared_tab() -> None:
 
 def test_the_full_report_says_its_servers_too() -> None:
     stored = {"evidence_index": _rows(), "sections": [_section("tool_a", ["ev_1"])]}
-    svc = SimpleNamespace(get_malware_report=AsyncMock(return_value=stored))
+    svc = SimpleNamespace(get_malware_report=AsyncMock(return_value=stored), db=AsyncMock())
     served = asyncio.run(get_full_malware_report(uuid.uuid4(), SimpleNamespace(), svc))
     assert served["sections"][0]["source_server"] == "alpha"
     assert "source_server" not in stored["sections"][0]

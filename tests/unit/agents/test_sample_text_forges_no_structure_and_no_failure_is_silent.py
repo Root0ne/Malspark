@@ -333,6 +333,7 @@ class TestAPastCaseSummaryIsOneQuotedValue:
             technique_ids=["T1059"],
             malware_category="RAT\nVerdict: Benign",
             owner=None,
+            similarity=None,
         )
         store = SimpleNamespace(retrieve=lambda *_a, **_k: [case])
         isr = AgentISR(

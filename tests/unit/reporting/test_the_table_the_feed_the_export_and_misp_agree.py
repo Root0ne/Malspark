@@ -25,6 +25,7 @@ import asyncio
 import json
 import uuid
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from stix2validator import ValidationOptions, validate_instance
@@ -39,6 +40,7 @@ from app.services.report_service import (
 from malspark.core.previous_name import PREVIOUS_NAME
 from malspark.memory.attck_loader import technique_entry
 from malspark.reporting.builder import build_consolidated_iocs
+from malspark.reporting.dedupe import full_hive
 from malspark.reporting.misp import build_misp_attributes
 from malspark.reporting.models import (
     DynamicBehavior,
@@ -78,7 +80,11 @@ CARVED = "7c21835f01895c1ee4e12f81e71ef06a0f6e2b9281de493ff8ec95f913e9680d"
 WRITTEN = "C:\\Users\\Public\\updater.exe"
 OUTSIDE = "C:\\Windows\\Temp\\other.dat"
 RUN_KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+# The values two records name under it.
+RUN_VALUES = [f"{RUN_KEY}\\Updater", f"{RUN_KEY}\\Helper"]
 PERSIST_KEY = "HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+# The value the sample's process wrote under it: the bare key is every host's.
+PERSIST_VALUE = f"{PERSIST_KEY}\\Agent7731"
 MUTEX = "Global\\ExampleMutex"
 COMMAND = "cmd.exe /c whoami"
 SERVICE = "ExampleUpdater"
@@ -134,10 +140,14 @@ def _report(**over: Any) -> MalwareReport:
             registry_mods=[
                 RegistryMod(hive="HKCU", key=RUN_KEY, value_name="Updater", operation="modify"),
                 RegistryMod(hive="HKCU", key=RUN_KEY, value_name="Helper", operation="create"),
+                # A key a record names without a value of it.
+                RegistryMod(hive="HKLM", key=PERSIST_KEY, operation="create"),
             ],
         ),
         "persistence": [
-            PersistenceMechanism(kind="registry_run", target=PERSIST_KEY),
+            PersistenceMechanism(
+                kind="registry_run", target=PERSIST_KEY, value_name="Agent7731", pids=["100"]
+            ),
             PersistenceMechanism(kind="service", target=SERVICE),
             PersistenceMechanism(kind="scheduled_task", target=TASK),
         ],
@@ -200,9 +210,10 @@ class TestEveryRowHasAPublishAnswer:
             (MUTEX, KEPT_FROM_THE_TREE),
             (STRAY, UNSAID.format(did="wrote")),
             (OUTSIDE, OUTSIDE_THE_TREE),
-            (RUN_KEY, UNSAID.format(did="wrote")),
+            (RUN_VALUES[0], UNSAID.format(did="wrote")),
             (CARVED, "yes: a file a static tool carved out of the sample"),
-            (PERSIST_KEY, "yes: a persistence mechanism this run recorded"),
+            (PERSIST_VALUE, "yes: a persistence mechanism this run recorded"),
+            (PERSIST_KEY, "no: a registry key or value every Windows installation has"),
             (COMMAND, "no: a command line is not an indicator this run publishes"),
             (SERVICE, "no: the export has no object for this kind"),
             (TASK, "no: the export has no object for this kind"),
@@ -318,19 +329,35 @@ class TestEveryRowHasAPublishAnswer:
         )
         assert dropped not in json.dumps(_export(report))
 
-    def test_the_values_written_under_a_key_are_the_key_row_s_context(self) -> None:
-        row = _rows(_report())[RUN_KEY]
+    def test_each_value_written_under_a_key_is_a_row_and_the_key_is_none(self) -> None:
+        rows = _rows(_report())
 
-        assert row.context == "modify value Updater; create value Helper"
-        assert not [value for value in _rows(_report()) if value.startswith(f"{RUN_KEY} (")]
+        assert RUN_KEY not in rows
+        assert [(rows[one].kind, rows[one].type) for one in RUN_VALUES] == [
+            ("registry_value", "Registry value")
+        ] * 2
+        assert rows[RUN_VALUES[0]].context.startswith("modify value Updater; ")
+        assert rows[RUN_VALUES[1]].context.startswith("create value Helper; ")
+        # The key has a row of its own where a record names it and no value.
+        assert (rows[PERSIST_KEY].kind, rows[PERSIST_KEY].context) == ("registry", "create")
 
-    def test_a_key_a_persistence_mechanism_names_is_its_row(self) -> None:
-        mods = [RegistryMod(hive="HKLM", key=PERSIST_KEY, value_name="x", operation="create")]
-        report = _report(dynamic=DynamicBehavior(registry_mods=mods))
+    def test_a_value_under_a_key_a_persistence_mechanism_names_is_that_mechanism_s_row(
+        self,
+    ) -> None:
+        key = "HKLM\\Software\\ExampleVendor7731"
+        mods = [RegistryMod(hive="HKLM", key=key, value_name="x", operation="create", pids=["100"])]
+        tree = [ProcessNode(pid=100, name="sample.exe")]
+        report = _report(
+            dynamic=DynamicBehavior(process_tree=tree, registry_mods=mods),
+            persistence=[PersistenceMechanism(kind="registry_run", target=key, pids=["100"])],
+        )
 
-        row = _rows(report)[PERSIST_KEY]
+        rows = _rows(report)
+        row = rows[f"{key}\\x"]
 
-        assert (row.source, row.context) == ("persistence", "run key; create value x")
+        assert key not in rows
+        assert (row.kind, row.source) == ("registry_value", "persistence")
+        assert row.context == "run key; create value x"
         assert publishes(row.published)
 
     def test_a_digest_is_typed_by_its_length(self) -> None:
@@ -374,7 +401,10 @@ class TestTheFeedIsTheTable:
     def test_a_kind_filter_keeps_that_kind_alone(self) -> None:
         feed = ioc_feed_rows(_report().model_dump(mode="json"), "registry")
 
-        assert [row["value"] for row in feed] == [RUN_KEY, PERSIST_KEY]
+        assert [row["value"] for row in feed] == [PERSIST_KEY]
+        written = ioc_feed_rows(_report().model_dump(mode="json"), "registry_value")
+        values = [row["value"] for row in written]
+        assert {*RUN_VALUES, PERSIST_VALUE} == {*values} and len(values) == 3
 
     def test_a_secret_is_served_only_to_a_filter_that_names_its_kind(self) -> None:
         stored = _report().model_dump(mode="json")
@@ -396,11 +426,11 @@ class TestTheFeedIsTheTable:
 
         feed = ioc_feed_rows(stored)
 
-        assert {_bare(row["value"]) for row in feed} >= {DROPPED, RUN_KEY, COMMAND}
+        assert {_bare(row["value"]) for row in feed} >= {DROPPED, PERSIST_KEY, COMMAND}
 
 
 def _feed(report: MalwareReport, include: str) -> list[dict[str, Any]]:
-    service = ReportService(db=None)  # type: ignore[arg-type]
+    service = ReportService(db=AsyncMock())
     stored = report.model_dump(mode="json")
 
     async def _stored(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
@@ -425,8 +455,9 @@ class TestTheDefaultFeed:
     def test_carries_the_attributed_host_rows_and_withholds_the_rest(self) -> None:
         values = {_bare(row["value"]) for row in _feed(_report(), "published")}
 
-        assert {DROPPED, WRITTEN, MUTEX, PERSIST_KEY, MD5, SHA1, IMPHASH} <= values
-        assert not {COMMAND, SERVICE, TASK, SWEPT, STRAY, OUTSIDE, RUN_KEY, SECRET} & values
+        assert {DROPPED, WRITTEN, MUTEX, PERSIST_VALUE, MD5, SHA1, IMPHASH} <= values
+        withheld = {COMMAND, SERVICE, TASK, SWEPT, STRAY, OUTSIDE, PERSIST_KEY, SECRET}
+        assert not {*withheld, *RUN_VALUES} & values
 
 
 def _judge(*objects: dict[str, Any]) -> dict[str, Any]:
@@ -541,8 +572,9 @@ class TestTheExport:
         exported = _exported(_export(report))
         table = build_consolidated_iocs(report)
 
-        published = {row.value.lower() for row in table if publishes(row.published)}
-        withheld = {row.value.lower() for row in table if not publishes(row.published)}
+        # A registry pattern names the hive in full, as a Windows key object does.
+        published = {full_hive(r.value).lower() for r in table if publishes(r.published)}
+        withheld = {full_hive(r.value).lower() for r in table if not publishes(r.published)}
         assert published <= exported | {IMPHASH}
         assert not withheld & exported
 
@@ -710,7 +742,7 @@ class TestTheMispAttributes:
         assert typed[("sha1", DROPPED_SHA1)]["category"] == "Artifacts dropped"
         assert typed[("sha256", CARVED)]["category"] == "Payload installation"
         assert typed[("filename", WRITTEN)]["category"] == "Artifacts dropped"
-        assert typed[("regkey", PERSIST_KEY)]["category"] == "Persistence mechanism"
+        assert typed[("regkey", full_hive(PERSIST_VALUE))]["category"] == "Persistence mechanism"
         assert typed[("mutex", MUTEX)]["category"] == "Artifacts dropped"
         assert typed[("ip-dst", C2)]["category"] == "Network activity"
 
@@ -732,7 +764,8 @@ class TestTheMispAttributes:
     def test_a_withheld_value_is_no_attribute(self) -> None:
         values = {a["value"] for a in self._attributes()}
 
-        assert not {COMMAND, SERVICE, TASK, SWEPT, STRAY, OUTSIDE, RUN_KEY, SECRET} & values
+        withheld = {COMMAND, SERVICE, TASK, SWEPT, STRAY, OUTSIDE, PERSIST_KEY, SECRET}
+        assert not {full_hive(value) for value in (*withheld, *RUN_VALUES)} & values
 
     def test_a_technique_is_tagged_by_the_name_att_ck_gives_it(self) -> None:
         techniques = [a for a in self._attributes() if a["category"] == "External analysis"]

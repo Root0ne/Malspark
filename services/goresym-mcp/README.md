@@ -23,7 +23,11 @@ Every tool takes `path`, and `go_version` to override the detected Go version
 | `go_strings` | | the build facts, `strings` (`Str`, `Start`), `string_count` |
 | `capabilities` | | the capability manifest |
 
-A file with no Go table GoReSym can read is answered `unsupported_format`.
+GoReSym 3.4.1 reads programs built with Go up to 1.26. It finds no pclntab in
+a program of Go 1.27, stripped or not, and `go_version` does not change that.
+A file with no Go table GoReSym can read is answered `unsupported_format`,
+and the message names what can be behind it: the file is not Go, it is packed
+or its tables were altered, or a later Go release built it.
 The platform declares `go_symbols` of kind `function_list`, `go_types` of kind
 `type_list` and `go_strings` of kind `embedded_strings`, each reading the `go`
 runtime (`runtimes`). The triage pack takes `go_symbols` and `go_types` as

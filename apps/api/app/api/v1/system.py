@@ -22,7 +22,7 @@ from app import observability
 from app.auth.throttle import throttle_state
 from app.config import settings
 from app.database import end_read_transaction, get_db
-from app.deps import optional_current_user, require_admin, require_admin_session
+from app.deps import optional_current_user, require_admin_session
 from app.logging_config import get_logger
 from app.models.user import User
 from app.runtime_config import runtime_config
@@ -373,12 +373,13 @@ async def _build_memory_store(db: AsyncSession) -> MemoryStore:
 async def ltm_purge(
     body: LTMPurgeRequest,
     request: Request,
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_admin_session),
     db: AsyncSession = Depends(get_db),
 ) -> LTMPurgeResponse:
     """Purge low-quality cases from the long-term memory store.
 
-    Requires admin role. The dry-run mode counts matches without deleting
+    Requires the admin role in a signed-in session, as the other deletions of
+    memory do; an API key is refused. The dry-run mode counts matches without deleting
     so operators can preview the blast radius before committing.
     """
     try:

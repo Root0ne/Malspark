@@ -15,36 +15,75 @@ a technique claim asserted over an analyst's head.
 from __future__ import annotations
 
 import ipaddress
+import json
 import math
 import re
 import unicodedata
 from dataclasses import dataclass, replace
+from functools import lru_cache
 from typing import Any
 
-# Domains we never want to flag as suspicious — common SaaS / OS update
-# infrastructure, whose content is the provider's own. Extend rather than
-# replace; a name under which tenants publish their own content belongs in
-# ``_SHARED_HOSTING_DOMAINS`` instead, never here.
-_BENIGN_DOMAINS: frozenset[str] = frozenset(
-    {
-        "microsoft.com",
-        "windowsupdate.com",
-        "windows.com",
-        "msftncsi.com",
-        "msftconnecttest.com",
-        "apple.com",
-        "icloud.com",
-        "google.com",
-        "gstatic.com",
-        "cloudflare.com",
-        "gvt1.com",
-        "ntp.org",
-        "pool.ntp.org",
-        "debian.org",
-        "ubuntu.com",
-        "archlinux.org",
-    }
-)
+from malspark.core.host_locality import _one_number
+from malspark.core.paths import resolve_data
+
+# The names a machine asks for whatever it runs: certificate status hosts, the
+# operating system's own services, public time services. Data, each entry with
+# the public document it was read in, or marked as resting on none; a name
+# under which tenants publish their own content belongs in ``_SHARED_HOSTING``
+# instead, never there.
+DEFAULT_BACKGROUND_HOSTS = "data/background_hosts_v1.json"
+
+
+# How an entry of that file matches a host: the one name, the name with every
+# name under it, or the same for the names alone, never for a URL on one.
+_HOST, _SUFFIX, _NAME_ONLY = "host", "suffix", "name_only"
+
+
+@lru_cache(maxsize=4)
+def _background_hosts(path: str = DEFAULT_BACKGROUND_HOSTS) -> dict[str, dict[str, str]]:
+    """The declared names by how each matches, each with its category's words."""
+    document = json.loads(resolve_data(path).read_text(encoding="utf-8"))
+    words = document["categories"]
+    named: dict[str, dict[str, str]] = {_HOST: {}, _SUFFIX: {}, _NAME_ONLY: {}}
+    for entry in document["hosts"]:
+        named[entry["match"]][str(entry["name"]).lower()] = str(words[entry["category"]])
+    return named
+
+
+def background_host_category(host: Any) -> str:
+    """What kind of background host a name is, in the data file's words, or ``""``.
+
+    The name itself where it is declared as one host, or the closest declared
+    suffix it is or sits under; a name that only ends in the same letters
+    (``notmicrosoft.com``) is neither. A name declared for names alone
+    (``name_only``) is none: its vendor's customers publish under it, so a URL
+    on one is read as the sample's (:func:`background_name_category`).
+    """
+    text = str(host or "").strip().lower().rstrip(".")
+    declared = _background_hosts()
+    return declared[_HOST].get(text) or _closest(text, declared[_SUFFIX])
+
+
+def background_name_category(name: Any) -> str:
+    """:func:`background_host_category` of a name that is no URL's host, or ``""``.
+
+    The name of a vendor whose customers publish on some of its hosts is
+    still the vendor's, and no indicator of its own.
+    """
+    text = str(name or "").strip().lower().rstrip(".")
+    return background_host_category(text) or _closest(text, _background_hosts()[_NAME_ONLY])
+
+
+def _closest(text: str, declared: dict[str, str]) -> str:
+    """The words of the longest declared name ``text`` is or sits under, or ``""``."""
+    labels = text.split(".")
+    # No declared name is longer than its own labels: only that many are asked.
+    longest = max((name.count(".") + 1 for name in declared), default=0)
+    for at in range(max(0, len(labels) - longest), len(labels)):
+        found = declared.get(".".join(labels[at:]))
+        if found:
+            return found
+    return ""
 
 
 # Multi-tenant hosting: cloud storage, CDN edges and package CDNs, where anyone
@@ -106,24 +145,65 @@ SHARED_HOSTING_MARK = "(shared hosting)"
 
 
 # Public resolvers a sample asks to test its connectivity: an address on
-# this list is benign infrastructure the way a listed name is.
+# this list is benign infrastructure the way a listed name is. The addresses
+# each provider documents for its resolver, its filtering variants and its
+# second address, IPv4 and IPv6, in the canonical spelling
+# (``ipaddress``).
 _PUBLIC_RESOLVERS = frozenset(
     {
+        # Google Public DNS
         "8.8.8.8",
         "8.8.4.4",
+        "2001:4860:4860::8888",
+        "2001:4860:4860::8844",
+        # Cloudflare 1.1.1.1, and its malware and family variants
         "1.1.1.1",
         "1.0.0.1",
+        "1.1.1.2",
+        "1.0.0.2",
+        "1.1.1.3",
+        "1.0.0.3",
+        "2606:4700:4700::1111",
+        "2606:4700:4700::1001",
+        "2606:4700:4700::1112",
+        "2606:4700:4700::1002",
+        "2606:4700:4700::1113",
+        "2606:4700:4700::1003",
+        # Quad9, and its variants without filtering and with client subnet
         "9.9.9.9",
         "149.112.112.112",
+        "9.9.9.10",
+        "149.112.112.10",
+        "9.9.9.11",
+        "149.112.112.11",
+        "2620:fe::fe",
+        "2620:fe::9",
+        "2620:fe::10",
+        "2620:fe::fe:10",
+        "2620:fe::11",
+        "2620:fe::fe:11",
+        # OpenDNS, and its family variant
         "208.67.222.222",
         "208.67.220.220",
+        "208.67.222.123",
+        "208.67.220.123",
     }
 )
 
 
 def is_public_resolver(address: Any) -> bool:
-    """Whether ``address`` is one of the public DNS resolvers this list names."""
-    return str(address or "").strip().strip("[]") in _PUBLIC_RESOLVERS
+    """Whether ``address`` is one of the public DNS resolvers this list names.
+
+    Compared as the address it is, so an IPv6 address written in full, in
+    capitals or mapped from IPv4 is the same one.
+    """
+    text = str(address or "").strip().strip("[]")
+    try:
+        parsed = ipaddress.ip_address(text)
+    except ValueError:
+        return False
+    mapped = getattr(parsed, "ipv4_mapped", None)
+    return str(mapped or parsed) in _PUBLIC_RESOLVERS
 
 
 # Second-level labels a country code registers names under: ``example.co.uk``
@@ -132,16 +212,17 @@ _SECOND_LEVEL_LABELS = frozenset({"co", "com", "net", "org", "ac", "gov", "edu",
 
 
 def is_well_known_benign_host(host: str) -> bool:
-    """Whether ``host`` sits under a registered name of the benign-infrastructure list.
+    """Whether ``host`` is a declared background name (:func:`background_name_category`).
 
-    The registered name is the last two labels, or the last three under a
-    country code's second level (``*.co.uk``). An address is benign when it
-    is a public resolver's.
+    Also a shared-hosting provider's own endpoint, and an address when it is a
+    public resolver's. It answers for the name only: a URL on such an endpoint,
+    or on a name whose vendor's customers publish there, leads to what a
+    customer put there (:func:`background_host_category`).
     """
     text = str(host or "").strip().lower().rstrip(".")
-    if text in _PUBLIC_RESOLVERS:
+    if is_public_resolver(text):
         return True
-    return _registered_name(text) in _BENIGN_DOMAINS or _shared_tier(text) == "service"
+    return bool(background_name_category(text)) or _shared_tier(text) == "service"
 
 
 def _shared_tier(text: str) -> str:
@@ -525,11 +606,8 @@ def _scored_domain(fqdn: str, dga_labels: list[str] | None = None) -> _DomainVer
     """
     lower = fqdn.lower()
     parts = lower.rstrip(".").split(".")
-    # Strip subdomains for the benign check.
-    if len(parts) >= 2:
-        registered = ".".join(parts[-2:])
-        if registered in _BENIGN_DOMAINS:
-            return _DomainVerdict(suspicious=False)
+    if background_name_category(lower):
+        return _DomainVerdict(suspicious=False)
 
     # Labels to inspect: everything except the trailing TLD label.
     labels = parts[:-1] if len(parts) >= 2 else parts
@@ -889,6 +967,37 @@ def host_form(value: Any) -> str:
         return text.encode("idna").decode("ascii").lower()
     except UnicodeError:
         return text.lower()
+
+
+def without_port(host: Any) -> str:
+    """``host`` as written, without the port a request's host may carry (``host:8080``)."""
+    text = str(host or "").strip()
+    name, colon, port = text.rpartition(":")
+    return name if colon and port.isdigit() and ":" not in name else text
+
+
+def address_as_a_host(host: Any) -> str:
+    """The address ``host`` is, canonical (:func:`host_form`), ``""`` for a name.
+
+    A request's host is an address as readily as a name, with a port, in
+    brackets or as the one number a client reads as an IPv4 address (decimal,
+    octal or hexadecimal): what reads as one is that address, never a domain.
+    A number under ``_LEAST_ADDRESS_NUMBER`` is the piece of something else.
+    """
+    form = host_form(host)
+    try:
+        ipaddress.ip_address(form)
+    except ValueError:
+        number = _one_number(form)
+        if number is None or int(number) < _LEAST_ADDRESS_NUMBER:
+            return ""
+        return str(number)
+    return form
+
+
+# ``1.0.0.0`` as one number: every smaller one is an address of 0.0.0.0/8,
+# which no host has.
+_LEAST_ADDRESS_NUMBER = 1 << 24
 
 
 # One DNS label: letters, digits and hyphens, not starting or ending with a

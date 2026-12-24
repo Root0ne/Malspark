@@ -22,6 +22,7 @@ import time
 from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -91,6 +92,62 @@ def _validate_task_id_template(label: str, template: str) -> None:
         )
 
 
+def _named_host(address: str) -> tuple[str, bytes] | None:
+    """The scheme, and the host with its port, ``address`` names; ``None`` for a path.
+
+    Read as the client reads it: it sends a request elsewhere than under its base
+    URL only for an address with a scheme and a host. A host that is none (``[``)
+    raises ``ValueError``.
+    """
+    url = httpx.URL(address)
+    if not url.is_absolute_url:
+        return None
+    if not urlsplit(address).hostname:
+        raise ValueError("the address names no host")
+    return url.scheme, url.netloc
+
+
+def _validate_base_url(base_url: str) -> None:
+    """Reject a base URL the client cannot read, before a path is compared with it."""
+    try:
+        _named_host(base_url)
+    except (ValueError, httpx.InvalidURL) as exc:
+        from malspark.providers.errors import ProviderConfigurationError
+
+        raise ProviderConfigurationError(
+            "sandbox.rest.base_url cannot be read as an address: write a scheme and a host, "
+            "with a port where it needs one"
+        ) from exc
+
+
+def _keeps_the_host(label: str, base_url: str, path: str) -> bool:
+    """Whether ``path`` names no other host than the base URL's, whatever its task id is."""
+    try:
+        own, named = _named_host(base_url), _named_host(path)
+        # Any letter makes an address of a path whose scheme holds the task id.
+        if _named_host(_fill_task_id(path, "a")) != named:
+            return False
+        return named is None or label == "submit.path" or named == own
+    except (ValueError, httpx.InvalidURL):
+        return False
+
+
+def _validate_path_host(label: str, base_url: str, path: str) -> None:
+    """Reject a path that names another host than the base URL's, where the credential goes.
+
+    ``submit.path`` alone may be a whole address: the host the sample goes to
+    is then its own, which the run records (``submission_address``).
+    """
+    if _keeps_the_host(label, base_url, path):
+        return
+    from malspark.providers.errors import ProviderConfigurationError
+
+    raise ProviderConfigurationError(
+        f"sandbox.rest.{label} names another host than sandbox.rest.base_url, or cannot be "
+        "read as a path: write a path that starts with /"
+    )
+
+
 @register_sandbox_provider("rest")
 class RestSandboxProvider(SandboxProvider):
     """Submit, poll, fetch and (optionally) capture, all from configuration."""
@@ -140,10 +197,18 @@ class RestSandboxProvider(SandboxProvider):
         rest = cfg.sandbox.rest
         if not rest.base_url:
             raise ProviderConfigurationError("sandbox.rest.base_url is required")
+        _validate_base_url(rest.base_url)
         _validate_task_id_template("status.path", rest.status.path)
         _validate_task_id_template("report.path", rest.report.path)
         if rest.report.pcap_path:
             _validate_task_id_template("report.pcap_path", rest.report.pcap_path)
+        for label, path in (
+            ("submit.path", rest.submit.path),
+            ("status.path", rest.status.path),
+            ("report.path", rest.report.path),
+            ("report.pcap_path", rest.report.pcap_path),
+        ):
+            _validate_path_host(label, rest.base_url, path)
         provider = cls(rest, compile_mapping(rest.mapping), cfg.sandbox.report_formats)
         provider._refuse_a_fixture_reader()
         return provider
@@ -528,9 +593,12 @@ class RestSandboxProvider(SandboxProvider):
         t0 = time.perf_counter()
         if not self._cfg.base_url:
             return ProviderProbe(ok=False, detail="no base URL configured")
-        url = f"{self._cfg.base_url.rstrip('/')}{_fill_task_id(self._cfg.status.path, 'probe')}"
+        url = _fill_task_id(self._cfg.status.path, "probe")
         try:
-            async with httpx.AsyncClient(timeout=10.0, verify=self._cfg.verify_tls) as client:
+            # Joined by the client, as the job's requests are.
+            async with httpx.AsyncClient(
+                base_url=self._cfg.base_url, timeout=10.0, verify=self._cfg.verify_tls
+            ) as client:
                 response = await client.get(url, headers=self._auth_headers())
         except httpx.HTTPError as exc:
             from malspark.core.settings_overrides import redact_url

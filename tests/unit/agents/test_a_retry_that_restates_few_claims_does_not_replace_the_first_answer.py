@@ -305,19 +305,35 @@ class TestTheCountIsTheRetryDropsIdentity:
         assert "The sample is a loader." not in analyst.questions[0]
         assert len(result.claims) == 5 + 3
 
-    def test_a_claim_with_no_value_beside_a_retry_that_restates_most_is_as_before(self) -> None:
+    def test_a_claim_with_no_value_beside_a_retry_that_restates_most_is_asked_about(self) -> None:
         first = _block("The sample is a loader.") + FIRST
         retry = (
             _block("Routine 0x3868 exits on error 0xb7, a single-instance check.")
             + _block("Switch 0x3cf4 sends code 0xe to 0x7170.")
             + OTHER
         )
-        analyst = _Analyst(["KEEP C1: yes"])
+        analyst = _Analyst(["WITHDRAW C1: too general\nKEEP C2: yes"])
 
-        _settle(analyst, first, retry)
+        _first, result = _settle(analyst, first, retry)
 
         assert analyst.questions[0].startswith(REPLACED_HEAD)
-        assert "The sample is a loader." not in analyst.questions[0]
+        assert "C1. CLAIM: The sample is a loader." in analyst.questions[0]
+        assert "The sample is a loader." not in [c.claim for c in result.claims]
+        rows = [(row["item"], row["state"]) for row in _rows(analyst)]
+        assert rows[0] == ("The sample is a loader.", RETRY_DROP_WITHDRAWN)
+        assert rows[1][1] == RETRY_DROP_KEPT
+
+    def test_a_claim_with_no_value_left_out_alone_is_asked_about(self) -> None:
+        first = _block("The sample is a loader.") + FIRST
+        analyst = _Analyst(["KEEP C1: it holds"])
+
+        _first, result = _settle(analyst, first, FIRST + OTHER)
+
+        (question,) = analyst.questions
+        assert question.startswith(REPLACED_HEAD) and "C2." not in question
+        assert "The sample is a loader." in [c.claim for c in result.claims]
+        (row,) = _rows(analyst)
+        assert row["state"] == RETRY_DROP_KEPT
 
     def test_a_claim_left_out_only_by_an_asked_id_is_counted_neither_way(self) -> None:
         # The first claim's only value the retry states nowhere is the id it
@@ -383,7 +399,7 @@ class TestTheCountIsTheRetryDropsIdentity:
         question = retry_restated_few_question(drops, restated=0)
 
         assert "F1. FINDING: Mutex runnung" in question
-        assert "    EVIDENCE: ev_0080" in question
+        assert "    EVIDENCE: [ev_0080]" in question
 
 
 class TestTheWholeTurn:

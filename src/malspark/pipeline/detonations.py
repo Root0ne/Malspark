@@ -716,8 +716,12 @@ def _directive(records: list[DetonationRecord]) -> str:
         + "\n".join(lines)
         + "\nRead them with the sandbox tools' detonation argument (the item ids of a "
         "later detonation are qualified by it, d2/proc:<pid>), and revise your answer "
-        "with what they show. Say under which detonation each observation was made; "
-        "keep every claim of your answer that still stands."
+        "with what they show. Say under which detonation each observation was made. "
+        "Your answer keeps every claim you do not write again, as it is. A claim's number is "
+        "its place among the claims of your original report, counted from 1: write a claim that "
+        "changes under its own number (CLAIM <n>:) and a new one under a number after the last, "
+        "and take out a claim the detonations refute with a line "
+        "WITHDRAW CLAIM <n>: <reason>."
     )
 
 
@@ -764,16 +768,96 @@ def _merge(left: dict[str, Any], right: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+# What opens each sentence a further turn's merge records, so it is not taken
+# for one of a debate round.
+_AFTER_A_DETONATION = "After a further detonation: "
+
+
+def merged_further_answer(name: str, in_force: Any, isr: Any, text: str) -> dict[str, Any]:
+    """The state update of a further turn that decided something, merged into the answer in force.
+
+    The turn is merged as a debate revision is (``revision_merge``): a claim
+    it writes again replaces its predecessor, one it withdraws goes with its
+    reason, and every other claim in force stays, marked as carried. No line
+    of a mediation contests a claim here, so none is withdrawn by rule. The
+    report in force is the turn's own text, or, where claims are carried, the
+    claims that stand with what the turn wrote besides its own. A turn no
+    claim could be read in leaves the answer in force but for what it
+    withdraws. The same
+    records are left as for a debate revision: the merge's sentences, each
+    claim with the values the answer no longer states, and the row of a
+    replaced answer whose claims were not all read.
+    """
+    from malspark.agents.base_agent import answer_in_force_text
+    from malspark.pipeline.claim_drops import dropped_values, dropped_values_sentence
+    from malspark.pipeline.nodes import revision_replacement_sentence
+    from malspark.pipeline.revision_merge import (
+        claims_left_unread_of,
+        merge_revision,
+        with_numbering_key,
+    )
+    from malspark.pipeline.validation import claims_unread_replaced_row
+
+    report = str(getattr(isr, "report_in_force", "") or "") or text
+    merge = merge_revision(in_force, isr, text, 0, claims_unread=claims_left_unread_of(isr))
+    if merge.merged is not None:
+        replaced = ""
+        isr = merge.merged
+        report = with_numbering_key(answer_in_force_text(text, ("", ()), isr), merge)
+    else:
+        replaced = revision_replacement_sentence(name, 0, in_force, isr)
+    out: dict[str, Any] = {"revised_reports": {name: report}, "isr_reports": {name: isr}}
+    said = [
+        f"{_AFTER_A_DETONATION}{sentence}"
+        for sentence in (replaced, *merge.sentences(name, 0))
+        if sentence
+    ]
+    for sentence in said:
+        logger.warning("%s", sentence)
+    if said:
+        out["revision_replacements"] = said
+    rows = [
+        {
+            "agent": name,
+            "round": 0,
+            "claim": dropped.claim,
+            "missing": list(dropped.missing),
+            FURTHER_TURN_KEY: "true",
+            "sentence": f"{_AFTER_A_DETONATION}{dropped_values_sentence(name, 0, dropped)}",
+        }
+        for dropped in dropped_values(in_force, isr, report)
+    ]
+    if rows:
+        out["dropped_claims"] = rows
+    unread = claims_unread_replaced_row(name, in_force, isr, FURTHER_TURN_REPLACED)
+    if unread is not None:
+        out["validation_unparsed_answers"] = [unread]
+    return out
+
+
+def _merged_outcome(name: str, in_force: Any, isr: Any, merged: dict[str, Any]) -> str:
+    """What a further turn merged into the answer in force came to, for the run record."""
+    from malspark.pipeline.validation import count_claim_blocks
+
+    before = list(getattr(in_force, "claims", None) or [])
+    if not before or list(getattr(isr, "claims", None) or []):
+        return "revised"
+    after = list(getattr(merged["isr_reports"][name], "claims", None) or [])
+    gone = count_claim_blocks(before) - count_claim_blocks(after)
+    stands = "no claim could be read in its answer; the answer in force stands"
+    return f"{stands} but for {gone} claim(s) it withdrew" if gone else stands
+
+
 async def further_turns(container: Any, state: Any, step: str) -> dict[str, Any]:
     """One further turn for each analyst owed one, as an update of the state; ``{}`` for none.
 
     The analyst revises its answer in force with the new detonations named
     (``BaseAnalyst.safe_revise_isr``, on the input its first turn read). An
-    answer that decided something replaces the one in force
-    (``revised_reports``, ``isr_reports``); one that decided nothing leaves it
+    answer that decided something is merged into the one in force
+    (:func:`merged_further_answer`); one that decided nothing leaves it
     standing. The ledger entries, spend and validation rows the turn made are
-    carried as a revision round carries them, and so is the row of an answer
-    it replaced with claims unread (``validation.claims_unread_replaced_row``).
+    carried as a revision round carries them, and so are the records of what
+    the merge changed.
     Each turn is recorded on ``container.further_turns``.
     """
     from malspark.pipeline.nodes import (
@@ -785,7 +869,6 @@ async def further_turns(container: Any, state: Any, step: str) -> dict[str, Any]
         brief_agent,
         revision_decided_nothing,
     )
-    from malspark.pipeline.validation import claims_unread_replaced_row
 
     owed = _readers_owed(container, state)
     if not owed:
@@ -839,18 +922,10 @@ async def further_turns(container: Any, state: Any, step: str) -> dict[str, Any]
                 elif revision_decided_nothing(isr):
                     outcome = "it decided nothing; the answer in force stands"
                 else:
-                    own["revised_reports"] = {agent_name: text}
-                    own["isr_reports"] = {agent_name: isr}
-                    # The answer this turn replaced, when claims it began were
-                    # not all read: the run record says so.
-                    replaced = claims_unread_replaced_row(
-                        agent_name,
-                        ((state or {}).get("isr_reports") or {}).get(agent_name),
-                        isr,
-                        FURTHER_TURN_REPLACED,
-                    )
-                    if replaced is not None:
-                        own.setdefault("validation_unparsed_answers", []).append(replaced)
+                    in_force = ((state or {}).get("isr_reports") or {}).get(agent_name)
+                    merged = merged_further_answer(agent_name, in_force, isr, text)
+                    outcome = _merged_outcome(agent_name, in_force, isr, merged)
+                    own = _merge(own, merged)
                 update = _merge(update, own)
         except Exception as exc:  # noqa: BLE001 — a failed turn leaves the answer in force
             logger.error("Further turn of %s failed: %s", agent_name, type(exc).__name__)

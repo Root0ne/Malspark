@@ -1637,6 +1637,24 @@ def _sections_of(image: bytes) -> list[dict[str, Any]]:
     ]
 
 
+def _packed_entry(data: bytes, header: PackHeader) -> dict[str, Any]:
+    """Where the packed file itself starts, and whether that is in the section of the UPX data.
+
+    UPX puts its stub behind the compressed data, in one section, and the file
+    starts there. A file that starts elsewhere runs code of its own first, and
+    the program its UPX data holds is then not shown to be what it runs.
+    """
+    packed = _read_packed(data)
+    (entry,) = struct.unpack_from("<I", data, packed.pe_offset + 40)
+    starts_in = packed.image.section_at_rva(entry)
+    holds = packed.image.section_at_offset(header.data_offset)
+    return {
+        "rva": hex(entry),
+        "section": starts_in.name if starts_in else None,
+        "in_the_section_of_the_upx_data": starts_in is not None and starts_in is holds,
+    }
+
+
 def _import_counts(image: bytes) -> tuple[int, int, str]:
     """How many functions the rebuilt file's own import table names, from how many libraries.
 
@@ -1655,7 +1673,9 @@ def unpack_upx(
     The answer states the pack header, both sizes, both checksums and whether
     each matched, then the unpacked file: its SHA-256, size, ``carved_path``,
     entry point, section table, import count, what each rebuild step wrote and
-    the overlay carried over. A file this reader does not unpack answers
+    the overlay carried over. ``packed_entry`` says where the packed file
+    itself starts: that the UPX data decodes does not show that the file runs
+    it. A file this reader does not unpack answers
     ``unpacked`` with the ``no:`` sentence; data that does not decode is an
     error naming where.
     """
@@ -1712,6 +1732,7 @@ def unpack_upx(
             "carved_path": str(child),
         },
         "entry_point": hex(result.entry_point),
+        "packed_entry": _packed_entry(data, header),
         "import_count": functions,
         "import_libraries": libraries,
         **({"import_count_cut": imports_cut} if imports_cut else {}),

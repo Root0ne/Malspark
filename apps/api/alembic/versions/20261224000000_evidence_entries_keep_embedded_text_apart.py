@@ -17,7 +17,7 @@ The downgrade drops the column and the texts in it; the entry's other fields
 are unchanged.
 
 Revision ID: 20261224000000
-Revises: 20261112000000
+Revises: 20261223000000
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "20261224000000"
-down_revision = "20261112000000"
+down_revision = "20261223000000"
 branch_labels = None
 depends_on = None
 

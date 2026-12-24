@@ -150,7 +150,7 @@ def _loopback(family: bytes, packet: bytes, linktype: int) -> Record:
 @pytest.mark.parametrize("order", ["<", ">"])
 def test_a_null_loopback_ipv6_frame_reads_its_addresses(family: int, order: str) -> None:
     packet = decode(_loopback(struct.pack(order + "I", family), _ipv6(), 0))
-    assert packet.ip_src is None  # IPv6 addresses are not read into the IPv4 fields
+    assert (packet.ip_src, packet.ip_dst) == ("2001:db8::1", "2001:db8::2")
     assert packet.udp is not None and packet.udp.dport == 9
 
 
@@ -163,13 +163,13 @@ def test_a_null_loopback_ipv4_frame_in_either_byte_order(order: str) -> None:
 @pytest.mark.parametrize("family", [24, 28, 30, 10])
 def test_a_loop_ipv6_frame_reads_its_transport(family: int) -> None:
     packet = decode(_loopback(struct.pack(">I", family), _ipv6(), 108))
-    assert packet.ip_src is None
+    assert packet.ip_src == "2001:db8::1"
     assert packet.udp is not None and packet.udp.dport == 9
 
 
 def test_a_big_endian_ipv6_family_never_gives_made_up_ipv4_addresses() -> None:
     packet = decode(_loopback(struct.pack(">I", 30), _ipv6(), 0))
-    assert packet.ip_src is None and packet.ip_dst is None
+    assert (packet.ip_src, packet.ip_dst) == ("2001:db8::1", "2001:db8::2")
 
 
 def test_a_header_whose_version_is_not_four_gives_no_ipv4_addresses() -> None:
@@ -184,7 +184,7 @@ def test_an_unknown_loopback_family_reads_no_header() -> None:
     assert packet.ip_src is None and packet.udp is None
 
 
-def test_an_ipv6_datagram_is_counted_by_its_next_header_and_names_no_conversation(
+def test_an_ipv6_datagram_is_counted_and_one_between_private_addresses_names_no_conversation(
     tmp_path: Path,
 ) -> None:
     target = tmp_path / "six.pcap"

@@ -11,7 +11,6 @@ from __future__ import annotations
 import functools
 import hashlib
 import hmac
-import ipaddress
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
@@ -20,6 +19,7 @@ import jwt
 from malspark.core.previous_name import PREVIOUS_NAME
 from pydantic import SecretStr
 
+from app.auth.address import coarse_address
 from app.config import APISettings, settings
 
 # ``app.runtime_config`` is imported lazily inside the two token builders
@@ -235,19 +235,6 @@ _FINGERPRINT_LABEL = b"malspark-refresh-client-fingerprint-v1"
 # The label a release before the product's rename (T-576) hashed under: a grace
 # record it wrote still matches the client that wrote it.
 _PREVIOUS_FINGERPRINT_LABEL = f"{PREVIOUS_NAME}-refresh-client-fingerprint-v1".encode("ascii")
-# An IPv6 client's privacy extensions rotate the low 64 bits; the /64 is the
-# stable part that names the client's network.
-IPV6_FINGERPRINT_PREFIX = 64
-
-
-def _coarse_address(ip: str) -> str:
-    try:
-        address = ipaddress.ip_address(ip)
-    except ValueError:
-        return ip
-    if address.version == 6:
-        return str(ipaddress.ip_network(f"{address}/{IPV6_FINGERPRINT_PREFIX}", strict=False))
-    return str(address)
 
 
 def client_fingerprint(ip: str, user_agent: str) -> str:
@@ -266,7 +253,7 @@ def previous_client_fingerprint(ip: str, user_agent: str) -> str:
 
 def _fingerprint(label: bytes, ip: str, user_agent: str) -> str:
     key = hmac.new(_secret().encode(), label, hashlib.sha256).digest()
-    material = f"{_coarse_address(ip)}\n{user_agent}".encode()
+    material = f"{coarse_address(ip)}\n{user_agent}".encode()
     return hmac.new(key, material, hashlib.sha256).hexdigest()
 
 

@@ -194,8 +194,10 @@ _NO_KEY_ORDER = (
     "another order than the run's report did, and a cell cut to its length then shows other parts"
 )
 # Why a report carries no summary when the narrative round's answer still broke
-# its schema after the retry: the report node's own words (the oracle test holds
-# them to it).
+# its schema after the retry: the report node's words for that case (the oracle
+# test holds them to it). The node says something else where the correction
+# brought no answer or the round itself failed; a stored answer does not tell, so
+# this one stands for every answer the replay rejects.
 _NARRATIVE_REJECTED = "the report model's answer did not fit its schema after its retry"
 # The export's objects the build makes from the sandbox report's process tree
 # and its network block (``ExtendedSTIXRenderer``: ``report.dynamic``,

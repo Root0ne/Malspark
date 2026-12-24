@@ -867,7 +867,6 @@ async def get_job_evidence_object(
     sent only once the digest matches, so the body is complete only when it
     does.
     """
-    import asyncio
 
     from malspark.schemas.evidence_spill import CONTENT_TYPES, JSON
     from sqlalchemy import select as sa_select
@@ -907,7 +906,9 @@ async def get_job_evidence_object(
             status_code=status.HTTP_404_NOT_FOUND, detail="The part was not kept for this job"
         )
     try:
-        response = await asyncio.to_thread(object_store.open_object, object_store.client(), key)
+        response = await object_store.in_thread(
+            object_store.open_object, object_store.client(), key
+        )
     except object_store.StoreNotPrivate:
         raise
     except Exception as exc:  # noqa: BLE001 — the store's failure is logged, not served
@@ -969,6 +970,34 @@ def verified_chunks(response: Any, expected: str, key: str) -> Any:
         yield held
 
 
+async def _answer_and_store(db: AsyncSession, prepared: Any, question: str, user_id: Any) -> Any:
+    """Ask the follow-up and commit its row; the calls it made stay recorded if that fails.
+
+    Also where the request is cancelled, while the model answers or after: the
+    calls made by then are paid for.
+    """
+    from app.services import follow_up
+
+    answered = None
+    first: Any = follow_up.RESERVE
+    try:
+        answered = await follow_up.answer(prepared, question)
+        # The usage numbers are taken from the job's event counter before the job
+        # row is locked: no Redis call waits under the lock.
+        first = (
+            await follow_up.reserve_seqs(prepared.job_id, len(answered.usage))
+            if answered.usage
+            else None
+        )
+        row = await follow_up.store(db, prepared, answered, question, user_id=user_id, first=first)
+        await db.commit()
+    except BaseException:
+        paid = prepared.usage if answered is None else answered.usage
+        await follow_up.to_its_end(follow_up.keep_usage(db, prepared, paid, first))
+        raise
+    return row
+
+
 @router.post(
     "/{job_id}/follow-ups",
     response_model=FollowUpResponse,
@@ -991,7 +1020,9 @@ async def ask_follow_up(
     goes onto the audit chain naming the report digest it was answered from.
     Ownership is the job's, checked exactly the way the evidence page checks
     it: 404 for anyone else. 409 for a job still pending or running, or one
-    that stored no report; 422 for a report that cannot be read. No database
+    that stored no report, or whose spend ceiling has no room for the question;
+    422 for a report that cannot be read; 503 where a ceiling is set and the
+    job's place among its questions cannot be held. No database
     transaction is held while the model answers.
     """
     from app.services import follow_up
@@ -1005,22 +1036,13 @@ async def ask_follow_up(
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from None
     # The reads end here: the model's answer can take minutes.
     await db.commit()
-    answered = await follow_up.answer(prepared, body.question)
-    # The usage numbers are taken from the job's event counter before the job
-    # row is locked: no Redis call waits under the lock.
-    first = (
-        await follow_up.reserve_seqs(prepared.job_id, len(answered.usage))
-        if answered.usage
-        else None
-    )
     try:
-        row = await follow_up.store(
-            db, prepared, answered, body.question, user_id=user.id, first=first
-        )
+        # Under a spend ceiling the job's questions are asked one at a time,
+        # each counted from what the job has spent by then.
+        async with follow_up.one_at_a_time(db, prepared):
+            row = await _answer_and_store(db, prepared, body.question, user.id)
     except follow_up.FollowUpRefused as exc:
-        await db.rollback()
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from None
-    await db.commit()
     logger.info(
         f"Follow-up {log_safe(row.id)} on job {log_safe(job_id)} answered: {log_safe(row.outcome)}",
         extra={"job_id": log_safe(job_id), "user_id": log_safe(user.id)},

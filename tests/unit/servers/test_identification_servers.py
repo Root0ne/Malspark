@@ -531,10 +531,20 @@ class TestGoReSym:
         said = {"error": "Failed to parse file: no valid pclntab found"}
         _program(bin_dir, "GoReSym", stdout=json.dumps(said), code=1)
         answer = _call(goresym.go_symbols(str(roots / "sample.bin")))
-        assert _error(answer) == (
-            "unsupported_format",
-            "GoReSym: Failed to parse file: no valid pclntab found",
+        code, message = _error(answer)
+        assert code == "unsupported_format"
+        assert message.startswith("GoReSym: Failed to parse file: no valid pclntab found; ")
+        # Several files read the same, so the answer names each possibility
+        # and states none of them of this file.
+        assert message.endswith(
+            "it says this of a file that is not Go, of a Go program that is packed or whose "
+            f"tables were altered, and of one built with a release after {goresym.NEWEST_GO}"
         )
+
+    def test_each_tool_says_the_newest_go_release_it_reads(self) -> None:
+        for tool in (goresym.go_symbols, goresym.go_types, goresym.go_strings):
+            said = " ".join(str(tool.__doc__).split())
+            assert f"Reads programs built with Go up to {goresym.NEWEST_GO}." in said
 
     @pytest.mark.posix
     def test_any_other_failure_is_the_programs_words(self, roots: Path, bin_dir: Path) -> None:

@@ -117,7 +117,7 @@ def _load() -> Any:
 def test_the_revision_follows_the_single_head() -> None:
     mod = _load()
     assert mod.revision == "20261224000000"
-    assert mod.down_revision == "20261112000000"
+    assert mod.down_revision == "20261223000000"
 
 
 def test_an_older_row_holds_none_and_the_downgrade_takes_it_away() -> None:

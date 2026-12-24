@@ -20,12 +20,14 @@ import yaml
 from malspark.reporting.builder import build_consolidated_iocs
 from malspark.reporting.detection_signatures import build_detection_rules
 from malspark.reporting.models import (
+    DynamicBehavior,
     FileHashes,
     MalwareReport,
     NetworkDomain,
     NetworkIOCs,
     NetworkIP,
     NetworkURL,
+    ProcessNode,
     SampleIdentity,
     StaticAnalysis,
     StringIOC,
@@ -340,19 +342,28 @@ class TestSigma:
         from malspark.reporting.models import PersistenceMechanism
 
         mech = PersistenceMechanism(
-            kind="registry_run", target=self.RUN_KEY, payload="C:\\Users\\Public\\example.exe"
+            kind="registry_run",
+            target=self.RUN_KEY,
+            value_name="Agent7731",
+            payload="C:\\Users\\Public\\example.exe",
+            pids=["100"],
         )
+        tree = DynamicBehavior(process_tree=[ProcessNode(pid=100, name=f"{'c' * 64}.exe")])
         (row,) = [
-            r for r in build_consolidated_iocs(_report(persistence=[mech])) if r.kind == "registry"
+            r
+            for r in build_consolidated_iocs(_report(persistence=[mech], dynamic=tree))
+            if r.kind == "registry_value"
         ]
 
         assert row.published == "yes: a persistence mechanism this run recorded"
-        rule = self._sigma(persistence=[mech])
-        # The Run key alone is every installation's; the payload it runs is the sample's.
+        rule = self._sigma(persistence=[mech], dynamic=tree)
+        # The Run key alone is every installation's; the value under it and the
+        # payload it runs are the sample's, both read from the write's event.
         assert rule is not None
         assert yaml.safe_load(rule.body)["detection"] == {
-            "selection_persistence": {"Image|endswith": ["\\example.exe"]},
-            "condition": "selection_persistence",
+            "selection_registry": {"TargetObject|contains": [f"\\{self.RUN_KEY[5:]}\\Agent7731"]},
+            "selection_payload": {"Details|contains": ["\\example.exe"]},
+            "condition": "1 of selection_*",
         }
 
     def test_an_analyst_listed_key_the_table_does_not_publish_makes_no_draft(self) -> None:
@@ -381,8 +392,10 @@ class TestSigma:
                     key=self.RUN_KEY,
                     value_name="example",
                     operation="create",
+                    pids=["100"],
                 )
-            ]
+            ],
+            process_tree=[ProcessNode(pid=100, name=f"{'c' * 64}.exe")],
         )
 
         rule = self._sigma(dynamic=dynamic)
@@ -399,8 +412,10 @@ class TestSigma:
                     key="Software\\Microsoft\\Windows\\CurrentVersion\\Run",
                     value_name="example",
                     operation="create",
+                    pids=["100"],
                 )
-            ]
+            ],
+            process_tree=[ProcessNode(pid=100, name=f"{'c' * 64}.exe")],
         )
 
         rule = self._sigma(dynamic=dynamic)
@@ -435,14 +450,16 @@ class TestSigma:
             ]
         )
         mech = PersistenceMechanism(
-            kind="registry_run", target="HKEY_CURRENT_USER\\Software\\ExampleVendor\\Run"
+            kind="registry_run",
+            target="HKEY_CURRENT_USER\\Software\\ExampleVendor\\Run",
+            value_name="x",
         )
 
         rule = self._sigma(dynamic=dynamic, persistence=[mech])
 
         assert rule is not None
         selected = yaml.safe_load(rule.body)["detection"]["selection_registry"]
-        assert selected["TargetObject|contains"] == ["\\Software\\ExampleVendor\\Run"]
+        assert selected["TargetObject|contains"] == ["\\Software\\ExampleVendor\\Run\\x"]
 
     @pytest.mark.parametrize(
         "written",
@@ -486,7 +503,7 @@ class TestSigma:
         (selected,) = yaml.safe_load(rule.body)["detection"]["selection_registry"][
             "TargetObject|contains"
         ]
-        assert selected.lower() == "\\software\\examplevendor\\run"
+        assert selected.lower() == "\\software\\examplevendor\\run\\x"
 
     def test_a_sandbox_signature_alone_makes_no_draft(self) -> None:
         # A signature's description is the sandbox's reading, a field of no

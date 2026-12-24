@@ -36,6 +36,8 @@ from typing import Any, Literal
 
 from malspark.core.delivery_limits import SAMPLE_UPLOAD_MAX_BYTES
 from malspark.core.logger import logger
+from malspark.extractors.elf_dynamic import read_dynamic_table
+from malspark.extractors.sample_identity import certificate_table
 from malspark.reporting.models import (
     ImportRow,
     PESection,
@@ -866,14 +868,16 @@ def _parse_elf_imports(blob: bytes) -> list[ImportRow]:
 
     Each ``(library, function)`` pair becomes one :class:`ImportRow`. The
     library column lists every DT_NEEDED entry once for the first import
-    and then ``""`` to keep tables compact.
+    and then ``""`` to keep tables compact. A file whose section headers do
+    not lead to the symbols is read through its program headers
+    (``elf_dynamic``), which name no library for a function.
     """
     try:
         from elftools.elf.dynamic import DynamicSection  # type: ignore[import-not-found]
         from elftools.elf.elffile import ELFFile  # type: ignore[import-not-found]
         from elftools.elf.sections import SymbolTableSection  # type: ignore[import-not-found]
     except ImportError:
-        return []
+        return _segment_imports(blob)
 
     out: list[ImportRow] = []
     try:
@@ -901,7 +905,7 @@ def _parse_elf_imports(blob: bytes) -> list[ImportRow]:
         # Imported (undefined) symbols
         dynsym = elf.get_section_by_name(".dynsym")
         if not isinstance(dynsym, SymbolTableSection):
-            return []
+            return _segment_imports(blob)
         used: set[str] = set()
         for index, symbol in enumerate(dynsym.iter_symbols()):
             if not symbol.name:
@@ -925,16 +929,26 @@ def _parse_elf_imports(blob: bytes) -> list[ImportRow]:
                 out.append(ImportRow(dll=library, function=""))
     except Exception as exc:  # noqa: BLE001
         logger.warning("pe_extractor: ELF imports parse failed (%s)", exc)
+        return out or _segment_imports(blob)
     return out
 
 
+def _segment_imports(blob: bytes) -> list[ImportRow]:
+    """The imports the dynamic segment states: each function, then each needed library."""
+    table = read_dynamic_table(blob)
+    return [
+        *(ImportRow(dll="", function=name) for name in table.imports),
+        *(ImportRow(dll=library, function="") for library in table.needed),
+    ]
+
+
 def _parse_elf_exports(blob: bytes) -> list[str]:
-    """Return defined (exported) function symbol names from .dynsym."""
+    """Return defined (exported) function symbol names from .dynsym, or from the dynamic segment."""
     try:
         from elftools.elf.elffile import ELFFile  # type: ignore[import-not-found]
         from elftools.elf.sections import SymbolTableSection  # type: ignore[import-not-found]
     except ImportError:
-        return []
+        return read_dynamic_table(blob).exports
 
     out: list[str] = []
     try:
@@ -943,7 +957,7 @@ def _parse_elf_exports(blob: bytes) -> list[str]:
         elf = ELFFile(BytesIO(blob))
         dynsym = elf.get_section_by_name(".dynsym")
         if not isinstance(dynsym, SymbolTableSection):
-            return []
+            return read_dynamic_table(blob).exports
         for symbol in dynsym.iter_symbols():
             if not symbol.name:
                 continue
@@ -954,6 +968,7 @@ def _parse_elf_exports(blob: bytes) -> list[str]:
                 out.append(symbol.name)
     except Exception as exc:  # noqa: BLE001
         logger.warning("pe_extractor: ELF exports parse failed (%s)", exc)
+        return out or read_dynamic_table(blob).exports
     return out
 
 
@@ -1015,7 +1030,7 @@ def _carve_embedded(blob: bytes, sections: list[PESection]) -> list[dict[str, An
     """
     if len(blob) > _MAX_CARVE_INPUT:
         return []
-    return _carve_from(blob, _overlay_offset(sections))
+    return _carve_from(blob, _overlay_offset(sections), certificate_table(blob))
 
 
 def _u16(blob: bytes, at: int) -> int:
@@ -1060,8 +1075,13 @@ _CARVE_VALIDATES: dict[str, Callable[[bytes, int], bool]] = {
 }
 
 
-def _carve_from(blob: bytes, overlay_start: int) -> list[dict[str, Any]]:
+def _carve_from(
+    blob: bytes, overlay_start: int, certificates: tuple[int, int] | None = None
+) -> list[dict[str, Any]]:
     """``_carve_embedded`` with the overlay's start already read from the section table.
+
+    What stands in the range of ``certificates`` is no overlay: it is carved
+    as before, and its ``source`` is the certificate table.
 
     Every candidate — a signature's magic at a non-zero offset with at least
     ``_MIN_CARVE_BYTES`` behind it — is read in one pass per signature, and
@@ -1114,6 +1134,8 @@ def _carve_from(blob: bytes, overlay_start: int) -> list[dict[str, Any]]:
     for offset, kind in sorted(kept, key=lambda c: (order[c[1]], c[0])):
         payload = view[offset : offset + _MAX_CARVE_BYTES]
         source = "overlay" if overlay_start and offset >= overlay_start else "body"
+        if certificates is not None and certificates[0] <= offset < certificates[1]:
+            source = "certificate_table"
         found[(kind, (offset, kind) in valid_kept)] -= 1
         out.append(
             {
@@ -1187,7 +1209,7 @@ def carve_payloads(blob: bytes) -> list[tuple[str, bytes]]:
             else:
                 _remember_overlay(blob, overlay_start, key)
     out: list[tuple[str, bytes]] = []
-    for row in _carve_from(blob, overlay_start):
+    for row in _carve_from(blob, overlay_start, certificate_table(blob)):
         if not row.get("carved"):
             # The row saying what the cap left out names no payload.
             logger.info("carve_payloads: %s", row["type"])

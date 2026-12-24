@@ -271,3 +271,17 @@ class TestTheReportPublishesTheStatedNumber:
         assert (
             _overall_confidence(assessment, judged=the_judge_stated_the_verdict(extracted)) is None
         )
+
+
+@pytest.mark.asyncio
+async def test_a_kept_first_answer_keeps_the_limit_it_was_cut_at() -> None:
+    """The first ended at 900 tokens, where its window was full; the retry at the whole cap."""
+    first = _answer(_cut_bundle(), tokens=900)
+    first.response_metadata = {"stop_reason": "model_context_window_exceeded"}
+    retry = _answer('{"type": "bundle", "objects": [', tokens=_cap())
+
+    verdict = await _verdict(_Llm(first, retry))
+
+    assert decide_from_bundle(verdict.bundle) == "Malware"
+    (row,) = [v for v in verdict.violations if v.code == VERDICT_CUT_CODE]
+    assert "output limit of 900 tokens" in row.message

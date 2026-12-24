@@ -14,8 +14,13 @@ blocks, joined in order, and nothing else. A string is returned as it is.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from typing import Any
+
+# One block of reasoning to its end, or to the text's where it never ended. Matched
+# from the text's start only, so the text is read once.
+_REASONING_RE = re.compile(r"<think>.*?(?:(</think>)|\Z)", re.DOTALL)
 
 
 def answer_text(content: Any) -> str:
@@ -32,6 +37,27 @@ def answer_text(content: Any) -> str:
             for part in content
         )
     return "" if content is None else str(content)
+
+
+def says_nothing(message: Any) -> bool:
+    """Whether a reply holds no answer: no text but white space, and no tool call.
+
+    A model's reasoning is not its answer. The adapters hand it over beside the
+    text (a block of its own, or an extra field), which is not read here; a
+    server that leaves it in the text sends one ``<think>`` block and nothing else.
+    A block that never ended is reasoning alone where the token limit cut it.
+    """
+    from malspark.core.truncation_ledger import hit_length_cap
+
+    if getattr(message, "tool_calls", None) or getattr(message, "invalid_tool_calls", None):
+        return False
+    text = answer_text(getattr(message, "content", message)).strip()
+    if not text:
+        return True
+    reasoning = _REASONING_RE.match(text)
+    if reasoning is None or reasoning.end() < len(text):
+        return False
+    return reasoning[1] is not None or hit_length_cap(message)
 
 
 def tool_call_arguments(message: Any) -> dict[str, Any] | None:

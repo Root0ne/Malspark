@@ -12,7 +12,7 @@ from arq import ArqRedis
 from arq.jobs import Job as ArqJob
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import load_only, raiseload, selectinload
 
 from app.config import settings
 from app.logging_config import get_logger
@@ -193,8 +193,16 @@ class AnalysisService:
 
         query = query.order_by(AnalysisJob.created_at.desc())
         query = query.offset((page - 1) * page_size).limit(page_size)
-        # Eager-load the sample for sample_sha256 / sample_filename.
-        query = query.options(selectinload(AnalysisJob.sample))
+        # The sample's hash and name are all the list reads beside the job. A job
+        # brings its whole report by default, and a sample its other jobs.
+        query = query.options(
+            raiseload(AnalysisJob.report),
+            selectinload(AnalysisJob.sample).options(
+                load_only(Sample.sha256, Sample.original_filename),
+                raiseload(Sample.jobs),
+                raiseload(Sample.sandbox_reports),
+            ),
+        )
 
         result = await self.db.execute(query)
         jobs = result.scalars().all()

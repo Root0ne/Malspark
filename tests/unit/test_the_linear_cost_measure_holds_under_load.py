@@ -20,8 +20,10 @@ from tests.linear_cost import (
     ROUND_DRIFT,
     ROUNDS,
     TIME_RATIO_LIMIT,
+    TooShortToMeasure,
     assert_ratio,
     assert_scales,
+    assert_scales_grown,
     assert_under,
     calls,
     cpu_seconds,
@@ -148,6 +150,122 @@ def _every(period: int, slower: float) -> Callable[[int], float]:
     return lambda run: slower if run % period == 0 else 1.0
 
 
+class TestOnAMachineFasterThanTheOneASizeWasStatedOn:
+    """A size is stated where the test is written; another machine may be five times as fast."""
+
+    @staticmethod
+    def _machine(monkeypatch: pytest.MonkeyPatch) -> _Machine:
+        machine = _Machine(lambda _run: 1.0)
+        clock = machine.clock
+        monkeypatch.setattr(linear_cost, "_clock_of", lambda _clock, _whole: clock)
+        monkeypatch.setitem(linear_cost._GRAIN, clock, 1e-9)
+        return machine
+
+    @pytest.mark.parametrize("small", [0.0019, 0.0011, 0.0005])
+    def test_linear_work_under_the_floor_is_read_over_repeated_calls(
+        self, monkeypatch: pytest.MonkeyPatch, small: float
+    ) -> None:
+        machine = self._machine(monkeypatch)
+        read = assert_ratio(machine.work(small), machine.work(8 * small), 24)
+        assert read == pytest.approx((small, 8 * small)), "the times are given per call"
+
+    @pytest.mark.parametrize("small", [0.0019, 0.0011, 0.0005])
+    def test_quadratic_work_under_the_floor_still_fails(
+        self, monkeypatch: pytest.MonkeyPatch, small: float
+    ) -> None:
+        machine = self._machine(monkeypatch)
+        with pytest.raises(AssertionError, match=r"took 64\.0 times as long.*each run \d+ calls"):
+            assert_ratio(machine.work(small), machine.work(64 * small), 24)
+
+    def test_an_allowance_shrinks_with_the_run_and_stays_one_call_s(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Limit 8 plus 10 ms on a small run of 1 ms, half the floor: 8 ms and half of 10 ms.
+        machine = self._machine(monkeypatch)
+        assert_ratio(machine.work(0.001), machine.work(0.0129), 8, floor=0.01 / 8)
+        with pytest.raises(AssertionError, match="limit 8 plus"):
+            assert_ratio(machine.work(0.001), machine.work(0.0131), 8, floor=0.01 / 8)
+
+    @pytest.mark.parametrize("allowed", [0.05, 0.1])
+    @pytest.mark.parametrize("small", [0.0019, 0.0011, 0.0005])
+    def test_no_allowance_hides_quadratic_work(
+        self, monkeypatch: pytest.MonkeyPatch, small: float, allowed: float
+    ) -> None:
+        machine = self._machine(monkeypatch)
+        assert_ratio(machine.work(small), machine.work(10 * small), 15, floor=allowed / 15)
+        with pytest.raises(AssertionError, match=r"took 100\.0 times as long"):
+            assert_ratio(machine.work(small), machine.work(100 * small), 15, floor=allowed / 15)
+
+    def test_the_small_call_is_repeated_until_it_spans_ten_floors(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        machine = self._machine(monkeypatch)
+        assert_ratio(machine.work(2**-10), machine.work(2**-7), 24)
+        # One to warm up, three pairs of one call, then three of 21, which take 20.5 ms.
+        assert machine.runs == 1 + 2 * 3 + 2 * 3 * 21
+
+    def test_a_size_too_small_for_any_machine_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        machine = self._machine(monkeypatch)
+        with pytest.raises(TooShortToMeasure, match="grow the input"):
+            assert_ratio(machine.work(0.00039), machine.work(0.00312), 24)
+        assert machine.runs == 1 + 2 * 3
+
+    @pytest.mark.parametrize("own", ["clock", "self_timed"])
+    def test_a_call_the_test_times_is_never_repeated(self, own: str) -> None:
+        machine = _Machine(lambda _run: 1.0)
+
+        def timed(cost: float) -> Callable[[], float]:
+            run = machine.work(cost)
+
+            def once() -> float:
+                run()
+                return cost
+
+            return once
+
+        over = {"clock": machine.clock} if own == "clock" else {"self_timed": True}
+        with pytest.raises(TooShortToMeasure, match="grow the input"):
+            assert_ratio(timed(0.001), timed(0.008), 24, **over)
+        assert machine.runs == 1 + 2 * 3
+
+    def test_a_grown_measure_grows_its_input_and_repeats_none(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # 25 times slower while the size is chosen: 1,000 spans enough then and
+        # takes 1 ms once the ratio is read, where the square is not yet seen.
+        machine = self._machine(monkeypatch)
+        built: list[int] = []
+
+        def build(size: int) -> Callable[[], None]:
+            built.append(size)
+            cost = 0.0009 + 1e-10 * size**2
+
+            def run() -> None:
+                machine.now += cost * (25.0 if machine.runs < 4 else 1.0)
+                machine.runs += 1
+
+            return run
+
+        with pytest.raises(AssertionError, match="times as long"):
+            assert_scales_grown(build, 1_000)
+        assert built[-2:] == [16_000, 128_000]
+
+    def test_assert_scales_reads_the_size_the_test_states(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        machine = self._machine(monkeypatch)
+        built: list[int] = []
+
+        def build(size: int) -> Callable[[], None]:
+            built.append(size)
+            return machine.work(size * 1e-6)
+
+        assert assert_scales(build, 1_000) == pytest.approx((0.001, 0.008))
+        assert built == [1_000, 8_000]
+
+
 class TestUnderSimulatedLoad:
     def test_a_burst_of_load_on_the_large_runs_does_not_fail_linear_work(self) -> None:
         # Runs 0 (warm-up), then small, large, small, large ...: the load lands
@@ -251,6 +369,109 @@ class TestUnderSimulatedLoad:
         busy = _Machine(lambda run: 3.0 if run == 0 else 1.0)
         assert assert_under(busy.work(0.5), 1.0, clock=busy.clock) == pytest.approx(0.5)
         assert busy.runs == 2
+
+
+class _Paced:
+    """A machine whose calls cost what the test says, at a speed that may change as it runs."""
+
+    def __init__(self, speed: Callable[[int], float]) -> None:
+        self.now = 0.0
+        self.runs = 0
+        self.sizes: list[int] = []
+        self._speed = speed
+
+    def clock(self) -> float:
+        return self.now
+
+    def reader(self, seconds: Callable[[int], float]) -> Callable[[int], None]:
+        def read(size: int) -> None:
+            self.now += seconds(size) / self._speed(self.runs)
+            self.runs += 1
+            self.sizes.append(size)
+
+        return read
+
+
+def _linear_seconds(size: int) -> float:
+    return size * 1e-6
+
+
+def _quadratic_seconds(size: int) -> float:
+    return size * size * 1e-9
+
+
+class TestTheInputGrowsUntilItCanBeTimed:
+    """1,000 characters take 1 ms on the machine at speed 1: under the floor."""
+
+    @pytest.mark.parametrize("speed", [0.2, 1.0, 5.0, 500.0])
+    def test_linear_work_passes_however_fast_the_machine_is(self, speed: float) -> None:
+        machine = _Paced(lambda _run: speed)
+        small, large = assert_scales_grown(
+            lambda n: n, 1_000, machine.reader(_linear_seconds), clock=machine.clock
+        )
+        assert small > 0.99 * linear_cost.GROWN_SECONDS and large / small == pytest.approx(8.0)
+
+    @pytest.mark.parametrize("speed", [0.2, 1.0, 5.0, 500.0])
+    def test_quadratic_work_fails_however_fast_the_machine_is(self, speed: float) -> None:
+        machine = _Paced(lambda _run: speed)
+        with pytest.raises(AssertionError, match=r"took 64\.0 times as long"):
+            assert_scales_grown(
+                lambda n: n, 1_000, machine.reader(_quadratic_seconds), clock=machine.clock
+            )
+
+    @pytest.mark.parametrize("faster", [5.0, 25.0])
+    def test_a_size_chosen_while_the_machine_was_slow_is_grown_again(self, faster: float) -> None:
+        # Slow for the runs that choose the size, fast once the ratio is read:
+        # one run to warm up and three of each size, 1,000 to 32,000 for the
+        # linear reader and to 8,000 for the quadratic one.
+        def measured(seconds: Callable[[int], float], choosing: int) -> tuple[float, float]:
+            machine = _Paced(lambda run: 1.0 if run < choosing else faster)
+            return assert_scales_grown(
+                lambda n: n, 1_000, machine.reader(seconds), clock=machine.clock
+            )
+
+        small, large = measured(_linear_seconds, 19)
+        assert small >= linear_cost.FLOOR_SECONDS and large / small == pytest.approx(8.0)
+        with pytest.raises(AssertionError, match=r"took 64\.0 times as long"):
+            measured(_quadratic_seconds, 13)
+
+    def test_a_ratio_over_its_limit_is_not_measured_on_a_larger_input(self) -> None:
+        machine = _Paced(lambda _run: 1.0)
+        with pytest.raises(AssertionError, match="best of all 9"):
+            assert_scales_grown(
+                lambda n: n, 10_000, machine.reader(_quadratic_seconds), clock=machine.clock
+            )
+        assert set(machine.sizes) == {10_000, 80_000}
+
+    @pytest.mark.parametrize("speed", [0.2, 1.0, 5.0])
+    def test_at_the_largest_size_both_calls_are_repeated_alike(self, speed: float) -> None:
+        linear = _Paced(lambda _run: speed)
+        assert_scales_grown(
+            lambda n: n, 100, linear.reader(_linear_seconds), most=200, clock=linear.clock
+        )
+        assert set(linear.sizes) == {100, 200, 1_600}
+        quadratic = _Paced(lambda _run: speed)
+        with pytest.raises(AssertionError, match=r"took 64\.0 times as long"):
+            assert_scales_grown(
+                lambda n: n, 100, quadratic.reader(_quadratic_seconds), most=200,
+                clock=quadratic.clock,
+            )  # fmt: skip
+
+    def test_a_call_that_costs_nothing_ends_and_says_so(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(linear_cost, "MOST_REPEATS", 1 << 6)
+        with pytest.raises(TooShortToMeasure, match="grow the input"):
+            assert_scales_grown(lambda n: n, 1, lambda _n: None, most=1, clock=lambda: 0.0)
+
+    def test_on_the_cpu_clock_linear_work_passes_and_quadratic_work_fails(self) -> None:
+        assert_scales_grown(_linear, 1_000)
+        with pytest.raises(AssertionError, match="times as long"):
+            assert_scales_grown(_quadratic, 50, repeats=1)
+
+    def test_a_limit_a_quadratic_may_pass_is_refused(self) -> None:
+        with pytest.raises(AssertionError, match="larger factor"):
+            assert_scales_grown(_linear, 1_000, factor=2)
 
 
 def _by_round(drift: list[tuple[float, float]], jitter: list[float]) -> Callable[[int], float]:

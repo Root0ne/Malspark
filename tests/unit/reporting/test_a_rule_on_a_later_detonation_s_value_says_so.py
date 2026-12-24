@@ -80,13 +80,14 @@ def _digest(text: str) -> str:
 
 
 class TestOneDetonation:
-    # The drafts as 8fe0ba5db writes them for this report: a run with one
-    # detonation drafts the same bytes. The Sigma draft has no ``tags`` key
-    # since no technique names a value it selects (T-714).
+    # The drafts of this report: a run with one detonation drafts the same
+    # bytes. The Sigma draft has no ``tags`` key since no technique names a
+    # value it selects (T-714). The Suricata draft anchors each name (``dotprefix``,
+    # ``endswith``) and matches the URL's host whole.
     PINNED = {
         "yara": "096459f5f57d2b9299a8fcc16f56d485e47a43d751194b83509d897ca5c10873",
         "sigma": "e7d6d0681c9e435315aac28986751e9a1e8bcd8dff9fa2db55067d0b02a41df1",
-        "suricata": "77aaea61719764d944e57ddd15162679f9f41ba58e17b13c4f2035c981bfd840",
+        "suricata": "8e54bc278f58df18215febe386d178fca6da6736c7aa5e8e4916d28e1e53c467",
     }
 
     def test_every_draft_is_the_one_drafted_before(self) -> None:
@@ -239,4 +240,6 @@ class TestSeveralDetonations:
         rows = [_row("registry", "Registry key", key, "analysis", [D3])]
         (doc,) = [yaml.safe_load(r.body) for r in _drafted(rows) if r.kind == "sigma"]
         assert doc["logsource"]["category"] == "registry_event"
-        assert doc["description"].endswith(f"{key}: observed in {MARK_3}")
+        # A draft writes a hive by its full name, as every export does.
+        full = "HKEY_CURRENT_USER\\Software\\ExampleVendor7731"
+        assert doc["description"].endswith(f" {full}: observed in {MARK_3}")

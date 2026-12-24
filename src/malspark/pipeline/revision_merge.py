@@ -47,37 +47,70 @@ The identity is the claim block's place in the answer in force, counted from
 1: the number the mediator, the questions and every summary name a claim by.
 A revision whose every block writes a number, each of which either names a
 claim in force the block restates (below) or lies after the last one, is
-placed by those numbers. Any other revision is placed by what it states.
+placed by those numbers, unless a block writes another claim in force than
+the one its number names (below). Under its number a block also restates a
+claim when their sentences share four fifths of their words, the values they
+name aside: a short claim with one value corrected is that claim. Any other
+revision is placed by what it states.
 
 A revision block restates a claim in force when it states four fifths of the
 claim's content words, or at least half of the claim's values that are no
 mere small number (a value of three characters or more, or a technique id)
 with at least one of them strong (four characters or more, or a technique
-id), or a third of them with the claim's technique id; and when it states
-every address the claim's sentence names (``0x…`` of at least
-:data:`LEAST_ADDRESS`, or in a decompiler's name) that no other block of the
-revision states: the claim's subject. An address another block states is
-still in the answer; one no block states left it, and a block without it
-writes another claim, not this one. An address is stated by a ``0x…`` or a
-decompiler's name of at least :data:`LEAST_ADDRESS` (never a decimal) that
-equals it or differs from it by a multiple of 64 KiB, either way: a whole
-address and its offset under an image base are one address. A claim a block
-restates while an address of it is stated nowhere is carried beside that
-block, and the merge says so, naming the addresses
-(``ClaimEvidence.carried_beside``, :func:`beside_sentence`). One block
-restates a claim, or none does: values and words are never pooled over
-blocks, since a claim's helpers recurring across other claims of the
-revision say nothing of the claim itself. A claim that names no address is
-restated by one block on its words or values alone. A claim a blocking line
-of the round's mediation speaks to itself is asked no address either, unless
-an own reference of the revision's disputes speaks for it: the revision
-answers the line, so the block that restates it best replaces it
+id), or a third of them with the claim's technique id. A technique id alone
+identifies no claim: one that states no other such value is restated by its
+words, or by a block that names the id and one of the values the claim is
+about. Under the claim's own number the id and half of its words do; without
+the number they leave the claim beside the block, marked, and so does the id
+with fewer words under the number, where another block's number is confirmed
+(:func:`_by_number`). One block restates a
+claim, or none does: values and words are never pooled over blocks, since a
+claim's helpers recurring across other claims of the revision say nothing of
+the claim itself. What a claim is about are the values its sentence names
+(:func:`_subject`), read by the one reader of them
+(``claim_drops.claim_identity``): every address (``0x…`` of at least
+:data:`LEAST_ADDRESS`, or in a decompiler's name), host, network address,
+URL, path, file name, hash and quoted name. An address is stated by a
+``0x…`` or a decompiler's name of at least :data:`LEAST_ADDRESS` (never a
+decimal) that equals it or differs from it by a multiple of 64 KiB, either
+way: a whole address and its offset under an image base are one address.
+What a block without a number does to a claim it restates
+(:func:`_by_statement`):
+
+- one that writes another claim in force, and none of what tells this one
+  from it, is that claim's block and does nothing to this one
+  (:class:`_Siblings`), whichever way the revision is placed;
+- one that names all the claim is about replaces it, and so does one that
+  restates a claim about numbers alone or about no value. A path is named by
+  its file name too, where no other path of the claim, of the block or of
+  another claim it may write ends in that name;
+- one that names all but one value, and in its place one of the same kind
+  (a place on the network, a path or a file name, a quoted name, a hash)
+  that the claim does not name, corrects the claim: it replaces it, and the
+  merge records the old value and the new (:attr:`RevisionMerge.corrected`),
+  wherever else the old one still stands. Only where that is the one block that may correct
+  the claim, and the claim the one it may correct. A code address is no such
+  kind: a block with another address writes of another place in the code;
+- one that leaves out only values other blocks state, and names nothing the
+  claim does not, is the claim split over blocks, and replaces it;
+- any other leaves the claim in force beside it, and the merge says so,
+  naming the values (``ClaimEvidence.carried_beside``,
+  :func:`beside_sentence`): the two are shown as one claim in two versions,
+  never as two findings, as long as both stand.
+
+A claim a blocking line of the round's mediation speaks to itself is asked no
+value, unless an own reference of the revision's disputes speaks for it: the
+revision answers the line, so the block that restates it best replaces it
 (:func:`_answered_by_a_block`). Every other claim a line names keeps the
-address and subject tests above. A dispute item read as the author's
+tests above. A dispute item read as the author's
 withdrawal of that claim leaves it so answered; it has no other effect, and
 with no block restating the claim the claim stays in force. A revision
-placed by its numbers asks no block for the subject: the number names the
-claim.
+placed by its numbers asks no block for these values, nor does a block that
+writes a claim's number in a revision that numbers only some of its blocks:
+the number names the claim, and what the block changes is a correction. A
+claim the revision withdraws in the same answer is no other claim a block may
+write. A revision no claim can be read in, where claims are in force, leaves
+them in force but those it withdraws, and the merge says so.
 A revision that writes again or withdraws every claim in force merges
 nothing: it stands as written, as it always did.
 
@@ -97,8 +130,11 @@ from __future__ import annotations
 import bisect
 import functools
 import re
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from collections import Counter
+from collections.abc import Collection, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from itertools import chain, islice
+from types import MappingProxyType
 from typing import Any, NamedTuple
 
 from malspark.analysis.technique_ids import is_technique_id
@@ -106,12 +142,26 @@ from malspark.pipeline.claim_drops import (
     _DECOMPILER_NAME,
     _HEX,
     _IMAGE_BASE_ALIGNMENT,
+    HASH,
+    IN_PARTS,
+    LEAST_ADDRESS,
+    NAMED,
+    ON_THE_HOST,
+    ON_THE_NETWORK,
     _is_stated,
     _refanged,
     _searched,
-    claim_values,
+    _sought,
+    claim_identity,
     content_words,
     defanged,
+    file_names,
+    grouped_parts,
+    measured_values,
+    subject_kinds,
+    subject_values,
+    values_as_written,
+    words_beside_values,
 )
 from malspark.pipeline.debate_facts import (
     RANGE_NOT_READ,
@@ -132,7 +182,11 @@ from malspark.pipeline.retry_merge import (
     read_own_withdrawals,
     read_withdrawals,
 )
-from malspark.schemas.isr_models import carried_beside_marker
+from malspark.schemas.isr_models import (
+    carried_beside_marker,
+    carried_beside_number,
+    revision_name,
+)
 
 # The share of a claim's values the revision must state to write it again.
 RESTATED_SHARE = 0.5
@@ -150,9 +204,12 @@ STRONG_LENGTH = 4
 # The share of a claim's values one block of a validation retry must state
 # for the claim to be read as written again in other words, not left out.
 REWRITTEN_SHARE = 2 / 3
-# A hex value this large or larger is an address a claim names, the floor the
-# validation reads a routine's address by; below it, a key, a flag or a count.
-LEAST_ADDRESS = 0x100
+
+# The claims or blocks a claim that holds no value is read against, those that
+# share its rarest words: past this many, nothing is said to write it again.
+_NEAR_READ = 64
+# The characters a quoted value is looked up by.
+_VALUE_KEY_LENGTH = 4
 
 # One line of the round's mediation that named a claim: its number (from 1)
 # and whether it blocks.
@@ -166,9 +223,42 @@ class _Block:
     number: int
     claims: list[Any] = field(default_factory=list)
 
-    @property
+    @functools.cached_property
     def sentence(self) -> str:
         return " ".join(str(getattr(self.claims[0], "claim", "") or "").split())
+
+    # Read once each, at the first question, when the block is whole: a merge
+    # asks them once per pair of claims.
+
+    @functools.cached_property
+    def words(self) -> frozenset[str]:
+        """:func:`_words` of the sentence."""
+        return _words(self.sentence)
+
+    @functools.cached_property
+    def counted(self) -> frozenset[str]:
+        """:func:`_counted_values`."""
+        return _counted_values(self)
+
+    @functools.cached_property
+    def subject(self) -> Mapping[str, str]:
+        """:func:`_subject` of the sentence."""
+        return _subject(self.sentence)
+
+    @functools.cached_property
+    def kinds(self) -> Mapping[str, str]:
+        """``claim_drops.subject_kinds`` of the sentence."""
+        return subject_kinds(self.sentence)
+
+    @functools.cached_property
+    def file_names(self) -> Mapping[str, str]:
+        """``claim_drops.file_names`` of the sentence."""
+        return file_names(self.sentence)
+
+    @functools.cached_property
+    def identity(self) -> Mapping[str, str]:
+        """:func:`_identity` of the sentence."""
+        return self.subject or _identity(self.sentence)
 
 
 def _blocks(claims: Sequence[Any]) -> list[_Block]:
@@ -203,7 +293,7 @@ def _counted_values(block: _Block) -> frozenset[str]:
     """The values a claim states that a restatement is measured by: no small numbers."""
     values: set[str] = set()
     for claim in block.claims:
-        values |= claim_values(
+        values |= measured_values(
             str(getattr(claim, "claim", "") or ""), getattr(claim, "technique_id", None) or ""
         )
     return frozenset(v for v in values if is_technique_id(v) or len(v) >= TRIVIAL_LENGTH)
@@ -220,13 +310,39 @@ class _Reading:
     ``highest`` is, per offset in 64 KiB, the highest address a decompiler's
     name in the block holds there: a number is stated by a name that holds
     it under an image base when that name is higher, so one lookup answers
-    what ``claim_drops._is_stated`` asks of every name.
+    what ``claim_drops._is_stated`` asks of every name. ``sentence`` is the
+    block's sentence, ``noted`` what its heading's note states, and ``names``
+    the claim in force its number names where the revision numbers only some
+    of its blocks (:func:`_partly_numbered`); ``adds`` says there that its
+    number lies past the last claim in force, so it writes a new one, and
+    ``near`` is the claim its number names that it states in too few words to
+    replace it (:class:`_Numbered`).
     """
 
     searched: Any
     words: frozenset[str]
     techniques: frozenset[str]
     highest: Mapping[int, int] = field(default_factory=dict)
+    sentence: str = ""
+    noted: Any = None
+    names: int | None = None
+    adds: bool = False
+    near: int | None = None
+
+    @functools.cached_property
+    def subject(self) -> Mapping[str, str]:
+        """:func:`_subject` of the block's sentence."""
+        return _subject(self.sentence)
+
+    @functools.cached_property
+    def kinds(self) -> Mapping[str, str]:
+        """``claim_drops.subject_kinds`` of the block's sentence."""
+        return subject_kinds(self.sentence)
+
+    @functools.cached_property
+    def file_names(self) -> Mapping[str, str]:
+        """``claim_drops.file_names`` of the block's sentence."""
+        return file_names(self.sentence)
 
 
 def _reading(searched: Any, words: frozenset[str], techniques: frozenset[str]) -> _Reading:
@@ -238,15 +354,24 @@ def _reading(searched: Any, words: frozenset[str], techniques: frozenset[str]) -
     return _Reading(searched=searched, words=words, techniques=techniques, highest=highest)
 
 
+def _words(text: str) -> frozenset[str]:
+    """The content words of ``text``, a defanged host read as the host."""
+    return content_words(_refanged(text))
+
+
 def _read(block: _Block) -> _Reading:
     text = _text_of(block)
-    return _reading(_searched(text), content_words(text), _techniques(block))
+    note = str(getattr(block.claims[0], "heading_note", "") or "")
+    return replace(
+        _reading(_searched(text), _words(text), _techniques(block)),
+        sentence=block.sentence,
+        noted=_searched(note) if note else None,
+    )
 
 
 def _is_stated_in(value: str, reading: _Reading) -> bool:
     """``claim_drops._is_stated`` of ``value`` in ``reading``, a number in one lookup."""
-    if re.fullmatch(r"0x[0-9a-f]+", value) or value.isdecimal():
-        number = int(value, 16) if value.startswith("0x") else int(value)
+    if (number := _sought(value).number) is not None:
         if number in reading.searched.numbers:
             return True
         return reading.highest.get(number % _IMAGE_BASE_ALIGNMENT, -1) > number
@@ -257,21 +382,221 @@ def _stated(values: frozenset[str], reading: _Reading) -> set[str]:
     return {v for v in values if _is_stated_in(v, reading)}
 
 
-def _block_restates(earlier: _Block, reading: _Reading) -> bool:
-    """Whether one revision block, read as ``reading``, writes ``earlier`` again."""
-    words = content_words(earlier.sentence)
+def _identifies(values: Collection[str]) -> bool:
+    """Whether a value of ``values`` may identify a claim: a technique id alone never does."""
+    return any(not is_technique_id(value) for value in values)
+
+
+def _by_file_name(earlier: _Block, value: str, reading: _Reading) -> bool:
+    """Whether the block writes ``value``, a path ``earlier`` names, by its file name alone.
+
+    The same value written shorter: the block names the file, and no path that
+    ends in that name, and the claim names no second path that does.
+    """
+    name = earlier.file_names.get(value)
+    return (
+        name is not None
+        and name in reading.subject
+        and name not in reading.file_names.values()
+        and list(earlier.file_names.values()).count(name) == 1
+    )
+
+
+def _left_out(earlier: _Block, reading: _Reading) -> dict[str, str]:
+    """What ``earlier`` is about that the block does not state: ``{value: as written}``."""
+    return {
+        value: written
+        for value, written in earlier.subject.items()
+        if not _says(value, reading) and not _by_file_name(earlier, value, reading)
+    }
+
+
+def _block_restates(earlier: _Block, reading: _Reading, by_id: bool = False) -> bool:
+    """Whether one revision block, read as ``reading``, writes ``earlier`` again.
+
+    A claim whose one counted value is its technique id is written again by
+    its words, or by a block that states a value it is about beside the id: an
+    id identifies no claim. ``by_id`` takes the id as enough, for a reader that
+    only keeps a claim by it.
+    """
+    words = earlier.words
     if words and len(words & reading.words) / len(words) >= WORDED_SHARE:
         return True
-    values = _counted_values(earlier)
+    values = earlier.counted
     if not values:
         return False
     got = _stated(values, reading)
     if not any(_strong(v) for v in got):
         return False
+    if (
+        not by_id
+        and not _identifies(values)
+        and len(_left_out(earlier, reading)) == len(earlier.subject)
+    ):
+        return False
     share = len(got) / len(values)
     if share >= RESTATED_SHARE:
         return True
     return share >= CORRECTED_SHARE and bool(_techniques(earlier) & reading.techniques)
+
+
+def _rarest(words: frozenset[str], held_by: Mapping[str, Sequence[int]]) -> list[str]:
+    """The words of ``words`` of which any text that states four fifths of them states one.
+
+    Those the fewest texts hold (``held_by``), as many as may be missing and
+    one more.
+    """
+    may_miss = len(words) - next(
+        n for n in range(len(words) + 1) if n >= WORDED_SHARE * len(words) - 1e-9
+    )
+    return sorted(words, key=lambda word: (len(held_by.get(word, ())), word))[: may_miss + 1]
+
+
+def _lookup_key(value: str) -> str | int | None:
+    """What a text that states ``value`` holds in every case, or ``None`` where nothing is sure.
+
+    An id, a number as its offset in 64 KiB, or the first characters of a
+    name as it is searched for (``claim_drops._sought``).
+    """
+    sought = _sought(value)
+    if sought.technique:
+        return value
+    for number in (sought.number, sought.address):
+        if number is not None:
+            return number % _IMAGE_BASE_ALIGNMENT
+    text = sought.hash or sought.text
+    return text[:_VALUE_KEY_LENGTH] if len(text) >= _VALUE_KEY_LENGTH else None
+
+
+class Rewritings:
+    """The blocks of a retry that write a first answer's claims again, each read once.
+
+    ``others`` are the claims of the first answer the retry still states: a
+    block that holds one is that claim's. The claims a block may hold, and the
+    blocks that may write a claim that holds no value, are found by the words
+    and values they would have to share, so an answer of many claims is not
+    read against itself claim by claim.
+    """
+
+    def __init__(self, retried: Any, others: Sequence[Any] = ()) -> None:
+        self._read = [
+            (block, _read(block)) for block in _blocks(list(getattr(retried, "claims", None) or []))
+        ]
+        self._held = [_Block(number=0, claims=[other]) for other in others]
+        self._holds: dict[int, bool] = {}
+
+    @functools.cached_property
+    def _worded(self) -> Mapping[str, Sequence[int]]:
+        """The blocks that hold each content word, by place."""
+        out: dict[str, list[int]] = {}
+        for at, (_block, reading) in enumerate(self._read):
+            for word in reading.words:
+                out.setdefault(word, []).append(at)
+        return out
+
+    @functools.cached_property
+    def _written(self) -> Mapping[str, Sequence[int]]:
+        """The blocks that write each sentence, by place."""
+        out: dict[str, list[int]] = {}
+        for at, (block, _reading) in enumerate(self._read):
+            out.setdefault(block.sentence, []).append(at)
+        return out
+
+    @functools.cached_property
+    def _others(self) -> tuple[Mapping[str | int | None, Sequence[int]], Mapping[str, list[int]]]:
+        """The other claims by a value, and by a word, a block that writes them holds."""
+        valued: dict[str | int | None, list[int]] = {}
+        worded: dict[str, list[int]] = {}
+        for at, other in enumerate(self._held):
+            for key in {_lookup_key(value) for value in other.counted if _strong(value)}:
+                valued.setdefault(key, []).append(at)
+            for word in _rarest(other.words, self._worded):
+                worded.setdefault(word, []).append(at)
+        return valued, worded
+
+    def _near(self, reading: _Reading) -> Iterator[int]:
+        """The other claims the block may write, each once: no other is one it writes."""
+        valued, worded = self._others
+        folded = reading.searched.folded
+        keys = {
+            None,
+            *reading.techniques,
+            *reading.searched.techniques,
+            *(number % _IMAGE_BASE_ALIGNMENT for number in reading.searched.numbers),
+            *(folded[i : i + _VALUE_KEY_LENGTH] for i in range(len(folded))),
+        }
+        seen: set[int] = set()
+        for held in chain(
+            (valued.get(key, ()) for key in keys), (worded.get(word, ()) for word in reading.words)
+        ):
+            for at in held:
+                if at not in seen:
+                    seen.add(at)
+                    yield at
+
+    def _holds_another(self, at: int, most: int | None = None) -> bool:
+        """Whether block ``at`` writes one of the other claims, or may write over ``most``."""
+        if at not in self._holds:
+            reading = self._read[at][1]
+            near = list(islice(self._near(reading), None if most is None else most + 1))
+            if most is not None and len(near) > most:
+                return True
+            self._holds[at] = any(_block_restates(self._held[i], reading) for i in near)
+        return self._holds[at]
+
+    def _candidates(self, earlier: _Block) -> Sequence[int]:
+        """The blocks that may write ``earlier``, which holds no value; none where too many may."""
+        found = set(self._written.get(earlier.sentence, ()))
+        for word in _rarest(earlier.words, self._worded):
+            found.update(islice(self._worded.get(word, ()), _NEAR_READ + 1))
+            if len(found) > _NEAR_READ:
+                return ()
+        return sorted(found)
+
+    def states(self, claim: Any) -> bool:
+        """Whether a block states a claim that no value identifies, in its words, whatever it adds.
+
+        Four fifths of the claim's content words in one block that is no
+        other claim's: such a claim has not left the answer.
+        """
+        earlier = _Block(number=0, claims=[claim])
+        return any(
+            _worded(earlier, self._read[at][1]) and not self._holds_another(at, _NEAR_READ)
+            for at in self._candidates(earlier)
+        )
+
+    def of(self, claim: Any) -> int | None:
+        """The block that writes ``claim`` again and nothing else (:func:`rewritten_in`)."""
+        earlier = _Block(number=0, claims=[claim])
+        words = earlier.words
+        values = earlier.counted
+        ids = _entry_ids(_text_of(earlier))
+        whole = _read(earlier)
+        found: int | None = None
+        valued = _identifies(values)
+        for at in range(len(self._read)) if valued else self._candidates(earlier):
+            block, reading = self._read[at]
+            got = _stated(values, reading) if values else set()
+            if not (
+                block.sentence == earlier.sentence
+                or (words and len(words & reading.words) / len(words) >= WORDED_SHARE)
+                or (
+                    valued
+                    and any(_strong(v) for v in got)
+                    and len(got) / len(values) >= REWRITTEN_SHARE
+                )
+            ):
+                continue
+            if not block.counted <= values or not _entry_ids(_text_of(block)) <= ids:
+                continue
+            if not all(_says(value, whole) for value in subject_values(block.sentence)):
+                continue
+            if self._holds_another(at, None if valued else _NEAR_READ):
+                continue
+            if found is not None:
+                return None
+            found = block.number
+        return found
 
 
 def rewritten_in(claim: Any, retried: Any, others: Sequence[Any] = ()) -> int | None:
@@ -280,33 +605,15 @@ def rewritten_in(claim: Any, retried: Any, others: Sequence[Any] = ()) -> int | 
     The block, counted from 1, that writes the claim's sentence as it is, or
     the one block that states four fifths of the claim's content words, or
     two thirds of its values that are no mere small number with at least one
-    of them strong. It must also add nothing: every value and every ledger
-    id it writes is one of the claim's. And it must write again none of
-    ``others`` (the first answer's claims the retry still states): a block
-    that holds another claim is that claim's. Two blocks that both qualify
-    are no answer.
+    of them strong and one no technique id. It must also add nothing: every
+    value and every ledger id it writes is one of the claim's, and so is every
+    host, path and name (``claim_drops.subject_values``). And it must write
+    again none of ``others`` (the first answer's claims the retry still
+    states): a block that holds another claim is that claim's. Two blocks that
+    both qualify are no answer. For more than one claim of an answer,
+    :class:`Rewritings` reads the retry once.
     """
-    earlier = _Block(number=0, claims=[claim])
-    words = content_words(earlier.sentence)
-    values = _counted_values(earlier)
-    ids = _entry_ids(_text_of(earlier))
-    held = [_Block(number=0, claims=[other]) for other in others]
-    found: list[int] = []
-    for block in _blocks(list(getattr(retried, "claims", None) or [])):
-        reading = _read(block)
-        got = _stated(values, reading) if values else set()
-        if not (
-            block.sentence == earlier.sentence
-            or (words and len(words & reading.words) / len(words) >= WORDED_SHARE)
-            or (any(_strong(v) for v in got) and len(got) / len(values) >= REWRITTEN_SHARE)
-        ):
-            continue
-        if not _counted_values(block) <= values or not _entry_ids(_text_of(block)) <= ids:
-            continue
-        if any(_block_restates(other, reading) for other in held):
-            continue
-        found.append(block.number)
-    return found[0] if len(found) == 1 else None
+    return Rewritings(retried, others).of(claim)
 
 
 def _entry_ids(text: str) -> frozenset[str]:
@@ -339,29 +646,279 @@ def _stated_addresses(revision: Sequence[_Block]) -> frozenset[int]:
     return frozenset(a % _IMAGE_BASE_ALIGNMENT for a in _hex_addresses(text))
 
 
-def _subject_left_out(earlier: _Block, stated: frozenset[int]) -> tuple[int, ...]:
-    """Each address ``earlier`` names that no block of the revision states, in order.
+def _subject(sentence: str) -> Mapping[str, str]:
+    """What a claim's sentence is about: ``{value: as a record writes it}``, sorted.
 
-    ``stated`` is :func:`_stated_addresses` of the revision. The one block
-    that restates the claim must state each address no other block states;
-    one that no block states is in none, so no block restates the claim.
+    Every address its sentence names, and every host, network address, URL,
+    path, file name, hash and quoted name (``claim_drops.subject_values``).
     """
-    return tuple(
-        a
-        for a in sorted(_hex_addresses(earlier.sentence))
-        if a % _IMAGE_BASE_ALIGNMENT not in stated
+    found = {f"0x{a:x}": f"0x{a:x}" for a in sorted(_hex_addresses(sentence))}
+    found.update(subject_values(sentence))
+    return found
+
+
+def _identity(sentence: str) -> Mapping[str, str]:
+    """What tells a claim's sentence from another's: :func:`_subject`, or its numbers.
+
+    The numbers only in a sentence that names nothing else.
+    """
+    return _subject(sentence) or {n: n for n in sorted(claim_identity(sentence).numbers)}
+
+
+def _says(value: str, reading: _Reading) -> bool:
+    """Whether a block or its heading's note states ``value``, an address under any base."""
+    sought = _sought(value)
+    if sought.hexadecimal and (address := sought.number or 0) >= LEAST_ADDRESS:
+        return any(
+            address % _IMAGE_BASE_ALIGNMENT in searched.offsets
+            for searched in (reading.searched, reading.noted)
+            if searched is not None
+        )
+    return _is_stated_in(value, reading) or (
+        reading.noted is not None and _is_stated(value, reading.noted)
     )
 
 
-def _restated(earlier: _Block, readings: Sequence[_Reading]) -> int | None:
-    """The first revision block that restates ``earlier`` by itself, or ``None``.
+@dataclass(frozen=True)
+class _Change:
+    """What a block that restates a claim changes in it.
 
-    Never values pooled over blocks.
+    ``left`` is what the claim is about (:func:`_subject`) that the block does
+    not state (:func:`_left_out`), ``new`` what the block's sentence is about
+    that the claim does not state, each ``{value: as written}``. ``pairs`` are
+    the values left out and the new ones, as written, per kind both have
+    (``claim_drops.subject_kinds``): a code address is of none, and a quoted
+    name is of one with no path or file name, nor with a list that holds one.
     """
-    for index, reading in enumerate(readings):
-        if _block_restates(earlier, reading):
-            return index
+
+    left: Mapping[str, str]
+    new: Mapping[str, str]
+    pairs: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = ()
+
+    @property
+    def corrects(self) -> bool:
+        """Whether the block names all but one value, and one of its kind in its place."""
+        return len(self.left) == 1 and [len(new) for _left, new in self.pairs] == [1]
+
+
+def _change(
+    earlier: _Block,
+    whole: _Reading,
+    reading: _Reading,
+    doubted: Mapping[str, str] = MappingProxyType({}),
+) -> _Change:
+    """What the block read as ``reading`` changes in ``earlier``, itself read as ``whole``.
+
+    ``doubted`` are values the block does not state for certain
+    (:meth:`_Siblings.name_doubted`): it leaves them out.
+    """
+    left = {**_left_out(earlier, reading), **doubted}
+    new = {v: w for v, w in reading.subject.items() if not _says(v, whole)}
+    pairs = []
+    if left and new:
+        was, now = earlier.kinds, reading.kinds
+        for kinds in ((ON_THE_NETWORK,), (ON_THE_HOST, NAMED, IN_PARTS), (HASH,)):
+            old = {v: w for v, w in left.items() if was.get(v) in kinds}
+            put = {v: w for v, w in new.items() if now.get(v) in kinds}
+            if old and {was[v] for v in old} == {now[v] for v in put}:
+                pairs.append((tuple(old.values()), tuple(put.values())))
+    return _Change(left=left, new=new, pairs=tuple(pairs))
+
+
+def _held_elsewhere(
+    left: Mapping[str, str], stated: frozenset[int], readings: Sequence[_Reading]
+) -> bool:
+    """Whether a block of the revision states each value of ``left``.
+
+    ``stated`` is :func:`_stated_addresses` of the revision, ``readings`` its
+    blocks.
+    """
+    for value in left:
+        address = int(value, 16) if re.fullmatch(r"0x[0-9a-f]+", value) else 0
+        if address >= LEAST_ADDRESS:
+            if address % _IMAGE_BASE_ALIGNMENT not in stated:
+                return False
+        elif not any(_says(value, reading) for reading in readings):
+            return False
+    return True
+
+
+def _value_key(value: str) -> str:
+    """An identity value as two claims share it: an address as its offset in 64 KiB."""
+    if re.fullmatch(r"0x[0-9a-f]+", value) and (address := int(value, 16)) >= LEAST_ADDRESS:
+        return f"0x{address % _IMAGE_BASE_ALIGNMENT:x} "
+    return value
+
+
+class _Siblings:
+    """Which claim in force a block of a revision writes when it does not write the one asked of.
+
+    A block writes a claim when it is that claim's sentence, or restates it
+    and names all it is about (:func:`_identity`). Two claims of one shape
+    ("beacons to <host>", one host each) share most of their words: the block
+    that writes one of them says nothing of the other. The claims a block may
+    write are found by a value its sentence names, so a block is read against
+    those alone.
+    """
+
+    def __init__(self, first: Sequence[_Block], readings: Sequence[_Reading]) -> None:
+        self._first = first
+        self._readings = readings
+        self._sentences: dict[str, _Block] = {}
+        for block in first:
+            self._sentences.setdefault(block.sentence, block)
+        self._holders: dict[str, list[_Block]] | None = None
+        self._by_name: dict[str, list[tuple[str, _Block]]] | None = None
+        self._written: dict[int, list[_Block]] = {}
+
+    def _written_by(self, index: int) -> list[_Block]:
+        """The claims in force block ``index`` writes, by the values its sentence names."""
+        if self._holders is None:
+            self._holders = {}
+            for block in self._first:
+                for key in {_value_key(value) for value in block.identity}:
+                    self._holders.setdefault(key, []).append(block)
+        if index not in self._written:
+            reading = self._readings[index]
+            named = {_value_key(value) for value in _identity(reading.sentence)}
+            near = {b.number: b for key in named for b in self._holders.get(key, ())}
+            self._written[index] = [
+                block
+                for _number, block in sorted(near.items())
+                if {_value_key(value) for value in block.identity} <= named
+                and _block_restates(block, reading)
+            ]
+        return self._written[index]
+
+    def name_doubted(self, earlier: _Block, index: int) -> dict[str, str]:
+        """The paths of ``earlier`` block ``index`` writes by a file name that may mean another's.
+
+        ``{path: as written}`` of each such path (:func:`_by_file_name`) where
+        another claim in force the block restates names another path that ends
+        in the same name: the block does not say which of the two it writes.
+        """
+        reading = self._readings[index]
+        found: dict[str, str] = {}
+        for value, written in earlier.subject.items():
+            if _says(value, reading) or not _by_file_name(earlier, value, reading):
+                continue
+            if self._by_name is None:
+                self._by_name = {}
+                for block in self._first:
+                    for path, name in block.file_names.items():
+                        self._by_name.setdefault(name, []).append((path, block))
+            if any(
+                path != value and block is not earlier and _block_restates(block, reading)
+                for path, block in self._by_name[earlier.file_names[value]]
+            ):
+                found[value] = written
+        return found
+
+    def another(self, earlier: _Block, index: int) -> int | None:
+        """The claim in force block ``index`` writes and not ``earlier``, by number, or ``None``.
+
+        It writes that other claim, and states nothing ``earlier`` is about
+        that the other is not; or, where ``earlier`` is about nothing the
+        other is not, it is the other's own sentence and holds too few of
+        ``earlier``'s words.
+        """
+        reading = self._readings[index]
+        if earlier.sentence == reading.sentence:
+            return None
+        unsaid = [value for value in earlier.identity if not _says(value, reading)]
+        same = self._sentences.get(reading.sentence)
+        if not unsaid:
+            exact = same is not None and not _worded(earlier, reading)
+            return same.number if same is not None and exact else None
+        others = [same] if same is not None else []
+        for other in [*others, *self._written_by(index)]:
+            if other.number == earlier.number:
+                continue
+            held = {_value_key(value) for value in other.identity}
+            apart = [value for value in earlier.identity if _value_key(value) not in held]
+            if apart and all(value in unsaid for value in apart):
+                return other.number
+        return None
+
+
+def written_under_another_number(
+    in_force: Sequence[Any],
+    blocks: Sequence[tuple[int, Sequence[Any]]],
+    withdrawn: Collection[int] = (),
+) -> tuple[int, int] | None:
+    """The first of ``blocks`` whose number names one claim and whose sentence writes another.
+
+    ``blocks`` are ``(the number it wrote, its claims)``, ``in_force`` the
+    claims the numbers name. ``(the number written, the number of the claim the
+    block writes)`` (:class:`_Siblings`), or ``None`` when no block does. A
+    claim ``withdrawn`` in the same answer is no claim a block writes.
+    """
+    first = _blocks(in_force)
+    by_number = {block.number: block for block in first}
+    readings = [_read(_Block(number=number, claims=list(claims))) for number, claims in blocks]
+    siblings = _Siblings([b for b in first if b.number not in withdrawn], readings)
+    for index, (number, _claims) in enumerate(blocks):
+        earlier = by_number.get(number)
+        other = None if earlier is None else siblings.another(earlier, index)
+        if other is not None:
+            return number, other
     return None
+
+
+def _worded(earlier: _Block, reading: _Reading) -> bool:
+    """Whether the block states four fifths of ``earlier``'s content words."""
+    words = earlier.words
+    return bool(words) and len(words & reading.words) / len(words) >= WORDED_SHARE
+
+
+def _share_of_words(earlier: _Block, reading: _Reading) -> float:
+    """The share of ``earlier``'s content words the block states."""
+    words = earlier.words
+    return len(words & reading.words) / len(words) if words else 0.0
+
+
+def _by_id_alone(earlier: _Block, reading: _Reading) -> bool:
+    """Whether the block states a technique id of ``earlier``, which counts no other value."""
+    values = earlier.counted
+    return bool(values) and not _identifies(values) and bool(_stated(values, reading))
+
+
+def _half_worded(earlier: _Block, reading: _Reading) -> bool:
+    """Whether the block states a technique id and half of the content words of ``earlier``.
+
+    Asked only of a claim that states no other value (:func:`_by_id_alone`).
+    Under the claim's own number the block is that claim; without one it is
+    likely a later wording of it, and is named beside it.
+    """
+    return _by_id_alone(earlier, reading) and _share_of_words(earlier, reading) >= RESTATED_SHARE
+
+
+def _same_but_for_values(earlier: _Block, reading: _Reading) -> bool:
+    """Whether the two sentences share four fifths of their words, the values they name aside.
+
+    Read either way, so a longer sentence is not the shorter one it holds.
+    Two sentences of values alone share no word and are not one.
+    """
+    was = words_beside_values(earlier.sentence)
+    now = words_beside_values(reading.sentence)
+    shared = len(was & now)
+    return bool(shared) and shared / max(len(was), len(now)) >= WORDED_SHARE
+
+
+def _restating(
+    earlier: _Block, readings: Sequence[_Reading], siblings: _Siblings | None = None
+) -> list[int]:
+    """The revision blocks that restate ``earlier``, each by itself, in order.
+
+    Never values pooled over blocks, and never a block that writes another
+    claim in force (``siblings``).
+    """
+    return [
+        index
+        for index, reading in enumerate(readings)
+        if _block_restates(earlier, reading)
+        and (siblings is None or siblings.another(earlier, index) is None)
+    ]
 
 
 def _share(earlier: _Block, reading: _Reading) -> float:
@@ -370,21 +927,26 @@ def _share(earlier: _Block, reading: _Reading) -> float:
     The share of its content words and the share of its values, the two
     measures :func:`_block_restates` reads, values as it counts them.
     """
-    words = content_words(earlier.sentence)
+    words = earlier.words
     worded = len(words & reading.words) / len(words) if words else 0.0
-    values = _counted_values(earlier)
+    values = earlier.counted
     valued = len(_stated(values, reading)) / len(values) if values else 0.0
     return max(worded, valued)
 
 
-def _restated_best(earlier: _Block, readings: Sequence[_Reading]) -> int | None:
+def _restated_best(
+    earlier: _Block, readings: Sequence[_Reading], siblings: _Siblings | None = None
+) -> int | None:
     """The revision block that restates ``earlier`` best (:func:`_share`), or ``None``.
 
-    The first such block on a tie.
+    The first such block on a tie, and never one that writes another claim in
+    force (``siblings``).
     """
     best: tuple[float, int] | None = None
     for index, reading in enumerate(readings):
         if not _block_restates(earlier, reading):
+            continue
+        if siblings is not None and siblings.another(earlier, index) is not None:
             continue
         share = _share(earlier, reading)
         if best is None or share > best[0]:
@@ -432,14 +994,12 @@ class _DisputesRead:
 
     @functools.cached_property
     def readings(self) -> tuple[_Reading, ...]:
-        return tuple(
-            _reading(_searched(item), content_words(item), frozenset()) for item in self.items
-        )
+        return tuple(_reading(_searched(item), _words(item), frozenset()) for item in self.items)
 
     def refer_to(self, block: _Block) -> bool:
         """Whether an item writes the claim's number or restates it."""
         return block.number in self.numbers or any(
-            _block_restates(block, reading) for reading in self.readings
+            _block_restates(block, reading, by_id=True) for reading in self.readings
         )
 
 
@@ -548,14 +1108,26 @@ class RevisionMerge:
     text may name a claim by, its number in the merged answer)``
     (:func:`_numbering`, :func:`numbering_key`); ``beside`` ``(number,
     sentence, its number in the merged answer of the block that states it
-    again, the addresses that block leaves out)`` per claim carried only
-    because the one block that restates it states an address of it nowhere;
+    again, the values that block leaves out)`` per claim carried only
+    because the block that restates it lacks a value of it
+    (:func:`_by_statement`); ``corrected`` ``(number, sentence, its number in
+    the answer that stands of the block that replaces it, the old values, the
+    new ones)`` per claim replaced by a block that names another value of the
+    same kind in place of one of its own (:func:`_corrections`);
+    ``unnamed`` ``(number, the values)`` per claim replaced by a block that
+    leaves out values still stated elsewhere, no correction;
     ``restated_by`` ``(number, its number in the answer that stands of the
     block that replaces it)`` per claim in ``replaced``, also where that
     block stands at another claim's place (:func:`_restated_best`);
     ``held_unread`` ``(number, sentence, blocking lines, why)`` per claim the
     line rule would have withdrawn, carried with its lines because the
-    revision began a claim the platform did not read (:func:`claims_left_unread`).
+    revision began a claim the platform did not read (:func:`claims_left_unread`);
+    ``no_claim_read`` whether no claim could be read in the revision, so the
+    answer in force stands but for what it withdrew;
+    ``set_aside`` ``(number, sentence, reason)`` per claim in force the
+    revision both withdrew and wrote again: it stands as written again;
+    ``not_in_force`` ``(first, last, reason)`` per number or range a
+    ``WITHDRAW`` line names that the answer in force does not hold.
     """
 
     merged: Any | None = None
@@ -576,38 +1148,96 @@ class RevisionMerge:
     beside: tuple[tuple[int, str, int, tuple[str, ...]], ...] = ()
     restated_by: tuple[tuple[int, int], ...] = ()
     held_unread: tuple[tuple[int, str, tuple[int, ...], str], ...] = ()
+    corrected: tuple[tuple[int, str, int, tuple[str, ...], tuple[str, ...]], ...] = ()
+    unnamed: tuple[tuple[int, tuple[str, ...]], ...] = ()
+    no_claim_read: bool = False
+    set_aside: tuple[tuple[int, str, str], ...] = ()
+    not_in_force: tuple[tuple[str, str, str], ...] = ()
+
+    def _folded(self) -> list[tuple[int, list[int]]]:
+        """``(claim of the answer that stands, the claims in force it alone writes again)``.
+
+        Only where one claim replaces two or more: a claim that replaces one
+        is that claim again.
+        """
+        groups: dict[int, list[int]] = {}
+        for number, now in self.restated_by:
+            groups.setdefault(now, []).append(number)
+        return [(now, numbers) for now, numbers in sorted(groups.items()) if len(numbers) > 1]
+
+    def _merge_sentence(self, whose: str) -> str:
+        """The sentence that counts the merge of ``whose`` revision, or ``""`` where none carries.
+
+        A revision no claim could be read in says that, whatever it carries.
+        """
+        unread = (
+            f" {self.unread} line(s) that withdraw were not read exactly." if self.unread else ""
+        )
+        stand = _spans([n for n, _s in self.carried])
+        if self.no_claim_read:
+            return (
+                f"{whose} holds no claim the platform could read: it withdrew "
+                f"{len(self.withdrawn)} of the {self.before} claim(s) in force"
+                + (f", and the others stand (claims {stand})." if stand else ".")
+                + unread
+            )
+        if not self.carried:
+            return ""
+        how = "their numbers" if self.placed_by == "number" else "what they state"
+        ruled = (
+            f" and {len(self.withdrawn_by_rule)} were withdrawn by rule"
+            if self.withdrawn_by_rule
+            else ""
+        )
+        return (
+            f"{whose} wrote {self.after - len(self.carried)} "
+            f"claim(s) against {self.before} in force: by {how}, they restate "
+            f"{len(self.replaced)} of those and add {self.added}; it withdrew "
+            f"{len(self.withdrawn)}{ruled}, and the other {len(self.carried)} stand carried "
+            f"forward unchanged (claims {stand} of its answer in force).{unread}"
+        )
 
     def sentences(self, name: str, revision_round: int) -> list[str]:
         """The run summary's sentences: the merge, each withdrawal, each unplaced reference."""
         out: list[str] = []
         r = int(revision_round)
-        if self.carried:
-            how = "their numbers" if self.placed_by == "number" else "what they state"
-            ruled = (
-                f" and {len(self.withdrawn_by_rule)} were withdrawn by rule"
-                if self.withdrawn_by_rule
-                else ""
-            )
+        whose = f"The {name} analyst's {revision_name(r)}"
+        if counted := self._merge_sentence(whose):
+            out.append(counted)
+        for now, numbers in self._folded():
             out.append(
-                f"The {name} analyst's round-{r} revision wrote {self.after - len(self.carried)} "
-                f"claim(s) against {self.before} in force: by {how}, they restate "
-                f"{len(self.replaced)} of those and add {self.added}; it withdrew "
-                f"{len(self.withdrawn)}{ruled}, and the other {len(self.carried)} stand carried "
-                f"forward unchanged (claims {_spans([n for n, _s in self.carried])} of its "
-                "answer in force)."
-                + (
-                    f" {self.unread} line(s) that withdraw were not read exactly."
-                    if self.unread
-                    else ""
-                )
+                f"{whose} writes claims {_spans(numbers)} of its "
+                f"answer in force again in one claim, claim {now} of the answer that stands."
             )
+        for number, sentence, now, was, new in self.corrected:
+            out.append(corrected_sentence(name, r, number, sentence, now, was, new))
+        if self.unnamed:
+            out.append(unnamed_sentence(name, r, self.unnamed))
         for number, sentence, reason in self.withdrawn:
             out.append(
                 defanged(
-                    f"The {name} analyst's round-{r} revision withdrew claim {number} "
+                    f"{whose} withdrew claim {number} "
                     f'("{sentence}")'
                     + (f": {reason.rstrip('.')}" if reason else " and gave no reason")
                     + "."
+                )
+            )
+        for number, sentence, reason in self.set_aside:
+            out.append(
+                defanged(
+                    f'{whose} withdrew claim {number} ("{sentence}")'
+                    + (f" ({reason.rstrip('.')})" if reason else "")
+                    + " and wrote it again: the claim written again stands and the withdrawal "
+                    "is set aside."
+                )
+            )
+        for low, high, reason in self.not_in_force:
+            which = f"claim {low}" if low == high else f"claims {low}-{high}"
+            out.append(
+                defanged(
+                    f"{whose} withdrew {which}, which its answer in force does not hold"
+                    + (f": {reason.rstrip('.')}" if reason else "")
+                    + "; nothing is taken out for it."
                 )
             )
         for number, sentence, reason in self.withdrawn_by_rule:
@@ -635,7 +1265,7 @@ def held_unread_sentence(
     """
     return defanged(
         f'Claim {int(number)} of the {name} analyst\'s answer in force ("{sentence}") is carried '
-        f"with blocking line {_lines(lines)}: the round-{int(revision_round)} revision {why}, "
+        f"with blocking line {_lines(lines)}: the {revision_name(revision_round)} {why}, "
         "so nothing is withdrawn by rule."
     )
 
@@ -653,12 +1283,30 @@ def not_spoken_sentence(
 
 
 def beside_sentence(
-    name: str, revision_round: int, number: int, sentence: str, now: int, addresses: Sequence[str]
+    name: str, revision_round: int, number: int, sentence: str, now: int, values: Sequence[str]
 ) -> str:
-    """The sentence for a claim carried beside a block that states it without an address of it."""
+    """The sentence for a claim carried beside a block that states it without a value of it."""
     return defanged(
         f'Claim {int(number)} of the {name} analyst\'s answer in force ("{sentence}") is '
-        f"carried beside {carried_beside_marker(revision_round, now, addresses)}."
+        "carried forward: the analyst's later wording is "
+        f"{carried_beside_marker(revision_round, now, values)}."
+    )
+
+
+def corrected_sentence(
+    name: str,
+    revision_round: int,
+    number: int,
+    sentence: str,
+    now: int,
+    was: Sequence[str],
+    new: Sequence[str],
+) -> str:
+    """The sentence for a claim replaced by the block that corrects a value of it."""
+    return defanged(
+        f"The {name} analyst's {revision_name(revision_round)} corrects claim {int(number)} of "
+        f'its answer in force ("{sentence}") in claim {int(now)} of the answer that stands: '
+        f"{', '.join(was)} -> {', '.join(new)}."
     )
 
 
@@ -669,6 +1317,17 @@ def _tokens_of(block: _Block) -> frozenset[str]:
             f"{getattr(c, 'claim', '') or ''}\n{getattr(c, 'evidence_ref', '') or ''}"
             for c in block.claims
         )
+    )
+
+
+def unnamed_sentence(
+    name: str, revision_round: int, unnamed: Sequence[tuple[int, Sequence[str]]]
+) -> str:
+    """One sentence for every claim written again without a value that still stands elsewhere."""
+    rows = ", ".join(f"claim {int(number)} ({', '.join(values)})" for number, values in unnamed)
+    return defanged(
+        f"Claims of the {name} analyst's answer in force, written again by the "
+        f"{revision_name(revision_round)}, no longer name: {rows}."
     )
 
 
@@ -825,22 +1484,52 @@ def rule_sentence(name: str, revision_round: int, number: int, sentence: str, re
     )
 
 
-def _by_number(
-    first: list[_Block], revision: list[_Block], readings: list[_Reading]
-) -> dict[int, int] | None:
-    """``{revision block index: claim in force number}`` from written numbers, or ``None``.
+class _Numbered(NamedTuple):
+    """The claims in force a revision's written numbers name (:func:`_by_number`).
 
-    ``None`` when a block wrote no number or one twice, or a number naming a
-    claim in force it does not restate: then its numbers may not name the
-    claims in force. A block under the number of a claim it restates writes
-    that claim again, its addresses or not: the number names it.
+    ``placed`` is ``{revision block index: claim in force number}`` of the
+    blocks that write their claim again or withdraw it, ``near`` the same of
+    those that state no more of it than its technique id: the claim stands
+    beside the block.
+    """
+
+    placed: dict[int, int]
+    near: dict[int, int]
+
+
+def _by_number(
+    first: list[_Block],
+    revision: list[_Block],
+    readings: list[_Reading],
+    withdrawn: Collection[int] = (),
+) -> _Numbered | None:
+    """The claims the revision's written numbers name (:class:`_Numbered`), or ``None``.
+
+    ``None`` when a block wrote no number or one twice, a number naming a
+    claim in force it does not restate, or the number of one claim over what
+    another claim in force states (:class:`_Siblings`): then its numbers may
+    not name the claims in force. A block under the number of a claim it
+    restates writes that claim again, its values or not: the number names it.
+    There a block also restates the claim whose sentence it writes but for the
+    values (:func:`_same_but_for_values`), and the one whose technique id and
+    half of whose words it writes (:func:`_half_worded`). One that writes the id
+    and fewer of the words (:func:`_by_id_alone`) may be that claim in new words: it
+    is ``near`` it where another block restates the claim its own number names, and
+    the numbers name nothing where none does, or where that block writes another
+    claim in force whose number the revision leaves out. A claim ``withdrawn``
+    in the same answer is no other claim a block may write.
     """
     if not revision:
         return None
     by_number = {block.number: block for block in first}
+    standing = [block for block in first if block.number not in withdrawn]
+    siblings = _Siblings(standing, readings)
     placed: dict[int, int] = {}
+    near: dict[int, int] = {}
+    # Whether a block restates the claim its number names.
+    confirmed = False
     seen: set[int] = set()
-    sentences = {block.sentence: block.number for block in first}
+    sentences = {block.sentence: block.number for block in standing}
     for index, block in enumerate(revision):
         number = _written_number(block)
         if number is None or number in seen or number < 1:
@@ -852,14 +1541,60 @@ def _by_number(
         earlier = by_number.get(number)
         if earlier is None:
             continue
-        if (
-            earlier.sentence != block.sentence
-            and not _declares_withdrawal(block.claims[0])
-            and not _block_restates(earlier, readings[index])
-        ):
-            return None
+        if not _declares_withdrawal(block.claims[0]):
+            if earlier.sentence != block.sentence:
+                if siblings.another(earlier, index) is not None:
+                    return None
+                if not (
+                    _block_restates(earlier, readings[index])
+                    or _same_but_for_values(earlier, readings[index])
+                    or _half_worded(earlier, readings[index])
+                ):
+                    if not _by_id_alone(earlier, readings[index]):
+                        return None
+                    near[index] = number
+                    continue
+            confirmed = True
         placed[index] = number
-    return placed
+    unwritten = [block for block in standing if block.number not in seen]
+    if any(_block_restates(other, readings[index]) for index in near for other in unwritten):
+        return None
+    return _Numbered(placed, near) if confirmed or not near else None
+
+
+def _partly_numbered(
+    first: list[_Block],
+    revision: list[_Block],
+    readings: list[_Reading],
+    withdrawn: Collection[int] = (),
+) -> list[_Reading]:
+    """``readings``, each block that names a claim in force, or a new one, by its number told so.
+
+    Read where some blocks wrote a number and others none, and only when the
+    numbers written would place their blocks by themselves (:func:`_by_number`):
+    a number that names no claim its block restates says the revision numbers
+    its own claims, and then none is read.
+    """
+    written = [i for i, block in enumerate(revision) if _written_number(block) is not None]
+    if not written or len(written) == len(revision):
+        return readings
+    numbered = _by_number(
+        first, [revision[i] for i in written], [readings[i] for i in written], withdrawn
+    )
+    if numbered is None:
+        return readings
+    past = max((block.number for block in first), default=0)
+    adds = {i for i in written if (_written_number(revision[i]) or 0) > past}
+    names = {
+        written[at]: number
+        for at, number in numbered.placed.items()
+        if not _declares_withdrawal(revision[written[at]].claims[0])
+    }
+    near = {written[at]: number for at, number in numbered.near.items()}
+    return [
+        replace(reading, names=names.get(i), adds=i in adds, near=near.get(i))
+        for i, reading in enumerate(readings)
+    ]
 
 
 class StatementPlacement(NamedTuple):
@@ -870,15 +1605,41 @@ class StatementPlacement(NamedTuple):
     merges under) gives :func:`merge_revision`: ``restated``, the numbers of
     the claims in force a block restates; ``target``, ``{revision block
     index: the claim in force number it stands at}``; ``beside``, ``{claim
-    in force number: (the block that restates it, the addresses no block
-    states)}``; ``by``, ``{claim in force number restated: the index of the
-    block that replaces it}``.
+    in force number: (the block that restates it, the values of it that block
+    does not state)}``; ``by``, ``{claim in force number restated: the index
+    of the block that replaces it}``.
     """
 
     restated: set[int]
     target: dict[int, int]
-    beside: dict[int, tuple[int, tuple[int, ...]]]
+    beside: dict[int, tuple[int, tuple[str, ...]]]
     by: dict[int, int]
+
+
+def _replacing(
+    earlier: _Block,
+    changes: Mapping[int, _Change],
+    stated: frozenset[int],
+    readings: Sequence[_Reading],
+) -> int | None:
+    """The block that replaces ``earlier`` by naming all it is about, or by splitting it.
+
+    ``changes`` are the blocks that restate it, each with what it changes. A
+    block that names all the claim is about is taken first, one that states
+    the claim's numbers too before one that does not; then one that leaves out
+    only values other blocks state and names nothing the claim does not.
+    """
+    whole = [index for index, change in changes.items() if not change.left]
+    if whole:
+        numbers = claim_identity(earlier.sentence).numbers
+        return next(
+            (i for i in whole if all(_says(n, readings[i]) for n in numbers)),
+            whole[0],
+        )
+    for index, change in changes.items():
+        if not change.new and _held_elsewhere(change.left, stated, readings):
+            return index
+    return None
 
 
 def _by_statement(
@@ -886,47 +1647,201 @@ def _by_statement(
     readings: list[_Reading],
     stated: frozenset[int],
     answered: frozenset[int] = frozenset(),
+    withdrawn: Collection[int] = (),
 ) -> StatementPlacement:
     """The claims in force the revision's blocks restate (:class:`StatementPlacement`).
 
-    Each revision block stands at the first claim in force it restates by
-    itself (:func:`_restated`) with every address of the claim stated by
-    some block (:func:`_subject_left_out`). ``beside`` is ``{claim in force
-    number: (the first block that restates it, the addresses no block
-    states)}`` for each claim a block restates while an address of it is
-    stated nowhere: it is carried, beside that block. A claim of
+    A block that restates a claim (:func:`_restating`) and names all it is
+    about, or splits it, replaces it (:func:`_replacing`). One that corrects a
+    value of it (:attr:`_Change.corrects`) replaces it where the form leaves no
+    doubt which claim it corrects: no other block may correct the claim, and
+    the block neither writes nor may correct another. Every other claim a block
+    restates is in ``beside``, with the values that block leaves out: it is
+    carried, beside that block. So is a claim that states a technique id alone
+    and half of whose words a block writes with that id (:func:`_half_worded`):
+    too few to replace it, and one whose number a block writes in fewer words
+    still (``_Reading.near``). A block that names the
+    claim by its number replaces it whatever value it changes. A claim of
     ``answered`` (one a blocking line of the round's mediation speaks to
-    itself, :func:`_answered_by_a_block`) is asked no address: the block
+    itself, :func:`_answered_by_a_block`) is asked no value: the block
     that restates it best (:func:`_restated_best`) is the revision's answer
-    to the line, and replaces it. ``by`` is ``{claim in force number
-    restated: the index of the block that replaces it}``, also where that
-    block stands at another claim's place.
+    to the line, and replaces it. A claim ``withdrawn`` in the same answer is
+    no other claim a block may write, and no block corrects it: the withdrawal
+    stands, and a block that writes it or may correct it corrects no other. A
+    block numbered past the last claim adds one (``_Reading.adds``) and
+    corrects none, nor does one ``near`` the claim of its number. ``by`` is
+    ``{claim in force number restated: the index of the block that replaces
+    it}``, also where that block stands at another claim's place.
+
+    Every claim in force is read against every block, so the cost grows with
+    the two counts multiplied. What bounds it is what a model writes in one
+    answer. Where a retry is read for a claim that holds no value, at most
+    :data:`_NEAR_READ` near blocks are read (:class:`Rewritings`); past them
+    none is said to write the claim again, and the analyst is asked.
     """
-    restated: set[int] = set()
-    target: dict[int, int] = {}
-    beside: dict[int, tuple[int, tuple[int, ...]]] = {}
+    siblings = _Siblings([b for b in first if b.number not in withdrawn], readings)
+    named = {
+        reading.names: index for index, reading in enumerate(readings) if reading.names is not None
+    }
+    near = {
+        reading.near: index for index, reading in enumerate(readings) if reading.near is not None
+    }
     by: dict[int, int] = {}
+    # Per claim no block replaces outright, the blocks that restate it.
+    open_to: dict[int, dict[int, _Change]] = {}
+    beside: dict[int, tuple[int, tuple[str, ...]]] = {}
     for earlier in first:
-        if earlier.number in answered:
-            index = _restated_best(earlier, readings)
-            left_out: tuple[int, ...] = ()
-        else:
-            index = _restated(earlier, readings)
-            left_out = () if index is None else _subject_left_out(earlier, stated)
-        if index is None:
+        index = named.get(earlier.number)
+        if index is None and earlier.number in answered:
+            index = _restated_best(earlier, readings, siblings)
+        elif index is None:
+            whole = _read(earlier)
+            changes = {
+                i: _change(earlier, whole, readings[i], siblings.name_doubted(earlier, i))
+                for i in _restating(earlier, readings, siblings)
+            }
+            index = _replacing(earlier, changes, stated, readings)
+            if index is None and changes:
+                open_to[earlier.number] = changes
+        if index is not None:
+            by[earlier.number] = index
+        elif earlier.number not in open_to:
+            half = [near[earlier.number]] if earlier.number in near else []
+            half = half or [
+                i
+                for i, reading in enumerate(readings)
+                if _half_worded(earlier, reading) and siblings.another(earlier, i) is None
+            ]
+            if half:
+                index = max(half, key=lambda i: _share_of_words(earlier, readings[i]))
+                left = _left_out(earlier, readings[index])
+                beside[earlier.number] = (index, tuple(left.values()))
+    writes = set(by.values())
+    correcting = {
+        number: [
+            i
+            for i, change in changes.items()
+            if change.corrects and not readings[i].adds and readings[i].near is None
+        ]
+        for number, changes in open_to.items()
+    }
+    corrects = Counter(index for indexes in correcting.values() for index in indexes)
+    for number, changes in open_to.items():
+        indexes = correcting.get(number, [])
+        if (
+            number not in withdrawn
+            and len(indexes) == 1
+            and corrects[indexes[0]] == 1
+            and indexes[0] not in writes
+        ):
+            by[number] = indexes[0]
             continue
-        if left_out:
-            beside[earlier.number] = (index, left_out)
+        index = next(iter(indexes or changes))
+        beside[number] = (index, tuple(changes[index].left.values()))
+    target: dict[int, int] = {}
+    for number in sorted(by):
+        target.setdefault(by[number], number)
+    return StatementPlacement(set(by), target, beside, by)
+
+
+def _numbers_changed(earlier: _Block, whole: _Reading, reading: _Reading) -> tuple[str, str] | None:
+    """The one number a block changes in ``earlier`` and the one it writes instead, or ``None``.
+
+    Decimals and small hex values: a code address is no number here, nor a part
+    of a number written with thousands separators (``claim_drops.grouped_parts``). Only
+    where the two sentences are the same but for the values they name
+    (:func:`_same_but_for_values`): a number of another sentence corrects none.
+    Nor is one read where a number with separators changed too: which one took
+    the place of which is then open.
+    """
+
+    def numbers(sentence: str) -> list[str]:
+        return [
+            n
+            for n in sorted(claim_identity(sentence).numbers - grouped_parts(sentence))
+            if not n.startswith("0x") or int(n, 16) < LEAST_ADDRESS
+        ]
+
+    if not _same_but_for_values(earlier, reading):
+        return None
+    if not all(_says(n, reading) for n in grouped_parts(earlier.sentence)) or not all(
+        _says(n, whole) for n in grouped_parts(reading.sentence)
+    ):
+        return None
+    was = [n for n in numbers(earlier.sentence) if not _says(n, reading)]
+    now = [n for n in numbers(reading.sentence) if not _says(n, whole)]
+    return (was[0], now[0]) if len(was) == 1 and len(now) == 1 else None
+
+
+def _corrections(
+    first: Sequence[_Block],
+    readings: Sequence[_Reading],
+    by: Mapping[int, int],
+    carried: Sequence[_Block],
+    answer: str,
+    revision_round: int,
+) -> tuple[
+    list[tuple[int, int, tuple[str, ...], tuple[str, ...]]], list[tuple[int, tuple[str, ...]]]
+]:
+    """The claims replaced with a value changed, and those with a value left out, in order.
+
+    First ``(claim in force, the block that replaces it, the old values, the
+    new ones)``. ``by`` is the block per claim replaced. Every value left out
+    for one of the same kind is a row, wherever else the old one still stands.
+    A number changed for another (:func:`_numbers_changed`) is one only where the old
+    number still stands in the answer or in a claim ``carried``: one that left
+    it is recorded with the values the answer no longer states
+    (``claim_drops.dropped_values``). Then ``(claim in force, the
+    values)`` for every other value the replaced sentence names
+    (``claim_drops.values_as_written``, the round's own number and the parts
+    of a number with thousands separators aside) that the
+    block states in no spelling the reader knows, and that still stands
+    elsewhere: of those too, the ones that left the answer are recorded there.
+    """
+    rows: list[tuple[int, int, tuple[str, ...], tuple[str, ...]]] = []
+    unnamed: list[tuple[int, tuple[str, ...]]] = []
+    elsewhere: Any = None
+    for block in first:
+        index = by.get(block.number)
+        if index is None or block.sentence == readings[index].sentence:
             continue
-        restated.add(earlier.number)
-        by[earlier.number] = index
-        target.setdefault(index, earlier.number)
-    return StatementPlacement(restated, target, beside, by)
+        whole = _read(block)
+        change = _change(block, whole, readings[index])
+        was = [value for old, _new in change.pairs for value in old]
+        new = [value for _old, put in change.pairs for value in put]
+        gone = {
+            value: written
+            for value, written in values_as_written(block.sentence).items()
+            if written not in was
+            and value != str(revision_round)
+            and not _says(value, readings[index])
+        }
+        for part in grouped_parts(block.sentence) if gone else ():
+            gone.pop(part, None)
+        if gone:
+            if elsewhere is None:
+                elsewhere = _searched("\n".join([answer, *(_text_of(b) for b in carried)]))
+            gone = {v: w for v, w in gone.items() if _is_stated(v, elsewhere)}
+        numbers = _numbers_changed(block, whole, readings[index])
+        if numbers is not None and gone.pop(numbers[0], None) is not None:
+            was.append(numbers[0])
+            new.append(numbers[1])
+        if was:
+            rows.append((block.number, index, tuple(was), tuple(new)))
+        if gone:
+            unnamed.append((block.number, tuple(gone.values())))
+    return rows, unnamed
 
 
 # Digits past this many name no claim of any answer: the number is read as
 # lying past the last claim, never converted.
 _CLAIM_NUMBER_DIGITS = 6
+
+
+def _claim_bound(digits: str) -> int:
+    """The claim number ``digits`` write; an end too long to be one lies past every claim."""
+    kept = digits.lstrip("0") or "0"
+    return int(kept) if len(kept) <= _CLAIM_NUMBER_DIGITS else 10**_CLAIM_NUMBER_DIGITS
 
 
 def _known_in(low: str, high: str, ordered: Sequence[int]) -> Sequence[int]:
@@ -936,12 +1851,7 @@ def _known_in(low: str, high: str, ordered: Sequence[int]) -> Sequence[int]:
     its width; a reversed range holds none, and an end too long to be a claim
     number lies past the last claim.
     """
-
-    def bound(digits: str) -> int:
-        kept = digits.lstrip("0") or "0"
-        return int(kept) if len(kept) <= _CLAIM_NUMBER_DIGITS else 10**_CLAIM_NUMBER_DIGITS
-
-    a, b = bound(low), bound(high)
+    a, b = _claim_bound(low), _claim_bound(high)
     if a > b:
         return ()
     return ordered[bisect.bisect_left(ordered, a) : bisect.bisect_right(ordered, b)]
@@ -1035,7 +1945,7 @@ def anchored_lines(
     (``debate_facts.claims_named_by_lines``) and ``in_force`` each analyst's
     answer in force. A claim anchors a line it is named by when it shares
     with the whole line, its field left out, a ledger id or a value
-    (:func:`_counted_values`, stated as :func:`_restated` reads values: an
+    (:func:`_counted_values`, stated as :func:`_block_restates` reads values: an
     address, a number), or when the line writes a run of
     :data:`SPEAKING_RUN_WORDS` consecutive words of its sentence: the line
     quotes it. Content words take no part otherwise. A line is listed for
@@ -1174,6 +2084,76 @@ def claims_unread_why_of(isr: Any) -> str:
     return " and ".join(found)
 
 
+def _not_in_force(
+    claims: Sequence[tuple[str, str, str]], held: int
+) -> tuple[tuple[str, str, str], ...]:
+    """The part of each withdrawn number or range that names none of the ``held`` claims in force.
+
+    ``(first, last, reason)`` as the line wrote the digits. Of a range that
+    begins inside the answer in force, the part past its last claim; a range
+    written backwards holds no claim and is given whole.
+    """
+    out: list[tuple[str, str, str]] = []
+    for low, high, reason in claims:
+        first, last = _claim_bound(low), _claim_bound(high)
+        if first > last or last < 1:
+            out.append((low, high, reason))
+        elif last > held:
+            out.append((low if first > held else str(held + 1), high, reason))
+    return tuple(out)
+
+
+def _kept_with(in_force: Any, claims: Sequence[Any], revision: Any, revision_round: int) -> Any:
+    """The answer in force with ``claims`` left of its own, and what ``revision`` wrote beside.
+
+    Its findings, artifacts, open questions and disputes stand
+    (``nodes.answer_with_retry_additions``). The texts recorded on it are of
+    the answer before this turn and are left off.
+    """
+    from malspark.pipeline.nodes import answer_with_retry_additions
+
+    kept = answer_with_retry_additions(
+        in_force.model_copy(update={"claims": list(claims)}), revision, revision_round
+    )
+    kept.note_answer_text("")
+    kept.note_report_in_force("")
+    return kept
+
+
+# Why nothing is withdrawn by rule after a revision no claim could be read in.
+NO_CLAIM_READ_WHY = "holds no claim the platform could read"
+
+
+def _later_wording(
+    block: _Block,
+    first: Sequence[_Block],
+    replaced_by: Mapping[int, int],
+    revised: Sequence[_Block],
+    copies: Mapping[int, Sequence[Any]],
+) -> tuple[Any, tuple[str, ...]] | None:
+    """The later wording an earlier merge set beside ``block``, as it stands now, or ``None``.
+
+    ``(its first claim in the merged answer, the values of block it does not
+    state)``. The mark names it by its number in the answer in force
+    (``isr_models.carried_beside_number``); it stands where this merge carried
+    it (``copies``) or a block replaced it. ``None`` where there is no mark,
+    where it was withdrawn, or where it now states all ``block`` names; a
+    claim that names nothing keeps its mark while the two stand.
+    """
+    named = carried_beside_number(getattr(block.claims[0], "carried_beside", ""))
+    if named is None or not 1 <= named <= len(first):
+        return None
+    if named in replaced_by:
+        later = revised[replaced_by[named]]
+    elif named in copies:
+        later = _Block(number=named, claims=list(copies[named]))
+    else:
+        return None
+    reading = _read(later)
+    left = tuple(w for v, w in block.subject.items() if not _says(v, reading))
+    return (later.claims[0], left) if left or not block.subject else None
+
+
 def merge_revision(
     in_force: Any,
     revision: Any,
@@ -1209,6 +2189,11 @@ def merge_revision(
     read again. Not given, by a caller that holds no reading of its own, it
     is read once from ``answer`` (:func:`claims_left_unread`). With one or
     more, nothing is withdrawn by rule. ``in_force`` is not changed.
+
+    A revision no claim can be read in, where claims are in force, leaves the
+    answer in force standing: the claims its ``WITHDRAW`` lines name go, none
+    is withdrawn by rule, and what it wrote beside claims is added
+    (``nodes.answer_with_retry_additions``).
     """
     if unplaced is None:
         unplaced = tuple(getattr(named, "unplaced", ()) or ())
@@ -1223,13 +2208,22 @@ def merge_revision(
     # A range whose every claim lies past the answer in force names none of
     # its claims, and is no question about this merge.
     unplaced = tuple(u for u in unplaced if u.why != RANGE_NOT_READ or int(u.lowest) <= len(first))
-    if not first_claims or not revision_claims:
-        return RevisionMerge(unplaced=unplaced, owned=owned)
+    read = read_withdrawals(answer)
+    not_in_force = _not_in_force(read.claims, len(first))
+    if not first_claims:
+        # An answer that only withdraws leaves whatever else is in force.
+        only_withdraws = in_force is not None and not revision_claims and bool(read.claims)
+        return RevisionMerge(
+            merged=_kept_with(in_force, [], revision, revision_round) if only_withdraws else None,
+            unplaced=unplaced,
+            owned=owned,
+            not_in_force=not_in_force,
+        )
+    no_claim_read = not revision_claims
     named = named or {}
     expanded = expanded or {}
     revised = _blocks(revision_claims)
     known = {block.number for block in first}
-    read = read_withdrawals(answer)
     withdrawn: dict[int, str] = {}
     ordered = sorted(known)
     for low, high, reason in read.claims:
@@ -1265,13 +2259,22 @@ def merge_revision(
     referred = _disputes_read(disputes if asked else [], own, ordered)
 
     readings = [_read(block) for block in revised]
-    numbered = _by_number(first, revised, readings)
+    # The claims the answer withdraws, in a line or in a block under their own
+    # number: none of them is another claim a block may write.
+    gone = set(withdrawn)
+    for block in revised:
+        declared_number = _written_number(block)
+        if declared_number in known and _declares_withdrawal(block.claims[0]):
+            gone.add(int(declared_number or 0))
+    numbered = _by_number(first, revised, readings, gone)
+    if numbered is None:
+        readings = _partly_numbered(first, revised, readings, gone)
     kept_blocks: list[int] = list(range(len(revised)))
     # Where each revision block stands in the merged answer: the number of
     # the claim in force it writes again; a block with none is added.
     target: dict[int, int] = {}
     written_again: set[int] = set()
-    beside: dict[int, tuple[int, tuple[int, ...]]] = {}
+    beside: dict[int, tuple[int, tuple[str, ...]]] = {}
     # Per claim in force written again, the index of the block that does.
     replaced_by: dict[int, int] = {}
     if numbered is not None:
@@ -1286,19 +2289,28 @@ def merge_revision(
                 withdrawn.setdefault(int(written or 0), block.sentence)
                 kept_blocks.remove(index)
                 declared += 1
-            elif index in numbered:
-                target[index] = numbered[index]
+            elif index in numbered.placed:
+                target[index] = numbered.placed[index]
+            elif index in numbered.near:
+                earlier = first[numbered.near[index] - 1]
+                beside[earlier.number] = (
+                    index,
+                    tuple(_left_out(earlier, readings[index]).values()),
+                )
         unread = max(0, unread - declared)
         written_again = set(target.values())
         replaced_by = {number: index for index, number in target.items()}
     else:
         placed_by = "statement"
         written_again, target, beside, replaced_by = _by_statement(
-            first, readings, _stated_addresses(revised), answered
+            first, readings, _stated_addresses(revised), answered, frozenset(withdrawn)
         )
     # A claim written again stands as written, whatever a line withdrew.
-    for number in written_again:
-        withdrawn.pop(number, None)
+    set_aside = tuple(
+        (block.number, block.sentence, withdrawn.pop(block.number))
+        for block in first
+        if block.number in written_again and block.number in withdrawn
+    )
 
     # What the revision left unanswered: withdrawn by rule where a blocking
     # line named it and the revision's disputes do not argue it, carried
@@ -1315,6 +2327,8 @@ def merge_revision(
     begun_unread = (
         (why or f"began {left} claim block(s) the platform did not read") if left > 0 else ""
     )
+    if no_claim_read and not begun_unread:
+        begun_unread = NO_CLAIM_READ_WHY
     held_unread: list[tuple[int, str, tuple[int, ...], str]] = []
     for block in first:
         if block.number in written_again or block.number in withdrawn:
@@ -1364,8 +2378,16 @@ def merge_revision(
         (block.number, block.sentence, ruled[block.number]) for block in ruled_blocks
     )
     ruled_claims = tuple(claim for block in ruled_blocks for claim in block.claims)
+    corrections, unnamed = _corrections(
+        first, readings, replaced_by, carried_blocks, answer, int(revision_round)
+    )
+    sentence_of = {block.number: block.sentence for block in first}
     if not carried_blocks:
         return RevisionMerge(
+            # Its last claim withdrawn, the answer in force keeps the rest.
+            merged=_kept_with(in_force, [], revision, revision_round) if no_claim_read else None,
+            set_aside=set_aside,
+            not_in_force=not_in_force,
             placed_by=placed_by,
             replaced=replaced,
             added=added,
@@ -1380,6 +2402,11 @@ def merge_revision(
             held_unread=tuple(held_unread),
             owned=owned,
             restated_by=tuple(sorted((n, revised[i].number) for n, i in replaced_by.items())),
+            corrected=tuple(
+                (n, sentence_of[n], revised[i].number, was, new) for n, i, was, new in corrections
+            ),
+            unnamed=tuple(unnamed),
+            no_claim_read=no_claim_read,
         )
 
     # In the order of the answer in force: each claim carried where it stood,
@@ -1405,8 +2432,8 @@ def merge_revision(
                     copy.carried_contested_by = [
                         f"L{n} (round {int(revision_round)})" for n in contested[block.number]
                     ]
-                # Set below where this merge carries it beside a block; a mark
-                # of an earlier merge names a number of an earlier answer.
+                # Set below where a later wording of it stands beside it; the
+                # mark names that claim by its number in one merged answer.
                 copy.carried_beside = ""
                 carried_ids.setdefault(block.number, id(copy))
                 copies.setdefault(block.number, []).append(copy)
@@ -1416,23 +2443,34 @@ def merge_revision(
     for index in kept_blocks:
         if index not in target:
             claims.extend(revised[index].claims)
-    # Each claim carried beside the block that states it again without an
-    # address of it says so, naming that block by its number in this answer.
+    # Each claim carried beside the block that states it again without a value
+    # of it says so, naming that block by its number in this answer.
     # Every claim of a block is indexed: two added blocks that end up neighbours
     # may read as one block, so a block's first claim need not head one here.
     now = {id(claim): block.number for block in _blocks(claims) for claim in block.claims}
     beside_rows: list[tuple[int, str, int, tuple[str, ...]]] = []
     for block in carried_blocks:
-        if block.number not in beside:
-            continue
-        index, left_out = beside[block.number]
-        addresses = tuple(f"0x{a:x}" for a in left_out)
-        number = now[id(revised[index].claims[0])]
-        beside_rows.append((block.number, block.sentence, number, addresses))
+        if block.number in beside:
+            index, left_out = beside[block.number]
+            number = now[id(revised[index].claims[0])]
+            beside_rows.append((block.number, block.sentence, number, left_out))
+        else:
+            # Marked by an earlier merge: the mark stays, under the new
+            # number, while the two still stand apart.
+            later = _later_wording(block, first, replaced_by, revised, copies)
+            if later is None:
+                continue
+            number, left_out = now[id(later[0])], later[1]
         for copy in copies[block.number]:
-            copy.carried_beside = carried_beside_marker(revision_round, number, addresses)
-    merged = revision.model_copy(update={"claims": claims})
+            copy.carried_beside = defanged(carried_beside_marker(revision_round, number, left_out))
+    merged = (
+        _kept_with(in_force, claims, revision, revision_round)
+        if no_claim_read
+        else revision.model_copy(update={"claims": claims})
+    )
     return RevisionMerge(
+        set_aside=set_aside,
+        not_in_force=not_in_force,
         restated_by=tuple(
             sorted(
                 (n, now[id(revised[i].claims[0])])
@@ -1441,6 +2479,12 @@ def merge_revision(
             )
         ),
         beside=tuple(beside_rows),
+        corrected=tuple(
+            (n, sentence_of[n], now[id(revised[i].claims[0])], was, new)
+            for n, i, was, new in corrections
+        ),
+        unnamed=tuple(unnamed),
+        no_claim_read=no_claim_read,
         numbering=_numbering(placed_by, revised, kept_blocks, claims, carried_ids),
         merged=merged,
         placed_by=placed_by,

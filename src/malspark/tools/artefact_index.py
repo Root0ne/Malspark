@@ -126,6 +126,7 @@ __all__ = [
     "FUNCTION_LISTS_ABSENT",
     "IMPORTS_CUT",
     "NOT_JOINED",
+    "NOT_READ",
     "SELF",
     "SHARED_BYTES",
     "TOOL",
@@ -2001,7 +2002,7 @@ def function_index(
         return {"error": f"no such file: {path}", "tool": TOOL}
     except pe_image.NotAPortableExecutable as exc:
         return {"error": f"this tool reads Windows PE images only; {exc}", "tool": TOOL}
-    return index_image(
+    return _not_decoded(image) or index_image(
         image,
         pe_info=pe_info,
         function_starts=function_starts,
@@ -2059,11 +2060,42 @@ SHARED_BYTES = "functions_in_shared_bytes"
 UNPLACED = "unplaced"
 IMPORTS_CUT = "imports_cut"
 CALLS_UNNAMED = "calls_unnamed"
-COVERAGE_FIELDS = (NOT_JOINED, UNDECODED_FUNCTIONS, UNPLACED, IMPORTS_CUT, CALLS_UNNAMED)
+# Why no function of the image was read; such an answer has no rows at all.
+NOT_READ = "not_read"
+COVERAGE_FIELDS = (
+    NOT_READ,
+    NOT_JOINED,
+    UNDECODED_FUNCTIONS,
+    UNPLACED,
+    IMPORTS_CUT,
+    CALLS_UNNAMED,
+)
+
+MACHINE_NOT_READ = (
+    "no: this index decodes x86 and x64 code only, and the image's machine is {machine:#06x}: "
+    "its functions, the calls they make and what they hold were not read"
+)
+
+
+def _not_decoded(image: Image) -> dict[str, Any] | None:
+    """The answer for an image whose code the decoder does not read, else ``None``.
+
+    Read as x64, another processor's code gives functions that call nothing
+    and hold nothing: that is no fact about them, so none is stated.
+    """
+    if image.decodes:
+        return None
+    return {
+        "tool": TOOL,
+        "image_base": hex(image.image_base),
+        NOT_READ: MACHINE_NOT_READ.format(machine=image.machine),
+    }
 
 
 def head_text(data: Mapping[str, Any], rows: int) -> str:
     """What the index is: how many functions hold artefacts, where the functions come from."""
+    if data.get(NOT_READ):
+        return str(data[NOT_READ])
     known = int(data.get("functions_known") or 0)
     sources = data.get("function_sources") or {}
     listed = ", ".join(f"{name} {count}" for name, count in sources.items())
@@ -2314,6 +2346,10 @@ def served_index(path: str | Path, address: Any = None) -> dict[str, Any]:
         return {"error": f"no such file: {path}", "tool": TOOL}
     except pe_image.NotAPortableExecutable as exc:
         return {"error": f"this tool reads Windows PE images only; {exc}", "tool": TOOL}
+    undecoded = _not_decoded(image)
+    if undecoded is not None:
+        part = "table" if address in (None, "") else "row"
+        return undecoded | {part: undecoded[NOT_READ]}
     readings: list[tuple[str, int]] = []
     if address not in (None, ""):
         read = address_readings(address, image.image_base)

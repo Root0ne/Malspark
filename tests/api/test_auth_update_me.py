@@ -24,6 +24,7 @@ from app.api.v1 import auth as auth_module  # noqa: E402
 from app.api.v1.auth import update_me  # noqa: E402
 from app.auth import step_up  # noqa: E402
 from app.auth.password import hash_password, verify_password  # noqa: E402
+from app.auth.throttle import Attempt  # noqa: E402
 from app.deps import SESSION_ONLY_DETAIL  # noqa: E402
 from app.runtime_config import API_DEFAULTS  # noqa: E402
 from app.schemas.auth import UserUpdateRequest  # noqa: E402
@@ -48,8 +49,8 @@ def offline_auth(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     state = SimpleNamespace(
         audit=AsyncMock(),
         record=AsyncMock(),
-        locked=AsyncMock(return_value=False),
-        failure=AsyncMock(),
+        attempt=AsyncMock(return_value=Attempt.RESERVED),
+        forgotten=AsyncMock(),
         clear=AsyncMock(),
         register=AsyncMock(),
         revoke_sessions=AsyncMock(),
@@ -57,9 +58,10 @@ def offline_auth(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     )
     monkeypatch.setattr(auth_module, "_audit", state.audit)
     monkeypatch.setattr(auth_module.audit, "record", state.record)
-    monkeypatch.setattr(step_up, "is_login_locked", state.locked)
-    monkeypatch.setattr(step_up, "record_login_failure", state.failure)
-    monkeypatch.setattr(auth_module, "clear_login_throttle", state.clear)
+    monkeypatch.setattr(step_up, "reserve_confirmation", state.attempt)
+    monkeypatch.setattr(step_up, "clear_confirmations", state.forgotten)
+    monkeypatch.setattr(auth_module, "request_client_ip", AsyncMock(return_value="127.0.0.1"))
+    monkeypatch.setattr(auth_module, "clear_login_attempts", state.clear)
     monkeypatch.setattr(auth_module, "refresh_token_register", state.register)
     monkeypatch.setattr(auth_module, "revoke_sessions", state.revoke_sessions)
     monkeypatch.setattr(auth_module, "revoke_api_keys", state.revoke_api_keys)
@@ -242,8 +244,9 @@ async def test_a_wrong_current_password_is_refused_and_changes_nothing(
     assert user.full_name == "Old Name"
     db.flush.assert_not_awaited()
     offline_auth.revoke_sessions.assert_not_awaited()
-    # Counted against the per-account lock, and audited.
-    offline_auth.failure.assert_awaited_once_with(user.email)
+    # Counted against the confirmation lock, and audited.
+    offline_auth.attempt.assert_awaited_once_with(user.id)
+    offline_auth.forgotten.assert_not_awaited()
     assert offline_auth.record.await_args.args[0] == "auth.credential.change.rejected"
 
 
@@ -251,7 +254,7 @@ async def test_a_wrong_current_password_is_refused_and_changes_nothing(
 async def test_a_locked_account_cannot_guess_the_current_password(
     offline_auth: SimpleNamespace,
 ) -> None:
-    offline_auth.locked.return_value = True
+    offline_auth.attempt.return_value = Attempt.LOCKED
     user = _fake_user()
     body = UserUpdateRequest(password=NEW_PASSWORD, current_password=CURRENT_PASSWORD)
 

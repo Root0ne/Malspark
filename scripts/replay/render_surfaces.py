@@ -247,8 +247,8 @@ Limits:
   ``efficiency_record``, ``environment_record``, ``evidence_entries``,
   ``hold_the_report_in_progress``, ``kinds_declared_by``, ``pack_text``,
   ``provider_source``, ``relabelled``, ``render_run_state``,
-  ``resolve_reporter_mode``, ``rules_already_recorded``, ``run_coverage``,
-  ``run_disclosure``, ``sandbox_item_citations``, ``spend_blocks``,
+  ``resolve_reporter_mode``, ``round_clock``, ``rules_already_recorded``,
+  ``run_coverage``, ``run_disclosure``, ``sandbox_item_citations``, ``spend_blocks``,
   ``stage_rollup``, ``stage_runs``, ``static_pass_summary``,
   ``summary_counts_line``, ``with_reasons``); the run summary's blocks other
   than the validation, the corroboration, the STIX counts, the evidence and
@@ -462,6 +462,7 @@ NOT_REBUILT: tuple[str, ...] = (
     "relabelled",
     "render_run_state",
     "resolve_reporter_mode",
+    "round_clock",
     "rules_already_recorded",
     "run_coverage",
     "run_disclosure",
@@ -1875,7 +1876,8 @@ def serve_report(file: str, mode: _Mode, row: Any, *, allow_error: bool = False)
         mode,
         allow_error=allow_error,
         report_id=str(row.id or uuid.UUID(int=0)),
-        report_svc=_Row(None),
+        # No store behind it: what an export reads there it reads as unreadable.
+        report_svc=_Row(_AwaitedSession(None)),
     )
 
 

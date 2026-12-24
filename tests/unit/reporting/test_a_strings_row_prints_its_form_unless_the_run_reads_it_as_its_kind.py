@@ -41,6 +41,7 @@ from malspark.reporting.models import (
     NetworkDomain,
     NetworkIOCs,
     NetworkURL,
+    RegistryMod,
     SampleIdentity,
     StaticAnalysis,
     StringIOC,
@@ -353,9 +354,9 @@ class TestTheReportPrintsTheForm:
         assert "fragment" not in markdown.lower()
 
     def test_a_cut_row_another_source_holds_prints_its_type(self) -> None:
-        # The table keeps a sandbox-written path and the strings path spelled
-        # with other separators as two rows of one lookup key: the sandbox's
-        # row reads the strings row as a path, whatever the extractor cut.
+        # A path a sandbox wrote and the strings path spelled with other
+        # separators are one file and one row, the sandbox's, which holds the
+        # path whole: it prints as a path, whatever the extractor cut.
         report = _report(
             static=StaticAnalysis(
                 interesting_strings=[
@@ -368,12 +369,47 @@ class TestTheReportPrintsTheForm:
         )
         assert {(row.source, row.value) for row in ioc_table(report) if row.kind == "path"} == {
             ("sandbox", "C:\\x\\a.exe"),
-            ("strings", "C:/x/a.exe"),
         }
-        host = _section(MarkdownRenderer().render(report), "### File and host indicators")
+        markdown = MarkdownRenderer().render(report)
+        host = _section(markdown, "### File and host indicators")
         assert "| File path | `C:\\x\\a.exe` |" in host
-        assert "| File path | `C:/x/a.exe` |" in host
         assert PATH_IN_A_LONGER_STRING not in host
+        # The file's own spelling stays in the strings table, with the row's answer.
+        (row,) = [row for row in ioc_table(report) if row.kind == "path"]
+        strings = _section(markdown, "Strings of note")
+        assert f"| `C:/x/a.exe` | path | - | {row.published} |" in strings
+
+    def test_the_strings_table_gives_each_string_its_own_row_s_answer(self) -> None:
+        written = "HKEY_CURRENT_USER\\Software\\ExampleVendor7731"
+        report = _report(
+            static=StaticAnalysis(
+                interesting_strings=[
+                    StringIOC(kind="url", value="http://relay.example-c2.top/Gate"),
+                    StringIOC(kind="url", value="http://relay.example-c2.top/gate"),
+                    StringIOC(kind="registry", value="HKCU\\Software\\ExampleVendor7731\\Up"),
+                ]
+            ),
+            network=NetworkIOCs(
+                urls=[NetworkURL(url="http://relay.example-c2.top/Gate", source="sandbox")]
+            ),
+            dynamic=DynamicBehavior(
+                registry_mods=[RegistryMod(operation="modify", key=written, value_name="Up")]
+            ),
+        )
+        answers = {row.value: row.published for row in ioc_table(report)}
+        strings = _section(MarkdownRenderer().render(report), "Strings of note")
+
+        assert (
+            answers["http://relay.example-c2.top/Gate"]
+            != answers["http://relay.example-c2.top/gate"]
+        )
+        for value, row in (
+            ("hxxp://relay[.]example-c2[.]top/Gate", "http://relay.example-c2.top/Gate"),
+            ("hxxp://relay[.]example-c2[.]top/gate", "http://relay.example-c2.top/gate"),
+            ("HKCU\\Software\\ExampleVendor7731\\Up", f"{written}\\Up"),
+        ):
+            (line,) = [line for line in strings.splitlines() if f"| `{value}` |" in line]
+            assert line.endswith(f"| {answers[row]} |")
 
     def test_the_strings_table_prints_the_form_as_the_kind(self) -> None:
         strings = _section(MarkdownRenderer().render(_swept_report()), "Strings of note")

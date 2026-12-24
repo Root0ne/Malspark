@@ -289,13 +289,18 @@ class LedgerReads:
         from langchain_core.messages import ToolMessage
 
         from malspark.agents.evidence_recorder import RepeatGuard
+        from malspark.core.spend import SpendCeilingStop
         from malspark.llm.anthropic_history import TOOL_LOOP_TURN
 
         conversation = list(turns)
         asked: dict[str, int] = {}
         refused = 0
         while True:
-            reply = await send(conversation)
+            try:
+                reply = await send(conversation)
+            except SpendCeilingStop as stop:
+                stop.sent = stop.sent or len(conversation) > len(turns)
+                raise
             calls = list(getattr(reply, "tool_calls", None) or [])
             # A call whose arguments did not parse is a call the reply made too.
             made_all = [*calls, *(getattr(reply, "invalid_tool_calls", None) or [])]

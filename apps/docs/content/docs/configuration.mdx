@@ -212,10 +212,13 @@ with no temperature takes the entry's. The Agents page edits the list under
 the model override (add, remove, move up and down). The next model is asked
 **only when the one before failed as a provider**: a refused or dropped
 connection, a timeout, an HTTP 5xx, 408 or 429, a model the server does not
-have, a refused credential, or a refusal the provider reports as an error.
+have, a refused credential, an account with no credit left (HTTP 402, or the
+provider's own billing error), or a refusal the provider reports as an error.
 Never on what a model said: an answer the validation loop rejects is sent back
 to the model that wrote it, and a parse or validation error a model's answer
-raises reaches the loop rather than the next model. A timeout is a provider
+raises reaches the loop rather than the next model. The reasoning blocks a model
+of another provider wrote are left out of what the next model is sent, since it
+cannot read them; the run's own history keeps them. A timeout is a provider
 failure because every model on a list but the last has its own turn deadline —
 `core.llm.fallback_turn_share` (0.5) of what is left, at that turn, of the
 budget the current loop runs under (never less than one second), so inside an
@@ -228,7 +231,9 @@ and every provider's client has a 1800 s request timeout until the model's
 pace is measured, after which each request is sized for its own output cap
 (see *A call waits as long as its answer takes*). A 429 or 503 whose
 `Retry-After` (seconds or an HTTP date) asks for at most thirty seconds is waited out on the same model
-once before the list moves on. Once the list has moved, the model that answered
+once before the list moves on; the last model, or one with no list, is waited
+for as long as the loop's own time allows, and a wait of more than thirty
+seconds is said once in the job's progress with its length and its reason. Once the list has moved, the model that answered
 stays for the rest of that loop (a stalled first model costs one deadline, not
 one per turn), and the next loop starts at the first model again.
 A model named twice in one list is refused on save. An entry without
@@ -452,10 +457,29 @@ keys come on the server map's entry. The console keeps no table of providers.
 A probe runs against the staged values on top of the stored ones, so an input
 the caller did not stage comes from the store — including the credential. That
 means a staged endpoint is sent the stored key for that provider, which is a
-secret the console never shows in the clear. Every probe therefore writes one
-audit row (`settings.probe`) naming the probe, the endpoints it was pointed at
-(as labels: scheme and host), the keys that were staged for it and whether it
-succeeded. The values themselves are never in the row. The routes are admin-only, and each call is recorded.
+secret the console never shows in the clear. A staged key a save would refuse as
+unknown is refused in the same words before anything starts, and every probe writes
+one audit row (`settings.probe`) naming the probe, the endpoints it was pointed at
+(as labels: scheme and host), the command line of a tool server or of a provider's
+own server (`static.r2`, `static.ghidra`, `sandbox.cape2.mcp`, each block in
+`core.providers`) where the staged values make it another than the stored one
+(`commands`, its credentials masked),
+the names of the environment variables a server is given another value for (`env`),
+the keys that were staged for it and whether it succeeded. A staged address HTTP
+clients may read differently (one that cannot be parsed, or holds a backslash, white
+space or a control character) is refused before anything is sent, and the row says the test failed; a
+server's `env` and `args` are not held to that, and an address there that nobody can
+parse is written as `(unparseable endpoint)`. No request goes to a link printed for a
+reader (`reference_urls`) or to a path expression (`sandbox.rest.mapping`): neither is
+refused for that or named in the row.
+
+A changed variable whose name marks no credential and whose value has the form of a
+host (a dotted name, an IP address or `localhost`, with or without a scheme and a
+port) is recorded with that host and stays readable in the command line; of any
+other value with a scheme the scheme and host are recorded, and the value is masked
+in the command line where it stands whole. Stored secrets, and every value under a
+name that marks a credential, are masked wherever they occur. The routes are
+admin-only, and each call is recorded.
 
 ### Enrichment sources
 
@@ -769,6 +793,15 @@ Each sandbox is asked for the options its format needs:
   run-time limit Triage set for the task (its behavioural tasks' `timeout` in
   the overview): a limit, not a measured duration, and never the value that was
   asked for.
+- **The REST paths.** `sandbox.rest.submit.path`, `status.path`, `report.path` and
+  `report.pcap_path` stand under `sandbox.rest.base_url`, with or without a leading
+  `/`, and a connection test asks the address a job polls. One that is a whole address
+  with another scheme, host or port than the base URL's, as written or once the task id
+  is filled in, or that cannot be read, is refused in a test and in a job before
+  anything is sent, so the credential of those requests stays on the base URL's host.
+  `submit.path` alone may be a whole address of its own, without the task id in its
+  scheme or host: the sample and the credential then go there, and the run records
+  that host.
 - **The REST DSL.** `sandbox.rest.submit.submit_fields` is passed through
   verbatim as extra multipart fields, beside the existing `extra_fields`.
   `sandbox.rest.mapping.channels` maps an operator-chosen channel name to a
@@ -1576,7 +1609,8 @@ was sent* (every model client stamps its answers with that time), from
 
 then a `prices` row of the vendored model table
 (`data/model_context_windows_v1.json`), which carries DeepSeek's documented
-prices for `deepseek-flash` and `deepseek-v4-pro` with the page they are
+prices for `deepseek-flash` and `deepseek-v4-pro` and Anthropic's for
+`claude-sonnet-5-6` and `claude-haiku-5-5`, each with the page it is
 documented on — data, not a limit. A row's own figures are its price outside
 every window; a window is a span of the day in UTC (its start in it, its end
 not; a window whose end is before its start runs past midnight), on the
@@ -1684,7 +1718,13 @@ count on that share, because each call's admission prices its prompt uncached.
 Tool-loop turns, revisions, negotiation rounds, asks and summaries spend only
 above the whole reserve; a verdict or report call spends above the reserve of
 the planned calls after it, so the verdict cannot take the report's share and
-an unplanned retry spends only what is left above the plan.
+an unplanned retry spends only what is left above the plan. The planned calls
+are made in order: one that does not fit above the reserve of those after it
+is made on the money left all the same, its answer held to an even share of
+it (never under the smallest answer it can give), and is refused only when
+that money does not pay for that answer. Refused or made, it is no longer
+planned, so nothing stays kept for it and the sections after it can use what
+is left.
 `run_summary.spend.reserve` shows the derivation, row by row, as it stood when
 the summary was written.
 
@@ -1704,15 +1744,51 @@ revisions after it. A kind the stage will make and has not made yet is asked
 about on the model of the call this job made last. A refusal made while other
 calls are in flight never exhausts the spend; the question is asked again once none is. The spend is
 *exhausted* when the ceiling is reached, or when, with no call in flight, a
-refusal leaves nothing else that fits. From then on every
+refusal leaves nothing else that fits; a refused report section leaves the
+sections still to come, which are asked for in their turn. From then on every
 gate reads it, `run_summary.spend` says `exhausted` with when and why, no
 further negotiation round, chunk or tool loop is started, an ask is refused,
 every running tool loop ends its tool phase and its agent writes its answer
 from what it gathered, and only the verdict, the report and a loop's closing
 answer are made, each where it fits. A revision that is not made leaves the
 analyst's answer in force standing. A report section whose call is refused is
-recorded as not written, with the refusal's numbers. The run summary's
-degradation reasons say the ceiling ended the tool phases.
+recorded as not written, with the refusal's numbers. A report section, the
+narrative, the question round and the section agreement question keep the answer
+already paid for, with its findings, whenever its correction brings no answer (an
+empty reply is none), with or without a ceiling, and the reason printed is the
+true one. Three things end the round instead: a cancellation, an error of the
+program outside the model call, and a request the provider calls malformed (HTTP
+400 or 422 that names neither a full window, nor the account, nor a refusal of
+the content). An answer that breaks its schema is still not used, and the
+degradation reason says whether the correction was asked and why none came. A
+request asked again after a transient failure is asked of the ceiling again
+first, since a provider bills what a cut answer had streamed; where what is left
+does not pay for it, nothing more is sent, and a tool loop ends its tool phase
+there and writes its answer from what it gathered. The run summary's
+degradation reasons say the ceiling ended the tool phases, or, where only the
+verdict and the report were left to write, that it was met there
+(`run_summary.spend.exhausted_stage`).
+
+*A follow-up question counts against the same ceiling.* A question asked of a
+finished job (`POST /jobs/{id}/follow-ups`) starts from what the job has
+already spent: the run itself and every follow-up asked before it. No verdict
+or report is planned for it, so all that is left under the ceiling is the
+question's. When what is left does not pay for the question's prompt and the
+smallest answer it can give, nothing is sent and the request is refused (409)
+with what was spent, the ceiling and what the question needs. What was spent
+is read from the job's `model_usage` events, and from its run summary and what
+each follow-up's row says it cost where the events are past
+`core.events.retention_days`, whichever is more. Questions on one job are
+answered one at a time while a ceiling is set, so two asked together never
+spend the same remainder, and one API process asks at most four questions at
+once, whatever their jobs; the others wait. Each of the four holds one database
+connection outside `DB_POOL_SIZE` while its model answers. A question whose
+connection cannot be opened is refused (503) and not asked. Where that
+connection is lost while the model answers (PostgreSQL restarted), the question
+is still answered, and one asked meanwhile counts the same remainder, so the
+ceiling can be passed by the cost of one question. What a cancelled question had
+spent by then counts. The ceiling is the one in force when the question is
+asked. With no ceiling none of this applies.
 
 **An agent's own ceiling.** An `llm.agents.<key>` entry may set
 `max_spend_usd`, what that agent's priced calls may cost in US dollars, and
@@ -3310,7 +3386,12 @@ whatever its shape (`events.remember_secret_values`, filled from
   masking it everywhere would take the word it spells out of every sentence.
 
 A secret the platform does not hold — one a sample carries, or one a tool
-answer quotes from elsewhere — of passphrase shape is the remaining cost.
+answer quotes from elsewhere — of passphrase shape is the remaining cost. The
+name written in front of it does not change that: in running text, a short value
+after `password:` or in a JSON field called `password` is published as written,
+because what a sample carries there is often the finding. Only what follows
+`Bearer`, `Basic` or `token` is masked whatever its shape, unless it is a small
+word of the sentence itself (`the token was duplicated`).
 
 A Windows function name is a name, not a key, though a long one has the
 length rule's shape (`ZwSetInformationJobObject`, `InternetGetSecurityInfoByURL`).
@@ -5475,8 +5556,8 @@ or for a save, import or reset that writes no plugin's own settings. It loads
 an allowed plugin only where a request runs that plugin's own code, and that
 plugin alone: a save or import that changes a key of an LLM or memory
 plugin's own settings block (`llm.<name>.*`, `memory.<name>.*`) and does not
-drop that plugin from the list, a connection test of the plugin (for the LLM
-test, of the provider it would ask; for an agent's
+drop that plugin from the list, a connection test sent such a key, a connection
+test of the plugin (for the LLM test, of the provider it would ask; for an agent's
 test, of the model, static and sandbox providers that agent runs on), and the
 memory purge and the deep health check (`/health?deep=true`) when the selected
 backend is a plugin.

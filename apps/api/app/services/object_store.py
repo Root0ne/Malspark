@@ -12,15 +12,23 @@ policy, which is how MinIO refuses an anonymous caller everything. The health
 probe asks the bucket, anonymously, whether it still does.
 
 The MinIO SDK is synchronous. Every function here blocks; a caller on an
-event loop runs it in a thread (``asyncio.to_thread``).
+event loop runs it in one of this module's own threads (:func:`in_thread`), and
+every client here is bounded in how long it waits to connect, to send and to
+read. A store that accepts a connection and never answers therefore holds a few
+threads for a stated time, and none of those the API's other blocking work runs in.
 """
 
 from __future__ import annotations
 
+import asyncio
+import contextvars
 import io
 import json
 import os
 import threading
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from typing import Any
 
 from malspark.core.previous_name import PREVIOUS_NAME
@@ -39,8 +47,59 @@ def _secret() -> str:
     return raw.get_secret_value() if isinstance(raw, SecretStr) else str(raw)
 
 
+# How many calls to the store the API has in flight at once; the next waits.
+STORE_THREADS = 8
+_THREADS = ThreadPoolExecutor(max_workers=STORE_THREADS, thread_name_prefix="object-store")
+
+
+async def in_thread[T](call: Callable[..., T], *args: Any, **kwargs: Any) -> T:
+    """``call`` in one of the store's own threads, with the caller's context."""
+    context = contextvars.copy_context()
+    return await asyncio.get_running_loop().run_in_executor(
+        _THREADS, partial(context.run, call, *args, **kwargs)
+    )
+
+
+# The limits of a client that names none. The SDK's own are 300 s to connect and
+# to read, each tried six times. A store that refuses a connection or answers a
+# server error is asked as often as the SDK asks; one that accepted a request and
+# went silent is asked once more.
+CONNECT_SECONDS = 3.0
+# How long the store may go silent: between two reads of an answer, and between
+# two pieces of a body it is sent (``store_connection``). Not how long a transfer
+# takes; one that keeps moving is never cut off.
+READ_SECONDS = 60.0
+RETRIES = 5
+READ_RETRIES = 1
+# Connections kept open to the store between two calls, as many as the SDK keeps.
+CONNECTIONS_KEPT = 10
+
+
+def _pool(connect: float, read: float, retries: int, read_retries: int) -> Any:
+    import certifi
+    import urllib3
+
+    from app.services.store_connection import pool_classes
+
+    pool = urllib3.PoolManager(
+        maxsize=CONNECTIONS_KEPT,
+        timeout=urllib3.Timeout(connect=connect, read=read),
+        # The certificates the SDK's own pool trusts.
+        cert_reqs="CERT_REQUIRED",
+        ca_certs=os.environ.get("SSL_CERT_FILE") or certifi.where(),
+        retries=urllib3.Retry(
+            total=retries,
+            read=read_retries,
+            backoff_factor=0.2,
+            status_forcelist=[500, 502, 503, 504],
+        ),
+    )
+    pool.pool_classes_by_scheme = pool_classes(read)
+    return pool
+
+
 def client(http_client: Any = None) -> Any:
-    """A MinIO client built from the API's settings; ``http_client`` replaces the SDK's pool."""
+    """A MinIO client built from the API's settings; ``http_client`` replaces the bounded pool."""
     from minio import Minio
 
     return Minio(
@@ -48,7 +107,7 @@ def client(http_client: Any = None) -> Any:
         access_key=settings.minio_access_key,
         secret_key=_secret(),
         secure=settings.minio_secure,
-        http_client=http_client,
+        http_client=http_client or _pool(CONNECT_SECONDS, READ_SECONDS, RETRIES, READ_RETRIES),
     )
 
 
@@ -193,13 +252,13 @@ def evidence_key(job_id: object, sha256: str) -> str:
 EVIDENCE_BOUND_SETTING = "upload_max_bytes"
 
 
-# The evidence writers' own client. The SDK's defaults (300 s to connect and
-# to read, five retries) let an unreachable store hold a writer for minutes.
+# The evidence writers' own client: one that retries a refused connection as
+# often as the others would hold a writer for longer than a job waits for it.
 # A store on the compose network accepts a connection at once: the health
 # probe gives the whole store check 3 s, and a connection is given as long.
 EVIDENCE_CONNECT_SECONDS = 3.0
-# Between two reads of one answer; a part is written in one request, so this
-# is how long the store may go silent mid-write, not how long a write takes.
+# Between two reads of one answer, and between two pieces of a part being written:
+# how long the store may go silent mid-write, not how long a write takes.
 EVIDENCE_READ_SECONDS = 60.0
 # One retry, for a store that dropped one request; a second failure is stated.
 EVIDENCE_RETRIES = 1
@@ -223,17 +282,7 @@ def bounded_client(
     (``audit_anchor``, so its threads end within its own bound): none of them
     may be held for minutes by a store that does not answer.
     """
-    import urllib3
-
-    pool = urllib3.PoolManager(
-        timeout=urllib3.Timeout(connect=EVIDENCE_CONNECT_SECONDS, read=read_seconds),
-        retries=urllib3.Retry(
-            total=retries,
-            backoff_factor=0.2,
-            status_forcelist=[500, 502, 503, 504],
-        ),
-    )
-    return client(pool)
+    return client(_pool(EVIDENCE_CONNECT_SECONDS, read_seconds, retries, retries))
 
 
 _evidence_client = bounded_client
@@ -775,9 +824,14 @@ def require_private(store: Any) -> None:
         raise StoreNotPrivate()
 
 
+def _probe_client() -> Any:
+    """The health check's client: one short try, for a caller that waits a few seconds."""
+    return bounded_client(read_seconds=ANONYMOUS_SECONDS, retries=0)
+
+
 def check_privacy_at_start() -> None:
     """Ask the bucket once at start, after its name settles; the verdict is logged."""
-    store = client()
+    store = _probe_client()
     if store.bucket_exists(bucket(store)):
         privacy(store, fresh=True)
 
@@ -790,7 +844,7 @@ def probe() -> dict[str, Any] | None:
     one. The endpoint is unauthenticated, so the answer says only which check
     failed; the log says the rest.
     """
-    store = client()
+    store = _probe_client()
     if not store.bucket_exists(bucket(store)):
         return None
     verdict = privacy(store)

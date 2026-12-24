@@ -92,6 +92,7 @@ from malspark.reporting.publish_words import (
     PUBLISHED_STATE,
     UNPUBLISHED_STATE,
 )
+from malspark.reporting.round_clock import correction_held
 from malspark.utils.json_cleaner import safe_parse_json
 
 # ---------------------------------------------------------------------------
@@ -288,6 +289,9 @@ _LIST_FIELDS = ("key_findings", "defensive_recommendations")
 # validation loop gives an answer it finds fault with.
 NARRATIVE_ATTEMPTS = 2
 
+# Why no summary was written, where the model's answer is the reason.
+_UNFIT_ANSWER = "the report model's answer did not fit its schema"
+
 
 def support_note(mapping: Any) -> str:
     """Beside a published technique no source of which is behaviour: what its sources are.
@@ -397,6 +401,7 @@ def claims_in_force_lines(isr_reports: Any, entries: EntryTexts | None = None) -
     (``validation.absence_holders_note``).
     """
     from malspark.reporting.claim_coverage import claims_in_force
+    from malspark.schemas.isr_models import with_beside_note
 
     claims = claims_in_force(isr_reports)
     if not claims:
@@ -405,7 +410,9 @@ def claims_in_force_lines(isr_reports: Any, entries: EntryTexts | None = None) -
     for claim in claims:
         # Another model's words, which may carry the sample's text: each
         # quoted and escaped, one value on one line.
-        evidence = f" — {quoted_value(claim.evidence_ref)}" if claim.evidence_ref.strip() else ""
+        # The note of an earlier wording of a claim stands with its evidence.
+        ref = with_beside_note(claim.evidence_ref, claim)
+        evidence = f" — {quoted_value(ref)}" if ref.strip() else ""
         held = absence_holders_note(f"{claim.claim} — {claim.evidence_ref}", entries)
         lines.append(f"  - [{claim.label}] {quoted_value(claim.claim)}{evidence}{held}")
     lines.append("")
@@ -815,6 +822,9 @@ class NarrativeAgent:
         # What this round's prompt could not hold, in the report's own words;
         # the report node adds each to the report's degradation reasons.
         self.degradations: list[str] = []
+        # Why the last round returned no narrative, "" where it returned one: the
+        # report node prints it where the summary would have been.
+        self.unwritten = ""
         # ``read_evidence`` over the run's ledger, offered from the first turn
         # of every call of the report stage this agent makes; set by the
         # report node (``agents.ledger_reads``), ``None`` offers none.
@@ -999,6 +1009,7 @@ class NarrativeAgent:
         Both surfaces are wrapped in broad ``except`` so the report node can
         always rely on the fallback narrative.
         """
+        self.unwritten = ""
         # The IOC table's answers this round's size read, where it read them
         # for this report; else read here. Taken once: a later round reads again.
         held, self._answers_read = self._answers_read, None
@@ -1199,9 +1210,12 @@ class NarrativeAgent:
             shown.extend(found)
             self.validation_tally.count(found)
 
+        # Why the summary's correction brought no answer, where it brought none.
+        uncorrected: list[str] = []
+
         try:
             payload, violations, retries = await retry_with_feedback(
-                _run,
+                correction_held(_run),
                 list(messages),
                 [
                     declaring(NarrativeOutput, check)
@@ -1227,15 +1241,15 @@ class NarrativeAgent:
                 on_feedback=_on_feedback,
                 # Only a kept structured answer's retry offers the schema's tool again.
                 reply_to_calls=kept is not None,
+                on_uncorrected=uncorrected.append,
             )
         except SpendCeilingStop as stop:
-            said = f"The narrative round was not written: {stop}."
-            if said not in self.degradations:
-                self.degradations.append(said)
-            logger.warning("NarrativeAgent: %s", said)
+            logger.warning("NarrativeAgent: the round is not written: %s.", stop)
+            self.unwritten = str(stop)
             return None
         except Exception as exc:  # noqa: BLE001
             logger.error("NarrativeAgent: manual-parse fallback failed (%s); NO NARRATIVE.", exc)
+            self.unwritten = f"the narrative round failed ({type(exc).__name__})"
             return None
 
         self.validation_tally.retries += retries
@@ -1260,7 +1274,14 @@ class NarrativeAgent:
                 "y" if retries == 1 else "ies",
                 "; ".join(f"{v.path}: {v.message}" for v in broken),
             )
+            after = " after its retry" if retries else ""
+            self.unwritten = _UNFIT_ANSWER + (f", and {uncorrected[0]}" if uncorrected else after)
             return None
+        if uncorrected:
+            # The answer was made and charged; only its correction brought none.
+            self._say_degraded(
+                f"The narrative round's answer stands with its findings, {uncorrected[0]}."
+            )
         # Only where every finding is asked: in ``record_only``
         # (``validation.feedback``) a retry asks only about an answer that
         # could not be read, a finding beside that was not asked whichever
@@ -1279,7 +1300,14 @@ class NarrativeAgent:
             return NarrativeOutput.model_validate(payload)
         except Exception as exc:  # noqa: BLE001
             logger.error("NarrativeAgent: the validated payload would not build (%s).", exc)
+            self.unwritten = _UNFIT_ANSWER + (" after its retry" if retries else "")
             return None
+
+    def _say_degraded(self, said: str) -> None:
+        """What the round could not do and why, once, where the run summary reads it."""
+        if said not in self.degradations:
+            self.degradations.append(said)
+        logger.warning("NarrativeAgent: %s", said)
 
     async def ask(self, turns: list[BaseMessage], *, call: str, what: str) -> Any:
         """One plain call of the reporter's model for another round of the report stage.

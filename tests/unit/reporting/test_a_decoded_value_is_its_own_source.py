@@ -19,6 +19,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from app.services.report_service import ioc_feed_rows
 from malspark.reporting.builder import build_consolidated_iocs
 from malspark.reporting.models import (
@@ -39,6 +41,7 @@ from malspark.reporting.renderers.stix_renderer import (
     emulation_record,
     indicator_publish_reason,
     publishes,
+    recovered_network_values,
 )
 from malspark.schemas.evidence import LedgerEntry
 from malspark.schemas.stix_models import Bundle
@@ -144,6 +147,21 @@ class TestTheRecord:
         assert "plain.example.org" not in record.values
         assert record.partial == ""
 
+    @pytest.mark.parametrize(
+        ("text", "url"),
+        [
+            (f"http://{C2}/gate.php;Mozilla/5.0 (Windows NT 10.0)", f"http://{C2}/gate.php"),
+            (f"url=http://{C2}/a,b/c key=1", f"http://{C2}/a"),
+        ],
+    )
+    def test_a_url_that_may_end_earlier_is_recovered_in_its_shorter_reading(
+        self, text: str, url: str
+    ) -> None:
+        """A recovered value carries no note, and its longer reading would stand as certain."""
+        record = emulation_from_ledger([_strings_entry("x"), _floss_entry(("decoded", text))])
+
+        assert set(recovered_network_values(record)) == {C2, url}
+
     def test_the_record_is_stored_on_the_report(self) -> None:
         stored = MalwareReport.model_validate(_report().model_dump(mode="json"))
 
@@ -234,7 +252,8 @@ class TestAMalwareVerdict:
 
         assert BENIGN not in _exported(report)
         assert _published(report, BENIGN) == (
-            f"no: {RECOVERED_BY_EMULATION}, ev_0012, but it is a well-known benign host"
+            f"no: {RECOVERED_BY_EMULATION}, ev_0012, but it is a well-known benign host "
+            "(an operating system or browser vendor's own service)"
         )
 
 
@@ -303,8 +322,7 @@ class TestAPublicSuffixName:
     def test_a_benign_name_under_a_country_second_level_is_known(self) -> None:
         from malspark.extractors import network_extractor
 
-        name = next(iter(network_extractor._BENIGN_DOMAINS))
-        assert network_extractor.is_well_known_benign_host(f"cdn.{name}")
+        assert network_extractor.is_well_known_benign_host("cdn.microsoft.com")
         assert not network_extractor.is_well_known_benign_host("example.co.uk")
 
     def test_a_list_name_under_a_country_second_level_is_its_registered_name(self) -> None:

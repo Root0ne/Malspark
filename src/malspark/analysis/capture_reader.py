@@ -104,6 +104,10 @@ _ETH_8021AD = 0x88A8
 _ETH_PPPOE_SESSION = 0x8864
 _ETH_BRIDGED = 0x6558  # transparent Ethernet bridging, inside GRE
 _ETH_LENGTH_MAX = 1500  # an EtherType at or below this is an 802.3 length
+# EtherTypes that say the frame carries no IP datagram: ARP, reverse ARP,
+# PPPoE discovery, EAP over LAN, LLDP. Any other one not read above may.
+_ETH_NO_IP = frozenset({0x0806, 0x8035, 0x8863, 0x888E, 0x88CC})
+_LLC_SNAP = 0xAA  # an 802.2 header that names an EtherType after it
 
 # What a UDP payload is read as, decided by its ports: the first entry naming
 # either port of the datagram decides. Ports that are neither DNS nor a tunnel
@@ -186,13 +190,16 @@ class Packet:
 
     ``time`` is the record's timestamp in seconds (``0.0`` when it carries
     none) and ``length`` its captured bytes as read. ``ip_src``/``ip_dst`` are
-    the first IPv4 header's, ``tcp`` and ``udp`` the first of each, and
+    the first IPv4 header's, or, where the record holds none, the first IPv6
+    header's; ``tcp`` and ``udp`` are the first of each, and
     ``dns_qname`` the first DNS question's name (``b"example.com."``). Each is
     ``None`` when the record holds none. When the first question's name is
     longer than DNS allows, ``dns_name_octets_malformed`` is its length and
     ``dns_qname`` stays ``None``. ``ipv6`` is set when the first IP header
-    walked is an IPv6 one (its addresses are not read). ``undecoded`` is set when the walk
-    failed part of the way in; the fields hold what it read before that.
+    walked is an IPv6 one. ``no_ip`` is set when the frame itself says it
+    carries no IP datagram (ARP, LLDP), so having no address leaves nothing
+    unread. ``undecoded`` is set when the walk failed part of the way in; the
+    fields hold what it read before that.
     """
 
     time: float = 0.0
@@ -204,6 +211,7 @@ class Packet:
     dns_qname: bytes | None = None
     dns_name_octets_malformed: int | None = None
     ipv6: bool = False
+    no_ip: bool = False
     undecoded: bool = False
 
 
@@ -867,10 +875,17 @@ class _Walk:
             return (self.pppoe, start, end, False)
         if protocol == 1:  # an Ethernet frame after the cooked header
             return (self.ethernet, start, end, False)
+        self.carries_no_ip(protocol in _ETH_NO_IP)
         return None
+
+    def carries_no_ip(self, said: bool) -> None:
+        """Note that the frame says it holds no IP datagram, where no header before it was one."""
+        if said and self.packet.ip_dst is None:
+            self.packet.no_ip = True
 
     def ethertype(self, kind: int, start: int, end: int) -> _Step | None:
         if kind <= _ETH_LENGTH_MAX:  # 802.3: LLC follows, not an IP header
+            self.carries_no_ip(start < end and self.frame[start] != _LLC_SNAP)
             return None
         if kind == _ETH_IPV4:
             return (self.ipv4, start, end, False)
@@ -880,6 +895,7 @@ class _Walk:
             return (self.vlan, start, end, False)
         if kind == _ETH_PPPOE_SESSION:
             return (self.pppoe, start, end, False)
+        self.carries_no_ip(kind in _ETH_NO_IP)
         return None
 
     def ethernet(self, start: int, end: int, _quoted: bool = False) -> _Step | None:
@@ -921,7 +937,7 @@ class _Walk:
         total_length = struct.unpack("!H", frame[start + 2 : start + 4])[0]
         fragment_offset = struct.unpack("!H", frame[start + 6 : start + 8])[0] & 0x1FFF
         protocol = frame[start + 9]
-        if not quoted and self.packet.ip_dst is None:
+        if not quoted and (self.packet.ip_dst is None or ":" in self.packet.ip_dst):
             self.packet.ip_src = str(ipaddress.IPv4Address(frame[start + 12 : start + 16]))
             self.packet.ip_dst = str(ipaddress.IPv4Address(frame[start + 16 : start + 20]))
         if header_length < 20:  # below the minimum: nothing past it is read
@@ -959,6 +975,8 @@ class _Walk:
             return None  # cut short, or not an IPv6 header
         if not quoted and self.packet.ip_dst is None:
             self.packet.ipv6 = True
+            self.packet.ip_src = str(ipaddress.IPv6Address(frame[start + 8 : start + 24]))
+            self.packet.ip_dst = str(ipaddress.IPv6Address(frame[start + 24 : start + 40]))
         payload_length = struct.unpack("!H", frame[start + 4 : start + 6])[0]
         following = frame[start + 6]
         position = start + 40

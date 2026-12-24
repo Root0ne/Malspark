@@ -97,14 +97,22 @@ export function formValues(mr: Pick<MalwareReport, "consolidated_iocs"> | null |
 }
 
 /**
+ * What the longer of a URL's two readings says beside its value, as the string
+ * scan writes it (`tools/strings.py`).
+ */
+export const URL_MAY_END_EARLIER =
+  "the text goes on after a comma or semicolon, and the URL may end before the first one";
+
+/**
  * How many distinct domains, addresses and URLs a run names, from the network
  * block and the sample's own strings together. A value both sources carry is
  * one endpoint, so it is counted once (names compare by `valueKey`). A value
- * the IOC table serves as its form (`forms`) is no domain and is not counted.
+ * the IOC table serves as its form (`forms`) is no domain and is not counted,
+ * and a URL given in two readings is counted once.
  */
 export function endpointCounts(
   net: { domains: { fqdn: string }[]; ips: { address: string }[]; urls: { url: string }[] } | null | undefined,
-  strings: { kind: string; value: string }[] | null | undefined,
+  strings: { kind: string; value: string; notes?: string | null }[] | null | undefined,
   forms: ReadonlyMap<string, string> = new Map(),
 ): { domains: number; ips: number; urls: number } {
   const domains = new Set((net?.domains ?? []).map((d) => valueKey(d.fqdn)));
@@ -113,7 +121,7 @@ export function endpointCounts(
   for (const s of strings ?? []) {
     if (s.kind === "domain") domains.add(valueKey(s.value));
     else if (s.kind === "ip") ips.add(valueKey(s.value));
-    else if (s.kind === "url") urls.add(String(s.value ?? "").trim());
+    else if (s.kind === "url" && s.notes !== URL_MAY_END_EARLIER) urls.add(String(s.value ?? "").trim());
   }
   for (const value of forms.keys()) domains.delete(value);
   return { domains: domains.size, ips: ips.size, urls: urls.size };

@@ -43,7 +43,8 @@ configured output cap. A call whose model takes no cap of its own per call is
 admitted only at its whole configured cap. Every admitted call reserves its
 worst case — its prompt and its held cap — until it returns and its cost is on
 the ledger, so calls running at the same time never spend the same remainder
-twice.
+twice. A request made again after a transient failure is admitted again under
+the same reservation (``llm.transient``), against what the failed attempt left.
 
 **One refusal is not the end of the job.** A call that does not fit only
 because other calls in flight hold their worst case waits for them to settle
@@ -52,7 +53,8 @@ refused call is recorded and its caller takes its salvage path; the spend is
 exhausted only when the ceiling is reached, or when, with no call in flight,
 no call of any kind made since the latest stage began
 (:meth:`SpendMeter.begin_stage`) — each at the smallest prompt it was sent
-with and its own cap — would still be admitted.
+with and its own cap — would still be admitted; after a refused verdict or
+report call, a planned one still to come counts as well.
 
 **The reserve for the verdict and the report.** A job plans its verdict call
 and its report calls (:meth:`SpendMeter.plan_tail`) and keeps aside, for each
@@ -82,7 +84,10 @@ Each row of the derivation also carries its expected charge: the first call of
 a kind with its prompt uncached and the ones after it at this job's measured
 cache-hit share for the model. Calls that are not the verdict or the report
 spend only above the whole reserve; a verdict or report call spends above the
-reserve of the other planned calls.
+reserve of the other planned calls. A planned call that does not fit there is
+made on the money left for it all the same, held to its even share of it, and
+one that is refused is planned no more: nothing stays kept for a call that is
+behind the job.
 
 A tool loop's turns reach the token ledger when the loop ends, so a running
 loop also reports the turns it has taken so far (:meth:`SpendMeter.note_loop`)
@@ -94,6 +99,11 @@ When the spend is exhausted — nothing more fits, or the ceiling reached —
 every running tool loop ends its tool phase the way it does at its step cap:
 its agent writes its answer from what it gathered, and only the verdict and
 the report run after it, on the reserve kept for them.
+
+A question asked of a finished job continues that job's spend
+(:meth:`SpendMeter.start_from`): what the job and every question before it
+cost counts against the ceiling from the first call on, and no verdict or
+report is planned for it.
 """
 
 from __future__ import annotations
@@ -193,7 +203,15 @@ _HHMM = re.compile(r"\A([01]\d|2[0-3]):([0-5]\d)\Z")
 
 
 class SpendCeilingStop(Exception):
-    """A model call the operator's spend ceiling does not admit, in the words the run records."""
+    """A model call the operator's spend ceiling does not admit, in the words the run records.
+
+    ``needs_usd`` is what the call would have needed, where the meter worked it out.
+    """
+
+    needs_usd: float | None = None
+    # Whether the request had been sent before this stop: a later turn of the same
+    # call, or the next model of a list, is what the ceiling did not admit.
+    sent: bool = False
 
 
 class AgentCeilingStop(SpendCeilingStop):
@@ -870,10 +888,12 @@ class _Decision:
         "minimum",
         "minimum_said",
         "name",
+        "needs_usd",
         "refused",
         "reservation",
         "reserve",
         "room",
+        "shared",
     )
 
     def __init__(self, name: str) -> None:
@@ -887,6 +907,11 @@ class _Decision:
         self.room = 0
         self.minimum = 0
         self.minimum_said = ""
+        # What the call has to be paid: its prompt, and the answer it cannot do without.
+        self.needs_usd: float | None = None
+        # Set when a planned call was held to its even share of what is left,
+        # because the planned calls after it no longer all fit beside it.
+        self.shared = False
         self.cap = 0
         # Set when a call sent with no cap of its own is given one only because
         # the most it may answer is the fallback figure, not a model's limit.
@@ -935,6 +960,9 @@ class SpendMeter:
         # Every slot an admitted call holds now, priced or not: a model with
         # no price reserves nothing, and its call is still in flight.
         self._active: set[Any] = set()
+        # The slots of planned calls: the same call asked again after a failed
+        # attempt is judged as its first attempt was, in its place in the line.
+        self._planned_slots: set[Any] = set()
         self._unpriced: dict[str, int] = {}
         self._priced_from: dict[str, set[str]] = {}
         self._reached_at: float | None = None
@@ -945,7 +973,8 @@ class SpendMeter:
         # estimates cost.
         self._estimated_calls = 0
         self._estimated_usd = 0.0
-        self._estimated_source = ""
+        # How each was estimated: the wording kept last for each way of it.
+        self._estimated_sources: dict[tuple[str, str], str] = {}
         # What this job has measured. The largest answer (output tokens,
         # reasoning included) of each model, per group: ``loop`` for tool-loop
         # turns, ``single`` for every other call. The largest prompt (tokens)
@@ -980,9 +1009,11 @@ class SpendMeter:
         self._uses = 0
         # How many calls the ceiling refused.
         self._refused = 0
+        # The last one in its words, and what that call would have needed.
+        self._last_refusal: tuple[str, float | None] | None = None
         # A refusal made while other calls held reservations: whether anything
         # still fits is asked again once none is outstanding.
-        self._pending_check: str | None = None
+        self._pending_check: tuple[str, bool] | None = None
         # The stage count so far; a kind of call counts as still planned only
         # when it was made in the current stage.
         self._generation = 0
@@ -1279,6 +1310,43 @@ class SpendMeter:
 
     # ── What was spent ────────────────────────────────────────────────────
 
+    def _learn_locked(self, usage: Mapping[str, Any], name: str, call: str) -> None:
+        """What one answered call says of this job's answers and prompts."""
+        group = "loop" if call == LOOP_TURN_CALL else "single"
+        self._measure_locked(usage, name, group)
+        if group == "loop":
+            sent = int(usage.get("input_tokens") or 0)
+            least = self._smallest_loop_prompt
+            if sent > 0 and (least == 0 or sent < least):
+                self._smallest_loop_prompt = sent
+            return
+        # The planned calls' own answers are counted apart, so the verdict's
+        # answer does not move the plan of the report calls after it.
+        tail = TAIL_CALLS.get(call)
+        self._count_answer_locked(usage, name, f"tail:{tail}" if tail else "single")
+
+    def start_from(self, spent_usd: float, calls: Iterable[Any] = ()) -> None:
+        """Begin at what the job this meter continues has already spent.
+
+        For a question asked of a finished job: ``spent_usd`` counts against
+        the ceiling from the first call on, and ``calls``, the job's usage
+        records (``token_ledger.call_record``), give the answers it measured,
+        so a call is asked to be worth the job's own mean answer and not its
+        whole output cap. The records are read for their token counts alone:
+        what they cost is in ``spent_usd``. A record that reported no usage,
+        and one that is not an answered call, measures nothing.
+        """
+        from malspark.llm.transient import FAILED_ATTEMPT_CALL
+
+        with self._lock:
+            self._settled += max(0.0, float(spent_usd))
+            for record in calls:
+                if not isinstance(record, Mapping) or not record.get("reported"):
+                    continue
+                name, call = _clean(str(record.get("model") or "")), str(record.get("call") or "")
+                if name and call != FAILED_ATTEMPT_CALL:
+                    self._learn_locked(record, name, call)
+
     def settle(
         self,
         usage: Mapping[str, Any] | None,
@@ -1313,22 +1381,7 @@ class SpendMeter:
             name = _clean(model)
             if usage and name:
                 with self._lock:
-                    group = "loop" if call == LOOP_TURN_CALL else "single"
-                    self._measure_locked(usage, name, group)
-                    if group == "loop":
-                        sent = int(usage.get("input_tokens") or 0)
-                        least = self._smallest_loop_prompt
-                        if sent > 0 and (least == 0 or sent < least):
-                            self._smallest_loop_prompt = sent
-                    if group == "single":
-                        # The planned calls' own answers are counted apart, so
-                        # the verdict's answer does not move the plan of the
-                        # report calls after it.
-                        tail = TAIL_CALLS.get(call)
-                        if tail:
-                            self._count_answer_locked(usage, name, f"tail:{tail}")
-                        else:
-                            self._count_answer_locked(usage, name, "single")
+                    self._learn_locked(usage, name, call)
             charged = self._cost(usage, model)
             if charged is None:
                 return None
@@ -1340,6 +1393,11 @@ class SpendMeter:
             logger.debug("spend not settled (%s).", exc)
             return None
 
+    @property
+    def _estimated_source(self) -> str:
+        """How the estimated calls were estimated, each distinct way once."""
+        return "; ".join(dict.fromkeys(said for said in self._estimated_sources.values() if said))
+
     def _settle_estimate(self, estimated: Mapping[str, Any], model: str) -> dict[str, Any] | None:
         try:
             name = price_key(model)
@@ -1347,13 +1405,15 @@ class SpendMeter:
                 "input_tokens": int(estimated.get("input_tokens") or 0),
                 "output_tokens": int(estimated.get("output_tokens") or 0),
             }
-            said = str(estimated.get("source") or "")
+            said = source_said = str(estimated.get("source") or "")
+            way = ESTIMATED_WHOLE
             if estimated.get(AT_CACHED_SHARE):
                 # The prompt priced at the share of this model's input the job
                 # measured read from the provider's cache, where it measured
                 # one; otherwise priced as uncached, and said to overstate.
                 with self._lock:
                     share = self._cache_share_locked(name)
+                way += ", at the cached share" if share else ", uncached"
                 if share:
                     figures["cached_input_tokens"] = round(figures["input_tokens"] * share)
                     said += (
@@ -1375,7 +1435,7 @@ class SpendMeter:
                 self._settled += cost
                 self._estimated_calls += 1
                 self._estimated_usd += cost
-                self._estimated_source = said
+                self._estimated_sources[(source_said, way)] = said
             return {
                 "priced_usd": cost,
                 "price_source": source,
@@ -1406,7 +1466,8 @@ class SpendMeter:
                 self._settled += cost
                 self._estimated_calls += 1
                 self._estimated_usd += by_estimate
-                self._estimated_source = str(estimated.get("source") or "")
+                said = str(estimated.get("source") or "")
+                self._estimated_sources[(said, ESTIMATED_OUTPUT)] = said
             return {
                 "priced_usd": cost,
                 "price_source": source,
@@ -1468,6 +1529,7 @@ class SpendMeter:
                 self._loop_inputs[key] = inputs
                 self._reserved.pop(key, None)
                 self._active.discard(key)
+                self._planned_slots.discard(key)
                 self._drained.notify_all()
             self._after_drain()
         except Exception as exc:  # noqa: BLE001 — telemetry never costs a run
@@ -1486,6 +1548,7 @@ class SpendMeter:
                 sums[1] += cached
             self._reserved.pop(key, None)
             self._active.discard(key)
+            self._planned_slots.discard(key)
             self._drained.notify_all()
         self._after_drain()
 
@@ -1494,6 +1557,7 @@ class SpendMeter:
         with self._lock:
             self._reserved.pop(slot, None)
             self._active.discard(slot)
+            self._planned_slots.discard(slot)
             self._drained.notify_all()
         self._after_drain()
 
@@ -1525,11 +1589,12 @@ class SpendMeter:
     def _after_drain(self) -> None:
         """A refusal made while calls were in flight is looked at again once none is."""
         with self._lock:
-            said = self._pending_check
-            if said is None or self._reserved or self._exhausted is not None:
+            pending = self._pending_check
+            if pending is None or self._reserved or self._exhausted is not None:
                 return
             self._pending_check = None
-            fits = self._another_fits_locked(self._clock())
+            said, tail = pending
+            fits = self._another_fits_locked(self._clock(), tail=tail)
         if not fits:
             self._exhaust("a refusal", said)
 
@@ -1672,7 +1737,11 @@ class SpendMeter:
         )
 
     def _reserve_locked(
-        self, now: datetime, taking: str = "", retrying: bool = False
+        self,
+        now: datetime,
+        taking: str = "",
+        retrying: bool = False,
+        kinds: tuple[str, ...] = _TAIL_ORDER,
     ) -> tuple[float, list[dict[str, Any]]]:
         """The reserve kept for the planned calls still to come, and its derivation.
 
@@ -1687,11 +1756,12 @@ class SpendMeter:
         prices the first call of a kind with its prompt uncached and the ones
         after it, which share its prefix, at the cache-hit share measured over
         calls that were not the first of their conversation (at the cached rate
-        of that prefix while none is measured).
+        of that prefix while none is measured). ``kinds`` are the kinds kept for,
+        all of them unless said.
         """
         total = 0.0
         rows: list[dict[str, Any]] = []
-        for kind in _TAIL_ORDER:
+        for kind in kinds:
             if kind not in self._tail:
                 continue
             model, count, allowed, cap = self._tail[kind]
@@ -1799,7 +1869,15 @@ class SpendMeter:
         now: datetime,
         count_reserved: bool = True,
         retrying: bool = False,
+        in_line: bool = False,
+        again: bool = False,
     ) -> _Decision:
+        """Whether a call fits, and held to what.
+
+        ``in_line`` asks a planned call against the money left for it and the
+        kinds planned before it alone: the ones after it take what it leaves.
+        ``again`` is a further attempt at a call already taken from the plan.
+        """
         decision = _Decision(name)
         decision.cap = cap
         tail = kind in TAIL_KINDS
@@ -1829,7 +1907,10 @@ class SpendMeter:
             sum(v for k, v in self._reserved.items() if k is not slot) if count_reserved else 0.0
         )
         committed = self._settled + sum(self._in_flight.values()) + others
-        reserve = self._reserve_locked(now, taking=kind if tail else "", retrying=retrying)[0]
+        kept_for = _TAIL_ORDER[: _TAIL_ORDER.index(kind)] if in_line else _TAIL_ORDER
+        reserve = self._reserve_locked(
+            now, taking=kind if tail else "", retrying=retrying, kinds=kept_for
+        )[0]
         available = float(self.ceiling_usd or 0.0) - committed - reserve
         input_cost = prompt_tokens * price.input / MILLION
         minimum, minimum_said = self._minimum_locked(kind, name, cap)
@@ -1849,6 +1930,21 @@ class SpendMeter:
         decision.room = room
         decision.minimum = minimum
         decision.minimum_said = minimum_said
+        owed = minimum if holdable and minimum else cap
+        decision.needs_usd = input_cost + closing + owed * price.output / MILLION
+        if in_line and holdable and price.output > 0:
+            # Its even share of what is left for it and the calls planned
+            # after it, and never under the smallest answer it can give.
+            after = _TAIL_ORDER[_TAIL_ORDER.index(kind) :]
+            calls = sum(self._tail[planned][1] for planned in after if planned in self._tail)
+            calls += 1 if again else 0
+            share = available / max(1, calls) - input_cost
+            wanted = max(minimum, 1, int(share * MILLION / price.output))
+            if wanted < cap and room >= max(minimum, 1):
+                decision.bound = min(room, wanted)
+                decision.shared = True
+                decision.reservation = input_cost + decision.bound * price.output / MILLION
+                return decision
         if spendable >= 0 and (price.output <= 0 or (cap and room >= cap)):
             decision.bound = None
             decision.reservation = input_cost + cap * price.output / MILLION
@@ -1884,6 +1980,35 @@ class SpendMeter:
             + f", fewer than {needed}"
         )
         return decision
+
+    def _planned_first_locked(self, kind: str, retrying: bool) -> bool:
+        """Whether a call of ``kind`` made now is one of the planned ones, not a retry of one."""
+        return kind in TAIL_KINDS and not retrying and self._tail.get(kind, ["", 0])[1] > 0
+
+    def _in_turn_locked(
+        self, asked: dict[str, Any], in_line: bool, others: bool
+    ) -> tuple[_Decision, bool]:
+        """What is decided about a call, and whether to wait for ``others`` in flight first.
+
+        The planned calls are made in order. One that does not fit above the
+        reserve of those after it is made on the money left all the same
+        (``in_line``): refusing it would keep that money for calls no better
+        placed to use it. Waiting comes before that, where the calls in flight
+        are all that stands in its way.
+        """
+        decision = self._decide_locked(**asked)
+        if not decision.refused:
+            return decision, False
+        if others and not self._decide_locked(**asked, count_reserved=False).refused:
+            return decision, True
+        if not in_line:
+            return decision, False
+        held = self._decide_locked(**asked, in_line=True)
+        waits = bool(held.refused) and others
+        if waits:
+            unreserved = self._decide_locked(**asked, in_line=True, count_reserved=False)
+            waits = not unreserved.refused
+        return held, waits
 
     def _prompt_key(self, kind: str) -> str:
         if kind in TAIL_KINDS:
@@ -1949,10 +2074,11 @@ class SpendMeter:
     ) -> int | None:
         """Whether a call may be made, before it is: ``None`` as it is, a number as a held cap.
 
-        ``attempt`` is a model list's fallback attempt at a call already
-        admitted: the same logical call at another model's price, so it is not
-        counted as a call of its kind and takes nothing from the planned tail.
-        Given the call's own ``slot`` it replaces that reservation.
+        ``attempt`` is a further attempt at a call already admitted, by the
+        next model of a list or by the same model after a transient failure:
+        the same logical call, so it is not counted as a call of its kind and
+        takes nothing from the planned tail. Given the call's own ``slot`` it
+        replaces that reservation, and is judged in the planned call's place.
 
         With no ceiling every call is made as it is. With one, a call is made
         with its output cap held to what the spend it may use pays for after
@@ -2010,38 +2136,35 @@ class SpendMeter:
                 if not noted and not attempt:
                     self._note_kind_locked(kind, model, prompt_tokens, cap, holdable, deadline_s)
                     noted = True
-                decision = self._decide_locked(
-                    kind=kind,
-                    name=name,
-                    price=price,
-                    prompt_tokens=prompt_tokens,
-                    cap=cap,
-                    slot=slot,
-                    holdable=holdable,
-                    now=now,
-                    retrying=retrying,
-                )
+                asked = {
+                    "kind": kind,
+                    "name": name,
+                    "price": price,
+                    "prompt_tokens": prompt_tokens,
+                    "cap": cap,
+                    "slot": slot,
+                    "holdable": holdable,
+                    "now": now,
+                    "retrying": retrying,
+                    "again": attempt,
+                }
+                planned = not attempt and self._planned_first_locked(kind, retrying)
+                in_line = planned or (attempt and slot in self._planned_slots)
                 others_in_flight = any(k is not slot for k in self._reserved)
-                if decision.refused and others_in_flight:
-                    unreserved = self._decide_locked(
-                        kind=kind,
-                        name=name,
-                        price=price,
-                        prompt_tokens=prompt_tokens,
-                        cap=cap,
-                        slot=slot,
-                        holdable=holdable,
-                        now=now,
-                        count_reserved=False,
-                        retrying=retrying,
-                    )
+                decision, waits = self._in_turn_locked(asked, in_line, others_in_flight)
+                if waits:
                     left = waits_until - time.monotonic()
-                    cancelled = self._closed or bool(job is not None and job.is_cancelled)
-                    if not unreserved.refused and cancelled:
+                    if self._closed or bool(job is not None and job.is_cancelled):
                         gave_up = "the job was cancelled while it waited for calls in flight"
-                    elif not unreserved.refused and left > 0:
+                    elif left > 0:
                         self._drained.wait(timeout=min(left, _WAIT_SLICE_SECONDS))
                         continue
+                    elif in_line:
+                        decision = self._decide_locked(**asked, in_line=True)
+                if planned and not gave_up:
+                    # Made or refused, it is not one of the calls still to come:
+                    # a refused one kept planned would hold its share from them.
+                    self._tail[kind][1] -= 1
                 if not decision.refused:
                     key = self._prompt_key(kind)
                     if not attempt and prompt_tokens > self._largest_prompt.get(key, 0):
@@ -2049,16 +2172,10 @@ class SpendMeter:
                     made = self._calls_made.setdefault(kind, [0, 0])
                     if not attempt:
                         made[1 if retrying else 0] += 1
-                    if (
-                        not attempt
-                        and not retrying
-                        and kind in TAIL_KINDS
-                        and kind in self._tail
-                        and self._tail[kind][1] > 0
-                    ):
-                        self._tail[kind][1] -= 1
                     if slot is not None:
                         self._active.add(slot)
+                        if planned:
+                            self._planned_slots.add(slot)
                         if price is not None:
                             self._reserved[slot] = decision.reservation
             break
@@ -2075,9 +2192,12 @@ class SpendMeter:
             said = f"a {kind} call of {name} was not made: {decision.refused}"
             with self._lock:
                 self._refused += 1
+                self._last_refusal = (said, decision.needs_usd)
             self._note_held(said)
-            self._exhaust_if_nothing_fits(said, now)
-            raise SpendCeilingStop(said)
+            self._exhaust_if_nothing_fits(said, now, tail=kind in TAIL_KINDS)
+            stop = SpendCeilingStop(said)
+            stop.needs_usd = decision.needs_usd
+            raise stop
         if decision.fallback_cap:
             logger.debug(
                 "spend ceiling: the %s call of %s, sent with no cap of its own, is sent with a "
@@ -2095,7 +2215,9 @@ class SpendMeter:
             )
             self._note_held(
                 f"the {kind} call of {name} was held to {decision.bound:,} output tokens "
-                f"({had}): what the {decision.available:.4f} USD it may spend "
+                f"({had}): what "
+                + ("its share of " if decision.shared else "")
+                + f"the {decision.available:.4f} USD it may spend "
                 "under the spend ceiling pays for after its prompt "
                 f"({decision.input_cost:.4f} USD)"
                 + (
@@ -2112,6 +2234,11 @@ class SpendMeter:
         if slot is not None and not attempt:
             _ADMISSION.set(Admission(self, kind, int(prompt_chars), slot))
         return decision.bound
+
+    def last_refusal(self) -> tuple[str, float | None] | None:
+        """The last call the ceiling refused, in words, and the USD it needed; ``None`` if none."""
+        with self._lock:
+            return self._last_refusal
 
     def holds(self, slot: Any) -> bool:
         """Whether ``slot`` has a reservation held now."""
@@ -2172,14 +2299,19 @@ class SpendMeter:
         row["generation"] = self._generation
         row["used"] = self._uses
 
-    def _another_fits_locked(self, now: datetime) -> bool:
+    def _another_fits_locked(self, now: datetime, *, tail: bool = False) -> bool:
         """Whether a call of any kind this job makes would still be admitted.
 
         Each kind still planned — made in the current stage — is asked at the
         smallest prompt it was sent with, its cap and its own holdability,
         against what is left after the reserve. The verdict, the report and a
         loop's closing answer are left out: they are made after exhaustion too.
+        ``tail`` says the refused call was itself a verdict or report call: while
+        a planned one is still to come nothing is exhausted, since that one is
+        asked for in its turn, at a prompt nobody knows yet.
         """
+        if tail and any(calls > 0 for _model, calls, *_rest in self._tail.values()):
+            return True
         made = [row for row in self._kinds.values() if not row.get("seeded")]
         latest = max(made, key=lambda row: int(row.get("used", 0))) if made else None
         for kind, row in self._kinds.items():
@@ -2226,7 +2358,7 @@ class SpendMeter:
                 return True
         return False
 
-    def _exhaust_if_nothing_fits(self, said: str, now: datetime) -> None:
+    def _exhaust_if_nothing_fits(self, said: str, now: datetime, *, tail: bool = False) -> None:
         """After a refusal: latch the exhaustion only when no further call of any kind fits.
 
         Never while other calls hold reservations: what they reserved is their
@@ -2237,13 +2369,13 @@ class SpendMeter:
             if self._exhausted is not None:
                 return
             if self._reserved:
-                self._pending_check = said
+                self._pending_check = (said, tail)
                 logger.info(
                     "spend ceiling: that call was refused while other calls were in flight; "
                     "whether anything still fits is asked again once they settle."
                 )
                 return
-            fits = self._another_fits_locked(now)
+            fits = self._another_fits_locked(now, tail=tail)
         if fits:
             logger.info(
                 "spend ceiling: that call was refused, and smaller calls of this job still fit "
@@ -2263,13 +2395,28 @@ class SpendMeter:
         with self._lock:
             return self._exhausted is not None
 
+    def _writing_locked(self) -> bool:
+        """Whether the job is past its tool phases: its last call a verdict or report call.
+
+        No tool loop is running then, so none is ended by the exhaustion.
+        """
+        made = [row for row in self._kinds.items() if not row[1].get("seeded")]
+        if not made or self._in_flight:
+            return False
+        return max(made, key=lambda row: int(row[1].get("used", 0)))[0] in TAIL_KINDS
+
     def _exhaust(self, why: str, said: str) -> None:
         """Latch the exhaustion the first time: when (the spend so far) and why."""
         with self._lock:
             if self._exhausted is not None:
                 return
             spent = self._settled + sum(self._in_flight.values())
-            self._exhausted = {"at_usd": round(spent, 6), "why": why, "call": said}
+            self._exhausted = {
+                "at_usd": round(spent, 6),
+                "why": why,
+                "call": said,
+                "writing": self._writing_locked(),
+            }
         logger.warning(
             "spend ceiling exhausted at %.4f USD of %.4f USD (%s); no further tool loop, chunk, "
             "ask or negotiation round is started.",
@@ -2296,13 +2443,22 @@ class SpendMeter:
             if spent < self.ceiling_usd:
                 return False
             self._reached_at = spent
+            writing = self._writing_locked()
             if self._exhausted is None:
-                self._exhausted = {"at_usd": round(spent, 6), "why": "reached", "call": ""}
+                self._exhausted = {
+                    "at_usd": round(spent, 6),
+                    "why": "reached",
+                    "call": "",
+                    "writing": writing,
+                }
         logger.warning(
-            "spend ceiling reached: %.4f USD of %.4f USD; every running tool loop ends its "
-            "tool phase and writes its answer from what it gathered.",
+            "spend ceiling reached: %.4f USD of %.4f USD; %s.",
             spent,
             self.ceiling_usd,
+            "a verdict or report call is made only where what is left pays for it"
+            if writing
+            else "every running tool loop ends its tool phase and writes its answer from what "
+            "it gathered",
         )
         return True
 
@@ -2323,6 +2479,13 @@ class SpendMeter:
             else "was exhausted: what was left no longer paid for the smallest answer of any "
             "call this job makes"
         )
+        if latch.get("writing"):
+            return (
+                f"The spend ceiling of {self.ceiling_usd:.4f} USD {how} ({spent}) while the "
+                "verdict and the report were being written, after every tool phase had ended; "
+                "a verdict or report call that did not fit what was left was not made, and the "
+                "ones already written were kept."
+            )
         return (
             f"The spend ceiling of {self.ceiling_usd:.4f} USD {how} ({spent}). The tool phases "
             "still running ended there and their agents wrote their answers from what they had "
@@ -2360,6 +2523,8 @@ class SpendMeter:
             if self._exhausted is not None:
                 out["exhausted_at_usd"] = self._exhausted["at_usd"]
                 out["exhausted_by"] = self._exhausted["why"]
+                if self._exhausted.get("writing"):
+                    out["exhausted_stage"] = "verdict and report"
             if self._held:
                 out["held_calls"] = list(self._held)
             if self._refused:

@@ -41,6 +41,7 @@ from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import ConfigDict, Field, PrivateAttr
 
 from malspark.core.logger import logger
+from malspark.llm.transient import MODEL_LIST_TAG
 
 # The keys an answer carries about the model that gave it: its label, the
 # reason the list moved, and its place in the list (0 the first model).
@@ -53,10 +54,12 @@ ADMISSION_KEY = "malspark_admission"
 
 # The statuses that describe the provider rather than the request: the server
 # is failing (5xx), it is not serving now (408, 429), it does not have what
-# was asked for (404), or it refused the caller (401, 403). Every other 4xx is
-# about the request itself and would fail the same way on any model.
+# was asked for (404), or it refused the caller (401, 403) or the caller's
+# account (402). Every other 4xx is about the request itself and would fail
+# the same way on any model.
 _PROVIDER_STATUSES: dict[int, str] = {
     401: "the provider refused the credential (HTTP 401)",
+    402: "the provider asks for payment (HTTP 402)",
     403: "the provider refused the request (HTTP 403)",
     404: "the provider does not serve this model (HTTP 404)",
     408: "the provider timed out (HTTP 408)",
@@ -82,6 +85,10 @@ _TIMEOUT_NAMES = frozenset(
 # What a provider says when it refuses on content grounds and reports that as
 # an error rather than as an answer.
 _REFUSAL_CODES = ("content_filter", "content_policy", "safety", "refusal")
+
+# The content blocks that hold a model's reasoning rather than its answer. Each
+# provider writes its own, and only the provider that wrote one can read it.
+_REASONING_BLOCKS = frozenset({"thinking", "redacted_thinking", "reasoning", "reasoning_content"})
 
 
 # The packages whose exceptions carry an HTTP status a provider answered with:
@@ -117,25 +124,31 @@ def _one(exc: BaseException) -> str | None:
         return str(exc)
     if name in _TIMEOUT_NAMES or isinstance(exc, TimeoutError):
         return "the provider timed out"
-    from malspark.llm.transient import STREAM_ERROR_KIND, transient_failure
+    from malspark.llm.transient import (
+        STREAM_ERROR_KIND,
+        _error_types,
+        out_of_credit,
+        transient_failure,
+    )
 
     # An error the provider sent inside a stream that had begun is the provider
     # failing, as a 5xx is.
     if transient_failure(exc) == STREAM_ERROR_KIND:
         return "the provider failed inside its answer"
     status = _status_of(exc)
+    if status is not None and out_of_credit(exc):
+        # Read before the status: providers say it with 400, 402, 403 and 429.
+        said = "the credit or quota at the provider is used up"
+        return f"{said} (HTTP {status})" if status >= 400 else said
     if status is not None:
         if status >= 500:
             return f"the provider failed (HTTP {status})"
         if status in _PROVIDER_STATUSES:
             return _PROVIDER_STATUSES[status]
-        if status == 400:
-            code = str(getattr(exc, "code", "") or "")
-            body = getattr(exc, "body", None)
-            if isinstance(body, dict):
-                code = f"{code} {body.get('code') or ''} {body.get('type') or ''}"
-            if any(word in code.lower() for word in _REFUSAL_CODES):
-                return "the provider refused the request as an error (HTTP 400)"
+        if status in (400, 422):
+            codes = _error_types(exc)
+            if any(word in code for code in codes for word in _REFUSAL_CODES):
+                return f"the provider refused the request as an error (HTTP {status})"
         return None
     if name in _CONNECTION_NAMES or isinstance(exc, ConnectionError):
         return "the provider could not be reached"
@@ -175,7 +188,9 @@ def provider_failure(exc: BaseException) -> str | None:
 
 # The longest ``Retry-After`` a provider may ask the same model to wait before
 # the list moves on: a provider saying "in two seconds" about a model that is
-# otherwise fine is answered by waiting two seconds, not by another model.
+# otherwise fine is answered by waiting two seconds, not by another model. The
+# last model has no other to move to and may wait as long as its loop allows
+# (``transient.longest_wait``).
 MAX_RETRY_AFTER_SECONDS = 30
 
 
@@ -200,6 +215,27 @@ def _retries_given_up(exc: BaseException) -> list[str]:
     return retries_given_up(exc)
 
 
+def _behind(raised: Exception, waited: Exception | None, moved: bool) -> Exception:
+    """The failure to read: ``raised``, or the one a repeat the spend ceiling refused stood for.
+
+    ``waited`` is the failure the same model was to be asked again after, which
+    then carries the refusal (``transient.refused_repeat``); ``moved`` is whether
+    a model before this one was asked. An agent's own ceiling is its loop's to
+    read and is never taken for one.
+    """
+    from malspark.core.spend import AgentCeilingStop, SpendCeilingStop
+
+    if not isinstance(raised, SpendCeilingStop):
+        return raised
+    raised.sent = raised.sent or moved or waited is not None
+    if waited is None or isinstance(raised, AgentCeilingStop):
+        return raised
+    from malspark.llm.transient import note_refused_repeat
+
+    note_refused_repeat(waited, raised)
+    return waited
+
+
 def _carry_retries(exc: BaseException, retried: list[str]) -> None:
     """Every model's given-up retries on the error the list raises at its end."""
     if not retried:
@@ -209,8 +245,10 @@ def _carry_retries(exc: BaseException, retried: list[str]) -> None:
         exc.malspark_retries = list(retried)  # type: ignore[attr-defined]
 
 
-def retry_after_seconds(exc: BaseException) -> float | None:
-    """The provider's own ``Retry-After`` when it is at most thirty seconds, else ``None``.
+def retry_after_seconds(
+    exc: BaseException, longest: float = MAX_RETRY_AFTER_SECONDS
+) -> float | None:
+    """The provider's own ``Retry-After`` when it is at most ``longest`` seconds, else ``None``.
 
     Both forms RFC 9110 allows: delta-seconds, and an HTTP-date, which several
     hosted providers send on 429 and 503.
@@ -237,7 +275,7 @@ def retry_after_seconds(exc: BaseException) -> float | None:
         if when.tzinfo is None:
             when = when.replace(tzinfo=UTC)
         seconds = (when - datetime.now(UTC)).total_seconds()
-    if 0 < seconds <= MAX_RETRY_AFTER_SECONDS:
+    if 0 < seconds <= longest:
         return seconds
     return None
 
@@ -280,7 +318,12 @@ class FallbackChatModel(BaseChatModel):
 
     **A short Retry-After is honoured.** A 429 or 503 that asks for at most
     thirty seconds is waited out on the same model once before the list moves
-    on.
+    on. The last model, which nothing follows, waits as long as the provider
+    asks where the loop's own clock allows it.
+
+    **Reasoning stays with its writer.** A model is sent the history without
+    the reasoning blocks another provider's model wrote, which it cannot read;
+    the history itself keeps them.
 
     Tools are bound per model at call time rather than once here, because each
     provider formats a tool its own way; what the loop binds is the
@@ -293,6 +336,8 @@ class FallbackChatModel(BaseChatModel):
     labels: list[str] = Field(default_factory=list)
     agent: str = ""
     turn_deadline: float = 0.0
+    # Says on its runs that it asks other models (``transient.MODEL_LIST_TAG``).
+    tags: list[str] | None = Field(default_factory=lambda: [MODEL_LIST_TAG], exclude=True)
 
     _start: int = PrivateAttr(default=0)
     _lock: Any = PrivateAttr(default_factory=threading.Lock)
@@ -323,17 +368,19 @@ class FallbackChatModel(BaseChatModel):
 
     @contextlib.contextmanager
     def _attempt(
-        self, index: int, admission: Any, call: dict[str, Any]
+        self, index: int, admission: Any, call: dict[str, Any], again: bool = False
     ) -> Iterator[dict[str, Any]]:
-        """The spend ceiling's admission of one attempt at a model after the first.
+        """The spend ceiling's admission of one attempt after the call's first.
 
         ``admission`` is the call's own (``core.spend.Admission``): the kind it
         was admitted as, its prompt and its slot. The attempt is admitted again
         under that slot, at this model's own price and output cap, replacing the
         reservation of the model that failed; the caller's release frees it.
         Yields the keywords the attempt is made with: the call's own, with the
-        output cap this model is held to where the ceiling holds it. The first
-        model was admitted by the caller; a call with no admission, one whose
+        output cap this model is held to where the ceiling holds it, and the
+        admission for a model that asks again by itself. The first model was
+        admitted by the caller, unless it is asked ``again`` after a wait; a call
+        with no admission, one whose
         reservation is gone, or a model with no built output cap is made as it
         is. Raises :class:`malspark.core.spend.SpendCeilingStop` when the attempt
         is not to be made.
@@ -341,9 +388,12 @@ class FallbackChatModel(BaseChatModel):
         model = self.models[index]
         # Every model of a list is built at the list's one cap.
         from malspark.llm.context_window import built_output_cap
+        from malspark.llm.transient import takes_admission
 
         cap = built_output_cap(model) or built_output_cap(self)
-        if index == 0 or admission is None or cap is None or not admission.held():
+        if admission is not None and takes_admission(model):
+            call = {**call, ADMISSION_KEY: admission}
+        if (index == 0 and not again) or admission is None or cap is None or not admission.held():
             yield call
             return
         from malspark.core.spend import call_deadline_of
@@ -466,6 +516,44 @@ class FallbackChatModel(BaseChatModel):
     def _label(self, index: int) -> str:
         return self.labels[index] if index < len(self.labels) else f"model {index + 1}"
 
+    def _readable_by(self, index: int, messages: Any) -> Any:
+        """``messages`` as the model at ``index`` can read them.
+
+        The same object where every reasoning block in it is that model's own
+        provider's. An answer that names no model is taken for the first
+        model's, which answers until the list moves.
+        """
+        asked = _provider_named(self._label(index))
+        if not asked or not isinstance(messages, list):
+            return messages
+        sent = [
+            _without_foreign_reasoning(message, asked, self._label(0))
+            if isinstance(message, AIMessage)
+            else message
+            for message in messages
+        ]
+        if all(new is old for new, old in zip(sent, messages, strict=True)):
+            return messages
+        return sent
+
+    def _pause(self, index: int, exc: BaseException, waited: bool) -> float | None:
+        """How long the same model is waited for after ``exc``, or ``None`` to move on."""
+        from malspark.llm.transient import (
+            announce_long_wait,
+            longest_wait,
+            out_of_credit,
+            recorder_of,
+        )
+
+        if waited or _retries_spent(exc) or out_of_credit(exc):
+            return None
+        last = index + 1 >= len(self.models)
+        pause = retry_after_seconds(exc, longest_wait() if last else MAX_RETRY_AFTER_SECONDS)
+        if pause is not None:
+            why = provider_failure(exc) or "the provider failed"
+            announce_long_wait(recorder_of(self.models[index]), pause, pause, why)
+        return pause
+
     def _failed(self, index: int, exc: BaseException) -> str:
         """Log one provider failure and return the sentence the answer will carry."""
         reason = provider_failure(exc) or "the provider failed"
@@ -561,11 +649,18 @@ class FallbackChatModel(BaseChatModel):
         deadline = self._deadline(index)
         if deadline is None:
             return await runnable.ainvoke(messages, stop=stop, **call)
+        from malspark.llm.transient import short_waits_only
+
+        limit = asyncio.timeout(deadline)
         try:
-            return await asyncio.wait_for(
-                runnable.ainvoke(messages, stop=stop, **call), timeout=deadline
-            )
+            # The next model is nearer than a long wait for this one.
+            with short_waits_only():
+                async with limit:
+                    return await runnable.ainvoke(messages, stop=stop, **call)
         except TimeoutError as exc:
+            if not limit.expired():
+                # Another limit inside the call ended it, not the turn deadline.
+                raise
             raise self._stalled(index, deadline) from exc
 
     def _generate(
@@ -585,26 +680,30 @@ class FallbackChatModel(BaseChatModel):
         failures: list[str] = []
         retried: list[str] = []
         index = self.answering
-        waited = False
+        waited: Exception | None = None  # the failure this model is asked again after
         while index < len(self.models):
             runnable = self._runnable(self.models[index], tools, tool_kwargs)
             try:
-                with self._attempt(index, admission, call) as attempt_call:
-                    answer = self._ask_sync(index, runnable, messages, stop, attempt_call)
-            except Exception as exc:
+                with self._attempt(index, admission, call, waited is not None) as attempt_call:
+                    readable = self._readable_by(index, messages)
+                    answer = self._ask_sync(index, runnable, readable, stop, attempt_call)
+            except Exception as raised:
+                exc = _behind(raised, waited, bool(failures))
                 if provider_failure(exc) is None:
                     raise
-                pause = None if waited or _retries_spent(exc) else retry_after_seconds(exc)
+                pause = self._pause(index, exc, waited is not None)
                 if pause is not None:
-                    waited = True
+                    waited = exc
                     time.sleep(pause)
                     continue
                 failures.append(self._failed(index, exc))
                 retried.extend(_retries_given_up(exc))
                 if index + 1 >= len(self.models):
                     _carry_retries(exc, retried)
-                    raise
-                index, waited = index + 1, False
+                    if exc is raised:
+                        raise
+                    raise exc from exc.__cause__
+                index, waited = index + 1, None
                 continue
             return self._stamp(answer, index, failures, retried)
         raise RuntimeError(f"{self.agent or 'agent'} has no model to call")
@@ -626,29 +725,60 @@ class FallbackChatModel(BaseChatModel):
         failures: list[str] = []
         retried: list[str] = []
         index = self.answering
-        waited = False
+        waited: Exception | None = None  # the failure this model is asked again after
         while index < len(self.models):
             runnable = self._runnable(self.models[index], tools, tool_kwargs)
             try:
-                with self._attempt(index, admission, call) as attempt_call:
-                    answer = await self._ask_async(index, runnable, messages, stop, attempt_call)
-            except Exception as exc:
+                with self._attempt(index, admission, call, waited is not None) as attempt_call:
+                    readable = self._readable_by(index, messages)
+                    answer = await self._ask_async(index, runnable, readable, stop, attempt_call)
+            except Exception as raised:
+                exc = _behind(raised, waited, bool(failures))
                 if provider_failure(exc) is None:
                     raise
-                pause = None if waited or _retries_spent(exc) else retry_after_seconds(exc)
+                pause = self._pause(index, exc, waited is not None)
                 if pause is not None:
-                    waited = True
+                    waited = exc
                     await asyncio.sleep(pause)
                     continue
                 failures.append(self._failed(index, exc))
                 retried.extend(_retries_given_up(exc))
                 if index + 1 >= len(self.models):
                     _carry_retries(exc, retried)
-                    raise
-                index, waited = index + 1, False
+                    if exc is raised:
+                        raise
+                    raise exc from exc.__cause__
+                index, waited = index + 1, None
                 continue
             return self._stamp(answer, index, failures, retried)
         raise RuntimeError(f"{self.agent or 'agent'} has no model to call")
+
+
+def _provider_named(label: str) -> str:
+    """The provider a ``provider/model`` label names, or ``""``."""
+    provider, slash, _model = label.partition("/")
+    return provider.strip().lower() if slash else ""
+
+
+def _without_foreign_reasoning(message: AIMessage, asked: str, unnamed: str) -> AIMessage:
+    """``message`` without its reasoning blocks where another provider's model wrote it.
+
+    ``unnamed`` is the label an answer that names no model is taken to carry.
+    """
+    content = message.content
+    if not isinstance(content, list):
+        return message
+    kept = [
+        block
+        for block in content
+        if not (isinstance(block, dict) and block.get("type") in _REASONING_BLOCKS)
+    ]
+    if len(kept) == len(content):
+        return message
+    writer = _provider_named(str(message.response_metadata.get(MODEL_KEY) or "") or unnamed)
+    if not writer or writer == asked:
+        return message
+    return message.model_copy(update={"content": kept or ""})
 
 
 def _admission_of(kwargs: dict[str, Any]) -> Any:
@@ -675,7 +805,13 @@ def restart_models(
     stalled model is ended at its whole-call deadline
     (``generation_rate.call_deadline``), which the list reads as a provider
     failure and moves on from.
+
+    For any model, a lone one too, the loop's clock is also what a provider's
+    long ``Retry-After`` is measured against (``transient.longest_wait``).
     """
+    from malspark.llm.transient import note_loop_clock
+
+    note_loop_clock(loop_seconds)
     if not isinstance(model, FallbackChatModel):
         return
     model.restart()

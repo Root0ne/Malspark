@@ -6,7 +6,10 @@ description: "The optional malspark-findings JSON block an analyst ends its answ
 An analyst may end its answer with a fenced `malspark-findings` block holding
 JSON: `artifacts` (a kind, a label, and either a value or columns and rows) and
 `findings` (a title, techniques, a confidence), each naming the ledger ids it
-came from. It is optional in both directions — an analyst that emits nothing
+came from. A finding may name in `not_in_ids` those of its `evidence_ids` it cites
+to say that something is not in them, as a claim does with `NOT IN:` on its
+EVIDENCE line, or `["NONE"]` when it cites none so; an empty list or a word that is no
+id says nothing. The block is optional in both directions — an analyst that emits nothing
 loses no claim, and the CLAIM/EVIDENCE/CONFIDENCE/TECHNIQUE contract the
 negotiation runs on is untouched. What the block adds is the *table* a claim
 cannot carry: the import list, the permission set, the endpoints.
@@ -52,7 +55,9 @@ the snapshot), else the current one. The answer is a record beside the report
 (`job_follow_ups`), which it never changes; it names the digest of the stored
 report it was answered from and goes onto the audit chain as a keyed
 `report.follow_up` row. The sandbox report is not read back, so a sandbox item
-stands only as an id the stored report cites: issued, never an answered entry.
+stands only as an id the stored report cites, in a claim, in a technique's or a
+capability's sources, in a section or in its prose: issued, never an answered
+entry.
 
 A repeated tool call runs again unless running it could tell nothing new: its
 last answer is settled, the tool is known to read only, and no call that may

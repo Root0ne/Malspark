@@ -53,6 +53,7 @@ from malspark.reporting.renderers.markdown import (
     report_title,
     run_network_values,
 )
+from malspark.utils.written_forms import unseen_written_out
 
 # Each figure kind is anchored to the section it illustrates so the graphic sits
 # with the table or the prose it summarises rather than in a lump at the end.
@@ -504,7 +505,9 @@ class HtmlRenderer:
         # then the executive summary, then the contents.
         lead = sections[:1] if self._layout == ANALYST else []
         body = preamble + "".join(lead) + toc + "".join(sections[len(lead) :])
-        return (
+        # The cover, the page title and a stored figure hold text the Markdown's
+        # closing pass never read.
+        return unseen_written_out(
             "<!DOCTYPE html>\n"
             '<html lang="en">\n<head>\n'
             '<meta charset="utf-8">\n'

@@ -20,8 +20,51 @@ class TestCompilerDetection:
     returned None for ordinary MSVC PEs)."""
 
     def test_byte_markers(self) -> None:
-        assert _detect_language_or_compiler(b"MZ..Go build ID: abc") == "Go"
-        assert _detect_language_or_compiler(b"MZ.." + b"UPX!" + b"x" * 100) == "C/C++ (UPX packed)"
+        assert _detect_language_or_compiler(b"MZ..Go build ID: abc..runtime.gopanic") == "Go"
+        packed = b"MZ..UPX0....UPX1....UPX!" + b"x" * 100
+        assert _detect_language_or_compiler(packed) == "C/C++ (UPX packed)"
+
+    @pytest.mark.parametrize(
+        "marker",
+        ["Go build ID", "UPX!", "mscoree.dll", "java/lang/Object", "PYZ-00.pyz", "nimFrame"],
+    )
+    def test_one_strong_marker_alone_names_nothing(self, marker: str) -> None:
+        """A marker that holds a shorter one (``PYZ-00.pyz`` and ``.pyz``) is still one string."""
+        assert _detect_language_or_compiler(b"MZ.." + marker.encode() + b"\x00" * 100) is None
+
+    @pytest.mark.parametrize(
+        "stamp, name", [('\xff Go build ID: "a/b/c/d"\n', "Go"), ("AU3!EA06", "AutoIt")]
+    )
+    def test_a_format_s_own_stamp_is_enough(self, stamp: str, name: str) -> None:
+        """The runtime's other names can stand past the part of the file that is searched."""
+        blob = b"MZ.." + stamp.encode("latin-1") + b"\x00" * 100
+        assert _detect_language_or_compiler(blob) == name
+
+    def test_a_marker_kept_as_utf16_counts(self) -> None:
+        kept = [marker.encode("utf-16-le") for marker in ("AutoIt v3", ">>>AUTOIT SCRIPT<<<")]
+        assert _detect_language_or_compiler(b"MZ.." + b"\x00\x00".join(kept)) == "AutoIt"
+        assert _detect_language_or_compiler(b"MZ.." + kept[0]) is None
+
+    @pytest.mark.parametrize("magic, count_at", [(b"\x0b\x01", 92), (b"\x0b\x02", 108)])
+    def test_a_managed_pe_is_named_by_its_runtime_header(self, magic: bytes, count_at: int) -> None:
+        """The directory decides, whatever strings the file holds beside it."""
+        header = bytearray(b"PE\x00\x00" + bytes(20) + magic + bytes(300))
+        header[24 + count_at : 28 + count_at] = (16).to_bytes(4, "little")
+        blob = b"MZ" + bytes(0x3A) + (0x40).to_bytes(4, "little")
+        assert _detect_language_or_compiler(blob + bytes(header)) is None
+        at = 24 + count_at + 4 + 8 * 14
+        header[at : at + 8] = b"\x08\x20\x00\x00\x48\x00\x00\x00"
+        strings = b"Go build ID\x00runtime.gopanic\x00"
+        assert _detect_language_or_compiler(blob + bytes(header) + strings) == ".NET / C#"
+
+    @pytest.mark.parametrize("beside", ["v4.0.30319", "mscorlib"])
+    def test_a_native_pe_that_loads_the_runtime_is_not_named_by_it(self, beside: str) -> None:
+        """A C runtime linked in holds the runtime's names as UTF-16LE text."""
+        header = b"PE\x00\x00" + bytes(20) + b"\x0b\x02" + bytes(300)
+        blob = b"MZ" + bytes(0x3A) + (0x40).to_bytes(4, "little") + header
+        for text in ("mscoree.dll", beside):
+            blob += text.encode("utf-16-le") + b"\x00\x00"
+        assert _detect_language_or_compiler(blob) is None
 
     def test_one_suggestive_string_is_not_an_identification(self) -> None:
         """Changed 2026-07-27, deliberately.

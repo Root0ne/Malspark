@@ -27,6 +27,7 @@ from malspark.agents.judge_agent import (
     VERDICT_TIMEOUT_CODE,
     JudgeAgent,
     JudgeVerdict,
+    retry_failed_reason,
     verdict_line_in,
 )
 from malspark.core.cancellation import JobCancelled
@@ -175,7 +176,21 @@ class TestTheJobSSpendCeiling:
         verdict = await _verdict(FIRST, SpendCeilingStop(self.SAID))
 
         _assert_first_stands(verdict)
-        assert self.SAID in _failure(verdict)
+        assert f"it was not made: {self.SAID}" in _failure(verdict)
+
+    @pytest.mark.asyncio
+    async def test_met_after_the_second_call_was_sent_it_is_not_called_unmade(self) -> None:
+        # A reading turn of the call was answered and the turn after it is refused.
+        stop = SpendCeilingStop(self.SAID)
+        stop.sent = True
+
+        verdict = await _verdict(FIRST, stop)
+
+        _assert_first_stands(verdict)
+        said = _failure(verdict)
+        assert f"it was asked and no answer came: {self.SAID}" in said
+        assert "it was not made" not in said
+        assert retry_failed_reason(verdict.violations) == said
 
     @pytest.mark.asyncio
     async def test_on_the_first_call_the_analysts_techniques_are_kept(self) -> None:

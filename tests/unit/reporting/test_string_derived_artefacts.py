@@ -25,6 +25,7 @@ from malspark.reporting.models import (
     NetworkIOCs,
     ProcessNode,
     SampleIdentity,
+    SecondSourceRead,
     StaticAnalysis,
     StringIOC,
 )
@@ -102,15 +103,15 @@ class TestWhatASecondSourceLooksLike:
         report = _report(
             "Malware",
             StringIOC(kind="mutex", value="Global\\ZararliMutex"),
-            dynamic=DynamicBehavior(
-                process_tree=[
-                    ProcessNode(
-                        pid=1,
-                        name="sample.bin",
-                        command_line="sample.bin --mutex Global\\ZararliMutex",
-                    )
-                ]
-            ),
+            second_source_reads=[
+                SecondSourceRead(
+                    entry="ev_0009",
+                    tool="sandbox_mutexes",
+                    standing="observes",
+                    cited=True,
+                    holds=["global\\zararlimutex"],
+                )
+            ],
         )
 
         assert any("mutex:name = 'Global\\\\ZararliMutex'" in p for p in _patterns(report))
@@ -240,9 +241,15 @@ class TestWhatAMintedIndicatorClaims:
             report = _report(
                 verdict,
                 StringIOC(kind="mutex", value="Global\\Zararli"),
-                dynamic=DynamicBehavior(
-                    process_tree=[ProcessNode(pid=1, name="x", command_line="Global\\Zararli")]
-                ),
+                second_source_reads=[
+                    SecondSourceRead(
+                        entry="ev_0009",
+                        tool="sandbox_mutexes",
+                        standing="observes",
+                        cited=True,
+                        holds=["global\\zararli"],
+                    )
+                ],
             )
             bundle = ExtendedSTIXRenderer().render(report)
             minted = next(

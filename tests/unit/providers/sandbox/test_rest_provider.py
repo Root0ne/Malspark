@@ -491,3 +491,169 @@ def test_a_triage_body_names_its_sandbox_as_the_declared_formats_do(monkeypatch)
     provider = _provider(lambda r: httpx.Response(200, json=overview), cfg)
     provider.fetch("260904-abcdefgh1")
     assert seen["marked_by"] == "AcmeTriage"
+
+
+# Whole addresses of another scheme, host or port, and what the client cannot read.
+ELSEWHERE = [
+    "https://elsewhere.example.test/{task_id}",
+    "http://xyz.example/{task_id}",
+    "https://xyz.example:8443/{task_id}",
+    "http://[/{task_id}",
+    "/samples\t/{task_id}",
+    "\n//elsewhere.example.test/{task_id}",
+]
+# Whole addresses once the task id is filled in, or with it in their host.
+FILLED_ELSEWHERE = [
+    "{task_id}://elsewhere.example.test/x",
+    "htt{task_id}://elsewhere.example.test/x",
+    "{task_id}s://elsewhere.example.test/x",
+    "https://{task_id}.example.test/x",
+    "https://{task_id}/x",
+]
+
+
+def _with_path(field: str, path: str, base: str = "https://xyz.example"):
+    cfg = _cfg(base_url=base)
+    part, _, name = field.partition(".")
+    setattr(getattr(cfg.sandbox.rest, part), name, path)
+    return cfg
+
+
+@pytest.mark.parametrize("base", ["https://xyz.example", "https://xyz.example/api"])
+@pytest.mark.parametrize("path", [*ELSEWHERE, *FILLED_ELSEWHERE])
+@pytest.mark.parametrize("field", ["status.path", "report.path", "report.pcap_path"])
+def test_a_path_that_leaves_the_host_of_the_base_is_refused(field, path, base):
+    with pytest.raises(ProviderConfigurationError, match=rf"sandbox\.rest\.{field} "):
+        RestSandboxProvider.from_settings(_with_path(field, path, base))
+
+
+def test_a_host_that_only_one_task_id_makes_the_base_s_is_refused():
+    with pytest.raises(ProviderConfigurationError, match=r"sandbox\.rest\.status\.path "):
+        RestSandboxProvider.from_settings(
+            _with_path("status.path", "https://{task_id}.example/x", "https://a.example")
+        )
+
+
+@pytest.mark.parametrize("base", ["http://[", "https://h.test:bad"])
+def test_a_base_url_that_cannot_be_read_is_refused_as_itself(base):
+    cfg = _with_path("status.path", "https://elsewhere.example.test/{other}", base)
+    with pytest.raises(ProviderConfigurationError, match=r"^sandbox\.rest\.base_url "):
+        RestSandboxProvider.from_settings(cfg)
+
+
+@pytest.mark.parametrize("path", [*ELSEWHERE[3:], *FILLED_ELSEWHERE])
+def test_a_submit_path_leaves_the_host_only_as_an_address_of_its_own(path):
+    with pytest.raises(ProviderConfigurationError, match=r"sandbox\.rest\.submit\.path "):
+        RestSandboxProvider.from_settings(_with_path("submit.path", path))
+    own = "https://intake.example.test/upload"
+    provider = RestSandboxProvider.from_settings(_with_path("submit.path", own))
+    assert provider.submission_address() == "intake.example.test"
+
+
+@pytest.mark.parametrize(
+    ("base", "path", "asked"),
+    [
+        ("https://xyz.example", "/samples/{task_id}", "https://xyz.example/samples/probe"),
+        ("https://xyz.example/api/", "/samples/{task_id}", "https://xyz.example/api/samples/probe"),
+        ("https://xyz.example/api", "v2/{task_id}", "https://xyz.example/api/v2/probe"),
+        ("https://xyz.example", "v2/{task_id}", "https://xyz.example/v2/probe"),
+        ("https://xyz.example", "{task_id}", "https://xyz.example/probe"),
+        ("https://xyz.example:8443", "/a@b/{task_id}", "https://xyz.example:8443/a@b/probe"),
+        (
+            "https://xyz.example/api",
+            "https://xyz.example/v2/{task_id}",
+            "https://xyz.example/v2/probe",
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_the_test_asks_the_address_a_job_polls(monkeypatch, base, path, asked):
+    heard = []
+
+    def _answer(request: httpx.Request) -> httpx.Response:
+        heard.append(str(request.url))
+        assert request.headers["Authorization"] == "Bearer s3cr3t"
+        return httpx.Response(200, json={"status": "reported"})
+
+    cfg = _with_path("status.path", path, base)
+    cfg.sandbox.rest.auth.token = SecretStr("s3cr3t")
+    for client in ("Client", "AsyncClient"):
+        real = getattr(httpx, client)
+        monkeypatch.setattr(
+            httpx,
+            client,
+            lambda real=real, **kw: real(**{**kw, "transport": httpx.MockTransport(_answer)}),
+        )
+    provider = RestSandboxProvider.from_settings(cfg)
+    assert (await provider.probe()).ok is True
+    assert provider.wait_for_completion("probe") == "reported"
+    assert heard == [asked, asked]
+
+
+BASES = {
+    "https://xyz.example": ("https", "xyz.example", None),
+    "https://xyz.example/": ("https", "xyz.example", None),
+    "https://xyz.example/api": ("https", "xyz.example", None),
+    "https://xyz.example/api/": ("https", "xyz.example", None),
+    "http://xyz.example:8080": ("http", "xyz.example", 8080),
+    "https://[2001:db8::1]:8443/api": ("https", "2001:db8::1", 8443),
+    "https://xyz.example?tenant=1": ("https", "xyz.example", None),
+    "https://xyz.example/api?tenant=1": ("https", "xyz.example", None),
+}
+STAYING = [
+    "./samples/{task_id}",
+    "../samples/{task_id}",
+    "@elsewhere.example.test/{task_id}",
+    "x@elsewhere.example.test/{task_id}",
+    ".elsewhere.example.test/{task_id}",
+    ":8443/{task_id}",
+    "[::1]/{task_id}",
+    "api:status/{task_id}",
+    "//elsewhere.example.test/{task_id}",
+    "///elsewhere.example.test/{task_id}",
+    "\\\\elsewhere.example.test/{task_id}",
+    "/\\elsewhere.example.test/{task_id}",
+    "\\@elsewhere.example.test/{task_id}",
+    "http:elsewhere.example.test/{task_id}",
+    "http:\\\\elsewhere.example.test/{task_id}",
+    "https:///elsewhere.example.test/{task_id}",
+    "?task={task_id}",
+    "{task_id}",
+    "{task_id}//elsewhere.example.test/x",
+]
+
+
+@pytest.mark.parametrize("path", STAYING)
+@pytest.mark.parametrize("base", BASES)
+@pytest.mark.asyncio
+async def test_every_request_of_an_accepted_path_stays_on_the_host_of_the_base(
+    monkeypatch, tmp_path, base, path
+):
+    heard = []
+
+    def _answer(request: httpx.Request) -> httpx.Response:
+        heard.append(request.url)
+        return httpx.Response(200, json={"id": "https", "status": "reported"})
+
+    cfg = _with_path("status.path", path, base)
+    rest = cfg.sandbox.rest
+    rest.submit.path = rest.report.path = rest.report.pcap_path = path
+    rest.submit.task_id_path = "$.id"
+    for client in ("Client", "AsyncClient"):
+        real = getattr(httpx, client)
+        monkeypatch.setattr(
+            httpx,
+            client,
+            lambda real=real, **kw: real(**{**kw, "transport": httpx.MockTransport(_answer)}),
+        )
+    provider = RestSandboxProvider.from_settings(cfg)
+    assert (await provider.probe()).ok is True
+    sample = tmp_path / "sample.bin"
+    sample.write_bytes(b"MZ")
+    task_id = provider.submit(sample)
+    assert provider.wait_for_completion(task_id) == "reported"
+    provider.fetch(task_id)
+    provider.fetch_pcap(task_id, tmp_path)
+    assert len(heard) == 5
+    assert {(url.scheme, url.host, url.port) for url in heard} == {BASES[base]}
+    assert provider.submission_address() == BASES[base][1]

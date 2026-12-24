@@ -26,6 +26,7 @@ from malspark.pipeline.validation import (
     EntryTexts,
     _answer_failed,
     held_only_in_its_echo,
+    ledger_absence_contradictions,
     misstated_entry_contents,
 )
 from malspark.reporting.composer import _bundle_text, code_compared_values
@@ -129,8 +130,21 @@ class TestWhatAnEntryHolds:
             ('{"registry": [], "total": 0}', '[embedded text]\n{"rows": []}', "", 0),
             ('{"registry": ["a"], "total": 0}', f"{NOTE}\n{NOTE}\nmore", IMAGE_LINE, 4),
             (IMAGE_LINE, "", "", 0),
+            ("No matches found.", "", "", 0),
+            ("No matches found.", NOTE, IMAGE_LINE, 1),
         ],
-        ids=["none", "image", "blocks", "text", "both", "empty text", "two texts", "only image"],
+        ids=[
+            "none",
+            "image",
+            "blocks",
+            "text",
+            "both",
+            "empty text",
+            "two texts",
+            "only image",
+            "one line of prose",
+            "prose and text",
+        ],
     )
     def test_its_values_are_the_answer_s_and_each_embedded_text_s(
         self, output: str, embedded: str, lines: str, held: int, with_corpus: bool
@@ -140,6 +154,14 @@ class TestWhatAnEntryHolds:
 
         assert len(said) == (1 if held else 0)
         assert not held or f"holds {held} values" in said[0]
+
+    def test_a_text_ends_before_the_lines_of_the_blocks_behind_it(self) -> None:
+        two = f"{NOTE}\n[embedded text]\n{{}}\n{IMAGE_LINE}\n[7 more such blocks]"
+
+        assert texts_in(two) == ["beside.example.net", "{}"]
+        assert texts_in(f"{IMAGE_LINE}\nthe server's own words") == [
+            f"{IMAGE_LINE}\nthe server's own words"
+        ]
 
     def test_the_lines_that_name_a_block_are_read_in_linear_time(self) -> None:
         assert_scales(lambda n: f"{NOTE}\n{IMAGE_LINE}\n[embedded text" * n, 40_000, texts_in)
@@ -158,6 +180,48 @@ class TestWhatAnEntryHolds:
             corpus = RunEvidenceCorpus(1_000)
             corpus.remember(key, "look", text)
             assert EntryTexts.from_ledger([entry], corpus).parts[entry.id] == (entry.output, NOTE)
+
+
+class TestWhatASentenceSaysOfTheAnswer:
+    """A question about the answer is asked of it alone, whatever stands beside it."""
+
+    @pytest.mark.parametrize("beside", ["", "beside.example.net", "CreateRemoteThread"])
+    @pytest.mark.parametrize(
+        ("args", "output", "sentence", "contradicted"),
+        [
+            (
+                {},
+                {"imports": ["ReadFile"], "strings": ["CreateRemoteThread"]},
+                "is not listed in the import table",
+                False,
+            ),
+            (
+                {},
+                {"imports": ["CreateRemoteThread"], "strings": []},
+                "is not listed in the import table",
+                True,
+            ),
+            (
+                {"pattern": "CreateRemoteThread"},
+                {"pattern": "CreateRemoteThread", "matches": []},
+                "is not in the ledger",
+                False,
+            ),
+        ],
+        ids=["another part", "the part", "a search that found nothing"],
+    )
+    def test_it_is_contradicted_as_with_nothing_beside_it(
+        self, args: dict[str, Any], output: Any, sentence: str, contradicted: bool, beside: str
+    ) -> None:
+        if beside == "CreateRemoteThread" and args:
+            contradicted = True  # The entry holds the value now, outside its echo.
+        entry = _entry(
+            json.dumps(output), f"[embedded text]\n{beside}" if beside else "", args=args
+        )
+        said = {"body": f"`CreateRemoteThread` {sentence} [{entry.id}]."}
+        for corpus in (None, _corpus(entry, IMAGE_LINE)):
+            texts = EntryTexts.from_ledger([entry], corpus)
+            assert bool(ledger_absence_contradictions(said, texts)) is contradicted
 
 
 class TestWhatWasRead:

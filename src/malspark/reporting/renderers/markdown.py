@@ -36,6 +36,7 @@ import json
 import math
 import re
 import secrets
+import threading
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -92,6 +93,7 @@ from malspark.reporting.dedupe import (
     distinct_processes,
     distinct_signatures,
     printed_signatures,
+    registry_record,
     signature_identity_without_processes,
 )
 from malspark.reporting.defang import ProseDefanger, defang, inert_text
@@ -131,9 +133,11 @@ from malspark.reporting.models import (
     DraftNotBuilt,
     LimitationInventory,
     MalwareReport,
+    PersistenceMechanism,
     ProcessNode,
     RegistryMod,
     SandboxSignature,
+    SignatureInfo,
     TechnicalSubsection,
     is_open_question_section,
     outcome_words,
@@ -162,6 +166,7 @@ from malspark.reporting.technique_evidence import (
 from malspark.schemas.evidence import is_guard_answer
 from malspark.schemas.isr_models import ABSENCE_TECHNIQUE_MARKER, UNVERIFIED_TECHNIQUE_MARKER
 from malspark.utils.marked_cut import CUT_MARK
+from malspark.utils.written_forms import unseen_written_out
 
 # ---------------------------------------------------------------------------
 # Voices
@@ -500,7 +505,10 @@ class MarkdownRenderer:
             looked.read_for_html(text)
         scan = _ReferenceScan(reads_code=looked.reads_code)
         read = [ctx.restore(_escaped_references(text, scan)) for text in defanged]
-        return "\n\n".join(text.rstrip() for text in read if text).rstrip() + "\n"
+        closed = "\n\n".join(text.rstrip() for text in read if text).rstrip() + "\n"
+        # Last, over what was set aside too: a character that shows nothing or
+        # turns the text round it is written out wherever a section printed it.
+        return unseen_written_out(closed)
 
     def _inert(self, text: str, ctx: _Context) -> str:
         """One section with every address in it inert: by its kind, else by the strict rule.
@@ -783,7 +791,7 @@ class MarkdownRenderer:
             lines.append(_row("Internal name", _code_span(ctx.plain(str(ident.internal_name)))))
         signing = ident.signing
         cited = f" ({ctx.value(signing.evidence_id)})" if signing.evidence_id else ""
-        lines.append(_row("Signed", f"{'yes' if signing.is_signed else 'no'}{cited}"))
+        lines.append(_row("Signed", f"{signed_words(signing)}{cited}"))
         if signing.signer_subject:
             lines.append(_row("Signer", ctx.value(signing.signer_subject)))
         if signing.signer_issuer:
@@ -1120,7 +1128,7 @@ class MarkdownRenderer:
                 measured.append(
                     _row(
                         mech.kind,
-                        _code_span(_whole(ctx.plain(mech.target))),
+                        _code_span(_whole(ctx.plain(mech.target))) + _named_value(mech, ctx.plain),
                         _code_span(_whole(ctx.plain(mech.payload))) if mech.payload else "-",
                         mech.technique_id or "-",
                         ctx.source_of(mech.evidence_ref),
@@ -1709,11 +1717,11 @@ class MarkdownRenderer:
                 "values defanged. A network-looking string is not an observed endpoint._"
             )
             lines.append("")
-            answers = {(row.kind, row.value.lower()): row.published for row in ctx.iocs}
+            answers = {_string_key(row): row.published for row in ctx.iocs}
             lines.append(_row("Value", "Kind", "Notes", "Published"))
             lines.append(_divider(4))
             for ioc in static.interesting_strings[:60]:
-                published = ctx.value(answers.get((ioc.kind, ioc.value.strip().lower())) or "-")
+                published = ctx.value(answers.get(_string_key(ioc)) or "-")
                 value = _whole(_defanged_text(ctx.plain(ioc.value)))
                 lines.append(
                     _row(
@@ -4509,7 +4517,9 @@ _FRAGMENT_MARK = chr(35)
 _NOTE_ANCHORS = ("cite-", "note-")
 # The code a reader takes no link from, by markdown-it's token types.
 _CODE_TOKENS = frozenset({"code_inline", "code_block", "fence"})
-_LINK_READERS: list[Any] = []
+# One pair per thread: a reader compiles its rules on its first use, and two renders
+# running at once would read each other's half-compiled ones.
+_LINK_READERS = threading.local()
 # A line indented as code, the one kind of code a text holding no backtick or tilde fence
 # can hold.
 _INDENTED_LINE = re.compile(r"(?m)^(?: {4}" + _PIPE + r"[ ]{0,3}\t)")
@@ -4746,12 +4756,14 @@ def _link_readers() -> list[Any]:
     """markdown-it's readers: the HTML report's, then one that reads raw HTML."""
     from markdown_it import MarkdownIt
 
-    if not _LINK_READERS:
-        _LINK_READERS.extend(
+    held: list[Any] | None = getattr(_LINK_READERS, "pair", None)
+    if held is None:
+        held = [
             MarkdownIt("commonmark", {"html": raw}).enable("table").enable("strikethrough")
             for raw in (False, True)
-        )
-    return _LINK_READERS
+        ]
+        _LINK_READERS.pair = held
+    return held
 
 
 def _html_block_reader(text: str) -> Callable[[int], bool]:
@@ -6034,7 +6046,7 @@ def _title_heading(title: str) -> str:
 def _claims_not_discussed_lines(report: MalwareReport, ctx: _Context) -> list[str]:
     """The claims in force whose code the body does not name, each whole, with what it lacks."""
     from malspark.reporting.claim_coverage import COVERAGE_RULE, carried_sentence, claim_label
-    from malspark.schemas.isr_models import retry_added_marker
+    from malspark.schemas.isr_models import retry_added_marker, with_beside_note
 
     rows = list(getattr(report, "claims_not_discussed", None) or [])
     if not rows:
@@ -6043,18 +6055,27 @@ def _claims_not_discussed_lines(report: MalwareReport, ctx: _Context) -> list[st
     # A claim a revision carried forward unwritten is counted per analyst,
     # not listed: each is in the run summary and the evidence bundle.
     carried: dict[str, list[int]] = {}
+    earlier: dict[str, int] = {}
     listed = []
     for row in rows:
         since = getattr(row, "carried_since_round", None)
-        if isinstance(since, int) and not isinstance(since, bool):
+        # One a further turn left as it was (round 0) is listed: no revision
+        # passed over it.
+        if isinstance(since, int) and not isinstance(since, bool) and since > 0:
             carried.setdefault(row.agent, []).append(since)
+            earlier[row.agent] = earlier.get(row.agent, 0) + bool(row.carried_beside)
         else:
             listed.append(row)
     for agent, rounds in carried.items():
+        beside = (
+            f", {earlier[agent]} of them an earlier wording of a claim that stands beside it,"
+            if earlier[agent]
+            else ""
+        )
         lines.append(
             _item(
                 f"**{ctx.plain(agent)}**: {len(rounds)} claim{'s' if len(rounds) != 1 else ''} "
-                f"carried forward unwritten by a revision (from round {min(rounds)}) "
+                f"carried forward unwritten by a revision (from round {min(rounds)}){beside} "
                 f"{'is' if len(rounds) == 1 else 'are'} not discussed in the body; each is "
                 "listed in the evidence bundle."
             )
@@ -6063,7 +6084,8 @@ def _claims_not_discussed_lines(report: MalwareReport, ctx: _Context) -> list[st
         stated = (
             f"confidence {row.confidence:.2f}; " if isinstance(row.confidence, int | float) else ""
         )
-        evidence = f" Evidence: {row.evidence_ref}" if row.evidence_ref.strip() else ""
+        ref = with_beside_note(row.evidence_ref, row)
+        evidence = f" Evidence: {ref}" if ref.strip() else ""
         retried = getattr(row, "added_by_retry_in_round", None)
         added = f"{retry_added_marker(retried)}; " if isinstance(retried, int) else ""
         # A claim mapped to several techniques is one claim: its ids together.
@@ -7142,6 +7164,20 @@ def _published_in(ctx: _Context) -> Callable[[Any], str]:
         return ""
 
     return _where
+
+
+def _string_key(row: Any) -> tuple[str, str]:
+    """What a string and the IOC table's row that answers for it share.
+
+    The key the table merges its rows by, so a row answers for a string another
+    source spells otherwise, and one kind for a registry path, which the table
+    types by what a record says stands there.
+    """
+    from malspark.reporting.dedupe import REGISTRY_KINDS
+    from malspark.reporting.ledger_projection import value_key
+
+    kind = str(row.kind or "")
+    return "registry" if kind in REGISTRY_KINDS else kind, value_key(kind, row.value)
 
 
 def _string_row_forms(report: MalwareReport, rows: list[ConsolidatedIOC]) -> dict[Any, str]:
@@ -8787,6 +8823,19 @@ def _truncate_escaped(text: str, length: int) -> str:
     return text[: _outside_marks(text, cut)] + "…"
 
 
+def signed_words(signing: SignatureInfo) -> str:
+    """What the "Signed" row says: a signature that is there is not one that was verified.
+
+    "no" is said only where the signing check's entry says it; without one
+    (``evidence_id``) nothing looked for a signature.
+    """
+    if not signing.is_signed:
+        return "no" if signing.evidence_id else "not checked"
+    if signing.signature_valid is None:
+        return "present, not verified"
+    return "yes" if signing.signature_valid else "present, does not verify"
+
+
 # A size a row states as text: a number written out, read as it is written.
 _SIZE_TEXT_RE = re.compile(r"[+-]?\d+(?:\.\d+)?")
 # What a size cell says where its row states no size.
@@ -8838,6 +8887,14 @@ def _process_tree_lines(
     for child in node.children:
         out.extend(_process_tree_lines(child, depth + 1, plain))
     return out
+
+
+def _named_value(mech: PersistenceMechanism, plain: Callable[[str], str]) -> str:
+    """The value a persistence row registers, after its key; ``""`` where the key ends in it."""
+    _key, name, path = registry_record(mech.target, mech.value_name)
+    if not name or path == mech.target.strip():
+        return ""
+    return f", value {_code_span(_whole(plain(name)))}"
 
 
 def _registry_row(reg: RegistryMod, plain: Callable[[str], str] = lambda text: text) -> str:

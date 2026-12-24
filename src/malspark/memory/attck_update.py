@@ -1053,11 +1053,12 @@ def _update_held(
 
     # The domains that were already current were checked just now, so their
     # age counts from here: the automatic check is about how long ago the
-    # cache was last compared with MITRE, not when the file was written.
+    # cache was last compared with MITRE, not when the file was written. One
+    # the index no longer lists was compared too, and nothing newer can come.
     now = time.time()
     for domain in attck_loader.DOMAINS:
         if domain not in staged and cached[domain].get("present"):
-            if compare(cached[domain], latest.get(domain)) == "current":
+            if compare(cached[domain], latest.get(domain)) in ("current", "unlisted"):
                 with suppress(OSError):
                     os.utime(cache_file(domain), (now, now))
 

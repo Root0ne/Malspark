@@ -235,6 +235,11 @@ EXPORT_DECLINE_COPIES: dict[str, str] = {
         "leaves off the export's copy a credit the judge kept after stix.credit_without_claim; "
         "recorded as stix.unpublishable_credit, and the judge's own bundle keeps it"
     ),
+    "spelled_as": (
+        "writes the export's copy of a pattern in the spelling a conforming tool matches (a "
+        "registry hive's full name, a value under its key); it names what the judge's does, and "
+        "the judge's own bundle keeps the judge's spelling"
+    ),
 }
 
 

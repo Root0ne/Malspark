@@ -99,6 +99,7 @@ API_DEFAULTS: dict[str, Any] = {
     "login_max_attempts": 10,
     "login_lockout_seconds": 300,
     "upload_max_bytes": SAMPLE_UPLOAD_MAX_BYTES,  # 100 MiB
+    "request_body_max_bytes": 1024 * 1024,
     "upload_allowed_mime_types": [
         # The list mirrors every analyzer package shipped by CAPEv2 under
         # ``external/CAPEv2/analyzer/{windows,linux}/modules/packages/`` so
@@ -309,6 +310,18 @@ API_EDITABLE: dict[str, dict[str, Any]] = {
             "before anything is stored."
         ),
     },
+    "request_body_max_bytes": {
+        "type": "int",
+        "minimum": 65536,
+        "maximum": 268435456,
+        "group": "api",
+        "title": "Request body limit (bytes)",
+        "description": (
+            "A request body larger than this is refused with 413 while it is read, before "
+            "the caller is authenticated. File uploads keep their own limits, and the "
+            "settings routes take at least 8 MiB. From 64 KiB to 256 MiB."
+        ),
+    },
     "upload_allowed_mime_types": {
         "type": "list",
         "group": "api",
@@ -358,8 +371,9 @@ API_EDITABLE: dict[str, dict[str, Any]] = {
         "group": "api",
         "title": "Login attempts before lockout",
         "description": (
-            "Failed logins per e-mail before the account is locked for the lockout period. "
-            "From 1 to 100."
+            "Failed logins per account and client address before that address is locked out "
+            "of the account for the lockout period. A signed-in user's password "
+            "confirmations are counted on their own, to the same number. From 1 to 100."
         ),
     },
     "login_lockout_seconds": {
@@ -369,7 +383,9 @@ API_EDITABLE: dict[str, dict[str, Any]] = {
         "maximum": 86400,
         "group": "api",
         "title": "Login lockout (s)",
-        "description": "How long a locked account stays locked. From 1 minute to 1 day.",
+        "description": (
+            "How long an address stays locked out of an account. From 1 minute to 1 day."
+        ),
     },
     "trusted_proxy_ips": {
         "needs_current_password": True,
@@ -377,8 +393,9 @@ API_EDITABLE: dict[str, dict[str, Any]] = {
         "group": "api",
         "title": "Trusted proxy IPs",
         "description": (
-            "Peers whose X-Forwarded-For header is believed for rate "
-            "limiting. CIDR networks (or single IPs), one per entry."
+            "Peers whose X-Forwarded-For header is believed for rate limiting, the login "
+            "lock, the refresh check and the audit log. CIDR networks (or single IPs), one per "
+            "entry."
         ),
     },
     "jwt_access_token_expire_minutes": {

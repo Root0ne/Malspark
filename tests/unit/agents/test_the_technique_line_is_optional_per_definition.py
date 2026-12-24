@@ -31,6 +31,12 @@ from malspark.core.config import (
 )
 from malspark.pipeline.validation import TECHNIQUE_LINE_UNREAD_CODE, parse_violations
 
+# How a claim says which entry it cites for what is not in it, stated with each format.
+EVIDENCE_RULE = (
+    "An entry you cite to say that something is not in it goes last on the EVIDENCE line, "
+    "after NOT IN:. One that also shows something you claim stays before NOT IN:, "
+    "for example: string at 0x4010 [ev_0002]; NOT IN: [ev_0007].\n"
+)
 # What the TECHNIQUE line holds, stated with each format that asks for it.
 TECHNIQUE_RULE = (
     "Write each claim's technique ids alone, several separated by commas, or NONE when "
@@ -39,7 +45,7 @@ TECHNIQUE_RULE = (
     "does assert is said in the claim and in its CONFIDENCE.\n"
 )
 # The ISR instruction and the negotiation round's closing a definition with the
-# line on is sent: the claim format with the TECHNIQUE line and its rule.
+# line on is sent: the claim format with the TECHNIQUE line and its rules.
 ISR_INSTRUCTION_WITH_TECHNIQUES = (
     "Return a structured list of findings. For each finding state: the claim, "
     "the exact artifact reference, your confidence (0.0-1.0), and the MITRE "
@@ -50,11 +56,12 @@ ISR_INSTRUCTION_WITH_TECHNIQUES = (
     "for example [ev_0002]>\n"
     "CONFIDENCE: <float>\n"
     "TECHNIQUE: <T-ID, several separated by commas, or NONE>\n"
-    "---\n" + TECHNIQUE_RULE + "\n"
+    "---\n" + EVIDENCE_RULE + TECHNIQUE_RULE + "\n"
 )
 REVISION_CLOSING_WITH_TECHNIQUES = (
     "Format your response as structured claims (CLAIM/EVIDENCE/CONFIDENCE/TECHNIQUE)\n"
     "followed by a DISPUTES section listing peer claims you reject.\n"
+    + EVIDENCE_RULE
     + TECHNIQUE_RULE
     + "Example:\n"
     "CLAIM: ...\nEVIDENCE: ...\nCONFIDENCE: 0.8\nTECHNIQUE: T1071\n---\n"
@@ -218,8 +225,7 @@ DEV_UNPARSED = (
     "for example [ev_0002]>\n"
     "CONFIDENCE: <0.0-1.0>\n"
     "TECHNIQUE: <T-ID, several separated by commas, or NONE>\n"
-    "---\n"
-    "A finding you cannot put a confidence on stays in your prose."
+    "---\n" + EVIDENCE_RULE + "A finding you cannot put a confidence on stays in your prose."
 )
 DEV_CUT = (
     "Your previous answer stopped at the output limit of 512 tokens while you were still "

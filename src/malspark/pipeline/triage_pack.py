@@ -140,7 +140,12 @@ from malspark.analysis.anti_analysis import (
     run_pass,
     scan_kind,
 )
-from malspark.analysis.pcap_summary import conversation_line
+from malspark.analysis.pcap_summary import (
+    conversation_line,
+    endpoint,
+    no_protocols,
+    unread_said,
+)
 from malspark.analysis.technique_ids import technique_ids_in
 from malspark.core import cancellation, platform_sources
 from malspark.core.declared_reading import (
@@ -208,6 +213,7 @@ from malspark.tools import (
 from malspark.tools.errors import error_parts, normalise_error
 from malspark.tools.knowledge import RESOLVED_AT_RUNTIME
 from malspark.tools.readers import SampleReaders, merge_groups_state
+from malspark.tools.strings import URL_MAY_END_EARLIER
 from malspark.utils.written_forms import (
     ENTRY_ID_JOIN_ESCAPE,
     controls_written_out,
@@ -4605,7 +4611,9 @@ def _imports_summary(data: dict[str, Any]) -> str:
     rows = [r for r in (data.get("imports") or []) if isinstance(r, dict)]
     delayed = [r for r in (data.get("delay_imports") or []) if isinstance(r, dict)]
     libraries = sorted({str(r.get("dll") or "") for r in [*rows, *delayed] if r.get("dll")})
-    text = f"{len(rows)} imports from {len(libraries)} libraries"
+    # A library only delay-loaded from is named below, and none of the imports' own.
+    own = {str(r["dll"]) for r in rows if r.get("dll")}
+    text = f"{len(rows)} imports from {len(own)} libraries"
     if delayed:
         text += f", {len(delayed)} delay-loaded"
     if libraries:
@@ -4642,6 +4650,9 @@ def _pe(data: dict[str, Any]) -> str:
     overlay = data.get("overlay") or {}
     if isinstance(overlay, dict) and overlay.get("present"):
         parts.append(f"overlay {_n(overlay.get('size'))} bytes")
+    table = data.get("certificate_table")
+    if isinstance(table, dict):
+        parts.append(f"certificate table {_n(table.get('size'))} bytes")
     if data.get("pdb_path"):
         parts.append(f"pdb {_sample(data['pdb_path'], path=True)}")
     return ", ".join(parts)
@@ -4649,27 +4660,79 @@ def _pe(data: dict[str, Any]) -> str:
 
 def _elf(data: dict[str, Any]) -> str:
     parts = [f"{data.get('bitness')}-bit {data.get('endianness')}-endian"]
-    if data.get("interpreter"):
-        parts.append(f"interpreter {_sample(data['interpreter'], path=True)}")
+    interpreter = data.get("interp") or data.get("interpreter")
+    if interpreter:
+        cut = f" ({_sample(data['interp_cut'])})" if data.get("interp_cut") else ""
+        parts.append(f"interpreter {_sample(interpreter, path=True)}{cut}")
     needed = data.get("needed") or data.get("dt_needed") or []
     if needed:
         parts.append(f"needs {_sample_names(needed, path=True)}")
     parts.append(_sections_summary(data))
-    parts.append(_imports_summary(data))
+    rows = [r for r in data.get("imports") or [] if isinstance(r, dict)]
+    functions = [r for r in rows if r.get("function") != ""]
+    if data.get("imports_unread"):
+        # A count of what was read would read as a count of what is there.
+        read = len(functions)
+        said = f"{read} imported functions read, not all" if read else "imported functions not read"
+        parts.append(f"{said} ({_sample(data['imports_unread'])})")
+    elif len(functions) < len(rows) and not any(r.get("dll") for r in functions):
+        # The libraries stand in rows of their own, named above as needed.
+        parts.append(f"{len(functions)} imported functions")
+    else:
+        parts.append(_imports_summary(data))
     return ", ".join(parts)
 
 
+# The names the format's own headers give its numbers; any other number is printed.
+_MACHO_CPUS = {
+    7: "i386",
+    12: "arm",
+    18: "ppc",
+    0x01000007: "x86_64",
+    0x0100000C: "arm64",
+    0x01000012: "ppc64",
+    0x0200000C: "arm64_32",
+}
+_MACHO_FILETYPES = {
+    1: "object",
+    2: "executable",
+    3: "fixed library",
+    4: "core",
+    5: "preloaded",
+    6: "dylib",
+    7: "dynamic linker",
+    8: "bundle",
+    9: "dylib stub",
+    10: "debug symbols",
+    11: "kernel extension",
+}
+
+
 def _macho(data: dict[str, Any]) -> str:
-    parts = []
-    if data.get("filetype"):
-        parts.append(f"filetype {data['filetype']}")
-    commands = data.get("load_commands") or []
-    parts.append(f"{len(commands)} load commands")
-    dylibs = data.get("dylibs") or []
-    if dylibs:
-        parts.append(f"dylibs {_sample_names(dylibs, path=True)}")
+    """Each slice's processor, file type, load commands and libraries, then the entitlements."""
+    slices = [s for s in (data.get("slices") or []) if isinstance(s, dict)]
+    head = _detail().list_head
+    shown = slices if head is None else slices[:head]
+    text = f"{'fat' if data.get('fat') else 'thin'}, {len(slices)} slices"
+    if shown:
+        text += ": " + " | ".join(_macho_slice(row) for row in shown)
+        if len(shown) < len(slices):
+            text += f" (+{len(slices) - len(shown)} more)"
     if "entitlements_present" in data:
-        parts.append(f"entitlements {'present' if data['entitlements_present'] else 'absent'}")
+        text += f"; entitlements {'present' if data['entitlements_present'] else 'absent'}"
+    return text
+
+
+def _macho_slice(row: dict[str, Any]) -> str:
+    cpu: Any = row.get("cputype")
+    filetype: Any = row.get("filetype")
+    parts = [
+        _MACHO_CPUS.get(cpu) or f"cputype {_sample(cpu)}",
+        _MACHO_FILETYPES.get(filetype) or f"filetype {_sample(filetype)}",
+        f"{len(row.get('load_commands') or [])} load commands",
+    ]
+    if row.get("dylibs"):
+        parts.append(f"dylibs {_sample_names(row['dylibs'], path=True)}")
     return ", ".join(parts)
 
 
@@ -4719,10 +4782,17 @@ def _document(data: dict[str, Any]) -> str:
 def _archive(data: dict[str, Any]) -> str:
     members = [m for m in (data.get("members") or []) if isinstance(m, dict)]
     names = [str(m.get("name") or "") for m in members]
-    text = f"{data.get('format') or 'archive'}, {data.get('total', len(members))} members"
+    total = data.get("total", len(members))
+    text = f"{data.get('format') or 'archive'}, {total} members"
     if data.get("listing_stopped"):
         text = f"{text} read before the listing stopped, more may follow"
-    return f"{text} ({_sample_names(names, path=True)})" if names else text
+    if not names:
+        return text
+    text = f"{text} ({_sample_names(names, path=True)})"
+    # The names left out above are counted among those the entry holds.
+    if isinstance(total, int) and total > len(members):
+        text = f"{text}; the entry holds the names of {_n(len(members))} of the {_n(total)}"
+    return text
 
 
 def _strings(data: dict[str, Any]) -> str:
@@ -4734,15 +4804,37 @@ def _strings(data: dict[str, Any]) -> str:
 
 def _iocs(data: dict[str, Any]) -> str:
     rows = [r for r in (data.get("iocs") or []) if isinstance(r, dict)]
+    left_out = _addresses_left_out(data)
     if not rows:
-        return "none"
+        return f"none{left_out}"
     counts: dict[str, int] = {}
     for row in rows:
+        if row.get("notes") == URL_MAY_END_EARLIER:
+            continue
         kind = str(row.get("kind") or "other")
         counts[kind] = counts.get(kind, 0) + 1
     summary = ", ".join(f"{n} {kind}" for kind, n in sorted(counts.items()))
-    first = _sample_names([str(r.get("value") or "") for r in rows])
-    return f"{summary} ({first})"
+    # Only a URL's longer reading carries this note: it is counted with the
+    # shorter one, and without the note would read as a second address.
+    values = [
+        _sample(str(r.get("value") or ""))
+        + (f" [{URL_MAY_END_EARLIER}]" if r.get("notes") == URL_MAY_END_EARLIER else "")
+        for r in rows
+    ]
+    return f"{summary} ({_names(values)}){left_out}"
+
+
+def _addresses_left_out(data: dict[str, Any]) -> str:
+    """What reads as an address and is not listed as one: how many, which, and why."""
+    said = []
+    for row in data.get("addresses_left_out") or []:
+        if not isinstance(row, dict):
+            continue
+        values = _sample_names(row.get("values"))
+        head = f"the first {_n(row['listed'])}: " if row.get("listed") else ""
+        listed = f" ({head}{values})" if values else ""
+        said.append(f"{_n(row.get('count'))} dotted quads{listed} because {row.get('why')}")
+    return f"; not listed as addresses: {'; '.join(said)}" if said else ""
 
 
 def _yara(data: dict[str, Any]) -> str:
@@ -4832,6 +4924,13 @@ def _sigma(data: dict[str, Any]) -> str:
     if isinstance(absent, dict) and absent:
         total = sum(n for n in absent.values() if isinstance(n, int))
         text += f"; {total} rules not run (no events of their logsource)"
+    left = data.get("not_evaluated")
+    whys = left.get("rows") if isinstance(left, dict) else None
+    if isinstance(left, dict) and isinstance(whys, list) and whys:
+        said = [
+            f"{row.get('rules', '?')} for {row.get('why')}" for row in whys if isinstance(row, dict)
+        ]
+        text += f"; {left.get('rules', '?')} rules not evaluated ({_names(said)})"
     return text
 
 
@@ -4868,6 +4967,29 @@ def _lolbin(data: dict[str, Any]) -> str:
     return text
 
 
+def _where_given(
+    render: Callable[[dict[str, Any]], str], *own: str
+) -> Callable[[dict[str, Any]], str]:
+    """``render``'s line of a sandbox view, with the parts the report did not give named.
+
+    A view names those parts under ``absent`` and answers no list for them.
+    With none of the view's ``own`` lists there is nothing to count, and the
+    line says only that; else what was not given follows what was.
+    """
+
+    def line(data: dict[str, Any]) -> str:
+        absent = data.get("absent")
+        if not isinstance(absent, list) or not absent:
+            return render(data)
+        named = f"not given by the sandbox report: {', '.join(str(part) for part in absent)}"
+        unknown = "whether there was any is not known"
+        if not any(isinstance(data.get(key), list) for key in own):
+            return f"{named}; {unknown}"
+        return f"{render(data)}; {named} ({unknown})"
+
+    return line
+
+
 def _sandbox_processes(data: dict[str, Any]) -> str:
     rows = [r for r in (data.get("processes") or []) if isinstance(r, dict)]
     # A process's image name is the sample's to choose; the words beside a
@@ -4884,11 +5006,12 @@ def _sandbox_processes(data: dict[str, Any]) -> str:
 
 def _sandbox_network(data: dict[str, Any]) -> str:
     parts = [
-        f"{key} {len(data[key])}"
-        for key in ("dns", "hosts", "http", "tcp", "udp", "tls")
+        f"{key} {data.get(f'{key}_total', len(data[key]))}"
+        for key in sandbox_tools.NETWORK_VIEW_KINDS
         if data.get(key)
     ]
-    return ", ".join(parts) or "no network activity recorded"
+    none = "no row of the kinds given" if data.get("absent") else "no network activity recorded"
+    return ", ".join(parts) or none
 
 
 def _indicator_process(facts: Any) -> str:
@@ -5074,7 +5197,8 @@ def _pcap(
     of processes, in order, then each list in the room left, in order.
     """
     if data.get("empty"):
-        return "empty capture"
+        why = data.get("unread")
+        return f"no packet was read ({_sample(_one_line(str(why)))})" if why else "empty capture"
     conversations = [row for row in (data.get("conversations") or []) if isinstance(row, dict)]
     if "packets_read" not in data:
         # An entry recorded before the summary carried its facts: its text,
@@ -5086,18 +5210,24 @@ def _pcap(
         f"{_n(data.get('packets_read'))} of {_n(data.get('packets_in_capture'))} packets in the "
         f"capture read, {_n(data.get('bytes'))} bytes over "
         f"{float(data.get('duration_s') or 0.0):.1f}s; protocols: "
-        + (", ".join(f"{k} {_n(v)}" for k, v in protocols.items()) or "no IP packets")
+        + (", ".join(f"{k} {_n(v)}" for k, v in protocols.items()) or no_protocols(data))
     )
     periodic = data.get("beacons") or []
     tail = "; contacts at a regular interval: " + (
         ", ".join(
-            f"{b.get('dst')}:{b.get('dport')}/{b.get('proto')} every ~{b.get('interval_s')}s"
-            for b in periodic
-            if isinstance(b, dict)
+            f"{endpoint(b)} every ~{b.get('interval_s')}s" for b in periodic if isinstance(b, dict)
         )
         if periodic
         else "none detected"
     )
+
+    unread = unread_said(data)
+    # With no conversation to read it from, a TLS name is the one thing that
+    # says where the traffic went.
+    names = data.get("sni") if not conversations and isinstance(data.get("sni"), dict) else None
+    named = f"; TLS names {_sample_names(sorted(names))}" if names else ""
+    # What is said in their place, the longest first, where they do not fit.
+    shorter = [f"; {_n(len(names))} TLS names, listed in the entry", ""] if names else []
 
     # What the pack's network view says of each conversation's remote
     # address, as the pack being written read it (:func:`_addresses_read`):
@@ -5108,7 +5238,8 @@ def _pcap(
 
     def _line(shown: int, said: Sequence[str] = ()) -> str:
         if not conversations:
-            return f"{head}; no external conversations{tail}"
+            among = f" among the addresses read ({unread})" if unread else ""
+            return f"{head}; no external conversations{among}{named}{tail}"
         total = len(conversations)
         counted = (
             f"all {_n(total)} external conversations by volume"
@@ -5123,12 +5254,17 @@ def _pcap(
             _worded(conversation_line(row), said[index] if index < len(said) else "")
             for index, row in enumerate(conversations[:shown])
         )
-        return f"{head}; {counted}" + (f": {rows}" if shown else "") + tail
+        left = f"; {unread}" if data.get("addresses_unread") else ""
+        return f"{head}; {counted}" + (f": {rows}" if shown else "") + left + tail
 
     # The conversations are chosen without the words, by their own sizes: the
     # words never cost a conversation.
     low = len(conversations)
     line = _line(low)
+    # The sample chooses the names and their length: they go before the counts.
+    while shorter and max_chars is not None and len(line) > max_chars:
+        named = shorter.pop(0)
+        line = _line(low)
     if max_chars is not None and len(line) > max_chars:
         # The most that fit, found by halving rather than by dropping one at
         # a time: a capture can hold thousands.
@@ -6041,7 +6177,9 @@ def _places(places: list[dict[str, Any]]) -> str:
 
 def _constant_item(row: dict[str, Any]) -> str:
     """``AES forward substitution box [table] @ 0x3100``; a set a rule names too, in one clause."""
-    name = f"{row.get('algorithm')} {row.get('what')}"
+    # Values several algorithms publish show that one of them is there, not all.
+    either = "one of " if row.get("published_by_all") else ""
+    name = f"{either}{row.get('algorithm')} {row.get('what')}"
     capa = _rule_marks(row)
     if capa:
         said = ", ".join(f"{c.get('at')} ({c.get('rule')})" for c in capa)
@@ -6217,7 +6355,8 @@ def _unpacked(data: dict[str, Any], max_chars: int | None = None) -> str:
     """The unpacking pass in one line: what was unpacked and where the program now is.
 
     Whole: the method and filter, both sizes and both checksums, the program's
-    carved_path, SHA-256, sections, imports and entry point. In less room, the
+    carved_path, SHA-256, sections, imports and entry point, and where the
+    file itself starts when that is not beside the UPX data. In less room, the
     carved_path alone, which is the fact no other line carries; a ``no:``
     answer is its sentence.
     """
@@ -6229,7 +6368,17 @@ def _unpacked(data: dict[str, Any], max_chars: int | None = None) -> str:
     child = data.get("child") or {}
     sums = data.get("checksums") or {}
     matched = all((sums.get(k) or {}).get("matched") is True for k in ("compressed", "unpacked"))
-    where = f"the unpacked program is file carved_path {child.get('carved_path')}"
+    where = (
+        f"the program held in the file's UPX data is file carved_path {child.get('carved_path')}"
+    )
+    entry = data.get("packed_entry") or {}
+    elsewhere = ""
+    if entry.get("in_the_section_of_the_upx_data") is False:
+        section = f"section {_sample(entry['section'])}" if entry.get("section") else "no section"
+        elsewhere = (
+            f"; the file itself starts at {entry.get('rva')}, in {section}, outside the section "
+            "of that data: whether it runs this program is not shown"
+        )
     whole = (
         f"UPX {header.get('method')}, filter {header.get('filter')}: "
         f"{_n(data.get('compressed_size'))} compressed bytes to {_n(data.get('unpacked_size'))}, "
@@ -6238,7 +6387,7 @@ def _unpacked(data: dict[str, Any], max_chars: int | None = None) -> str:
         f"{len(data.get('sections') or [])} sections, {_n(data.get('import_count'))} imports "
         f"from {_n(data.get('import_libraries'))} libraries"
         + (f" ({data[upx.IMPORT_COUNT_CUT]})" if data.get(upx.IMPORT_COUNT_CUT) else "")
-        + f", entry point {data.get('entry_point')})"
+        + f", entry point {data.get('entry_point')}){elsewhere}"
     )
     for line in (whole, where):
         if max_chars is None or len(line) <= max_chars:
@@ -6745,11 +6894,11 @@ _RENDERERS: dict[str, Callable[[dict[str, Any]], str]] = {
     "event_rules": _sigma,
     "api_catalogue": _api_capability,
     "command_match": _lolbin,
-    "sandbox_processes": _sandbox_processes,
-    "sandbox_network": _sandbox_network,
-    "sandbox_signatures": _sandbox_signatures,
-    "sandbox_dropped_files": _sandbox_dropped,
-    "sandbox_channels": _sandbox_channels,
+    "sandbox_processes": _where_given(_sandbox_processes, "processes"),
+    "sandbox_network": _where_given(_sandbox_network, *sandbox_tools.NETWORK_VIEW_KINDS),
+    "sandbox_signatures": _where_given(_sandbox_signatures, "signatures"),
+    "sandbox_dropped_files": _where_given(_sandbox_dropped, "dropped", "files"),
+    "sandbox_channels": _where_given(_sandbox_channels, "channels"),
     "sandbox_sections": _sandbox_sections,
     "sandbox_status": lambda data: str(data.get("statement") or ""),
     "capture_summary": lambda data: _pcap(data, facts=_ADDRESS_FACTS.get()),

@@ -129,8 +129,10 @@ Two halves, in this order:
   network block's own answer; every other kind asks the run's second-source
   record (`stix_renderer.SecondSources`, asked by `second_source` alone) for
   an observation independent of the file's text, holding the value whole:
-  what a sandbox watched (the process tree, the registry modifications, the
-  file operations, the notable APIs), what a persistence mechanism names, and
+  what the sandbox recorded a process of the sample's own tree writing,
+  creating or starting (a file written, a mutex, a registry value created or
+  changed, a persistence mechanism the tree registered, the image of a process
+  of the tree), and
   the answer of an entry an analyst cites in an artefact or a finding whose
   declaration says it watched the sample or recovered the value — a tool
   whose declaration states `observes`, the platform's own sandbox and
@@ -175,6 +177,75 @@ Two halves, in this order:
   claim cites — and a cut's refusal says so in its first clause and quotes
   the token after it.
 
+**What another process did confirms nothing.** A sandbox record confirms a
+value only where the process it names is in the sample's tree
+(`stix_renderer._made_by_the_sample`): an outside process's image, file or key,
+a record that names no process, a registry read, and a command line that only
+mentions a value are no second source. A cited sandbox answer is read the same
+way, row by row (`_recorded_text`): a row of a process outside the tree, a row
+of a view of processes' doings that names no process, a read, a query, a delete
+and a command line are left out before the answer is searched. The same holds for
+every kind of the platform that watches a sample: an event a rule matched counts
+by the event log's own `ProcessId` or `Image`, and a row of the API-call view
+only where every process it names is in the tree and it names all it counts; a process
+named by its image alone is of the tree only where every listed process of that name is. A
+listing in which no process of the sample was found places nothing outside the
+tree. A view whose rows name no process by nature (what the sandbox extracted, a network row's name)
+keeps them. A row of a tool that declares no kind is left out only where it
+numbers a process the listing places outside the tree. A registry key is held
+under any name of its hive.
+
+**A holder that does not count is named, and the judge is asked with it.** A
+refusal names each record that holds the value and confirms nothing, and why: the
+command line of a process, a read or a delete, a record of a process outside the
+tree or of none, an answer whose rows cannot be read (`_only_mentioned`; an entry's are
+kept in `second_source_reads` under `only_in`); and each entry that could confirm the
+value and that no claim cites. The citations are read the same way when the judge is asked
+and once the report is built. A file, a digest, a key, a mutex or a
+mailbox the judge's indicator names is put back to the judge once with that fact,
+and is published, with the fact beside it, when the judge keeps it. A digest of the
+sample itself is never asked about.
+
+**A judge's indicator that names a file by its name alone** is asked of every
+file of that name the sandbox recorded: one record of the sample's tree supports
+it; where every record is another process's it is refused with their reason, and
+the judge is told that reason in its question
+(`sandbox_facts_for_the_judge`).
+
+**An autorun answers for the process that wrote it.** A persistence row keeps
+the pids of the calls behind it, and is published when one of them is in the
+sample's tree; one another process wrote, or that names no process, waits for
+the judge. Under a key every Windows installation has (`...\CurrentVersion\Run`)
+the row is the value written there, key and name together, with the command it
+holds in its context; each value under one key is a mechanism of its own. The bare
+key is published by no surface, whoever names it, and the copy Windows keeps for
+32-bit programs (`Software\Wow6432Node`) is the same key. A judge's indicator that
+names the key and its value as one path is that value's. One that names the bare
+key points at the values written under it, in any hive and in either copy: where the
+sandbox's records do not say that the sample wrote them, the judge is asked about them by
+name, and they are published on that answer.
+
+**An address in a host field is an address.** A request whose host is an
+address makes an address row, never a domain: with a port, in brackets, or as the
+one number a client reads as an IPv4 address (decimal, octal or hexadecimal). An
+IPv4 address whose four parts are written in octal or hexadecimal is not read as
+one, and is refused as a name. A name keeps no port.
+
+**A name every machine asks for is declared data.**
+`data/background_hosts_v1.json` lists the hosts a system contacts whatever it
+runs: certificate status hosts, operating system and browser vendors' own
+services, public time services. Each entry states its category, how it matches (one host,
+a suffix, or names only) and the public document it was read in, with the day it was read.
+Seven names rest on no document, and the file says so: `windows.com`, `ubuntu.com`,
+`archlinux.org`, `cloudflare.com` and `ntp.org` as whole domains, and `google.com` and
+`icloud.com` for names only. A whole CDN, cloud or hosting domain is never a suffix, because
+a sample's own server can stand there. Such a name, and a URL on one that no record places in
+the sample's tree, waits for the judge, and the reason names the category. Under a vendor
+whose customers publish on its hosts (`google.com`, `icloud.com`) every name waits, and a
+URL on one that is no entry of its own (a shared file, a script) is the sample's request
+like any other, as a URL on a cloud's storage endpoint is. Add a host by adding an
+entry with its document.
+
 **Validity removes what cannot be the thing; corroboration decides the rest.**
 For a string-derived value the second question is the one that carries the
 weight, and it is meant to. The validity questions are deliberately shallow —
@@ -190,6 +261,34 @@ written. Such a value is published only when a second source records it, and a
 reader who finds one in the report's own string table and not in the bundle is
 looking at the rule working.
 
+**Capital letters alone refuse no mailbox a second source holds.** The test for
+a name lifted out of code reads capitals as a sign of an attribute access
+(`D.setdefault`). A mailbox another observation of the run holds whole passes
+it when its domain ends in a registered top-level domain, however it is
+written.
+
+**One value has one key.** The table, the bundle, the MISP attributes, the judge's
+question and its keep, and the run diff compare values by one fingerprint
+(`dedupe.indicator_fingerprint`, which `ledger_projection.value_key` writes for
+lookups): a registry key is one key under every name of its hive, a URL one URL in any
+case of its scheme and host, and a path, a query, a user part or a mutex in another case
+another value. The hive of a signed-in user (`HKEY_USERS\S-1-5-21-...`) is that user's
+`HKEY_CURRENT_USER`, and the same with `_Classes` its `Software\Classes`; the
+system's own accounts (`S-1-5-18`) and `.DEFAULT` stay as written. An
+exported registry pattern writes the hive in full (`HKEY_CURRENT_USER`), as the
+standard asks; the judge's own bundle keeps what the judge wrote.
+
+**A registry value is a value.** Where a record names a value, its row is the whole path
+of the value (kind `registry_value`), and the export names it by its key and its name,
+split where the record says the name begins: a value's name may hold backslashes
+(`dedupe.registry_record`). Some sandboxes write the whole path of the value as the key
+and its name beside it, others the key alone; both read the same. The same path in the
+file's strings, in a rule's match or in a judge's pattern is that value, not a key beside
+it (`stix_renderer.registry_places`). A key has a row where a record creates or changes
+it without naming a value. In a judge's pattern only the comparison with the path is
+rewritten, so a qualifier and every other comparison stay as the judge wrote them. A value
+named like the last part of its own key, from a sandbox that writes the key alone, is
+read one level too high: nothing in the record tells the two apart.
 **What a minted indicator claims** is one function, `minted_indicator_type`,
 for every kind. The sample's own hash indicator is the verdict's word exactly
 (`indicator_type_for`); everything else is `anomalous-activity` unless the row
@@ -213,12 +312,12 @@ can.
 literal that *builds* any of those patterns and fails if a second place starts
 doing it.
 
-The judge does not mint patterns, it writes them, and its own indicator
-objects are asked the host question and not the corroboration one. The judge's
-assertion *is* the source, so the corroboration half would answer trivially,
-and letting "the judge said so" count as a second source is a claim this code
-should not make on the judge's behalf. The host question is the half that does
-not depend on who wrote the row down, so all three kinds are asked it:
+The judge does not mint patterns, it writes them, and every value its own
+indicator objects assert is asked the whole publish rule, as the report's own
+row for that value is (`stix_renderer.judge_value_answer`): the judge naming a
+value is not a second source for it, so a value only the judge names, which no
+observation of the run holds, is declined with that reason. The host question
+is asked first, and of all three network kinds:
 `host_is_public` for a name and for a URL's host, `address_is_publishable`
 with the judge as an observing source for an address — which is why a private
 address the judge cites out of the sandbox's evidence stays and loopback never
@@ -230,7 +329,8 @@ every value in it is asked — `[a] OR [b]`, an `AND` of two object paths, an
 whole, and a value reached through a reference is one of them:
 `network-traffic:dst_ref.value` and `domain-name:resolves_to_refs[*].value`
 carry an endpoint and are asked whichever of the two questions fits what is
-written there. The object type is read whatever case it is written in. A
+written there. The object type is read whatever case it is written in, and
+`==` and `<>` are read as `=` and `!=`. A
 comparison whose right-hand side is not an endpoint at all — `MATCHES`,
 `LIKE`, `ISSUBSET` — is declined too, with the reason that is true of it: it
 names every endpoint that fits it rather than one, so this export could not ask
@@ -301,7 +401,13 @@ a qualifier's own literal (`START '…' STOP '…'`) belongs to the qualifier an
 is not credited to the comparison before it. A syntactically routable address
 the judge invented passes this question by design; whether any evidence holds
 it up is `stix.ungrounded_indicator`'s question, and that check is asked of every
-indicator the judge writes.
+indicator the judge writes: a file name by its path or its last component, and
+each alternative of an `OR` or an `IN` list on its own. An alternative the run did
+not see beside one it did is asked about and never drops the object. Where the
+comparisons hold together (`AND`), a hash, a URL, a directory or a `LIKE` text the
+run never saw refuses the whole pattern, whatever is beside it; a plain value or a
+file name beside a seen one is not asked about. A refusal that is no absence, such
+as a documentation host, stands in either.
 
 The same validity questions reach the judge's other kinds. An `email-addr`
 pattern is asked whether it is a mailbox at all and whether its domain part

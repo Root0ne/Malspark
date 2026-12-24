@@ -86,14 +86,15 @@ def _under_its_line(block: Any, text: str) -> str:
 def texts_in(text: str) -> list[str]:
     """The texts in ``text`` without the lines the platform wrote for its blocks.
 
-    Each embedded text, where the first line names one; none, where every line
-    stands for a block no text can show; else ``text`` itself. ``text`` is an
-    entry's answer or its embedded text, in any case.
+    Each embedded text, where the first line names one, else ``text`` itself.
+    The lines behind them that stand for the blocks no text can show belong to
+    none, and a ``text`` of only such lines holds none. ``text`` is an entry's
+    answer, its embedded text or all that stood beside it, in any case.
     """
     lines = [line for line in text.split("\n") if line.strip()]
+    while lines and lines[-1].startswith("[") and lines[-1].endswith((_UNSHOWN_END, _MORE_END)):
+        lines.pop()
     if not lines:
-        return []
-    if all(line.startswith("[") and line.endswith((_UNSHOWN_END, _MORE_END)) for line in lines):
         return []
     if not _names_a_text(lines[0]):
         return [text]

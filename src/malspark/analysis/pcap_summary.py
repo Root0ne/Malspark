@@ -376,7 +376,10 @@ def capture_facts(pcap_path: str, packet_limit: Any = None) -> dict[str, Any] | 
     packets and those are not the same addresses; ``public_senders`` with
     ``packets_public_to_peer``/``bytes_public_to_peer`` when a public address
     sent to the peer too; and ``inbound_only`` when the peer sent every packet),
-    ``sni`` (``{name: ClientHello count}``) and ``beacons`` (``{dst, dport,
+    ``addresses_unread`` (only when there are some: the packets read that gave
+    no IP address and do not say they carry no IP datagram, so whom they were
+    exchanged with is not known), ``sni`` (``{name: ClientHello count}``) and
+    ``beacons`` (``{dst, dport,
     proto, callbacks, interval_s}``, measured on the packets toward the peer;
     when those are not regular, on the TCP connections the other side opened
     toward it, one per SYN source address and port, and then marked ``unit:
@@ -389,18 +392,20 @@ def capture_facts(pcap_path: str, packet_limit: Any = None) -> dict[str, Any] | 
     snis: dict[str, int] = defaultdict(int)
     unwritten: list[BaseException] = []
     total_bytes = 0
+    unread = 0
 
     def _visit(pkt: Packet) -> None:
-        nonlocal total_bytes
+        nonlocal total_bytes, unread
         try:
             plen = pkt.length
             total_bytes += plen
             t = pkt.time if _is_capture_time(pkt.time) else 0.0
             if t:
                 span.add(t)
-            if pkt.ip_dst is None and not pkt.ipv6:
-                return
             dst = pkt.ip_dst
+            if dst is None:
+                unread += 0 if pkt.no_ip else 1
+                return
             sport = 0
             if pkt.tcp is not None:
                 proto = "tcp"
@@ -420,10 +425,6 @@ def capture_facts(pcap_path: str, packet_limit: Any = None) -> dict[str, Any] | 
                 proto = "other"
                 dport = 0
             proto_counts[proto] += 1
-            # An IPv6 datagram is counted by its next header; its addresses are
-            # not read, so it names no conversation.
-            if dst is None:
-                return
             # The summary is about the external (C2) surface: a conversation is
             # an external peer and its port, and holds the packets both ways.
             # A packet to an external address is toward it, as it always was;
@@ -503,6 +504,7 @@ def capture_facts(pcap_path: str, packet_limit: Any = None) -> dict[str, Any] | 
         "duration_s": round(span.duration(), 1),
         "protocols": dict(sorted(proto_counts.items())),
         "conversations": [_conversation_row(key, c) for key, c in ranked],
+        **({"addresses_unread": unread} if unread else {}),
         "sni": dict(sorted(snis.items())),
         "beacons": beacons,
     }
@@ -581,6 +583,31 @@ def _ends(addresses: Any) -> str:
     return " and ".join(str(ip) for ip in addresses or ())
 
 
+def endpoint(row: dict[str, Any]) -> str:
+    """A row's peer as ``address:port/protocol``, an IPv6 address in brackets."""
+    peer = str(row.get("dst"))
+    return f"{f'[{peer}]' if ':' in peer else peer}:{row.get('dport')}/{row.get('proto')}"
+
+
+def no_protocols(facts: dict[str, Any]) -> str:
+    """What stands for the protocols where none was counted: none there, or none read."""
+    return "none read" if facts.get("addresses_unread") else "no IP packets"
+
+
+def unread_said(facts: dict[str, Any]) -> str:
+    """What the capture's facts leave open about whom the packets were exchanged with, or ``""``.
+
+    Packets that gave no address, and any part of the capture that was not read.
+    """
+    said = []
+    unread = int(facts.get("addresses_unread") or 0)
+    if unread:
+        said.append(f"{unread} of the packets read gave no IP address")
+    if not CaptureRead.from_fields(facts).whole:
+        said.append("part of the capture was not read")
+    return " and ".join(said)
+
+
 def conversation_line(row: dict[str, Any]) -> str:
     """One conversation as every surface writes it: its two ends and what each sent.
 
@@ -599,10 +626,7 @@ def conversation_line(row: dict[str, Any]) -> str:
     toward the peer were counted, says what the peer sent is not recorded.
     """
     peer = row.get("dst")
-    line = (
-        f"{peer}:{row.get('dport')}/{row.get('proto')} — "
-        f"{row.get('packets')} pkts, {row.get('bytes')} bytes: "
-    )
+    line = f"{endpoint(row)} — {row.get('packets')} pkts, {row.get('bytes')} bytes: "
     inbound = " (inbound only)" if row.get("inbound_only") else ""
     if "internal" not in row:
         if "packets_from_host" not in row:
@@ -674,14 +698,34 @@ def summary_text(
     overview = (
         f"{read.statement()}: {facts.get('bytes', 0)} bytes over "
         f"{float(facts.get('duration_s') or 0.0):.1f}s. Protocols: "
-        + (", ".join(f"{k}={v}" for k, v in sorted(protocols.items())) or "no IP packets")
+        + (", ".join(f"{k}={v}" for k, v in sorted(protocols.items())) or no_protocols(facts))
     )
     conversations = facts.get("conversations") or []
+    unread = unread_said(facts)
+    sni = facts.get("sni") or {}
+    names: list[str] = []
+    if sni:
+        names = [
+            "",
+            "TLS SNI (encrypted destinations):",
+            *[
+                f"- {name} ({n} ClientHello)"
+                for name, n in sorted(sni.items())[
+                    : names_shown if names_shown is not None else None
+                ]
+            ],
+        ]
+        if names_shown is not None and names_shown < len(sni):
+            names.append(names_left_out)
     if not conversations:
-        return (
-            f"{heading}\n{overview}\nNo external (public) endpoints contacted — traffic "
-            "stayed internal to the sandbox."
+        said = (
+            f"No external (public) endpoint among the addresses read; {unread}, so whether "
+            "one was contacted there is not known."
+            if unread
+            else "No external (public) endpoints contacted — traffic stayed internal to the "
+            "sandbox."
         )
+        return "\n".join([heading, overview, said, *names])
     listed = conversations if shown is None else conversations[: max(0, shown)]
     counted = (
         f"all {len(conversations)}"
@@ -698,27 +742,19 @@ def summary_text(
     ]
     if len(listed) < len(conversations):
         out.append(left_out)
-    sni = facts.get("sni") or {}
-    if sni:
-        out += [
-            "",
-            "TLS SNI (encrypted destinations):",
-            *[
-                f"- {name} ({n} ClientHello)"
-                for name, n in sorted(sni.items())[
-                    : names_shown if names_shown is not None else None
-                ]
-            ],
-        ]
-        if names_shown is not None and names_shown < len(sni):
-            out.append(names_left_out)
+    if facts.get("addresses_unread"):
+        out.append(
+            f"{facts['addresses_unread']} of the packets read gave no IP address; whom they were "
+            "exchanged with is not listed."
+        )
+    out += names
     beacons = facts.get("beacons") or []
     if beacons or beacons_left_out:
         out += [
             "",
             "Beaconing detected (periodic callbacks — strong C2 signal):",
             *[
-                f"- {b['dst']}:{b['dport']}/{b['proto']} — {b['callbacks']} "
+                f"- {endpoint(b)} — {b['callbacks']} "
                 + ("connections opened" if b.get("unit") == "connection" else "callbacks")
                 + f", ~{b['interval_s']:.1f}s interval (regular; likely C2 beacon)"
                 for b in beacons

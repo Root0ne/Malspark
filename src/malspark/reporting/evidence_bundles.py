@@ -24,11 +24,12 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
-from malspark.analysis.sandbox_sections import ItemIndex
+from malspark.analysis.sandbox_sections import ItemIndex, split_qualifier
 from malspark.reporting import tool_kinds
 from malspark.reporting.dedupe import distinct_processes
 from malspark.reporting.models import MalwareReport, is_open_question_section
 from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY, section_id
+from malspark.tools.strings import URL_MAY_END_EARLIER
 
 # Section keys the Composer authors. Kept as plain strings (not an enum) so the
 # Composer can iterate a config-driven subset per malware type.
@@ -229,9 +230,9 @@ def _routed(claim: Mapping[str, Any]) -> str:
 def _claims_text(report: MalwareReport, isr_reports: dict[str, Any] | None) -> list[dict[str, str]]:
     """Every claim in force as ``{claim, evidence_ref, agent, label}``, in the answers' order.
 
-    A claim the mediator ruled on at the round limit also holds
-    :data:`ROUTED_REF`, its evidence without the rulings, which routes it; the
-    composer renders the fields above alone.
+    A claim the mediator ruled on at the round limit, or one that stands beside
+    a later wording of it, also holds :data:`ROUTED_REF`, its evidence without
+    that note, which routes it; the composer renders the fields above alone.
 
     ``label`` names the claim by its analyst and its number in the answer in
     force (``claim_coverage.claim_label``): the name the coverage check reads
@@ -260,9 +261,12 @@ def _claims_text(report: MalwareReport, isr_reports: dict[str, Any] | None) -> l
             "agent": claim.agent,
             "label": claim.label,
         }
-        if claim.limit_rulings:
-            # Routed by the evidence it had before the rulings were noted.
-            row[ROUTED_REF] = _noted(dataclasses.replace(claim, limit_rulings=()))
+        if claim.limit_rulings or claim.carried_beside:
+            # Routed by the evidence it had before the rulings, or the values of
+            # a later wording it stands beside, were noted.
+            row[ROUTED_REF] = _noted(
+                dataclasses.replace(claim, limit_rulings=(), carried_beside="")
+            )
         return row
 
     return [_row(claim) for claim in claims_in_force(isr_reports)]
@@ -823,14 +827,20 @@ def binary_facts(report: MalwareReport) -> dict[str, Any]:
                 seen.add(name)
                 dlls.append(name)
 
+    signing = identity.signing
     facts: dict[str, Any] = {
         "file_type": identity.file_type,
         "platform": identity.platform,
         "language_or_compiler": identity.language_or_compiler,
-        "is_signed": identity.signing.is_signed,
+        # Unsigned is a fact only where a signing check looked.
+        "is_signed": signing.is_signed or (False if signing.evidence_id else "not checked"),
     }
-    if identity.signing.signer_subject:
-        facts["signer"] = identity.signing.signer_subject
+    if signing.is_signed:
+        # A signature that is there is not one that was verified.
+        valid = signing.signature_valid
+        facts["signature_valid"] = "not verified" if valid is None else valid
+    if signing.signer_subject:
+        facts["signer"] = signing.signer_subject
     if static is not None and static.pdb_path:
         # The linker's own build path. On the observed failure this named
         # BdUserHost — a native product — while the prose claimed .NET.
@@ -1211,7 +1221,8 @@ def sandbox_item_observation(
         text = str(value).strip().lower()
         if not items.known(text):
             return False
-        if not text.startswith("net:"):
+        # An item of a further detonation is named with it (``d2/net:3``).
+        if not split_qualifier(text)[1].startswith("net:"):
             return True
         # A row that states its own attribution is read by it; else the run's rule.
         found = read_item(text) if callable(read_item) else None
@@ -1481,7 +1492,7 @@ def _holds_as_a_process_row(entry: Any, same: Callable[[str], bool]) -> bool:
     process's command line) was observed in process items only (their prefix,
     ``sandbox_sections.SECTION_PREFIXES``).
     """
-    from malspark.analysis.sandbox_sections import SECTION_PREFIXES, split_qualifier
+    from malspark.analysis.sandbox_sections import SECTION_PREFIXES
 
     kind = tool_kinds.kind_of(entry)
     if kind in _PROCESS_ROW_KINDS:
@@ -1949,9 +1960,9 @@ def _technical_facts(section: str, report: MalwareReport) -> dict[str, Any]:
             facts["packer_matches"] = [_packer_line(m) for m in static.packer_matches]
         elif static.packer_hint:
             facts["packer_hint"] = static.packer_hint
-        else:
-            # Stated rather than omitted: "no packer was identified" is a
-            # finding, and an absent key reads as "not measured".
+        elif static.packer_checked:
+            # Stated where a check answered: "no packer was identified" is a
+            # finding. Where none did, nothing was measured, and nothing is said.
             facts["packer_detected"] = False
         return facts
 
@@ -1976,11 +1987,21 @@ def _technical_facts(section: str, report: MalwareReport) -> dict[str, Any]:
     if section == "cli_flags":
         return {IMPORT_TABLE_PROFILE_FACT: dict(sorted(caps.items(), key=lambda kv: -kv[1]))}
     if section == "string_resolution":
+        # The import tables' size, where a read of them answered: none read is
+        # no table of size zero, and a part of one is said to be a part.
+        counted: dict[str, Any] = {}
+        if static.imports or static.imports_read:
+            counted["static_import_count"] = len(static.imports)
+            if static.imports_partial:
+                counted["static_import_count_is_of_part"] = list(static.imports_partial)
         resolution: dict[str, Any] = {
-            "static_import_count": len(static.imports),
+            **counted,
             # The strings an indicator reading typed (url, ip, path, registry
-            # key, ...), not every string the file holds.
-            "strings_typed_as_indicators_count": len(static.interesting_strings),
+            # key, ...), not every string the file holds; a URL given in two
+            # readings is one.
+            "strings_typed_as_indicators_count": sum(
+                row.notes != URL_MAY_END_EARLIER for row in static.interesting_strings
+            ),
             IMPORT_TABLE_PROFILE_FACT: dict(sorted(caps.items(), key=lambda kv: -kv[1])),
         }
         if static.api_capabilities_resolved:

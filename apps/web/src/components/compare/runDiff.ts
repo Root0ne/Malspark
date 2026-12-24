@@ -67,9 +67,17 @@ export function countsSentence(counts: Record<DiffStatus, number>): string {
     (s) => `${counts[s]} ${STATUS_META[s].label.toLowerCase()}`,
   );
   if (parts.length === 0) {
-    return counts.unchanged > 0 ? `No differences in ${counts.unchanged} rows` : "Nothing recorded";
+    return counts.unchanged > 0 ? `No differences in ${counts.unchanged} rows` : "No rows to compare";
   }
   return parts.join(", ");
+}
+
+/** What stands in place of a section's table while it shows no row. */
+export function emptySectionLine(section: DiffSection): string {
+  if (section.rows.length > 0) return "No differences. Show unchanged rows to list them.";
+  return section.notes.length > 0
+    ? "No rows to compare: the note above says why."
+    : "Neither run's record holds a row here.";
 }
 
 /** One recorded value as text. Absent is said to be absent, never printed as blank. */

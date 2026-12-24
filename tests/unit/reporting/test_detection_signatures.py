@@ -116,6 +116,7 @@ def ransomware_report() -> MalwareReport:
             "calls": [
                 {
                     "api": "RegSetValueExA",
+                    "pid": 1234,
                     "arguments": [
                         {
                             "FullName": "HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
@@ -150,6 +151,7 @@ def ransomware_report() -> MalwareReport:
     }
     return _build(
         file_hash="c" * 64,
+        file_name="lockbit.exe",
         sandbox_report=sandbox,
         malware_category="ransomware",
         overall_confidence=0.92,
@@ -248,18 +250,19 @@ class TestRansomwareSigma:
             "condition": "1 of selection_*",
         }
         assert rule.printed is True
-        assert [item.value for item in rule.values_left_out] == [
-            "\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
-        ]
+        # No row names the key alone, so none was there to leave out.
+        assert rule.values_left_out == []
 
     @staticmethod
     def _one_write(api: str, key: str, data: str) -> MalwareReport:
         sandbox = {
             "target": {"file": {"sha256": "c" * 64, "name": "lockbit.exe"}},
             "behavior": {
+                "processes": [{"name": "lockbit.exe", "pid": 1234, "ppid": 1}],
                 "calls": [
                     {
                         "api": api,
+                        "pid": 1234,
                         "arguments": [{"FullName": key, "ValueName": "lockbit", "Buffer": data}],
                     }
                 ],
@@ -268,7 +271,12 @@ class TestRansomwareSigma:
                 {"name": "RansomwareEncryptsFiles", "description": "Ransomware", "severity": 9}
             ],
         }
-        return _build(file_hash="c" * 64, sandbox_report=sandbox, overall_confidence=0.92)
+        return _build(
+            file_hash="c" * 64,
+            file_name="lockbit.exe",
+            sandbox_report=sandbox,
+            overall_confidence=0.92,
+        )
 
     def _detection(self, report: MalwareReport) -> Any:
         rule = next((r for r in build_detection_rules(report) if r.kind == "sigma"), None)
@@ -302,7 +310,7 @@ class TestRansomwareSigma:
                 "condition": "selection_registry",
             }
 
-    def test_a_write_under_the_sample_s_own_key_selects_the_key(self) -> None:
+    def test_a_write_under_the_sample_s_own_key_selects_the_value_the_table_names(self) -> None:
         report = self._one_write(
             "RegSetValueExA",
             "HKLM\\Software\\ExampleVendor7731",
@@ -310,7 +318,9 @@ class TestRansomwareSigma:
         )
 
         assert self._detection(report) == {
-            "selection_registry": {"TargetObject|contains": ["\\Software\\ExampleVendor7731"]},
+            "selection_registry": {
+                "TargetObject|contains": ["\\Software\\ExampleVendor7731\\lockbit"]
+            },
             "condition": "selection_registry",
         }
 

@@ -89,6 +89,36 @@ call it when a PE's strings look encrypted or are missing, for the rest of the
 answer (`offset`) or to search it (`pattern`). The pack's run is the worker's
 own, so a call here emulates the file once more for this server's kept result.
 
+### What a reading did not read
+
+An answer states what it left out beside what it found, so an empty or short
+list is never the only thing said:
+
+- `iocs_from_text`, `iocs_from_file`: `addresses_left_out` counts the dotted
+  quads that are not in `iocs`, by why (a first number of 1 to 5, as object
+  identifiers and version numbers have; a version after a product's name and a
+  slash; four numbers of a longer dotted number). `count` is the whole count,
+  `values` holds the first 64, and `listed` is there where there are more. A URL
+  with a comma or a semicolon in it is given twice: up to that mark, and whole
+  with `notes` saying that it may end earlier; a reader that cannot carry the
+  note takes the shorter one. A name of five labels is listed only where the
+  text writes a host: behind `://` or `Host:`, and, unless its labels are a code
+  name's, before a port or a path.
+- `elf_info`: a file whose section headers do not lead to its dynamic table is
+  read through its program headers (`dynamic_read_from`), and `imports_unread`
+  says why its imported functions could not be listed. An interpreter path over
+  4,096 characters is cut, and `interp_cut` says so.
+- `pe_info`: `certificate_table` states the range of the signature's
+  certificates, which are not part of `overlay`. A file carved out of that range
+  has `certificate_table` as its `source`.
+- `document_info` on a PDF: the markers are whole names, `#xx` escapes read,
+  object streams included; `markers_unread` names the object streams that were
+  not read, a filter that is not known or not named among the reasons.
+- `function_index` decodes x86 and x64 code. For an image of
+  another machine, `not_read` says so and no function is listed.
+- `unpack_upx`: `packed_entry` states where the packed file itself starts and
+  whether that is in the section of the UPX data.
+
 ### Resolved hashes and decoded blobs
 
 | tool | arguments |
@@ -275,6 +305,10 @@ SHA-1's initial values hold MD5's four, so without SHA-1's fifth they are
 stated as the MD5/SHA-1 family; SHA-256's and SHA-224's values are the halves
 of SHA-512's and SHA-384's, so a half inside a 64-bit value found belongs to
 that value, and halves standing beside the other halves are the SHA-2 family.
+Values that several algorithms publish and nothing in the file tells apart name
+every one of them: SHA-256's initial values are BLAKE2s's and BLAKE3's too, so
+without SHA-256's round constants the row names all of them, and the triage
+pack prints them as "one of" these.
 The golden-ratio value is stated as the constant, not as a cipher.
 Every place of every value is listed: the file offset and, for a PE, the offset
 from the image base, the section and the function the file's own table puts

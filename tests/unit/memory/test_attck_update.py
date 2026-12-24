@@ -477,6 +477,23 @@ class TestTheAutomaticCheck:
         assert result is not None and result["ok"] and result["trigger"] == "schedule"
         assert attck_update.cached_facts("enterprise")["version"] == "20.0"
 
+    def test_a_domain_the_index_no_longer_lists_is_checked_once_per_interval(
+        self, cache: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _seed(cache, {"enterprise": "20.0", "mobile": "20.0", "ics": "20.0"})
+        before = (cache / "ics-attack.json").read_bytes()
+        ten_days = time.time() - 10 * 86400
+        for domain in attck_loader.DOMAINS:
+            os.utime(cache / f"{domain}-attack.json", (ten_days, ten_days))
+        _index_answers(
+            monkeypatch,
+            _index({d: [("20.0", "2026-10-13T17:54:18Z")] for d in ("enterprise", "mobile")}),
+        )
+        result = attck_update.scheduled_update(7)
+        assert result is not None and result["outcome"] == "up_to_date"
+        assert not attck_update.scheduled_update_due(7)
+        assert (cache / "ics-attack.json").read_bytes() == before
+
 
 class TestTheLoadersOwnRefresh:
     def test_it_writes_in_one_rename(self, cache: Path) -> None:

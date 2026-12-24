@@ -994,6 +994,13 @@ services:
       - jadx
       - analysis
       - network
+    # Hard ceiling, as the worker's: what the API holds for its callers (request
+    # bodies, report renders, password hashes) is bounded in the application, and
+    # this is what keeps a process that outgrows that from taking the host with
+    # it. The kernel kills only this container and ``restart: unless-stopped``
+    # brings it back; a running analysis is the worker's and goes on.
+    mem_limit: 4g
+    memswap_limit: 4g
     # The source trees are read-only: a process in this container that opens
     # hostile bytes cannot plant code the API or a later worker would run, or
     # change the host's working tree. data/ is read-only as well (its rule sets

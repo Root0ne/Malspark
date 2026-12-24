@@ -9,8 +9,14 @@ Provides:
 
 from collections.abc import AsyncGenerator
 
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 from sqlalchemy.orm import DeclarativeBase
+from sqlalchemy.pool import NullPool
 
 from app.config import settings
 from app.logging_config import get_logger
@@ -37,6 +43,15 @@ async_session_factory = async_sessionmaker(
     class_=AsyncSession,
     expire_on_commit=False,
 )
+
+
+def unpooled_engine(like: AsyncEngine) -> AsyncEngine:
+    """An engine on ``like``'s database that opens a connection per use and keeps none.
+
+    For a connection held long while nothing is read on it: the routes' pool
+    is never short of it. The caller disposes of the engine.
+    """
+    return create_async_engine(like.url, echo=settings.sql_echo, poolclass=NullPool)
 
 
 def config_option_value(value: str) -> str:

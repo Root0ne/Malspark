@@ -80,7 +80,23 @@ def _plain_value(conn: sa.engine.Connection, key: str) -> Any:
     if row is None or row[1]:
         return None
     value = row[0]
-    return json.loads(value) if isinstance(value, str) else value
+    # PostgreSQL hands JSONB over decoded, SQLite the JSON text.
+    if conn.dialect.name == "postgresql" or not isinstance(value, str):
+        return value
+    return json.loads(value)
+
+
+def _stored_parallel(conn: sa.engine.Connection) -> bool:
+    """What the stored global key says; the default where it is absent or says neither.
+
+    The key held a boolean when this revision was written. A database a later
+    release wrote and that was taken back below this revision holds a text
+    (``auto``, ``true``, ``false``), and ``auto`` leaves the choice open.
+    """
+    value = _plain_value(conn, PARALLEL_KEY)
+    if isinstance(value, str):
+        return {"true": True, "false": False}.get(value.strip().lower(), DEFAULT_PARALLEL)
+    return bool(value) if value is not None else DEFAULT_PARALLEL
 
 
 def _load_profiles(conn: sa.engine.Connection) -> dict:
@@ -163,7 +179,7 @@ def upgrade() -> None:
     if not profiles:
         return
 
-    parallel = _plain_value(conn, PARALLEL_KEY)
+    parallel = _stored_parallel(conn)
     max_rounds = _plain_value(conn, MAX_ROUNDS_KEY)
     consensus = _plain_value(conn, CONSENSUS_KEY)
 
@@ -176,7 +192,7 @@ def upgrade() -> None:
             continue
         entry["stages"] = stage_form(
             analysts,
-            parallel=bool(parallel) if parallel is not None else DEFAULT_PARALLEL,
+            parallel=parallel,
             max_rounds=int(max_rounds) if max_rounds is not None else DEFAULT_MAX_ROUNDS,
             consensus=float(consensus) if consensus is not None else DEFAULT_CONSENSUS,
         )
