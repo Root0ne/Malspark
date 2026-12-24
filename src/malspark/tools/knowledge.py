@@ -198,6 +198,9 @@ def technique_alignment(text: str, technique_id: str, k: int = 5) -> dict[str, A
     if index is None:
         return None
     tid = (technique_id or "").strip().upper()
+    if not index.technique_exists(tid):
+        # An id the loaded bundles do not hold has no definition to score against.
+        return None
     answer = resolve_technique(text, k=k)
     candidates = [
         {"technique_id": c["technique_id"], "score_gate": c["score_gate"], "score": c["score"]}
@@ -226,19 +229,34 @@ def resolve_technique(text: str, k: int = 5, domain: str | None = None) -> dict[
     crowds every value near 0.7 whether the match is right or not. ``score_gate``
     is the TF-IDF alignment, which ranks worse but scores near zero for
     unrelated evidence — so it is the one to threshold on.
+
+    The ranking reads the cached bundles, which refresh by themselves, and an
+    id is checked against the catalogue this version ships. A technique only
+    the bundle has is therefore no candidate, since every check would refuse
+    it; it is named under ``not_in_catalogue`` with the release.
     """
     index, reason = _hybrid_index()
     if index is None:
         return {"candidates": [], "reason": reason}
-    from malspark.memory.attck_loader import domain_of
+    from malspark.memory.attck_loader import domain_of, valid_ids, valid_ids_release
 
     wanted = (domain or "").strip().lower() or None
+    known = valid_ids()  # empty when the catalogue cannot be read: nothing is checked then
     # Over-fetch when a domain filter is on: the ranking is domain-blind, so
     # asking for k and then filtering would routinely return fewer than k.
-    results = index.search(text, top_k=k * 4 if wanted else k)
+    asked = k * 4 if wanted else k
+    results = index.search(text, top_k=asked)
+    unlisted = _outside(known, results)
+    while unlisted and len(results) == asked and asked - len(unlisted) < k:
+        # What was left out made room for the next ones of the ranking.
+        asked += len(unlisted)
+        results = index.search(text, top_k=asked)
+        unlisted = _outside(known, results)
     candidates: list[dict[str, Any]] = []
     for result in results:
         tid = result.technique.technique_id
+        if tid in unlisted:
+            continue
         owner = domain_of(tid)
         if wanted and owner != wanted:
             continue
@@ -253,7 +271,29 @@ def resolve_technique(text: str, k: int = 5, domain: str | None = None) -> dict[
         )
         if len(candidates) >= k:
             break
-    return {"candidates": candidates}
+    if not unlisted:
+        return {"candidates": candidates}
+    release = valid_ids_release()
+    return {
+        "candidates": candidates,
+        "not_in_catalogue": [{"technique_id": t, "name": n} for t, n in unlisted.items()],
+        "note": (
+            "the ids under not_in_catalogue match too, but the ATT&CK catalogue ids are "
+            f"checked against here{f' (release {release})' if release else ''} has no entry "
+            "for them: the ranking reads a cached ATT&CK bundle of another release"
+        ),
+    }
+
+
+def _outside(known: set[str], results: Any) -> dict[str, str]:
+    """The ranked techniques the shipped catalogue has no id for, by id, with their names."""
+    if not known:
+        return {}
+    return {
+        r.technique.technique_id: r.technique.name
+        for r in results
+        if r.technique.technique_id not in known
+    }
 
 
 def attck_lookup(technique_id: str) -> dict[str, Any]:

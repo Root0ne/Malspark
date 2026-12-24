@@ -97,6 +97,24 @@ id the case leaves out of memory (a claim kept after the absence question, an
 id the catalogue lacks) stays out although the run published it. The judge's
 log line counts the claimed techniques and says so.
 
+A case is embedded whole. The model reads 512 tokens at once and drops the rest,
+so a longer search text is embedded in pieces and its vector is their mean,
+weighted by length; the query is embedded the same way. A case the search ranks
+carries its similarity: the judge reads it beside the case ("similarity 0.83 of
+1"), and the report's similar samples state the distance (one minus it). No
+threshold hides a case.
+
+A sample has one family at a time in the attribution corpus. When a completed
+run files it under another family, the points of the earlier one are removed;
+when its verdict is no longer Malware, all of them are
+(`FunctionHashStore.withdraw_sample`). Only a verdict the judge stated in a word
+the platform knows, and that the run published as the judge stated it, removes
+anything. A verdict the pipeline made up removes nothing: the judge returned no
+bundle, its word could not be read, nothing was analysed, or a fallback stands in
+its place. A Malware verdict that names no family removes nothing either. Only
+the owner's own points are touched, and only those an earlier run filed: a point
+that another run filed or changed meanwhile stays.
+
 An earlier run on the same sample reaches a later run only as hypotheses.
 Every similarity read (the judge's prior cases, the report's similar samples,
 `similar_cases`, the function matches) leaves the sample's own case out; the
@@ -220,7 +238,11 @@ A run on the fallback writes nothing into that cache and deletes nothing from
 it. The cache is shared with every later process on the host, and a model that
 failed to load once is a condition of that run, not of the host: re-embedding
 costs the run that could not load the model, while a stored bag-of-words
-corpus costs every run after it and says nothing about itself. The stale-file
+corpus costs every run after it and says nothing about itself. A load that
+failed stands for ten minutes and is then tried again at the next text to embed,
+so a process does not stay on the projection after the cause has passed. An
+index built on the projection meanwhile has its queries embedded the same way,
+never by the model. The stale-file
 sweep is held to the same rule — it removes what its own backend wrote and
 what predates the field, and leaves another backend's file where it is — so a
 fallback run cannot clear the model's cache on its way past.

@@ -756,6 +756,16 @@ def valid_ids(domain: str | None = None) -> set[str]:
     return {tid for ids in by_domain.values() for tid in ids}
 
 
+def valid_ids_release() -> str:
+    """The ATT&CK release ``valid_ids`` was built from (``"20.0"``); ``""`` when it states none."""
+    try:
+        raw = json.loads(VALID_IDS_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    meta = raw.get("_meta") if isinstance(raw, dict) else None
+    return str(meta.get("attck_version") or "") if isinstance(meta, dict) else ""
+
+
 def domain_of(technique_id: str) -> str | None:
     """Which ATT&CK domain owns ``technique_id``, or ``None`` when none does.
 

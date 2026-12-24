@@ -29,6 +29,9 @@ def test_tb13_a_gate_that_cannot_score_gives_no_answer_not_a_zero(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     class _Index:
+        def technique_exists(self, tid: str) -> bool:
+            return True
+
         def validate_and_score(self, tid: str, text: str) -> float:
             raise RuntimeError("no such id")
 

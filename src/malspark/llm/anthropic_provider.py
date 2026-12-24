@@ -325,6 +325,65 @@ def with_reported_prompt_usage(chat_class: Any) -> Any:
     return kept
 
 
+_COMPLETE_STREAM_CLASSES: dict[type, type] = {}
+
+
+def with_complete_streams(chat_class: Any) -> Any:
+    """``chat_class`` whose stream ending before the answer did is a dropped connection.
+
+    Anthropic closes every answer with a ``message_delta`` that has a
+    ``stop_reason``. The event itself is the close, also where a proxy leaves
+    the reason null. A stream that runs out without one was cut on the way (a
+    proxy, a restarted server), and langchain-anthropic joins what arrived
+    into an answer that looks whole. It is raised as the connection error the
+    other adapters raise, so the request is charged for what streamed, asked
+    again, and handed to the next model of a list. A stream its reader closes
+    first never reaches the check, and one asked for without usage is not
+    judged: langchain-anthropic drops the closing event then.
+    """
+    if not isinstance(chat_class, type) or not hasattr(chat_class, "_stream"):
+        return chat_class
+    cached = _COMPLETE_STREAM_CLASSES.get(chat_class)
+    if cached is not None:
+        return cached
+    base: Any = chat_class
+
+    def _judged(self: Any, kwargs: dict[str, Any]) -> bool:
+        asked = kwargs.get("stream_usage")
+        return bool(getattr(self, "stream_usage", True) if asked is None else asked)
+
+    def _closes(chunk: Any) -> bool:
+        metadata = getattr(getattr(chunk, "message", None), "response_metadata", None)
+        return isinstance(metadata, dict) and "stop_reason" in metadata
+
+    def _cut() -> Exception:
+        import openai
+
+        return openai.APIConnectionError(request=None)  # type: ignore[arg-type]
+
+    def _stream(self: Any, *args: Any, **kwargs: Any) -> Any:
+        closed = not _judged(self, kwargs)
+        for chunk in base._stream(self, *args, **kwargs):
+            closed = closed or _closes(chunk)
+            yield chunk
+        if not closed:
+            raise _cut()
+
+    async def _astream(self: Any, *args: Any, **kwargs: Any) -> Any:
+        closed = not _judged(self, kwargs)
+        async for chunk in base._astream(self, *args, **kwargs):
+            closed = closed or _closes(chunk)
+            yield chunk
+        if not closed:
+            raise _cut()
+
+    complete = type(chat_class.__name__, (chat_class,), {"_stream": _stream, "_astream": _astream})
+    complete.__module__ = __name__
+    complete.__qualname__ = chat_class.__qualname__
+    _COMPLETE_STREAM_CLASSES[chat_class] = complete
+    return complete
+
+
 _LOOP_BOUND_CLASSES: dict[type, type] = {}
 
 
@@ -583,6 +642,11 @@ class AnthropicProvider(LLMProvider):
 
     @classmethod
     def said_something(cls, payload: Any) -> bool:
+        usage = payload.get("usage")
+        spent = usage.get("output_tokens") if isinstance(usage, dict) else None
+        if payload.get("stop_reason") == "max_tokens" and spent:
+            # The probe's eight tokens were written, whatever they went on.
+            return True
         content = payload.get("content")
         if not isinstance(content, list) or not content:
             return False
@@ -690,7 +754,11 @@ class AnthropicProvider(LLMProvider):
                 with_preserved_thinking(
                     with_unforced_structured_output(
                         with_sized_request_timeout(
-                            with_reported_prompt_usage(with_loop_bound_async_client(ChatAnthropic))
+                            with_complete_streams(
+                                with_reported_prompt_usage(
+                                    with_loop_bound_async_client(ChatAnthropic)
+                                )
+                            )
                         )
                     ),
                     str(getattr(settings, "prompt_cache_ttl", "5m") or "5m"),

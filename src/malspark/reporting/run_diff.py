@@ -502,14 +502,23 @@ def _section(
     keyed: bool = True,
     recorded: tuple[bool, bool] = (True, True),
     notes: Iterable[str] = (),
+    absent: tuple[bool, bool] | None = None,
     evidence: tuple[list[str], list[str]] = ([], []),
 ) -> dict[str, Any]:
+    """One section of the answer.
+
+    ``absent`` is for a section that was not compared: which run's record holds
+    nothing for it. Without it, a side that was not ``recorded`` is said to be
+    what the other run's rows are listed against.
+    """
     counts = dict.fromkeys(STATUSES, 0)
     for row in rows:
         counts[row["status"]] += 1
     out_notes = list(notes)
-    for side, held in zip(("A", "B"), recorded, strict=True):
-        if not held:
+    for side, held, nothing in zip(("A", "B"), recorded, absent or (False, False), strict=True):
+        if nothing:
+            out_notes.append(f"Run {side}'s record holds nothing for this section.")
+        elif absent is None and not held:
             out_notes.append(
                 f"Run {side}'s record holds nothing for this section, so every row of the "
                 "other run is listed against an absence rather than against an empty list."
@@ -1223,6 +1232,18 @@ def _run_fact_items(run: RunRecord) -> list[_Item]:
             if estimated and name.endswith("_tokens"):
                 value = None
             items.append(_Item(f"tokens:{name}", label, {"value": value}))
+    spend = _map(summary.get("spend"))
+    if "spent_usd" in spend:
+        # The meter's own count, at the prices in force; a provider reports its
+        # figure for its own calls only, and many report none.
+        metered = {"value": spend["spent_usd"]}
+        left_out = [str(spend["note"])] if spend.get("note") else []
+        unreported = int(spend.get("unreported_calls") or 0)
+        if spend.get("spent_is_at_least") and unreported:
+            left_out.append(f"{unreported} call(s) reported no usage and are not counted")
+        if left_out:
+            metered["not_counted"] = "; ".join(left_out)
+        items.append(_Item("spend:spent_usd", "Spent by the job's spend meter (USD)", metered))
     items.append(
         _Item(
             "elapsed_seconds", "Pipeline wall time (s)", {"value": summary.get("elapsed_seconds")}
@@ -1428,12 +1449,16 @@ def diff_runs(a: RunRecord, b: RunRecord) -> dict[str, Any]:
     keyed_b, unkeyed_b, stix_b = _stix_items(b)
     stix_rows = _pair(keyed_a, keyed_b)
     stix_rows.extend(_pair(unkeyed_a, unkeyed_b, unmatched_a=ONLY_IN_A, unmatched_b=ONLY_IN_B))
+    drafts = (_stix_is_draft(a), _stix_is_draft(b))
     draft_notes = [
         f"Run {side}'s STIX bundle is the judge's unpublished draft, not the export: "
-        "draft, not compared."
-        for side, run in (("A", a), ("B", b))
-        if _stix_is_draft(run)
+        "draft, not compared, and no object is counted as added or removed."
+        for side, is_draft in zip(("A", "B"), drafts, strict=True)
+        if is_draft
     ]
+    if draft_notes:
+        # Against a draft the other run's export has nothing to be set against.
+        stix_rows = []
     sections.append(
         _section(
             "stix",
@@ -1442,6 +1467,7 @@ def diff_runs(a: RunRecord, b: RunRecord) -> dict[str, Any]:
             stix_rows,
             recorded=(stix_a, stix_b),
             notes=draft_notes,
+            absent=(not (stix_a or drafts[0]), not (stix_b or drafts[1])) if draft_notes else None,
         )
     )
 

@@ -53,6 +53,8 @@ class FamilyFingerprintIndex:
     def __init__(self) -> None:
         # (family_id, malware_category, sample_count, L2-normalized embedding)
         self._entries: list[tuple[str, str, int, list[float]]] = []
+        # What embedded them, and so embeds the queries (``embeddings.encode_corpus``).
+        self._backend = ""
 
     @classmethod
     def from_records(cls, families: list[dict]) -> FamilyFingerprintIndex:
@@ -63,7 +65,7 @@ class FamilyFingerprintIndex:
         ]
         if not rows:
             return idx
-        vectors = embeddings.encode_batch([str(f["description"]) for f in rows])
+        vectors, idx._backend = embeddings.encode_corpus([str(f["description"]) for f in rows])
         idx._entries = [
             (
                 str(f.get("family_id", "")),
@@ -82,7 +84,7 @@ class FamilyFingerprintIndex:
         """Return up to ``top_k`` families with cosine >= ``min_score``, best first."""
         if not self._entries or not profile_text.strip():
             return []
-        qv = embeddings.encode(profile_text)
+        qv = embeddings.encode_for(self._backend, profile_text)
         scored = [
             FamilyCandidate(fam, embeddings.cosine(qv, vec), cat, n)
             for fam, cat, n, vec in self._entries

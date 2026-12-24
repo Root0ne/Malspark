@@ -1163,6 +1163,26 @@ def _openai_extras(
     return extras
 
 
+def _probe_cap_name(base_url: str, compat: str) -> str:
+    """The field a connection test names its output cap in: the one a run's request names it in.
+
+    The client sends ``max_completion_tokens``, and OpenAI's own API refuses
+    ``max_tokens`` for its reasoning models. A llama.cpp server does not read
+    the first, and DeepSeek's dialect is sent ``max_tokens`` by a run too.
+    """
+    if compat == "deepseek" or sends_llama_cpp_extras(base_url, compat):
+        return "max_tokens"
+    return "max_completion_tokens"
+
+
+def _reasoning_tokens(payload: Any) -> int:
+    """The output tokens an answer says it spent reasoning; 0 where it says nothing."""
+    usage = payload.get("usage")
+    details = usage.get("completion_tokens_details") if isinstance(usage, dict) else None
+    spent = details.get("reasoning_tokens") if isinstance(details, dict) else None
+    return spent if isinstance(spent, int) and not isinstance(spent, bool) else 0
+
+
 @register_provider("openai")
 class OpenAIProvider(LLMProvider):
     """Builds LangChain ChatOpenAI instances."""
@@ -1287,17 +1307,18 @@ class OpenAIProvider(LLMProvider):
     ) -> OneTurnRequest:
         block = cls.settings_block(settings)
         base = str(endpoint or "").rstrip("/")
+        compat = str(getattr(block, "compat", "auto") or "auto")
         return OneTurnRequest(
             f"{base or cls.default_endpoint}/chat/completions",
             {"Authorization": f"Bearer {cls.api_key(settings) or 'none'}"},
             {
                 "model": model,
-                "max_tokens": COMPLETION_MAX_TOKENS,
+                _probe_cap_name(base, compat): COMPLETION_MAX_TOKENS,
                 "messages": [{"role": "user", "content": COMPLETION_PROMPT}],
                 **_openai_extras(
                     base,
                     bool(getattr(block, "disable_thinking", False)),
-                    str(getattr(block, "compat", "auto") or "auto"),
+                    compat,
                     str(effort or ""),
                 ),
             },
@@ -1311,12 +1332,14 @@ class OpenAIProvider(LLMProvider):
         message = (choices[0] or {}).get("message") or {}
         # Reasoning text counts: a local server serving a reasoning model with
         # thinking left on puts the whole answer in ``reasoning_content``
-        # (``reasoning`` on some builds) and hands back an empty ``content``.
+        # (``reasoning`` on some builds) and hands back an empty ``content``. A
+        # hosted API keeps the text and counts the tokens it took.
         return bool(
             _text(message.get("content"))
             or _text(message.get(REASONING_CONTENT_KEY))
             or _text(message.get("reasoning"))
             or message.get("tool_calls")
+            or _reasoning_tokens(payload) > 0
         )
 
     def __init__(self, config: Settings) -> None:

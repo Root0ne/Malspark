@@ -46,13 +46,19 @@ from __future__ import annotations
 
 import hashlib
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
 from malspark.core.exceptions import MemoryStoreError
 from malspark.core.logger import logger
 from malspark.core.settings_overrides import redact_url
-from malspark.memory.embeddings import EMBED_DIM, cosine, encode_with_backend, model_backend_id
+from malspark.memory.embeddings import (
+    EMBED_DIM,
+    cosine,
+    encode_whole_with_backend,
+    model_backend_id,
+)
 from malspark.memory.long_term_memory import StoredCase, owner_key
 from malspark.memory.memory_repair import collection_in_use
 
@@ -202,7 +208,7 @@ class QdrantStore:
         """
         from qdrant_client.models import Distance, PointStruct, VectorParams
 
-        vector, backend = encode_with_backend(case.summary_text)
+        vector, backend = encode_whole_with_backend(case.summary_text)
         if backend != model_backend_id():
             raise MemoryStoreError(
                 f"the case's vector was made by {backend}, not by {model_backend_id()}; "
@@ -276,7 +282,7 @@ class QdrantStore:
             )
             return []
 
-        vector, backend = encode_with_backend(query)
+        vector, backend = encode_whole_with_backend(query)
         if backend != model_backend_id():
             logger.warning(
                 "QdrantStore.retrieve: the query was embedded by %s, not by %s; the "
@@ -313,14 +319,14 @@ class QdrantStore:
             if not p.get(BACKEND_KEY):
                 # Stored before the backend was recorded: ranked on its text
                 # as the model embeds it, whatever made the stored vector.
-                again, again_by = encode_with_backend(str(p.get("summary_text") or ""))
+                again, again_by = encode_whole_with_backend(str(p.get("summary_text") or ""))
                 score = cosine(vector, again) if again_by == backend else 0.0
             try:
                 ranked.append((score, _case_from_payload(p)))
             except (KeyError, TypeError) as exc:
                 logger.warning("QdrantStore.retrieve: skipping malformed payload: %s", exc)
         ranked.sort(key=lambda pair: pair[0], reverse=True)
-        results = [case for _score, case in ranked[:top_k]]
+        results = [replace(case, similarity=score) for score, case in ranked[:top_k]]
         if skipped_self:
             logger.info(
                 "QdrantStore.retrieve: skipped %d self-match(es) for sample_id=%s.",

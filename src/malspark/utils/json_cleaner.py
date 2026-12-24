@@ -160,48 +160,69 @@ def _is_marker(value: Any) -> bool:
     )
 
 
-# Trailing-comma and single-quote repairs use bounded, non-greedy patterns
-# anchored to small contexts — safe against ReDoS.
-_TRAILING_COMMA_RE = re.compile(r",(\s*[}\]])")
-_LINE_COMMENT_RE = re.compile(r"//[^\n]*")
-_BLOCK_COMMENT_RE = re.compile(r"/\*[^*]*\*+(?:[^/*][^*]*\*+)*/")
-_SINGLE_QUOTED_RE = re.compile(r"'([^'\\\n]{0,500}(?:\\.[^'\\\n]{0,500})*)'")
+# The repairs work outside double-quoted strings only: a string is matched whole
+# and left as written, so a URL's ``//`` or a comma before a bracket inside one
+# is never taken for a comment or a stray comma. Every repeat is possessive and
+# a string or comment without its end is matched to where it stops, so no
+# position is scanned twice — safe against ReDoS.
+_STRING = r'"(?:[^"\\]|\\.)*+"?'
+_COMMENT_OR_QUOTED_RE = re.compile(
+    rf"(?P<string>{_STRING})"
+    r"|//[^\n]*+"
+    r"|/\*(?:[^*]|\*(?!/))*+(?P<block_end>\*/)?"
+    r"|'(?P<single>(?:[^'\\\n]|\\[^\n])*+)(?P<single_end>')?",
+    re.DOTALL,
+)
+_TRAILING_COMMA_RE = re.compile(rf"(?P<string>{_STRING})|,(?P<rest>\s*+[}}\]])", re.DOTALL)
 
 
-def _replace_single_quotes(match: re.Match[str]) -> str:
-    inner = match.group(1).replace('"', '\\"')
-    return f'"{inner}"'
+def _without_comment_or_single_quotes(match: re.Match[str]) -> str:
+    """A comment gone, a single-quoted string in double quotes, anything else as written."""
+    found = match.group()
+    if match["string"] is not None:
+        return found
+    if match["single"] is not None:
+        if match["single_end"] is None:
+            return found
+        inner = match["single"].replace('"', '\\"')
+        return f'"{inner}"'
+    if found.startswith("/*") and match["block_end"] is None:
+        return found
+    return ""
+
+
+def _without_trailing_comma(match: re.Match[str]) -> str:
+    return match.group() if match["string"] is not None else match["rest"]
 
 
 def repair_json(text: str) -> str:
-    """Apply bounded LLM JSON repair heuristics."""
+    """Apply bounded LLM JSON repair heuristics, leaving double-quoted strings as written."""
     if len(text) > MAX_INPUT_CHARS:
         text = text[:MAX_INPUT_CHARS]
 
-    text = _LINE_COMMENT_RE.sub("", text)
-    text = _BLOCK_COMMENT_RE.sub("", text)
-    text = _TRAILING_COMMA_RE.sub(r"\1", text)
-    text = _SINGLE_QUOTED_RE.sub(_replace_single_quotes, text)
+    text = _COMMENT_OR_QUOTED_RE.sub(_without_comment_or_single_quotes, text)
+    text = _TRAILING_COMMA_RE.sub(_without_trailing_comma, text)
     return text.strip()
 
 
 def safe_parse_json(text: str) -> Any:
     """Best-effort parse of LLM output into a Python value.
 
+    The cleaned text is read as written first and repaired only when it does
+    not parse, so an answer that is JSON already keeps every character.
     Returns ``None`` when neither the cleaned nor the repaired text parses.
     """
     if not text:
         return None
     cleaned = extract_json(text)
-    repaired = repair_json(cleaned)
 
     try:
-        return json.loads(repaired)
+        return json.loads(cleaned)
     except (json.JSONDecodeError, RecursionError):
         pass
 
     try:
-        return json.loads(cleaned)
+        return json.loads(repair_json(cleaned))
     except (json.JSONDecodeError, RecursionError):
         return None
 

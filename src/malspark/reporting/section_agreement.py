@@ -9496,6 +9496,8 @@ async def _ask(
     # The call failing, wherever it fails, is no answer at all: each sentence the ledger's
     # lines hold is left out for that reason, every other stands as written (T-600).
     failed = ""
+    # Why the question's correction brought no answer, where it brought none.
+    uncorrected: list[str] = []
     try:
         payload, violations, retries = await retry_with_feedback(
             lambda turns: reporter.ask(turns, call=call, what="section agreement question's"),
@@ -9511,6 +9513,7 @@ async def _ask(
             ],
             parse=_parse,
             on_feedback=_on_feedback,
+            on_uncorrected=uncorrected.append,
         )
     except SpendCeilingStop as stop:
         failed = f"The section agreement question was not asked: {stop}."
@@ -9520,6 +9523,14 @@ async def _ask(
         logger.error("section agreement: the round failed (%s).", exc)
         failed = f"The section agreement question was not answered ({type(exc).__name__})."
         payload, violations, retries = None, [], 0
+    stands = ""
+    if uncorrected and payload is None:
+        failed = f"The section agreement question's answer could not be read, and {uncorrected[0]}."
+        logger.warning("section agreement: %s", failed)
+    elif uncorrected:
+        # The answer was made and charged; only its correction brought none.
+        stands = f"The section agreement question's answer stands uncorrected, {uncorrected[0]}."
+        logger.warning("section agreement: %s", stands)
     tally.retries += retries
     # The retry quoted each held sentence no row lists whole; its record keeps the bounded copy.
     violations = _bounded_held(
@@ -9533,7 +9544,7 @@ async def _ask(
     violations = [v for v in violations if not v.question_only]
     # A refusal of the last answer had no turn left to answer it: its record names the
     # sentence the row was about and says so (T-717).
-    violations = _no_turn_left(violations, payload)
+    violations = _no_turn_left(violations, payload, _sentence_of(uncorrected))
     tally.count(violations)
     # Only where every finding is asked: in ``record_only`` a finding is already marked not
     # asked by the loop (``validation.recorded_not_asked``).
@@ -9590,7 +9601,7 @@ async def _ask(
         counts["kept_on_quote"],
     )
     return AgreementRound(
-        summary=summary, tally=tally, degradations=[*said(), *([failed] if failed else [])]
+        summary=summary, tally=tally, degradations=[*said(), *(s for s in (failed, stands) if s)]
     )
 
 
@@ -9647,9 +9658,16 @@ def _bounded_held(
     return out
 
 
-def _no_turn_left(violations: Sequence[Violation], payload: Any) -> list[Violation]:
+def _sentence_of(uncorrected: Sequence[str]) -> str:
+    """What the refusals say where the round's correction brought no answer: which reason."""
+    return uncorrected[0][:1].upper() + uncorrected[0][1:] if uncorrected else _NO_TURN_LEFT
+
+
+def _no_turn_left(
+    violations: Sequence[Violation], payload: Any, said: str = _NO_TURN_LEFT
+) -> list[Violation]:
     """``violations``, the refusals of the round's last answer, each refusing a row of
-    ``payload`` saying that no turn was left to answer it and naming the passage and the
+    ``payload`` saying that no turn was left to answer it (``said``) and naming the passage and the
     sentence the row was about, so a row the model raised that code refused is not lost
     without a record (T-717). Any other finding as it was."""
     raw = payload.get("sentences") if isinstance(payload, dict) else None
@@ -9662,7 +9680,7 @@ def _no_turn_left(violations: Sequence[Violation], payload: Any) -> list[Violati
         # A whole-field row's finding names the one sentence it is about (T-719).
         about = [q for q in violation.quoted if isinstance(q, str) and q and q in sentence]
         sentence = about[0] if len(about) == 1 else sentence
-        if not sentence or _NO_TURN_LEFT in violation.message:
+        if not sentence or said in violation.message:
             out.append(violation)
             continue
         out.append(
@@ -9670,7 +9688,7 @@ def _no_turn_left(violations: Sequence[Violation], payload: Any) -> list[Violati
                 violation,
                 message=(
                     f"{safe_finding_value(violation.message.rstrip(), whole=True)} "
-                    f"{_NO_TURN_LEFT}; the row's sentence of "
+                    f"{safe_finding_value(said, whole=True)}; the row's sentence of "
                     f"{safe_finding_value(_form(_field(row, 'passage')))}: "
                     f"{safe_finding_value(sentence)!r}."
                 ),

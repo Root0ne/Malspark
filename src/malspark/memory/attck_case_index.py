@@ -71,6 +71,8 @@ class AttckCaseIndex:
     def __init__(self) -> None:
         # (sample_id, technique_ids, malware_category, L2-normalized embedding)
         self._entries: list[tuple[str, list[str], str, list[float]]] = []
+        # What embedded them, and so embeds the queries (``embeddings.encode_corpus``).
+        self._backend = ""
 
     @classmethod
     def from_records(cls, cases: list[dict]) -> AttckCaseIndex:
@@ -82,7 +84,7 @@ class AttckCaseIndex:
         rows = [c for c in cases if isinstance(c, dict) and str(c.get("summary_text", "")).strip()]
         if not rows:
             return idx
-        vectors = embeddings.encode_batch([str(c["summary_text"]) for c in rows])
+        vectors, idx._backend = embeddings.encode_corpus([str(c["summary_text"]) for c in rows])
         idx._entries = [
             (
                 str(c.get("sample_id", "")),
@@ -109,7 +111,7 @@ class AttckCaseIndex:
         own = (exclude_sample_id or "").strip().lower()
         if not self._entries or not query_text.strip():
             return []
-        qv = embeddings.encode(query_text)
+        qv = embeddings.encode_for(self._backend, query_text)
         scored = [
             CaseNeighbour(sid, embeddings.cosine(qv, vec), list(tids), cat)
             for sid, tids, cat, vec in self._entries

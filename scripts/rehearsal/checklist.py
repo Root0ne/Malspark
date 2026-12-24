@@ -480,9 +480,15 @@ def _check_sections(record: RunRecord) -> Check:
 
 
 def _check_narrative(record: RunRecord) -> Check:
+    from malspark.reporting.builder import NO_SUMMARY_REASON
+
     summary = str(record.malware_report.get("executive_summary") or "").strip()
     calls = [e for e in record.stub_log if e.get("role") == "narrative"]
-    marked = [r for r in degradations(record) if "narrative" in r.lower()]
+    marked = [
+        r
+        for r in degradations(record)
+        if "narrative" in r.lower() or r.startswith(NO_SUMMARY_REASON)
+    ]
     problems = []
     if not summary:
         problems.append("no executive summary")

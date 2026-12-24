@@ -194,6 +194,13 @@ def populate_similar_samples(
                 # text went on.
                 "summary": foreign_ids_written_out(_trim(case.summary_text, 240)),
                 "source": "malspark-ltm",
+                # How far the case is from this report's query, where the store
+                # ranked it: what the report and the console list a sample by.
+                **(
+                    {"distance": round(max(0.0, 1.0 - case.similarity), 4)}
+                    if case.similarity is not None
+                    else {}
+                ),
             }
         )
         if len(similars) >= top_k:

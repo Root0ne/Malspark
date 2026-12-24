@@ -58,6 +58,7 @@ from malspark.core.spend import (
     spend_release,
 )
 from malspark.core.token_ledger import read_structured_reply, say_structured_reply
+from malspark.core.truncation_ledger import ended_at_the_window, limit_reached
 from malspark.llm.answer_text import structured_answer_text
 from malspark.llm.anthropic_history import SENT_AGAIN, SHARED_HEAD
 from malspark.llm.registry import schema_tool_worth_offering, structured_output_supported_for_llm
@@ -161,6 +162,7 @@ from malspark.reporting.models import (
     TechnicalAnalysis,
     TechnicalSubsection,
 )
+from malspark.reporting.round_clock import RoundClock, correction_held, round_clock
 from malspark.reporting.stated_host_values import with_held_in
 from malspark.utils.json_cleaner import safe_parse_json
 from malspark.utils.marked_cut import marked_cut
@@ -2232,25 +2234,28 @@ class ReportComposer:
         With ``resize``, a wait that runs out is sized again from the pace
         measured since (:meth:`_section_timeout`) and kept running while the
         new wait is longer; it is never shortened. ``wait[0]`` holds the wait
-        that applied when the call ended.
+        that applied when the call ended. A correction inside ``call`` ends
+        before the wait does (``round_clock``).
         """
         if not resize:
-            return await asyncio.wait_for(call, timeout=wait[0])
-        task = asyncio.ensure_future(call)
-        loop = asyncio.get_running_loop()
-        began = loop.time()
+            with round_clock(RoundClock(wait)):
+                return await asyncio.wait_for(call, timeout=wait[0])
+        clock = RoundClock(
+            wait,
+            longer=lambda: self._section_timeout(prompt_chars),
+            extended=self._start_the_section_clock,
+        )
+        # The task keeps the clock of the context it is made in.
+        with round_clock(clock):
+            task = asyncio.ensure_future(call)
         try:
             while True:
-                done, _pending = await asyncio.wait(
-                    {task}, timeout=max(0.0, began + wait[0] - loop.time())
-                )
+                done, _pending = await asyncio.wait({task}, timeout=max(0.0, clock.left()))
                 if done:
                     return task.result()
-                longer = self._section_timeout(prompt_chars)
-                if longer <= wait[0]:
+                # A correction inside may have made the wait longer already.
+                if clock.left() <= 0 and not clock.renew():
                     raise TimeoutError
-                wait[0] = longer
-                self._start_the_section_clock(began + longer - loop.time())
         finally:
             if not task.done():
                 task.cancel()
@@ -2741,15 +2746,18 @@ class ReportComposer:
 
         from malspark.llm.context_window import output_bound_kwargs
 
-        def _read_cut(raw: Any, bound: int | None, why: str) -> Any:
+        def _read_cut(raw: Any, bound: int | None, why: str) -> None:
             nonlocal cut, cut_at, cut_text, cut_why
             # Per answer: a retry that closes inside the cap is not a cut one.
             held = self._cap_of(raw) if bound is None else min(self._cap_of(raw), bound)
             cut = _reached_the_cap(raw, held)
             if cut:
-                cut_at = held
+                cut_at = limit_reached(raw, held)
                 cut_text = structured_answer_text(raw)
-                cut_why = why if bound is not None and held == bound else self._cap_said(raw)
+                if ended_at_the_window(raw):
+                    cut_why = "what the model's context window left for it"
+                else:
+                    cut_why = why if bound is not None and held == bound else self._cap_said(raw)
                 shape = cut_answer_shape(cut_text)
                 cut_shapes.append(shape)
                 logger.warning(
@@ -2759,7 +2767,6 @@ class ReportComposer:
                     cut_why,
                     shape,
                 )
-            return raw
 
         # The kept structured answer stands for the loop's first call, which is
         # then never sent; its usage is already on the ledger.
@@ -2767,12 +2774,15 @@ class ReportComposer:
 
         # The turns the latest answer was asked with, and that answer.
         last: list[Any] = []
+        # The limit that answer's call was held to, and why.
+        held_to: list[Any] = [None, ""]
 
         async def _run(turns: list[BaseMessage]) -> Any:
             if pending:
                 given = pending.pop()
                 last[:] = [turns, given]
-                return _read_cut(given, None, "")
+                held_to[:] = [None, ""]
+                return given
             slot = object()
             bound, why = self._call_limit(turns, slot=slot)
             if bound is not None:
@@ -2823,7 +2833,8 @@ class ReportComposer:
             finally:
                 spend_release(getattr(self, "token_ledger", None), slot)
             last[:] = [turns, raw]
-            return _read_cut(raw, bound, why)
+            held_to[:] = [bound, why]
+            return raw
 
         # The text the latest answer was read from: an answer that gives the
         # reader nothing is told why (``schema_violations``' ``answer``).
@@ -2831,6 +2842,9 @@ class ReportComposer:
 
         def _parse(answer: Any) -> Any:
             nonlocal declined, answer_read
+            # Here and not in the call: an empty reply to a correction is never
+            # parsed, and leaves what is known of the answer before it.
+            _read_cut(answer, *held_to)
             answer_read = structured_answer_text(answer)
             payload = safe_parse_json(answer_read)
             declined = bool(payload) and _section_declined(payload, schema)
@@ -2952,8 +2966,10 @@ class ReportComposer:
             return first
 
         kept_raw = kept
+        # Why the section's correction brought no answer, where it brought none.
+        uncorrected: list[str] = []
         payload, violations, retries = await retry_with_feedback(
-            _run,
+            correction_held(_run),
             list(messages),
             [_validate],
             parse=_parse,
@@ -2963,6 +2979,7 @@ class ReportComposer:
             # Only a kept structured answer's retry offers the schema's tool again.
             reply_to_calls=kept is not None,
             keep=_keep_first_unless_better,
+            on_uncorrected=uncorrected.append,
         )
         self._tally().retries += retries
         self._tally().count(violations)
@@ -3003,6 +3020,8 @@ class ReportComposer:
                     if retries
                     else f"; not asked again: {_UNFIT_QUESTION}"
                     if retry_unfit
+                    else f"; {uncorrected[0]}"
+                    if uncorrected
                     else ""
                 )
                 self._note_degradation(
@@ -3013,7 +3032,13 @@ class ReportComposer:
                     "reasoning counts against it)"
                 )
                 return None
-            skipped = f"; not asked again: {_UNFIT_QUESTION}" if retry_unfit else ""
+            skipped = (
+                f"; not asked again: {_UNFIT_QUESTION}"
+                if retry_unfit
+                else f"; {uncorrected[0]}"
+                if uncorrected
+                else ""
+            )
             self._note_degradation(
                 f"report section '{section or schema.__name__}' is missing: its answer did "
                 f"not fit the schema after {retries} retr{'y' if retries == 1 else 'ies'} "
@@ -3024,6 +3049,12 @@ class ReportComposer:
             self._note_degradation(
                 f"report section '{section or schema.__name__}' kept its findings unasked: "
                 f"{_UNFIT_QUESTION}"
+            )
+        if uncorrected:
+            # The answer was made and charged; only its correction brought none.
+            self._note_degradation(
+                f"report section '{section or schema.__name__}' is written with its findings; "
+                f"{uncorrected[0]}"
             )
         # By finding and, for a finding about sentences or values, by
         # sentence or value: a new one under a term already asked about was
@@ -3048,10 +3079,11 @@ class ReportComposer:
         turn_left = getattr(self, "_turn_left", None)
         if section in _TABLES_READ_TOGETHER and isinstance(turn_left, dict):
             # The section's one retry, kept for a question raised once both
-            # option tables are written; none where it was spent or the mode
-            # asks nothing (``validation.feedback``).
+            # option tables are written; none where it was spent, where its
+            # correction could not be had, or the mode asks nothing
+            # (``validation.feedback``).
             turn_left.pop(section, None)
-            if not retries and feeds_back() and last:
+            if not retries and not uncorrected and feeds_back() and last:
                 first_turns, first_answer = last
                 first_read = answer_read
                 recorded = {(v.code, v.path, v.message) for v in ungrounded}

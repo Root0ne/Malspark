@@ -7,6 +7,7 @@ Covers both attribution concerns the module owns: ``build_family_attribution``
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -212,6 +213,15 @@ class TestPopulateSimilarSamples:
         populate_similar_samples(mr, store)
         assert mr["attribution"]["similar_samples"] == [{"sample_id": "preset", "source": "preset"}]
         assert store.calls == []  # store never consulted
+
+    def test_a_ranked_case_carries_how_far_it_is(self) -> None:
+        near = replace(_make_case("b" * 64), similarity=0.8312)
+        unranked = _make_case("c" * 64)
+        mr = _malware_report()
+        populate_similar_samples(mr, _StubStore([near, unranked]))
+        first, second = mr["attribution"]["similar_samples"]
+        assert first["distance"] == 0.1688
+        assert "distance" not in second, "a store that ranks nothing states no distance"
 
     def test_store_failure_is_swallowed(self) -> None:
         store = _StubStore([], raise_exc=RuntimeError("qdrant down"))

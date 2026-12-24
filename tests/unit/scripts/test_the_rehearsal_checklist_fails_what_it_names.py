@@ -31,6 +31,8 @@ from scripts.rehearsal.checklist import (
 from scripts.rehearsal.checklist import _price_rows as price_rows
 from scripts.rehearsal.checklist import _stub_cost as stub_cost
 
+from malspark.reporting.builder import NO_SUMMARY_REASON
+
 MODEL = "deepseek-v4-flash"
 NOW = time.time()
 WINDOW = 1_000_000
@@ -389,6 +391,14 @@ class TestTheHolesAGreenRunCouldHide:
             "narrative fell back to the deterministic text"
         ]
         assert _failed(record) == ["narrative written by the model"]
+
+    def test_a_report_that_says_why_it_has_no_summary(self) -> None:
+        reason = f"{NO_SUMMARY_REASON}: a report call is not paid for under the spend ceiling"
+        record = _record()
+        record.malware_report["executive_summary"] = ""
+        record.run_summary["degradation_reasons"] = [reason]
+        failed = {c.name: c.detail for c in check_run(record) if not c.ok}
+        assert f"degraded: {reason}" in failed["narrative written by the model"]
 
     def test_a_narrative_the_model_never_wrote(self) -> None:
         record = _record()

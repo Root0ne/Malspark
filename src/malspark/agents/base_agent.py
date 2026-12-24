@@ -130,6 +130,7 @@ from malspark.llm.transient import RETRYABLE_STATUSES as RETRYABLE_STATUSES
 from malspark.llm.transient import cause_chain as cause_chain
 from malspark.llm.transient import note_a_window_that_moved as note_a_window_that_moved
 from malspark.llm.transient import provider_fault as _provider_fault  # noqa: F401 — read from here
+from malspark.llm.transient import refused_repeat as refused_repeat
 from malspark.llm.transient import retry_after as _retry_after  # noqa: F401 — read from here
 from malspark.llm.transient import retry_on_connection_error as retry_on_connection_error
 from malspark.pipeline.claim_drops import claim_identity, values_as_written
@@ -1262,10 +1263,12 @@ def _hold_the_turn(binding: Any, llm: Any, held: int | None) -> None:
         return
     from malspark.llm.context_window import output_bound_kwargs
     from malspark.llm.fallback import ADMISSION_KEY, FallbackChatModel
+    from malspark.llm.transient import takes_admission
 
     # The turn's own admission, for the model list that falls back in its
-    # place: a turn is called from another task than the one that admitted it.
-    if isinstance(llm, FallbackChatModel):
+    # place and the model that asks again: a turn is called from another task
+    # than the one that admitted it.
+    if isinstance(llm, FallbackChatModel) or takes_admission(llm):
         admission = current_admission()
         if admission is None:
             binding.kwargs.pop(ADMISSION_KEY, None)
@@ -3740,6 +3743,11 @@ def _submit_to_agent_loop(
     # And the spend admission of the call the caller just made, which a model
     # list's fallback attempts are admitted under (``core.spend.Admission``).
     admission = current_admission()
+    # And when the caller's loop ends, which a provider's long ``Retry-After`` is
+    # measured against (``llm.transient.longest_wait``).
+    from malspark.llm.transient import carrying_loop_clock, loop_clock
+
+    ends = loop_clock()
     # And whether the caller is a validation loop's retry: a retry that runs
     # the agent's tool loop admits its turns there, and they are counted as
     # the retry they are (``core.spend.validation_retry``).
@@ -3754,6 +3762,7 @@ def _submit_to_agent_loop(
         with (
             watching(rule),
             carrying(admission),
+            carrying_loop_clock(ends),
             validation_retry() if retrying else contextlib.nullcontext(),
         ):
             return await coro
@@ -5034,7 +5043,11 @@ def answer_cut_at_cap(response: Any, cap: int) -> tuple[int, str] | None:
     answer it cut at ``n_predict``, so a count equal to the cap is the signal
     that holds (``core.truncation_ledger.record_judge_response``).
     """
-    from malspark.core.truncation_ledger import completion_tokens_of, hit_length_cap
+    from malspark.core.truncation_ledger import (
+        completion_tokens_of,
+        hit_length_cap,
+        limit_reached,
+    )
 
     # The text blocks alone: an answer the cap cut while the model was still
     # reasoning (an Anthropic thinking block and no text) is a cut whose text
@@ -5042,7 +5055,7 @@ def answer_cut_at_cap(response: Any, cap: int) -> tuple[int, str] | None:
     text = answer_text(getattr(response, "content", ""))
     produced = completion_tokens_of(response)
     if hit_length_cap(response) or (cap > 0 and produced is not None and produced >= cap):
-        return (cap or int(produced or 0), text if text.strip() else "")
+        return (limit_reached(response, cap), text if text.strip() else "")
     return None
 
 
@@ -7181,8 +7194,15 @@ class BaseAnalyst(BudgetMeter, ABC):
         the loop then runs over that conversation, held to ``seconds`` and to
         ``steps``, the steps the loop it follows left (``None`` for no limit).
         """
+        from malspark.llm.transient import carrying_loop_clock, loop_clock
+
         try:
-            return self._run_tool_loop(prompt_messages, asked=asked, seconds=seconds, steps=steps)
+            # The loop notes its own clock; what this thread calls after it reads
+            # the clock that stood before.
+            with carrying_loop_clock(loop_clock()):
+                return self._run_tool_loop(
+                    prompt_messages, asked=asked, seconds=seconds, steps=steps
+                )
         finally:
             self._replayed_blocks = {}
             self._replay_upto = None
@@ -7763,6 +7783,20 @@ class BaseAnalyst(BudgetMeter, ABC):
                     why,
                 )
 
+            def _spend_refused(stop: SpendCeilingStop) -> None:
+                """End the tool phase where a spend ceiling does not admit the next request."""
+                nonlocal spend_capped, spend_refusal
+                spend_capped = True
+                spend_refusal = str(stop)
+                self.logger.warning(
+                    "%s ReAct loop ended: the next turn does not fit %s; "
+                    "synthesising from what it gathered.",
+                    self.name,
+                    "its own ceiling"
+                    if isinstance(stop, AgentCeilingStop)
+                    else "the job's spend ceiling",
+                )
+
             async def _one_pass(start: list[Any], spoken: set[str], pace: TurnPace) -> bool:
                 """One run of the graph from ``start``; whether the model ended it by answering.
 
@@ -7772,7 +7806,7 @@ class BaseAnalyst(BudgetMeter, ABC):
                 it stood.
                 """
                 nonlocal time_capped, time_detail, final_reserve, spend_capped
-                nonlocal call_deadline_hit, spend_refusal
+                nonlocal call_deadline_hit
                 # What the steps have left after the turns ``start`` already
                 # spent; the first pass has spent none.
                 steps = None if max_steps is None else max(1, max_steps - budget.spent_in(start))
@@ -7872,16 +7906,7 @@ class BaseAnalyst(BudgetMeter, ABC):
                             time_detail,
                         )
                     except SpendCeilingStop as stop:
-                        spend_capped = True
-                        spend_refusal = str(stop)
-                        self.logger.warning(
-                            "%s ReAct loop ended: the next turn does not fit %s; "
-                            "synthesising from what it gathered.",
-                            self.name,
-                            "its own ceiling"
-                            if isinstance(stop, AgentCeilingStop)
-                            else "the job's spend ceiling",
-                        )
+                        _spend_refused(stop)
                     except GraphRecursionError:
                         # The step cap, reached without langgraph's own
                         # "need more steps" turn — which it only takes when
@@ -7928,6 +7953,10 @@ class BaseAnalyst(BudgetMeter, ABC):
                             # is sent again; without it no clear is made.
                             _offer_read_again()
                             resend = True
+                        elif (refusal := refused_repeat(exc)) is not None:
+                            # The turn's request failed and the ceiling does not
+                            # pay for its repeat.
+                            _spend_refused(refusal)
                         elif not window_full_error(exc):
                             raise
                         elif (

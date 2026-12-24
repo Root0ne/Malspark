@@ -57,6 +57,8 @@ class SemanticATTCKIndex(ATTCKIndex):
         super().__init__()
         # technique_id (upper) -> 384-dim L2-normalized embedding
         self._emb: dict[str, list[float]] = {}
+        # What embedded them, and so embeds the queries (``embeddings.encode_corpus``).
+        self._backend = ""
 
     # ------------------------------------------------------------------
     # Index construction (override: embeddings instead of TF-IDF)
@@ -82,6 +84,7 @@ class SemanticATTCKIndex(ATTCKIndex):
         cached = _load_cached_embeddings(key, tids)
         if cached is not None:
             self._emb = cached
+            self._backend = embeddings.active_backend()
             logger.info(
                 "SemanticATTCKIndex: reused cached embeddings for %d techniques (key=%s).",
                 len(cached),
@@ -89,7 +92,10 @@ class SemanticATTCKIndex(ATTCKIndex):
             )
             return
 
+        self._backend = embeddings.active_backend()
         vectors, backend = embeddings.encode_batch_with_backend(texts)
+        if backend == embeddings.model_backend_id():
+            self._backend = backend
         self._emb = dict(zip(tids, vectors, strict=True))
         _store_cached_embeddings(key, self._emb, backend)
 
@@ -109,7 +115,7 @@ class SemanticATTCKIndex(ATTCKIndex):
                 "SemanticATTCKIndex not built. Call from_loader() or from_techniques()."
             )
 
-        query_vec = embeddings.encode(query)
+        query_vec = embeddings.encode_for(self._backend, query)
         scores: list[tuple[str, float]] = []
         for tid, doc_vec in self._emb.items():
             if filter_tactics:
@@ -132,7 +138,7 @@ class SemanticATTCKIndex(ATTCKIndex):
         if tech_vec is None:
             logger.warning("SemanticATTCKIndex: technique '%s' not found in index.", technique_id)
             return 0.0
-        return embeddings.cosine(embeddings.encode(evidence_text), tech_vec)
+        return embeddings.cosine(embeddings.encode_for(self._backend, evidence_text), tech_vec)
 
 
 # ---------------------------------------------------------------------------

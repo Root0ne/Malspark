@@ -17337,6 +17337,65 @@ def _feed(sink: EventSink | None, agent: str, stage: str) -> _FeedbackFeed | Non
     return _FeedbackFeed(sink, agent, stage) if sink is not None else None
 
 
+@dataclass
+class _Correction:
+    """What became of one correction: ``lost`` says why no answer came to it, "" where one did."""
+
+    sent: bool = True
+    lost: str = ""
+    # Whether an empty reply is no answer: where the answer before it can stand.
+    answer_needed: bool = False
+
+    def answer(self, reply: Any) -> Any:
+        """``reply``, raised as no answer (``llm.transient.answer_held``) where it is empty."""
+        from malspark.llm.transient import answer_held
+
+        return answer_held(reply) if self.answer_needed else reply
+
+
+@contextmanager
+def _correction_turn(
+    asking: Sequence[Violation],
+    on_feedback: Callable[[Sequence[Violation]], None] | None,
+    feed: _FeedbackFeed | None,
+    retry_index: int,
+    on_uncorrected: Callable[[str], None] | None,
+) -> Iterator[_Correction]:
+    """The block one retry is run in, counted as a retry by the spend meter, which plans the tail's.
+
+    The findings are announced before it runs. With ``on_uncorrected`` they are
+    announced once it is known that they were sent, and a correction that brought
+    no answer (``llm.transient.answer_lost``) is told to ``on_uncorrected`` and
+    stands in the yielded object instead of being raised.
+    """
+    from malspark.llm.transient import answer_lost
+
+    turn = _Correction(answer_needed=on_uncorrected is not None)
+    if on_uncorrected is None:
+        _announce_feedback(asking, on_feedback, feed, retry_index)
+        with validation_retry():
+            yield turn
+        return
+    try:
+        with validation_retry():
+            yield turn
+    except BaseException as exc:
+        lost = answer_lost(exc)
+        if lost is None:
+            _announce_feedback(asking, on_feedback, feed, retry_index)
+            raise
+        why, turn.sent = lost
+        turn.lost = (
+            f"its correction was asked and no answer came: {why}"
+            if turn.sent
+            else f"it was not asked again: {why}"
+        )
+    if turn.sent:
+        _announce_feedback(asking, on_feedback, feed, retry_index)
+    if turn.lost:
+        on_uncorrected(turn.lost)
+
+
 async def retry_with_feedback[T](
     run: Callable[[list[Any]], Awaitable[Any]],
     messages: list[Any],
@@ -17353,6 +17412,7 @@ async def retry_with_feedback[T](
     answered: Callable[[list[Violation], list[Violation]], list[Violation]] | None = None,
     reply_to_calls: bool = False,
     keep: Callable[[T, T], T] | None = None,
+    on_uncorrected: Callable[[str], None] | None = None,
 ) -> tuple[T, list[Violation], int]:
     """Run, validate, and give the model one chance to fix what it got wrong.
 
@@ -17395,6 +17455,15 @@ async def retry_with_feedback[T](
     the violations returned and published are the kept answer's; a caller
     whose validators read state its ``parse`` set restores that state in
     ``keep`` before it returns the first answer.
+
+    ``on_uncorrected`` is for a caller that keeps an answer whose correction
+    could not be had. A retry that brings no answer, whatever the reason
+    (``llm.transient.answer_lost``), an empty reply included, ends the loop as
+    ``can_retry`` answering no does, with the answer before it. The caller is told
+    the reason, in words a reader of the report understands, and a finding that was
+    never sent comes back marked not asked. A cancellation, an error of this program
+    outside the model call and a request the provider calls malformed are raised, as
+    every failure is for the first call and without the callback.
     """
     feed = _feed(sink, agent, stage)
     every = feeds_back()
@@ -17405,6 +17474,7 @@ async def retry_with_feedback[T](
     violations = _collect(parsed, validators)
     retries = 0
     shown: list[Violation] = []
+    lost = False
     while (asking := _askable(violations, every=every)) and retries < max_retries:
         keep_answer = not any(v.code in drop_answer_for for v in asking)
         following = _with_feedback(
@@ -17418,13 +17488,15 @@ async def retry_with_feedback[T](
         )
         if can_retry is not None and not can_retry(following):
             break
-        _announce_feedback(asking, on_feedback, feed, retries + 1)
-        shown.extend(asking)
+        with _correction_turn(asking, on_feedback, feed, retries + 1, on_uncorrected) as turn:
+            answer = turn.answer(await run(following))
+        if turn.sent:
+            shown.extend(asking)
+        if turn.lost:
+            lost = True
+            break
         turns = following
         retries += 1
-        # Counted as a retry by the spend meter, which plans the tail's.
-        with validation_retry():
-            answer = await run(turns)
         parsed = parse(answer)
         violations = _collect(parsed, validators)
     if retries and keep is not None:
@@ -17432,7 +17504,7 @@ async def retry_with_feedback[T](
         if kept is not parsed:
             parsed = kept
             violations = _collect(parsed, validators)
-    if not every:
+    if lost or not every:
         violations = recorded_not_asked(violations, shown)
     if answered is not None:
         violations = answered(violations, shown)
@@ -17456,6 +17528,7 @@ def retry_with_feedback_sync[T](
     drop_answer_for: frozenset[str] = frozenset(),
     closing: str = FEEDBACK_CLOSING,
     cards: bool = True,
+    on_uncorrected: Callable[[str], None] | None = None,
 ) -> tuple[T, list[Violation], int]:
     """:func:`retry_with_feedback` for the analysts, whose loop is synchronous.
 
@@ -17475,7 +17548,8 @@ def retry_with_feedback_sync[T](
     correction describes the answer instead of following it. ``closing`` is
     the retry turn's last line; the analysts' names the block format their
     parser reads (``ANALYST_FEEDBACK_CLOSING``). ``cards=False`` sends the
-    retry turn without technique cards (:func:`feedback_text`).
+    retry turn without technique cards (:func:`feedback_text`). ``on_uncorrected``
+    is :func:`retry_with_feedback`'s.
     """
     feed = _feed(sink, agent, stage)
     every = feeds_back()
@@ -17486,16 +17560,21 @@ def retry_with_feedback_sync[T](
     violations = _collect(parsed, validators)
     retries = 0
     shown: list[Violation] = []
+    lost = False
     while (asking := _askable(violations, every=every)) and retries < max_retries:
-        _announce_feedback(asking, on_feedback, feed, retries + 1)
-        shown.extend(asking)
         keep_answer = not any(v.code in drop_answer_for for v in asking)
-        turns = _with_feedback(
+        following = _with_feedback(
             turns, answer, asking, keep_answer=keep_answer, closing=closing, cards=cards
         )
+        with _correction_turn(asking, on_feedback, feed, retries + 1, on_uncorrected) as turn:
+            answer = turn.answer(run(following))
+        if turn.sent:
+            shown.extend(asking)
+        if turn.lost:
+            lost = True
+            break
+        turns = following
         retries += 1
-        with validation_retry():
-            answer = run(turns)
         parsed = parse(answer)
         violations = _collect(parsed, validators)
     if retries and keep is not None:
@@ -17503,7 +17582,7 @@ def retry_with_feedback_sync[T](
         if kept is not parsed:
             parsed = kept
             violations = _collect(parsed, validators)
-    if not every:
+    if lost or not every:
         violations = recorded_not_asked(violations, shown)
     if feed is not None:
         feed.outcome(shown, violations, retries)

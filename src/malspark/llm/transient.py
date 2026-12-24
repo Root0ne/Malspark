@@ -25,6 +25,12 @@ once, because asking again cannot change it. A stall surfaces as
 ``TimeoutError`` (``ModelCallDeadline``) and is never retried here: that is
 the anti-storm purpose ``max_retries=0`` on the provider SDKs exists for.
 
+A retry of a call the spend ceiling admitted is admitted again under the same
+reservation before it is sent: what the failed attempt cost is no longer there
+to spend. Where the rest does not pay for it, the failure is the answer, and it
+carries the refusal (:func:`refused_repeat`), so a caller that ends well at the
+ceiling ends the same way.
+
 A retry repeats one model request and nothing else. No tool runs inside a
 model request, so no tool call and no ledger entry is made twice.
 """
@@ -34,14 +40,20 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
+import math
 import random
 import time
-from collections.abc import Awaitable, Callable
-from typing import Any
+from collections.abc import Awaitable, Callable, Iterator
+from typing import TYPE_CHECKING, Any
 
 from langchain_core.callbacks import BaseCallbackHandler
+from langchain_core.tracers.context import register_configure_hook
 
+from malspark.core.context_reset import reset_in_own_context
 from malspark.core.logger import logger
+
+if TYPE_CHECKING:
+    from malspark.core.spend import SpendCeilingStop
 
 # The statuses that mean "not now" rather than "no". A provider answering any
 # of these is describing its own state, and a second attempt a couple of
@@ -66,9 +78,10 @@ TRANSIENT_ERROR_TYPES: frozenset[str] = frozenset(
     }
 )
 
-# The longest delay a provider's ``Retry-After`` may impose on us. Beyond this
-# the caller's own budget is the shorter answer, so the backoff below is used
-# instead and the run degrades rather than parking on one request.
+# The longest delay a provider's ``Retry-After`` may impose on us where nothing
+# says how long the calling loop still has. Beyond it the caller's own budget
+# may be the shorter answer, so the backoff below is used instead. A loop whose
+# clock is known waits as long as that clock allows (:func:`longest_wait`).
 MAX_RETRY_AFTER_SECONDS = 30
 
 # How many times a call is made in all: the number the mediator's retry has
@@ -86,6 +99,21 @@ STREAM_ERROR_KIND = "error event in the stream"
 # reads it and moves on rather than waiting on the same model once more.
 RETRIED_ATTRIBUTE = "malspark_retries_spent"
 
+# Set on an exception whose repeat the spend ceiling refused: a policy around
+# the model lets it go up as well.
+NOT_REPEATED_ATTRIBUTE = "malspark_not_repeated"
+
+# Beside it, the refusal itself (``core.spend.SpendCeilingStop``), read by
+# :func:`refused_repeat`.
+REFUSED_REPEAT_ATTRIBUTE = "malspark_refused_repeat"
+
+# Set on an exception that left a model's own call (:class:`_FailedCalls`).
+CALL_FAILED_ATTRIBUTE = "malspark_call_failed"
+
+# The tag of a model that only asks other models: an error of its own code left
+# no provider's call, and one of a model it asked is noted there.
+MODEL_LIST_TAG = "malspark:model-list"
+
 # The provider SDKs whose exceptions carry a status or a body this module reads
 # are the ones the registered adapters declare, less those whose own client
 # retries (``provider_base.transient_error_packages``).
@@ -95,6 +123,73 @@ RETRIED_ATTRIBUTE = "malspark_retries_spent"
 _INSIDE: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "malspark_inside_transient_retry", default=False
 )
+
+# The failure the request being made now repeats, ``None`` for a first attempt.
+_REPEATING: contextvars.ContextVar[BaseException | None] = contextvars.ContextVar(
+    "malspark_transient_repeating", default=None
+)
+
+# When the loop the running code is in ends, on the monotonic clock
+# (:func:`note_loop_clock`): infinity for a loop with no time limit, ``None``
+# where no loop said.
+_LOOP_ENDS: contextvars.ContextVar[float | None] = contextvars.ContextVar(
+    "malspark_transient_loop_ends", default=None
+)
+
+
+def note_loop_clock(seconds: float | None) -> None:
+    """The loop starting now ends in ``seconds``, or has no time limit when ``None``.
+
+    Kept in the context of the task or thread that starts the loop, and carried
+    from there to the task its turns run in (:func:`carrying_loop_clock`).
+    """
+    limited = seconds is not None and seconds > 0
+    _LOOP_ENDS.set(time.monotonic() + float(seconds or 0.0) if limited else math.inf)
+
+
+def loop_clock() -> float | None:
+    """When the loop the running code is in ends, for :func:`carrying_loop_clock`."""
+    return _LOOP_ENDS.get()
+
+
+@contextlib.contextmanager
+def carrying_loop_clock(ends: float | None) -> Iterator[None]:
+    """Make ``ends`` (:func:`loop_clock`) the clock of the calls made inside the block."""
+    token = _LOOP_ENDS.set(ends)
+    try:
+        yield
+    finally:
+        reset_in_own_context(_LOOP_ENDS, token)
+
+
+def short_waits_only() -> contextlib.AbstractContextManager[None]:
+    """Hold every wait inside to :data:`MAX_RETRY_AFTER_SECONDS`, whatever the loop has left."""
+    return carrying_loop_clock(None)
+
+
+def longest_wait() -> float:
+    """The longest wait a provider may ask for now, in seconds.
+
+    What is left of the running loop, never under
+    :data:`MAX_RETRY_AFTER_SECONDS`. In a loop with no time limit it is the
+    time one request may stay silent (``PROVIDER_REQUEST_TIMEOUT_SECONDS``).
+    """
+    ends = _LOOP_ENDS.get()
+    if ends is None:
+        return float(MAX_RETRY_AFTER_SECONDS)
+    from malspark.llm.registry import PROVIDER_REQUEST_TIMEOUT_SECONDS
+
+    left = PROVIDER_REQUEST_TIMEOUT_SECONDS if math.isinf(ends) else ends - time.monotonic()
+    return max(float(MAX_RETRY_AFTER_SECONDS), float(left))
+
+
+def _fits(seconds: float) -> bool:
+    """Whether a wait of ``seconds``, lengthened as :func:`_wait_for` may, can be waited out."""
+    if seconds <= 0:
+        return False
+    return (
+        seconds <= MAX_RETRY_AFTER_SECONDS or seconds * (1.0 + RETRY_AFTER_JITTER) < longest_wait()
+    )
 
 
 def _from_a_provider(exc: BaseException) -> bool:
@@ -155,6 +250,42 @@ def _error_types(exc: BaseException) -> set[str]:
     return found
 
 
+# What a provider calls an account that cannot pay for another call: an error
+# type or code, or, where the type is a plain bad request, the sentence.
+_OUT_OF_CREDIT_TYPES: frozenset[str] = frozenset(
+    {
+        "billing_error",
+        "billing_hard_limit_reached",
+        "billing_not_active",
+        "insufficient_balance",
+        "insufficient_quota",
+    }
+)
+_OUT_OF_CREDIT_WORDS = ("credit balance is too low", "insufficient balance")
+
+
+def out_of_credit(exc: BaseException) -> bool:
+    """Whether the provider says the account cannot pay for another call. Never raises.
+
+    Asking the same model again cannot change it; a model of another provider
+    is paid for elsewhere. The message is read for a yes or a no alone.
+    """
+    try:
+        if _error_types(exc) & _OUT_OF_CREDIT_TYPES:
+            return True
+        body = getattr(exc, "body", None)
+        layers = [body, body.get("error")] if isinstance(body, dict) else []
+        said = [layer.get("message") for layer in layers if isinstance(layer, dict)]
+        return any(
+            words in text.lower()
+            for text in said
+            if isinstance(text, str)
+            for words in _OUT_OF_CREDIT_WORDS
+        )
+    except Exception:  # noqa: BLE001 — unreadable says nothing about an account
+        return False
+
+
 def _transport_failure(exc: BaseException) -> bool:
     from malspark.llm.generation_rate import _transport_failure as transport_failure
 
@@ -198,6 +329,10 @@ def transient_failure(exc: BaseException) -> str | None:
         names = _class_names(exc)
         if _named(names, "APIConnectionError"):
             return "connection error"
+        # An account that cannot pay is answered 429 by some providers; the
+        # quota is not back in a few seconds, as a rate limit is.
+        if _from_a_provider(exc) and out_of_credit(exc):
+            return None
         status = _status(exc)
         # The provider's own word on this answer, as the Anthropic SDK read it.
         told = should_retry_header(exc) if _from_a_provider(exc) else None
@@ -220,6 +355,207 @@ def transient_failure(exc: BaseException) -> str | None:
     except Exception:  # noqa: BLE001 — unreadable is not transient
         return None
     return None
+
+
+def note_refused_repeat(exc: BaseException, refusal: BaseException) -> None:
+    """Mark ``exc`` as the failure whose repeat the spend ceiling refused. Never raises."""
+    # Written by their names (``RETRIED_ATTRIBUTE``, ``NOT_REPEATED_ATTRIBUTE``,
+    # ``REFUSED_REPEAT_ATTRIBUTE``), never computed ones.
+    with contextlib.suppress(Exception):
+        exc.malspark_retries_spent = True  # type: ignore[attr-defined]
+        exc.malspark_not_repeated = True  # type: ignore[attr-defined]
+        exc.malspark_refused_repeat = refusal  # type: ignore[attr-defined]
+
+
+def refused_repeat(exc: BaseException) -> SpendCeilingStop | None:
+    """The spend ceiling's refusal to repeat the request that failed as ``exc``, or ``None``."""
+    from malspark.core.spend import SpendCeilingStop
+
+    refusal = getattr(exc, REFUSED_REPEAT_ATTRIBUTE, None)
+    return refusal if isinstance(refusal, SpendCeilingStop) else None
+
+
+def not_repeated(exc: BaseException) -> str:
+    """The clause that names the ceiling's refusal to repeat ``exc``'s request, or ""."""
+    refusal = refused_repeat(exc)
+    return f", {NOT_REPEATED}: {refusal}" if refusal else ""
+
+
+class _FailedCalls(BaseCallbackHandler):
+    """Notes each error that left a model's own call, for :func:`answer_lost`.
+
+    LangChain tells it of what the client of any provider raised, and of nothing
+    else: a callback that refuses the call, its admission and what is made of the
+    reply afterwards lie outside. The retry loops are no such place, as a ledger
+    read and the sizing of its next turn run inside them too.
+    """
+
+    run_inline = True
+    ignore_chat_model = True
+    ignore_chain = True
+    ignore_agent = True
+    ignore_retriever = True
+    ignore_retry = True
+    ignore_custom_event = True
+
+    def on_llm_error(
+        self, error: BaseException, *, tags: list[str] | None = None, **kwargs: Any
+    ) -> None:
+        if MODEL_LIST_TAG not in (tags or ()):
+            # Written by its name (``CALL_FAILED_ATTRIBUTE``), never a computed one.
+            with contextlib.suppress(Exception):
+                error.malspark_call_failed = True  # type: ignore[attr-defined]
+
+
+# On every model call of the process, whichever adapter built the model. It
+# keeps nothing of a call, so one serves them all.
+_NOTES_FAILED_CALLS = _FailedCalls()
+_FAILED_CALLS: contextvars.ContextVar[_FailedCalls | None] = contextvars.ContextVar(
+    "malspark_failed_calls", default=_NOTES_FAILED_CALLS
+)
+register_configure_hook(_FAILED_CALLS, inheritable=False)
+
+
+# How :func:`answer_lost` opens the ceiling's sentence after a failure it did not repeat.
+NOT_REPEATED = "and it was not repeated"
+
+
+class NoTimeLeft(TimeoutError):
+    """A request that was not sent, because too little of its round's time was left for it."""
+
+
+class EmptyReply(Exception):
+    """A reply that came and holds no answer (``answer_text.says_nothing``)."""
+
+
+_EMPTY_REPLY = "the model's reply to it was empty"
+
+# Where LangChain looks for the message of a reply that holds none (no choice in
+# its list, a stream that ended before its first piece), and what it raises there.
+_LOOKS_FOR_THE_MESSAGE: dict[str, type[Exception]] = {
+    "invoke": IndexError,
+    "ainvoke": IndexError,
+    "generate_from_stream": ValueError,
+}
+
+
+def _held_no_message(exc: BaseException) -> bool:
+    """Whether ``exc`` is LangChain's own, for a reply with no message in it.
+
+    Read from the function that raised it: the class is one any code raises, and
+    the lookup in ``ainvoke`` lies after the call, where no callback is told of it.
+    """
+    raised = exc.__traceback__
+    while raised is not None and raised.tb_next is not None:
+        raised = raised.tb_next
+    if raised is None:
+        return False
+    frame = raised.tb_frame
+    kind = _LOOKS_FOR_THE_MESSAGE.get(frame.f_code.co_name)
+    return (
+        kind is not None
+        and type(exc) is kind
+        and frame.f_globals.get("__name__") == "langchain_core.language_models.chat_models"
+    )
+
+
+def answer_held(reply: Any) -> Any:
+    """``reply``, the answer to a correction; :class:`EmptyReply` where it holds none.
+
+    One the model refused, or that ran out of tokens before its first word, says so.
+    """
+    from malspark.core.truncation_ledger import hit_length_cap, refusal_of
+    from malspark.llm.answer_text import says_nothing
+
+    if not says_nothing(reply):
+        return reply
+    refused = refusal_of(reply)
+    if refused is not None:
+        raise EmptyReply(f"the model refused to answer it ({refused})")
+    raise EmptyReply(
+        "the model's reply to it was cut at the token limit with no text written"
+        if hit_length_cap(reply)
+        else _EMPTY_REPLY
+    )
+
+
+# The statuses with which a provider calls the request itself malformed.
+_MALFORMED_STATUSES: frozenset[int] = frozenset({400, 422})
+
+
+def _failure_said(exc: BaseException) -> str:
+    """The failure on the provider's side ``exc`` is, for a reader of the report, or "".
+
+    Read as a model list reads one (``fallback.provider_failure``), a refusal of
+    the content included. "" for a request the provider calls malformed, and for
+    an error that is no provider's and did not leave a model's own call.
+    """
+    from malspark.llm.context_window import window_full_error
+    from malspark.llm.fallback import _status_of, provider_failure
+    from malspark.llm.provider_base import provider_error_packages
+
+    try:
+        # A provider's client wraps its own error, a few explicit causes deep.
+        chain: list[BaseException] = []
+        link: BaseException | None = exc
+        while link is not None and link not in chain and len(chain) < 4:
+            chain.append(link)
+            link = link.__cause__
+        if any(window_full_error(one) for one in chain):
+            return (
+                "the correction is longer than the request that was answered, and does not fit "
+                "the model's context window"
+            )
+        failed = provider_failure(exc)
+        statuses = [status for one in chain if (status := _status_of(one)) is not None]
+        if not failed and _MALFORMED_STATUSES.intersection(statuses):
+            return ""
+        if transient_failure(exc) == "connection error":
+            return "the connection to the model was lost"
+        if _a_stall(exc):
+            return "the model did not answer in time"
+        if failed:
+            return failed
+        refused = next((status for status in statuses if status >= 400), None)
+        if refused is not None:
+            return f"the provider refused the request (HTTP {refused})"
+        if any(package in provider_error_packages() for package, _name in _class_names(exc)):
+            return f"the model's client reported an error ({type(exc).__name__})"
+    except Exception as unread:  # noqa: BLE001 — what the call's own note says still holds
+        logger.debug("A failure could not be read (%s).", type(unread).__name__)
+    if getattr(exc, CALL_FAILED_ATTRIBUTE, False):
+        # Never its message: it can quote the reply.
+        return f"the call to the model failed before an answer could be read ({type(exc).__name__})"
+    return ""
+
+
+def answer_lost(exc: BaseException) -> tuple[str, bool] | None:
+    """Why a correction brought no answer, for a reader of the report, and whether it was sent.
+
+    For whatever ended it on the way: the spend ceiling, the round's clock, a
+    full context window, any failure of the provider or of its account, a refusal
+    of the content, a reply that could not be read or that is empty. ``None`` for
+    the three that are the caller's to see: a cancellation, an error of this program
+    outside the model call, and a request the provider calls malformed (HTTP 400 or
+    422 that names neither a full window, nor the account, nor a refusal of the
+    content).
+    """
+    from malspark.core.spend import SpendCeilingStop
+
+    if _cancelled(exc):
+        return None
+    if isinstance(exc, SpendCeilingStop):
+        return str(exc), exc.sent
+    if isinstance(exc, NoTimeLeft):
+        return str(exc), False
+    if isinstance(exc, EmptyReply):
+        return str(exc), True
+    if _held_no_message(exc):
+        return _EMPTY_REPLY, True
+    said = _failure_said(exc) if isinstance(exc, Exception) else ""
+    if not said:
+        return None
+    return f"{said}{not_repeated(exc)}", True
 
 
 def provider_fault(exc: BaseException) -> str:
@@ -275,8 +611,8 @@ def retry_after(exc: BaseException, default: int) -> int:
     """The provider's own ``Retry-After``, when it sent a usable one.
 
     Both forms RFC 9110 allows: delta-seconds, and an HTTP-date, which several
-    hosted providers send on 429 and 503. Either way the answer is clamped —
-    a provider asking for an hour is asking for longer than the caller has.
+    hosted providers send on 429 and 503. A wait longer than the running loop
+    allows (:func:`longest_wait`) is no usable one: the default is the answer.
     """
     headers = getattr(getattr(exc, "response", None), "headers", None)
     raw = ""
@@ -289,7 +625,7 @@ def retry_after(exc: BaseException, default: int) -> int:
         seconds = int(float(raw))
     except (TypeError, ValueError):
         seconds = _seconds_until(raw)
-    if 0 < seconds <= MAX_RETRY_AFTER_SECONDS:
+    if _fits(seconds):
         return seconds
     return default
 
@@ -327,8 +663,8 @@ def asked_wait(exc: BaseException) -> float | None:
     """The wait the provider asked for, in seconds, or ``None`` when it asked for none usable.
 
     ``retry-after-ms`` first, as the Anthropic SDK read it, then
-    ``Retry-After`` (:func:`retry_after`). A wait past
-    :data:`MAX_RETRY_AFTER_SECONDS` is no usable answer.
+    ``Retry-After`` (:func:`retry_after`). A wait the running loop does not
+    allow (:func:`longest_wait`) is no usable answer.
     """
     raw = _header(exc, "retry-after-ms")
     if raw:
@@ -336,7 +672,7 @@ def asked_wait(exc: BaseException) -> float | None:
             seconds = float(raw) / 1000.0
         except ValueError:
             seconds = 0.0
-        if 0 < seconds <= MAX_RETRY_AFTER_SECONDS:
+        if _fits(seconds):
             return seconds
     asked = retry_after(exc, 0)
     return float(asked) if asked else None
@@ -365,6 +701,18 @@ def _wait_for(exc: BaseException, attempt: int) -> float:
         return asked * (1.0 + RETRY_AFTER_JITTER * random.random())  # noqa: S311 — spacing
     backoff = float(2**attempt)
     return backoff * (0.5 + random.random())  # noqa: S311 — spacing, not security
+
+
+def announce_long_wait(
+    recorder: RetryRecorder | None, asked: float | None, wait: float, kind: str
+) -> None:
+    """Tell who follows the run that a call waits ``wait`` seconds, where that is long.
+
+    A provider that asked for more than :data:`MAX_RETRY_AFTER_SECONDS` leaves
+    an agent silent for minutes. A shorter wait is a line of the log alone.
+    """
+    if recorder is not None and asked is not None and asked > MAX_RETRY_AFTER_SECONDS:
+        recorder.waiting(wait, f"{kind}: the provider asked for this wait")
 
 
 def _stamp(result: Any, retried: list[str]) -> Any:
@@ -422,6 +770,13 @@ class RetryRecorder(BaseCallbackHandler):
         if callable(add):
             with contextlib.suppress(Exception):
                 add(agent=self.agent, model=self.model, reason=reason)
+
+    def waiting(self, seconds: float, reason: str) -> None:
+        """One long wait before the same model is asked again, told to who follows the run."""
+        tell = getattr(self.ledger, "tell_wait", None)
+        if callable(tell):
+            with contextlib.suppress(Exception):
+                tell(agent=self.agent, model=self.model, seconds=seconds, reason=reason)
 
     def charge_failed(self, exc: BaseException, prompt: Any) -> None:
         """Charge one failed attempt to the spend ceiling as the provider bills it.
@@ -524,9 +879,18 @@ class RetryRecorder(BaseCallbackHandler):
         )
         return True
 
-    def _charge(self, usage: dict[str, int] | None, estimated: dict[str, Any] | None) -> None:
-        """Settle one failed attempt, through the ledger so its record is kept with the calls."""
-        if self.ceiling is not None:
+    def _charge(
+        self,
+        usage: dict[str, int] | None,
+        estimated: dict[str, Any] | None,
+        *,
+        noted: bool = False,
+    ) -> None:
+        """Settle one failed attempt, through the ledger so its record is kept with the calls.
+
+        ``noted`` says the agent's own ceiling counted the call already.
+        """
+        if self.ceiling is not None and not noted:
             with contextlib.suppress(Exception):
                 self.ceiling.note(usage, estimated)
         charge = getattr(self.ledger, "charge_failed_attempt", None)
@@ -669,8 +1033,11 @@ class _Attempts:
         # The retries no recorder took, carried by the answer or the error.
         self.retried: list[str] = []
 
+    def _writer(self) -> RetryRecorder | None:
+        return self.recorder or (self.asked[-1] if self.asked else None)
+
     def _record(self, line: str) -> None:
-        recorder = self.recorder or (self.asked[-1] if self.asked else None)
+        recorder = self._writer()
         if recorder is not None:
             recorder.retried(line)
         else:
@@ -678,8 +1045,19 @@ class _Attempts:
 
     def failed(self, exc: BaseException, attempt: int) -> float | None:
         """The delay before the next attempt, or ``None`` when ``exc`` is to be raised."""
+        if attempt:
+            from malspark.core.spend import SpendCeilingStop
+
+            # A ceiling met at the repeat: the attempt before it was sent and billed.
+            if isinstance(exc, SpendCeilingStop):
+                exc.sent = True
         kind = transient_failure(exc)
         if kind is None:
+            return None
+        if getattr(exc, NOT_REPEATED_ATTRIBUTE, False):
+            if self.retried:
+                with contextlib.suppress(Exception):
+                    exc.malspark_retries = list(self.retried)  # type: ignore[attr-defined]
             return None
         # The cause chain tells a dropped socket from a pool used on the wrong
         # loop, and it is worth having for a transport failure. A status error
@@ -720,6 +1098,7 @@ class _Attempts:
             wait,
         )
         self._record(f"{self.what}: {kind} (attempt {attempt + 1} of {self.attempts})")
+        announce_long_wait(self._writer(), asked_wait(exc), wait, kind)
         return wait
 
 
@@ -744,6 +1123,7 @@ async def retry_on_connection_error(
     state = _Attempts(attempts, what, log, recorder)
     token = _INSIDE.set(True)
     asked = _ASKED.set(state.asked)
+    repeating = _REPEATING.set(None)
     try:
         for attempt in range(state.attempts):
             try:
@@ -752,8 +1132,10 @@ async def retry_on_connection_error(
                 wait = state.failed(exc, attempt)
                 if wait is None:
                     raise
+                _REPEATING.set(exc)
                 await asyncio.sleep(wait)
     finally:
+        _REPEATING.reset(repeating)
         _ASKED.reset(asked)
         _INSIDE.reset(token)
     raise AssertionError("unreachable")  # pragma: no cover
@@ -771,6 +1153,7 @@ def retry_on_connection_error_sync(
     state = _Attempts(attempts, what, log, recorder)
     token = _INSIDE.set(True)
     asked = _ASKED.set(state.asked)
+    repeating = _REPEATING.set(None)
     try:
         for attempt in range(state.attempts):
             try:
@@ -779,8 +1162,10 @@ def retry_on_connection_error_sync(
                 wait = state.failed(exc, attempt)
                 if wait is None:
                     raise
+                _REPEATING.set(exc)
                 time.sleep(wait)
     finally:
+        _REPEATING.reset(repeating)
         _ASKED.reset(asked)
         _INSIDE.reset(token)
     raise AssertionError("unreachable")  # pragma: no cover
@@ -860,10 +1245,12 @@ def charge_abandoned(model: Any, answer: Any, prompt: Any) -> None:
 
         usage = turn_usage(answer)
         if usage is not None:
-            recorder._charge(usage, None)
+            # The agent's own ceiling counted the call as it ended (``AgentCeiling``).
+            recorder._charge(usage, None, noted=True)
             return
         from malspark.core.spend import AT_CACHED_SHARE
         from malspark.llm.context_window import tokens_for_chars
+        from malspark.llm.stream_watch import estimated_usage
 
         recorder._charge(
             None,
@@ -873,7 +1260,16 @@ def charge_abandoned(model: Any, answer: Any, prompt: Any) -> None:
                 "source": ABANDONED_ANSWER_ESTIMATE,
                 AT_CACHED_SHARE: True,
             },
+            noted=estimated_usage(answer) is not None,
         )
+
+
+def _admission_of(call: dict[str, Any]) -> Any:
+    """The spend admission of one call, taken off its keywords: nothing of it is sent."""
+    from malspark.core.spend import current_admission
+    from malspark.llm.fallback import ADMISSION_KEY
+
+    return call.pop(ADMISSION_KEY, None) or current_admission()
 
 
 def _failed_once(model: Any, exc: BaseException, prompt: Any) -> None:
@@ -887,6 +1283,61 @@ def _failed_once(model: Any, exc: BaseException, prompt: Any) -> None:
         asked.append(recorder)
 
 
+def takes_admission(model: Any) -> bool:
+    """Whether a call of ``model`` may be handed its spend admission by name.
+
+    A model whose class this policy wraps reads it off the call and never sends
+    it (``fallback.ADMISSION_KEY``).
+    """
+    wrapped = set(_RETRYING_CLASSES.values())
+    return any(klass in wrapped for klass in type(model).__mro__)
+
+
+def _admitted_again(model: Any, admission: Any, call: dict[str, Any]) -> dict[str, Any]:
+    """The keywords one request of ``model`` is sent with, a repeat admitted by the ceiling first.
+
+    ``admission`` is the call's own (``core.spend.Admission``). A first attempt
+    was admitted by its caller, and a call nobody admitted is made as it is. A
+    repeat takes the call's slot again, held to the output cap that what is left
+    pays for. It never waits for the calls in flight: its own reservation still
+    stands, so only what the failed attempt cost can be missing. Refused, the
+    failure it was to repeat is raised.
+    """
+    behind = _REPEATING.get()
+    if behind is None or admission is None or not admission.held():
+        return call
+    from malspark.core.spend import SpendCeilingStop, call_deadline_of
+    from malspark.llm.context_window import (
+        accepts_output_bound,
+        built_output_cap,
+        output_bound_kwargs,
+    )
+    from malspark.llm.generation_rate import model_name_of
+
+    built = built_output_cap(model)
+    field = next(iter(output_bound_kwargs(model, 1)), "")
+    caps = [call.get(field), built.tokens if built is not None else None]
+    try:
+        held = admission.meter.admit(
+            kind=admission.kind,
+            model=model_name_of(model),
+            prompt_chars=admission.prompt_chars,
+            cap_tokens=min((cap for cap in caps if isinstance(cap, int) and cap > 0), default=0),
+            slot=admission.slot,
+            holdable=accepts_output_bound(model),
+            deadline_s=call_deadline_of(model),
+            wait_s=0.0,
+            attempt=True,
+        )
+    except SpendCeilingStop as refused:
+        logger.warning("%s: not asked again: %s", _what(model), refused)
+        note_refused_repeat(behind, refused)
+    else:
+        return call if held is None or not field else {**call, field: int(held)}
+    # Raised here, not where the refusal is handled: its own cause stays as it was.
+    raise behind
+
+
 def with_transient_retries(chat_class: Any) -> Any:
     """``chat_class`` asking again, by :func:`retry_on_connection_error`, after a transient failure.
 
@@ -896,7 +1347,8 @@ def with_transient_retries(chat_class: Any) -> Any:
     made again, never a part of one. A call made inside the policy already is
     made once. Every failed request is charged as the provider bills it, one
     cancelled from outside (a fallback's turn deadline, the spend cap, the
-    operator's cancel) included: the pieces it streamed are on its error.
+    operator's cancel) included: the pieces it streamed are on its error. Every
+    repeat is admitted by the spend ceiling again (:func:`_admitted_again`).
     Anything that is not a class is returned as it is.
     """
     if not isinstance(chat_class, type):
@@ -907,9 +1359,12 @@ def with_transient_retries(chat_class: Any) -> Any:
     base: Any = chat_class
 
     async def ainvoke(self: Any, input: Any, config: Any = None, **kwargs: Any) -> Any:  # noqa: A002
+        admission = _admission_of(kwargs)
+
         async def _once() -> Any:
+            call = _admitted_again(self, admission, kwargs)
             try:
-                return await base.ainvoke(self, input, config, **kwargs)
+                return await base.ainvoke(self, input, config, **call)
             except BaseException as exc:  # a call cancelled from outside was billed too
                 _failed_once(self, exc, input)
                 raise
@@ -919,9 +1374,12 @@ def with_transient_retries(chat_class: Any) -> Any:
         return await retry_on_connection_error(_once, what=_what(self), recorder=recorder_of(self))
 
     def invoke(self: Any, input: Any, config: Any = None, **kwargs: Any) -> Any:  # noqa: A002
+        admission = _admission_of(kwargs)
+
         def _once() -> Any:
+            call = _admitted_again(self, admission, kwargs)
             try:
-                return base.invoke(self, input, config, **kwargs)
+                return base.invoke(self, input, config, **call)
             except BaseException as exc:  # an interrupted call was billed too
                 _failed_once(self, exc, input)
                 raise

@@ -21,6 +21,7 @@ import type { DiffRow, DiffSection, DiffSide, DiffStatus, RunDiff } from "@/type
 import {
   cappedNote,
   countsSentence,
+  emptySectionLine,
   differenceCount,
   groupSections,
   sideLines,
@@ -255,11 +256,7 @@ function SectionBlock({
           )}
         </>
       ) : (
-        <p className="px-4 py-3 text-xs text-text-muted">
-          {section.rows.length === 0
-            ? "Neither run's record holds a row here."
-            : "No differences. Show unchanged rows to list them."}
-        </p>
+        <p className="px-4 py-3 text-xs text-text-muted">{emptySectionLine(section)}</p>
       )}
     </section>
   );

@@ -5,7 +5,8 @@ description: "Settings for the anthropic provider: API key, base URL and models,
 
 The `anthropic` provider calls Anthropic's Messages API through LangChain's
 `ChatAnthropic`. Every request it sends is one the current Claude models take,
-Claude Haiku 5.5 (`claude-haiku-5-5`) included.
+Claude Sonnet 5.6 (`claude-sonnet-5-6`) and Claude Haiku 5.5
+(`claude-haiku-5-5`) included.
 
 ## Settings
 
@@ -15,9 +16,9 @@ Claude Haiku 5.5 (`claude-haiku-5-5`) included.
 | `core.llm.anthropic.api_key` | — | Required; the provider refuses to build a model without it. Stored encrypted. |
 | `core.llm.anthropic.base_url` | empty | Where every Anthropic request goes — a job's calls, the Models API question and the connection test — written without `/v1`: a proxy, or the loopback stub of a [rehearsal](/docs/usage/rehearsal/). **The API key is sent to this address** with every request, so `https` is required unless the host is loopback (127.0.0.0/8, `::1`, `localhost`), or a Docker host gateway when `core.llm.anthropic.allow_plain_http_to_docker_host` is on; a user name, a query, a fragment or a `/v1` ending is refused on save. Empty is the Anthropic API. |
 | `core.llm.anthropic.allow_plain_http_to_docker_host` | off | Also takes a plain-http base URL on a Docker host gateway (`host.docker.internal`, `gateway.docker.internal`, 172.17.0.0 to 172.31.255.255), the address a containerised worker reaches a stub or proxy on the host by. **The API key then crosses that hop in clear text**, and those names and addresses can be another machine on a LAN that uses 172.16.0.0/12: turn it on only for a rehearsal stub on this host. |
-| `core.llm.anthropic.expert_model` | `claude-sonnet-4-20250514` | The analysts' model. Name the model you run, such as `claude-haiku-5-5`. |
-| `core.llm.anthropic.judge_model` | `claude-sonnet-4-20250514` | The judge's model. |
-| `core.llm.anthropic.effort` | empty | Sent as `output_config.effort` on every request: `low`, `medium`, `high`, `xhigh` or `max`. Empty sends nothing and keeps the model's own default (`medium` on Claude Haiku 5.5). |
+| `core.llm.anthropic.expert_model` | `claude-sonnet-5-6` | The analysts' model. Name another where you run one, such as `claude-haiku-5-5`. |
+| `core.llm.anthropic.judge_model` | `claude-sonnet-5-6` | The judge's model. |
+| `core.llm.anthropic.effort` | empty | Sent as `output_config.effort` on every request: `low`, `medium`, `high`, `xhigh` or `max`. Empty sends nothing and keeps the model's own default (`medium` on Claude Sonnet 5.6 and Claude Haiku 5.5). |
 | `core.llm.anthropic.prompt_cache_ttl` | `5m` | How long the prompt cache keeps what a request writes: `5m`, or `1h`, which costs more to write. |
 | `core.llm.anthropic.pack_cache_ttl` | `1h` | How long the prompt cache keeps the triage pack at the head of an agent's turn, behind a breakpoint of its own, so a later debate round reads it: `1h`, `5m`, or `off`. Never shorter than `prompt_cache_ttl`. |
 
@@ -35,8 +36,8 @@ core.llm.anthropic.effort       = max
   `base_url`, and one set is rejected on save; `core.llm.anthropic.base_url`
   moves every Anthropic request at once, and a probe is filed under that
   address.
-- **Sampling parameters.** Claude Haiku 5.5 and the other models of its
-  generation refuse a non-default `temperature`, `top_p` or `top_k` with a 400.
+- **Sampling parameters.** Claude Sonnet 5.6, Claude Haiku 5.5 and the other
+  models of their generation refuse a non-default `temperature`, `top_p` or `top_k` with a 400.
   The vendored model table's `fixed_sampling` rows name those models, each with
   the page that documents it (the Models API states no such capability), and
   such a model is sent no sampling parameter. Any other model is sent the
@@ -51,7 +52,7 @@ core.llm.anthropic.effort       = max
   `max_input_tokens` and `max_tokens`, and the run summary names it as the
   source ("the Anthropic Models API reported 1,000,000 tokens"). A derived
   output cap is the smaller of a quarter of the window and that maximum
-  (128,000 on Claude Haiku 5.5). When the API cannot be asked, the vendored
+  (128,000 on Claude Sonnet 5.6 and Claude Haiku 5.5). When the API cannot be asked, the vendored
   table's row answers and the summary says so.
 - **Streaming.** A request whose output cap is past what the Anthropic SDK
   sends unstreamed by its own rule (over 21,333 tokens) is streamed and joined
@@ -65,9 +66,11 @@ core.llm.anthropic.effort       = max
   section, a revision, a verdict) carries none and pays no write premium. The
   run summary counts the input read from the cache and the input written to it.
 - **The history only grows.** A thinking block is bound to everything sent
-  before it, and an account created on or after 2026-08-31 gets a 400 for an
-  edited prefix. On a model documented so (the vendored table's
-  `prefix_bound_thinking` rows, Claude Haiku 5.5 among them):
+  before it, and a request with an edited prefix gets a 400: always on Claude
+  Sonnet 5.6, and on Claude Haiku 5.5 for an account created on or after
+  2026-08-31. On a model documented so (the vendored table's
+  `prefix_bound_thinking` rows, Claude Sonnet 5.6 and Claude Haiku 5.5 among
+  them):
   - the newest turn ends with the whole current run-state block, as on every
     other provider, and no message is ever sent with a system role; every
     earlier user turn is sent again exactly as it was sent, with the block it
@@ -103,7 +106,9 @@ core.llm.anthropic.effort       = max
 
 With `core.llm.max_spend_usd_per_job` set, a call is charged its reported usage
 at the vendored table's documented prices, unless `core.llm.model_prices` names
-the model. Claude Haiku 5.5 is priced by prompt length, each request on its
+the model. Claude Sonnet 5.6 has one price at every prompt length: $2 input,
+$0.10 cache read, $2.50 five-minute and $4 one-hour cache write and $10 output
+per million tokens. Claude Haiku 5.5 is priced by prompt length, each request on its
 own: $0.10 input, $0.01 cache read, $0.125 five-minute and $0.20 one-hour cache
 write and $0.50 output per million tokens for a prompt up to 100,000 tokens,
 and $0.50, $0.05, $0.625, $1 and $2.50 for a prompt over it, the prompt counted

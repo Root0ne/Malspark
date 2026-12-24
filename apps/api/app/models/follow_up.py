@@ -15,7 +15,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, String, Text
+from sqlalchemy import DateTime, Float, ForeignKey, String, Text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -61,6 +61,10 @@ class JobFollowUp(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     # stored rows that did not read, what the reporter's prompt could not hold,
     # a record not chained and why.
     notes: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    # What the question's calls were charged, in US dollars; the next question
+    # counts it against the job's spend ceiling when the job's usage events are
+    # no longer stored. ``NULL`` on a row written before it was recorded.
+    spent_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
     answered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
     def __repr__(self) -> str:

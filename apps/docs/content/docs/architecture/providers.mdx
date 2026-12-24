@@ -199,7 +199,13 @@ prompt) at the pace they show from the first to the last
 the call does not complete. A llama.cpp server's answer is read as a stream
 for this. A 429
 or 503 that asks, in `Retry-After` (seconds or an HTTP date), for at most thirty seconds is waited out on
-the same model once before the list moves on. The switch is **sticky for the
+the same model once before the list moves on. The last model on the list, and a
+model with no list, has nothing to move to: it is waited for as long as the
+provider asks, where the running loop's time allows it (at most 1800 seconds in
+a loop with no time limit), and a wait of more than thirty seconds is said once,
+with its length and its reason, as an `agent_progress` event of phase `waiting`.
+Under a spend ceiling every repeat of a request is admitted again before it is
+sent, at what the failed attempt left; refused, the original error goes up. The switch is **sticky for the
 loop**: the model that took over answers the rest of that loop, so a stalled
 first model costs one turn deadline rather than one per turn, and the next loop
 (the next stage, the next chunk) starts at the first model again. Only the
@@ -243,8 +249,11 @@ prompt cache (`cached_input_tokens`, from the client's `cache_read` or
 DeepSeek's `prompt_cache_hit_tokens`) and the output spent reasoning
 (`reasoning_tokens`). Each is part of the input or output count, not added to
 it, carries the number of calls that reported it, and is absent where no call
-did. There is no price table; a cost appears only where the provider reported
-one.
+did. A cost the provider reports in its answer is used as it is; any other call
+is priced from `core.llm.model_prices`, then from the vendored model table's
+documented prices (see *The spend ceiling* in the
+[configuration reference](/docs/configuration/)). A model neither names has no
+price.
 
 **A tool server that keeps failing.** Each tool server the job's registry
 attaches — the built-in sidecars and every operator-configured server — has one

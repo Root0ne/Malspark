@@ -395,6 +395,9 @@ class _FakeIndex:
     def search(self, text: str, top_k: int = 5) -> list[_FakeResult]:
         return [_FakeResult("T1055", 0.7), _FakeResult("T1055.001", 0.65)][:top_k]
 
+    def technique_exists(self, tid: str) -> bool:
+        return True
+
     def validate_and_score(self, tid: str, text: str) -> float:
         self.scored.append((tid, text))
         return {"T1055": 0.4, "T1055.001": 0.3}.get(tid, 0.0)

@@ -26,6 +26,9 @@ Design notes:
   it and its ``family_key`` (``long_term_memory.family_key``), so a family
   written three ways is one family to a match; a point stored before the key
   was recorded has it computed from its family when it is read.
+- **One family per sample.** A sample filed again under another family leaves
+  the points of the earlier one, and a sample whose verdict is no longer
+  Malware leaves them all (:meth:`withdraw_sample`), within its owner's points.
 - **Owners.** A sample filed by a job with an owner carries it, under point
   IDs of their own, and is matched by that owner's jobs alone; unscoped points
   (every point stored before owners were recorded among them) are matched only
@@ -106,6 +109,18 @@ def _point_id(sample_id: str, func_hash: str, owner: str | None = None) -> int:
     return int.from_bytes(digest[:8], "little")
 
 
+def _family_key_of(payload: Any) -> str:
+    """The family key a stored point was filed under, computed where none was recorded."""
+    stored = payload or {}
+    return str(stored.get("family_key") or family_key(str(stored.get("family") or "")))
+
+
+def _filing_of(payload: Any) -> tuple[str, tuple[str, ...]]:
+    """What a stored point says of its filing: the family key and who filed it."""
+    filers = (payload or {}).get("filers")
+    return _family_key_of(payload), tuple(str(f) for f in filers or () if f)
+
+
 class FunctionHashStore:
     """Qdrant-backed exact-match store for function-hash attribution.
 
@@ -166,6 +181,8 @@ class FunctionHashStore:
         the ``filers`` the point already has, so two verdicts filing the same
         sample's function keep one point that both vouch for and
         :meth:`unfile` takes back one filer at a time; empty files none.
+        Points the sample was filed under another family with are removed, and
+        a verdict that filed one of those does not vouch for ``family``.
 
         ``functions`` is a list of ``(func_hash, func_name)`` tuples (already
         filtered by the caller for meaningful instruction counts). ``owner``
@@ -188,6 +205,9 @@ class FunctionHashStore:
             from qdrant_client.models import PointStruct
 
             self._ensure_collection()
+            # What earlier runs filed under another family, read before this
+            # filing: what is filed from here on is not older than it.
+            superseded = self._filed_otherwise(sample_id, key, scope)
             seen: set[str] = set()
             points = []
             earlier = self._filers_of(
@@ -195,7 +215,8 @@ class FunctionHashStore:
                     _point_id(sample_id, func_hash, scope)
                     for func_hash in dict.fromkeys(h for h, _ in functions)
                     if func_hash
-                ]
+                ],
+                key,
             )
             for func_hash, func_name in functions:
                 if not func_hash or func_hash in seen:
@@ -228,6 +249,7 @@ class FunctionHashStore:
             if not points:
                 return 0
             self._client.upsert(collection_name=self._collection, points=points, wait=True)
+            self._remove_unchanged(sample_id, superseded)
             logger.info(
                 "FunctionHashStore: upserted %d function hashes for sample_id=%s (family=%s).",
                 len(points),
@@ -239,8 +261,12 @@ class FunctionHashStore:
             logger.warning("FunctionHashStore.upsert_sample failed (%s); skipped.", exc)
             return 0
 
-    def _filers_of(self, ids: list[int]) -> dict[int, list[str]]:
-        """The filers each stored point of ``ids`` already has (absent for a new one)."""
+    def _filers_of(self, ids: list[int], key: str) -> dict[int, list[str]]:
+        """The filers each stored point of ``ids`` already has (absent for a new one).
+
+        Only of a point filed under the family ``key``: who filed it under
+        another one vouched for that one.
+        """
         found: dict[int, list[str]] = {}
         if not ids or not self._collection_exists():
             return found
@@ -251,6 +277,8 @@ class FunctionHashStore:
                 with_payload=True,
                 with_vectors=False,
             ):
+                if _family_key_of(point.payload) != key:
+                    continue
                 filers = (point.payload or {}).get("filers")
                 found[int(point.id)] = [str(f) for f in filers] if isinstance(filers, list) else []
         return found
@@ -333,6 +361,115 @@ class FunctionHashStore:
             return len(doomed) + len(trimmed)
         except Exception as exc:  # fail-safe: never break the caller
             logger.warning("FunctionHashStore.unfile failed (%s); nothing removed.", exc)
+            return 0
+
+    def withdraw_sample(
+        self, sample_id: str, *, keep_family: str = "", owner: str | None = None
+    ) -> int:
+        """Delete the points of ``sample_id`` not filed under ``keep_family``; how many.
+
+        For a sample whose newest verdict no longer supports what an earlier
+        one filed: another family keeps its own points alone, and a verdict
+        that files nothing (``keep_family`` empty) keeps none. Whoever filed
+        them, since a sample has one family at a time; a point another run files
+        meanwhile stays (:meth:`_remove_unchanged`). Only ``owner``'s points
+        (the unscoped ones for ``None``) are touched. 0 on any failure
+        (fail-safe), and for an empty ``sample_id``.
+        """
+        if not sample_id or not self._collection_exists():
+            return 0
+        held = self._filed_otherwise(sample_id, family_key(keep_family), owner_key(owner))
+        return self._remove_unchanged(sample_id, held)
+
+    def _filed_otherwise(
+        self, sample_id: str, kept: str, scope: str | None
+    ) -> dict[Any, tuple[str, tuple[str, ...]]]:
+        """The sample's points not filed under the family ``kept``, each with its filing.
+
+        A filing is the family key and the filers a point carries; it states no
+        time. Empty on any failure (fail-safe).
+        """
+        held: dict[Any, tuple[str, tuple[str, ...]]] = {}
+        try:
+            from qdrant_client.models import (
+                FieldCondition,
+                Filter,
+                IsEmptyCondition,
+                MatchValue,
+                PayloadField,
+            )
+
+            owned = (
+                IsEmptyCondition(is_empty=PayloadField(key="owner"))
+                if scope is None
+                else FieldCondition(key="owner", match=MatchValue(value=scope))
+            )
+            flt = Filter(
+                must=[FieldCondition(key="sample_id", match=MatchValue(value=sample_id)), owned]
+            )
+            offset: Any = None
+            while True:
+                points, offset = self._client.scroll(
+                    collection_name=self._collection,
+                    scroll_filter=flt,
+                    limit=256,
+                    offset=offset,
+                    with_payload=True,
+                    with_vectors=False,
+                )
+                held.update(
+                    (point.id, _filing_of(point.payload))
+                    for point in points
+                    if not kept or _family_key_of(point.payload) != kept
+                )
+                if offset is None:
+                    return held
+        except Exception as exc:  # fail-safe: never break the caller
+            logger.warning("FunctionHashStore: earlier entries could not be read (%s).", exc)
+            return {}
+
+    def _remove_unchanged(
+        self, sample_id: str, held: dict[Any, tuple[str, tuple[str, ...]]]
+    ) -> int:
+        """Delete the points of ``held`` that still carry the filing read then; how many.
+
+        They are read again right before the delete: a run that filed one of
+        them meanwhile put its own family or its own job id on it, and what it
+        filed is not this run's to remove. 0 on any failure (fail-safe).
+        """
+        if not held:
+            return 0
+        try:
+            from qdrant_client.models import PointIdsList
+
+            doomed: list[Any] = []
+            ids = list(held)
+            for start in range(0, len(ids), _MATCH_BATCH):
+                doomed.extend(
+                    point.id
+                    for point in self._client.retrieve(
+                        collection_name=self._collection,
+                        ids=ids[start : start + _MATCH_BATCH],
+                        with_payload=True,
+                        with_vectors=False,
+                    )
+                    if _filing_of(point.payload) == held.get(point.id)
+                )
+            if doomed:
+                self._client.delete(
+                    collection_name=self._collection,
+                    points_selector=PointIdsList(points=doomed),
+                    wait=True,
+                )
+                logger.info(
+                    "FunctionHashStore: removed %d function hashes of sample_id=%s that its "
+                    "newest verdict no longer files.",
+                    len(doomed),
+                    sample_id[:16],
+                )
+            return len(doomed)
+        except Exception as exc:  # fail-safe: never break the caller
+            logger.warning("FunctionHashStore: earlier entries were not removed (%s).", exc)
             return 0
 
     def match(
@@ -455,7 +592,7 @@ class FunctionHashStore:
             return False
 
     def _ensure_collection(self) -> None:
-        """Create the collection if needed, and the ``func_hash`` and ``filers`` keyword indexes."""
+        """Create the collection if needed, and its keyword indexes."""
         if self._collection_ready:
             return
         from qdrant_client.models import Distance, PayloadSchemaType, VectorParams
@@ -471,9 +608,10 @@ class FunctionHashStore:
                 "FunctionHashStore: created collection '%s' (1-dim DOT, func_hash index).",
                 self._collection,
             )
-        # Both indexes are optimisations, not requirements; asked for on an
-        # existing collection too, so one made before ``filers`` gains it.
-        for field in ("func_hash", "filers"):
+        # The indexes are optimisations, not requirements; asked for on an
+        # existing collection too, so one made before a field was looked up
+        # by gains its index.
+        for field in ("func_hash", "filers", "sample_id"):
             try:
                 self._client.create_payload_index(
                     collection_name=self._collection,

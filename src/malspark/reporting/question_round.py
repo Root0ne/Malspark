@@ -724,6 +724,9 @@ async def answer_questions(
         shown.extend(found)
         tally.count(found)
 
+    # Why the round's correction brought no answer, where it brought none.
+    uncorrected: list[str] = []
+
     try:
         payload, violations, retries = await retry_with_feedback(
             lambda turns: reporter.ask(turns, call=call, what=what),
@@ -759,6 +762,7 @@ async def answer_questions(
             ],
             parse=_parse,
             on_feedback=_on_feedback,
+            on_uncorrected=uncorrected.append,
         )
     except SpendCeilingStop as stop:
         said = f"The question round was not written: {stop}."
@@ -790,10 +794,22 @@ async def answer_questions(
         [replace(v, message=f"{v.message} {ONLY_IN_THE_RETRY}") for v in late],
         asked=False,
     )
-    answers = settle(payload, questions, evidence)
+    stands: list[str] = []
+    unread = ""
+    if uncorrected:
+        # The answer was made and charged; only its correction brought none.
+        said = (
+            f"The question round's answer could not be read, and {uncorrected[0]}."
+            if payload is None
+            else f"The question round's answer stands uncorrected, {uncorrected[0]}."
+        )
+        logger.warning("question round: %s", said)
+        stands.append(said)
+        unread = f"the report model's answer could not be read, and {uncorrected[0]}"
+    answers = settle(payload, questions, evidence, unread)
     logger.info(
         "question round: %d question(s) answered: %s.",
         len(answers),
         ", ".join(outcome_words(answer.outcome) for answer in answers),
     )
-    return QuestionRound(answers, tally, _said())
+    return QuestionRound(answers, tally, [*_said(), *stands])

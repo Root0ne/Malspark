@@ -247,8 +247,8 @@ Limits:
   ``efficiency_record``, ``environment_record``, ``evidence_entries``,
   ``hold_the_report_in_progress``, ``kinds_declared_by``, ``pack_text``,
   ``provider_source``, ``relabelled``, ``render_run_state``,
-  ``resolve_reporter_mode``, ``rules_already_recorded``, ``run_coverage``,
-  ``run_disclosure``, ``sandbox_item_citations``, ``spend_blocks``,
+  ``resolve_reporter_mode``, ``round_clock``, ``rules_already_recorded``,
+  ``run_coverage``, ``run_disclosure``, ``sandbox_item_citations``, ``spend_blocks``,
   ``stage_rollup``, ``stage_runs``, ``static_pass_summary``,
   ``summary_counts_line``, ``with_reasons``); the run summary's blocks other
   than the validation, the corroboration, the STIX counts, the evidence and
@@ -462,6 +462,7 @@ NOT_REBUILT: tuple[str, ...] = (
     "relabelled",
     "render_run_state",
     "resolve_reporter_mode",
+    "round_clock",
     "rules_already_recorded",
     "run_coverage",
     "run_disclosure",

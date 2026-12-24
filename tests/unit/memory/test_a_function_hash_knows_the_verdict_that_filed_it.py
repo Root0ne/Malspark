@@ -58,7 +58,7 @@ def test_two_jobs_filing_the_same_sample_keep_one_point_until_both_are_taken_bac
     assert _filers(index) == {}
 
 
-def test_the_filers_field_is_indexed() -> None:
+def test_the_fields_the_store_looks_up_by_are_indexed() -> None:
     calls: list[Any] = []
     index = _index()
     real = index._client.create_payload_index
@@ -69,4 +69,4 @@ def test_the_filers_field_is_indexed() -> None:
 
     index._client.create_payload_index = spy  # type: ignore[method-assign]
     index.upsert_sample("s1", "FamilyA", [("h1", "f1")], filed_by="job-1")
-    assert calls == ["func_hash", "filers"]
+    assert calls == ["func_hash", "filers", "sample_id"]
