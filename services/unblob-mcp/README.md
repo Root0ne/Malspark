@@ -10,13 +10,14 @@ Python packages pinned by hash (`requirements.txt`). The shared plumbing is
 unblob reads the file, finds each chunk of a format it knows by the chunk's own
 bytes (archives, compressed streams, file systems, firmware containers, a
 payload appended to another file) and unpacks it, recursively. Nothing it
-unpacks is run. A chunk it recognises and does not unpack (such as an ELF
-program or an encrypted ZIP or RAR archive) is a row of `chunks` all the same,
-with the reason in `not_extracted`. A universal Mach-O binary gives each
-architecture's program as a file. unblob would also set apart a Mach-O program
-of one architecture, a picture or a sound without unpacking it;
-`unblob_plugin.py`, handed to it with `--plugins-path`, keeps it from that, so
-the range is searched like the rest of the file it is in.
+unpacks is run. An encrypted ZIP or RAR archive is not unpacked: its row of
+`chunks` says it is encrypted and gives unblob's reason in `not_extracted`. An
+ELF program is a row with its byte range, and a file of its own where it is part
+of a larger one. A universal Mach-O binary gives each architecture's program as
+a file. unblob would also set apart a Mach-O program of one architecture, a
+picture or a sound without unpacking it; `unblob_plugin.py`, handed to it with
+`--plugins-path`, keeps it from that, so the range is searched like the rest of
+the file it is in.
 
 Shipped as the built-in server block `unblob`, switched off, reached at
 `http://unblob-mcp:8096/mcp` under the compose profile `unblob`.

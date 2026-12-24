@@ -483,18 +483,28 @@ class TestAChunkThatIsNotUnpacked:
         assert rows["chunks"][0]["not_extracted"] == "Encrypted file is not extracted."
         assert "not_extracted" not in rows["chunks"][1] and rows["problems"] == []
 
+    def test_a_release_that_says_it_on_the_chunk_itself_is_read_too(self) -> None:
+        chunks = [_chunk("zip", 0, is_encrypted=True), _chunk("tar", 10, is_encrypted=False)]
+        for chunk in chunks:
+            del chunk["metadata_reports"]
+        rows = unblob._report_rows([_task("/s", *chunks)], "/s", None)
+        assert [row["encrypted"] for row in rows["chunks"]] == [True, False]
+
     def test_a_format_without_an_extractor_says_so_on_its_own_chunk(self) -> None:
         failed = {"__typename__": "ExtractorTimedOut", "severity": "ERROR", "cmd": "7z"}
         document = [
             _task(
                 "/s",
-                _chunk("elf64", 0, extraction_reports=[_skipped("No extractor is defined.")]),
+                _chunk("a-format", 0, extraction_reports=[_skipped("No extractor is defined.")]),
                 _chunk("zip", 10, extraction_reports=[failed]),
+                # unblob carves an ELF program out or leaves it whole, and says nothing of either.
+                _chunk("elf64", 20),
             )
         ]
         rows = unblob._report_rows(document, "/s", None)
         assert [row.get("not_extracted") for row in rows["chunks"]] == [
             "No extractor is defined.",
+            None,
             None,
         ]
         assert [row["report"] for row in rows["problems"]] == ["ExtractorTimedOut"]

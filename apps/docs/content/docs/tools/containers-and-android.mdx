@@ -25,9 +25,9 @@ Neither runs what it reads:
   a universal Mach-O binary to a file of its own and searches it like any other
   file. An archive inside a Mach-O program of one architecture, or inside a
   sound, is listed with its byte range and unpacked.
-- Some formats unblob recognises and does not unpack, such as an ELF program
-  and an encrypted ZIP or RAR archive. Such a chunk is listed with its byte
-  range, `container_extract` gives the reason in its `not_extracted`, and it is
+- An encrypted ZIP or RAR archive is listed as encrypted, with its byte range,
+  and is not unpacked: `container_extract` gives the reason in its
+  `not_extracted`. An ELF program is listed with its byte range. Either is
   carved into a file of its own where it is part of a larger file.
 - JADX reads the dex bytecode and writes Java source; it loads no class into a
   virtual machine. The manifest, permissions, components, signing

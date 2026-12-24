@@ -581,8 +581,12 @@ def _place(raw: Any, sample: str, top: Path | None) -> str:
 
 
 def _encrypted(report: dict[str, Any]) -> bool:
-    """Whether a chunk's own metadata says it is encrypted; only some formats say it."""
-    return any(
+    """Whether unblob says a chunk is encrypted; it knows it of some formats only.
+
+    It stands in the chunk's metadata; a release that writes no metadata says
+    it on the chunk itself.
+    """
+    return bool(report.get("is_encrypted")) or any(
         isinstance(held, dict)
         and held.get("__typename__") == "EncryptionMetadataReport"
         and bool(held.get("is_encrypted"))
