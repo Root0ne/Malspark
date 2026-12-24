@@ -359,6 +359,20 @@
      "type": "PE32 executable"
     }
    ],
+   "given": [
+    "processes",
+    "api_calls",
+    "registry",
+    "network",
+    "signatures",
+    "dropped_files",
+    "mutexes",
+    "services",
+    "apistats",
+    "dns",
+    "http",
+    "tcp"
+   ],
    "notable_apis": [
     {
      "api": "VirtualAllocEx",
@@ -633,6 +647,7 @@
    "signing": {
     "evidence_id": null,
     "is_signed": false,
+    "not_checked": null,
     "signature_valid": null,
     "signer_issuer": null,
     "signer_subject": null,

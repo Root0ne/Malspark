@@ -104,6 +104,7 @@
    "signing": {
     "evidence_id": null,
     "is_signed": false,
+    "not_checked": null,
     "signature_valid": null,
     "signer_issuer": null,
     "signer_subject": null,
