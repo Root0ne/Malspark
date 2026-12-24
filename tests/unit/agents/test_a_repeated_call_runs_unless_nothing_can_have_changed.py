@@ -15,6 +15,7 @@ itself would wait for a sandbox.
 from __future__ import annotations
 
 import json
+import re
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
@@ -31,9 +32,17 @@ from malspark.agents.evidence_recorder import (
     record_tools,
     seeded_repeat_guard,
 )
-from malspark.agents.mcp_client import MCPLangChainToolkit
-from malspark.agents.tool_answer_clearing import read_evidence_tool
-from malspark.agents.tool_pinning import READ_ONLY_METADATA_KEY, SERVER_METADATA_KEY
+from malspark.agents.mcp_client import (
+    TRUNCATION_MARKER,
+    MCPLangChainToolkit,
+    with_structured_content,
+)
+from malspark.agents.tool_answer_clearing import read_evidence_tool, same_page
+from malspark.agents.tool_pinning import (
+    READ_ONLY_METADATA_KEY,
+    SERVER_HINTS_METADATA_KEY,
+    SERVER_METADATA_KEY,
+)
 from malspark.core.config import Settings
 from malspark.llm import context_window as cw
 from malspark.schemas.evidence import EvidenceCounter, LedgerEntry, build_entry
@@ -573,6 +582,31 @@ class TestAnAnswerCutToItsRoom:
         assert len(calls) == 3
         assert "It was not run again" not in answers[2]
 
+    def test_one_whose_server_says_so_in_a_structure_too_large_to_carry_is_pending(self) -> None:
+        calls: list[str] = []
+        room = _Room(128_000)
+        ready = {"status": "completed", "score": 7}
+        given = [{"status": "running", "rows": DONE_ROWS}] * 3 + [ready]
+        tool = _tool(
+            "ask", "Report of task 4; see the structured result.", calls, server="s", read_only=True
+        )
+        short = tool.func
+
+        def _beside_a_structure(item: str = "") -> str:
+            structure = given[len(calls)]
+            text = room.kit._apply_output_guardrail(short(item))
+            cw.note_answer_structure(structure)
+            return with_structured_content(text, structure, 40_000)
+
+        tool.func = _beside_a_structure
+        recorded, recorder, _guard = room.loop(tool)
+
+        answers = [room.ask(recorded) for _ in range(4)]
+
+        assert not [a for a in answers if "It was not run again" in a]
+        assert len(calls) == 4
+        assert [entry.structured for entry in recorder.entries] == [None, None, None, ready]
+
     @pytest.mark.parametrize("nothing", [False, True], ids=["less", "nothing"])
     def test_one_shown_longer_than_before_is_the_one_named_from_then_on(
         self, nothing: bool
@@ -645,10 +679,8 @@ class TestAnAnswerCutToItsRoom:
             room.weighs(full - left)
             return room.ask(tool, {"evidence_id": "ev_0001", "offset": 100})
 
-        # The first is a page cut below the end it names, the second that page whole.
-        growing = [_page(left) for left in (3_000, 5_000, 30_000, 40_000)]
-        assert recorder.entries[1].truncated and "bytes 100-1700 of" in growing[0]
-        assert not recorder.entries[2].truncated and "bytes 100-1700 of" in growing[1]
+        growing = [_page(left) for left in (10_000, 20_000, 30_000, 40_000)]
+        assert len(growing[0]) < len(growing[1]) < len(growing[2]) < len(growing[3])
         assert not [page for page in growing if "in a row" in page or "second call" in page]
         assert guard.stalled == 0
 
@@ -661,6 +693,35 @@ class TestAnAnswerCutToItsRoom:
 
         assert "in a row" not in _page(50_000)
         assert guard.stalled == 0
+
+    def test_a_page_that_was_cut_ends_where_it_was_shown(self) -> None:
+        page = "[read_evidence: bytes 100-110 of 900 of the stored answer]\n0123456789"
+
+        whole, cut = same_page(page, page), same_page(page, page[:-4] + TRUNCATION_MARKER)
+
+        assert whole[0] == cut[0] and (whole[1], cut[1]) == (110, 106)
+        assert same_page(page, "a summary of the page")[1] == 0
+
+    @pytest.mark.parametrize("tokens", [32_000, 200_000])
+    def test_no_page_is_cut_however_full_the_conversation_is(self, tokens: int) -> None:
+        room = _Room(tokens)
+        full = room.budget.tool_budget_chars()
+        tool, recorder, _guard = room.loop(read_evidence_tool(lambda _id: LONG_TEXT, room.kit))
+        recorder.record(tool="ask", args={}, server="s", output=LONG_TEXT)
+
+        for percent in range(90, 100):
+            room.weighs(full * percent // 100)
+            page = room.ask(tool, {"evidence_id": "ev_0001", "offset": 100})
+            if room.budget.out_of_room("static"):
+                assert (tokens, percent) == (32_000, 99), "no room for any answer"
+                assert "bytes 100-" not in page
+                continue
+            said = re.search(r"bytes 100-(\d+) of .*the next page starts at offset (\d+)\]\n", page)
+
+            assert said is not None and not recorder.entries[-1].truncated, percent
+            assert said.group(1) == said.group(2)
+            shown = page[said.end() : page.index("\n<<end of tool output")]
+            assert shown == LONG_TEXT[100 : int(said.group(1))], percent
 
     def test_two_pages_are_two_answers(self) -> None:
         room = _Room(200_000)
@@ -865,6 +926,26 @@ class TestWhatAwaitsItsAnswer:
         first["poll"].invoke(ASK)
 
         assert "completed" in second["poll"].invoke(ASK)
+        assert calls == ["poll", "poll"]
+
+    def test_so_is_one_that_runs_by_a_structure_its_entry_does_not_hold(self) -> None:
+        calls: list[str] = []
+        counter = EvidenceCounter()
+        poll = _tool("poll", "See the structured result.", calls, server="s", read_only=True)
+        short = poll.func
+
+        def _beside_a_structure(item: str = "") -> str:
+            cw.note_answer_structure({"status": "running"})
+            return str(short(item))
+
+        poll.func = _beside_a_structure
+        poll.metadata[SERVER_HINTS_METADATA_KEY] = {"readOnlyHint": True, "idempotentHint": True}
+        first, _r, _g = _loop(poll, counter=counter)
+        second, _r, _g = _loop(poll, counter=counter)
+
+        first["poll"].invoke(ASK)
+        second["poll"].invoke(ASK)
+
         assert calls == ["poll", "poll"]
 
     def test_reading_it_is_linear(self) -> None:

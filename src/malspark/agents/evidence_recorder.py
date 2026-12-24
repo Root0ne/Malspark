@@ -1803,15 +1803,17 @@ def awaits_its_answer(entry: Any) -> bool:
     return False
 
 
-def may_be_waited_for(entry: Any) -> bool:
+def may_be_waited_for(entry: Any, *, pending: bool) -> bool:
     """Whether an answer leaves open that the work goes on: a pending one, or a number as its status.
 
-    A number says nothing of the work's end, so equal answers of either kind
-    end a loop only at the long limit (``RepeatGuard.LONG_ENDS_AT``). A status
-    is read where :func:`holds_a_settled_answer` reads one, at every depth. A
-    failure is waited for only where it is pending.
+    ``pending`` is what :func:`awaits_its_answer` read of it, so a long answer
+    is read for that once. A number says nothing of the work's end, so equal
+    answers of either kind end a loop only at the long limit
+    (``RepeatGuard.LONG_ENDS_AT``). A status is read where
+    :func:`holds_a_settled_answer` reads one, at every depth. A failure is
+    waited for only where it is pending.
     """
-    if awaits_its_answer(entry):
+    if pending:
         return True
     if not bool(getattr(entry, "ok", True)):
         return False
@@ -1837,13 +1839,15 @@ def _with_its_whole_answer(
 ) -> LedgerEntry:
     """``entry`` with the answer as the tool gave it, for what is judged of the answer and not shown.
 
-    ``entry`` itself where nothing was cut (``whole`` is ``None``), or where it
-    is a repeat, whose answer another entry holds. The structure is the one an
-    uncut entry would hold: the text's own, else what its server returned
-    beside it (``structure``).
+    ``entry`` itself where it holds all of it: nothing was cut (``whole`` is
+    ``None``) and its server returned no ``structure`` it lacks, one too large
+    to be carried among them. Also where it is a repeat, whose answer another
+    entry holds. The structure is the one an entry that holds everything would
+    have: the text's own, else the server's.
     """
-    if whole is None or entry.repeated_of:
+    if entry.repeated_of or (whole is None and (not structure or entry.structured is not None)):
         return entry
+    whole = entry.output if whole is None else whole
     from malspark.schemas.evidence import _structured_beside, parse_structured
 
     parsed = parse_structured(whole)
@@ -2728,6 +2732,8 @@ def _record_tool(
         held: float = math.inf,
         mark: Any = None,
         fresh: bool = False,
+        pending: bool = False,
+        waited_for: bool = False,
     ) -> None:
         """Tell the guard what the call answered, however it turned out.
 
@@ -2742,15 +2748,18 @@ def _record_tool(
         much of it was shown and is in the entry: nothing of one the
         conversation had no room for, which the model never read, so it is not
         pointed at.
-        ``fresh`` is a fresh run that answered (``RepeatGuard.note``).
+        ``fresh`` is a fresh run that answered (``RepeatGuard.note``),
+        ``pending`` and ``waited_for`` what the caller read of the answer
+        (:func:`awaits_its_answer`, :func:`may_be_waited_for`).
         """
         if repeats is None:
             return
         # An answer filed as a repeat holds only a note; the listing it
         # repeats is the settled answer.
         repeat = entry is not None and entry.repeated_of is not None
-        pending = entry is not None and not repeat and awaits_its_answer(entry)
-        settled = entry is None or repeat or holds_a_settled_answer(entry, deep=True)
+        settled = not pending and (
+            entry is None or repeat or holds_a_settled_answer(entry, deep=True)
+        )
         repeats.note(
             name,
             kwargs,
@@ -2758,8 +2767,8 @@ def _record_tool(
             text=text,
             end=end,
             held=held,
-            settled=held > 0 and settled and not pending,
-            waited_for=entry is not None and not repeat and may_be_waited_for(entry),
+            settled=held > 0 and settled,
+            waited_for=waited_for,
             mark=None if reads_evidence else mark,
             ran=entry is not None,
             fresh=fresh,
@@ -3285,7 +3294,11 @@ def _record_tool(
         recorder.note_narrowing(entry.id, narrowing)
         # Whether the answer is pending or finished is read from all of it: the
         # entry holds what the cut left, which may lack the row that says so.
+        # Read once, for the guard and for the notice.
         judged = _with_its_whole_answer(entry, whole, whole_structure)
+        # A repeat holds only a note, which says nothing of the work.
+        pending = not entry.repeated_of and awaits_its_answer(judged)
+        waited_for = not entry.repeated_of and may_be_waited_for(judged, pending=pending)
         # A repeat is noted under the entry that holds its answer, so a later
         # served or refused identical call names that entry, never the repeat.
         _note(
@@ -3296,6 +3309,8 @@ def _record_tool(
             held=_held(text, cut, not_shown),
             mark=mark,
             fresh=fresh and entry.ok,
+            pending=pending,
+            waited_for=waited_for,
         )
         if same:
             # Still handed the answer: the earlier listing may be gone from
@@ -3342,7 +3357,7 @@ def _record_tool(
         complete = _charged(partial, line_room)
         _hold(
             kwargs,
-            entry,
+            judged,
             text,
             partial=bool(shortened or partial),
             not_shown=not_shown,
@@ -3374,8 +3389,8 @@ def _record_tool(
             repeated,
             times,
             failed=not entry.ok,
-            pending=awaits_its_answer(judged),
-            waited_for=may_be_waited_for(judged),
+            pending=pending,
+            waited_for=waited_for,
         )
         return f"[{entry.id}]\n{text}{said}"
 
@@ -3414,14 +3429,16 @@ def _record_tool(
             args_raw=raw,
         )
         times = _times_given(kwargs, message)
-        _note(kwargs, entry.id, message, entry=entry)
+        pending = awaits_its_answer(entry)
+        waited_for = may_be_waited_for(entry, pending=pending)
+        _note(kwargs, entry.id, message, entry=entry, pending=pending, waited_for=waited_for)
         said_before = _steering(
             kwargs,
             repeated,
             times,
             failed=True,
-            pending=awaits_its_answer(entry),
-            waited_for=may_be_waited_for(entry),
+            pending=pending,
+            waited_for=waited_for,
         )
         # The failure's type is the platform's word; a third party's message
         # may repeat what the call was given or what the sample holds, so it

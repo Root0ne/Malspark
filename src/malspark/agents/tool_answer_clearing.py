@@ -785,7 +785,9 @@ def read_evidence_tool(
             found = paged_answer(found, copy, offset, limit, room=room, shown=shown)
             if sizer is None:
                 return found
-            return str(sizer._apply_output_guardrail(found, ()))
+            # Held to the room the page was built for: reading the room keeps it
+            # back, so a second reading would be of what is left beside it.
+            return str(sizer._apply_output_guardrail(found, (), room))
         if sizer is None:
             return found
         return str(sizer._apply_output_guardrail(found, ()))
