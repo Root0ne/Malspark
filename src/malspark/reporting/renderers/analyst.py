@@ -107,6 +107,7 @@ from malspark.reporting.renderers.markdown import (
     lost_tools_sentence,
     not_started_by_the_sample_line,
     report_title,
+    signed_words,
     started_by_the_sample,
     stored_report_id,
 )
@@ -1789,7 +1790,7 @@ class _Analyst:
         if ident.internal_name:
             lines.append(_row("Internal name", _code_span(ctx.plain(str(ident.internal_name)))))
         signing = ident.signing
-        signed = "yes" if signing.is_signed else "no"
+        signed = signed_words(signing)
         if signing.signer_subject:
             signed += f", {ctx.value(signing.signer_subject)}"
         lines.append(_row("Signed", signed + self.notes.marker([signing.evidence_id or ""])))

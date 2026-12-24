@@ -35,7 +35,56 @@ _MIN_STRING_LENGTH = 6
 _IOC_SOURCE = "strings"
 
 
-_URL_RE = re.compile(rb"https?://[A-Za-z0-9._\-/?=&%:#~+]+")
+# The scheme in either case, a user part before an "@", a host or an IPv6
+# address in brackets, then the path. A comma or a semicolon is the path's only
+# where the path goes on to a later slash: after its last slash the same two
+# part a list of URLs, or a setting's fields, and the URL ends before them. An
+# escaped quote or angle bracket ends it too. The text does not tell such a
+# path from a field that holds a slash of its own, so a match that passes one
+# is given with the URL that ends before it (``url_readings``). Every segment
+# is read at most twice, whatever follows it.
+_URL_RE = re.compile(
+    rb"(?i:https?)://"
+    rb"(?:[A-Za-z0-9._~%!$&'*+=:\-]{1,256}@(?=[A-Za-z0-9\[]))?"
+    rb"(?:\[[0-9A-Fa-f:.]{2,45}\][A-Za-z0-9._\-?=&%:#~+]*+|[A-Za-z0-9._\-?=&%:#~+]++|(?=/))"
+    rb"(?:/[A-Za-z0-9._\-?=&%:#~+]*+"
+    rb"(?:(?:,|(?<!&lt)(?<!&gt)(?<!&quot)(?<!&apos);)(?!(?i:https?)://)"
+    rb"[A-Za-z0-9._\-?=&%:#~+]*+)*+(?=/))*+"
+    rb"(?:/[A-Za-z0-9._\-?=&%:#~+]*+)?"
+)
+_URL_USER_RE = re.compile(rb"((?i:https?)://)([A-Za-z0-9._~%!$&'*+=:\-]{1,256}@)(?=[A-Za-z0-9\[])")
+
+
+# What the longer of a URL's two readings says beside its value.
+URL_MAY_END_EARLIER = (
+    "the text goes on after a comma or semicolon, and the URL may end before the first one"
+)
+_URL_FIELD_END_RE = re.compile(rb"[,;]")
+
+
+def url_readings(url: bytes) -> list[tuple[int, str | None]]:
+    """Where a match of ``_URL_RE`` can end, each with what is said of that reading.
+
+    ``http://host/a;b/c`` is one path or a URL and the field after it: both are
+    given, the shorter first, and the longer one says so.
+    """
+    first = _URL_FIELD_END_RE.search(url)
+    if first is None:
+        return [(len(url), None)]
+    return [(first.start(), None), (len(url), URL_MAY_END_EARLIER)]
+
+
+def without_url_users(encoded: bytes) -> bytes:
+    """``encoded`` with every URL's user part blanked, each byte at its place.
+
+    The tail of ``user:password@host`` has an e-mail address's shape and is
+    none; the host after it is a host.
+    """
+    if b"@" not in encoded:
+        return encoded
+    return _URL_USER_RE.sub(lambda m: m.group(1) + b" " * len(m.group(2)), encoded)
+
+
 _IP_RE = re.compile(rb"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 # What a version number is written after: ``version="6.0.0.0"`` in an
 # application manifest, ``FileVersion 10.0.19041.1``, ``ver 6.0.0.0``,
@@ -49,13 +98,35 @@ _VERSION_BEFORE_RE = re.compile(
 )
 # Room for the longest version word, its separator and a quote.
 _VERSION_LOOK_BACK = 48
+# A product's name and a slash, as a user agent writes a version
+# (``Chrome/120.0.0.0``): a whole word, capitalised and not all capitals, so a
+# protocol before an address (``TCP/``) and a directory's name are not one.
+_PRODUCT_BEFORE_RE = re.compile(rb"(?<![A-Za-z0-9_./\\:\-])[A-Z][A-Za-z]*[a-z][A-Za-z]*/$")
+
+# Why an address-shaped value is not among the indicators, as the answer says it.
+FIRST_OCTET_LEFT_OUT = (
+    "its first number is 1 to 5, as in the object identifiers and version numbers a program "
+    "carries; it may still be an address"
+)
+PRODUCT_VERSION_LEFT_OUT = "it follows a product's name and a slash, as a version does"
+LONGER_RUN_LEFT_OUT = (
+    "it stands in a longer run of numbers, as in an object identifier or a longer version; it may "
+    "still be an address, with a port after it"
+)
+# How many of the addresses left out for one reason an answer lists: a file can
+# hold millions of such values, and the count beside them is the whole count.
+ADDRESSES_LISTED = 64
 
 
 def _is_word_byte(byte: bytes) -> bool:
     return byte.isalnum() or byte == b"_"
 
 
-_REG_RE = re.compile(rb"HK(?:LM|CU|CR|U|CC)[\\\\][A-Za-z0-9_\-\\\\ ./]+")
+_REG_RE = re.compile(
+    rb"HK(?:LM|CU|CR|U|CC"
+    rb"|EY_(?:LOCAL_MACHINE|CURRENT_USER|CLASSES_ROOT|USERS|CURRENT_CONFIG))"
+    rb"[\\\\][A-Za-z0-9_\-\\\\ ./]+"
+)
 # NB the single backslashes. This pattern used to read ``[A-Za-z]:\\\\`` and
 # ``[...\\\\ ]``, which in a raw bytes literal is an escaped backslash *pair* —
 # so it only ever matched paths written with doubled separators, i.e. paths that
@@ -74,9 +145,11 @@ _EMAIL_RE = re.compile(rb"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 # row, so one string became two indicators. A hyphen is excluded for the same
 # reason as the underscore, and it has to be: with `@` refused, the scan would
 # otherwise retry inside the address and pull `c2-host.top` out of the middle
-# of `evil-c2-host.top`.
+# of `evil-c2-host.top`. A full stop that ends a sentence, or a name written
+# with its root, ends the match; one that another label follows does not.
 _DOMAIN_RE = re.compile(
-    rb"(?<![A-Za-z0-9._@-])(?:[A-Za-z0-9-]{1,63}\.){1,3}[A-Za-z]{2,24}(?![A-Za-z0-9._])"
+    rb"(?<![A-Za-z0-9._@-])(?:[A-Za-z0-9-]{1,63}\.){1,4}"
+    rb"(?:[Xx][Nn]--[A-Za-z0-9-]{1,59}|[A-Za-z]{2,24})(?![A-Za-z0-9_]|\.[A-Za-z0-9._-])"
 )
 # ``_EMAIL_RE``'s two halves, for reading a mailbox from its "@": a mailbox
 # name's characters, and the domain read forward from just after the "@".
@@ -195,7 +268,9 @@ def _iter_strings(blob: bytes) -> Iterator[str]:
         yield match.group()[::2].decode("ascii", errors="ignore")
 
 
-def iter_string_iocs(blob: bytes, *, cuts: bool = False) -> list[dict[str, Any]]:
+def iter_string_iocs(
+    blob: bytes, *, cuts: bool = False, left_out: dict[str, str] | None = None
+) -> list[dict[str, Any]]:
     """Scan binary strings for typed indicators of compromise.
 
     Rows are ``{"kind": ..., "value": ..., "notes": ..., "source": ...}``;
@@ -208,6 +283,9 @@ def iter_string_iocs(blob: bytes, *, cuts: bool = False) -> list[dict[str, Any]]
     token as :func:`token_cuts` keeps it, unless the value stands whole
     somewhere in the blob: for the run's record (the extractor's, the build's
     reading of the sample), never for a tool's answer, which reads as it did.
+    ``left_out`` is filled with each address the scan read and did not list,
+    and why (:func:`address_reading`); one listed elsewhere in the blob is not
+    in it.
     """
     iocs: list[dict[str, Any]] = []
     rows: dict[tuple[str, str], dict[str, Any]] = {}
@@ -231,14 +309,18 @@ def iter_string_iocs(blob: bytes, *, cuts: bool = False) -> list[dict[str, Any]]
 
     for text in _iter_strings(blob):
         for match in _URL_RE.findall(text.encode("ascii", errors="ignore")):
-            _add("url", match.decode("ascii", errors="ignore"))
+            for end, said in url_readings(match):
+                _add("url", match[:end].decode("ascii", errors="ignore"), said)
         encoded = text.encode("ascii", errors="ignore")
         for found in _IP_RE.finditer(encoded):
             ip = found.group().decode("ascii", errors="ignore")
             # 127.0.0.1 / 0.0.0.0 / RFC1918 filtered as noise, and a version
             # number is not an address whatever its shape.
-            if _is_meaningful_ip(ip) and not _written_as_a_version(encoded, found.start()):
+            why = address_reading(encoded, found.start(), ip)
+            if why == "":
                 _add("ip", ip)
+            elif why and left_out is not None:
+                left_out.setdefault(ip, why)
         for kind, shape in (("registry", _REG_RE), ("path", _PATH_RE)):
             spans = list(shape.finditer(encoded))
             tokens = token_cuts(text, (span.span() for span in spans)) if cuts else []
@@ -246,11 +328,12 @@ def iter_string_iocs(blob: bytes, *, cuts: bool = False) -> list[dict[str, Any]]
                 value = span.group().decode("ascii", errors="ignore")
                 if kind == "registry" or _looks_like_path(value):
                     _add(kind, value, cut=tokens[at] if cuts else "")
-        for match in emails_in(text.encode("ascii", errors="ignore")):
+        named = without_url_users(encoded)
+        for match in emails_in(named):
             _add("email", match.decode("ascii", errors="ignore"))
         for match in _MUTEX_RE.findall(text.encode("ascii", errors="ignore")):
             _add("mutex", match.decode("ascii", errors="ignore"))
-        for candidate in _domains_in(text):
+        for candidate in _domains_in(named.decode("ascii")):
             # `c2.ru` is five characters: a name of a two-character first label
             # with a digit in it is held to the host reader's own floor.
             short = two_character_label_with_a_digit(candidate.split(".", 1)[0])
@@ -268,6 +351,9 @@ def iter_string_iocs(blob: bytes, *, cuts: bool = False) -> list[dict[str, Any]]
     for host in _short_hosts(blob):
         _add("domain", host, floor=_SHORT_RUN_LENGTH)
 
+    if left_out:
+        for ip in [ip for ip in left_out if ("ip", ip) in rows]:
+            del left_out[ip]
     return iocs
 
 
@@ -384,7 +470,7 @@ def _domains_in(text: str) -> list[str]:
     found: list[tuple[int, int, str]] = []
     for match in _DOMAIN_RE.finditer(text.encode("ascii", errors="ignore")):
         candidate = match.group().decode("ascii", errors="ignore")
-        if _looks_like_domain(candidate):
+        if _reads_as_domain(text, match.start(), match.end()):
             found.append((match.start(), match.end(), candidate))
     # Spans that do not overlap, as ``finditer`` yields them, nest nowhere:
     # checked in one pass, so a run of many names is not compared pairwise.
@@ -435,6 +521,31 @@ def _written_as_a_version(text: bytes, start: int) -> bool:
     return _VERSION_BEFORE_RE.search(text, low, start) is not None
 
 
+def address_reading(text: bytes, start: int, ip: str) -> str | None:
+    """What the dotted numbers ``ip`` at ``start`` are: ``""`` for an address the scan lists.
+
+    ``None`` for a version, or a reserved or private address, which is no
+    indicator. Else why a value that may be an address is not listed: the scan
+    leaves it out and its answer names it (``addresses_left_out``).
+    """
+    if _written_as_a_version(text, start):
+        return None
+    end = start + len(ip)
+    before, after = text[max(0, start - 2) : start], text[end : end + 2]
+    longer = (before[1:] == b"." and before[:1].isdigit()) or (
+        after[:1] == b"." and after[1:].isdigit()
+    )
+    if not _is_meaningful_ip(ip):
+        numbers = [int(part) for part in ip.split(".")]
+        held = 1 <= numbers[0] <= 5 and max(numbers) <= 255 and not longer
+        return FIRST_OCTET_LEFT_OUT if held else None
+    if longer:
+        return LONGER_RUN_LEFT_OUT
+    if _PRODUCT_BEFORE_RE.search(text, max(0, start - _VERSION_LOOK_BACK), start):
+        return PRODUCT_VERSION_LEFT_OUT
+    return ""
+
+
 def _is_meaningful_ip(ip: str) -> bool:
     """Heuristic filter: only keep IPs that *look like* real public hosts.
 
@@ -453,6 +564,7 @@ def _is_meaningful_ip(ip: str) -> bool:
       keep public 1.x.x.x can disable this filter at the caller.
     * Reject any IP whose first octet is in 0..5 — overlaps with X.509
       OID prefixes (``2.5.4.X``, ``5.4.X.X``) and reserved IETF blocks.
+      The scan's answer names the ones in 1..5 (:func:`address_reading`).
     """
     parts = ip.split(".")
     if len(parts) != 4:
@@ -560,6 +672,25 @@ _NON_DOMAIN_SUFFIXES: tuple[str, ...] = (
 )
 
 
+# What a package name of a language's own library opens with, beside the TLDs,
+# and a script's name for an object of the page.
+_PACKAGE_ROOTS = frozenset(
+    {
+        "java",
+        "javax",
+        "jdk",
+        "kotlin",
+        "kotlinx",
+        "scala",
+        "golang",
+        "android",
+        "androidx",
+        "dalvik",
+        "sun",
+        "window",
+        "document",
+    }
+)
 # Framework namespace roots. Deliberately excludes every word that is also a
 # plausible registrable name — no "com", "net", "org", "google", "android",
 # "core", "base" — because this set is used to *reject*, and a false entry here
@@ -797,6 +928,57 @@ def two_character_label_with_a_digit(label: str) -> bool:
         and any(char.isalpha() for char in label)
         and label.isascii()
         and label.isalnum()
+    )
+
+
+# What stands before a name that can only be a host, a URL's user part blanked,
+# and behind one that is a host unless its labels are code's: a port of two
+# digits or more, or a path.
+_HOST_BEFORE_RE = re.compile(r"(?:://|\bHost:) *\Z")
+_HOST_AFTER_RE = re.compile(r":[1-9][0-9]{1,4}(?![0-9])|/(?![/*=0-9])")
+# How far back that is looked for: a user part's 256 characters and its marks.
+_HOST_LOOK_BACK = 264
+
+
+def _reads_as_domain(text: str, start: int, end: int) -> bool:
+    """Whether the match of ``_DOMAIN_RE`` at ``start`` is listed as a domain.
+
+    One of up to four labels by its own shape (:func:`_looks_like_domain`).
+    Five labels are a deep host's shape and as often a code name's
+    (``this.props.data.user.name``), so they are read only where the text
+    writes a host: behind ``://`` or ``Host:`` whatever the labels are; before
+    a port or a path, where a class name stands too, unless they are a code
+    name's (:func:`_labels_of_code`). Standing alone they are not read, nor
+    behind a hyphen, which opens an option and no host.
+    """
+    name = text[start:end]
+    if not _looks_like_domain(name):
+        return False
+    if name.count(".") < 4:
+        return True
+    if name.startswith("-"):
+        return False
+    if _HOST_BEFORE_RE.search(text[max(0, start - _HOST_LOOK_BACK) : start]):
+        return True
+    return bool(_HOST_AFTER_RE.match(text, end)) and not _labels_of_code(name)
+
+
+def _labels_of_code(name: str) -> bool:
+    """Whether a dotted name's labels are a package's, a type's or a variable's.
+
+    A package name is a host name written backwards
+    (``com.example.app.ui.menu``) or opens with its language's own root
+    (``kotlin.coroutines.jvm.internal.run``), a variable's opens with a word
+    of code, and a type's labels open with capitals
+    (``MyApp.Core.Services.Network.Info``).
+    """
+    first = name.split(".", 1)[0].lower()
+    return (
+        first in _KNOWN_TLDS
+        or first in _PACKAGE_ROOTS
+        or first in _NAMESPACE_TOKENS
+        or first in _CODE_IDENTIFIER_LABELS
+        or (not name.isupper() and any(label[:1].isupper() for label in name.split(".")))
     )
 
 
@@ -1097,12 +1279,36 @@ def iocs_from_text(text: str, kinds: list[str] | None = None) -> dict[str, Any]:
     string table, a sandbox log line and an analyst's own paragraph, and a tool
     that insisted on a file could not be pointed at any of them.
     """
-    blob = (text or "").encode("utf-8", errors="ignore")
-    rows = iter_string_iocs(blob)
-    if kinds:
-        keep = {str(k).strip().lower() for k in kinds}
+    return _ioc_answer((text or "").encode("utf-8", errors="ignore"), kinds)
+
+
+def _ioc_answer(blob: bytes, kinds: list[str] | None) -> dict[str, Any]:
+    """The rows of the kinds asked, and the addresses read but not listed, by why.
+
+    ``addresses_left_out`` is there only where the scan left one out, so an
+    answer without it left none. ``count`` is the whole count; ``values`` holds
+    the first ``ADDRESSES_LISTED``, and ``listed`` says so where there are more.
+    """
+    left_out: dict[str, str] = {}
+    rows = iter_string_iocs(blob, left_out=left_out)
+    keep = {str(k).strip().lower() for k in kinds} if kinds else None
+    if keep is not None:
         rows = [row for row in rows if row["kind"] in keep]
-    return {"iocs": rows, "kinds": sorted({row["kind"] for row in rows})}
+    answer: dict[str, Any] = {"iocs": rows, "kinds": sorted({row["kind"] for row in rows})}
+    if left_out and (keep is None or "ip" in keep):
+        by_why: dict[str, list[str]] = {}
+        for ip, why in left_out.items():
+            by_why.setdefault(why, []).append(ip)
+        answer["addresses_left_out"] = [
+            {
+                "why": why,
+                "count": len(values),
+                "values": values[:ADDRESSES_LISTED],
+                **({"listed": ADDRESSES_LISTED} if len(values) > ADDRESSES_LISTED else {}),
+            }
+            for why, values in by_why.items()
+        ]
+    return answer
 
 
 def iocs_from_file(path: str, kinds: list[str] | None = None) -> dict[str, Any]:
@@ -1110,11 +1316,7 @@ def iocs_from_file(path: str, kinds: list[str] | None = None) -> dict[str, Any]:
     target = Path(path)
     if not target.is_file():
         return {"error": f"no such file: {path}", "tool": "iocs_from_file"}
-    rows = iter_string_iocs(target.read_bytes())
-    if kinds:
-        keep = {str(k).strip().lower() for k in kinds}
-        rows = [row for row in rows if row["kind"] in keep]
-    return {"iocs": rows, "kinds": sorted({row["kind"] for row in rows})}
+    return _ioc_answer(target.read_bytes(), kinds)
 
 
 # The most of a file the platform's own reading of its text reads in the

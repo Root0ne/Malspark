@@ -133,6 +133,7 @@ from malspark.reporting.models import (
     ProcessNode,
     RegistryMod,
     SandboxSignature,
+    SignatureInfo,
     TechnicalSubsection,
     is_open_question_section,
     outcome_words,
@@ -782,7 +783,7 @@ class MarkdownRenderer:
             lines.append(_row("Internal name", _code_span(ctx.plain(str(ident.internal_name)))))
         signing = ident.signing
         cited = f" ({ctx.value(signing.evidence_id)})" if signing.evidence_id else ""
-        lines.append(_row("Signed", f"{'yes' if signing.is_signed else 'no'}{cited}"))
+        lines.append(_row("Signed", f"{signed_words(signing)}{cited}"))
         if signing.signer_subject:
             lines.append(_row("Signer", ctx.value(signing.signer_subject)))
         if signing.signer_issuer:
@@ -8789,6 +8790,19 @@ def _truncate_escaped(text: str, length: int) -> str:
     if visible <= length or cut is None:
         return text
     return text[: _outside_marks(text, cut)] + "…"
+
+
+def signed_words(signing: SignatureInfo) -> str:
+    """What the "Signed" row says: a signature that is there is not one that was verified.
+
+    "no" is said only where the signing check's entry says it; without one
+    (``evidence_id``) nothing looked for a signature.
+    """
+    if not signing.is_signed:
+        return "no" if signing.evidence_id else "not checked"
+    if signing.signature_valid is None:
+        return "present, not verified"
+    return "yes" if signing.signature_valid else "present, does not verify"
 
 
 # A size a row states as text: a number written out, read as it is written.

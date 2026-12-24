@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from malspark.pipeline.triage_pack import _pcap
 from malspark.tools import pcap
 
 
@@ -23,8 +24,9 @@ def test_a_file_that_is_not_a_capture_comes_back_empty_rather_than_raising(
     tmp_path: Path,
 ) -> None:
     """The capture facts are ``None`` for a file that is not a capture, and the
-    tool passes that on as "nothing in it" — the caller learns the capture is
-    useless without having to catch anything."""
+    tool passes that on as no packet read, and why — the caller learns the
+    capture is useless without having to catch anything, and never reads it as
+    a capture that holds nothing."""
     target = tmp_path / "not.pcap"
     target.write_bytes(b"this is not a capture at all")
 
@@ -32,6 +34,8 @@ def test_a_file_that_is_not_a_capture_comes_back_empty_rather_than_raising(
 
     assert result["empty"] is True
     assert result["summary"] == ""
+    assert result["unread"] == "the file could not be read as a capture"
+    assert _pcap(result) == "no packet was read (the file could not be read as a capture)"
 
 
 def test_an_empty_capture_reports_the_packet_limit_it_was_given(tmp_path: Path) -> None:
@@ -49,3 +53,5 @@ def test_an_empty_capture_reports_the_packet_limit_it_was_given(tmp_path: Path) 
 
     assert result["empty"] is True
     assert result["packet_limit"] == 100
+    assert "unread" not in result
+    assert _pcap(result) == "empty capture"

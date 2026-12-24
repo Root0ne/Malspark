@@ -27,6 +27,10 @@ Design decisions:
   - Compiled once, indexed: each rule is compiled when the corpus loads,
     identical rules are evaluated as one, and a rule meets only the events
     its platform and the fields it tests let it match (``SigmaLayer.scan``).
+  - A part of a rule the engine cannot evaluate is unknown, never false: a
+    rule it leaves undecided is named as not evaluated
+    (``SigmaScan.not_evaluated``), so neither its silence nor a ``not``
+    around that part reads as an answer.
 
 Rule set source: data/sigma_rules/**/*.yml, or ``MALSPARK_SIGMA_RULES_DIR``.
     Sigma YAML format: https://sigmahq.io/docs/basics/rules.html
@@ -38,11 +42,14 @@ Usage:
 
 from __future__ import annotations
 
+import ipaddress
 import json
+import operator
 import re
 from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -53,18 +60,31 @@ from sigma.conditions import (
     ConditionFieldEqualsValueExpression,
     ConditionNOT,
     ConditionOR,
+    ConditionValueExpression,
 )
+from sigma.correlations import SigmaCorrelationRule
 from sigma.rule import SigmaRule
 from sigma.types import (
+    CompareOperators,
+    Placeholder,
+    SigmaBool,
+    SigmaCasedString,
+    SigmaCIDRExpression,
+    SigmaCompareExpression,
+    SigmaExists,
+    SigmaExpansion,
+    SigmaFieldReference,
     SigmaNull,
     SigmaNumber,
     SigmaRegularExpression,
     SigmaString,
+    SigmaTimestampPart,
     SpecialChars,
 )
 
 from malspark.analysis.technique_ids import sigma_technique_ids
 from malspark.core.logger import logger
+from malspark.core.paths import host_paths_masked
 from malspark.providers.call_arguments import pick_argument
 
 # ---------------------------------------------------------------------------
@@ -137,12 +157,13 @@ class SigmaMatch:
 # used to build each regex per (rule, event) pair, so with four thousand rules
 # Python's regex cache never held them and a thousand events took minutes.
 #
-# The compiled rule evaluates exactly as the per-pair evaluator did: the same
-# answer per value (a value with ``*`` by its pieces, ``_wildcard_search``), the
-# same order over conditions, children and event fields, the same matched-fields
-# dict, and an error (a value whose regex does not compile, a condition pySigma
-# cannot parse) raised at the same point of the evaluation it was raised at
-# before.
+# Plain values are answered as the per-pair evaluator answered them (a value
+# with ``*`` by its pieces, ``_wildcard_search``), in the same order over
+# conditions, children and event fields, with the same matched-fields dict, and
+# an error (a value whose regex does not compile, a condition pySigma cannot
+# parse) is raised at the same point of the evaluation. Letter case is ignored
+# in a plain string only: a ``cased`` one is compared as written, and a ``re``
+# one ignores case where the rule gives it that flag.
 # ---------------------------------------------------------------------------
 
 
@@ -154,18 +175,22 @@ def _rule_level(rule: SigmaRule) -> str:
 
 
 def _regex_source(val: Any, strict: bool) -> tuple[str, int]:
-    """``(expression, flags)`` a Sigma value is matched with (compiled case-insensitive too)."""
+    """``(expression, flags)`` a Sigma value is matched with, its case rule among the flags."""
     if isinstance(val, SigmaRegularExpression):
         # The rule's own flags travel with its expression; a rule that asked
-        # for none gets none (``.`` stops at a line break, as it wrote it).
+        # for none gets none (it is case-sensitive, and ``.`` stops at a line
+        # break, as it wrote it).
         names = {getattr(flag, "name", "") for flag in getattr(val, "flags", ()) or ()}
-        flags = (re.MULTILINE if "MULTILINE" in names else 0) | (
-            re.DOTALL if "DOTALL" in names else 0
+        flags = (
+            (re.IGNORECASE if "IGNORECASE" in names else 0)
+            | (re.MULTILINE if "MULTILINE" in names else 0)
+            | (re.DOTALL if "DOTALL" in names else 0)
         )
-        return str(val.regexp), flags
+        return str(val.regexp), int(flags)
+    folded = 0 if isinstance(val, SigmaCasedString) else int(re.IGNORECASE)
     if isinstance(val, SigmaNumber):
         pat = re.escape(str(val.number))
-        return (f"^{pat}$" if strict else pat), 0
+        return (f"^{pat}$" if strict else pat), folded
     if isinstance(val, SigmaString):
         pattern = ""
         for part in val.s:
@@ -175,12 +200,12 @@ def _regex_source(val: Any, strict: bool) -> tuple[str, int]:
                 pattern += "(?s:.)"
             else:
                 pattern += re.escape(str(part))
-        return (f"^{pattern}$" if strict else pattern), 0
+        return (f"^{pattern}$" if strict else pattern), folded
     pat = re.escape(str(val))
-    return (f"^{pat}$" if strict else pat), 0
+    return (f"^{pat}$" if strict else pat), folded
 
 
-def _wildcard_search(val: SigmaString, strict: bool) -> Callable[[str], Any]:
+def _wildcard_search(val: SigmaString, flags: int, strict: bool) -> Callable[[str], Any]:
     """The search ``_regex_source``'s expression makes for a value with ``*``, in linear time.
 
     That expression tries every way to share the text out between its ``*``,
@@ -203,7 +228,7 @@ def _wildcard_search(val: SigmaString, strict: bool) -> Callable[[str], Any]:
         else:
             pieces[-1] += re.escape(str(part))
             widths[-1] += len(str(part))
-    compiled = [re.compile(piece, re.IGNORECASE) if piece else None for piece in pieces]
+    compiled = [re.compile(piece, flags) if piece else None for piece in pieces]
     head = compiled.pop(0) if strict else None
     tail = compiled.pop() if strict else None
     between = [piece for piece in compiled if piece is not None]
@@ -234,8 +259,83 @@ def _wildcard_search(val: SigmaString, strict: bool) -> Callable[[str], Any]:
 def _search_of(val: Any, source: str, flags: int, strict: bool) -> Callable[[str], Any]:
     """What finds a Sigma value in a text: truthy where ``source`` would match it."""
     if isinstance(val, SigmaString) and SpecialChars.WILDCARD_MULTI in val.s:
-        return _wildcard_search(val, strict)
-    return re.compile(source, re.IGNORECASE | flags).search
+        return _wildcard_search(val, flags, strict)
+    return re.compile(source, flags).search
+
+
+_COMPARED: dict[CompareOperators, Callable[[Any, Any], bool]] = {
+    CompareOperators.LT: operator.lt,
+    CompareOperators.LTE: operator.le,
+    CompareOperators.GT: operator.gt,
+    CompareOperators.GTE: operator.ge,
+    CompareOperators.NEQ: operator.ne,
+}
+_DECIMAL = re.compile(r"[+-]?[0-9]+(?:\.[0-9]+)?")
+
+
+def _compared(val: SigmaCompareExpression) -> Callable[[str], bool]:
+    """Whether a field's text is a decimal number the comparison holds for."""
+    holds, bound = _COMPARED[val.op], val.number.number
+
+    def test(text: str) -> bool:
+        stated = text.strip()
+        return _DECIMAL.fullmatch(stated) is not None and holds(Decimal(stated), bound)
+
+    return test
+
+
+def _in_network(val: SigmaCIDRExpression) -> Callable[[str], bool]:
+    """Whether a field's text is an address (IPv4 or IPv6) of the network."""
+    network = val.network
+
+    def test(text: str) -> bool:
+        try:
+            return ipaddress.ip_address(text.strip()) in network
+        except ValueError:
+            return False
+
+    return test
+
+
+def _value_test(val: Any, strict: bool) -> tuple[Callable[[str], Any], tuple[Any, ...]]:
+    """What tests a field's text for a value, and what identifies that test."""
+    if isinstance(val, SigmaCIDRExpression):
+        return _in_network(val), ("cidr", str(val.network))
+    if isinstance(val, SigmaCompareExpression):
+        return _compared(val), ("compare", val.op.name, val.number.number)
+    source, flags = _regex_source(val, strict)
+    return _search_of(val, source, flags, strict), (source, flags)
+
+
+def _unsupported(val: Any, fielded: bool) -> str | None:
+    """What of a value the engine cannot evaluate, as the scan names it; ``None`` if nothing.
+
+    ``fielded`` says whether the value is tested on a field: one that says
+    something of a field is not evaluated on a text that names none.
+    """
+    parts: Iterable[Any] = ()
+    if isinstance(val, SigmaString):
+        parts = val.s
+    elif isinstance(val, SigmaRegularExpression):
+        parts = val.regexp.s
+    if any(isinstance(part, Placeholder) for part in parts):
+        return "a placeholder no list was given for"
+    if isinstance(val, SigmaTimestampPart):
+        return f"a part of a time ({val.timestamp_part.name.lower()})"
+    if isinstance(
+        val, SigmaString | SigmaRegularExpression | SigmaNumber | SigmaBool | SigmaExpansion
+    ):
+        return None
+    if isinstance(
+        val,
+        SigmaNull
+        | SigmaExists
+        | SigmaCIDRExpression
+        | SigmaCompareExpression
+        | SigmaFieldReference,
+    ):
+        return None if fielded else "a test of a field where none is named"
+    return f"a value of type {type(val).__name__}"
 
 
 def _is_path_anchored(val: Any) -> bool:
@@ -271,17 +371,34 @@ class EventContext:
 class _Event:
     """One event read once for every rule: its fields in order, by lower-cased name."""
 
-    __slots__ = ("by_field", "context", "items")
+    __slots__ = ("by_field", "context", "items", "unsupported_as")
 
     def __init__(
-        self, items: tuple[tuple[str, str], ...], context: EventContext | None = None
+        self,
+        items: tuple[tuple[str, str], ...],
+        context: EventContext | None = None,
+        unsupported_as: bool | None = None,
     ) -> None:
         self.items = items
         self.context = context
+        # What a part the engine cannot evaluate answers on this event.
+        self.unsupported_as = unsupported_as
         by_field: dict[str, list[tuple[str, str]]] = {}
         for key, value in items:
             by_field.setdefault(key.lower(), []).append((key, value))
         self.by_field = by_field
+
+
+def _undecided_by_fields(tri: _Tri, event: _Event) -> bool:
+    """Whether an undecided rule stays so whatever its unsupported parts say.
+
+    Then the fields the event was not collected with leave it open, and not
+    the parts the engine cannot evaluate.
+    """
+    return all(
+        tri(_Event(event.items, event.context, unsupported_as=answer)) is None
+        for answer in (False, True)
+    )
 
 
 _Matcher = Callable[[_Event], "dict[str, str] | None"]
@@ -326,6 +443,8 @@ class _Shape:
     raise) without any. ``broken`` says a part of the tree raises when the
     evaluation reaches it. ``path_fields`` are the fields a value naming a
     path is tested on; ``tested`` every field the tree tests, as written.
+    ``unsupported`` names the parts the engine cannot evaluate: ``tri`` reads
+    each as unknown, and a tree that has one is decided by ``tri`` alone.
     """
 
     matcher: _Matcher
@@ -335,6 +454,26 @@ class _Shape:
     broken: bool = False
     path_fields: frozenset[str] = frozenset()
     tested: frozenset[str] = frozenset()
+    unsupported: frozenset[str] = frozenset()
+
+
+def _not_supported(what: str) -> _Shape:
+    """The shape of a part the engine cannot evaluate: unknown on every event."""
+    return _Shape(
+        _never,
+        lambda event: event.unsupported_as,
+        ("unsupported", what),
+        None,
+        unsupported=frozenset({what}),
+    )
+
+
+def _absent(event: _Event, answer: bool) -> bool | None:
+    """What a test of a field ``event`` does not hold answers: ``answer``, or unknown.
+
+    A field a collected event does not hold was not collected.
+    """
+    return answer if event.context is None else None
 
 
 def _compile_null(field: str) -> _Shape:
@@ -359,27 +498,95 @@ def _compile_null(field: str) -> _Shape:
     def tri(event: _Event) -> bool | None:
         held = event.by_field.get(wanted)
         if held is None:
-            return None
+            return _absent(event, True)
         return any(value == "" for _name, value in held)
 
     return _Shape(absent_or_empty, tri, ("null", field), None, tested=frozenset({field}))
 
 
-def _compile_leaf(node: ConditionFieldEqualsValueExpression, strict: bool) -> _Shape:
-    field = node.field or None
-    if strict and field and isinstance(node.value, SigmaNull):
+def _compile_exists(field: str, wanted: bool) -> _Shape:
+    """``field|exists``: whether the event holds the field, whatever its value."""
+    name = field.lower()
+
+    def matcher(event: _Event) -> dict[str, str] | None:
+        held = event.by_field.get(name)
+        if bool(held) is not wanted:
+            return None
+        return {field: held[0][1]} if held else {}
+
+    def tri(event: _Event) -> bool | None:
+        return wanted if event.by_field.get(name) else _absent(event, not wanted)
+
+    needs = frozenset({name}) if wanted else None
+    return _Shape(matcher, tri, ("exists", field, wanted), needs, tested=frozenset({field}))
+
+
+def _compile_reference(field: str, ref: SigmaFieldReference) -> _Shape:
+    """``field|fieldref: other``: the field holds the other field's value, letter case aside.
+
+    With ``startswith``, ``endswith`` or ``contains`` it holds it there.
+    """
+    wanted, other = field.lower(), ref.field.lower()
+
+    def agree(text: str, value: str) -> bool:
+        text, value = text.lower(), value.lower()
+        if ref.starts_with and ref.ends_with:
+            return value in text
+        if ref.starts_with:
+            return text.startswith(value)
+        return text.endswith(value) if ref.ends_with else text == value
+
+    def matcher(event: _Event) -> dict[str, str] | None:
+        for _name, text in event.by_field.get(wanted, ()):
+            for _other, value in event.by_field.get(other, ()):
+                if agree(text, value):
+                    return {field: text, ref.field: value}
+        return None
+
+    def tri(event: _Event) -> bool | None:
+        if wanted not in event.by_field or other not in event.by_field:
+            return _absent(event, False)
+        if event.context is not None and {wanted, other} & event.context.pathless:
+            return None
+        return matcher(event) is not None
+
+    names = frozenset({wanted, other})
+    key = ("reference", field, ref.field, ref.starts_with, ref.ends_with)
+    return _Shape(
+        matcher,
+        tri,
+        key,
+        frozenset({wanted}),
+        path_fields=names,
+        tested=frozenset({field, ref.field}),
+    )
+
+
+def _compile_leaf(field: str | None, val: Any, strict: bool) -> _Shape:
+    """One value tested on ``field``, or, without one, looked for anywhere in the event."""
+    what = _unsupported(val, strict and field is not None)
+    if what is not None:
+        return _not_supported(what)
+    if isinstance(val, SigmaExpansion):
+        # One value written several ways: any of them is that value.
+        return _either([_compile_leaf(field, each, strict) for each in val.values])
+    if field is not None and isinstance(val, SigmaNull):
         return _compile_null(field)
-    anchored = bool(field) and _is_path_anchored(node.value)
+    if field is not None and isinstance(val, SigmaExists):
+        return _compile_exists(field, bool(val))
+    if field is not None and isinstance(val, SigmaFieldReference):
+        return _compile_reference(field, val)
+    anchored = bool(field) and _is_path_anchored(val)
     path_fields = frozenset({field.lower()}) if field and anchored else frozenset()
     tested = frozenset({field or "keywords"})
     try:
-        source, flags = _regex_source(node.value, strict)
-        search = _search_of(node.value, source, flags, strict)
+        # A keyword is looked for in the event's text, never held to be all of it.
+        search, identity = _value_test(val, strict and field is not None)
     except Exception as exc:  # noqa: BLE001 — raised where the evaluation reaches it
         return _Shape(
-            _raiser(exc), _tri_raiser(exc), ("error", id(node)), None, True, path_fields, tested
+            _raiser(exc), _tri_raiser(exc), ("error", id(val)), None, True, path_fields, tested
         )
-    key = ("leaf", field, source, flags)
+    key = ("leaf", field, *identity)
     if not strict:
         label = field or "raw"
 
@@ -403,7 +610,7 @@ def _compile_leaf(node: ConditionFieldEqualsValueExpression, strict: bool) -> _S
 
         def anywhere_tri(event: _Event) -> bool | None:
             # A keyword not found in what was collected may be in what was not.
-            return True if anywhere(event) is not None else None
+            return True if anywhere(event) is not None else _absent(event, False)
 
         return _Shape(anywhere, anywhere_tri, key, None, path_fields=path_fields, tested=tested)
     wanted = field.lower()
@@ -417,7 +624,7 @@ def _compile_leaf(node: ConditionFieldEqualsValueExpression, strict: bool) -> _S
     def on_field_tri(event: _Event) -> bool | None:
         held = event.by_field.get(wanted)
         if held is None:
-            return None
+            return _absent(event, False)
         if anchored and event.context is not None and wanted in event.context.pathless:
             return None
         return any(search(value) for _name, value in held)
@@ -455,42 +662,60 @@ def _tri_or(children: list[_Tri]) -> _Tri:
     return tri
 
 
+def _both(shapes: list[_Shape]) -> _Shape:
+    children = [s.matcher for s in shapes]
+
+    def both(event: _Event) -> dict[str, str] | None:
+        combined: dict[str, str] = {}
+        for child in children:
+            res = child(event)
+            if res is None:
+                return None
+            combined.update(res)
+        return combined
+
+    known = [s.needs for s in shapes if s.needs is not None]
+    return _Shape(
+        both,
+        _tri_and([s.tri for s in shapes]),
+        ("and", tuple(s.key for s in shapes)),
+        min(known, key=len) if known else None,
+        any(s.broken for s in shapes),
+        frozenset().union(*(s.path_fields for s in shapes)),
+        frozenset().union(*(s.tested for s in shapes)),
+        frozenset().union(*(s.unsupported for s in shapes)),
+    )
+
+
+def _either(shapes: list[_Shape]) -> _Shape:
+    children = [s.matcher for s in shapes]
+
+    def either(event: _Event) -> dict[str, str] | None:
+        for child in children:
+            res = child(event)
+            if res is not None:
+                return res
+        return None
+
+    union: frozenset[str] | None = frozenset()
+    for shape in shapes:
+        union = None if union is None or shape.needs is None else union | shape.needs
+    return _Shape(
+        either,
+        _tri_or([s.tri for s in shapes]),
+        ("or", tuple(s.key for s in shapes)),
+        union,
+        any(s.broken for s in shapes),
+        frozenset().union(*(s.path_fields for s in shapes)),
+        frozenset().union(*(s.tested for s in shapes)),
+        frozenset().union(*(s.unsupported for s in shapes)),
+    )
+
+
 def _compile_node(node: Any, strict: bool) -> _Shape:
     if isinstance(node, ConditionAND | ConditionOR):
         shapes = [_compile_node(arg, strict) for arg in node.args]
-        children = [s.matcher for s in shapes]
-        tris = [s.tri for s in shapes]
-        broken = any(s.broken for s in shapes)
-        paths = frozenset().union(*(s.path_fields for s in shapes))
-        tested = frozenset().union(*(s.tested for s in shapes))
-        if isinstance(node, ConditionAND):
-
-            def both(event: _Event) -> dict[str, str] | None:
-                combined: dict[str, str] = {}
-                for child in children:
-                    res = child(event)
-                    if res is None:
-                        return None
-                    combined.update(res)
-                return combined
-
-            known = [s.needs for s in shapes if s.needs is not None]
-            needs = min(known, key=len) if known else None
-            key: Any = ("and", tuple(s.key for s in shapes))
-            return _Shape(both, _tri_and(tris), key, needs, broken, paths, tested)
-
-        def either(event: _Event) -> dict[str, str] | None:
-            for child in children:
-                res = child(event)
-                if res is not None:
-                    return res
-            return None
-
-        union: frozenset[str] | None = frozenset()
-        for shape in shapes:
-            union = None if union is None or shape.needs is None else union | shape.needs
-        key = ("or", tuple(s.key for s in shapes))
-        return _Shape(either, _tri_or(tris), key, union, broken, paths, tested)
+        return _both(shapes) if isinstance(node, ConditionAND) else _either(shapes)
 
     if isinstance(node, ConditionNOT):
         inner = _compile_node(node.args[0], strict)
@@ -512,13 +737,29 @@ def _compile_node(node: Any, strict: bool) -> _Shape:
             inner.broken,
             inner.path_fields,
             inner.tested,
+            inner.unsupported,
         )
 
     if isinstance(node, ConditionFieldEqualsValueExpression):
-        return _compile_leaf(node, strict)
+        return _compile_leaf(node.field or None, node.value, strict)
+    if isinstance(node, ConditionValueExpression):
+        return _compile_leaf(None, node.value, strict)
+    if node is None:
+        return _not_supported("a condition that names no detection of the rule")
+    return _not_supported(f"a condition of type {type(node).__name__}")
 
-    # Any other node never matches (a keyword list, an unresolved identifier).
-    return _Shape(_never, _tri_never, ("never",), frozenset())
+
+def _unread_detection(rule: SigmaRule) -> str | None:
+    """What is said of a rule whose detection did not parse.
+
+    ``None`` for a document with neither a log source nor a detection: a
+    corpus's own metadata and configuration files are no rules.
+    """
+    if _logsource(rule) == ("", "", ""):
+        return None
+    errors = list(getattr(rule, "errors", None) or [])
+    named = f" ({type(errors[-1]).__name__})" if errors else ""
+    return f"a detection that cannot be read{named}"
 
 
 class _CompiledRule:
@@ -544,6 +785,9 @@ class _CompiledRule:
             # scan reached.
             parsed = getattr(self.rule.detection, "parsed_condition", None) or []
             if not self.rule.detection or not parsed:
+                unread = _unread_detection(self.rule)
+                if unread is not None:
+                    return _not_supported(unread)
                 return _Shape(_never, _tri_never, ("never",), frozenset())
         except Exception as exc:  # noqa: BLE001 — raised where the evaluation reaches it
             return _Shape(_raiser(exc), _tri_raiser(exc), ("error", id(self)), None, True)
@@ -579,8 +823,9 @@ class _CompiledRule:
             needs, key = None, ("broken", id(self))
         paths = frozenset().union(*(s.path_fields for s in shapes))
         tested = frozenset().union(*(s.tested for s in shapes))
+        unsupported = frozenset().union(*(s.unsupported for s in shapes))
         tri = _tri_or([s.tri for s in shapes])
-        return _Shape(any_condition, tri, key, needs, broken, paths, tested)
+        return _Shape(any_condition, tri, key, needs, broken, paths, tested, unsupported)
 
 
 def _prepared(event: dict[str, Any]) -> tuple[tuple[str, str], ...]:
@@ -603,9 +848,15 @@ class SigmaMemoryEvaluator:
             strict: True for exact match (anchored regex), False for search (substring).
 
         Returns:
-            Matched-fields dict on hit, otherwise None.
+            Matched-fields dict on hit, otherwise None. A rule with a part the
+            engine cannot evaluate hits only where it is true whatever that
+            part says.
         """
-        return self._compiled.shape(strict).matcher(_Event(_prepared(event)))
+        shape = self._compiled.shape(strict)
+        read = _Event(_prepared(event))
+        if shape.unsupported and shape.tri(read) is not True:
+            return None
+        return shape.matcher(read)
 
 
 @dataclass
@@ -626,6 +877,12 @@ class SigmaScan:
     name only). ``no_events_of`` counts, per logsource the events never are
     (``category``, or ``service:<name>`` / ``product:<name>`` for a rule
     declaring no category), the rules not evaluated for want of such events.
+
+    ``not_evaluated`` holds each rule the engine could not evaluate, with why:
+    one that did not fire and was left undecided by a part the engine does not
+    evaluate, one that raised, and one that is no rule over single events. A
+    rule decided whatever that part says is a hit or a negative like any other,
+    and one that stays unknown whatever it says is ``not_evaluable``.
     """
 
     hits: list[tuple[int, SigmaRule, dict[str, str]]] = field(default_factory=list)
@@ -634,6 +891,7 @@ class SigmaScan:
     filtered: int = 0
     not_evaluable: dict[int, list[tuple[int, tuple[str, ...]]]] = field(default_factory=dict)
     no_events_of: dict[str, int] = field(default_factory=dict)
+    not_evaluated: list[tuple[Any, tuple[str, ...]]] = field(default_factory=list)
 
 
 @dataclass
@@ -820,12 +1078,28 @@ class SigmaLayer:
 
     def __init__(self, collection: SigmaCollection) -> None:
         self._collection = collection
-        # Filter out SigmaCorrelationRule; we only evaluate SigmaRule
+        # Only a SigmaRule is evaluated: a correlation rule counts or orders
+        # the matches of others over time, which a scan of single events
+        # cannot. Each scan names those it left out.
         self._evaluators: list[tuple[SigmaRule, SigmaMemoryEvaluator]] = [
             (rule, SigmaMemoryEvaluator(rule))
             for rule in collection.rules
             if isinstance(rule, SigmaRule)
         ]
+        self._other_kinds: list[tuple[Any, tuple[str, ...]]] = [
+            (
+                rule,
+                (
+                    "a correlation of other rules"
+                    if isinstance(rule, SigmaCorrelationRule)
+                    else f"a rule of type {type(rule).__name__}",
+                ),
+            )
+            for rule in collection.rules
+            if not isinstance(rule, SigmaRule)
+        ]
+        # The rule files that could not be read, each ``{"file", "error"}``.
+        self.files_not_loaded: list[dict[str, str]] = []
         # Platform filter telemetry.
         self._filtered_count: int = 0
         # Rules that raised while being evaluated. A corpus is third-party data
@@ -959,7 +1233,7 @@ class SigmaLayer:
             if gid in unprovided or not any(compatible[m] for m in group.members):
                 continue
             candidates: Iterable[int]
-            if group.needs is None:
+            if group.needs is None or group.shape.unsupported:
                 candidates = every
             elif len(group.needs) == 1:
                 (only,) = group.needs
@@ -974,6 +1248,16 @@ class SigmaLayer:
                     continue
                 out.evaluations += 1
                 try:
+                    if group.shape.unsupported:
+                        # Decided in three-valued logic alone, on every event:
+                        # the part not evaluated is neither true nor false.
+                        state = tri(read)
+                        if state is True:
+                            result = matcher(read) or {}
+                            break
+                        if state is None:
+                            unknown.setdefault(gid, []).append(position)
+                        continue
                     res = matcher(read)
                     # A two-valued match on a collected event is a hit only
                     # where the condition is true, not merely unknown.
@@ -986,7 +1270,7 @@ class SigmaLayer:
                     result = res
                     break  # Each rule fires at most once per event batch.
             results[gid] = result
-            if result is None and not group.shape.broken:
+            if result is None and not group.shape.broken and not group.shape.unsupported:
                 for position in every:
                     read = prepared[position]
                     if read.context is None or not fits(gid, read):
@@ -994,6 +1278,15 @@ class SigmaLayer:
                     out.evaluations += 1
                     if tri(read) is None:
                         unknown.setdefault(gid, []).append(position)
+        # The undecided rules an unsupported part leaves open on some event; one
+        # that only fields not collected leave open is listed with those fields.
+        left_open: set[int] = set()
+        for gid, undecided in unknown.items():
+            shape = plan.groups[gid].shape
+            if shape.unsupported and results.get(gid) is None:
+                out.evaluations += len(undecided)
+                if not all(_undecided_by_fields(shape.tri, prepared[at]) for at in undecided):
+                    left_open.add(gid)
         for position, (rule, _evaluator) in enumerate(self._evaluators):
             if not compatible[position]:
                 out.filtered += 1
@@ -1006,15 +1299,21 @@ class SigmaLayer:
             result = results.get(gid)
             if isinstance(result, BaseException):
                 out.rule_errors += 1
+                out.not_evaluated.append((rule, (f"an error ({type(result).__name__})",)))
                 logger.debug("SigmaLayer: rule %s could not be evaluated (%s).", rule.id, result)
             elif result is not None:
                 out.hits.append((position, rule, dict(result)))
+            elif gid in left_open:
+                why = tuple(sorted(plan.groups[gid].shape.unsupported))
+                out.not_evaluated.append((rule, why))
             else:
                 shape = plan.groups[gid].shape
                 for at in unknown.get(gid, ()):
                     out.not_evaluable.setdefault(origin[at], []).append(
                         (position, _unknown_fields(shape, prepared[at]))
                     )
+        if prepared:
+            out.not_evaluated.extend(self._other_kinds)
         return out
 
     def _match(
@@ -1051,6 +1350,7 @@ class SigmaLayer:
             else list(rules_dir.rglob("*.yml")) + list(rules_dir.rglob("*.yaml"))
         )
         loaded = 0
+        unread: list[dict[str, str]] = []
         for yf in yaml_files:
             try:
                 rule_col = SigmaCollection.from_yaml(
@@ -1060,6 +1360,8 @@ class SigmaLayer:
                 loaded += 1
             except Exception as e:
                 logger.debug("SigmaLayer: Failed to parse %s: %s", yf, e)
+                said = host_paths_masked(f"{type(e).__name__}: {e}")
+                unread.append({"file": yf.relative_to(rules_dir).as_posix(), "error": said})
 
         collection = SigmaCollection(
             init_rules=all_rules  # type: ignore[arg-type]
@@ -1071,7 +1373,9 @@ class SigmaLayer:
             loaded,
             rules_dir,
         )
-        return cls(collection)
+        layer = cls(collection)
+        layer.files_not_loaded = unread
+        return layer
 
     @classmethod
     def from_default_rules(cls) -> SigmaLayer:
@@ -1222,6 +1526,13 @@ NOT_EVALUABLE = (
     "not evaluable: these rules test a field the sandbox did not collect for the event, "
     "or a path on an image the report names only by its file name (image path unknown); "
     "they neither fired nor were found false there, and their silence is not a negative"
+)
+
+
+# The note the tool's answer carries for the rules the engine could not evaluate.
+NOT_EVALUATED = (
+    "not evaluated: these rules hold a part this engine does not evaluate, or could not be "
+    "read, so they were neither matched nor found false; their silence is not a negative"
 )
 
 

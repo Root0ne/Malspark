@@ -86,6 +86,12 @@ describe("the signing rows become the one that applies", () => {
   it("reads present=no as a sentence rather than as prose about a key", () => {
     expect(signingSentence("present=no, subject=, issuer=")).toBe("Not signed");
     expect(signingSentence("present=yes, subject=Acme Ltd")).toBe("Carries a signature");
+    // A header the check could not walk whole gives no answer, with its reason.
+    expect(signingSentence("present=, reason=header cut short")).toBe("Not checked");
+    // A fat binary's own answer, not its last slice's.
+    expect(
+      signingSentence("present=yes, slices=cputype=7, offset=0, present=yes, cputype=12, present=no"),
+    ).toBe("Carries a signature");
   });
 
   it("keeps a signature a format nothing routed still reports", () => {

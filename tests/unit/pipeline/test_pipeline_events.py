@@ -20,6 +20,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from malspark.pipeline import events
 from malspark.pipeline.events import (
     AGENT_MESSAGE,
     REPORT_CHAR_LIMIT,
@@ -34,6 +35,7 @@ from malspark.pipeline.nodes import (
     make_stage_agent_node,
 )
 from malspark.schemas.isr_models import AgentISR, ClaimEvidence
+from tests.credential_shapes import password
 from tests.stages import ANALYSIS_STAGE, paper_profile
 
 
@@ -391,11 +393,31 @@ class TestProseTravelsWithTheMessage:
             speaker="static",
             role="analyst",
             text="headline",
-            report="x" * (REPORT_CHAR_LIMIT + 500),
+            report="word " * REPORT_CHAR_LIMIT,
         )
         message = rec.messages()[0]
-        assert len(message["report"]) == REPORT_CHAR_LIMIT
+        assert REPORT_CHAR_LIMIT - 10 < len(message["report"]) <= REPORT_CHAR_LIMIT
+        assert message["report"].endswith("…")
         assert message["report_truncated"] is True
+
+    def test_a_secret_on_the_cut_leaves_no_head_of_itself(self) -> None:
+        """Cut first, the head of a configured value is no longer the value the scrub knows."""
+        secret = password(28)
+        before = "word " * (REPORT_CHAR_LIMIT // 5 - 3)
+        rec = Recorder()
+        events.remember_secret_values([secret], scope="job")
+        try:
+            emit_agent_message(
+                rec,
+                speaker="static",
+                role="analyst",
+                text="headline",
+                report=f"{before}{secret} and more words after it",
+            )
+        finally:
+            events.forget_secret_values()
+        assert len(before) < REPORT_CHAR_LIMIT < len(before) + len(secret)
+        assert secret[:8] not in rec.messages()[0]["report"]
 
     def test_a_report_within_the_cap_is_not_flagged(self) -> None:
         rec = Recorder()

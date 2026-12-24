@@ -64,6 +64,7 @@ from malspark.llm.context_window import (
 from malspark.tools import pe_image
 from malspark.tools.errors import BAD_ARGUMENT, tool_error
 from malspark.tools.ioc_spans import string_iocs_with_spans
+from malspark.tools.strings import URL_MAY_END_EARLIER
 from malspark.utils.written_forms import (
     PACK_ESCAPES,
     pack_escaped,
@@ -872,6 +873,7 @@ def _indicators(shown: bytes, start: int) -> list[dict[str, Any]]:
             "value": pack_escaped(str(row["value"])),
             "offset": start + int(row["start"]),
             "encoding": "utf-16le" if row["width"] == 2 else "ascii",
+            **({"note": row["notes"]} if row["notes"] == URL_MAY_END_EARLIER else {}),
         }
         for row in rows
     ]

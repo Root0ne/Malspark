@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import importlib.util
 import stat
+import struct
 import sys
 from pathlib import Path
 from typing import Any
@@ -168,7 +169,10 @@ def test_the_line_states_the_program_and_its_carved_path(tmp_path: Path) -> None
     line = _line(result)
     child = _entry(result).structured["child"]
     assert "UPX unpacking: UPX NRV2B_LE32 (2), filter 0x26: " in line
-    assert f"the unpacked program is file carved_path {child['carved_path']}" in line
+    held = f"the program held in the file's UPX data is file carved_path {child['carved_path']}"
+    assert held in line
+    # The packed file starts at UPX's stub, so nothing is said against it.
+    assert "whether it runs this program is not shown" not in line
     assert "both adler32 checksums matched" in line
     assert f"sha256 {child['sha256']}" in line
 
@@ -192,11 +196,11 @@ def test_the_line_takes_only_the_room_the_other_lines_leave(tmp_path: Path) -> N
         len(whole)
         + 1
         + len(f"[{unpack.id}] UPX unpacking: ")
-        + len(f"the unpacked program is file carved_path {child}")
+        + len(f"the program held in the file's UPX data is file carved_path {child}")
     )
     fitted = render_pack(entries, room)
     assert fitted.startswith(whole)
-    assert fitted.endswith(f"the unpacked program is file carved_path {child}")
+    assert fitted.endswith(f"the program held in the file's UPX data is file carved_path {child}")
     # With room for the other lines alone, they stay as they are.
     tight = render_pack(entries, len(whole) + 5)
     assert tight.split("\n")[: len(whole.split("\n"))] == whole.split("\n")
@@ -208,6 +212,22 @@ def test_no_job_directory_is_one_entry_saying_so(tmp_path: Path) -> None:
     entry = _entry(result)
     assert not entry.ok
     assert _line(result).endswith(f"UPX unpacking: no: {triage_pack.UPX_NO_JOB}")
+
+
+def test_a_file_that_starts_elsewhere_is_not_said_to_run_the_program(tmp_path: Path) -> None:
+    """That the UPX data decodes does not show the file runs it: its start decides that."""
+    data = bytearray(su.build().data)
+    # The last section holds what UPX kept uncompressed, never its stub.
+    table = su.PE_OFFSET + 24 + 224
+    (last,) = struct.unpack_from("<I", data, table + 40 * 2 + 12)
+    struct.pack_into("<I", data, su.PE_OFFSET + 24 + 16, last)
+    result = _pack(_sample(tmp_path, bytes(data)), tmp_path)
+    entry = _entry(result).structured["packed_entry"]
+    assert entry["rva"] == hex(last)
+    assert entry["in_the_section_of_the_upx_data"] is False
+    line = _line(result)
+    assert f"; the file itself starts at {hex(last)}, in section " in line
+    assert line.endswith("whether it runs this program is not shown")
 
 
 def _renamed(data: bytes) -> bytes:

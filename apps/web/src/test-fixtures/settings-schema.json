@@ -13419,8 +13419,7 @@
        {
         "display_name": "apk",
         "formats": [
-         "apk",
-         "dex"
+         "apk"
         ],
         "id": "apk_info",
         "renderer": "apk_manifest"
@@ -13441,8 +13440,6 @@
          "7z",
          "bz2",
          "gz",
-         "iso",
-         "rar",
          "xz",
          "zip",
          "jar"

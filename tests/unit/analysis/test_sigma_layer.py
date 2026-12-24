@@ -532,10 +532,11 @@ class TestAnUnreadableRuleDoesNotSilenceTheCorpus:
 
         assert [m.rule_title for m in matches] == ["Suspicious Rundll32 Script Execution"]
 
-    def test_the_known_bad_shape_is_a_miss_and_not_an_error(self, tmp_rules_dir):
-        """``EmptySigmaDetections`` is the shape the 272 shipped rules take,
-        and it is now read with ``getattr`` rather than an attribute access —
-        so it evaluates to "no match" and never reaches the error counter."""
+    def test_the_known_bad_shape_is_named_and_not_an_error(self, tmp_rules_dir):
+        """``EmptySigmaDetections`` is the shape of a rule whose detection
+        does not parse, read with ``getattr`` rather than an attribute access:
+        it matches nothing, is named as not evaluated, and never reaches the
+        error counter."""
         _write_rule(tmp_rules_dir, "broken.yml", UNPARSABLE_RULE_CONTENT)
         layer = SigmaLayer.from_rules_dir(tmp_rules_dir)
 
@@ -545,6 +546,9 @@ class TestAnUnreadableRuleDoesNotSilenceTheCorpus:
         )
         assert layer.scan_events([RUNDLL32_EVENT], sample_platform="windows") == []
         assert layer.last_rule_errors == 0
+        ((rule, why),) = layer.scan([RUNDLL32_EVENT]).not_evaluated
+        assert rule.title == "Rule With No Usable Detection"
+        assert why[0].startswith("a detection that cannot be read")
 
     def test_a_rule_that_raises_is_counted_and_the_scan_carries_on(self, tmp_rules_dir):
         """The backstop for a shape nobody has seen yet. One rule raising must

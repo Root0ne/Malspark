@@ -533,7 +533,11 @@ def _o(**fields: Any) -> PackStep:
 
 
 def _shipped() -> tuple[PackStep, ...]:
-    from malspark.extractors.sample_identity import ARCHIVE_FILE_TYPES, DOCUMENT_FILE_TYPES
+    from malspark.extractors.sample_identity import (
+        ARCHIVE_FILE_TYPES,
+        DOCUMENT_FILE_TYPES,
+        UNLISTED_ARCHIVE_FILE_TYPES,
+    )
     from malspark.tools.emulated_strings import FLOSS_ADDRESS_SPACE_BYTES
 
     mib = 1024 * 1024
@@ -552,7 +556,9 @@ def _shipped() -> tuple[PackStep, ...]:
         _o(id="pe_info", formats=("pe",), renderer="pe_header", display_name="pe"),
         _o(id="elf_info", formats=("elf",), renderer="elf_header", display_name="elf"),
         _o(id="macho_info", formats=("mach-o",), renderer="macho_header", display_name="mach-o"),
-        _o(id="apk_info", formats=("apk", "dex"), renderer="apk_manifest", display_name="apk"),
+        # Only the formats the tool reads: a step whose tool cannot read the
+        # sample's format fails on every such sample, and reads as evidence lost.
+        _o(id="apk_info", formats=("apk",), renderer="apk_manifest", display_name="apk"),
         _o(
             id="document_info",
             formats=tuple(sorted(DOCUMENT_FILE_TYPES)),
@@ -561,7 +567,7 @@ def _shipped() -> tuple[PackStep, ...]:
         ),
         _o(
             id="archive_list",
-            formats=(*sorted(ARCHIVE_FILE_TYPES), "jar"),
+            formats=(*sorted(ARCHIVE_FILE_TYPES - UNLISTED_ARCHIVE_FILE_TYPES), "jar"),
             renderer="archive_listing",
             display_name="archive",
         ),
