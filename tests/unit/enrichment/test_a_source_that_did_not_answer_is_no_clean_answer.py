@@ -22,7 +22,7 @@ from malspark.enrichment import declared
 from malspark.enrichment.declared import EnrichmentSource, ReadySource, SourceAsker
 from malspark.enrichment.orchestrator import enrich_malware_report
 from malspark.enrichment.whois_client import WhoisClient, _find_first_autnum, _is_public_ip
-from malspark.reporting.models import MalwareReport, NetworkIP
+from malspark.reporting.models import MalwareReport, NetworkDomain, NetworkIP
 from malspark.reporting.renderers.markdown import _reputations
 from malspark.tools.errors import TOOL_FAILED, tool_error
 
@@ -257,6 +257,18 @@ def test_the_report_s_cell_names_the_source_beside_the_other_s_figure() -> None:
 def test_a_row_every_source_answered_about_is_stored_as_before() -> None:
     dumped = NetworkIP(address=PUBLIC).model_dump()
     assert not {"reputation_not_answered", "reputation_no_record", "asn_asked"} & set(dumped)
+
+
+@pytest.mark.parametrize(("model", "name"), [(NetworkDomain, "fqdn"), (NetworkIP, "address")])
+def test_the_named_sources_are_stored_as_the_array_they_are_read_from(
+    model: type[NetworkDomain | NetworkIP], name: str
+) -> None:
+    stored = {name: PUBLIC, "reputation_not_answered": ["a", "b"], "reputation_no_record": ["c"]}
+    dumped = model.model_validate(stored).model_dump(mode="json")
+    assert {key: dumped[key] for key in stored} == stored
+    fields = model.model_json_schema()["properties"]
+    for key in ("reputation_not_answered", "reputation_no_record"):
+        assert fields[key]["type"] == "array" and fields[key]["items"] == {"type": "string"}
 
 
 def test_the_stored_row_takes_what_a_silent_source_said_since() -> None:
