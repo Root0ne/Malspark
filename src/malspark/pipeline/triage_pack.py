@@ -142,7 +142,7 @@ from malspark.analysis.anti_analysis import (
 )
 from malspark.analysis.pcap_summary import conversation_line
 from malspark.analysis.technique_ids import technique_ids_in
-from malspark.core import platform_sources
+from malspark.core import cancellation, platform_sources
 from malspark.core.declared_reading import (
     FACTS_VERSION,
     consumer_kinds,
@@ -925,6 +925,7 @@ class _Pack:
             for early in starting.get("", ()):
                 self._start_early(early)
             for step in self.steps:
+                cancellation.check(f"before the triage pack's step {step.id}")
                 self._run_step(step)
                 for early in starting.get(step.id, ()):
                     self._start_early(early)
@@ -1117,6 +1118,7 @@ class _Pack:
         room for it beside the steps it names (``beside``), it runs in turn
         and the pack's facts say why.
         """
+        cancellation.check(f"before the triage pack's step {step.id}")
         if step.id in self._done or step.id in self._early:
             return
         if step.formats and self.routed not in step.formats:
@@ -1262,7 +1264,9 @@ class _Pack:
         if step.starts_after and step.id not in self.result.schedules:
             self.result.schedules[step.id] = "in turn"
         for at, values in enumerate(self._call_values(step)):
-            # Each file a step reads is a call of its own, started within the budget.
+            # Each file a step reads is a call of its own, started within the
+            # budget and only while the job goes on.
+            cancellation.check(f"before the triage pack's step {step.id}")
             spent = self._over_budget() if at else None
             if spent is not None:
                 self._record_not_run(step.called, shown, spent)

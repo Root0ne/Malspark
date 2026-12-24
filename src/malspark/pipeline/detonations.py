@@ -571,6 +571,36 @@ async def _detonate(container: Any, state: Any, step: str, record: DetonationRec
     )
 
 
+def _release(container: Any, record: DetonationRecord, done: threading.Event) -> None:
+    """Give up the claim on ``record`` and wake the steps waiting for it; again is nothing.
+
+    A record released before its turn came is given back: it goes, and its
+    requests are pending again, for a later step to carry out. Where the job
+    was cancelled no step will, and the record stays and says it was not run.
+    """
+    if done.is_set():
+        return
+    cancellation = getattr(container, "cancellation", None)
+    lock, flight = _claims(container)
+    with lock:
+        if record.running:
+            record.running = False
+            if cancellation is not None and cancellation.is_cancelled:
+                record.failure = record.failure or "not run: the job was cancelled before its turn"
+            else:
+                container.detonations[:] = [r for r in container.detonations if r is not record]
+        flight.pop(record.name, None)
+    done.set()
+
+
+async def _ended(container: Any, done: threading.Event) -> None:
+    """Wait until another step's detonation ended, or the job is cancelled (``JobCancelled``)."""
+    cancellation = getattr(container, "cancellation", None)
+    while not await asyncio.to_thread(done.wait, 0.5):
+        if cancellation is not None:
+            cancellation.check("while waiting for a detonation another step carries out")
+
+
 async def carry_out(
     container: Any,
     state: Any,
@@ -588,28 +618,36 @@ async def carry_out(
     detonation. The platform's reads of each report that came back
     (:func:`platform_reads`) are added to ``entries``. A detonation another
     step is carrying out is waited for, and added to ``waited`` once it
-    ended; its claimant returns it and its reads.
+    ended; its claimant returns it and its reads, and one its claimant gave
+    back is carried out here. Every claim is released when this ends, however
+    it ends, so no other step waits for one nobody carries out.
     """
     claimed, waiting = _claim(container, state, step)
     made: list[DetonationRecord] = []
-    lock, flight = _claims(container)
-    for record, done in claimed:
-        try:
-            await _detonate(container, state, step, record)
-            if record.reported:
-                record.platform_rows = platform_reads(container, record, step)
-        finally:
-            with lock:
-                flight.pop(record.name, None)
-            done.set()
-        made.append(record)
-        if entries is not None:
-            entries.extend(record.platform_rows)
+    try:
+        for record, done in claimed:
+            try:
+                await _detonate(container, state, step, record)
+                if record.reported:
+                    record.platform_rows = platform_reads(container, record, step)
+            finally:
+                _release(container, record, done)
+            made.append(record)
+            if entries is not None:
+                entries.extend(record.platform_rows)
+    finally:
+        for record, done in claimed:
+            _release(container, record, done)
+    given_back = False
     for name, done in waiting:
-        await asyncio.to_thread(done.wait)
+        await _ended(container, done)
         ended = next((r for r in container.detonations if r.name == name), None)
-        if ended is not None and waited is not None:
+        if ended is None:
+            given_back = True
+        elif waited is not None:
             waited.append(ended)
+    if given_back:
+        made.extend(await carry_out(container, state, step, entries, waited))
     return made
 
 
