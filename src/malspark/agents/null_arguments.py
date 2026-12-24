@@ -35,14 +35,22 @@ tool's transport does not send although the schema admits it
 ``tool_call_started`` event names both. A withheld field is never sent and is
 recorded as its default, exactly as a call that left it out is recorded. A
 call with neither is recorded as it always was.
+
+The same boundary reads an argument the tool's schema does not name. Where the
+schema says it takes others (``additionalProperties``), or does not list them
+all (:func:`_lists_its_arguments`), it is sent as the model wrote it.
+Otherwise it is not sent, and the call is not what the
+model asked for: the answer names it (:func:`not_sent_notice`) and the ledger
+entry keeps the arguments as the model wrote them (``LedgerEntry.args_raw``).
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache
 from typing import Any
 
@@ -68,11 +76,16 @@ class NullRules:
 
     ``dropped`` is the rule its argument model applies while it validates;
     ``withheld`` the optional top-level fields that admit ``null`` and whose
-    explicit ``null`` the tool's transport does not send.
+    explicit ``null`` the tool's transport does not send. ``takes_others`` says
+    an argument the tool's schema does not name is sent, and ``hidden`` names
+    the ones taken out of the model the tool is offered with, which the
+    platform fills and no call may.
     """
 
     dropped: NullRule | None = None
     withheld: frozenset[str] = frozenset()
+    takes_others: bool = False
+    hidden: frozenset[str] = frozenset()
 
     def __bool__(self) -> bool:
         return bool(self.dropped) or bool(self.withheld)
@@ -82,15 +95,19 @@ class NullRules:
 class CallNulls:
     """The fields of one call whose ``null`` was dropped or withheld, by path segments.
 
-    Made only by the boundary (:func:`noting_class`): no tool call's arguments,
+    ``unsent`` names the arguments the tool's schema does not name and that were not sent,
+    and ``written`` is then the call's arguments as the model wrote them. Made
+    only by the boundary (:func:`noting_class`): no tool call's arguments,
     which are JSON, can hold one.
     """
 
     dropped: tuple[Path, ...] = ()
     withheld: tuple[Path, ...] = ()
+    unsent: tuple[str, ...] = ()
+    written: str | None = None
 
     def __bool__(self) -> bool:
-        return bool(self.dropped) or bool(self.withheld)
+        return bool(self.dropped) or bool(self.withheld) or bool(self.unsent)
 
 
 NO_NULLS = CallNulls()
@@ -189,6 +206,21 @@ class _Compiler:
         return rule
 
 
+# Where a schema states arguments beside its ``properties``: in alternatives, in
+# parts put together, or by a pattern of their names.
+_NAMED_ELSEWHERE = ("oneOf", "anyOf", "allOf", "patternProperties")
+
+
+def _lists_its_arguments(schema: Mapping[str, Any]) -> bool:
+    """Whether ``schema`` names in its ``properties`` every argument it says anything of."""
+    properties = schema.get("properties")
+    return (
+        isinstance(properties, Mapping)
+        and bool(properties)
+        and not any(schema.get(key) for key in _NAMED_ELSEWHERE)
+    )
+
+
 def schema_rules(schema: Any, *, withholds_admitted_nulls: bool = False) -> NullRules:
     """The rules for a tool whose arguments a JSON object schema declares.
 
@@ -197,9 +229,16 @@ def schema_rules(schema: Any, *, withholds_admitted_nulls: bool = False) -> Null
     """
     if not isinstance(schema, Mapping):
         return NullRules()
+    # A schema that lists its arguments and is silent on others leaves open
+    # whether the server reads one, and most servers ignore one without a word.
+    # One that does not list them is no measure of what the model wrote.
+    others = schema.get("additionalProperties")
+    takes_others = others is not False and (
+        others is True or isinstance(others, Mapping) or not _lists_its_arguments(schema)
+    )
     properties = schema.get("properties")
     if not isinstance(properties, Mapping):
-        return NullRules()
+        return NullRules(takes_others=takes_others)
     compiler = _Compiler(schema)
     dropped = compiler._properties_rule(schema, properties, {})
     withheld: frozenset[str] = frozenset()
@@ -211,7 +250,7 @@ def schema_rules(schema: Any, *, withholds_admitted_nulls: bool = False) -> Null
             for name, field in properties.items()
             if name not in needed and admits_null(field)
         )
-    return NullRules(dropped or None, withheld)
+    return NullRules(dropped or None, withheld, takes_others)
 
 
 def params_rules(params: Sequence[Mapping[str, Any]]) -> NullRules:
@@ -263,6 +302,74 @@ def _drop(
                     kept = dict(args)
                 kept[name] = inner
     return args if kept is None else kept
+
+
+# How much of a call's arguments as the model wrote them an entry keeps, and
+# how many names the notice under its answer lists.
+_WRITTEN_CHARS = 4_000
+_NAMES_LISTED = 8
+
+
+def undeclared_arguments(
+    args: Any, parsed: Any, model: Any
+) -> tuple[dict[str, Any], tuple[str, ...]]:
+    """``(sent, unsent)``: the arguments of a call that ``model`` does not name.
+
+    ``args`` is the call as the model wrote it and ``parsed`` what validation
+    kept of it. An argument the tool's schema admits without naming is to be
+    sent as written; not one the platform fills itself, nor one named as a
+    keyword of the tool's own call, which could not reach the server.
+    """
+    from malspark.agents.server_names import _call_keywords, server_names
+
+    fields = getattr(model, "model_fields", None)
+    if not isinstance(args, dict) or not isinstance(fields, dict):
+        return {}, ()
+    named = {*fields, *server_names(model)}
+    held = parsed if isinstance(parsed, dict) else {}
+    others = [name for name in args if name not in named and name not in held]
+    rules = rules_of(model)
+    sent = {
+        name: args[name]
+        for name in others
+        if rules.takes_others and name not in rules.hidden and name not in _call_keywords()
+    }
+    return sent, tuple(str(name) for name in others if name not in sent)
+
+
+def as_written(args: Any) -> str:
+    """A call's arguments as the model wrote them, as JSON held to a bound that is said."""
+    try:
+        text = json.dumps(args, ensure_ascii=False, default=str)
+    except (TypeError, ValueError, RecursionError):
+        text = str(args)
+    if len(text) <= _WRITTEN_CHARS:
+        return text
+    return f"{text[:_WRITTEN_CHARS]} [{len(text) - _WRITTEN_CHARS} more characters]"
+
+
+def not_sent_notice(tool: str, unsent: Sequence[str], accepted: Sequence[str]) -> str:
+    """What stands under the answer to a call that named arguments ``tool``'s schema does not.
+
+    The names are the model's own text and the server's, so only a plain
+    identifier is written; the rest are counted.
+    """
+    if not unsent:
+        return ""
+    from malspark.agents.output_shortening import is_plain_name
+
+    def listed(names: Sequence[str]) -> str:
+        plain = [f"`{name}`" for name in names if is_plain_name(name)][:_NAMES_LISTED]
+        left = len(names) - len(plain)
+        if left:
+            plain.append(f"{left} more" if plain else f"{left} argument(s)")
+        return ", ".join(plain)
+
+    names = f"Its schema names {listed(accepted) if accepted else 'no arguments'}."
+    return (
+        f"\n\nNot sent: {listed(unsent)}. {tool} was called without it: its schema does not "
+        f"name it. {names}"
+    )
 
 
 def call_nulls(args: Any, rules: NullRules, model: Any = None) -> CallNulls:
@@ -320,18 +427,20 @@ def argument_model(name: str, fields: Mapping[str, Any], rules: NullRules) -> An
     model = create_model(  # type: ignore[call-overload]
         name, __config__=config, __validators__=validators(rules.dropped) or None, **fields
     )
-    if rules:
+    if rules or rules.takes_others or rules.hidden:
         model.__malspark_null_rules__ = rules  # type: ignore[attr-defined]  # RULES_ATTRIBUTE
     return model
 
 
 def without_fields(rules: NullRules, hidden: Sequence[str]) -> NullRules:
     """``rules`` for a model with the top-level fields ``hidden`` taken out of it."""
-    if not hidden or not rules:
+    if not hidden:
         return rules
     gone = set(hidden)
     dropped = {k: v for k, v in (rules.dropped or {}).items() if k not in gone}
-    return NullRules(dropped or None, rules.withheld - gone)
+    return NullRules(
+        dropped or None, rules.withheld - gone, rules.takes_others, rules.hidden | gone
+    )
 
 
 def rules_of(model: Any) -> NullRules:
@@ -342,22 +451,37 @@ def rules_of(model: Any) -> NullRules:
 
 @cache
 def noting_class(base: type) -> type:
-    """``base``, naming the nulls of each call its argument model's rules find.
+    """``base``, naming what each call holds that its tool is not sent.
 
     The boundary of every recorded tool (``agents.evidence_recorder``). The
     arguments are validated exactly as before; what changes is that the
     :class:`CallNulls` read off the call as the model wrote it are handed to
     the tool's own function under :data:`DROPPED_KEY`, which takes them off
-    before anything reads the call.
+    before anything reads the call, and that an argument the tool's schema
+    admits without naming goes with the ones it names
+    (:func:`undeclared_arguments`).
     """
 
     class _NotesUnsetNulls(base):  # type: ignore[misc, valid-type]
         def _parse_input(self, tool_input: Any, tool_call_id: Any) -> Any:
             found = call_nulls(tool_input, rules_of(self.args_schema), self.args_schema)
             parsed = super()._parse_input(tool_input, tool_call_id)
-            if isinstance(parsed, dict):
-                parsed = {**parsed, DROPPED_KEY: found}
-            return parsed
+            return self._with_the_rest(tool_input, parsed, found)
+
+        def _with_the_rest(self, tool_input: Any, parsed: Any, found: CallNulls) -> Any:
+            if not isinstance(parsed, dict):
+                return parsed
+            sent, unsent = undeclared_arguments(tool_input, parsed, self.args_schema)
+            if unsent:
+                found = replace(found, unsent=unsent, written=as_written(tool_input))
+            return {**parsed, **sent, DROPPED_KEY: found}
+
+        def _to_args_and_kwargs(self, tool_input: Any, tool_call_id: Any) -> Any:
+            args, kwargs = super()._to_args_and_kwargs(tool_input, tool_call_id)
+            # A tool that declares no argument is handed none, unparsed.
+            if not args and not kwargs and isinstance(tool_input, dict) and tool_input:
+                kwargs = self._with_the_rest(tool_input, {}, NO_NULLS)
+            return args, kwargs
 
     _NotesUnsetNulls.__name__ = _NotesUnsetNulls.__qualname__ = f"{base.__name__}NotingNulls"
     return _NotesUnsetNulls
@@ -375,7 +499,8 @@ def take_call_nulls(kwargs: dict[str, Any], rules: NullRules) -> CallNulls:
         return NO_NULLS
     del kwargs[DROPPED_KEY]
     withheld = tuple(p for p in found.withheld if len(p) == 1 and p[0] in rules.withheld)
-    return CallNulls(found.dropped, withheld) if found.dropped or withheld else NO_NULLS
+    kept = replace(found, withheld=withheld)
+    return kept if kept else NO_NULLS
 
 
 @contextmanager

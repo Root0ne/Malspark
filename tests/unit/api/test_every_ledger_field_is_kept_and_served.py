@@ -1,6 +1,6 @@
 """Every field a ledger entry carries is stored on its row and served back.
 
-``LedgerEntry`` has 35 fields. Each one goes into the row ``_evidence_row``
+``LedgerEntry`` has 36 fields. Each one goes into the row ``_evidence_row``
 builds and comes out of ``GET /jobs/{id}/evidence`` unchanged; the entry's
 ``id`` is the row's ``entry_id``. A row written before the seven newest
 columns existed reads with those seven absent, never as false or empty, and
@@ -42,7 +42,7 @@ _SEVEN = (
 
 
 def _full_entry() -> LedgerEntry:
-    """An entry where every one of the 35 fields holds a value other than its default."""
+    """An entry where every one of the 36 fields holds a value other than its default."""
     return LedgerEntry(
         id="ev_0042",
         stage="verdict",
@@ -55,6 +55,7 @@ def _full_entry() -> LedgerEntry:
         error="the server stopped answering",
         remediation="ask for a smaller function",
         output="int main(void) { return 0; }",
+        embedded_text="[embedded text]\nwords",
         structured={"lines": 1},
         function_ranges={"0x401000": [["0x401000", "0x401020"]]},
         truncated=True,
@@ -85,8 +86,8 @@ def _full_entry() -> LedgerEntry:
     )
 
 
-def test_the_entry_has_the_thirty_five_fields_the_round_trip_walks():
-    assert len(LedgerEntry.model_fields) == 35
+def test_the_entry_has_the_thirty_six_fields_the_round_trip_walks():
+    assert len(LedgerEntry.model_fields) == 36
     for name in _SEVEN:
         assert name in LedgerEntry.model_fields
 

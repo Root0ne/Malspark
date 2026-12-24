@@ -301,8 +301,8 @@ server registry puts on every toolkit it opens, so a bound a tool server's
 answer hit is counted where the run summary reads.
 
 **What the model is told about it.** A shortened answer carries one sentence
-for the model: the key the arithmetic is under, that an identical call returns
-the identical shortened answer, and this tool's own arguments that reach what
+for the model: the key the arithmetic is under, that an identical call
+is shortened again, to the room there is then, and this tool's own arguments that reach what
 was left out — `limit`, `offset` and `pattern` for `strings`, nothing at all
 for a tool that offers no such argument, which the sentence then says. The
 arguments are read off the schema the tool offered
@@ -325,6 +325,21 @@ width of the widest sentence those bounds allow, so a server declaring two
 hundred long parameters cannot shrink the budget its own answer is shortened
 into. An answer no guardrail saw — an in-process tool's — is not shortened at
 all and carries no notice.
+
+**What stands beside an answer's text.** A tool server may answer with more
+than text. Its own text is the answer: whether the call failed and what the
+answer holds as a structure are read from it alone. The text of an embedded
+resource is shown under it, below a line naming the resource, and is filed in
+a field of its own, `embedded_text`; `output` holds the answer's own text. A
+check that asks what the answer is reads `output`. One that searches what was
+read reads both, each embedded text by itself, as the document or the listing it
+is. The report and the console print the embedded text with the answer. The byte
+budget counts both texts. A link, an image or a sound is one
+line under the answer naming its type, MIME type and size, which is no part of
+the entry. All of that takes the room the text leaves of the call's limit; what
+does not fit is counted and said to the model, and the answer is kept whole
+where the job has a store. An answer with no text of its own is what is embedded in it, else
+its structured object as JSON (`agents.answer_blocks`).
 
 **How complete an answer is.** A page of rows read as the whole is how a short
 or empty page becomes "none". Every tool answer the recorder hands a model

@@ -1,12 +1,11 @@
 """A stdio MCP server closed from another task than the one that opened it is gone.
 
-A registry closes a toolkit in a task of its own on the loop that opened it,
-so anyio refuses to exit the transport's cancel scope from there ("Attempted to
-exit cancel scope in a different task than it was entered in"). That refusal
-is task-group bookkeeping: the stack's exits still run, the stdio transport
-still closes the server's stdin, waits, and terminates a server that does not
-exit, and nothing is left running. These open a stub stdio server, close it
-from a different task, and look for its process; the log line says the same.
+A registry closes a toolkit in a task of its own on the loop that opened it.
+The connection is closed by the task that owns it (``agents.connection_owner``)
+whoever asks: the stdio transport closes the server's stdin, waits, and
+terminates a server that does not exit, and nothing is left running. These open
+a stub stdio server, close it from a different task, and look for its process;
+a close that went right has nothing to say in the log.
 """
 
 from __future__ import annotations
@@ -20,7 +19,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from mcp import StdioServerParameters
 
-from malspark.agents import mcp_client
+from malspark.agents import connection_owner, mcp_client
 from malspark.agents.mcp_client import MCPLangChainToolkit
 from tests.unit._process_table import running
 
@@ -61,7 +60,10 @@ def test_the_server_process_is_gone_after_a_close_from_another_task(
         await asyncio.create_task(toolkit.initialize())
         pid = int(pidfile.read_text())
         before = _running(pid)
-        with patch.object(mcp_client, "logger", log):
+        with (
+            patch.object(mcp_client, "logger", log),
+            patch.object(connection_owner, "logger", log),
+        ):
             await asyncio.create_task(toolkit.cleanup())
         left = [
             t.get_coro().__qualname__
@@ -76,15 +78,7 @@ def test_the_server_process_is_gone_after_a_close_from_another_task(
         assert before is True
         assert _running(pid) is False
         assert left == []
-        said = [call.args[0] % call.args[1:] for call in log.info.call_args_list]
-        assert any(
-            line.startswith(
-                "MCP connection closed from a different task than the one that opened it; "
-                "anyio reported 'Attempted to exit cancel scope in a different task"
-            )
-            and line.endswith("the transport's own shutdown still ran, so nothing is left open.")
-            for line in said
-        ), said
+        log.info.assert_not_called()
         log.warning.assert_not_called()
     finally:
         if _running(pid):

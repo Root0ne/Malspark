@@ -53,6 +53,7 @@ from malspark.agents.base_agent import (
     _turn_key,
     counted_window_tokens,
     describe_exception_for_log,
+    is_a_finished_answer,
     is_model_turn,
     is_the_graph_s_step_stop,
     limit_text,
@@ -1657,13 +1658,13 @@ def technique_question_head(reports_text: str, verdict: str, carried: Sequence[s
 def question_evidence(ledger: Iterable[Any], corpus: Any = None) -> dict[str, QuestionEvidence]:
     """Each ledger entry as the technique question shows it, keyed by its lower-cased id.
 
-    The output as stored, in its own case; where the byte budget blanked it,
+    The answer as stored, in its own case; where the byte budget blanked it,
     the run's search copy, which is lower-cased and says so. An entry the
     ledger records as trimmed is marked incomplete. A repeat is shown as the
     entry that holds its answer (``repeated_of``, followed to its end), never
     as the guard's note. Never raises.
     """
-    from malspark.schemas.evidence import repeat_holders
+    from malspark.schemas.evidence import read_text, repeat_holders
 
     ledger = list(ledger or ())
     shown: dict[str, QuestionEvidence] = {}
@@ -1671,7 +1672,7 @@ def question_evidence(ledger: Iterable[Any], corpus: Any = None) -> dict[str, Qu
         written = str(getattr(entry, "id", "") or "").strip()
         if not written:
             continue
-        text = str(getattr(entry, "output", "") or "")
+        text = read_text(entry)
         lowered = False
         if not text and corpus is not None:
             try:
@@ -3325,9 +3326,9 @@ class JudgeAgent(BudgetMeter):
         Deliberately *not* routed through the shared agent loop, unlike the
         analysts'. The judge enters its toolkits with a plain ``await`` on
         whichever loop the graph node is running — see
-        ``_initialize_mcp_client`` above — so that is the loop that owns the
-        exit stacks, and handing the close to a different one is exactly how
-        anyio's "cancel scope in a different task" error is produced.
+        ``_initialize_mcp_client`` above — so that is the loop the tasks that
+        own the connections run on, and a close carried out on a different one
+        would wait on futures that are not its own.
 
         Without this, every mediation round that failed to initialise left
         another ``threatintel-mcp`` subprocess running: the guard on the
@@ -3677,6 +3678,18 @@ class JudgeAgent(BudgetMeter):
                 try:
                     async for snapshot in snapshots:
                         latest.update(snapshot)
+                        written = list(latest.get("messages") or [])
+                        if written and is_a_finished_answer(written[-1]):
+                            # The judge has written its reasoning: its cost is
+                            # counted and no stop has anything left to stop.
+                            if spend_meter is not None:
+                                spend_meter.note_loop(
+                                    spend_key,
+                                    written[len(messages) :],
+                                    self._model_label() or model_name_of(self.llm),
+                                )
+                            continue
+                        repeats.turn_passed()
                         if repeats.ending_the_loop():
                             ended["repeats"] = True
                             break
@@ -3850,6 +3863,7 @@ class JudgeAgent(BudgetMeter):
             self._close_input_loop(budget, list(latest.get("messages") or [])[len(messages) :])
             # In a ``finally`` for the reason the analysts' loop uses one: a
             # mediation that timed out still made the calls it made.
+            recorder.close()
             self._keep_the_loop_s_entries(recorder.entries)
             self._offered_after_clear = []
             self.loop_budget = None

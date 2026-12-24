@@ -38,6 +38,8 @@ import hashlib
 import math
 import threading
 import time
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -95,9 +97,25 @@ REMOTE_TRANSPORTS = frozenset({"http", "streamable-http", "sse"})
 _CACHE: dict[tuple[str, str, str], tuple[str, float]] = {}
 
 
+@dataclass(frozen=True)
+class _Staged:
+    """What was staged to one server for one job, for the server to be sent it again."""
+
+    source: str
+    digest: str
+    path: str
+    stagings: list[dict[str, Any]] | None
+
+
+# ``(job_id, server_key) -> what was staged``, for a server that is attached
+# again within the job (:func:`stage_again`). Forgotten with the job's paths.
+_STAGED: dict[tuple[str, str], _Staged] = {}
+
+
 def clear_cache() -> None:
     """Forget every staged path. For tests and for a server that restarted."""
     _CACHE.clear()
+    _STAGED.clear()
 
 
 def forget_job(job_id: str) -> int:
@@ -109,6 +127,8 @@ def forget_job(job_id: str) -> int:
     stale = [key for key in _CACHE if key[0] == str(job_id)]
     for key in stale:
         _CACHE.pop(key, None)
+    for staged in [key for key in _STAGED if key[0] == str(job_id)]:
+        _STAGED.pop(staged, None)
     return len(stale)
 
 
@@ -218,6 +238,8 @@ def _check(result: Any) -> None:
 
 async def _call(handle: Any, name: str, **kwargs: Any) -> Any:
     """Invoke one tool on an open handle by name."""
+    if isinstance(handle, _Asked):
+        return await handle.ask(name, kwargs)
     for tool in handle.tools():
         if str(getattr(tool, "name", "")) == name:
             return await tool.ainvoke(kwargs)
@@ -292,7 +314,62 @@ async def stage_sample(
         return None
     logger.info("staged sample %s to '%s' at %s for job %s.", digest[:12], server_key, path, job_id)
     _CACHE[(job_id, server_key, digest)] = (path, time.monotonic())
+    _STAGED[(str(job_id), server_key)] = _Staged(sample_path, digest, path, stagings)
     return path
+
+
+class _Asked:
+    """A handle's server as the upload calls it, each tool asked by the attach itself."""
+
+    def __init__(self, handle: Any, ask: Callable[[str, dict[str, Any]], Awaitable[Any]]) -> None:
+        self.ask = ask
+        self.config = getattr(handle, "config", None)
+
+
+async def stage_again(
+    job_id: str,
+    server_key: str,
+    handle: Any,
+    ask: Callable[[str, dict[str, Any]], Awaitable[Any]],
+) -> tuple[str, str] | None:
+    """Upload the job's sample again to a server that was attached again: its old path and its new.
+
+    ``None`` where nothing was staged there. The path trusted until now is
+    forgotten first: the server that comes back may not hold the file. The
+    agents' tools are pinned to the old path, so a server that answers with
+    another one is said. Written to the job's record of uploads as the first
+    one was. Raises with what went wrong.
+    """
+    staged = _STAGED.get((str(job_id), server_key))
+    if staged is None:
+        return None
+    _CACHE.pop((job_id, server_key, staged.digest), None)
+    source = Path(staged.source)
+    blob = await asyncio.to_thread(source.read_bytes)
+    asked = _Asked(handle, ask)
+    sent = _note_staging(staged.stagings, server_key, asked)
+    try:
+        if CHUNKED_TOOLS[0] in planned_calls(len(blob), set(handle.all_tool_names())):
+            path = await _stage_chunked(asked, source.name, blob, staged.digest)
+        else:
+            path = await _stage_single(asked, source.name, blob, staged.digest)
+        if not path:
+            raise ValueError("the server returned no path")
+    except BaseException:
+        _mark_staging(sent, done=False)
+        raise
+    _mark_staging(sent, done=True)
+    _CACHE[(job_id, server_key, staged.digest)] = (path, time.monotonic())
+    _STAGED[(str(job_id), server_key)] = replace(staged, path=path)
+    if path != staged.path:
+        logger.warning(
+            "'%s' was attached again and holds the sample at %s, not at %s, which the tools "
+            "bound before name.",
+            server_key,
+            path,
+            staged.path,
+        )
+    return staged.path, path
 
 
 async def _stage_single(handle: Any, filename: str, blob: bytes, digest: str) -> str | None:

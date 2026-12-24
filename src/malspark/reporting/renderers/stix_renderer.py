@@ -49,7 +49,8 @@ from malspark.agents._indicator_denylists import (
     whole_value_in,
     whole_value_starts,
 )
-from malspark.agents.run_evidence_corpus import read_of_entry as _read_of_entry
+from malspark.agents.answer_blocks import read_apart, texts_in
+from malspark.agents.run_evidence_corpus import read_apart_of_entry
 from malspark.analysis.corroboration import support_sentence
 from malspark.analysis.technique_ids import written_technique_id
 from malspark.core.builtin_declarations import OBSERVING_KINDS
@@ -8553,11 +8554,13 @@ def _entry_text(entry: Any, corpus: Any) -> str:
     """What the run saw of one entry, as text a value is found whole in.
 
     The corpus's read of it, which the evidence byte budget never blanks,
-    else its stored answer; and its structured answer. An answer written as
-    JSON is read for its strings (:func:`_written_strings`), so a path the
-    answer escaped (``C:\\\\Temp``) is read as the path it is.
+    else its stored answer; each text that stood beside the answer, by itself;
+    and its structured answer. A text written as JSON is read for its strings
+    (:func:`_written_strings`), so a path it escaped (``C:\\\\Temp``) is read
+    as the path it is.
     """
-    parts = [_written_strings(_read_answer(entry, corpus))]
+    answer, beside = _read_answer(entry, corpus)
+    parts = [_written_strings(text) for text in (answer, *read_apart(beside))]
     structured = getattr(entry, "structured", None)
     if structured is not None:
         parts.append("\n".join(_leaves(structured)))
@@ -8634,73 +8637,92 @@ def _recorded_text(
     A tool the platform does not know to watch the sample (one that declares no
     kind) is not known to number processes as the listing does: its row is left
     out only where the listing places its process outside the tree. An answer
-    that is no record (prose, a decoder's text) is read whole.
+    that is no record (prose, a decoder's text) is read whole. A text that stood
+    beside the answer is read by the same rules, apart from it.
     """
     from malspark.analysis.detonation_reads import later_detonation_name
 
     watches = kind in _WATCHING_KINDS
     structured = getattr(entry, "structured", None)
     args = getattr(entry, "args", None)
-    said = _read_answer(entry, corpus)
+    said, beside = _read_answer(entry, corpus)
     records: list[Any] = [] if structured is None else [structured]
     prose = ""
     try:
         records.append(json.loads(said))
     except (ValueError, RecursionError):
         prose = _written_strings(said)
-    section = next(
-        (
-            str(held.get("section") or "")
-            for held in (*records, args)
-            if isinstance(held, Mapping) and held.get("section")
-        ),
-        "",
-    )
-    strict = kind in _PROCESS_ROW_KINDS or (watches and section in _PROCESS_ROW_SECTIONS)
+
+    def _by_process(*stating: Any) -> bool:
+        # Whether a row must name its process: the kind's rule, or that of the
+        # section the first of these states.
+        sections = (held.get("section") for held in stating if isinstance(held, Mapping))
+        section = next((str(named) for named in sections if named), "")
+        return kind in _PROCESS_ROW_KINDS or (watches and section in _PROCESS_ROW_SECTIONS)
+
+    strict = _by_process(*records, args)
+    own = bool(records)
+    read = [(record, strict) for record in records]
+    # A text that stands beside the answer is read as an answer of its own, by
+    # its own section where it states one.
+    apart: list[str] = []
+    for text in texts_in(beside):
+        try:
+            document = json.loads(text)
+        except (ValueError, RecursionError):
+            apart.append(_written_strings(text))
+            continue
+        read.append((document, _by_process(document, *records, args)))
     marks = [name] if (name := later_detonation_name(entry)) else []
     leaves: list[str] = []
     left: dict[str, list[str]] = {}
-    # Each value with whether the row it stands in counts: ``None`` before any
-    # row names a process, and the reason (:data:`LEFT_OUT`) once one is left out.
-    stack: list[tuple[Any, bool | str | None]] = [(record, None) for record in reversed(records)]
-    while stack:
-        value, counts = stack.pop()
-        if isinstance(value, Mapping):
-            if not isinstance(counts, str):
-                stated = _row_is_the_sample_s(value, placer, marks, watches)
-                counts = counts if stated is None else stated
-                if watches and _only_looked(value):
-                    counts = LEFT_ACT
-            made = value.get("pids")
-            if watches and isinstance(made, Mapping):
-                # The names an answer lists, with the processes that made each beside them.
-                stack.extend(
-                    (str(name), placer.is_the_sample_s({"pids": _listed(pids)}, marks))
-                    for name, pids in reversed(list(made.items()))
-                )
-                value = {key: _less(item, made) for key, item in value.items() if key != "pids"}
-            for key, item in reversed(list(value.items())):
-                if watches and str(key).lower().replace("_", "") in _COMMAND_KEYS:
-                    why = counts if isinstance(counts, str) else LEFT_COMMAND
-                    stack.append((item, LEFT_OTHER if counts is False else why))
-                    continue
-                stack.append((item, counts))
-                stack.append((str(key), counts))
-        elif isinstance(value, list | tuple):
-            stack.extend((item, counts) for item in reversed(value))
-        elif value is not None and not isinstance(value, bool):
-            if isinstance(counts, str):
-                left.setdefault(counts, []).append(_as_read(value))
-            elif counts or (counts is None and not strict):
-                leaves.append(_as_read(value))
-            else:
-                why = LEFT_UNNAMED if counts is None else LEFT_OTHER
-                left.setdefault(why, []).append(_as_read(value))
+    for record, must_name in read:
+        # Each value with whether the row it stands in counts: ``None`` before any
+        # row names a process, and the reason (:data:`LEFT_OUT`) once one is left out.
+        stack: list[tuple[Any, bool | str | None]] = [(record, None)]
+        while stack:
+            value, counts = stack.pop()
+            if isinstance(value, Mapping):
+                if not isinstance(counts, str):
+                    stated = _row_is_the_sample_s(value, placer, marks, watches)
+                    counts = counts if stated is None else stated
+                    if watches and _only_looked(value):
+                        counts = LEFT_ACT
+                made = value.get("pids")
+                if watches and isinstance(made, Mapping):
+                    # The names an answer lists, with the processes that made each beside them.
+                    stack.extend(
+                        (str(name), placer.is_the_sample_s({"pids": _listed(pids)}, marks))
+                        for name, pids in reversed(list(made.items()))
+                    )
+                    value = {key: _less(item, made) for key, item in value.items() if key != "pids"}
+                for key, item in reversed(list(value.items())):
+                    if watches and str(key).lower().replace("_", "") in _COMMAND_KEYS:
+                        why = counts if isinstance(counts, str) else LEFT_COMMAND
+                        stack.append((item, LEFT_OTHER if counts is False else why))
+                        continue
+                    stack.append((item, counts))
+                    stack.append((str(key), counts))
+            elif isinstance(value, list | tuple):
+                stack.extend((item, counts) for item in reversed(value))
+            elif value is not None and not isinstance(value, bool):
+                if isinstance(counts, str):
+                    left.setdefault(counts, []).append(_as_read(value))
+                elif counts or (counts is None and not must_name):
+                    leaves.append(_as_read(value))
+                else:
+                    why = LEFT_UNNAMED if counts is None else LEFT_OTHER
+                    left.setdefault(why, []).append(_as_read(value))
     # A watcher's answer that states no rows cannot be placed: its record is read instead.
-    if prose and not (watches and (strict or records)):
+    if prose and not (watches and (strict or own)):
         leaves.append(prose)
-    elif prose and not records:
+    elif prose and not own:
         left.setdefault(LEFT_UNREAD, []).append(prose)
+    # No record holds what a text beside the answer says.
+    if watches and strict and apart:
+        left.setdefault(LEFT_UNREAD, []).extend(apart)
+    else:
+        leaves.extend(apart)
     return "\n".join(leaves), {why: "\n".join(held) for why, held in left.items()}
 
 
@@ -8813,15 +8835,20 @@ def _made_by(process: Any) -> dict[str, Any]:
     return {"pids": [text]} if text.isdigit() else {"process": text}
 
 
-def _read_answer(entry: Any, corpus: Any) -> str:
-    """An entry's answer as the run saw it: the corpus's read of it, else its stored one."""
-    read = ""
+def _read_answer(entry: Any, corpus: Any) -> tuple[str, str]:
+    """An entry's answer as the run saw it and what stood beside it, read apart: the corpus's
+    read of each, else the stored one."""
+    read, beside = "", ""
     if corpus is not None:
         try:
-            read = _read_of_entry(corpus, str(entry.id))
+            answer, beside = read_apart_of_entry(corpus, str(entry.id))
+            read = "\n".join(answer)
         except Exception:  # noqa: BLE001 — the stored answer is read instead
-            read = ""
-    return read or str(getattr(entry, "output", "") or "")
+            read, beside = "", ""
+    return (
+        read or str(getattr(entry, "output", "") or ""),
+        beside or str(getattr(entry, "embedded_text", "") or ""),
+    )
 
 
 def _written_strings(text: str) -> str:

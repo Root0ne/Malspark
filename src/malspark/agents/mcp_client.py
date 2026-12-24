@@ -13,19 +13,24 @@ supported:
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
-from collections.abc import Callable, Mapping, Sequence
-from contextlib import suppress
+import re
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from contextlib import AsyncExitStack, suppress
+from contextvars import ContextVar
 from datetime import timedelta
 from typing import Any, cast
 
+from anyio import BrokenResourceError, ClosedResourceError, EndOfStream
 from anyio.abc import ObjectReceiveStream
 from langchain_core.tools import BaseTool
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from pydantic import Field, ValidationError
 
+from malspark.agents.answer_blocks import AnswerParts, answer_parts, held_beside, held_text
 from malspark.agents.argument_schema import (
     PLAIN_TYPES,
     UnusableSchema,
@@ -34,7 +39,9 @@ from malspark.agents.argument_schema import (
     plain_type,
 )
 from malspark.agents.argument_schema import annotation as argument_annotation
+from malspark.agents.connection_owner import ConnectionOwner
 from malspark.agents.null_arguments import NullRules, argument_model, schema_rules
+from malspark.agents.request_streams import EndableRequests
 from malspark.agents.server_names import ServerNamedTool, field_names, to_server_names
 from malspark.core.logger import logger
 from malspark.llm.context_window import note_call_began
@@ -253,6 +260,61 @@ async def _cancel_at_the_server(session: Any, request_id: Any, reason: str) -> N
         logger.debug("the cancellation of request %s was not sent (%s).", request_id, exc)
 
 
+# What a call that met the end of its server's connection says beside the
+# failure: what the next call finds, and what it does not find any more.
+_CONNECTION_ENDED = (
+    "The server's process or connection ended; the next call to this server connects again. "
+    "What was open or changed on the old connection may be gone. This call may or may not have "
+    "been carried out: check before repeating one that changes something"
+)
+# And what a call says that found no connection and could not open one.
+_NOT_SENT = "This call was not sent; the next call to this server tries to connect again"
+
+
+def _end_the_waiting_calls(session: Any) -> None:
+    """Answer every request still waiting on ``session`` as the end of its connection.
+
+    The library answers them itself when the other side closed the stream, and
+    leaves them waiting when the session is closed from here. A test pins the
+    private name this reads to the installed version.
+    """
+    from mcp import types
+
+    error = types.ErrorData(code=types.CONNECTION_CLOSED, message="Connection closed")
+    for request_id, waiting in list(getattr(session, "_response_streams", {}).items()):
+        with suppress(Exception):
+            waiting.send_nowait(types.JSONRPCError(jsonrpc="2.0", id=request_id, error=error))
+
+
+class ServerGone(ConnectionError):
+    """A server whose connection ended and that could not be connected again."""
+
+
+# The answer the client library writes for itself when a server no longer holds
+# the session a request names: its own positive code, which no server's answer
+# carries (a JSON-RPC error code is negative).
+SESSION_TERMINATED = 32600
+
+
+def _session_unusable(exc: BaseException) -> bool:
+    """Whether ``exc`` says the session itself is over, not only the call that met it."""
+    if isinstance(exc, (ClosedResourceError, BrokenResourceError)):
+        return True
+    return getattr(getattr(exc, "error", None), "code", None) == SESSION_TERMINATED
+
+
+def _retrieved(task: asyncio.Task[None]) -> None:
+    """Read a finished attach's failure, so one no caller waited for is not logged as lost."""
+    if not task.cancelled():
+        task.exception()
+
+
+# The toolkit whose connection the running task is attaching again. A call the
+# attach makes itself (opening the sample on the new connection) goes to that
+# connection; every other call waits until the attach is done.
+_ATTACHING: ContextVar[Any] = ContextVar("malspark_attaching_toolkit", default=None)
+
+
 # The record the SDK's stdio reader logs, with a traceback, for each stdout line
 # that is not a protocol message. Every stdio connection is opened by the
 # toolkit below, whose read stream states those lines itself
@@ -325,7 +387,95 @@ def _where_it_fails(error: ValidationError) -> str:
     return "; ".join(sorted(failed))
 
 
-class _ProtocolLinesOnly(ObjectReceiveStream[Any]):
+_SURROGATE = re.compile("[\ud800-\udfff]")
+
+
+def _without_lone_surrogates(line: Any) -> str | None:
+    """``line`` with each lone surrogate replaced, when it is a protocol message but for them.
+
+    A string in a sample can hold half of a UTF-16 pair, and a server that
+    writes it as an escape (``"\\ud800"``) writes JSON that names no
+    character. The whole line is read as one JSON object that claims to be a
+    protocol message, or not at all: no message is read out of surrounding
+    text. ``None`` for any other line, one without a lone surrogate included.
+    Linear in ``line``.
+    """
+    if isinstance(line, (bytes, bytearray)):
+        line = bytes(line).decode("utf-8", "replace")
+    if not isinstance(line, str) or "\\u" not in line:
+        return None
+    try:
+        value = json.loads(line)
+        if not isinstance(value, dict) or "jsonrpc" not in value:
+            return None
+        written = json.dumps(value, ensure_ascii=False)
+    except (ValueError, RecursionError):
+        return None
+    cleaned, replaced = _SURROGATE.subn("\ufffd", written)
+    return cleaned if replaced else None
+
+
+class _Messages(ObjectReceiveStream[Any]):
+    """A transport's read stream as the session reads it.
+
+    Two things are kept about it whatever the transport. A message whose only
+    fault is a lone surrogate is read with U+FFFD in its place, and that is
+    logged: left out, the answer it carries would be lost and its call would
+    wait out its clock. And whether the stream ended (``ended``), which is how
+    a server whose process or connection is gone is known.
+    """
+
+    def __init__(self, inner: Any, server: str) -> None:
+        self._inner = inner
+        self._server = server
+        self.ended = False
+        self.replaced = 0
+
+    async def receive(self) -> Any:
+        return self._read_again(await self._next())
+
+    async def _next(self) -> Any:
+        try:
+            return await self._inner.receive()
+        except (EndOfStream, ClosedResourceError, BrokenResourceError):
+            self.ended = True
+            raise
+
+    def _read_again(self, item: Any) -> Any:
+        """``item``, or the message a line whose only fault is a lone surrogate holds.
+
+        A line that is still no valid message without them comes back as what
+        failed its validation then.
+        """
+        if not isinstance(item, ValidationError):
+            return item
+        details = item.errors(include_url=False)
+        if not details or details[0].get("type") != "json_invalid":
+            return item
+        cleaned = _without_lone_surrogates(details[0].get("input"))
+        if cleaned is None:
+            return item
+        from mcp import types
+        from mcp.shared.message import SessionMessage
+
+        try:
+            message = types.JSONRPCMessage.model_validate_json(cleaned)
+        except ValidationError as exc:
+            return exc
+        self.replaced += 1
+        if self.replaced == 1:
+            logger.warning(
+                "MCP server %r sent a message with half of a UTF-16 pair in it, which is no "
+                "character; it was read with U+FFFD in its place, as every later one is.",
+                self._server,
+            )
+        return SessionMessage(message)
+
+    async def aclose(self) -> None:
+        await self._inner.aclose()
+
+
+class _ProtocolLinesOnly(_Messages):
     """A stdio transport's read stream, with each stdout line that is not a protocol message
     stated and left out.
 
@@ -353,8 +503,7 @@ class _ProtocolLinesOnly(ObjectReceiveStream[Any]):
     """
 
     def __init__(self, inner: Any, server: str) -> None:
-        self._inner = inner
-        self._server = server
+        super().__init__(inner, server)
         self.noise = 0
         self.invalid = 0
         self.recovered = 0
@@ -364,7 +513,7 @@ class _ProtocolLinesOnly(ObjectReceiveStream[Any]):
 
     async def receive(self) -> Any:
         while True:
-            item = await self._inner.receive()
+            item = self._read_again(await self._next())
             if not isinstance(item, ValidationError):
                 return item
             details = item.errors(include_url=False)
@@ -401,9 +550,6 @@ class _ProtocolLinesOnly(ObjectReceiveStream[Any]):
                 "progress output belong on stderr.",
                 self._server,
             )
-
-    async def aclose(self) -> None:
-        await self._inner.aclose()
 
 
 def served_info(info: Any) -> dict[str, str]:
@@ -461,7 +607,20 @@ class MCPLangChainToolkit:
         # clocks are longer (``ServerHandle``), each call still held to its own.
         self.http_read_timeout = float(http_read_timeout)
         self.session: ClientSession | None = None
-        self._exit_stack: Any = None
+        # The open connection's read stream, whichever transport it is, and the
+        # requests of a streamable-HTTP one.
+        self._incoming: _Messages | None = None
+        self._requests: EndableRequests | None = None
+        # Whether the connection is over and the tools built on it are still
+        # bound: ended by the server, or not connected again when that was
+        # tried. What connects it again is the handle's, which also knows what
+        # was open on the old connection; ``None`` for a toolkit on its own and
+        # for a handle that is closed, whose next call says the session is
+        # not open.
+        self._lost = False
+        self.attach_again: Callable[[], Awaitable[None]] | None = None
+        self._attaching: asyncio.Task[None] | None = None
+        self._connection: ConnectionOwner | None = None
         self._tools: list[BaseTool] = []
         self._output_guardrail = output_guardrail
         # Zero is the ordinary case and means "ask the budget below". A
@@ -528,78 +687,20 @@ class MCPLangChainToolkit:
         can never reopen and the open connection is neither abandoned nor
         doubled.
         """
-        from contextlib import AsyncExitStack
-
-        if self._exit_stack is not None:
+        if self._connection is not None:
             raise RuntimeError(
                 f"MCP server {self._server_name()!r} is already connected or connecting; a "
                 "second initialize() is refused. Call cleanup() before connecting again."
             )
-        self._exit_stack = AsyncExitStack()
-
-        # The session's wait for an answer's next bytes, named only where it
-        # is not the library's own, so every other session opens as before.
-        waits: dict[str, Any] = (
-            {"sse_read_timeout": self.http_read_timeout}
-            if self.http_read_timeout != HTTP_READ_TIMEOUT_SECONDS
-            else {}
-        )
         try:
-            if self.transport in ("http", "streamable-http"):
-                from mcp.client.streamable_http import streamablehttp_client
-
-                logger.info("Connecting to MCP server over streamable-http: %s", self._host_label())
-                streams = await self._exit_stack.enter_async_context(
-                    streamablehttp_client(self.http_url, headers=self.http_headers, **waits)
-                )
-                # streamablehttp_client yields (read, write, get_session_id).
-                read, write = streams[0], streams[1]
-            elif self.transport == "sse":
-                from mcp.client.sse import sse_client
-
-                logger.info("Connecting to MCP server over SSE: %s", self._host_label())
-                read, write = await self._exit_stack.enter_async_context(
-                    sse_client(self.http_url, headers=self.http_headers, **waits)
-                )
-            else:
-                if self.server_params is None:
-                    raise ValueError("stdio transport requires server_params (command/args).")
-                from malspark.core.settings_masking import masked_args
-
-                logger.info(
-                    "Connecting to MCP server over stdio: %s %s",
-                    self.server_params.command,
-                    masked_args(list(self.server_params.args or [])),
-                )
-                # A line of the server's stdout that is not a protocol message
-                # is stated and left out rather than handed to the session, and
-                # the count is stated again when the connection closes.
-                _leave_out_the_per_line_record()
-                read, write = await self._exit_stack.enter_async_context(
-                    stdio_client(self.server_params)
-                )
-                self._stdout_lines = _ProtocolLinesOnly(read, self._server_name())
-                read = cast(Any, self._stdout_lines)
-            self.session = await self._exit_stack.enter_async_context(ClientSession(read, write))
-            initialized = await self.session.initialize()
-            served = getattr(initialized, "instructions", None)
-            self.server_instructions = served if isinstance(served, str) else ""
-            self.server_info = served_info(getattr(initialized, "serverInfo", None))
-
-            # Fetch available tools
-            response = await self.session.list_tools()
-            # The setup's answers are in. From here a stray line on the
-            # server's stdout is skipped, never read for a message: a tool's
-            # answer can echo text a sample's author wrote.
-            if self._stdout_lines is not None:
-                self._stdout_lines.reads_redraws = False
+            listed = await self._open_connection()
             # What the server declares of its tools, read before they are
             # built so their tags are the ones in force from the first attach.
-            self.served_tool_facts = self._served_tool_facts(response.tools)
-            self.derived_tool_facts, self.derived_closed = self._derived_readings(response.tools)
-            self.derived_program = self._program_readings(response.tools)
+            self.served_tool_facts = self._served_tool_facts(listed)
+            self.derived_tool_facts, self.derived_closed = self._derived_readings(listed)
+            self.derived_program = self._program_readings(listed)
             self._settle_categories()
-            for tool in response.tools:
+            for tool in listed:
                 lc_tool = self._create_langchain_tool(tool)
                 self._tools.append(lc_tool)
                 if self._keep_tool_definitions:
@@ -607,35 +708,309 @@ class MCPLangChainToolkit:
 
             logger.info(f"Successfully loaded {len(self._tools)} tools from MCP server.")
         except BaseException as e:
-            # ``BaseException``, not ``Exception``, and that distinction is the
-            # whole bug. ``mcp``'s streamable-http and stdio transports run in
-            # an anyio task group; when the transport child dies — a peer that
-            # accepts TCP and immediately closes, i.e. a stale port-forward —
-            # the group cancels its scope and delivers ``asyncio.CancelledError``
-            # into this coroutine. That is a ``BaseException``, so the old
-            # ``except Exception`` missed it entirely: nothing was logged and
-            # ``cleanup()`` never ran, leaking the exit stack and its transport
-            # tasks onto the process-wide agent loop on every single run.
-            #
-            # Cleanup is best-effort and must not mask the original failure:
-            # anyio raises ``RuntimeError: Attempted to exit cancel scope in a
-            # different task`` when the stack is closed from a task other than
-            # the one that entered it, and a cancelled scope is exactly when
-            # that happens.
-            #
-            # The cancellation is deliberately NOT converted to a typed error
-            # here. At this depth a hard-cap cancel (ours) and a transport-death
-            # cancel (theirs) are indistinguishable; swallowing the former would
-            # break the timeout contract in ``_run_coro_blocking``. The
-            # conversion belongs at the loop boundary, which can tell them apart.
-            logger.error(
-                "Failed to initialize MCP client (%s): %s",
-                type(e).__name__,
-                self._said(e) or "—",
-            )
-            with suppress(BaseException):
-                await self.cleanup()
+            await self._failed_to_connect(e)
             raise
+
+    async def reconnect(self) -> None:
+        """Connect to the server again beneath the tools already built.
+
+        For a connection that ended and was cleaned up. The tools stay the
+        objects the agents hold: each reads the session when it is called. A
+        tool the server no longer lists is named in the log, and its next call
+        is answered by the server.
+        """
+        if self._connection is not None:
+            raise RuntimeError(
+                f"MCP server {self._server_name()!r} is still connected; call cleanup() first."
+            )
+        try:
+            listed = {str(getattr(tool, "name", "")) for tool in await self._open_connection()}
+        except BaseException as e:
+            await self._failed_to_connect(e)
+            self._lost = True
+            raise
+        self._lost = False
+        missing = sorted({tool.name for tool in self._tools} - listed)
+        if missing:
+            logger.warning(
+                "MCP server %r was attached again and no longer lists %d tool(s) it listed "
+                "before: %s.",
+                self._server_name(),
+                len(missing),
+                ", ".join(missing),
+            )
+
+    async def _open_connection(self) -> list[Any]:
+        """Connect in a task that owns the connection until it is closed; the tools listed.
+
+        Every close goes through that task (``connection_owner``), so neither
+        the caller nor its other servers are tied to the end of this one.
+        """
+        self._connection = ConnectionOwner(self._connect, self._server_name())
+        return cast(list[Any], await self._connection.open())
+
+    async def _connect(self, stack: AsyncExitStack) -> list[Any]:
+        """Open the transport and the session on ``stack``, and the tools the server lists."""
+        # The session's wait for an answer's next bytes, named only where it
+        # is not the library's own, so every other session opens as before.
+        waits: dict[str, Any] = (
+            {"sse_read_timeout": self.http_read_timeout}
+            if self.http_read_timeout != HTTP_READ_TIMEOUT_SECONDS
+            else {}
+        )
+        if self.transport in ("http", "streamable-http"):
+            from mcp.client.streamable_http import streamablehttp_client
+
+            logger.info("Connecting to MCP server over streamable-http: %s", self._host_label())
+            # Each request's own connection can be closed, which is how a
+            # server that keeps no session learns that its caller went away.
+            self._requests = EndableRequests()
+            streams = await stack.enter_async_context(
+                streamablehttp_client(
+                    self.http_url,
+                    headers=self.http_headers,
+                    httpx_client_factory=self._requests.client,
+                    **waits,
+                )
+            )
+            # streamablehttp_client yields (read, write, get_session_id).
+            read, write = streams[0], streams[1]
+            self._requests.session_id = streams[2]
+            self._incoming = _Messages(read, self._server_name())
+        elif self.transport == "sse":
+            from mcp.client.sse import sse_client
+
+            logger.info("Connecting to MCP server over SSE: %s", self._host_label())
+            read, write = await stack.enter_async_context(
+                sse_client(self.http_url, headers=self.http_headers, **waits)
+            )
+            self._incoming = _Messages(read, self._server_name())
+        else:
+            if self.server_params is None:
+                raise ValueError("stdio transport requires server_params (command/args).")
+            from malspark.core.settings_masking import masked_args
+
+            logger.info(
+                "Connecting to MCP server over stdio: %s %s",
+                self.server_params.command,
+                masked_args(list(self.server_params.args or [])),
+            )
+            # A line of the server's stdout that is not a protocol message
+            # is stated and left out rather than handed to the session, and
+            # the count is stated again when the connection closes.
+            _leave_out_the_per_line_record()
+            read, write = await stack.enter_async_context(stdio_client(self.server_params))
+            self._incoming = self._stdout_lines = _ProtocolLinesOnly(read, self._server_name())
+        self.session = await stack.enter_async_context(
+            ClientSession(cast(Any, self._incoming), write)
+        )
+        # Before the session closes: a call still waiting on it is told, where
+        # the library would leave it to wait out its own time limit.
+        stack.callback(_end_the_waiting_calls, self.session)
+        self._keep_an_answer_past_its_schema(self.session)
+        initialized = await self.session.initialize()
+        served = getattr(initialized, "instructions", None)
+        self.server_instructions = served if isinstance(served, str) else ""
+        self.server_info = served_info(getattr(initialized, "serverInfo", None))
+
+        # Fetch available tools
+        listed = await self._listed_tools(self.session)
+        # The setup's answers are in. From here a stray line on the
+        # server's stdout is skipped, never read for a message: a tool's
+        # answer can echo text a sample's author wrote.
+        if self._stdout_lines is not None:
+            self._stdout_lines.reads_redraws = False
+        return listed
+
+    async def _failed_to_connect(self, e: BaseException) -> None:
+        """Say why a connection was not opened and clean up what it left.
+
+        Asked for a ``BaseException``, not an ``Exception``. ``mcp``'s
+        streamable-http and stdio transports run in an anyio task group; when
+        the transport child dies (a peer that accepts TCP and immediately
+        closes, such as a stale port-forward) the group cancels its scope and
+        delivers ``asyncio.CancelledError`` into the task that owns the
+        connection, which closes what it had opened and hands the cancellation
+        to the caller as it hands on any other failure.
+
+        Cleanup is best-effort and must not mask the original failure.
+
+        The cancellation is deliberately NOT converted to a typed error here.
+        At this depth a hard-cap cancel (ours) and a transport-death cancel
+        (theirs) are indistinguishable; swallowing the former would break the
+        timeout contract in ``_run_coro_blocking``. The conversion belongs at
+        the loop boundary, which can tell them apart.
+        """
+        logger.error(
+            "Failed to initialize MCP client (%s): %s",
+            type(e).__name__,
+            self._said(e) or "—",
+        )
+        with suppress(BaseException):
+            await self.cleanup()
+
+    async def _listed_tools(self, session: Any) -> list[Any]:
+        """Every tool the server lists, page after page.
+
+        A server may give its list in pages, each naming the next
+        (``nextCursor``). A cursor it already gave ends the list: a server
+        that names one page twice would otherwise be asked without end.
+        """
+        response = await session.list_tools()
+        listed = list(response.tools)
+        asked: set[str] = set()
+        cursor = getattr(response, "nextCursor", None)
+        while isinstance(cursor, str) and cursor:
+            if cursor in asked:
+                logger.warning(
+                    "MCP server %r named a page of its tool list twice; the %d tool(s) listed "
+                    "until then are attached.",
+                    self._server_name(),
+                    len(listed),
+                )
+                break
+            asked.add(cursor)
+            from mcp import types
+
+            response = await session.list_tools(params=types.PaginatedRequestParams(cursor=cursor))
+            listed.extend(response.tools)
+            cursor = getattr(response, "nextCursor", None)
+        return listed
+
+    def _keep_an_answer_past_its_schema(self, session: Any) -> None:
+        """Keep an answer that does not match the output schema its tool declares.
+
+        The client library checks an answer it already received against the
+        tool's ``outputSchema`` and raises where they do not match, and the
+        answer is lost with it. Here the mismatch is logged and the answer
+        goes on as the server gave it.
+        """
+        check = getattr(session, "_validate_tool_result", None)
+        if not callable(check):
+            logger.warning(
+                "MCP server %r: the client library's check of an answer against its tool's "
+                "output schema was not found; an answer that does not match one may be lost.",
+                self._server_name(),
+            )
+            return
+
+        async def checked(name: str, result: Any) -> None:
+            try:
+                await check(name, result)
+            except Exception as exc:  # noqa: BLE001 — the answer itself was received
+                logger.warning(
+                    "MCP server %r: the answer of %s is kept as it came, though it does not "
+                    "match the output schema the tool declares (%s).",
+                    self._server_name(),
+                    name,
+                    self._said(exc)[:300],
+                )
+
+        session._validate_tool_result = checked
+
+    def connection_lost(self) -> bool:
+        """Whether the connection the tools were built on is over and was not opened again."""
+        incoming, connection = self._incoming, self._connection
+        return self._lost or bool(
+            self.session is not None
+            and (
+                (incoming is not None and incoming.ended)
+                or (connection is not None and connection.ended)
+            )
+        )
+
+    async def _live_session(self) -> Any:
+        """The session a call goes to, on a connection opened again where the last one ended.
+
+        Every caller that finds the connection gone waits for the same attach,
+        and a caller that stops waiting leaves it to the others. A failed
+        attach fails the calls that waited for it, as a server that could not
+        be reached, and the next call tries again: the breaker bounds how
+        often. ``None`` where the toolkit is closed.
+        """
+        if _ATTACHING.get() is self:
+            return self.session
+        task = self._attaching
+        if task is None or task.done():
+            if self.attach_again is None or not self.connection_lost():
+                return self.session
+            task = asyncio.create_task(self._attach(self.attach_again))
+            task.add_done_callback(_retrieved)
+            self._attaching = task
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            if task.cancelled():
+                own = asyncio.current_task()
+                if own is None or not own.cancelling():
+                    raise ServerGone(
+                        "the connection was closed while it was opened again"
+                    ) from None
+            raise
+        return self.session
+
+    async def _attach(self, again: Callable[[], Awaitable[None]]) -> None:
+        """One attach of a lost connection, as a task of its own."""
+        _ATTACHING.set(self)
+        try:
+            await again()
+        except asyncio.CancelledError:
+            self._lost = True
+            raise
+        except Exception as exc:
+            self._lost = True
+            raise ServerGone(
+                "the server's connection ended and could not be opened again "
+                f"({type(exc).__name__}: {self._said(exc)})"
+            ) from exc
+
+    async def _stop_attaching(self) -> None:
+        """End an attach another task is still making, so it leaves nothing open. Never raises."""
+        task = self._attaching
+        if task is None or task.done() or task is asyncio.current_task():
+            return
+        task.cancel()
+        with suppress(BaseException):
+            await asyncio.wait([task], timeout=1.0)
+
+    async def ask(self, tool_name: str, args: dict[str, Any], timeout: float | None = None) -> str:
+        """One call on the open session for the platform itself, its answer whole.
+
+        What an attach asks of the server before any agent's call goes to it:
+        no breaker and no output limit. An answer the server marked as an
+        error comes back as the failure marker an agent's call would get.
+        """
+        session = self.session
+        if session is None:
+            raise ServerGone(f"{tool_name}: the server's session is not open")
+        timing: dict[str, Any] = (
+            {"read_timeout_seconds": timedelta(seconds=timeout)} if timeout else {}
+        )
+        requests, request_id = self._requests, next_request_id(session)
+        try:
+            result = await session.call_tool(tool_name, arguments=args, **timing)
+        except BaseException:
+            await self._abandon(session, requests, request_id, "the client gave up")
+            raise
+        parts = answer_parts(result.content, getattr(result, "structuredContent", None))
+        if result.isError:
+            return tool_error_marker(
+                "tool_returned_error", tool_name, detail=self._said_text(parts.whole().strip())
+            )
+        return parts.text
+
+    async def _abandon(
+        self, session: Any, requests: EndableRequests | None, request_id: Any, reason: str
+    ) -> None:
+        """End a request this client gave up on, at the server too. Never raises.
+
+        Its own connection is closed first, where it has one: a server that
+        keeps no session ends the work of a request whose connection closed
+        and cannot match the notice, which every other server is told by.
+        """
+        if requests is not None and request_id is not None:
+            requests.end(request_id)
+        await _cancel_at_the_server(session, request_id, reason)
 
     def _settle_categories(self) -> None:
         """The tags in force with what the server declared; those given where it cannot be read."""
@@ -738,19 +1113,30 @@ class MCPLangChainToolkit:
         answer the server marked as an error is raised with its words.
         ``timeout`` is how long the call waits for its answer.
         """
-        import json
+        from malspark.providers.server_guard import transport_failure
 
         def refused(constant: str) -> Any:
             raise ValueError(f"{tool_name}: the answer holds {constant}, which is no JSON value")
 
-        session = self.session
+        session = await self._live_session()
         if session is None:
             raise RuntimeError(f"{tool_name}: the server's session is not open")
+        requests = self._requests
         timing: dict[str, Any] = (
             {"read_timeout_seconds": timedelta(seconds=timeout)} if timeout else {}
         )
-        result = await session.call_tool(tool_name, arguments=args, **timing)
-        text = "\n".join(str(getattr(c, "text", "") or "") for c in result.content or [])
+        request_id = next_request_id(session)
+        try:
+            result = await session.call_tool(tool_name, arguments=args, **timing)
+        except asyncio.CancelledError:
+            await self._abandon(session, requests, request_id, "the caller stopped waiting")
+            raise
+        except Exception as exc:
+            self._note_unusable(session, exc)
+            if transport_failure(exc) is not None:
+                await self._abandon(session, requests, request_id, "the client gave up")
+            raise
+        text = held_text(result.content)
         if len(text) > DELIVERY_ANSWER_MAX_CHARS:
             raise ValueError(
                 f"{tool_name}: the answer is {len(text)} characters, past the "
@@ -765,8 +1151,13 @@ class MCPLangChainToolkit:
             return content
         raise ValueError(f"{tool_name}: the server answered nothing")
 
+    def _note_unusable(self, session: Any, exc: BaseException) -> None:
+        """Note that the connection is over when ``exc`` says so of the session still in use."""
+        if self.session is session and _session_unusable(exc):
+            self._lost = True
+
     async def cleanup(self) -> None:
-        """Close the MCP server connection. Total: never raises, safe to repeat.
+        """Close the MCP server connection. Never fails, safe to repeat, from any task.
 
         Teardown that can throw is teardown nobody calls, and this method had
         exactly one caller in the whole repository — its own failure branch in
@@ -774,39 +1165,26 @@ class MCPLangChainToolkit:
         which for stdio transports also meant the MCP server subprocess was
         never reaped. Now that ``ServiceContainer.aclose()`` drives this at the
         end of every job, it has to survive anything it meets: a cancelled
-        scope, a half-open socket, a loop that has moved on.
+        scope, a half-open socket, a loop that has moved on. Only the caller's
+        own cancellation goes on through it, and the task that owns the
+        connection then finishes the close by itself.
 
         The references are cleared even when the close fails, so a caller that
-        retries does not attempt to re-close a stack that is already unwinding.
+        retries does not attempt to re-close a connection already closing.
         """
-        stack, self._exit_stack, self.session = self._exit_stack, None, None
-        if stack is None:
+        await self._stop_attaching()
+        connection, self._connection, self.session = self._connection, None, None
+        self._incoming, self._requests, self._lost = None, None, False
+        if connection is None:
             return
         try:
-            await stack.aclose()
-        except RuntimeError as exc:
-            # anyio raises this when the stack is closed from a task other than
-            # the one that entered it — the ordinary case here, since a
-            # registry's close runs as a task of its own on the owning loop.
-            # The refusal is anyio's task-group bookkeeping, not the transport:
-            # the stack's exits still run, a stdio transport still closes the
-            # server's stdin, waits for it and terminates it if it does not
-            # exit, and no process or task is left behind
-            # (``tests/unit/agents/test_mcp_cleanup_from_another_task.py``).
-            if "cancel scope" in str(exc).lower():
-                logger.info(
-                    "MCP connection closed from a different task than the one that "
-                    "opened it; anyio reported %r, and the transport's own shutdown "
-                    "still ran, so nothing is left open.",
-                    str(exc),
-                )
-            else:
-                logger.warning("MCP cleanup failed (non-fatal): %s", exc)
-        except BaseException as exc:  # noqa: BLE001 — teardown must not propagate
+            await connection.close()
+        except Exception as exc:  # noqa: BLE001 — teardown must not propagate
             logger.warning("MCP cleanup failed (%s, non-fatal): %s", type(exc).__name__, exc or "—")
-        # After the close, whichever way it went. Lines a server writes once
-        # the session has stopped reading are neither read nor counted.
-        self._state_the_stray_stdout()
+        finally:
+            # After the close, whichever way it went. Lines a server writes once
+            # the session has stopped reading are neither read nor counted.
+            self._state_the_stray_stdout()
 
     def _host_label(self) -> str:
         """Where a network server is reached, as a log may name it: scheme, host and port.
@@ -1012,7 +1390,7 @@ class MCPLangChainToolkit:
         narrowing = narrowing_arguments(schema_props)
 
         async def arun_tool(**kwargs: Any) -> str:
-            if not self.session:
+            if not self.session and self.attach_again is None:
                 # Structured marker so the agent prompt can detect "no session"
                 # without parsing free-form text.
                 return tool_error_marker("mcp_session_inactive", tool_name)
@@ -1096,9 +1474,10 @@ class MCPLangChainToolkit:
         guard = self._guard
         settled = False
         try:
-            session = self.session
+            session = await self._live_session()
             if session is None:
                 return tool_error_marker("mcp_session_inactive", tool_name)
+            requests = self._requests
             deadline = guard.call_timeout(tool_name) if guard is not None else None
             # The client library answers a call past its deadline with its own
             # request-timeout error, which is a transport failure. Only named
@@ -1112,7 +1491,7 @@ class MCPLangChainToolkit:
             try:
                 result = await session.call_tool(tool_name, arguments=args, **timing)
             except asyncio.CancelledError:
-                await _cancel_at_the_server(session, request_id, "the caller stopped waiting")
+                await self._abandon(session, requests, request_id, "the caller stopped waiting")
                 # A long-running tool still at work when its caller stopped
                 # waiting is not a server that failed to answer.
                 if guard is not None and not settled and not long_running:
@@ -1126,10 +1505,17 @@ class MCPLangChainToolkit:
                     settled = True
                 raise
             except Exception as exc:
+                self._note_unusable(session, exc)
                 if transport_failure(exc) is not None:
-                    await _cancel_at_the_server(session, request_id, "the client gave up")
-                if long_running and guard is not None and not settled:
-                    # Its own deadline passed: the server was still working.
+                    await self._abandon(session, requests, request_id, "the client gave up")
+                if (
+                    long_running
+                    and guard is not None
+                    and not settled
+                    and not self.connection_lost()
+                ):
+                    # Its own deadline passed: the server was still working. A
+                    # server that ended under it did not answer, as for any call.
                     guard.abandoned(trial=trial)
                     settled = True
                 raise
@@ -1138,33 +1524,33 @@ class MCPLangChainToolkit:
                 settled = True
             from malspark.llm.context_window import output_limit
 
-            # One limit for the whole call: the text's guardrail, the structure
+            # One limit for the whole call: the text's guardrail, what stands
             # beside it and an error's detail are held to the same number.
             limit = output_limit(self._max_output_chars, self._context_budget)
+            content = getattr(result, "structuredContent", None)
+            # On a thread: writing out and shortening a five-megabyte answer is
+            # CPU-bound and synchronous, and this is a coroutine serving an agent.
+            parts = await asyncio.to_thread(answer_parts, result.content, content)
             if result.isError:
-                detail = "\n".join(
-                    str(getattr(c, "text", "") or "") for c in result.content or []
-                ).strip()
                 # The server's words, with any credential in a URL masked.
                 return await asyncio.to_thread(
                     lambda: self._held_error(
-                        "tool_returned_error", tool_name, self._said_text(detail), limit
+                        "tool_returned_error",
+                        tool_name,
+                        self._said_text(parts.whole().strip()),
+                        limit,
                     )
                 )
-            output = "\n".join(c.text for c in result.content if hasattr(c, "text"))
-            # On a thread: shortening a five-megabyte answer is CPU-bound
-            # and synchronous, and this is a coroutine serving an agent.
-            shown = await asyncio.to_thread(self._apply_output_guardrail, output, narrowing, limit)
+            shown = await asyncio.to_thread(self._held_answer, parts, narrowing, limit)
             # The server's own structured answer, when it gave one and it is no
             # larger than what the model could be shown, rides on the text to
             # the ledger; the text the model reads is unchanged. It is noted
             # for the call either way, so an entry that cannot keep it keeps a
             # reference to it whole (``schemas.evidence_spill``).
-            content = getattr(result, "structuredContent", None)
             from malspark.llm.context_window import note_answer_structure
 
             note_answer_structure(content)
-            if not isinstance(content, dict) or not content or limit <= 0:
+            if not content or limit <= 0:
                 return shown
             # Parsing the text and sizing the structure are CPU-bound too.
             return await asyncio.to_thread(with_structured_content, shown, content, limit)
@@ -1179,6 +1565,9 @@ class MCPLangChainToolkit:
                     guard.failed(reason, trial=trial)
                 settled = True
             said = self._said(exc)
+            if self.attach_again is not None and self.connection_lost():
+                after = _NOT_SENT if isinstance(exc, ServerGone) else _CONNECTION_ENDED
+                said = f"{said or 'no answer came'}. {after}"
             logger.warning("MCP tool '%s' raised %s: %s", tool_name, type(exc).__name__, said)
             from malspark.llm.context_window import output_limit
 
@@ -1211,6 +1600,24 @@ class MCPLangChainToolkit:
         from malspark.llm.context_window import output_limit
 
         return output_limit(self._max_output_chars, self._context_budget)
+
+    def _held_answer(self, parts: AnswerParts, narrowing: Sequence[str], limit: int) -> str:
+        """An answer's own text held to ``limit``, and what stands beside it to the room that leaves.
+
+        The text is held as an answer of that text alone is, so nothing beside
+        it costs it a character. What stands beside it is noted for the call
+        (``note_answer_beside``), and the recorder shows it under the text.
+        """
+        from malspark.agents.tool_fence import view_room
+        from malspark.llm.context_window import answer_was_cut, note_answer_beside
+
+        if limit <= 0 or not (parts.documents or parts.lines):
+            # Where there is no room at all, none of the answer is shown.
+            return self._apply_output_guardrail(parts.whole(), narrowing, limit)
+        shown = self._apply_output_guardrail(parts.text, narrowing, limit)
+        room = 0 if answer_was_cut() else limit - len(shown) - view_room(shown)
+        note_answer_beside(held_beside(parts, room))
+        return shown
 
     def _apply_output_guardrail(
         self, output: str, narrowing: Sequence[str] = (), limit: int | None = None

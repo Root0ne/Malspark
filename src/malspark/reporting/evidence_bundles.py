@@ -450,7 +450,9 @@ def _filter_tool_outputs(
     """The captured outputs a section is shown as items of their own.
 
     A batch's answer is not one of them: its functions are shown once each,
-    run-wide (:func:`function_table`).
+    run-wide (:func:`function_table`), and only what is embedded beside it
+    is an item here. ``output`` is an answer's own text, and the text embedded
+    beside it a key of its own, held only where there is one.
     """
     if not technical_evidence:
         return []
@@ -459,7 +461,9 @@ def _filter_tool_outputs(
         for o in outputs or []:
             name = str(o.get("tool_name", ""))
             if shown_to_section(section, o) or cited_undeclared_output(o, cited or set(), index):
-                if tool_kinds.function_parts(o):
+                batch = bool(tool_kinds.function_parts(o))
+                embedded = str(o.get("embedded_text") or "")
+                if batch and not embedded:
                     continue
                 picked.append(
                     {
@@ -467,7 +471,8 @@ def _filter_tool_outputs(
                         "symbol": str(o.get("symbol") or ""),
                         # Whole: the composer shares the section's window
                         # among the answers it shows (``ReportComposer._item_chars``).
-                        "output": str(o.get("output") or ""),
+                        "output": "" if batch else str(o.get("output") or ""),
+                        **({"embedded_text": embedded} if embedded else {}),
                     }
                 )
     return picked
@@ -1609,7 +1614,7 @@ def _value_holders(report: MalwareReport, wanted: frozenset[str]) -> dict[str, l
     their holders, never with the size of an answer, which the sample
     controls.
     """
-    from malspark.schemas.evidence import entry_ids_in, format_entry_id
+    from malspark.schemas.evidence import entry_ids_in, format_entry_id, read_text
 
     index = _index_of(report)
     held: dict[str, dict[str, None]] = {}
@@ -1632,7 +1637,7 @@ def _value_holders(report: MalwareReport, wanted: frozenset[str]) -> dict[str, l
             row = index.get(entry_id)
             tool = str(output.get("tool_name") or output.get("tool") or "")
             if row is not None and str(getattr(row, "tool", "")) == tool:
-                add(str(output.get("output") or ""), (entry_id,))
+                add(read_text(output), (entry_id,))
     for section in report.sections:
         # A question an analyst left open holds no value its entry answered.
         if is_open_question_section(section):
@@ -1702,6 +1707,7 @@ def _read_fingerprint(report: MalwareReport) -> int:
                         repr(output.get("seq")),
                         str(output.get("tool_name") or output.get("tool") or ""),
                         str(output.get("output") or ""),
+                        str(output.get("embedded_text") or ""),
                     )
                 )
             )

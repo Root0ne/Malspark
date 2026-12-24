@@ -80,7 +80,7 @@ from malspark.reporting.models import (
     TrafficMakers,
     UnplacedTraffic,
 )
-from malspark.schemas.evidence import build_entry, format_entry_id
+from malspark.schemas.evidence import build_entry, format_entry_id, read_text
 from malspark.schemas.sandbox_document import LINEAGE_KEY, joined_url, pid_of, signature_pids
 from malspark.schemas.sandbox_report import (
     ACTED_ON_KEY,
@@ -2288,7 +2288,7 @@ def tool_sightings(
         (
             entry.id,
             entry.tool,
-            " ".join([*_strings_in(entry.structured), str(entry.output or "")]).lower(),
+            " ".join([*_strings_in(entry.structured), read_text(entry)]).lower(),
             " ".join(_strings_in(entry.args)).lower(),
         )
         for entry in ledger or []

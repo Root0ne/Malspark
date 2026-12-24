@@ -64,13 +64,16 @@ _TIMED_OUT = frozenset(
 # timed out waiting for a response.
 _MCP_CONNECTION_CLOSED = -32000
 _MCP_REQUEST_TIMEOUT = 408
+# The library's own code, positive where a server's error codes are negative,
+# for a session the server says it no longer holds.
+_MCP_SESSION_TERMINATED = 32600
 
 
 def transport_failure(exc: BaseException) -> str | None:
     """What went wrong at the transport, in words, or ``None`` when the server answered.
 
     An ``McpError`` is the server's own answer unless its code is one of the
-    two the client library writes for itself when the transport fails. Never
+    three the client library writes for itself when the transport fails. Never
     raises; an exception it cannot read is not a transport failure.
     """
     try:
@@ -81,6 +84,8 @@ def transport_failure(exc: BaseException) -> str | None:
                 return "the connection to the server closed"
             if code == _MCP_REQUEST_TIMEOUT:
                 return "the server did not answer in time"
+            if code == _MCP_SESSION_TERMINATED:
+                return "the server no longer holds the session"
             return None
         if name in _TIMED_OUT or isinstance(exc, TimeoutError):
             return "the server did not answer in time"

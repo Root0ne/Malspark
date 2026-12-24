@@ -23,7 +23,7 @@ import contextlib
 import re
 import time
 from collections import Counter
-from collections.abc import Awaitable, Callable, Iterator, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from dataclasses import field as dataclass_field
@@ -164,6 +164,7 @@ from malspark.reporting.models import (
 )
 from malspark.reporting.round_clock import RoundClock, correction_held, round_clock
 from malspark.reporting.stated_host_values import with_held_in
+from malspark.schemas.evidence import read_text
 from malspark.utils.json_cleaner import safe_parse_json
 from malspark.utils.marked_cut import marked_cut
 from malspark.utils.written_forms import pack_escaped
@@ -762,10 +763,10 @@ def _bundle_text(
         lines.append("CAPTURED TOOL OUTPUT:")
         for t in tools:
             sym = f" [{quoted_value(str(t.get('symbol')))}]" if t.get("symbol") else ""
-            shown = _within_view(str(t.get("output", "") or ""), item_chars, _captured_view)
+            shown = _within_view(read_text(t), item_chars, _captured_view)
             lines.append(f"- {quoted_value(str(t.get('tool', '') or ''))}{sym}:")
             lines.append(shown)
-            lines.extend(_output_facts(str(t.get("output", "") or ""), item_chars)[0])
+            lines.extend(_output_facts(t, item_chars)[0])
         lines.append("")
     lines.extend(_function_lines(bundle, measuring=item_chars is not None and item_chars < 0))
     return "\n".join(lines)
@@ -845,19 +846,21 @@ def _lines_of(compared: list[tuple[str, tuple[int, ...]]]) -> list[str]:
 
 
 def _output_facts(
-    text: str, chars: int | None
+    answer: Mapping[str, Any], chars: int | None
 ) -> tuple[list[str], list[tuple[str, tuple[int, ...]]]]:
-    """The fact lines stated under a captured output, and what they state, within ``chars``.
+    """The fact lines stated under a captured answer, and what they state, within ``chars``.
 
     Stated only under an output :func:`_within_view` shows whole, and only
     when the output's view and the lines together fit the output's own share
     ``chars``: the lines are charged to that share, so a prompt measured with
     each output empty still holds them. ``None`` is a share with no bound.
-    Linear in the length of ``text``.
+    The code read is the answer's own; the text embedded beside it is shown
+    with it and takes its room. Linear in the length of both.
     """
+    text = read_text(answer)
     if chars is not None and (chars <= 0 or len(text) > chars):
         return [], []
-    compared = compared_values(text)
+    compared = compared_values(str(answer.get("output", "") or ""))
     lines = _lines_of(compared)
     if not lines:
         return [], []
@@ -885,7 +888,7 @@ def code_compared_values(bundle: dict[str, Any], item_chars: int | None) -> list
             for subject, values in compared_values(str(row.get("output", "") or ""))
         )
     for t in bundle.get("tool_outputs") or []:
-        _lines, compared = _output_facts(str(t.get("output", "") or ""), item_chars)
+        _lines, compared = _output_facts(t, item_chars)
         where = str(t.get("tool") or "") + (f" [{t['symbol']}]" if t.get("symbol") else "")
         found.extend(ComparedValues(where, subject, values) for subject, values in compared)
     return found

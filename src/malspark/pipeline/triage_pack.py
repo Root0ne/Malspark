@@ -147,7 +147,7 @@ from malspark.analysis.pcap_summary import (
     unread_said,
 )
 from malspark.analysis.technique_ids import technique_ids_in
-from malspark.core import platform_sources
+from malspark.core import cancellation, platform_sources
 from malspark.core.declared_reading import (
     FACTS_VERSION,
     consumer_kinds,
@@ -179,6 +179,7 @@ from malspark.core.reputation import (
     reputation_of,
 )
 from malspark.core.tool_declarations import PACK, ToolFacts, first, select
+from malspark.llm.context_window import NOTHING_BESIDE, Beside
 from malspark.pipeline.conditions import TriageFacts, pack_state, rule_match_hits
 from malspark.pipeline.sandbox_status import (
     OBSERVED,
@@ -193,6 +194,7 @@ from malspark.schemas.evidence import (
     ENTRY_ID_RE,
     LedgerEntry,
     apply_budget,
+    read_text,
 )
 from malspark.schemas.sandbox_document import LINEAGE_KEY
 from malspark.schemas.sandbox_document import place as report_place
@@ -669,6 +671,8 @@ class ServerAnswer:
     started_at: float = 0.0
     duration_ms: int = 0
     structured_content: dict[str, Any] | None = None
+    # What the answer holds beside ``output``, its own text (``agents.answer_blocks``).
+    beside: Beside = NOTHING_BESIDE
     # The files the call's answer named as written (the step's ``outputs``)
     # that the job's artefact store took in, each as an entry names it
     # (``Artefact.record``), and each it did not, with why.
@@ -931,6 +935,7 @@ class _Pack:
             for early in starting.get("", ()):
                 self._start_early(early)
             for step in self.steps:
+                cancellation.check(f"before the triage pack's step {step.id}")
                 self._run_step(step)
                 for early in starting.get(step.id, ()):
                     self._start_early(early)
@@ -1123,6 +1128,7 @@ class _Pack:
         room for it beside the steps it names (``beside``), it runs in turn
         and the pack's facts say why.
         """
+        cancellation.check(f"before the triage pack's step {step.id}")
         if step.id in self._done or step.id in self._early:
             return
         if step.formats and self.routed not in step.formats:
@@ -1268,7 +1274,9 @@ class _Pack:
         if step.starts_after and step.id not in self.result.schedules:
             self.result.schedules[step.id] = "in turn"
         for at, values in enumerate(self._call_values(step)):
-            # Each file a step reads is a call of its own, started within the budget.
+            # Each file a step reads is a call of its own, started within the
+            # budget and only while the job goes on.
+            cancellation.check(f"before the triage pack's step {step.id}")
             spent = self._over_budget() if at else None
             if spent is not None:
                 self._record_not_run(step.called, shown, spent)
@@ -1297,6 +1305,7 @@ class _Pack:
             started_at=answer.started_at,
             duration_ms=answer.duration_ms,
             structured_content=answer.structured_content,
+            beside=answer.beside,
             declared_name=called,
         )
         # A call that was never made is an absence, as a lookup with no
@@ -4161,7 +4170,7 @@ def _largest_detail_needed(entries: list[LedgerEntry]) -> int:
     """A level past which no line of the pack shows anything more."""
     largest = 1
     for entry in entries:
-        text = str(entry.output or entry.error or "")
+        text = read_text(entry) or str(entry.error or "")
         largest = max(largest, len(text) // CHARS_PER_LEVEL + 1)
         data = entry.structured if isinstance(entry.structured, dict) else {}
         largest = max(largest, _longest_list(data))
@@ -4329,7 +4338,7 @@ def _line_of(entry: LedgerEntry) -> str:
         # An answer no renderer reads is the tool's own text, which can be the
         # sample's: on one line, cut, its ids written out, as any sample text.
         declared = _declared_rows(entry)
-        said = _sample(" ".join(str(entry.output or "").split()))
+        said = _sample(" ".join(read_text(entry).split()))
         return f"[{entry.id}] {label}: {declared or said or 'recorded'}"
     try:
         return f"[{entry.id}] {label}: {render(_guarded(data))}"

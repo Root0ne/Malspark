@@ -35,6 +35,9 @@ class EvidenceEntryResponse(BaseModel):
     # The model whose turn asked for the call; ``None`` where nothing named it.
     model: str | None = None
     output: str = ""
+    # The text embedded beside the answer's own (``LedgerEntry.embedded_text``).
+    # Left out where the row holds none, as the entry's own dump leaves it out.
+    embedded_text: str | None = Field(default=None, exclude_if=_absent)
     structured: Any | None = None
     # The function index's exception-directory ranges kept beside its answer;
     # ``None`` on every other entry and on a row older than the column.
@@ -103,10 +106,12 @@ class EvidenceEntryResponse(BaseModel):
         """Absent unless it was true, the rule the entry's dump keeps."""
         return True if value is True else None
 
-    @field_validator("args_nulls_dropped", "args_nulls_withheld", "ran_on", mode="before")
+    @field_validator(
+        "args_nulls_dropped", "args_nulls_withheld", "ran_on", "embedded_text", mode="before"
+    )
     @classmethod
     def _none_is_absent(cls, value: Any) -> Any:
-        """An empty list is nothing named, the rule the entry's dump keeps."""
+        """An empty list or text is nothing named, the rule the entry's dump keeps."""
         return value or None
 
     @field_validator("args_repaired", "truncated", mode="before")

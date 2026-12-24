@@ -4669,6 +4669,11 @@ class SandboxConfig(BaseModel):
     # name is merged over that built-in field by field.
     report_formats: list[ReportFormat] = Field(default_factory=list)
 
+    def longest_wait_seconds(self) -> float:
+        """The longest of the waits set here for a sandbox's result, whichever provider is used."""
+        blocks = (getattr(self, name) for name in type(self).model_fields)
+        return float(max(getattr(block, "timeout_seconds", 0) for block in blocks))
+
     @field_validator("report_formats")
     @classmethod
     def _report_formats_unique(cls, value: list[ReportFormat]) -> list[ReportFormat]:

@@ -13,6 +13,7 @@ import { useRun } from "@/lib/useRun";
 import ShowMoreRows from "@/components/ui/ShowMoreRows";
 import type { EvidenceEntry, EvidenceObjectRef } from "@/types/evidence";
 import { useReport } from "./AnalysisContext";
+import OutputText from "./OutputText";
 import StructuredValue from "./StructuredValue";
 import {
   EMPTY_OPTIONS,
@@ -350,10 +351,10 @@ export default function EvidencePanel({ jobId }: { jobId: string }) {
                                 {showAllArgs ? "Hide arguments" : "Show all arguments"}
                               </button>
                             )}
-                            {entry.args_repaired && entry.args_raw && (
+                            {entry.args_raw && (
                               <div>
                                 <h3 className={DETAIL_HEADING}>Arguments as the model wrote them</h3>
-                                {/* The literal text, kept raw on purpose: it is what was repaired. */}
+                                {/* The literal text, kept raw on purpose: it is what the call's arguments are read against. */}
                                 <pre className="overflow-x-auto whitespace-pre-wrap break-all rounded border border-border-light bg-bg-surface px-3 py-2 font-mono text-[11px] leading-5 text-text-secondary">
                                   {entry.args_raw}
                                 </pre>
@@ -415,6 +416,12 @@ export default function EvidencePanel({ jobId }: { jobId: string }) {
                                 </p>
                               )}
                             </div>
+                            {entry.embedded_text && (
+                              <div>
+                                <h3 className={DETAIL_HEADING}>Embedded text</h3>
+                                <OutputText text={entry.embedded_text} />
+                              </div>
+                            )}
                             {entry.structured != null && (
                               <div>
                                 <h3 className={DETAIL_HEADING}>Structured</h3>

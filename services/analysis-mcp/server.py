@@ -25,6 +25,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import errno
 import hashlib
 import os
 import stat
@@ -1130,6 +1131,7 @@ def _carved_destination(target: Path, sample_digest: str) -> Path:
         destination = destination / digest
         levels.append(destination)
     _staging_dir()
+    _sweep()
     # Each level through the one rule every staging directory is held to: made
     # 0o700, and refused when what stands there is a link or another user's.
     for directory in levels:
@@ -1204,7 +1206,7 @@ def document_info(path: str, carved_path: str = "") -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool(**_DECLARED["yara_scan"])
+@children.off_the_loop(mcp.tool(**_DECLARED["yara_scan"]), "yara_scan")
 @reads_a_carved_file
 def yara_scan(
     path: str = "",
@@ -1597,8 +1599,9 @@ def transform_bytes(
 def _staging_ttl_seconds() -> float:
     """``MALSPARK_STAGING_TTL_HOURS``, or a day (``staging.staging_ttl_seconds``).
 
-    How long a staged sample is kept. Every ``put_sample*`` call prunes, so a
-    long-lived server does not accumulate malware bytes without bound.
+    How long a staged sample is kept. Every call that stages something or ends
+    a job prunes, so a long-lived server does not accumulate malware bytes
+    without bound.
     """
     return staging.staging_ttl_seconds()
 
@@ -1646,15 +1649,19 @@ def _staging_dir() -> Path:
     """
     base = _private_dir(_staging_base())
     root = _staging_root()
-    return base if root == base else _private_dir(root)
+    if root == base:
+        return base
+    staging.say_in_use(_private_dir(root))
+    return root
 
 
 def _prune_staging(base: Path) -> int:
     """Delete staged files past their TTL. Returns how many went.
 
-    Called from every ``put_sample*`` entry point rather than on a timer: this
-    server has no scheduler, and the moment a sample arrives is exactly when
-    the last one is most likely to be stale.
+    Called as a sample is written, and from every other entry point that
+    stages something or ends a job (:func:`_sweep`), rather than on a timer:
+    this server has no scheduler, and one whose samples are mounted is never
+    sent any.
 
     Three things live under the base: the job directories of this release, the
     flat uploads of the one before it, and the carved tree those uploads went
@@ -1666,6 +1673,18 @@ def _prune_staging(base: Path) -> int:
     cutoff = time.time() - ttl
     removed = _prune_base(base, cutoff)
     return removed + _prune_legacy_captures(cutoff) + _prune_legacy_base(base, cutoff)
+
+
+def _sweep() -> None:
+    """:func:`_prune_staging`, now and then, from an entry point that is sent no sample.
+
+    At most once in ``staging.SWEEP_EVERY_SECONDS``, and never at the cost of
+    the call: what cannot be swept is left for the next one.
+    """
+    base = _staging_base()
+    with contextlib.suppress(OSError):
+        if staging.sweep_due(base):
+            _prune_staging(base)
 
 
 def _prune_base(base: Path, cutoff: float) -> int:
@@ -1784,21 +1803,28 @@ def _prune_carved(root: Path, cutoff: float) -> int:
     nothing else there is one — and meant the carved trees never expired at
     all: every run that carved anything left its payloads on disk for the life
     of the host. Only files this server wrote are unlinked; a symlink is left
-    exactly where it is rather than followed.
+    exactly where it is rather than followed. A directory made moments ago and
+    still empty is one another call is about to write into, and stays.
     """
     removed = 0
     if not root.is_dir():
         return 0
+    emptied: set[Path] = set()
+    fresh = time.time() - 60.0
     for tree in sorted(root.rglob("*"), key=lambda entry: len(entry.parts), reverse=True):
         try:
             info = tree.lstat()
             if stat.S_ISDIR(info.st_mode):
+                if info.st_mtime >= fresh and tree not in emptied:
+                    continue
                 with contextlib.suppress(OSError):  # a tree still holding payloads
                     tree.rmdir()
+                    emptied.add(tree.parent)
                 continue
             if stat.S_ISLNK(info.st_mode) or info.st_mtime >= cutoff:
                 continue
             tree.unlink()
+            emptied.add(tree.parent)
             removed += 1
         except OSError:  # an entry another call already removed
             continue
@@ -1812,14 +1838,41 @@ def _evict_stale_uploads() -> None:
         _UPLOADS.pop(upload_id, None)
 
 
+def _write_whole(fd: int, blob: bytes) -> None:
+    """Write all of ``blob``; one ``os.write`` may take only part of it, as on a full disk."""
+    left = memoryview(blob)
+    while left:
+        written = os.write(fd, left)
+        if written <= 0:
+            raise OSError(errno.ENOSPC, "the sample could not be written whole")
+        left = left[written:]
+
+
+def _holds(path: Path, digest: str, size: int) -> bool:
+    """Whether ``path`` is a file of ``size`` bytes with this SHA-256; a link there is an error."""
+    try:
+        fd = staging.open_no_follow(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+    except FileNotFoundError:
+        return False
+    with os.fdopen(fd, "rb") as held:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size != size:
+            return False
+        return hashlib.file_digest(held, "sha256").hexdigest() == digest
+
+
 def _write_sample(filename: str, blob: bytes, sha256: str) -> dict[str, Any]:
     """Write the bytes under the staging directory, checking the digest first.
 
-    Created with ``O_CREAT|O_EXCL`` at 0o600 and no link followed
+    Written under a name of this call's own in the same directory and put in
+    place whole (``os.replace``), so no other call reads a part of it, and a
+    write that fails takes only its own file away. A sample already there is
+    not written again, and one that came first is the answer where the system
+    refuses to replace a file another call reads. The file is created with
+    ``O_CREAT|O_EXCL`` at 0o600 and no link followed
     (``staging.open_no_follow``: ``O_NOFOLLOW``, or on Windows its
     equivalent), not written and then chmodded: the two-step form leaves the
-    file readable at the process umask for as long as the write takes, and
-    would follow a symlink planted at the destination.
+    file readable at the process umask for as long as the write takes.
     """
     if len(blob) > _MAX_SAMPLE_BYTES:
         return {"error": f"sample exceeds {_MAX_SAMPLE_BYTES} bytes"}
@@ -1835,15 +1888,29 @@ def _write_sample(filename: str, blob: bytes, sha256: str) -> dict[str, Any]:
     # carrying ``..`` or an absolute prefix must not decide where this writes.
     safe = Path(filename or actual).name or actual
     destination = root / f"{actual[:16]}_{safe}"
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
-    if not destination.exists():
-        flags |= os.O_EXCL
-    fd = staging.open_no_follow(destination, flags, 0o600)
+    if _holds(destination, actual, len(blob)):
+        # Staged anew all the same, for the sweep that goes by its age.
+        os.utime(destination)
+        os.chmod(destination, 0o600)
+        return {"path": str(destination), "sha256": actual, "size": len(blob)}
+    partial = root / f".{uuid.uuid4().hex}.part"
+    fd = staging.open_no_follow(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
-        os.write(fd, blob)
-    finally:
-        os.close(fd)
-    os.chmod(destination, 0o600)
+        try:
+            _write_whole(fd, blob)
+        finally:
+            os.close(fd)
+        try:
+            os.replace(partial, destination)
+        except OSError:
+            if not _holds(destination, actual, len(blob)):
+                raise
+            with contextlib.suppress(OSError):
+                partial.unlink()
+    except BaseException:
+        with contextlib.suppress(OSError):
+            partial.unlink()
+        raise
     return {"path": str(destination), "sha256": actual, "size": len(blob)}
 
 
@@ -1971,7 +2038,7 @@ def _reader_path(value: str, job: str) -> str:
     return str(staging.confined_to_this_job(inside, environ))
 
 
-@mcp.tool(**_DECLARED["run_reader"])
+@children.off_the_loop(mcp.tool(**_DECLARED["run_reader"]), "run_reader")
 def run_reader(
     reader: str, arguments: dict[str, Any] | None = None, job: str = ""
 ) -> dict[str, Any]:
@@ -1982,8 +2049,12 @@ def run_reader(
     opens the sample here and the worker reads only the answer
     (``malspark.tools.readers``). Only a reading standing in for a tool this
     server offers is run, its file arguments held to the sample roots and
-    ``job``'s staging directory.
+    ``job``'s staging directory. A reading may start capa or FLOSS and take
+    minutes, so it runs off the event loop, and one its caller left has its
+    child killed.
     """
+    staging.job_in_use(job)
+    _sweep()
     return readers.serve_reader(reader, arguments, job, offered=_OFFERED, confine=_reader_path)
 
 
@@ -1997,6 +2068,7 @@ def release_job(job: str) -> dict[str, Any]:
     staging TTL. Only that job's directory, never a path the id could name
     (``malspark.tools.readers.serve_release``).
     """
+    _sweep()
     return readers.serve_release(job)
 
 

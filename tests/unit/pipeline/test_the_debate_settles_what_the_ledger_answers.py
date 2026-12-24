@@ -588,7 +588,7 @@ class TestOnlyAToolThatAnswersTheSameIsSeeded:
             # The rename and the poll come first: a state change after the
             # decompile would make its answer stale.
             _entry(2, "beta", "rename_function", "0x1400", "renamed").model_dump(mode="json"),
-            _entry(3, "beta", "task_status", "", "pending").model_dump(mode="json"),
+            _entry(3, "beta", "task_status", "", "task 4 has finished").model_dump(mode="json"),
             _entry(4, "beta", "decompile_function", "0x1400", "x").model_dump(mode="json"),
         ]
         return SimpleNamespace(
@@ -769,13 +769,16 @@ class TestAStateChangeMakesAnEarlierRoundsAnswerStale:
         assert calls == ["rename_function_elsewhere@other"]
         assert "earlier round" in answer
 
-    def test_the_guard_drops_only_that_server_s_round_seeds(self) -> None:
+    def test_the_guard_drops_only_that_server_s_seeds(self) -> None:
         guard = seeded_repeat_guard(
-            [_held(5, "decompile_function", "dis")],
+            [_held(5, "list_functions", "dis")],
             earlier_rounds=[_held(2, "decompile_function", "other")],
         )
-        assert guard.forget_round_seeds("dis") == 0, "a chunk's seed is kept"
-        assert guard.forget_round_seeds("other") == 1
+        assert guard.forget_seeds("elsewhere") == 0
+        assert guard.forget_seeds("dis") == 1, "a chunk's seed is no truer than a round's"
+        assert guard.answered_by("list_functions", {"address": "0x1400"}) is None
+        assert guard.answered_by("decompile_function", {"address": "0x1400"}) == "ev_0002"
+        assert guard.forget_seeds("other") == 1
 
     def test_a_same_named_tool_of_another_server_is_not_read_only_here(self) -> None:
         tools = [

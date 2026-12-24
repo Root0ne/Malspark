@@ -110,6 +110,8 @@ CLEARED_FOR_TIER = "tier"
 # (``evidence_recorder``: ``[ev_0007]`` and a line break, or ``[ev_0007] tool
 # call failed``). Read at the front only: text further in is the tool's.
 _STAMP = re.compile(r"\[(ev_\d{3,})\](?:\n| )")
+# The reference a cleared answer leaves in its place (:func:`cleared_reference`).
+_REFERENCE = re.compile(r"\[cleared (ev_\d{3,})\]")
 # A ledger id as a model writes it in its text, in any case.
 _CITED = re.compile(r"(?<![A-Za-z0-9_])(ev_\d{3,})(?![0-9])", re.IGNORECASE)
 
@@ -139,10 +141,44 @@ def read_again_note(entry_id: str) -> str:
     return f"Read again with {READ_EVIDENCE_TOOL}: the answer is the one {entry_id} holds."
 
 
+# What a read of an entry answers when neither the ledger nor the store holds
+# its answer any more: an empty text there would read as a tool that found
+# nothing.
+ANSWER_NOT_KEPT = (
+    "This entry's answer was not kept: the evidence ledger reached its byte budget and no copy "
+    "of the answer can be read. The tool did answer, and what it said is unknown here; only "
+    "making the call again would show it."
+)
+
+
 def stamp_of(content: str) -> str | None:
     """The id the recorder stamped at the front of an answer, or ``None``."""
     found = _STAMP.match(content)
     return found.group(1).lower() if found else None
+
+
+def _answer_keys(messages: Sequence[Any]) -> list[str]:
+    """What each message's answer is known by, ``""`` for one that is no answered tool call.
+
+    Its call id, the entry stamped on it (or named by the reference that
+    replaced it) and how many answers before it carry both. The call id alone
+    is not one answer: a model server may start its ids again with every
+    response.
+    """
+    seen: dict[tuple[str, str], int] = {}
+    keys: list[str] = []
+    for message in messages:
+        call = str(getattr(message, "tool_call_id", "") or "") if _is_tool_answer(message) else ""
+        if not call:
+            keys.append("")
+            continue
+        content = getattr(message, "content", None)
+        found = _STAMP.match(content) or _REFERENCE.match(content) if type(content) is str else None
+        entry_id = found.group(1).lower() if found else ""
+        nth = seen.get((call, entry_id), 0)
+        seen[(call, entry_id)] = nth + 1
+        keys.append(f"{call}\n{entry_id}\n{nth}")
+    return keys
 
 
 def _visible_text(content: Any) -> str:
@@ -246,7 +282,7 @@ def _is_model_turn(message: Any) -> bool:
 
 @dataclass(frozen=True)
 class _Candidate:
-    """One clearable answer: where it is, its call id and entry id, its cleared copy, the saving."""
+    """One clearable answer: where it is, its key and entry id, its cleared copy, the saving."""
 
     index: int
     key: str
@@ -284,10 +320,10 @@ class ToolAnswerClearing:
     enabled: bool = True
     tier_chars: int | None = None
     tier_pays: Callable[[int, int, int, list[Any]], bool] | None = None
-    # Each cleared answer's reference, by its tool call id: the same text on
-    # every turn, so the front of the request stays what it was.
+    # Each cleared answer's reference, by its key (:func:`_answer_keys`): the
+    # same text on every turn, so the front of the request stays what it was.
     _references: dict[str, str] = field(default_factory=dict)
-    # Answers found not clearable, by tool call id, so none is read twice.
+    # Answers found not clearable, by their keys, so none is read twice.
     _unclearable: set[str] = field(default_factory=set)
     _refused: bool = False
     clears: list[Clearing] = field(default_factory=list)
@@ -302,12 +338,8 @@ class ToolAnswerClearing:
         if not self._references:
             return list(messages)
         out: list[Any] = []
-        for message in messages:
-            reference = (
-                self._references.get(str(getattr(message, "tool_call_id", "") or ""))
-                if _is_tool_answer(message)
-                else None
-            )
+        for message, key in zip(messages, _answer_keys(messages), strict=True):
+            reference = self._references.get(key) if key else None
             out.append(message if reference is None else _with_content(message, reference))
         return out
 
@@ -321,11 +353,9 @@ class ToolAnswerClearing:
         """
         last_turn = max((i for i, m in enumerate(out) if _is_model_turn(m)), default=-1)
         found: list[_Candidate] = []
+        keys = _answer_keys(out)
         for index in range(max(0, last_turn)):
-            message = out[index]
-            if not _is_tool_answer(message):
-                continue
-            key = str(getattr(message, "tool_call_id", "") or "")
+            message, key = out[index], keys[index]
             if not key or key in self._references or key in self._unclearable:
                 continue
             content = getattr(message, "content", None)
@@ -631,6 +661,33 @@ def paged_answer(
         want = max(4, int(len(data) * 0.8))
 
 
+# The line a page opens with (:func:`paged_answer`): where it starts and ends, and in what.
+_PAGE = re.compile(
+    rf"\[{re.escape(READ_EVIDENCE_TOOL)}: bytes (\d{{1,18}})-(\d{{1,18}}) of (\d{{1,18}} of [^;\]]{{1,80}})"
+)
+
+
+def same_page(text: str, shown: str) -> tuple[str, int]:
+    """What two answers to one page call are compared by: where the page starts and in what, and its end.
+
+    Where it ends is the room the conversation had then, so an earlier end
+    makes no other answer, and only an end past every one shown before does
+    (``RepeatGuard.equal_answers``). ``shown`` is what the model read of the
+    page: the bytes a cut left out of it are not counted, and one that is no
+    longer the page's text has no end (0). Any other answer is compared as it
+    is, with no end either.
+    """
+    from malspark.agents.mcp_client import TRUNCATION_MARKER
+
+    page = _PAGE.match(text)
+    if page is None:
+        return text, 0
+    kept = shown.removesuffix(TRUNCATION_MARKER) if shown != text else text
+    left_out = len(text[len(kept) :].encode("utf-8", "replace"))
+    end = max(0, int(page.group(2)) - left_out) if text.startswith(kept) else 0
+    return f"{page.group(1)} of {page.group(3)}", end
+
+
 def read_evidence_narrowing() -> tuple[str, ...]:
     """The arguments of ``read_evidence``'s own schema that page its answer.
 
@@ -712,6 +769,8 @@ def read_evidence_tool(
             from malspark.schemas.answer_completeness import cut_line_room
 
             copy = stored_copy(wanted) if stored_copy is not None else None
+            if found == ANSWER_NOT_KEPT and (copy is None or copy.read(0, 1) is None):
+                return found
             room = None
             if sizer is not None:
                 room = output_limit(
@@ -726,7 +785,9 @@ def read_evidence_tool(
             found = paged_answer(found, copy, offset, limit, room=room, shown=shown)
             if sizer is None:
                 return found
-            return str(sizer._apply_output_guardrail(found, ()))
+            # Held to the room the page was built for: reading the room keeps it
+            # back, so a second reading would be of what is left beside it.
+            return str(sizer._apply_output_guardrail(found, (), room))
         if sizer is None:
             return found
         return str(sizer._apply_output_guardrail(found, ()))

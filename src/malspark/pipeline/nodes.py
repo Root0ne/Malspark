@@ -70,7 +70,13 @@ from malspark.core.pack_servers import (  # noqa: F401 - re-read by tests as nod
     _step_server_key,
 )
 from malspark.core.spend import SpendCeilingStop
-from malspark.llm.context_window import tokens_for_chars
+from malspark.llm.context_window import (
+    NOTHING_BESIDE,
+    Beside,
+    answering_for,
+    current_agent,
+    tokens_for_chars,
+)
 from malspark.llm.transient import not_repeated
 from malspark.loaders.binary_chunker import (
     SOURCE_SEPARATOR,
@@ -240,6 +246,7 @@ from malspark.schemas.evidence import (
     apply_budget,
     fit_structures_to_budget,
     is_guard_answer,
+    read_text,
 )
 from malspark.schemas.isr_models import (
     ABSENCE_TECHNIQUE_MARKER,
@@ -867,7 +874,8 @@ def _what_the_run_saw(container: Any, ledger: Any) -> tuple[list[str], CorpusSta
         missing_answers=len(blanked),
         missing_tools=tuple(sorted({str(getattr(e, "tool", "") or "") for e in blanked} - {""})),
     )
-    return [e.output for e in entries if e.output], both_searched(corpus_state, stored)
+    texts = [text for e in entries for text in (e.output, getattr(e, "embedded_text", "")) if text]
+    return texts, both_searched(corpus_state, stored)
 
 
 # Why a grounding corpus is partial where a step of building it failed, and the
@@ -1762,13 +1770,14 @@ def _reputation_lookup(container: ServiceContainer, sha256: str) -> Any:
                 duration_ms=int((time.monotonic() - started) * 1000),
             )
         try:
-            output = str(
-                run_coro_blocking(
-                    tools[0].ainvoke(args),
-                    float(wait) if wait else None,
-                    label=f"triage:{tool_name}",
+            with answering_for(current_agent()) as answered:
+                output = str(
+                    run_coro_blocking(
+                        tools[0].ainvoke(args),
+                        float(wait) if wait else None,
+                        label=f"triage:{tool_name}",
+                    )
                 )
-            )
         except Exception as exc:  # noqa: BLE001 — a failed lookup is an entry
             message = f"{type(exc).__name__}: {exc}"
             return recorder.record(
@@ -1794,6 +1803,7 @@ def _reputation_lookup(container: ServiceContainer, sha256: str) -> Any:
             source=f"mcp:{server}",
             declared_name=tool_name,
             output=output,
+            beside=answered.beside,
             started_at=wall_clock,
             duration_ms=int((time.monotonic() - started) * 1000),
         )
@@ -2119,7 +2129,14 @@ def _server_step_call(container: ServiceContainer, artefacts: Any = None) -> Any
             logger.debug("triage pack: %s's declaration was not read (%s).", tool_name, exc)
         args = _step_arguments(step, facts, held)
 
-        def answer(output: str, *, ok: bool = True, made: bool = True, files: Any = None) -> Any:
+        def answer(
+            output: str,
+            *,
+            ok: bool = True,
+            made: bool = True,
+            files: Any = None,
+            beside: Beside = NOTHING_BESIDE,
+        ) -> Any:
             said = output if made or ok else f"{NOT_RUN_PREFIX} {output}"
             wrote, not_taken = files or ((), ())
             return ServerAnswer(
@@ -2131,6 +2148,7 @@ def _server_step_call(container: ServiceContainer, artefacts: Any = None) -> Any
                 error=None if ok else said,
                 started_at=wall_clock,
                 duration_ms=int((time.monotonic() - started) * 1000),
+                beside=beside,
                 wrote=tuple(wrote),
                 not_taken=tuple(not_taken),
             )
@@ -2184,19 +2202,21 @@ def _server_step_call(container: ServiceContainer, artefacts: Any = None) -> Any
             return answer(why, ok=False, made=False)
         args = _step_arguments(step, facts, held)
         try:
-            output = str(
-                run_coro_blocking(
-                    tools[0].ainvoke(args),
-                    float(budget) if budget else None,
-                    label=f"triage:{tool_name}",
+            with answering_for(current_agent()) as answered:
+                output = str(
+                    run_coro_blocking(
+                        tools[0].ainvoke(args),
+                        float(budget) if budget else None,
+                        label=f"triage:{tool_name}",
+                    )
                 )
-            )
         except Exception as exc:  # noqa: BLE001 — a failed step is an entry
             return answer(f"{type(exc).__name__}: {exc}", ok=False)
         # Handed in as a success and left to ``build_entry`` to read, as the
         # reputation lookup's answer is.
         return answer(
             output,
+            beside=answered.beside,
             files=artefact_store.take_in_outputs(
                 artefacts, container, server, configured, step.outputs, output, budget
             ),
@@ -6317,9 +6337,8 @@ def _round_convergence(
             entry_id = str(
                 (row.get("id") if isinstance(row, Mapping) else getattr(row, "id", "")) or ""
             ).lower()
-            output = row.get("output") if isinstance(row, Mapping) else getattr(row, "output", "")
             if entry_id:
-                texts[entry_id] = str(output or "")
+                texts[entry_id] = read_text(row)
         calls: dict[str, int] = {}
         for row in round_ledger:
             agent = str(row.get("agent") or "")

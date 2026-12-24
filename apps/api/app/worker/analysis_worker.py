@@ -1450,7 +1450,7 @@ def _evidence_row(
 ) -> Any:
     """One ledger entry as the row that keeps it.
 
-    Every one of the 34 fields ``malspark.schemas.evidence.LedgerEntry`` carries
+    Every one of the 36 fields ``malspark.schemas.evidence.LedgerEntry`` carries
     has a column here, which is what lets a reader of the stored ledger say why an output
     is empty instead of guessing. An absent value stays absent rather than
     becoming a default, for the same reason. ``written_at`` is the moment the
@@ -1487,6 +1487,8 @@ def _evidence_row(
         args_raw=(str(entry["args_raw"]) if entry.get("args_raw") else None),
         model=(str(entry["model"])[:300] if entry.get("model") else None),
         output=str(entry.get("output", "") or ""),
+        # The text embedded beside the answer's own; absent where there was none.
+        embedded_text=(str(entry["embedded_text"]) if entry.get("embedded_text") else None),
         structured=entry.get("structured"),
         function_ranges=entry.get("function_ranges") or None,
         # Why the output is empty, what the call was answered from, what it

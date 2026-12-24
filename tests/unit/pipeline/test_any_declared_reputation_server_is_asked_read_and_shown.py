@@ -28,6 +28,7 @@ from malspark.core.reputation import (
     read_answer,
     reputation_of,
 )
+from malspark.llm.context_window import Beside, note_answer_beside
 from malspark.pipeline.nodes import _reputation_asked, _reputation_lookup
 from malspark.pipeline.run_state import render_run_state
 from malspark.pipeline.triage_pack import PIPELINE, reason_sentence, render_pack, run_pack
@@ -205,6 +206,20 @@ class TestThePackAsksIt:
         }
         assert result.facts.reputation_malicious == 9
         assert "reputation" not in result.failed
+
+    def test_a_text_embedded_beside_its_answer_is_filed_and_the_record_still_read(
+        self, installed: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        async def answers(tool: _Tool, args: dict[str, Any]) -> str:
+            note_answer_beside(Beside(documents="embedded words", whole="embedded words"))
+            return tool.answer
+
+        monkeypatch.setattr(_Tool, "ainvoke", answers)
+        result, _ = _ask(installed(_settings(hashrep=INVENTED)), tmp_path, json.dumps(ANSWER))
+
+        (entry,) = [e for e in result.entries if e.server == "hashrep"]
+        assert (entry.output, entry.embedded_text) == (json.dumps(ANSWER), "embedded words")
+        assert entry.structured == ANSWER and result.facts.reputation_malicious == 9
 
     def test_its_failure_reads_as_a_reputation_failure(
         self, installed: Any, tmp_path: Path

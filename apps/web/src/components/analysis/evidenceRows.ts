@@ -453,6 +453,10 @@ export function entryNotes(entry: EvidenceEntry): string[] {
   }
   if (entry.args_repaired) {
     notes.push("The model's arguments arrived cut off and were closed before the call ran.");
+  } else if (entry.args_raw) {
+    notes.push(
+      "The model named an argument this tool's schema does not name; it was not sent, and the arguments are kept as the model wrote them.",
+    );
   }
   const named = (paths: string[][] | null | undefined): string =>
     (paths ?? []).map((path) => path.join(" › ")).join(", ");

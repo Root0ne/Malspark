@@ -459,6 +459,20 @@ def parse_structured(output: str) -> dict[str, Any] | list[Any] | None:
     return parsed if isinstance(parsed, dict | list) else None
 
 
+# What the line that names an embedded text begins with, after its bracket.
+EMBEDDED_TEXT = "embedded text"
+
+
+def read_text(entry: Any) -> str:
+    """What a model read of an entry (or its dump): the answer's own text, then the embedded text.
+
+    For a reader that searches what was read or shows it to somebody. One that
+    asks what the answer is reads ``output`` alone.
+    """
+    texts = (str(_get(entry, name) or "") for name in ("output", "embedded_text"))
+    return "\n".join(text for text in texts if text)
+
+
 class LedgerEntry(BaseModel):
     """One tool call and its result, addressable by id."""
 
@@ -486,6 +500,17 @@ class LedgerEntry(BaseModel):
         description="What would make the call succeed, when the tool said; only with an error.",
     )
     output: str = Field(default="", description="Result text, trimmed.")
+    embedded_text: str = Field(
+        default="",
+        # Absent when empty, so an entry with none dumps as it always did.
+        exclude_if=lambda value: not value,
+        description=(
+            "The text of the resources embedded beside the answer's own text, each under the "
+            "line that names it, as the model was shown it (agents.answer_blocks). It says "
+            "nothing of what the answer is: output, structured, ok and error are the answer's "
+            "own. Empty where nothing stood beside it."
+        ),
+    )
     structured: dict[str, Any] | list[Any] | None = Field(
         default=None, description="Parsed result when the tool returned JSON."
     )
@@ -507,7 +532,10 @@ class LedgerEntry(BaseModel):
     )
     chars_dropped: int = Field(
         default=0,
-        description="Characters the tool-output guardrail cut from the answer; 0 for none.",
+        description=(
+            "Characters the tool-output guardrail cut from the answer and the embedded text "
+            "beside it; 0 for none."
+        ),
     )
     repeated_of: str | None = Field(
         default=None,
@@ -535,7 +563,11 @@ class LedgerEntry(BaseModel):
     )
     args_raw: str | None = Field(
         default=None,
-        description="The arguments as the model wrote them, kept when they were repaired.",
+        description=(
+            "The arguments as the model wrote them, kept when they were repaired or when they "
+            "named an argument that was not sent because the tool's schema does not name it, "
+            "which ``args`` is without."
+        ),
     )
     # Both absent when empty, so an entry written before the fields existed
     # (or a call with no such null) dumps exactly as it did.
@@ -709,6 +741,7 @@ class LedgerEntry(BaseModel):
             args=dict(self.args),
             symbol=self.symbol,
             output=self.output,
+            embedded_text=self.embedded_text,
             seq=max(0, self.seq - 1),
             source=self.source,
             facts=self.facts,
@@ -731,6 +764,7 @@ class LedgerEntry(BaseModel):
             symbol=captured.symbol,
             ok=captured.ok,
             output=captured.output,
+            embedded_text=captured.embedded_text,
             structured=parse_structured(captured.output),
             seq=seq,
             source=captured.source,
@@ -770,6 +804,8 @@ def build_entry(
     agent_tab: str | None = None,
     hints: Any = None,
     declared_name: str | None = None,
+    documents: str = "",
+    documents_dropped: int = 0,
 ) -> LedgerEntry:
     """One entry, with the output trimmed and parsed the same way every time.
 
@@ -806,7 +842,9 @@ def build_entry(
     closed off before the call ran (``agents.evidence_recorder``), and
     ``args_raw`` keeps them as the model wrote them. Both so a reader can see
     that a call was made on repaired arguments and check the repair against
-    what arrived.
+    what arrived. ``args_raw`` without ``args_repaired`` is a call that named
+    an argument the tool's schema does not name, which was not sent
+    (``agents.null_arguments``).
 
     ``args_nulls_dropped`` and ``args_nulls_withheld`` name, by path segments,
     the fields whose ``null`` the tool boundary dropped or the transport did
@@ -839,10 +877,21 @@ def build_entry(
     spells ``<its key>__x`` is never read as its tool ``x``. Where it differs
     from ``tool`` it is kept on that record (``core.declared_reading.
     with_declared_name``), the one place a later reader takes it from.
+
+    ``documents`` is the text of the embedded resources the model was shown
+    beside the answer's own (``agents.answer_blocks``), and
+    ``documents_dropped`` how much of it was left out. It is filed in
+    ``embedded_text``, inside the room ``output`` leaves of ``max_chars``, and
+    all else the entry says is read from the answer's own text: whether the
+    call failed, its structure and its reputation record.
     """
     safe_args = dict(args) if isinstance(args, dict) else {}
     full = str(output or "")
     text = trim_output(full, max_chars) if int(max_chars) > 0 else full
+    embedded = str(documents or "")
+    if int(max_chars) > 0:
+        room = int(max_chars) - len(text)
+        embedded = trim_output(embedded, room) if room > 0 else ""
     if ok and error is None and not repeated_of:
         from malspark.tools.errors import error_parts
 
@@ -891,13 +940,14 @@ def build_entry(
         error=error,
         remediation=remediation if error else None,
         output=text,
-        truncated=cut,
-        chars_dropped=max(0, int(chars_dropped)),
+        embedded_text=embedded,
+        truncated=cut or len(embedded) < len(documents or "") or int(documents_dropped) > 0,
+        chars_dropped=max(0, int(chars_dropped)) + max(0, int(documents_dropped)),
         structured=structured,
         repeated_of=repeated_of,
         ran=(True if repeated_of else None) if ran else False,
         args_repaired=bool(args_repaired),
-        args_raw=args_raw if args_repaired else None,
+        args_raw=args_raw or None,
         args_nulls_dropped=[[str(part) for part in path] for path in args_nulls_dropped],
         args_nulls_withheld=[[str(part) for part in path] for path in args_nulls_withheld],
         model=model or None,
@@ -997,7 +1047,8 @@ def _structured_beside(content: Any, text: str, parsed: Any) -> dict[str, Any] |
 
 
 def stored_bytes(entry: LedgerEntry) -> int:
-    """What the entry's answer costs: the full parsed result when there is one, else the text.
+    """What the entry's answer costs: the full parsed result when there is one, else the text,
+    and the embedded text beside it.
 
     The row persists both columns, so what is written is their sum; what the
     budget charges is the larger of the two, because the text is a prefix of
@@ -1007,13 +1058,14 @@ def stored_bytes(entry: LedgerEntry) -> int:
     its own (:func:`beside_bytes`), after every text.
     """
     text = len(entry.output.encode("utf-8", errors="ignore"))
+    embedded = len(entry.embedded_text.encode("utf-8", errors="ignore"))
     if entry.structured is None or getattr(entry, "structured_from_server", False):
-        return text
+        return text + embedded
     try:
         parsed = len(json.dumps(entry.structured, ensure_ascii=False).encode("utf-8"))
     except (TypeError, ValueError):
-        return text
-    return max(text, parsed)
+        return text + embedded
+    return max(text, parsed) + embedded
 
 
 def beside_bytes(entry: LedgerEntry) -> int:
@@ -1049,14 +1101,15 @@ def _text_cost(entry: Any) -> int:
     if isinstance(entry, LedgerEntry):
         return stored_bytes(entry)
     text = len(str(_get(entry, "output") or "").encode("utf-8", errors="ignore"))
+    embedded = len(str(_get(entry, "embedded_text") or "").encode("utf-8", errors="ignore"))
     structured = _get(entry, "structured")
     if structured is None or _get(entry, "structured_from_server"):
-        return text
+        return text + embedded
     try:
         parsed = len(json.dumps(structured, ensure_ascii=False).encode("utf-8"))
     except (TypeError, ValueError):
-        return text
-    return max(text, parsed)
+        return text + embedded
+    return max(text, parsed) + embedded
 
 
 def _beside_cost(entry: Any) -> int:
@@ -1170,11 +1223,13 @@ def apply_budget(
             continue
         # What the budget takes is kept whole first, where the job has a store.
         # A structure parsed from the output is that output read again; only
-        # one the server returned beside it is a part of its own.
-        _spill_before_loss(entry, "output", entry.output)
+        # one the server returned beside it is a part of its own. The embedded
+        # text is kept with the output, as the one text the model read.
+        _spill_before_loss(entry, "output", read_text(entry))
         if entry.structured_from_server:
             _spill_before_loss(entry, "structured", entry.structured)
         entry.output = ""
+        entry.embedded_text = ""
         entry.structured = None
         entry.structured_from_server = False
         entry.truncated = True

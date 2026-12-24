@@ -29,7 +29,7 @@ if __name__ == "__main__":
 
 from malspark.analysis.capture_reader import Packet
 from malspark.analysis.pcap_summary import each_packet
-from malspark.tools import readers, sidecar_needs, staging
+from malspark.tools import children, readers, sidecar_needs, staging
 from malspark.tools.capabilities import CAPABILITIES_TOOL, ToolNeeds, answer_manifest, manifest
 from malspark.tools.declared_facts import NO_EFFECT, tool_declaration
 from malspark.tools.errors import (
@@ -233,7 +233,7 @@ async def capabilities() -> dict[str, Any]:
     return await answer_manifest(CAPABILITIES, TOOL_NEEDS)
 
 
-@mcp.tool(**_DECLARED["read_pcap_summary"])
+@children.off_the_loop(mcp.tool(**_DECLARED["read_pcap_summary"]), "read_pcap_summary")
 def read_pcap_summary(pcap_path: str, packet_limit: int | None = None, offset: int = 0) -> str:
     """Summarise a PCAP file, or list its IP packets one line each.
 
@@ -295,7 +295,7 @@ def read_pcap_summary(pcap_path: str, packet_limit: int | None = None, offset: i
         return _text_error(code_for_exception(e), f"{type(e).__name__}: {e}", "read_pcap_summary")
 
 
-@mcp.tool(**_DECLARED["extract_dns"])
+@children.off_the_loop(mcp.tool(**_DECLARED["extract_dns"]), "extract_dns")
 def extract_dns(pcap_path: str, packet_limit: int | None = None) -> str:
     """Extract every DNS query name in a PCAP file; ``packet_limit`` reads fewer packets."""
     capture = _opened("extract_dns", pcap_path)
@@ -356,7 +356,7 @@ def http_request_of(data: bytes) -> tuple[bytes, bytes] | None:
     return lines[0], b""
 
 
-@mcp.tool(**_DECLARED["extract_http"])
+@children.off_the_loop(mcp.tool(**_DECLARED["extract_http"]), "extract_http")
 def extract_http(pcap_path: str, packet_limit: int | None = None) -> str:
     """Extract every HTTP request line and Host header; ``packet_limit`` reads fewer packets."""
     capture = _opened("extract_http", pcap_path)
@@ -402,7 +402,7 @@ def extract_http(pcap_path: str, packet_limit: int | None = None) -> str:
         return _text_error(code_for_exception(e), f"{type(e).__name__}: {e}", "extract_http")
 
 
-@mcp.tool(**_DECLARED["pcap_summary"])
+@children.off_the_loop(mcp.tool(**_DECLARED["pcap_summary"]), "pcap_summary")
 def pcap_summary(pcap_path: str, packet_limit: int | None = None) -> dict[str, Any]:
     """Summarise a capture: conversations, TLS SNI destinations and beaconing.
 
@@ -436,7 +436,7 @@ def _reader_path(value: str, job: str) -> str:
     return str(staging.confined_to_this_job(inside, environ))
 
 
-@mcp.tool(**_DECLARED["run_reader"])
+@children.off_the_loop(mcp.tool(**_DECLARED["run_reader"]), "run_reader")
 def run_reader(
     reader: str, arguments: dict[str, Any] | None = None, job: str = ""
 ) -> dict[str, Any]:
@@ -447,8 +447,11 @@ def run_reader(
     is parsed here and the worker reads only the answer
     (``malspark.tools.readers``). Only a reading standing in for a tool this
     server offers is run, its file arguments held to the sample roots and
-    ``job``'s staging directory.
+    ``job``'s staging directory. A large capture takes a while to parse, so the
+    reading runs off the event loop.
     """
+    staging.job_in_use(job)
+    staging.sweep_stale_jobs()
     return readers.serve_reader(reader, arguments, job, offered=_OFFERED, confine=_reader_path)
 
 
@@ -461,6 +464,7 @@ def release_job(job: str) -> dict[str, Any]:
     then rather than at the staging TTL. Only that job's directory, never a
     path the id could name (``malspark.tools.readers.serve_release``).
     """
+    staging.sweep_stale_jobs()
     return readers.serve_release(job)
 
 

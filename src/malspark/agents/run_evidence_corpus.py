@@ -111,6 +111,14 @@ def both_searched(first: CorpusState, second: CorpusState) -> CorpusState:
 NO_CORPUS = CorpusState(complete=False, why=CORPUS_ABSENT)
 
 
+def beside_key(entry_id: str) -> str:
+    """The key of what the model read beside an entry's answer (``agents.answer_blocks``).
+
+    Apart from the answer, so an answer that is one JSON document is read as one.
+    """
+    return f"{str(entry_id or '').strip()}&beside"
+
+
 class RunEvidenceCorpus:
     """Every tool answer of one run, as the model received it. In memory only."""
 
@@ -186,20 +194,21 @@ class RunEvidenceCorpus:
             return "\n".join(text for key, text in self._texts.items() if key.startswith(prefix))
 
     def text_of_entry(self, entry_id: str) -> str:
-        """What the model read of one entry: its answer and every page of it, lower-cased."""
-        whole = self.text_for(entry_id)
-        pages = self.pages_of(entry_id)
-        return f"{whole}\n{pages}" if whole and pages else whole or pages
+        """What the model read of one entry: its answer, what stood beside it and every page
+        of it, lower-cased."""
+        read = (self.text_for(entry_id), self.text_for(beside_key(entry_id)))
+        return "\n".join(part for part in (*read, self.pages_of(entry_id)) if part)
 
     def parts_of_entry(self, entry_id: str) -> tuple[str, ...]:
-        """What the model read of one entry as the texts it was handed: the answer, then each
-        page, lower-cased; none it does not hold. :meth:`text_of_entry` joins these."""
+        """What the model read of one entry as the texts it was handed: the answer, what stood
+        beside it, then each page, lower-cased; none it does not hold. :meth:`text_of_entry`
+        joins these."""
         key = str(entry_id or "").strip()
         prefix = f"{key}@"
         with self._lock:
-            answer = self._texts.get(key, "")
-            pages = [text for name, text in self._texts.items() if name.startswith(prefix)]
-        return tuple(part for part in (answer, *pages) if part)
+            read = [self._texts.get(key, ""), self._texts.get(beside_key(key), "")]
+            read += [text for name, text in self._texts.items() if name.startswith(prefix)]
+        return tuple(part for part in read if part)
 
     def tool_of(self, entry_id: str) -> str:
         """Which tool answered this entry, or ``""``.
@@ -272,6 +281,22 @@ def read_parts_of_entry(corpus: object, entry_id: str) -> tuple[str, ...]:
         return tuple(str(part) for part in reader(entry_id) if part)
     whole = read_of_entry(corpus, entry_id)
     return (whole,) if whole else ()
+
+
+def read_apart_of_entry(corpus: object, entry_id: str) -> tuple[tuple[str, ...], str]:
+    """What the model read of one entry per ``corpus``: its answer and each page, and apart from
+    them what stood beside the answer (``""`` for nothing), which says nothing of what it is."""
+    reader = getattr(corpus, "text_for", None)
+    beside = str(reader(beside_key(entry_id)) or "") if reader is not None else ""
+    return without_beside(read_parts_of_entry(corpus, entry_id), beside), beside
+
+
+def without_beside(parts: tuple[str, ...], beside: str) -> tuple[str, ...]:
+    """``parts`` of an entry without the one that is what stood ``beside`` its answer."""
+    if not beside or beside not in parts:
+        return parts
+    at = parts.index(beside)
+    return parts[:at] + parts[at + 1 :]
 
 
 def state_of(corpus: object | None) -> CorpusState:

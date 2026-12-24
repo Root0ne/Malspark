@@ -17,6 +17,7 @@ from typing import Any
 
 import pytest
 
+from malspark.agents.run_evidence_corpus import RunEvidenceCorpus, beside_key
 from malspark.pipeline.nodes import judge_sandbox_facts
 from malspark.pipeline.validation import (
     UNATTRIBUTED_INDICATOR_CODE,
@@ -362,6 +363,69 @@ def _data(pid: str, operation: Any = "modify") -> RegistryMod:
 def _published(report: MalwareReport, value: str) -> str:
     (said,) = [str(row.published) for row in report.consolidated_iocs if row.value == value]
     return said
+
+
+class TestWhatStandsBesideAnAnswer:
+    """Nothing beside an answer changes how it is read, and an embedded document is read as one."""
+
+    IMAGE_LINE = "[image content, image/png, 3 bytes; not shown as text]"
+
+    def _read(self, tool: str, answer: Any, embedded: str = "") -> list[SecondSourceRead]:
+        report, _ = _cited(tool, {}, WRITTEN)
+        entry = _entry(tool, answer)
+        corpus = RunEvidenceCorpus(100_000)
+        corpus.remember(entry.id, tool, entry.output)
+        if embedded:
+            entry.embedded_text = f"[embedded text]\n{embedded}"
+        # As the model reads it: the lines of the other blocks, then the embedded text.
+        beside = "\n".join(part for part in (self.IMAGE_LINE, entry.embedded_text) if part)
+        corpus.remember(beside_key(entry.id), tool, beside)
+        return second_source_reads(report, [entry], corpus)
+
+    @pytest.mark.parametrize(("pid", "held"), [(200, True), (99, False)])
+    @pytest.mark.parametrize("embedded", [False, True], ids=["the answer", "a document"])
+    def test_a_row_counts_by_its_process_wherever_it_stands(
+        self, embedded: bool, pid: int, held: bool
+    ) -> None:
+        rows = {"dropped": [{"path": WRITTEN, "pids": [pid]}], "total": 1}
+        reads = (
+            self._read("sandbox_dropped_files", {"total": 0}, json.dumps(rows))
+            if embedded
+            else self._read("sandbox_dropped_files", rows)
+        )
+
+        assert [value for read in reads for value in read.holds] == [WRITTEN.lower()] * held
+        assert [read.only_in for read in reads] == [
+            {} if held else {"other_process": [WRITTEN.lower()]}
+        ]
+
+    @pytest.mark.parametrize(
+        ("section", "held"), [("files", False), ("signatures", True), ("", True)]
+    )
+    @pytest.mark.parametrize("embedded", [False, True], ids=["the answer", "a document"])
+    def test_a_document_that_names_its_section_is_read_as_that_section(
+        self, embedded: bool, section: str, held: bool
+    ) -> None:
+        rows = {"section": section, "items": [{"path": WRITTEN}]}
+        reads = (
+            self._read("sandbox_items", {"total": 0}, json.dumps(rows))
+            if embedded
+            else self._read("sandbox_items", rows)
+        )
+
+        assert [bool(read.holds) for read in reads] == [held]
+        assert [read.only_in for read in reads] == [
+            {} if held else {"no_process": [WRITTEN.lower()]}
+        ]
+
+    @pytest.mark.parametrize(("tool", "held"), [("sandbox_dropped_files", False), ("look", True)])
+    def test_an_embedded_text_without_rows_counts_where_the_answer_s_would(
+        self, tool: str, held: bool
+    ) -> None:
+        (read,) = self._read(tool, {"total": 0}, f"It wrote {WRITTEN}")
+
+        assert bool(read.holds) is held
+        assert read.only_in == ({} if held else {"unread_answer": [WRITTEN.lower()]})
 
 
 class TestARefusalNamesWhoHoldsTheValue:

@@ -85,14 +85,20 @@ class TestTheCall:
 
         assert ran == [{"pattern": "CreateMutexW", "offset": 0, "limit": 100}]
 
-    def test_asking_the_same_thing_again_counts_as_a_repeat(self) -> None:
+    def test_the_question_is_put_once_and_the_same_call_after_it_runs(self) -> None:
+        ran: list[dict[str, Any]] = []
+        asked: list[str] = []
         repeats = RepeatGuard()
-        tool, _recorder = _recorded([], [], repeats)
+        tool, _recorder = _recorded(ran, asked, repeats)
 
-        tool.invoke({"pattern": '"pattern"', "offset": 400})
+        tool.invoke({"pattern": "pattern", "offset": 400})
+        assert ran == []
+        answer = tool.invoke({"pattern": "pattern", "offset": 400})
+
+        assert ran == [{"pattern": "pattern", "offset": 400, "limit": 100}]
+        assert answer.startswith("[ev_0002]")
+        assert asked == [SELF_NAMED_ARGUMENT_CODE]
         assert repeats.served_repeats == 0
-        tool.invoke({"pattern": '"pattern"', "offset": 400})
-        assert repeats.served_repeats == 1
 
     def test_an_ordinary_call_is_untouched(self) -> None:
         ran: list[dict[str, Any]] = []

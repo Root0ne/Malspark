@@ -437,7 +437,8 @@ class TestTheExtraction:
         self, roots: Path, bin_dir: Path, carve: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setenv(unblob.UPLOAD_BOUND_ENV, "1000")
-        _unblob(bin_dir, past_the_limit=50, files={"small.txt": "ok"}, report=[_task("@SAMPLE@")])
+        # The other file is empty: the two together never pass the bound, whenever they are counted.
+        _unblob(bin_dir, past_the_limit=50, files={"small.txt": ""}, report=[_task("@SAMPLE@")])
         answer = _call(unblob.container_extract(str(roots / "s.bin")))
         # The run's file size limit cut the file at the bound; it is named, not handed on.
         cut = carve / answer["files"][0]["path"].split("/", 1)[0] / "s.bin_extract" / "cut.bin"

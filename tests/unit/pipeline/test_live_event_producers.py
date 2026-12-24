@@ -13,6 +13,7 @@ from typing import Any
 from langchain_core.tools import StructuredTool
 
 from malspark.agents.evidence_recorder import EvidenceRecorder, RepeatGuard, record_tools
+from malspark.agents.tool_pinning import READ_ONLY_METADATA_KEY
 from malspark.pipeline.validation import Violation, retry_with_feedback, retry_with_feedback_sync
 from malspark.schemas.evidence import EvidenceCounter
 
@@ -81,7 +82,7 @@ class TestTheRecorderFeedsTheConversation:
         assert "/etc/malspark" not in finished["summary"]
         assert "RuntimeError" not in finished["summary"]
 
-    def test_a_refused_repeat_is_announced_as_a_repeat(self) -> None:
+    def test_a_call_pointed_at_its_answer_is_announced_as_a_repeat(self) -> None:
         """No tool runs, and the call was still made: it is drawn as a start
         and a finish that names the entry holding its answer, so the console
         never holds a bubble open and never shows fewer calls than were made."""
@@ -92,7 +93,9 @@ class TestTheRecorderFeedsTheConversation:
             """Answer the same thing every time."""
             return "answer"
 
-        wrapped = record_tools([_tool(probe, "probe")], recorder, RepeatGuard())[0]
+        tool = _tool(probe, "probe")
+        tool.metadata = {READ_ONLY_METADATA_KEY: True}
+        wrapped = record_tools([tool], recorder, RepeatGuard())[0]
         for _ in range(3):
             wrapped.invoke({"path": "/x"})
 
