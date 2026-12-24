@@ -72,8 +72,8 @@ def _settings_with(config: Settings, provider: str | None, max_iterations: int |
 
 
 def _refuse_unwritable(path: str | None, option: str) -> None:
-    """Refuse a file the run could not write, before the run is paid for."""
-    if path is None:
+    """Refuse a file the run could not write, before the run is paid for; empty asks for none."""
+    if not path:
         return
     target = Path(path)
     folder = target.parent
@@ -160,6 +160,12 @@ def analyze(
             raise typer.BadParameter(problem, param_hint="--sandbox-launch-arguments")
     _refuse_unwritable(output, "--output")
     _refuse_unwritable(report, "--report")
+    if report and config.reporting.enabled:
+        # The evidence bundle the report links to is written beside it.
+        from malspark.reporting.renderers.layout import BUNDLE_HTML, BUNDLE_JSON
+
+        for name in (BUNDLE_HTML, BUNDLE_JSON):
+            _refuse_unwritable(str(Path(report).parent / name), "--report")
     # What reads ``get_settings()`` below the application reads these too.
     install_settings(config)
 

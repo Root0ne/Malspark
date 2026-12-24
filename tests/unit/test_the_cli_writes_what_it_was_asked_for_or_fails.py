@@ -62,6 +62,43 @@ def test_a_file_that_cannot_be_written_is_refused_before_the_run(
     assert ran == []
 
 
+@pytest.mark.parametrize("name", ["evidence-bundle.html", "evidence-bundle.json"])
+def test_a_file_written_beside_the_report_is_checked_with_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str
+) -> None:
+    (tmp_path / name).mkdir()
+    result, ran = _analyze(monkeypatch, ["--report", str(tmp_path / "r.md")])
+    assert result.exit_code == 2
+    assert "--report" in result.output
+    assert ran == []
+
+
+def test_a_report_in_a_folder_that_takes_no_new_file_is_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The report is there and writable; the two files beside it could not be made."""
+    report = tmp_path / "r.md"
+    report.write_text("earlier", encoding="utf-8")
+    allowed = cli.os.access
+    monkeypatch.setattr(
+        cli.os, "access", lambda path, mode: Path(path) != tmp_path and allowed(path, mode)
+    )
+    result, ran = _analyze(monkeypatch, ["--report", str(report)])
+    assert result.exit_code == 2
+    assert ran == []
+    assert report.read_text(encoding="utf-8") == "earlier"
+
+
+def test_an_empty_path_asks_for_no_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.chdir(tmp_path)
+    result, ran = _analyze(
+        monkeypatch, ["--output", "", "--report", ""], {"final_decision": "Suspicious"}
+    )
+    assert result.exit_code == 0, result.output
+    assert ran == ["run"]
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_both_files_are_written_and_the_command_succeeds(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

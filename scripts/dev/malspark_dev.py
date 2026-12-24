@@ -38,6 +38,7 @@ import argparse
 import base64
 import contextlib
 import hashlib
+import ipaddress
 import itertools
 import os
 import platform
@@ -227,11 +228,16 @@ CORPORA = ("data/sigma_rules", "data/capa-rules", "data/capa-signatures")
 
 @dataclass(frozen=True)
 class Step:
-    """One command: its arguments, where it runs, and the variables it is given."""
+    """One command: its arguments, where it runs, and the variables it is given.
+
+    ``without`` names the variables of the environment it is not handed, so
+    that compose reads docker/.env's own.
+    """
 
     argv: tuple[str, ...]
     cwd: Path
     env: Mapping[str, str] = field(default_factory=dict)
+    without: frozenset[str] = frozenset()
 
 
 def compose_ids(
@@ -420,17 +426,44 @@ class Context:
         return compose_ids(environ, docker_env, self.getuid, self.getgid)
 
 
-# bootstrap.env's addresses that compose hands to the containers. bootstrap.env
-# is written for a process on the host, and there a loopback address is this
-# machine; in a container it is the container itself.
-CONTAINER_ADDRESSES = ("AUDIT_ANCHOR_DATABASE_URL",)
-_LOOPBACK_HOST = re.compile(r"(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])(?=[:/?]|$)", re.IGNORECASE)
+# The addresses compose hands to the containers from bootstrap.env or from a
+# shell that sourced it. The file is written for a process on the host, and
+# there a loopback address is this machine; in a container it is the container
+# itself.
+ANCHOR_ADDRESS = "AUDIT_ANCHOR_DATABASE_URL"
+CONTAINER_ADDRESSES = (ANCHOR_ADDRESS,)
+# The API and the worker refuse to start on this kind without an address, so it
+# is kept back with one.
+ANCHOR_KIND = "AUDIT_ANCHOR"
+_NEEDS_THE_ADDRESS = "database"
+
+
+def _is_loopback(host: str) -> bool:
+    """Whether a host as written is this machine's loopback. No name is looked up."""
+    name = host.lower().removesuffix(".")
+    if name == "localhost" or name.endswith(".localhost"):
+        return True
+    if name.startswith("["):
+        try:
+            address = ipaddress.IPv6Address(name.strip("[]"))
+        except ValueError:
+            return False
+        return (address.ipv4_mapped or address).is_loopback
+    try:
+        # Reads every numeric spelling a connection takes: 127.1, 2130706433.
+        return socket.inet_aton(name)[0] == 127
+    except (OSError, ValueError):
+        return False
 
 
 def _names_loopback(url: str) -> bool:
-    """Whether a URL's host is this machine's loopback, whatever its password holds."""
-    host = url.partition("://")[2].rpartition("@")[2]
-    return _LOOPBACK_HOST.match(host) is not None
+    """Whether a URL's host is this machine's loopback, whatever its password or query holds."""
+    rest = url.partition("://")[2]
+    before_query = rest.partition("?")[0]
+    # A ``?`` ahead of the only ``@`` may begin the query or stand in the password.
+    readings = [before_query] if "@" in before_query else [before_query, rest]
+    hosts = (re.match(r"\[[^\]]*\]|[^:/?#]*", part.rpartition("@")[2]) for part in readings)
+    return any(host is not None and _is_loopback(host[0]) for host in hosts)
 
 
 def host_only(values: Mapping[str, str]) -> list[str]:
@@ -438,30 +471,103 @@ def host_only(values: Mapping[str, str]) -> list[str]:
     return [name for name in CONTAINER_ADDRESSES if _names_loopback(values.get(name, ""))]
 
 
-def warn_host_only_addresses(ctx: Context) -> None:
-    """An address bootstrap.env gives that the containers are not handed, with its remedy."""
-    elsewhere = {**read_env(ctx.root / "docker" / ".env"), **ctx.environ}
-    for name in host_only(ctx.bootstrap()):
-        if not elsewhere.get(name):
-            print(
-                f"warning: {name} in bootstrap.env names this machine's loopback, which a"
-                " container cannot reach, so the containers run without it; set it in"
-                " docker/.env with the database's address there (host postgres, port 5432,"
-                " for the stack's own)",
-                file=sys.stderr,
-            )
+def _needs_the_address(kind: str) -> bool:
+    return kind.strip().lower() == _NEEDS_THE_ADDRESS
 
 
-def _with(ctx: Context, *, bootstrap: bool = False, ids: bool = False) -> dict[str, str]:
-    """The variables a compose command is given beyond the environment it starts from."""
-    added: dict[str, str] = {}
-    if bootstrap:
-        given = ctx.bootstrap()
-        kept_back = host_only(given)
-        added.update({name: value for name, value in given.items() if name not in kept_back})
+@dataclass(frozen=True)
+class Handed:
+    """What the containers are handed of bootstrap.env and of the shell, and what is kept back."""
+
+    # bootstrap.env's values, without those kept back.
+    added: Mapping[str, str]
+    # Each name kept back, with where it was given.
+    kept_back: Mapping[str, str]
+    # The shell's names among them.
+    without: frozenset[str]
+    # What compose then reads, docker/.env's values included.
+    read: Mapping[str, str]
+
+
+def handed_to_containers(ctx: Context, *, bootstrap: bool) -> Handed:
+    """bootstrap.env over the shell, without the addresses only the host can use.
+
+    A name is kept back from the source that gives it, so the one below it
+    stands: the shell's under bootstrap.env's, docker/.env's under both.
+    """
+    added = ctx.bootstrap() if bootstrap else {}
+    shell = dict(ctx.environ)
+    docker_env = read_env(ctx.root / "docker" / ".env")
+    kept_back: dict[str, str] = {}
+    without: set[str] = set()
+
+    def _read() -> dict[str, str]:
+        return {**docker_env, **shell, **added}
+
+    def _keep_back(name: str, unfit: Callable[[str], bool]) -> None:
+        if name in added and unfit(added[name]):
+            del added[name]
+            kept_back[name] = "bootstrap.env"
+        if name not in added and name in shell and unfit(shell[name]):
+            del shell[name]
+            without.add(name)
+            kept_back.setdefault(name, "the shell's environment")
+
+    for name in CONTAINER_ADDRESSES:
+        _keep_back(name, _names_loopback)
+    if ANCHOR_ADDRESS in kept_back and not _read().get(ANCHOR_ADDRESS):
+        _keep_back(ANCHOR_KIND, _needs_the_address)
+    return Handed(added, kept_back, frozenset(without), _read())
+
+
+def _without_an_anchor_address(read: Mapping[str, str]) -> str:
+    """What holds of the audit chain's anchor when the containers have no address for one."""
+    kind = read.get(ANCHOR_KIND, "").strip().lower()
+    if kind == _NEEDS_THE_ADDRESS:
+        return (
+            f"docker/.env asks for {ANCHOR_KIND}={kind} and names no address, so the API and"
+            " the worker will not start"
+        )
+    if kind and kind != "none":
+        return f"{ANCHOR_KIND}={kind} holds"
+    return "the audit chain is kept and its head is anchored nowhere outside the database"
+
+
+def warn_host_only_addresses(ctx: Context, *, bootstrap: bool = True) -> None:
+    """Say which address the containers are not handed, what then holds, and the remedy."""
+    handed = handed_to_containers(ctx, bootstrap=bootstrap)
+    where = handed.kept_back.get(ANCHOR_ADDRESS)
+    if where is None:
+        return
+    said = (
+        f"warning: {ANCHOR_ADDRESS} in {where} names this machine's loopback, which a"
+        " container cannot reach"
+    )
+    if handed.read.get(ANCHOR_ADDRESS):
+        # The file's own address beside docker/.env's is how the two are meant to be set.
+        if where != "bootstrap.env":
+            print(f"{said}, so the containers are given docker/.env's own", file=sys.stderr)
+        return
+    left_out = "it"
+    if ANCHOR_KIND in handed.kept_back:
+        left_out = f"it and without {ANCHOR_KIND}={_NEEDS_THE_ADDRESS}, which needs it"
+    print(
+        f"{said}, so the containers run without {left_out}:"
+        f" {_without_an_anchor_address(handed.read)}; set {ANCHOR_ADDRESS} in docker/.env with"
+        " the database's address there (host postgres, port 5432, for the stack's own)",
+        file=sys.stderr,
+    )
+
+
+def _compose_step(
+    ctx: Context, argv: Sequence[str], cwd: Path, *, bootstrap: bool = False, ids: bool = False
+) -> Step:
+    """A compose command with the variables it is given beyond its environment, and without some."""
+    handed = handed_to_containers(ctx, bootstrap=bootstrap)
+    added = dict(handed.added)
     if ids:
         added.update(ctx.ids({**ctx.environ, **added}))
-    return added
+    return Step(tuple(argv), cwd, added, handed.without)
 
 
 def stack_plan(command: str, ctx: Context, email: str | None = None) -> list[Step]:
@@ -472,14 +578,16 @@ def stack_plan(command: str, ctx: Context, email: str | None = None) -> list[Ste
     root = ctx.root
     plans: dict[str, Callable[[], list[Step]]] = {
         "docker-build": lambda: [Step((*prod, "build"), docker_dir)],
-        "docker-up": lambda: [Step((*prod, "up", "-d"), docker_dir, _with(ctx, ids=True))],
+        "docker-up": lambda: [_compose_step(ctx, (*prod, "up", "-d"), docker_dir, ids=True)],
         # `--profile *` so a down also stops the optional services (ghidra,
         # qdrant) whatever COMPOSE_PROFILES says now.
         "docker-down": lambda: [Step((*prod, "--profile", "*", "down"), docker_dir)],
         "docker-logs": lambda: [Step((*prod, "logs", "-f"), docker_dir)],
-        "up": lambda: [Step((*dev, "up", "-d"), root, _with(ctx, bootstrap=True, ids=True))],
-        "down": lambda: [Step((*dev, "--profile", "*", "down"), root, _with(ctx, bootstrap=True))],
-        "logs": lambda: [Step((*dev, "logs", "-f"), root, _with(ctx, bootstrap=True))],
+        "up": lambda: [_compose_step(ctx, (*dev, "up", "-d"), root, bootstrap=True, ids=True)],
+        "down": lambda: [
+            _compose_step(ctx, (*dev, "--profile", "*", "down"), root, bootstrap=True)
+        ],
+        "logs": lambda: [_compose_step(ctx, (*dev, "logs", "-f"), root, bootstrap=True)],
         "migrate": lambda: [
             Step(
                 ("uv", "run", "--directory", "apps/api", "alembic", "upgrade", "head"),
@@ -496,8 +604,8 @@ def stack_plan(command: str, ctx: Context, email: str | None = None) -> list[Ste
             )
         ],
         "fe-rebuild": lambda: [
-            Step((*prod, "build", "frontend"), docker_dir, _with(ctx, ids=True)),
-            Step((*prod, "up", "-d", "--no-deps", "frontend"), docker_dir, _with(ctx, ids=True)),
+            _compose_step(ctx, (*prod, "build", "frontend"), docker_dir, ids=True),
+            _compose_step(ctx, (*prod, "up", "-d", "--no-deps", "frontend"), docker_dir, ids=True),
         ],
         "worker-restart": lambda: [Step(("docker", "restart", "malspark-worker"), root)],
     }
@@ -518,7 +626,14 @@ def describe(step: Step, root: Path) -> str:
         f"{key}={value}" if key in _SHOWN else key for key, value in sorted(step.env.items())
     )
     env = f" [{names}]" if names else ""
-    return f"({where}){env} {shlex.join(step.argv)}"
+    left = f" [without {' '.join(sorted(step.without))}]" if step.without else ""
+    return f"({where}){env}{left} {shlex.join(step.argv)}"
+
+
+def step_environ(step: Step, environ: Mapping[str, str]) -> dict[str, str]:
+    """The whole environment a step's command runs in."""
+    kept = {name: value for name, value in environ.items() if name not in step.without}
+    return {**kept, **step.env}
 
 
 def run_steps(steps: Sequence[Step], environ: Mapping[str, str], root: Path) -> int:
@@ -535,7 +650,7 @@ def run_steps(steps: Sequence[Step], environ: Mapping[str, str], root: Path) -> 
             done = subprocess.run(
                 [program, *step.argv[1:]],
                 cwd=step.cwd,
-                env={**environ, **step.env},
+                env=step_environ(step, environ),
                 check=False,
             )
         except KeyboardInterrupt:
@@ -2115,8 +2230,8 @@ def _main(argv: Sequence[str] | None, root: Path) -> int:
     warn_data_volumes_value(environ)
     if args.command == "docker-up":
         warn_missing_corpora(root)
-    if args.command == "up":
-        warn_host_only_addresses(ctx)
+    if args.command in ("up", "docker-up"):
+        warn_host_only_addresses(ctx, bootstrap=args.command == "up")
     starts_named_data = args.command in ("up", "docker-up") and bool(
         host_overlays(root, ctx.system, ctx.environ)
     )

@@ -49,7 +49,10 @@ def _services(tmp_path: Path, files: tuple[str, ...] = (SHIPPED,), **values: str
     lines = {**dict.fromkeys(REQUIRED, "x" * 32), **values}
     env_file.write_text("".join(f"{key}={value}\n" for key, value in lines.items()))
     out = compose_stdout(
-        ["docker", "compose", "-p", "p15check", "--env-file", str(env_file), *flags, "config"],
+        [
+            *("docker", "compose", "-p", "malspark-config-check"),
+            *("--env-file", str(env_file), *flags, "config"),
+        ],
         env=docker_env({}),
     )
     services = yaml.safe_load(out)["services"]
