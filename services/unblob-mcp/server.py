@@ -331,6 +331,7 @@ def _open_directories(top: bytes) -> None:
     while pending:
         here = pending.pop()
         with contextlib.suppress(OSError):
+            # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions — owner-only directory  # noqa: E501
             os.chmod(here, 0o700)
             with os.scandir(here) as entries:
                 pending += [e.path for e in entries if e.is_dir(follow_symlinks=False)]
