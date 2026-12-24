@@ -390,7 +390,13 @@ image that carries a native program on the platforms it ships for, and a tool
 sidecar must then read one small file made during the run: the job starts the
 image as it ships, calls the tool `scripts/ci/sidecar_reads.py` names for it
 over MCP, and fails when the answer lacks what only that file holds, or when the
-table has no entry for the sidecar. Dependabot opens
+table has no entry for the sidecar. **Whole stack** brings the compose stack up
+from images built in the job, creates the first account, uploads a harmless
+file, follows one analysis to its end and reads the report as JSON and as STIX.
+The model is `scripts/rehearsal`'s own server, and the containers cannot reach
+any outside address. It runs on pull requests that touch the images, the
+sidecars, the lockfiles or the workflow, and every night on `dev`; it is not a
+required check. Dependabot opens
 weekly update pull requests against `dev` for the uv workspace, the web
 console, the pinned GitHub Actions and the base images of the stack, the
 sidecars and the fuzz build; security

@@ -183,8 +183,12 @@ class StackClient:
 
     def active_jobs(self) -> list[str]:
         """The ids of this account's jobs that are queued or running."""
+        return self.jobs_that_are(ACTIVE)
+
+    def jobs_that_are(self, statuses: Iterable[str]) -> list[str]:
+        """The ids of this account's jobs in any of ``statuses``."""
         found: list[str] = []
-        for status in ACTIVE:
+        for status in statuses:
             answer = self._http.get("/jobs", params={"status": status, "page_size": 100})
             answer.raise_for_status()
             found += [str(j.get("id")) for j in answer.json().get("items") or []]
@@ -246,6 +250,12 @@ class StackClient:
     def markdown(self, report_id: str) -> str:
         answer = self._http.get(f"/reports/{report_id}/markdown")
         return answer.text if answer.status_code == 200 else ""
+
+    def stix(self, report_id: str) -> dict[str, Any]:
+        """The report's STIX export, or the envelope of a run that made none."""
+        answer = self._http.get(f"/reports/{report_id}/stix")
+        answer.raise_for_status()
+        return dict(answer.json())
 
     def judge_bundle(self, report_id: str) -> dict[str, Any]:
         answer = self._http.get(f"/reports/{report_id}/stix", params={"source": "judge"})
@@ -1524,7 +1534,8 @@ def write_results(
     return 1 if failed or differences or not records else 0
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
+    """The rehearsal's options, for its own command line and for a caller of its runs."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--scenario", default="normal", choices=sorted(SCENARIOS))
     parser.add_argument("--repeat", type=int, default=1)
@@ -1604,6 +1615,11 @@ def main(argv: list[str] | None = None) -> int:
             "deadline_hit against the stack sets core.job_timeout to it"
         ),
     )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
     args = parser.parse_args(argv)
     if args.restore:
         if not args.email:
