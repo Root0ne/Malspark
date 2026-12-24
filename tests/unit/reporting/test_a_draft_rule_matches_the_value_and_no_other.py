@@ -26,6 +26,7 @@ from malspark.reporting.models import (
     SampleIdentity,
 )
 from malspark.reporting.renderers import MarkdownRenderer
+from tests.linear_cost import assert_scales
 
 SHA256 = "a" * 64
 
@@ -163,7 +164,7 @@ class TestADraftHoldsARule:
     """A run whose network values leave no rule to write has no Suricata draft, and says why."""
 
     ENCRYPTED = "its request is encrypted, so a rule could compare the {} alone"
-    NAMELESS = "it names no request, host or address a rule could match"
+    NO_FORM = "this draft has no rule form for it"
 
     @pytest.mark.parametrize(
         ("urls", "said"),
@@ -173,10 +174,12 @@ class TestADraftHoldsARule:
                 ["https://www.microsoft.com/x7731", "https://drive.google.com/x7731"],
                 [f"for each of 2 published URLs, {ENCRYPTED}"],
             ),
-            (["ftp://c2.example7731.com/x"], [f"for a published value, {NAMELESS}"]),
+            # Such a URL names a host or an address; no rule of the draft is written for it.
+            (["ftp://c2.example7731.com/x"], [f"for a published value, {NO_FORM}"]),
+            (["ftp://185.220.101.5/x"], [f"for a published value, {NO_FORM}"]),
             (
                 ["https://www.microsoft.com/x7731", "ftp://c2.example7731.com/x"],
-                [f"for a published URL, {ENCRYPTED}", f"for a published value, {NAMELESS}"],
+                [f"for a published URL, {ENCRYPTED}", f"for a published value, {NO_FORM}"],
             ),
             (
                 [f"https://www.microsoft.com/{n}" for n in range(14)],
@@ -206,6 +209,24 @@ class TestADraftHoldsARule:
         ]
 
         assert "does not fit the draft's size" in item.why
+
+    @pytest.mark.parametrize("refused", [[16_100], [7_900, 7_900]])
+    def test_a_comment_for_a_refused_url_never_costs_a_rule(self, refused: list[int]) -> None:
+        body = _suricata(
+            *(f"https://drive.google.com/{n}{'a' * long}" for n, long in enumerate(refused)),
+            "http://c2.example7731.com/g",
+        )
+
+        assert body.count("\nalert ") == 1
+        kept = body.count("\n# No rule for ")
+        assert kept == len(refused) - 1
+        assert "draft's size: 1 more indicators are not included" in body
+
+    def test_the_comments_for_refused_urls_follow_every_rule(self) -> None:
+        body = _suricata("https://drive.google.com/x7731", "http://c2.example7731.com/g")
+
+        assert body.index("\nalert ") < body.index("\n# No rule for ")
+        assert "not included" not in body
 
     def test_every_report_prints_the_reason(self) -> None:
         report = MalwareReportBuilder.attach_detection_signatures(
@@ -339,6 +360,42 @@ class TestARegistryPathIsMatchedUnderEveryNameOfItsHive:
         path += letter * (200 - len(path))
 
         assert self._rule(path).match(data=path.replace("HKEY_LOCAL_MACHINE", "HKLM").encode())
+
+    @pytest.mark.parametrize("encoding", ["utf-8", "utf-16-le"])
+    @pytest.mark.parametrize("name", ["\\Registry\\Machine", "hklm", "HKLM", "Hkey_Local_Machine"])
+    @pytest.mark.parametrize("last", ["\\É7731", "\\Имя7731", "\\Имя (a)+[b]|/*.7731"])
+    def test_a_path_outside_ascii_matches_its_hive_and_letters_in_any_case(
+        self, last: str, name: str, encoding: str
+    ) -> None:
+        rule = self._rule(f"HKEY_LOCAL_MACHINE\\Software{last}")
+
+        for key in ("\\Software", "\\SOFTWARE"):
+            assert rule.match(data=b"--" + (name + key + last).encode(encoding) + b"--")
+        assert not rule.match(data=f"HKCU\\Software{last}".encode(encoding))
+        assert not rule.match(data=f"{name}\\Software\\Другое7731".encode(encoding))
+
+    def test_one_value_outside_ascii_under_two_names_counts_once(self) -> None:
+        one, two = ("\\Software\\É7731", "\\Software\\Имя7731")
+        rule = self._rule(f"HKEY_CURRENT_USER{one}", f"HKEY_CURRENT_USER{two}")
+
+        both = f"HKCU{one} HKEY_CURRENT_USER{one}"
+        assert not rule.match(data=both.encode() + both.encode("utf-16-le"))
+        assert rule.match(data=f"HKCU{one} ".encode() + f"HKCU{two}".encode("utf-16-le"))
+
+    @pytest.mark.parametrize("rest", ["\\Software\\X7731", "\\Software\\Имя7731"])
+    def test_the_scan_costs_the_length_of_the_file(self, rest: str) -> None:
+        yara = pytest.importorskip("yara")
+        string = _yara_registry_string(f"HKEY_LOCAL_MACHINE{rest}")
+        # The engine warns of a string it can only find slowly.
+        rule = yara.compile(
+            source=f"rule r {{ strings: $a = {string} condition: $a }}", error_on_warning=True
+        )
+
+        assert_scales(
+            lambda size: (f"HKLM{rest[:-1]} \\Registry\\Machine{rest[:-1]} " * size).encode(),
+            small=100_000,
+            call=lambda data: rule.match(data=data),
+        )
 
     @pytest.mark.parametrize("path", ["Software\\X7731", "HKEY_OTHER\\X7731", "HKCUX\\X7731"])
     def test_a_path_without_a_hive_keeps_its_string(self, path: str) -> None:

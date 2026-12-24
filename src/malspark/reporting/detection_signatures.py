@@ -1059,7 +1059,8 @@ def _yara_string(value: str) -> str:
     """
     if _is_plain(value):
         return f'"{_escape_yara(value)}" {_YARA_STRING_MODIFIERS}'
-    return _yara_bytes([value])
+    encoded = [raw.hex(" ").upper() for raw in _in_both_encodings(value)]
+    return f"{{ ( {' | '.join(encoded)} ) }}"
 
 
 def _yara_registry_string(path: str) -> str:
@@ -1067,20 +1068,26 @@ def _yara_registry_string(path: str) -> str:
 
     A file writes ``HKCU`` as often as ``HKEY_CURRENT_USER``. The names stand
     in one alternation (``dedupe.hive_names``), so a file holding several of
-    them still holds one value for the rule's ``N of``. Plain text is a regular
-    expression with every character of the path that is no letter or digit
-    written as its byte, so nothing in it is read as syntax; anything else is
-    its bytes under each name. A path that opens with no hive is any other
-    value (:func:`_yara_string`).
+    them still holds one value for the rule's ``N of``. The string is a regular
+    expression with every character of the path that is no ASCII letter or
+    digit written as its bytes, so nothing in it is read as syntax. ``wide``
+    is UTF-16 for ASCII alone, so a path outside plain ASCII is written out in
+    UTF-8 and in UTF-16LE. Either way an ASCII letter matches in any case, as
+    Windows reads a key, and any other letter in the case written. A path that
+    opens with no hive is any other value (:func:`_yara_string`).
     """
     names, rest = hive_names(path)
     if not names:
         return _yara_string(path)
     if not _is_plain(rest):
-        return _yara_bytes([name + rest for name in names])
-    hives = "|".join(name.replace("\\", "\\x5c") for name in names)
-    under = "".join(char if char.isalnum() else f"\\x{ord(char):02x}" for char in rest)
-    return f"/({hives}){under}/ {_YARA_STRING_MODIFIERS}"
+        hives_in_each = zip(*(_in_both_encodings(name) for name in names), strict=True)
+        forms = [
+            f"({'|'.join(map(_yara_literal, hives))}){_yara_literal(under)}"
+            for hives, under in zip(hives_in_each, _in_both_encodings(rest), strict=True)
+        ]
+        return f"/({'|'.join(forms)})/ nocase"
+    hives = "|".join(_yara_literal(name.encode("ascii")) for name in names)
+    return f"/({hives}){_yara_literal(rest.encode('ascii'))}/ {_YARA_STRING_MODIFIERS}"
 
 
 def _is_plain(value: str) -> bool:
@@ -1088,14 +1095,17 @@ def _is_plain(value: str) -> bool:
     return all(" " <= char <= "~" or char == "\t" for char in value)
 
 
-def _yara_bytes(spellings: list[str]) -> str:
-    """One string of bytes that matches each spelling in UTF-8 and in UTF-16LE."""
-    encoded = [
-        spelling.encode(encoding, errors="surrogatepass").hex(" ").upper()
-        for spelling in spellings
-        for encoding in ("utf-8", "utf-16-le")
-    ]
-    return f"{{ ( {' | '.join(encoded)} ) }}"
+def _in_both_encodings(text: str) -> tuple[bytes, bytes]:
+    """The bytes a file stores ``text`` as: UTF-8 and UTF-16LE."""
+    return text.encode("utf-8", "surrogatepass"), text.encode("utf-16-le", "surrogatepass")
+
+
+def _yara_literal(raw: bytes) -> str:
+    """Bytes as a regular expression that matches them alone: letters and digits, else ``\\xNN``."""
+    return "".join(
+        chr(byte) if chr(byte).isascii() and chr(byte).isalnum() else f"\\x{byte:02x}"
+        for byte in raw
+    )
 
 
 def _escape_yara(value: str) -> str:
@@ -2726,10 +2736,11 @@ def _suricata_draft(report: MalwareReport) -> tuple[DetectionRule | None, str]:
             sid += 1
 
     refusals: list[str] = []
+    without_rule: list[str] = []
     for url in urls[:_MAX_SURICATA_RULES]:
         refused = _whole_host_refusal(url.url)
         if refused:
-            lines.append(_comment(f"{_NO_RULE}{defang(str(url.url), 'url')}: {refused}"))
+            without_rule.append(_comment(f"{_NO_RULE}{defang(str(url.url), 'url')}: {refused}"))
             refusals.append(refused)
             continue
         rule = _suricata_http_rule(url, sid, sha256, family)
@@ -2750,6 +2761,8 @@ def _suricata_draft(report: MalwareReport) -> tuple[DetectionRule | None, str]:
             sources.append(f"{_USER_AGENT_KIND}:{agent}")
             sid += 1
 
+    # After every rule: a comment never takes the room of a rule.
+    lines.extend(without_rule)
     counted: tuple[tuple[str, list[Any]], ...] = (
         ("domains", domains),
         ("addresses", ips),
@@ -2798,7 +2811,7 @@ def _suricata_nothing_left(refusals: list[str], unmatched: int, capped: int, *, 
         why += f"; for {whose}, {reason}"
     if unmatched:
         what = "a published value" if unmatched == 1 else f"each of {unmatched} published values"
-        why += f"; for {what}, it names no request, host or address a rule could match"
+        why += f"; for {what}, this draft has no rule form for it"
     if capped:
         why += f"; {capped} more {'was' if capped == 1 else 'were'} not tried, past the draft's cap"
     return why
@@ -2824,8 +2837,11 @@ def _suricata_body_within(lines: list[str], header: int = 0, capped: int = 0) ->
         if used > _SURICATA_MAX_BODY_BYTES:
             break
         kept.append(line)
-    # The comments above the first rule left out belong to it.
+    # The comments above the first rule left out belong to it; one that stands
+    # for a value without a rule is whole by itself.
     while len(kept) > header and kept[-1].startswith("#"):
+        if kept[-1].startswith(f"# {_NO_RULE}"):
+            break
         kept.pop()
     left_out = capped + sum(
         1 for line in lines[len(kept) :] if line.startswith(("alert", f"# {_NO_RULE}"))

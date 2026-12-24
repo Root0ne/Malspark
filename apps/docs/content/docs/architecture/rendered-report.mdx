@@ -956,7 +956,8 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   value's text where it is plain ASCII, else its bytes in UTF-8 and UTF-16LE,
   compared in the case written. A registry path is one string that matches under
   every name its hive has (`HKCU`, `HKEY_CURRENT_USER`; `dedupe.hive_names`), so
-  a file that writes several of them holds one value. A DNS alert matches the published name and the
+  a file that writes several of them holds one value; its ASCII letters match in
+  any case, any other letter in the case written. A DNS alert matches the published name and the
   names under it, not a name that only holds its letters (`dotprefix`,
   `endswith`). A URL alert matches the host alone, whole, without port, user or
   fragment; an `https` URL's request is encrypted, so its alert matches the name
@@ -964,7 +965,7 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   path. Where the URL names an address, the alert matches every TLS connection to
   that address and port. A comment above the rule says which.
   Where the host, or the address and port, is all a rule could compare and it is a
-  well-known benign one, the draft holds a comment in place of the rule. A draft
+  well-known benign one, the draft holds a comment after its rules and no rule. A draft
   that would hold no rule is not built, and `drafts_not_built` says why. A
   Sigma selection names a
   registry key or an image path only when the table publishes it or a sandbox
