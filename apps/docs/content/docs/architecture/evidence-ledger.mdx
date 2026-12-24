@@ -326,6 +326,16 @@ hundred long parameters cannot shrink the budget its own answer is shortened
 into. An answer no guardrail saw — an in-process tool's — is not shortened at
 all and carries no notice.
 
+**What stands beside an answer's text.** A tool server may answer with more
+than text. Its own text is the answer: whether the call failed and what the
+answer holds as a structure are read from it alone. The text of an embedded
+resource is shown under it, below a line naming the resource, and is filed
+after it in the entry's `output`. A link, an image or a sound is one line under
+it naming its type, MIME type and size, which is no part of the entry. All of
+that takes the room the text leaves of the call's limit; what does not fit is
+counted and said to the model. An answer with no text of its own is what is
+embedded in it, else its structured object as JSON (`agents.answer_blocks`).
+
 **How complete an answer is.** A page of rows read as the whole is how a short
 or empty page becomes "none". Every tool answer the recorder hands a model
 carries one more line, of fixed platform wording beginning `Completeness:`,

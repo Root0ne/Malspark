@@ -99,6 +99,7 @@ from malspark.schemas.evidence import (
     answer_not_shown,
     entry_ids_in,
     format_entry_id,
+    json_answer,
     unissued_ids,
 )
 from malspark.schemas.judgement import BENIGN_VERDICT, SEVERITY_RATINGS, VERDICT_VALUES
@@ -10065,16 +10066,17 @@ class EntryTexts:
     # The entries whose call failed or whose answer is an error envelope
     # (:func:`_answer_failed`): what they hold is the failure's text.
     failed: frozenset[str] = frozenset()
-    # Each entry's text as the texts it was read in (the answer, then each page
-    # the model read of it), lower-cased; ``texts`` joins them. A reader that
-    # reads a text's notation reads it part by part, never on the join.
+    # Each entry's text as the texts it was read in (the answer, what stood
+    # beside it, then each page the model read of it), lower-cased; ``texts``
+    # joins them. A reader that reads a text's notation reads it part by part,
+    # never on the join.
     parts: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     # The entries whose answer is a code listing stored as JSON: their tool
     # declares a code-listing kind (a repeat's, the entry that holds its
-    # answer) and every text they were read in is a JSON document. Only these
-    # are also asked a value as a C string literal writes it
-    # (:func:`code_literal_forms`); an entry of a tool that declares no kind is
-    # asked the value's other spellings.
+    # answer) and what they were read in, but for what stood beside the
+    # answer, is a JSON document. Only these are also asked a value as a C
+    # string literal writes it (:func:`code_literal_forms`); an entry of a tool
+    # that declares no kind is asked the value's other spellings.
     code_listings: frozenset[str] = frozenset()
     # The run's sandbox items (``analysis.sandbox_sections.ItemCitations``): a
     # cited item is read through its own text, as an entry is through its
@@ -10141,6 +10143,8 @@ class EntryTexts:
         partial: set[str] = set()
         failed: set[str] = set()
         parts: dict[str, tuple[str, ...]] = {}
+        # What stood beside each entry's answer, which says nothing of what the answer is.
+        beside: dict[str, str] = {}
         for entry in ledger:
             written = str(getattr(entry, "id", "") or "").strip()
             entry_id = written.lower()
@@ -10152,12 +10156,14 @@ class EntryTexts:
             if corpus is not None:
                 try:
                     from malspark.agents.run_evidence_corpus import (
+                        read_beside_entry,
                         read_of_entry,
                         read_parts_of_entry,
                     )
 
                     text = read_of_entry(corpus, written)
                     read = read_parts_of_entry(corpus, written) if text else ()
+                    beside[entry_id] = read_beside_entry(corpus, written)
                 except Exception:  # noqa: BLE001 — a missing copy falls back to the stored one
                     text, read = "", ()
             text = text or str(getattr(entry, "output", "") or "").lower()
@@ -10190,10 +10196,16 @@ class EntryTexts:
                 failed.add(repeat)
         code_listings = frozenset(
             entry_id
-            for entry_id, text in texts.items()
+            for entry_id in texts
             if entry_id not in failed
             and _declares_a_code_listing(entries.get(holders.get(entry_id, entry_id)))
-            and all(_a_json_document(part) for part in (text, *parts[entry_id]))
+            and _a_json_document(
+                "\n".join(
+                    part
+                    for part in parts[entry_id]
+                    if part != beside.get(holders.get(entry_id, entry_id))
+                )
+            )
         )
         return cls(
             texts=texts,
@@ -14043,13 +14055,10 @@ class _NameIndex(_AddressIndex):
         for key, entry in entries.entries.items():
             if key not in answered:
                 continue
-            output = str(getattr(entry, "output", "") or "")
-            if not output.lstrip().startswith(("{", "[")):
+            document = json_answer(entry)
+            if document is None:
                 continue
-            try:
-                stack: list[Any] = [json.loads(output)]
-            except (ValueError, TypeError):
-                continue
+            stack: list[Any] = [document]
             while stack:
                 node = stack.pop()
                 if isinstance(node, list):

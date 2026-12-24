@@ -174,6 +174,7 @@ from malspark.core.reputation import (
     reputation_of,
 )
 from malspark.core.tool_declarations import PACK, ToolFacts, first, select
+from malspark.llm.context_window import NOTHING_BESIDE, Beside
 from malspark.pipeline.conditions import TriageFacts, pack_state, rule_match_hits
 from malspark.pipeline.sandbox_status import (
     OBSERVED,
@@ -663,6 +664,8 @@ class ServerAnswer:
     started_at: float = 0.0
     duration_ms: int = 0
     structured_content: dict[str, Any] | None = None
+    # What the answer holds beside ``output``, its own text (``agents.answer_blocks``).
+    beside: Beside = NOTHING_BESIDE
     # The files the call's answer named as written (the step's ``outputs``)
     # that the job's artefact store took in, each as an entry names it
     # (``Artefact.record``), and each it did not, with why.
@@ -1295,6 +1298,7 @@ class _Pack:
             started_at=answer.started_at,
             duration_ms=answer.duration_ms,
             structured_content=answer.structured_content,
+            beside=answer.beside,
             declared_name=called,
         )
         # A call that was never made is an absence, as a lookup with no

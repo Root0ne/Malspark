@@ -83,7 +83,7 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import httpx
 
@@ -124,12 +124,15 @@ __all__ = [
     "learn_window",
     "model_family",
     "no_room_sentence",
+    "answer_was_cut",
+    "note_answer_beside",
     "note_answer_cut",
     "note_answer_line_room",
     "note_answer_not_shown",
     "note_answer_structure",
     "note_answer_whole",
     "note_call_began",
+    "Beside",
     "CallAnswer",
     "output_limit",
     "probe_plan",
@@ -1883,6 +1886,30 @@ def current_agent() -> str:
     return _ANSWERING_FOR.get()
 
 
+class Beside(NamedTuple):
+    """What an answer holds beside its text (``agents.answer_blocks``), as it was shown.
+
+    ``documents`` is the embedded text, which the call's entry files after the
+    answer's own, and ``lines`` name the blocks no text can show. ``whole`` is
+    all of both, for comparing two answers and for the job's store.
+    ``dropped`` is how many characters of the embedded text were left out, and
+    ``unnamed`` how many of the other blocks no line names.
+    """
+
+    documents: str = ""
+    lines: str = ""
+    whole: str = ""
+    dropped: int = 0
+    unnamed: int = 0
+
+    def shown(self) -> str:
+        """What the model reads of it, the lines first."""
+        return "\n".join(part for part in (self.lines, self.documents) if part)
+
+
+NOTHING_BESIDE = Beside()
+
+
 @dataclass
 class CallAnswer:
     """What the tool-output guardrail did to the answer of the call being answered.
@@ -1904,9 +1931,8 @@ class CallAnswer:
     (:func:`note_answer_line_room`); the recorder charges the line otherwise.
     ``began`` is the monotonic time the call left for its server, after any wait
     for a slot (:func:`note_call_began`); ``None`` where nothing noted it.
-    ``beside`` names what the answer holds that no text can show, where the
-    answer cannot hold a line of it itself (:func:`note_answer_beside`); ``""``
-    where there is nothing to say.
+    ``beside`` is what the answer holds beside its text, as it was shown
+    (:func:`note_answer_beside`).
     """
 
     not_shown: int | None = None
@@ -1915,7 +1941,7 @@ class CallAnswer:
     structure: dict[str, Any] | None = None
     line_room: bool = False
     began: float | None = None
-    beside: str = ""
+    beside: Beside = NOTHING_BESIDE
 
 
 _CALL_ANSWER: ContextVar[CallAnswer | None] = ContextVar("malspark_call_answer", default=None)
@@ -1960,11 +1986,17 @@ def note_answer_structure(content: Any) -> None:
         answer.structure = content
 
 
-def note_answer_beside(said: str) -> None:
-    """Note, for the call being answered, what is said under its answer and is no part of it."""
+def note_answer_beside(beside: Beside) -> None:
+    """Note, for the call being answered, what its answer holds beside the text handed over."""
     answer = _CALL_ANSWER.get()
     if answer is not None:
-        answer.beside = str(said)
+        answer.beside = beside
+
+
+def answer_was_cut() -> bool:
+    """Whether the guardrail cut, shortened or summarised the answer of the call being answered."""
+    answer = _CALL_ANSWER.get()
+    return answer is not None and (answer.cut is not None or answer.line_room)
 
 
 def note_answer_line_room() -> None:

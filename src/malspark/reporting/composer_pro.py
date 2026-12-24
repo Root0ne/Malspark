@@ -60,6 +60,7 @@ from malspark.reporting.evidence_bundles import (
     OTHER_QUESTIONS_FACT,
 )
 from malspark.reporting.models import CapabilityBullet, MalwareReport, TechniqueProcedure
+from malspark.schemas.evidence import json_answer
 
 # ---------------------------------------------------------------------------
 # The four sections and the objects they answer with
@@ -811,14 +812,7 @@ class _Beside:
 
     def _json(self, entry_id: str) -> Any:
         if entry_id not in self._parsed:
-            output = str(getattr(self.entries.entries.get(entry_id), "output", "") or "")
-            parsed: Any = None
-            if output.lstrip().startswith(("{", "[")):
-                try:
-                    parsed = json.loads(output)
-                except (TypeError, ValueError):
-                    parsed = None
-            self._parsed[entry_id] = parsed
+            self._parsed[entry_id] = json_answer(self.entries.entries.get(entry_id))
         return self._parsed[entry_id]
 
     def held(self, value: str) -> tuple[set[int], list[str], list[str]]:

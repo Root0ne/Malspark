@@ -4919,9 +4919,8 @@ its place by key.
 
 A tool's answer that the server gives as `structuredContent` beside a prose
 text is kept as the entry's structure (`structured`, marked
-`structured_from_server`); the text is what the model read. So is the JSON
-object a server's text holds beside the text of an embedded resource. It is
-kept only where it adds something and costs nothing:
+`structured_from_server`); the text is what the model read. It is kept only
+where it adds something and costs nothing:
 
 - not when the text is JSON (the SDK's servers, every built-in among them,
   answer a dict both ways), and not when the object only wraps the text again

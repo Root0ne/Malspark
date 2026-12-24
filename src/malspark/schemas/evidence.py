@@ -459,6 +459,19 @@ def parse_structured(output: str) -> dict[str, Any] | list[Any] | None:
     return parsed if isinstance(parsed, dict | list) else None
 
 
+def json_answer(entry: Any) -> dict[str, Any] | list[Any] | None:
+    """The JSON document an entry's answer is, or ``None`` where its own text is none.
+
+    Its output parsed, or, where embedded text stands after the document there
+    (``build_entry``, ``documents``), the structure read from the answer's own
+    text when it was filed.
+    """
+    parsed = parse_structured(str(_get(entry, "output") or ""))
+    if parsed is None and _get(entry, "output") and not _get(entry, "structured_from_server"):
+        parsed = _get(entry, "structured")
+    return parsed if isinstance(parsed, dict | list) else None
+
+
 class LedgerEntry(BaseModel):
     """One tool call and its result, addressable by id."""
 
@@ -485,7 +498,10 @@ class LedgerEntry(BaseModel):
         default=None,
         description="What would make the call succeed, when the tool said; only with an error.",
     )
-    output: str = Field(default="", description="Result text, trimmed.")
+    output: str = Field(
+        default="",
+        description="Result text, trimmed; any embedded text stands after the answer's own.",
+    )
     structured: dict[str, Any] | list[Any] | None = Field(
         default=None, description="Parsed result when the tool returned JSON."
     )
@@ -507,7 +523,10 @@ class LedgerEntry(BaseModel):
     )
     chars_dropped: int = Field(
         default=0,
-        description="Characters the tool-output guardrail cut from the answer; 0 for none.",
+        description=(
+            "Characters the tool-output guardrail cut from the answer and the embedded text "
+            "beside it; 0 for none."
+        ),
     )
     repeated_of: str | None = Field(
         default=None,
@@ -774,6 +793,8 @@ def build_entry(
     agent_tab: str | None = None,
     hints: Any = None,
     declared_name: str | None = None,
+    documents: str = "",
+    documents_dropped: int = 0,
 ) -> LedgerEntry:
     """One entry, with the output trimmed and parsed the same way every time.
 
@@ -845,10 +866,18 @@ def build_entry(
     spells ``<its key>__x`` is never read as its tool ``x``. Where it differs
     from ``tool`` it is kept on that record (``core.declared_reading.
     with_declared_name``), the one place a later reader takes it from.
+
+    ``documents`` is the text of the embedded resources the model was shown
+    beside the answer's own (``agents.answer_blocks``), and
+    ``documents_dropped`` how much of it was left out. It is filed in
+    ``output`` after the answer's own text, and all else the entry says is
+    read from that text alone: whether the call failed, its structure and its
+    reputation record.
     """
     safe_args = dict(args) if isinstance(args, dict) else {}
     full = str(output or "")
-    text = trim_output(full, max_chars) if int(max_chars) > 0 else full
+    filed = f"{full}\n{documents}" if documents else full
+    text = trim_output(filed, max_chars) if int(max_chars) > 0 else filed
     if ok and error is None and not repeated_of:
         from malspark.tools.errors import error_parts
 
@@ -869,7 +898,7 @@ def build_entry(
     # The platform cut or replaced the answer: the conversation had no room for
     # it, or the guardrail or a ceiling left a prefix. No reputation record is
     # read from such an output (``_reputation_at_write``).
-    cut = bool(not_shown) or len(text) < len(full) or int(chars_dropped) > 0
+    cut = bool(not_shown) or len(text) < len(filed) or int(chars_dropped) > 0
     # A failure message is held to the same result budget as the output, and
     # the cut is stated the same way (the closing "…", the entry ``truncated``):
     # a server that answers a failure with a traceback would otherwise carry it
@@ -897,8 +926,8 @@ def build_entry(
         error=error,
         remediation=remediation if error else None,
         output=text,
-        truncated=cut,
-        chars_dropped=max(0, int(chars_dropped)),
+        truncated=cut or int(documents_dropped) > 0,
+        chars_dropped=max(0, int(chars_dropped)) + max(0, int(documents_dropped)),
         structured=structured,
         repeated_of=repeated_of,
         ran=(True if repeated_of else None) if ran else False,

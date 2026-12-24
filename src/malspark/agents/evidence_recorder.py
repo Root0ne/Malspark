@@ -30,6 +30,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from malspark.agents.answer_blocks import beside_left_out, beside_shown
 from malspark.agents.mcp_client import structured_content_of
 from malspark.agents.null_arguments import (
     NO_NULLS,
@@ -41,11 +42,12 @@ from malspark.agents.null_arguments import (
     rules_of,
     take_call_nulls,
 )
+from malspark.agents.run_evidence_corpus import beside_key
 from malspark.agents.tool_fence import fenced
 from malspark.core.exceptions import SampleNotOpened
 from malspark.core.logger import logger
 from malspark.core.undeclared_tools import entry_decompiles
-from malspark.llm.context_window import CallAnswer, answering_for
+from malspark.llm.context_window import NOTHING_BESIDE, Beside, CallAnswer, answering_for
 from malspark.llm.stream_watch import watching
 from malspark.pipeline.events import (
     EventSink,
@@ -498,7 +500,7 @@ class EvidenceRecorder:
         whole_structure: dict[str, Any] | None = None,
         hints: Any = None,
         failure_note: Callable[[], str] | None = None,
-        beside: str = "",
+        beside: Beside = NOTHING_BESIDE,
     ) -> LedgerEntry:
         """Append one entry and return it, so the caller can quote its id.
 
@@ -540,10 +542,12 @@ class EvidenceRecorder:
         loaded image, ``agents.image_range``), after the server's own
         remediation, which keeps the headline.
 
-        ``beside`` is what the model is told under the answer of the content no
-        text can show (``agents.answer_blocks.answer_parts``). It is no part of
-        the answer, so the entry does not hold it; the run's corpus does, since
-        the model reads it.
+        ``beside`` is what the answer holds beside ``output``, its own text
+        (``agents.answer_blocks``), as the model was shown it. The embedded
+        text is filed after the answer's own, which alone says whether the call
+        failed and what it is as a structure. The lines naming the blocks no
+        text can show are no part of the entry. The run's corpus holds both
+        apart from the answer's own text.
 
         A call with a ``null`` the tool boundary dropped or the transport
         withheld (``agents.null_arguments``) names each such field on
@@ -588,6 +592,8 @@ class EvidenceRecorder:
             agent_role=self.agent_role,
             agent_tab=self.agent_tab,
             hints=hints,
+            documents=beside.documents,
+            documents_dropped=beside.dropped,
         )
         if failure_note is not None and not entry.ok and not repeated_of:
             note = failure_note()
@@ -596,7 +602,12 @@ class EvidenceRecorder:
         entry._spill = self.spill
         if self.spill is not None and not repeated_of:
             self._keep_whole(
-                entry, output, whole, whole_structure, lost=not_shown is not None or bool(cut)
+                entry,
+                output,
+                whole,
+                whole_structure,
+                beside.whole,
+                lost=not_shown is not None or bool(cut or beside.dropped),
             )
         self.entries.append(entry)
         self._by_id[entry.id] = entry
@@ -614,7 +625,9 @@ class EvidenceRecorder:
         # answer is the earlier entry's, and the corpus already has it.
         if self.corpus is not None and not repeated_of:
             try:
-                self.corpus.remember(entry.id, tool, f"{output}\n{beside}" if beside else output)
+                self.corpus.remember(entry.id, tool, output)
+                if beside.shown():
+                    self.corpus.remember(beside_key(entry.id), tool, beside.shown())
             except Exception:  # noqa: BLE001 — a record is never worth a lost call
                 pass
         emit_tool_call_finished(
@@ -639,7 +652,9 @@ class EvidenceRecorder:
             # A failure travels as the remediation the tool offered and not as
             # its error text, which is the half that names hosts and paths.
             summary=summarize_result(
-                entry.output, ok=entry.ok, remediation=entry.remediation or ""
+                output if beside.documents else entry.output,
+                ok=entry.ok,
+                remediation=entry.remediation or "",
             ),
             repeated_of=entry.repeated_of or "",
         )
@@ -651,17 +666,22 @@ class EvidenceRecorder:
         output: str,
         whole: str | None,
         structure: dict[str, Any] | None,
+        beside: str,
         *,
         lost: bool,
     ) -> None:
-        """Keep the parts of the answer ``entry`` does not hold whole in the job's store."""
+        """Keep the parts of the answer ``entry`` does not hold whole in the job's store.
+
+        ``whole`` is the answer's own text where the guardrail cut it, and
+        ``beside`` all that stood beside it, kept after it as the entry files it.
+        """
         from malspark.schemas.evidence import _structured_beside, parse_structured
         from malspark.schemas.evidence_spill import ANSWER, STRUCTURED_CONTENT, spill_into
 
-        if whole is not None and lost:
-            spill_into(entry, self.spill, ANSWER, whole)
+        text = whole if whole is not None else output
+        if lost and (whole is not None or beside):
+            spill_into(entry, self.spill, ANSWER, f"{text}\n{beside}" if beside else text)
         if structure and not entry.structured_from_server:
-            text = whole if whole is not None else output
             if _structured_beside(structure, text, parse_structured(text)) is not None:
                 spill_into(entry, self.spill, STRUCTURED_CONTENT, structure)
 
@@ -1845,8 +1865,10 @@ def _with_its_whole_answer(
 ) -> LedgerEntry:
     """``entry`` with the answer as the tool gave it, for what is judged of the answer and not shown.
 
-    ``entry`` itself where it holds all of it: nothing was cut (``whole`` is
-    ``None``) and its server returned no ``structure`` it lacks, one too large
+    ``whole`` is the answer's own text where the entry holds less of it, or
+    holds an embedded text after it, which says nothing of the call.
+    ``entry`` itself where it holds that text and no other: ``whole`` is
+    ``None`` and its server returned no ``structure`` it lacks, one too large
     to be carried among them. Also where it is a repeat, whose answer another
     entry holds. The structure is the one an entry that holds everything would
     have: the text's own, else the server's.
@@ -2101,16 +2123,6 @@ def out_of_image_notice(noted: Sequence[str]) -> str:
     """
     note = noted[-1] if noted else ""
     return f"\n\n[platform] {note}" if note else ""
-
-
-def beside_notice(entry_id: str, beside: str) -> str:
-    """What stands under an answer for the content of it that no text can show, else ``""``.
-
-    ``beside`` holds the lines that name it (``agents.answer_blocks.answer_parts``).
-    The server wrote the types and addresses in them, so they are shown as its
-    answers are (``agents.tool_fence``).
-    """
-    return f"\n\nThe answer also holds:\n{fenced(entry_id, beside)}" if beside else ""
 
 
 REPAIRED_NOTICE = (
@@ -2580,17 +2592,6 @@ def _record_tool(
         if line and not reserved and isinstance(context_budget, ContextBudget):
             context_budget.charge(len(line), recorder.agent)
         return line
-
-    def _said_beside(entry_id: str, beside: str) -> str:
-        """:func:`beside_notice`, charged; ``""`` where the conversation has no room for it."""
-        from malspark.llm.context_window import ContextBudget
-
-        notice = beside_notice(entry_id, beside)
-        if isinstance(context_budget, ContextBudget) and not context_budget.room_for(
-            len(notice), recorder.agent
-        ):
-            return ""
-        return _charged(notice)
 
     def _the_room_is_gone(kwargs: dict[str, Any]) -> str | None:
         """The line a call gets once this agent's conversation has no room left.
@@ -3254,7 +3255,7 @@ def _record_tool(
         waited_ms: int = 0,
         mark: Any = None,
         fresh: bool = False,
-        beside: str = "",
+        beside: Beside = NOTHING_BESIDE,
     ) -> str:
         text = result_text(value)
         raw = _was_repaired(kwargs)
@@ -3268,20 +3269,24 @@ def _record_tool(
         # whatever address it was given; a served identical call whose listing
         # the holder holds is one too. Content decides (``function_entry``).
         # Not for an answer the conversation had no room for, nor for a fresh
-        # run, which is recorded as the call that ran.
+        # run, which is recorded as the call that ran, nor where embedded text
+        # was left out: no entry can be seen to hold that.
+        filed = f"{text}\n{beside.documents}" if beside.documents else text
         function = (
             listed_function(text)
             if repeats is not None and decompiles(name, facts) and not_shown is None
             else None
         )
         holder = (
-            repeats.function_entry(function, text) if repeats is not None and not fresh else None
+            repeats.function_entry(function, filed)
+            if repeats is not None and not fresh and not beside.dropped
+            else None
         )
         holder = recorder.holder_of(holder) if holder else None
         given = _as_given(text, whole)
-        if beside:
+        if beside.whole:
             # Two answers are equal only where what stands beside them is too.
-            given = f"{given}\n{beside}"
+            given = f"{given}\n{beside.whole}"
         times = _times_given(kwargs, given)
         same = ""
         if holder:
@@ -3319,17 +3324,19 @@ def _record_tool(
             structured_content=None if same else structured_content_of(value),
             whole=whole,
             whole_structure=whole_structure,
-            beside=beside,
+            beside=NOTHING_BESIDE if same else beside,
         )
-        # Nothing is said beside an answer there was no room to show.
-        under = "" if not_shown is not None else _said_beside(holder or entry.id, beside)
+        # The rest of the answer, inside the room its own text left of the
+        # call's limit, and what of it did not fit.
+        under = beside_shown(holder or entry.id, beside) + _charged(beside_left_out(beside))
         # Kept by the entry's id, so a read-again answer of it names this
         # tool's paging arguments, not its own.
         recorder.note_narrowing(entry.id, narrowing)
         # Whether the answer is pending or finished is read from all of it: the
         # entry holds what the cut left, which may lack the row that says so.
         # Read once, for the guard and for the notice.
-        judged = _with_its_whole_answer(entry, whole, whole_structure)
+        own = text if whole is None and beside.documents else whole
+        judged = _with_its_whole_answer(entry, own, whole_structure)
         # A repeat holds only a note, which says nothing of the work.
         pending = not entry.repeated_of and awaits_its_answer(judged)
         waited_for = not entry.repeated_of and may_be_waited_for(judged, pending=pending)
@@ -3340,7 +3347,7 @@ def _record_tool(
             entry.repeated_of or entry.id,
             given,
             entry=judged,
-            held=_held(text, cut, not_shown),
+            held=_held(filed, cut or beside.dropped, not_shown),
             mark=mark,
             fresh=fresh and entry.ok,
             pending=pending,
@@ -3370,7 +3377,7 @@ def _record_tool(
                 f"\n\n{same}{unchanged}"
             )
         if repeats is not None and entry.ok and function is not None:
-            repeats.note_function(function, entry.id, text)
+            repeats.note_function(function, entry.id, filed)
         # Read off the answer itself, before any notice is appended to it: a
         # notice is prose and prose does not parse.
         shortened = shortened_notice(text, narrowing=narrowing)
@@ -3384,7 +3391,8 @@ def _record_tool(
             narrowing=narrowing,
             bounds=bounds,
             args=kwargs,
-            cut=platform_cut(entry),
+            # What was left out beside the text is said for itself.
+            cut=platform_cut(entry) - beside.dropped,
             shortened=bool(shortened),
             original=whole,
         )
@@ -3393,7 +3401,7 @@ def _record_tool(
             kwargs,
             judged,
             text,
-            partial=bool(shortened or partial or beside),
+            partial=bool(shortened or partial or beside.whole),
             not_shown=not_shown,
             cut=cut,
             whole=whole,

@@ -30,7 +30,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from pydantic import Field, ValidationError
 
-from malspark.agents.answer_blocks import answer_parts, answer_text, embedded_text
+from malspark.agents.answer_blocks import AnswerParts, answer_parts, held_beside, held_text
 from malspark.agents.argument_schema import (
     PLAIN_TYPES,
     UnusableSchema,
@@ -992,12 +992,12 @@ class MCPLangChainToolkit:
         except BaseException:
             await self._abandon(session, requests, request_id, "the client gave up")
             raise
-        text = answer_text(result.content, getattr(result, "structuredContent", None))
+        parts = answer_parts(result.content, getattr(result, "structuredContent", None))
         if result.isError:
             return tool_error_marker(
-                "tool_returned_error", tool_name, detail=self._said_text(text.strip())
+                "tool_returned_error", tool_name, detail=self._said_text(parts.whole().strip())
             )
-        return text
+        return parts.text
 
     async def _abandon(
         self, session: Any, requests: EndableRequests | None, request_id: Any, reason: str
@@ -1136,7 +1136,7 @@ class MCPLangChainToolkit:
             if transport_failure(exc) is not None:
                 await self._abandon(session, requests, request_id, "the client gave up")
             raise
-        text = embedded_text(result.content)
+        text = held_text(result.content)
         if len(text) > DELIVERY_ANSWER_MAX_CHARS:
             raise ValueError(
                 f"{tool_name}: the answer is {len(text)} characters, past the "
@@ -1522,28 +1522,26 @@ class MCPLangChainToolkit:
             if guard is not None:
                 guard.answered()
                 settled = True
-            from malspark.llm.context_window import note_answer_beside, output_limit
+            from malspark.llm.context_window import output_limit
 
-            # One limit for the whole call: the text's guardrail, the structure
+            # One limit for the whole call: the text's guardrail, what stands
             # beside it and an error's detail are held to the same number.
             limit = output_limit(self._max_output_chars, self._context_budget)
+            content = getattr(result, "structuredContent", None)
             # On a thread: writing out and shortening a five-megabyte answer is
             # CPU-bound and synchronous, and this is a coroutine serving an agent.
-            said, beside, content = await asyncio.to_thread(
-                answer_parts, result.content, getattr(result, "structuredContent", None)
-            )
+            parts = await asyncio.to_thread(answer_parts, result.content, content)
             if result.isError:
                 # The server's words, with any credential in a URL masked.
                 return await asyncio.to_thread(
                     lambda: self._held_error(
                         "tool_returned_error",
                         tool_name,
-                        self._said_text(f"{said}\n{beside}".strip()),
+                        self._said_text(parts.whole().strip()),
                         limit,
                     )
                 )
-            note_answer_beside(beside)
-            shown = await asyncio.to_thread(self._apply_output_guardrail, said, narrowing, limit)
+            shown = await asyncio.to_thread(self._held_answer, parts, narrowing, limit)
             # The server's own structured answer, when it gave one and it is no
             # larger than what the model could be shown, rides on the text to
             # the ledger; the text the model reads is unchanged. It is noted
@@ -1602,6 +1600,24 @@ class MCPLangChainToolkit:
         from malspark.llm.context_window import output_limit
 
         return output_limit(self._max_output_chars, self._context_budget)
+
+    def _held_answer(self, parts: AnswerParts, narrowing: Sequence[str], limit: int) -> str:
+        """An answer's own text held to ``limit``, and what stands beside it to the room that leaves.
+
+        The text is held as an answer of that text alone is, so nothing beside
+        it costs it a character. What stands beside it is noted for the call
+        (``note_answer_beside``), and the recorder shows it under the text.
+        """
+        from malspark.agents.tool_fence import view_room
+        from malspark.llm.context_window import answer_was_cut, note_answer_beside
+
+        if limit <= 0 or not (parts.documents or parts.lines):
+            # Where there is no room at all, none of the answer is shown.
+            return self._apply_output_guardrail(parts.whole(), narrowing, limit)
+        shown = self._apply_output_guardrail(parts.text, narrowing, limit)
+        room = 0 if answer_was_cut() else limit - len(shown) - view_room(shown)
+        note_answer_beside(held_beside(parts, room))
+        return shown
 
     def _apply_output_guardrail(
         self, output: str, narrowing: Sequence[str] = (), limit: int | None = None

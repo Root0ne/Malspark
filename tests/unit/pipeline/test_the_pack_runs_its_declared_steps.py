@@ -24,12 +24,15 @@ import json
 import struct
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from mcp import types
 from pydantic import ValidationError
 
 from malspark.agents.evidence_recorder import EvidenceRecorder
+from malspark.agents.mcp_client import MCPLangChainToolkit
 from malspark.core import config as config_module
 from malspark.core.config import MCPServerConfig, Settings, TriageConfig
 from malspark.core.container import ServiceContainer
@@ -625,6 +628,37 @@ class TestTheServerStepCall:
         ]
         answer = call(step, {"sample_path": "/s.exe", "sha256": "", "file_type": "pe"}, None)
         assert not answer.ok and answer.error == "RuntimeError: server went away"
+
+    def test_a_text_embedded_beside_its_answer_is_filed_and_costs_the_step_nothing(
+        self, settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        embedded = types.EmbeddedResource(
+            type="resource",
+            resource=types.TextResourceContents(uri="file:///r/notes.txt", text="embedded words"),
+        )
+        said = types.TextContent(type="text", text=json.dumps(INVENTORY_ANSWER))
+
+        async def call_tool(_name: str, arguments: dict[str, Any], **_: Any) -> Any:
+            return types.CallToolResult(content=[embedded, said])
+
+        toolkit = MCPLangChainToolkit(None)
+        toolkit.session = SimpleNamespace(call_tool=call_tool)  # type: ignore[assignment]
+        target = {"type": "object", "properties": {"target": {"type": "string"}}}
+        tool = toolkit._create_langchain_tool(
+            types.Tool(name="count_sections", description="count", inputSchema=target)
+        )
+        result = _pack(
+            _sample(tmp_path),
+            steps=[TestAnInventedToolAsAStep.STEP],
+            server_step=_server_step_call(self._container(settings, tool, monkeypatch)),
+        )
+
+        entry = result.entries[-1]
+        assert entry.ok and entry.structured == INVENTORY_ANSWER
+        assert entry.output.startswith(said.text) and entry.output.endswith("embedded words")
+        assert _line(result, entry) == (
+            f"[{entry.id}] Inventory: 2 rows of kind section_table (.text @ 0x1000, .data)"
+        )
 
     def test_the_node_runs_the_operators_steps(
         self, settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
