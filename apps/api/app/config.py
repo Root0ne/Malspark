@@ -13,6 +13,7 @@ whichever import built the settings singleton first.
 
 from __future__ import annotations
 
+from importlib.metadata import PackageNotFoundError, version
 from typing import Any
 
 from malspark.core.platform_secrets import PlatformSecrets
@@ -53,6 +54,14 @@ def _is_test_env() -> bool:
     return "pytest" in _sys.modules
 
 
+def _package_version() -> str:
+    """The installed ``malspark`` package's version, ``unknown`` where it is not installed."""
+    try:
+        return version("malspark")
+    except PackageNotFoundError:
+        return "unknown"
+
+
 class APISettings(BaseSettings, PlatformSecrets):
     """API-level configuration (separate from malspark-core Settings).
 
@@ -71,7 +80,8 @@ class APISettings(BaseSettings, PlatformSecrets):
 
     # ── Application ──────────────────────────────────────────────
     app_name: str = "Malspark"
-    app_version: str = "0.1.0"
+    # The release this code is, from the ``malspark`` package's own metadata.
+    app_version: str = Field(default_factory=_package_version)
     debug: bool = False
     # Echo every SQL statement to the log. Deliberately independent of ``debug``:
     # with DEBUG=true this drowned the worker/API logs in
