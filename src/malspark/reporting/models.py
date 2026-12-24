@@ -1979,6 +1979,9 @@ class ClaimNotDiscussed(BaseModel):
     # The first round whose revision carried the claim forward unwritten
     # (``ClaimEvidence.carried_since_round``), or ``None``.
     carried_since_round: int | None = None
+    # The later wording of it that stands beside it (``ClaimEvidence.carried_beside``).
+    # Left out of the serialised row when empty.
+    carried_beside: str = Field(default="", exclude_if=lambda value: not value)
     # Every technique id the claim names, in its order: a claim mapped to
     # several techniques is one row with all of them.
     technique_ids: list[str] = Field(default_factory=list)

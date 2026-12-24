@@ -76,6 +76,17 @@ describe("a claim's techniques in the claims the report does not discuss (T-424)
     expect(html.match(/T1082/g)).toHaveLength(1);
   });
 
+  it("stand with the note of an earlier wording, on that claim alone", () => {
+    const later = "claim 2 of the answer the further turn left in force";
+    const html = render([
+      { agent: "static", claim_number: 1, claim: "Lists hosts.", carried_beside: later },
+      { agent: "static", claim_number: 2, claim: "Lists hosts in a table." },
+    ]);
+
+    expect(html.split("<li")[1]).toContain(`later wording is ${later}`);
+    expect(html.split("<li")[2]).not.toContain("later wording");
+  });
+
   it("leave a stored claim without techniques drawn as before", () => {
     const html = render(UNDISCUSSED);
 

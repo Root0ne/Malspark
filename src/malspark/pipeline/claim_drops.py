@@ -7,18 +7,33 @@ text: its answer as written, its claims, their evidence and techniques, its
 findings and its disputes. Nothing is asked; the model decides what its
 answer is, and the record says what left it.
 
-A claim's values:
+A claim's values, all read by one reader (:func:`claim_identity`):
 
 - a number in hex (``0x…``) or in decimal, compared as one number, so ``0xf``
   and ``15`` are the same value;
 - an ATT&CK technique id, in the claim text or on its technique line;
 - a quoted value with no space inside (in backticks or double quotes); quoted
-  prose is words, not a value.
+  prose is words, not a value;
+- a decompiler's own name for a routine or a label (``FUN_…``), which is an
+  address;
+- a host or an IP address, a URL that names more than its host, and a file or
+  registry path, quoted or not;
+- a bare file name with an extension the platform knows
+  (``IOC_FILE_EXTENSIONS``), and a whole run of hex digits as long as a hash
+  (:data:`_HASH`).
+
+Two claims that differ in one of them are two claims, however many words they
+share: the merges of a revision and of a retry read a claim's identity here
+too (:func:`subject_values`).
 
 The search is generous about spelling, because the record must be right
 whenever it says a value is gone: a decompiler's name (``FUN_``, ``sub_``,
 ``fcn.``, ``LAB_``, ``loc_``) carries its address under any image base aligned
-to 64 KiB, and a defanged host or URL is the value it defangs.
+to 64 KiB, a defanged host or URL is the value it defangs, a registry root is
+its short name, and a URL is found with or without its scheme. A host, an
+address, a path or a hash is found only as a whole one, and a quoted name only
+as a whole word: ``10.0.0.1`` is not stated by ``10.0.0.12``, nor
+``b.example.com`` by ``a.b.example.com``, nor "extra" by "extracted".
 
 ``answer_unchanged`` is the debate's convergence test, a fact of the same
 kind: a revision whose text is the answer in force again after whitespace
@@ -27,12 +42,15 @@ changed nothing.
 
 from __future__ import annotations
 
+import functools
 import re
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
 from malspark.analysis.technique_ids import TECHNIQUE_WORD_RE, is_technique_id
+from malspark.schemas.isr_models import revision_name
 
 _HEX = re.compile(r"(?<![0-9A-Za-z_])0x([0-9a-fA-F]+)(?![0-9A-Za-z_])")
 _DECIMAL = re.compile(r"(?<![\w.%-])(\d+)(?![\w%]|\.\d)")
@@ -47,6 +65,55 @@ _DECOMPILER_NAME = re.compile(
 # name and a claim's address are one address when they differ by a positive
 # multiple of it.
 _IMAGE_BASE_ALIGNMENT = 0x10000
+# A hex value this large or larger is an address a claim names, the floor the
+# validation reads a routine's address by; below it, a key, a flag or a count.
+LEAST_ADDRESS = 0x100
+
+# A URL as written, its scheme aside: up to whitespace, a quote or a bracket
+# that cannot stand in one.
+_URL = re.compile(r"\b(?P<scheme>https?|ftp|wss?|tcp|udp)://(?P<rest>[^\s\"'`<>|\\^{}]++)", re.I)
+# A path on a Windows system: a drive, a ``%VARIABLE%``, a share or a registry
+# root, then everything up to whitespace or a mark no unquoted path holds. The
+# one folder with a space most paths go through is read whole.
+_WINDOWS_PATH = re.compile(
+    r"(?<![\w\\%])(?:[A-Z]:\\|%\w++%\\|\\\\[\w.$-]++\\|HKEY_\w++\\|HK(?:LM|CU|CR|U|CC)\\)"
+    r"(?:Program Files(?: \(x86\))?\\)?[^\s\"'`<>|,;]++",
+    re.IGNORECASE,
+)
+# The same path in quotes may hold any space.
+_QUOTED_PATH = re.compile(
+    r"[`\"]((?:[A-Z]:|%\w++%|HKEY_\w++|HK(?:LM|CU|CR|U|CC))\\[^`\"\n]++)[`\"]", re.IGNORECASE
+)
+# A path of two components or more from the root, or one file name under it. A
+# slash after a word character, a dot or another slash ("and/or", "TCP/IP", a
+# URL) opens none, so each path is read from its first slash only.
+_UNIX_PATH = re.compile(
+    r"(?<![\w./:\\@%+~-])/(?:(?:[\w.@%+~-]++/)++[\w.@%+~-]*+|[\w@%+~-]++\.[\w.@%+~-]++)"
+)
+# A word that may be a file name written alone: a run of the marks one is made
+# of, after no mark that puts it inside a path, a host or another word.
+_FILE_NAME = re.compile(r"(?<![\w.\\/:@%$~+-])[\w$~][\w.$~+-]*+")
+# A whole run of hex digits as long as an MD5, SHA-1, SHA-224, SHA-256,
+# SHA-384 or SHA-512.
+_HASH = re.compile(
+    r"(?<![0-9A-Za-z_])(?:[0-9a-f]{128}|[0-9a-f]{96}|[0-9a-f]{64}|[0-9a-f]{56}|[0-9a-f]{40}"
+    r"|[0-9a-f]{32})(?![0-9A-Za-z_])",
+    re.IGNORECASE,
+)
+# What ends the sentence round a value rather than the value.
+_AFTER_A_VALUE = ".,;:!?)]}*_"
+_REGISTRY_ROOTS = {
+    "hkey_local_machine": "hklm",
+    "hkey_current_user": "hkcu",
+    "hkey_classes_root": "hkcr",
+    "hkey_users": "hku",
+    "hkey_current_config": "hkcc",
+}
+_REGISTRY_ROOT = re.compile(r"\b(?:" + "|".join(_REGISTRY_ROOTS) + r")\b")
+# How many claims' identities are kept: a merge asks one claim's several times.
+_IDENTITIES_KEPT = 512
+# How many values are kept as they are searched for: a merge looks one up in every block.
+_SOUGHT_KEPT = 4096
 
 
 def _refanged(text: str) -> str:
@@ -82,19 +149,203 @@ def _stated_decimals(text: str) -> set[str]:
     return {str(int(n)) for n in _DECIMAL.findall(plain)}
 
 
-def claim_values(text: str, technique_id: str | None = "") -> frozenset[str]:
-    """The values a claim states: numbers (hex as ``0x…``), technique ids, quoted values."""
+@dataclass(frozen=True)
+class ClaimIdentity:
+    """Every distinguishing value one claim names, as :func:`claim_identity` reads them.
+
+    ``numbers`` hold hex as ``0x…`` and decimals as digits, ``techniques`` the
+    ids; ``quoted``, ``names`` (a decompiler's), ``network`` (hosts, addresses
+    and URLs), ``files`` (paths and file names) and ``hashes`` are ``{the value
+    folded: as the claim wrote it}``.
+    """
+
+    numbers: frozenset[str]
+    techniques: frozenset[str]
+    quoted: Mapping[str, str]
+    names: Mapping[str, str]
+    network: Mapping[str, str]
+    files: Mapping[str, str]
+    hashes: Mapping[str, str]
+
+    @property
+    def places(self) -> dict[str, str]:
+        """Every host, address, URL, path, file name and hash."""
+        return {**self.files, **self.hashes, **self.network}
+
+
+def _places_in(plain: str) -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
+    """What ``plain`` names on the network, its paths and file names, and its hashes.
+
+    Each folded, with the value as written. A URL that names no more than its
+    host is that host, and one written with a closing slash is the one without.
+    Any user name and password a URL carries is no part of the value. A URL's
+    own host is not a second value, nor is a path's file name or a hash one of
+    them holds. Linear in the text.
+    """
+    from malspark.agents._indicator_denylists import IOC_FILE_EXTENSIONS
+    from malspark.pipeline.validation import network_values_in
+
+    network: dict[str, str] = {}
+    files: dict[str, str] = {}
+
+    def _url(match: re.Match[str]) -> str:
+        host, slash, path = match.group("rest").partition("/")
+        host = host.rpartition("@")[2]
+        path = path.rstrip(_AFTER_A_VALUE)
+        if not slash:
+            host = host.rstrip(_AFTER_A_VALUE)
+        if not path and "?" not in host:
+            return f" {host} "
+        written = f"{match.group('scheme')}://{host}{slash}{path}"
+        network.setdefault(written.casefold().rstrip("/"), written)
+        return " "
+
+    def _file(match: re.Match[str]) -> str:
+        written = match.group(0).rstrip(_AFTER_A_VALUE)
+        stem, dot, extension = written.casefold().rpartition(".")
+        if not stem or f"{dot}{extension}" not in IOC_FILE_EXTENSIONS:
+            return match.group(0)
+        if written.casefold() not in network:
+            files.setdefault(written.casefold(), written)
+        return " "
+
+    rest = _URL.sub(_url, plain)
+    for match in _QUOTED_PATH.finditer(rest):
+        written = match.group(1).strip()
+        files.setdefault(written.casefold(), written)
+    rest = _QUOTED_PATH.sub(" ", rest)
+    for pattern in (_WINDOWS_PATH, _UNIX_PATH):
+        for match in pattern.finditer(rest):
+            written = match.group(0).rstrip(_AFTER_A_VALUE)
+            files.setdefault(written.casefold(), written)
+        rest = pattern.sub(" ", rest)
+    for _kind, value in network_values_in(rest):
+        network.setdefault(value.casefold(), value)
+    rest = _FILE_NAME.sub(_file, rest)
+    hashes = {m.group(0).casefold(): m.group(0) for m in _HASH.finditer(rest)}
+    return network, files, hashes
+
+
+@functools.lru_cache(maxsize=_IDENTITIES_KEPT)
+def claim_identity(text: str, technique_id: str = "") -> ClaimIdentity:
+    """The one reading of what identifies a claim (:class:`ClaimIdentity`)."""
     plain = _refanged(text)
-    values: set[str] = {f"0x{int(m.group(1), 16):x}" for m in _HEX.finditer(plain)}
-    values.update(TECHNIQUE_WORD_RE.findall(plain))
-    if technique_id and is_technique_id(str(technique_id).strip()):
-        values.add(str(technique_id).strip())
+    techniques = set(TECHNIQUE_WORD_RE.findall(plain))
+    if technique_id and is_technique_id(technique_id.strip()):
+        techniques.add(technique_id.strip())
+    quoted: dict[str, str] = {}
     for match in _QUOTED.finditer(plain):
-        quoted = (match.group(1) or match.group(2) or "").strip().casefold()
-        if len(quoted) >= 2:
-            values.add(quoted)
-    values.update(_stated_decimals(plain))
-    return frozenset(values)
+        written = (match.group(1) or match.group(2) or "").strip()
+        if len(written) >= 2:
+            quoted[written.casefold()] = written
+    network, files, hashes = _places_in(plain)
+    return ClaimIdentity(
+        numbers=frozenset(
+            {f"0x{int(m.group(1), 16):x}" for m in _HEX.finditer(plain)} | _stated_decimals(plain)
+        ),
+        techniques=frozenset(techniques),
+        quoted=quoted,
+        names={m.group(0).casefold(): m.group(0) for m in _DECOMPILER_NAME.finditer(plain)},
+        network=network,
+        files=files,
+        hashes=hashes,
+    )
+
+
+def claim_values(text: str, technique_id: str | None = "") -> frozenset[str]:
+    """Every value a claim states (:func:`claim_identity`), as two are compared."""
+    read = claim_identity(str(text or ""), str(technique_id or ""))
+    return frozenset({*read.numbers, *read.techniques, *read.quoted, *read.names, *read.places})
+
+
+def measured_values(text: str, technique_id: str | None = "") -> frozenset[str]:
+    """The values a restatement is measured by: numbers, technique ids and quoted values.
+
+    A host or a path two claims share says where both look, not that one
+    writes the other again: such a value tells claims apart
+    (:func:`subject_values`) and never makes two one.
+    """
+    read = claim_identity(str(text or ""), str(technique_id or ""))
+    return frozenset({*read.numbers, *read.techniques, *read.quoted})
+
+
+def subject_values(text: str) -> dict[str, str]:
+    """What a claim is about beside its addresses: ``{value: as written}``, sorted.
+
+    Its hosts, network addresses, URLs, paths, file names, hashes and quoted
+    names. A quoted number, address, technique id or ledger id is read as what
+    it is, not as a name, and so is a quotation that holds a host, a file name
+    or a hash.
+    """
+    read = claim_identity(str(text or ""), "")
+    names = {
+        value: written
+        for value, written in read.quoted.items()
+        if not value.isdecimal()
+        and not _HEX.fullmatch(value)
+        and not _DECOMPILER_NAME.fullmatch(value)
+        and not is_technique_id(written.upper())
+        and not _EVIDENCE_ID.fullmatch(value)
+        and not claim_identity(written).places
+    }
+    return dict(sorted({**names, **read.places}.items()))
+
+
+# The kinds a corrected value and the value it corrects are both of
+# (:func:`subject_kinds`).
+ON_THE_NETWORK = "network"
+ON_THE_HOST = "host"
+NAMED = "name"
+IN_PARTS = "name in parts"
+HASH = "hash"
+
+
+def subject_kinds(text: str) -> dict[str, str]:
+    """The kind of each value :func:`subject_values` reads in ``text``.
+
+    A place on the network (a host, an address, a URL), a place on the host (a
+    path, a file name), a quoted name, or a hash. A quoted name written in
+    parts, as a path or a file name is, is of a kind of its own: it may be a
+    file whose extension the platform does not know.
+    """
+    read = claim_identity(str(text or ""), "")
+    kinds: dict[str, str] = {}
+    for value in subject_values(text):
+        if value in read.network:
+            kinds[value] = ON_THE_NETWORK
+        elif value in read.hashes:
+            kinds[value] = HASH
+        elif value in read.places:
+            kinds[value] = ON_THE_HOST
+        else:
+            kinds[value] = IN_PARTS if _sought(value).whole else NAMED
+    return kinds
+
+
+def file_names(text: str) -> dict[str, str]:
+    """``{path: its last component}`` of each path ``text`` names that ends in a file's name.
+
+    A registry key ends in the name of a key or a value, no file's, and a path
+    written with a closing separator in a folder's: neither is one of them.
+    Values as :func:`subject_values` gives them.
+    """
+    found: dict[str, str] = {}
+    for value in claim_identity(str(text or ""), "").files:
+        path = _comparable(value)
+        root = path.partition("\\")[0]
+        name = re.split(r"[\\/]", path)[-1]
+        registry = root in _REGISTRY_ROOTS.values() or root.startswith("hkey_")
+        if name and name != path and not registry:
+            found[value] = name
+    return found
+
+
+def words_beside_values(text: str) -> frozenset[str]:
+    """The content words of ``text`` that are part of no value it names."""
+    read = claim_identity(str(text or ""), "")
+    named = [*read.numbers, *read.techniques, *read.quoted.values(), *read.places.values()]
+    beside = _DECOMPILER_NAME.sub(" ", _HEX.sub(" ", _refanged(text)))
+    return content_words(beside) - content_words(" ".join(named))
 
 
 @dataclass(frozen=True)
@@ -103,38 +354,133 @@ class _Searched:
     names: set[int]
     techniques: set[str]
     folded: str
+    # Each address stated, as its offset in 64 KiB.
+    offsets: frozenset[int] = frozenset()
+    # Each whole run of hex digits as long as a hash.
+    hashes: frozenset[str] = frozenset()
+
+
+def _comparable(text: str) -> str:
+    """``text`` as a value is searched for in it: folded, one spelling per registry root."""
+    folded = re.sub(r"\\{2,}", lambda _m: "\\", str(text).casefold())
+    return _REGISTRY_ROOT.sub(lambda m: _REGISTRY_ROOTS[m.group(0)], folded)
 
 
 def _searched(text: str) -> _Searched:
     plain = _refanged(text)
     numbers = {int(m.group(1), 16) for m in _HEX.finditer(plain)}
     names = {int(m.group(1), 16) for m in _DECOMPILER_NAME.finditer(plain)}
+    offsets = frozenset(n % _IMAGE_BASE_ALIGNMENT for n in numbers | names if n >= LEAST_ADDRESS)
     numbers.update(int(n) for n in _DECIMAL.findall(_without_hex_and_ids(plain)))
     return _Searched(
         numbers=numbers | names,
         names=names,
         techniques=set(TECHNIQUE_WORD_RE.findall(plain)),
-        folded=plain.casefold(),
+        folded=_comparable(plain),
+        offsets=offsets,
+        hashes=frozenset(m.group(0).casefold() for m in _HASH.finditer(plain)),
     )
 
 
-def _is_stated(value: str, searched: _Searched) -> bool:
-    if is_technique_id(value):
-        return value in searched.techniques
+def _wordlike(char: str) -> bool:
+    return char.isalnum() or char == "_"
+
+
+def _ends_there(value: str, folded: str, at: int) -> bool:
+    """Whether the ``value`` found at ``at`` is a whole host, address or path there."""
+    before = folded[at - 1] if at else " "
+    if _wordlike(value[0]) and (_wordlike(before) or before in ".-"):
+        return False
+    after = folded[at + len(value) : at + len(value) + 2]
+    if not after or not _wordlike(value[-1]):
+        return True
+    return not (_wordlike(after[0]) or (after[0] in ".-" and _wordlike(after[1:] or " ")))
+
+
+@functools.lru_cache(maxsize=_SOUGHT_KEPT)
+def _whole_word(value: str) -> re.Pattern[str]:
+    """``value`` where no letter, digit or underscore stands right beside a letter of it.
+
+    An end of ``value`` that is another character is bounded already.
+    """
+    before = r"(?<!\w)" if _wordlike(value[0]) else ""
+    after = r"(?!\w)" if _wordlike(value[-1]) else ""
+    return re.compile(before + re.escape(value) + after)
+
+
+def _written_in(value: str, folded: str, whole: bool) -> bool:
+    """Whether ``folded`` writes ``value``: a name as a whole word, a host or a path as a whole one.
+
+    ``value`` and ``whole`` as :func:`_sought` reads them. One pass over the
+    text per value.
+    """
+    if not whole:
+        return value in folded and (not value or _whole_word(value).search(folded) is not None)
+    at = folded.find(value)
+    while at >= 0:
+        if _ends_there(value, folded, at):
+            return True
+        at = folded.find(value, at + 1)
+    return False
+
+
+@dataclass(frozen=True)
+class _Sought:
+    """How a text is searched for one value: what it is, and as what it is looked up.
+
+    ``number`` is the value of a hex or decimal number, ``address`` of a
+    decompiler's name; ``text`` any other value as it is searched for, and
+    ``whole`` whether it is one of several parts (a host, a path).
+    """
+
+    technique: bool = False
+    hash: str = ""
+    hexadecimal: bool = False
     number: int | None = None
+    address: int | None = None
+    text: str = ""
+    whole: bool = False
+
+
+@functools.lru_cache(maxsize=_SOUGHT_KEPT)
+def _sought(value: str) -> _Sought:
+    """``value`` read once as :func:`_is_stated` looks for it in every text."""
+    if is_technique_id(value):
+        return _Sought(technique=True)
+    if _HASH.fullmatch(value):
+        return _Sought(hash=value.casefold())
+    named = _DECOMPILER_NAME.fullmatch(value)
+    if named is not None:
+        return _Sought(address=int(named.group(1), 16))
     if re.fullmatch(r"0x[0-9a-f]+", value):
-        number = int(value, 16)
-    elif value.isdecimal():
+        return _Sought(number=int(value, 16), hexadecimal=True)
+    if value.isdecimal():
         # A decimal number; a superscript or circled digit is a digit and no number.
-        number = int(value)
-    if number is not None:
+        return _Sought(number=int(value))
+    text = _comparable(value)
+    if "://" in text:
+        text = text.partition("://")[2]
+    return _Sought(text=text, whole=bool(text) and any(mark in text for mark in "./\\:"))
+
+
+def _is_stated(value: str, searched: _Searched) -> bool:
+    sought = _sought(value)
+    if sought.technique:
+        return value in searched.techniques
+    if sought.hash:
+        return sought.hash in searched.hashes
+    if (address := sought.address) is not None:
+        return address in searched.numbers or (
+            address >= LEAST_ADDRESS and address % _IMAGE_BASE_ALIGNMENT in searched.offsets
+        )
+    if (number := sought.number) is not None:
         if number in searched.numbers:
             return True
         return any(
             name > number and (name - number) % _IMAGE_BASE_ALIGNMENT == 0
             for name in searched.names
         )
-    return value in searched.folded
+    return _written_in(sought.text, searched.folded, sought.whole)
 
 
 def _whole_text(revision: Any, answer: str) -> str:
@@ -163,17 +509,15 @@ class DroppedValues:
 def values_as_written(text: str, technique_id: str | None = "") -> dict[str, str]:
     """``{value: as the claim wrote it}`` for each value :func:`claim_values` reads.
 
-    A quoted value is compared without case, and the record writes it as the
-    claim did: a value folded to lower case is a different string to every
-    mask that matches a configured value exactly. The values come sorted,
-    so the record lists them in the same order in every process.
+    A quoted value, a host or a path is compared without case, and the record
+    writes it as the claim did: a value folded to lower case is a different
+    string to every mask that matches a configured value exactly. The values
+    come sorted, so the record lists them in the same order in every process.
     """
-    written: dict[str, str] = {value: value for value in sorted(claim_values(text, technique_id))}
-    for match in _QUOTED.finditer(_refanged(text)):
-        quoted = (match.group(1) or match.group(2) or "").strip()
-        if quoted.casefold() in written:
-            written[quoted.casefold()] = quoted
-    return written
+    read = claim_identity(str(text or ""), str(technique_id or ""))
+    written = {value: value for value in (*read.numbers, *read.techniques)}
+    written.update({**read.places, **read.names, **read.quoted})
+    return dict(sorted(written.items()))
 
 
 def dropped_claims(
@@ -238,7 +582,7 @@ def defanged(text: str) -> str:
 def dropped_values_sentence(name: str, revision_round: int, dropped: DroppedValues) -> str:
     """The run summary's sentence for one claim's values, its network values defanged."""
     return defanged(
-        f"The {name} analyst's round-{int(revision_round)} revision states nowhere "
+        f"The {name} analyst's {revision_name(revision_round)} states nowhere "
         f"{', '.join(dropped.missing)}, which its answer in force stated in the claim "
         f'"{dropped.claim}".'
     )

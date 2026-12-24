@@ -55,8 +55,10 @@ decide.
    nothing, and its finding says it was not asked. Long-term memory stores as
    a past case's techniques only ids with no such note and a valid catalogue
    entry, and the judge's memory query follows the same rule; a noted claim
-   never displaces a positive claim for its technique when chunk answers are
-   merged. A benign control run had published thirteen techniques from such
+   never stands for the same sentence of a claim without the note when chunk
+   answers are merged (two chunks' claims are one only when they carry one
+   technique and one sentence, spacing and case aside; the one with the higher
+   confidence then cites what both cite). A benign control run had published thirteen techniques from such
    claims. **A claim citing only failed calls** is flagged the same way once
    the run's ledger is known (the judge node,
    `validation.mark_claims_citing_only_failed_calls`): every reference its
@@ -79,7 +81,7 @@ decide.
    aside; the findings by title — is followed by one question naming each item
    (`isr.retry_dropped`, `validation.retry_drop_question`). A claim the analyst
    answers KEEP for takes the place of the one retry block that writes it again
-   and nothing else (`validation.rewritten_pairs`, `revision_merge.rewritten_in`):
+   and nothing else (`validation.rewritten_pairs`, `revision_merge.Rewritings`):
    the block writes its sentence as it is, or states four fifths of its content
    words or two thirds of its values with a strong one; every value and ledger
    id the block writes is the claim's; and the block writes again no claim of
@@ -139,9 +141,10 @@ decide.
    technique ids the retry was asked about, and a claim that holds no value,
    are counted neither way. The one question about what it left out then says
    the items stand in the answer as first written, beside the retry's claims
-   (`validation.retry_restated_few_question`), and also names each claim of
-   the first answer that holds no value and whose sentence (spacing aside) no
-   claim of the retry writes, so no claim leaves the answer unasked. It is
+   (`validation.retry_restated_few_question`). Either question also names each
+   claim of the first answer that holds no value, or a technique id alone, and
+   whose sentence (spacing aside) no claim of the retry writes, nor states in other words
+   (`revision_merge.Rewritings.states`), so no claim leaves the answer unasked. The question about few restated claims is
    asked under `isr.retry_restated_few` as well as `isr.retry_dropped`: both
    have the same `validation_feedback` events, retried then resolved or
    survived, and both count in `validation_fed_back`;
@@ -256,16 +259,25 @@ decide.
    mention is no drop. Where the numbers do not place the retry beyond doubt,
    nothing is merged and the analyst is asked once for its whole corrected
    answer (`validation.whole_answer_after_retry_question`, naming why), which is read as a whole answer, with the kept-retry question; the
-   items its retry withdrew are not asked about again, and with no whole
-   answer the first answer is kept without them. A whole answer stands as
-   written: a withdrawal is recorded only for an item it no longer states (by
-   its values, or for a claim with none, by its sentence), so the record never
+   items its retry withdrew are not asked about again, and where the first
+   answer is the one kept (no whole answer, or one with fewer claims) it is
+   kept without them. The whole answer, where one came, is the later word and is
+   read alone for what it still states; without one the retry itself is. An item
+   it still states was not given up: it stays, and the withdrawal is recorded as
+   set aside in `run_summary.validation.retry_withdrawals_set_aside`
+   (`base_agent.withdrawn_yet_stated`, `validation.retry_withdrawal_set_aside_row`).
+   A claim is still stated when the answer holds its values and writes its
+   sentence, or writes it again in one block that is no other claim's; by its
+   sentence alone where it holds no value; and, in a retry written by claim
+   numbers, when a block carries its number and does not write another claim of
+   the first answer. So the record never
    says an item it publishes was withdrawn. A retry read whole as written that
    both writes an item again and withdraws it is a doubt too. The doubts: a
    retry block with no number or a number written twice, a block left unread,
    a WITHDRAW line not read exactly or naming what the answer has not, a
    number both written and withdrawn, a retry with nothing to read, a retry
-   cut at the output cap, a sentence written as written under another number,
+   cut at the output cap, a sentence written as written, or what another claim
+   states, under a number that is not its own,
    a claim no question was about written again with no value
    (`claim_drops.claim_values`) in common with the claim whose number it took
    or with no value on either side, and a retry that wrote again a claim no
@@ -585,7 +597,8 @@ reader does not read, the nudge's words say so and state the heading it reads,
 (`base_agent.FINAL_ANSWER_HEADING_NUDGE`, built from
 `claim_headings.CLAIM_HEADING_FORM`); otherwise they only ask for the final
 report. A report read in part — a claim of it begun under a numbered heading
-ended by a dot with no note, its field line beneath — is asked the same turn
+ended by a dot with no note, its field line beneath, or a whole EVIDENCE and
+CONFIDENCE group after a read claim's own, under words that are no heading — is asked the same turn
 in the heading words; the reply replaces it only when it is a report that
 begins at least as many claims, leaves none unread, writes every claim number
 the report wrote, read or begun, and keeps a DISPUTES section where the report
@@ -632,7 +645,10 @@ and every validation retry answer the analyst's first answer is kept over (no
 claim block, fewer claim blocks, a retry that repeats again) is kept whole in
 `run_summary.validation.discarded_retry_answers` with why the first answer was
 kept (`validation.discarded_retry_row`); both are masked as model text in the
-record is, bounded only by the answer, and an answer is kept once. A CLAIM block that states no confidence, or one that is not a number, is
+record is, bounded only by the answer, and an answer is kept once. A claim that
+only says there was no data to read (it opens so, names no value of the sample
+and cites no ledger entry) is no finding: it is taken out and kept in
+`run_summary.validation.placeholder_claims`. A CLAIM block that states no confidence, or one that is not a number, is
 not a claim either: it is counted and asked about
 (`isr.claim_without_confidence`); no default confidence is written for it.
 Every path that reads claims reads them through one reader,
@@ -684,14 +700,18 @@ the claim sentence above the tail never is. EVIDENCE runs to the next
 CONFIDENCE or TECHNIQUE label that starts a line when one follows it, so words
 inside the evidence ("maps to MITRE technique: T1055") never cut it and every
 id after them stays cited; only when no such line follows does it end at a
-capitalised label later on its own line. A CONFIDENCE value is the number that
+capitalised label later on its own line, and with none at the first blank line
+that prose follows (a list mark, a table row, a bracketed reference or a bare
+ledger or item id goes on with the
+evidence). A CONFIDENCE value is the number that
 opens it, from 0 to 1, or a percentage (`85%` is 0.85); what follows the
 number is not part of it, so `0.9.`, `0.9,` and `0.85 (one part lower)` are
 read. A CONFIDENCE label with anything else after it (a word, a bare number
-above one, a number that runs on into more digits) is a confidence the analyst
-stated and the reader could not read: the claim is unread, the unread reason
-quotes each such value (`ClaimRead.confidence_unreadable`), and the validation
-turn's confidence question (`isr.claim_without_confidence`) asks about it with
+above one, a number that runs on into more digits, a number out of another one
+such as `1/10`, a share of exactly 1 and a second value below 1 after a slash
+aside) is a confidence the analyst stated and the reader could not read: the
+claim is unread, the unread reason quotes each such value
+(`ClaimRead.confidence_unreadable`), and the validation turn's confidence question (`isr.claim_without_confidence`) asks about it with
 the value quoted. A block with no CONFIDENCE label is counted apart.
 A revision round's answer passes the same consistency gate and validation turn
 a first answer passes, with the first answer's loop deadline and nudge flag
@@ -745,16 +765,26 @@ reads no text again for it); and any other claim it neither writes again nor
 withdraws stands unchanged, marked carried forward from that round
 (`ClaimEvidence.carried_since_round`, with `carried_contested_by` when a line
 named it and did not withdraw it, and `carried_beside` when a block of the revision
-states it again without an address of it), shown beside the claim in every summary, the
+states it again without a value it names), shown beside the claim in every summary, the
 transcript event, the upstream findings, the evidence bundle and the ATT&CK
-table's note, and counted per analyst in the report's list of claims the body
-does not discuss. A revision whose every block writes a number that names a
+table's note. The note that names a later wording stands with the claim's words
+wherever they are printed, the report models' claim lists, the judge's technique
+questions, §13.1 and the console among them. An ATT&CK row states the later
+wording before the earlier one; where every claim that names the technique
+stands beside a later wording that does not, the row's note says that only an
+earlier wording of a claim names it. A carried claim is counted per analyst in the
+report's list of claims the body does not discuss (a claim a further turn left as
+it was is listed there whole). A
+revision whose every block writes a number that names a
 claim in force the block restates, or a number after the last one, is placed by
 those numbers; any other is placed by what its claims state. A block restates a
 claim when it states four fifths of the claim's content words, or half of the
 claim's values of three characters or more (one of them four or more, or a
-technique id), or a third of them with the claim's technique id. Placed by what
-it states, the block must also leave none of the claim's addresses (`0x…` of at
+technique id), or a third of them with the claim's technique id. A technique id
+alone identifies no claim: one that states no other such value is restated by
+its words, or by a block that names the id and a value the claim is about; a
+block that writes the id and half of its words is named beside it as its later
+wording, and replaces it only under its own number. Placed by what it states, the block must also leave none of the claim's addresses (`0x…` of at
 least `0x100`, or in a decompiler's name) stated by no block of the revision: an
 address is stated by a `0x…` or a decompiler's name of at least `0x100`, never a
 decimal, equal to it or differing from it by a multiple of 64 KiB either way, so
@@ -764,8 +794,10 @@ so a claim whose helpers recur in other claims of the revision stays in force
 whole. A claim a block restates while an address of it is stated nowhere (a
 correction that changes or leaves out an address)
 stays in force beside that block, and the merge says so: the claim's note reads
-"carried forward beside claim K of the answer the round-N revision left in
-force, which states it again without 0x…", and
+"carried forward: the analyst's later wording is claim K of the answer the
+round-N revision left in force; this earlier one names 0x… instead and was not
+withdrawn" (with the new number after a later merge, for as long as both stand;
+"the further turn" where the turn after a further detonation carried it), and
 `revision_replacements` states the pair with the same addresses. A claim a
 blocking line of the round's mediation speaks to itself is asked no address:
 the revision answers the line, so the block that restates it best replaces it
@@ -780,8 +812,45 @@ speak for by a reference of its own ("My claim 1 stands: …") is not answered
 so, and neither is a claim a line names without speaking to it itself: each
 keeps the address test, and with no block passing it stays in force with the
 line, beside the block that restates it without one of its addresses.
-A claim that names no
-address is restated by one block on its words or values. A revision that
+A host, a network address, a URL, a path, a file name, a whole hash (32, 40, 56,
+64, 96 or 128 hex digits) and a quoted name are read as an address is
+(`claim_drops.claim_identity`, the one reader of what a claim names). A quoted
+name is stated only as a whole word, with no letter, digit or underscore right
+beside its own: "extracted" does not state "extra". A block
+that writes another claim in force does nothing to this one, by number or by
+statement; a claim withdrawn in the same answer is no such other claim. A block
+without a number that restates the claim and names all of these replaces it. A
+path (never a registry key) is named by its file name alone too, where no other
+path of the claim, of the block or of another claim the block may write ends in
+that name (`revision_merge._by_file_name`); the directory is recorded as
+dropped. One that names all but one and exactly one other of the same kind in its place (a
+host, address or URL; a path or file name; a quoted name; a hash) corrects it: it
+replaces the claim, and `revision_replacements` states the old value and the
+new, wherever else the old one still stands (`RevisionMerge.corrected`). That
+holds only where one block alone may correct the claim and may correct no other,
+one withdrawn in the same answer included, and the block is not numbered past the
+last claim, where it adds one;
+a code address is of no kind and corrects nothing. One that leaves out only
+what other blocks state, and names nothing new, splits the claim and replaces
+it. Any other block leaves the claim in force beside it. A claim that names
+none of these is restated by one block on its words or values. Under the
+claim's own number a block also restates it with four fifths of the same words,
+the values they name aside. A corrected number beside a value the block still
+states replaces the claim, and the old number is recorded as dropped; where the
+old number still stands in another claim, the change is stated as a correction
+only when the two sentences are the same but for their values. Any other value
+a replaced claim named that its new wording states in no spelling, and that
+still stands elsewhere, is stated as one the claim no longer names
+(`RevisionMerge.unnamed`). Where no
+claim can be read in a revision, the answer in force stands but for the claims
+an exactly read `WITHDRAW` line takes out, with its findings, artifacts, open
+questions and disputes also where the last claim goes, and the merge says that no
+claim was read. A revision that only withdraws is whole as it is: the validation
+turn asks it nothing (`base_agent._only_withdraws`), unless it begins a claim
+under words that are no heading. A withdrawal of a claim the
+same answer writes again is stated as set aside (`RevisionMerge.set_aside`), and
+one of a number the answer in force does not hold is stated as taking nothing out
+(`RevisionMerge.not_in_force`). A revision that
 restates or withdraws every claim in force stands as written.
 `run_summary.negotiation.revision_replacements` states each merge that carried
 claims, with their numbers, and each withdrawal with its reason (a withdrawal by

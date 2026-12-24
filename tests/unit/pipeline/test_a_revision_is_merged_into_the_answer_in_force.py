@@ -267,11 +267,19 @@ class TestACarriedClaimSaysSo:
 
         assert claim_block_indexes([one, two]) == [0, 1]
 
-    def test_no_claim_on_either_side_merges_nothing(self) -> None:
+    def test_no_claim_in_force_merges_nothing(self) -> None:
         empty = AgentISR(agent_id="static", domain="static", claims=[])
 
         assert merge_revision(empty, _isr(FIRST), FIRST, 1).merged is None
-        assert merge_revision(_isr(FIRST), empty, "", 1).merged is None
+
+    def test_a_revision_no_claim_is_read_in_leaves_every_claim_in_force(self) -> None:
+        empty = AgentISR(agent_id="static", domain="static", claims=[])
+
+        merge = merge_revision(_isr(FIRST), empty, "", 1)
+
+        assert merge.merged is not None and merge.no_claim_read
+        assert _sentences(merge.merged) == _sentences(_isr(FIRST))
+        assert "holds no claim the platform could read" in merge.sentences("static", 1)[0]
 
 
 def _node_run(in_force: AgentISR, revision: AgentISR, written: str) -> dict[str, Any]:
@@ -678,6 +686,24 @@ class TestTheReportCountsCarriedClaims:
             "3 claims carried forward unwritten by a revision (from round 2) are not "
             "discussed in the body" in markdown
         )
+
+    def test_a_claim_a_further_turn_left_as_it_was_is_listed(self) -> None:
+        from malspark.reporting.claim_coverage import claims_not_discussed
+        from malspark.reporting.models import FileHashes, MalwareReport, SampleIdentity
+        from malspark.reporting.renderers.markdown import MarkdownRenderer
+
+        claim = ClaimEvidence(
+            claim="Routine 0x33ac copies the file.", evidence_ref="[ev_0004]", confidence=0.7
+        )
+        claim.carried_since_round = 0
+        isrs = {"reverser": AgentISR(agent_id="reverser", domain="reverser", claims=[claim])}
+        report = MalwareReport(identity=SampleIdentity(hashes=FileHashes(sha256="a" * 64)))
+        report.claims_not_discussed = claims_not_discussed(report, isrs)
+
+        markdown = MarkdownRenderer().render(report)
+
+        assert "0x33ac" in markdown
+        assert "carried forward unwritten by a revision" not in markdown
 
     def test_a_technique_only_carried_claims_name_says_so_in_the_matrix(self) -> None:
         from malspark.extractors.capability_matrix import build_capability_matrix

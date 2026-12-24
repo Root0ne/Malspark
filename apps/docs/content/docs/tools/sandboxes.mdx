@@ -1066,7 +1066,15 @@ with"), and it reads
 them with the sandbox tools' `detonation` argument. The turn goes through the
 analyst's revision path but is no negotiation round: the platform's text is
 headed `FROM THE PLATFORM:`, and no negotiation framing, peer-reports line or
-disputes section is sent (`base_agent.further_turn_messages`). The turn is
+disputes section is sent (`base_agent.further_turn_messages`). Its answer is
+merged into the answer in force as a debate revision is
+(`detonations.merged_further_answer`): a claim it writes again replaces its
+predecessor, one it withdraws goes with its reason, every other claim stays,
+marked as carried, and `run_summary.negotiation` keeps the same sentences and
+dropped values, each beginning "After a further detonation:". The directive says
+so, and its example shows a changed claim under its number and a withdrawal. An
+answer no claim can be read in leaves the answer in force, but for the claims it
+withdraws, and the turn's outcome says so. The turn is
 recorded with its step, start, end, duration and outcome, and announced with
 `further_turn_started` and `further_turn_finished`.
 

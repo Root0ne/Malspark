@@ -376,6 +376,59 @@ def _begun_unread(lines: list[str]) -> list[re.Match[str]]:
     return found
 
 
+# The two fields every claim block writes, with their colon: the group that
+# makes a block a claim whatever heading stands over it.
+_GROUP_FIELD_RE = re.compile(
+    r"^" + LINE_PREFIX + r"(?P<field>EVIDENCE|CONFIDENCE)[ \t*_]*+:", re.IGNORECASE
+)
+_GROUP = frozenset({"EVIDENCE", "CONFIDENCE"})
+
+
+def _field_groups_unread(lines: list[str], headed: bool = False) -> int:
+    """How many whole field groups ``lines`` write under no heading the rules read.
+
+    After a claim's heading, one group of an EVIDENCE and a CONFIDENCE line,
+    in either order, is that claim's. A second whole group with a written line
+    before it that is no field, or one after a ``---`` line, is a claim
+    written under words the rules do not read as a heading, whatever they
+    are. A group cut short, and a field written twice in one group, count
+    nothing, nor does a group before any heading. A group under a
+    ``BEGUN_HEAD_RE`` line is :func:`_begun_unread`'s to count. With ``headed``
+    the text is read as the rest of an answer whose claims are headed: a group
+    before any heading counts too. Each line is read once.
+    """
+    found = 0
+    # Whether the group being read is counted already, by its heading or here.
+    counted = not headed
+    # Whether a written line that is no field stands before the group's next field.
+    worded = False
+    seen: set[str] = set()
+    for line in lines:
+        if not line.strip():
+            continue
+        if CLAIM_HEAD_RE.match(line) or BEGUN_HEAD_RE.match(line):
+            headed, counted, worded, seen = True, True, False, set()
+            continue
+        if _SEPARATOR_RE.match(line):
+            counted, worded, seen = False, False, set()
+            continue
+        field = _GROUP_FIELD_RE.match(line)
+        if field is None:
+            worded = worded or not _FIELD_LABEL_RE.match(line)
+            continue
+        if seen >= _GROUP and worded:
+            counted, seen = False, set()
+        if not seen and not counted and not worded:
+            # Fields with no words over them are no claim of their own.
+            counted = True
+        seen.add(field.group("field").upper())
+        worded = False
+        if headed and not counted and seen >= _GROUP:
+            found += 1
+            counted = True
+    return found
+
+
 def count_claims_headed(text: str) -> int:
     """How many claim headings ``text`` writes before its DISPUTES section: the claims it heads."""
     return _headings_in(before_disputes(text).splitlines())
@@ -385,10 +438,22 @@ def count_claims_begun_unread(text: str) -> int:
     """How many claims ``text`` begins before its DISPUTES section under a heading not read.
 
     Each is a ``BEGUN_HEAD_RE`` line whose next written line is a claim field
-    line (:func:`_begun_unread`). It is no claim block: the claim is begun,
+    line (:func:`_begun_unread`), or a whole field group under words that are no
+    heading (:func:`_field_groups_unread`). It is no claim block: the claim is begun,
     and not read.
     """
-    return len(_begun_unread(before_disputes(text).splitlines()))
+    lines = before_disputes(text).splitlines()
+    return len(_begun_unread(lines)) + _field_groups_unread(lines)
+
+
+def begins_a_claim(text: str) -> bool:
+    """Whether ``text`` begins a claim before its DISPUTES section, whatever stands over it.
+
+    A heading, read or not (:func:`count_claims_begun`), or one whole field
+    group under any words, also where no heading comes before it.
+    """
+    lines = before_disputes(text).splitlines()
+    return count_claims_begun(text) > 0 or _field_groups_unread(lines, headed=True) > 0
 
 
 def claim_numbers_written(text: str) -> set[str]:
@@ -416,7 +481,7 @@ def count_claims_begun(text: str) -> int:
     counted against what it read, never dropped in silence.
     """
     lines = before_disputes(text).splitlines()
-    return _headings_in(lines) + len(_begun_unread(lines))
+    return _headings_in(lines) + len(_begun_unread(lines)) + _field_groups_unread(lines)
 
 
 # A line that ends a claim's block: a ``---`` separator.

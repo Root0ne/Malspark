@@ -245,6 +245,7 @@ from malspark.schemas.isr_models import (
     carried_note,
     open_question_line,
     retry_added_marker,
+    revision_name,
 )
 from malspark.schemas.stix_models import Bundle, SimilarCases
 from malspark.schemas.tool_evidence import trim_output
@@ -1078,7 +1079,7 @@ def revision_replacement_sentence(
     if after >= before:
         return ""
     return (
-        f"The {name} analyst's round-{int(revision_round)} revision replaced {before} "
+        f"The {name} analyst's {revision_name(revision_round)} replaced {before} "
         f"claim(s) with {after}."
     )
 
@@ -1090,14 +1091,18 @@ def revision_decided_nothing(isr: Any) -> bool:
     from the answer its validation retry left: a retry asked for after an
     empty revision writes claims, and those are not a decision about the
     claims in force. An agent whose revision path does not record it is read
-    from the answer it returned, as it always was.
+    from the answer it returned, as it always was. An answer of no claim that
+    withdraws one in a line read exactly (``retry_merge.read_withdrawals``)
+    decided that: the merge takes the claim out.
     """
+    from malspark.pipeline.retry_merge import read_withdrawals
+
+    wrote_none = not list(getattr(isr, "claims", None) or [])
+    if wrote_none and read_withdrawals(str(getattr(isr, "answer_text", "") or "")).claims:
+        return False
     if getattr(isr, "revision_wrote_no_claim", False) is True:
         return True
-    return (
-        not list(getattr(isr, "claims", None) or [])
-        and str(getattr(isr, "status", "") or "") == NO_STRUCTURED_REPORT_STATUS
-    )
+    return wrote_none and str(getattr(isr, "status", "") or "") == NO_STRUCTURED_REPORT_STATUS
 
 
 def answer_with_retry_additions(in_force: AgentISR, retried: Any, revision_round: int) -> AgentISR:
@@ -6333,6 +6338,46 @@ def _round_line_facts(
         return {}
 
 
+def answer_not_revised(
+    name: str, why: str, report: str, in_force: Any, revision_round: int
+) -> tuple[str, AgentISR]:
+    """The answer of an analyst with no data to revise: the one in force, its text and its claims.
+
+    ``report`` is the analyst's report in force and ``in_force`` its claims in
+    force: the first answer, or the last revision that stood. Both are handed
+    back together, so the next reader never meets the text of one answer
+    beside the claims of another. Declining to revise is the point; deleting
+    is not: the claims were made against data that existed when they were
+    written, and an empty answer in their place would lose evidence and make
+    the report say an analyst that produced several claims produced none. Only
+    an analyst that had none gets a fresh empty answer.
+    """
+    claims = list(getattr(in_force, "claims", None) or [])
+    if not claims:
+        logger.info(
+            "Agent '%s': no data to revise (%s) — keeping its report and "
+            "contributing no claims (round %d).",
+            name,
+            why,
+            revision_round,
+        )
+        return report, _empty_isr(name, revision_round=revision_round)
+    logger.info(
+        "Agent '%s': no data to revise (%s) — keeping its report and its "
+        "%d claim(s) in force (round %d).",
+        name,
+        why,
+        len(claims),
+        revision_round,
+    )
+    noted = getattr(in_force, "report_in_force", "")
+    if isinstance(noted, str) and noted not in ("", report):
+        # Noted when the answer was written; a merge has changed the report since.
+        in_force = in_force.model_copy()
+        in_force.note_report_in_force(report)
+    return report, in_force
+
+
 def make_revision_node(container: ServiceContainer, *, stage: Any = None) -> Any:
     """Factory: the revision node, where the analysts the mediation names revise."""
 
@@ -6442,33 +6487,9 @@ def make_revision_node(container: ServiceContainer, *, stage: Any = None) -> Any
                     )
             if got.absent:
                 not_asked.add(name)
-                # Declining to revise is the point; deleting is not (BUG 12).
-                # An analyst that made claims on round 0 keeps them — whatever
-                # the guard now says about round 1, those claims were made
-                # against data that existed at the time, and replacing them
-                # with an empty ISR both loses evidence and makes the report
-                # say "analysts produced no claims" about an analyst that
-                # produced several. Only an analyst that had nothing to begin
-                # with gets a fresh empty ISR.
-                _round0 = (state.get("isr_reports") or {}).get(name)
-                if _round0 is not None and getattr(_round0, "claims", None):
-                    logger.info(
-                        "Agent '%s': no data to revise (%s) — keeping its report and its "
-                        "%d round-0 claim(s) (round %d).",
-                        name,
-                        got.absent,
-                        len(_round0.claims),
-                        iteration,
-                    )
-                    return original_reports.get(name, ""), _round0
-                logger.info(
-                    "Agent '%s': no data to revise (%s) — keeping its report and "
-                    "contributing no claims (round %d).",
-                    name,
-                    got.absent,
-                    iteration,
+                return answer_not_revised(
+                    name, got.absent, reports_in_force.get(name, ""), kept_isrs.get(name), iteration
                 )
-                return original_reports.get(name, ""), _empty_isr(name, revision_round=iteration)
             data = got.text
             agent = container.get_agent(name)
             brief_agent(agent, state, container)

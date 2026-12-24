@@ -241,7 +241,7 @@ def _earlier_rule() -> Iterator[None]:
 
     def restated(earlier: Any, readings: Any) -> tuple[bool, int | None]:
         for index, reading in enumerate(readings):
-            if rm._block_restates(earlier, reading):
+            if rm._block_restates(earlier, reading, by_id=True):
                 return True, index
         values = rm._counted_values(earlier)
         if not values:
@@ -254,7 +254,11 @@ def _earlier_rule() -> Iterator[None]:
         return False, None
 
     def by_statement(
-        first: Any, readings: Any, _stated: Any = None, _answered: Any = None
+        first: Any,
+        readings: Any,
+        _stated: Any = None,
+        _answered: Any = None,
+        _withdrawn: Any = None,
     ) -> revision_merge.StatementPlacement:
         found: set[int] = set()
         target: dict[int, int] = {}

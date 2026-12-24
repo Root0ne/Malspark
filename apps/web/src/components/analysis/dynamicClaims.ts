@@ -25,6 +25,8 @@ export interface AnalystClaim {
   evidence_ref?: string | string[];
   /** The round whose tool-less validation retry added it, beside the answer in force. */
   added_by_retry_in_round?: number;
+  /** The later wording it stands beside, as the pipeline words it. */
+  carried_beside?: string;
 }
 
 export interface AnalystClaims {

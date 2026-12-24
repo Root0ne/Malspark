@@ -352,12 +352,8 @@ class DynamicAnalyst(BaseAnalyst):
             lenient.dissent_items = dissent
             return content, lenient
 
-        isr = AgentISR(
-            agent_id=self.name,
-            domain="dynamic",
-            claims=claims,
-            dissent_items=dissent,
-            revision_round=revision_round,
-        )
-        self._with_claims_read(isr)
+        # Built as the first answer's is: a claim the reader turned away for its
+        # confidence is counted, and the validation turn asks about it.
+        isr = self._parsed_isr(claims, content, "dynamic", revision_round)
+        isr.dissent_items = dissent
         return content, isr

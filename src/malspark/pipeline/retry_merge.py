@@ -37,7 +37,8 @@ merges nothing and says why (:attr:`RetryMerge.why`); the caller then asks the
 analyst once for its whole corrected answer. The doubts are a block written
 without its number or twice, a block left unread, a ``WITHDRAW`` line not
 read exactly or naming what the answer has not, a number both written and
-withdrawn, a sentence written as written under another number, a claim no
+withdrawn, a sentence written as written under another number, a claim written
+under the number of another that differs from it in a value it names, a claim no
 question was about written again with no value in common with the claim it
 replaces (or with no value on either side to compare), and a retry that wrote
 again a claim no question was about while it left a claim a question was
@@ -1076,7 +1077,9 @@ def merge_retry(
             return _not_merged(f"the retry both wrote claim {number} again and withdrew it")
     numbered_sentence: dict[str, dict[str, None]] = {}
     for block in first_blocks:
-        numbered_sentence.setdefault(_sentence(block), {})[block.number] = None
+        # A claim withdrawn in the same retry is no other claim a block may write.
+        if block.number not in withdrawn_numbers:
+            numbered_sentence.setdefault(_sentence(block), {})[block.number] = None
     for block in retry_blocks:
         moved = numbered_sentence.get(_sentence(block)) or {}
         if moved and block.number not in moved:
@@ -1099,6 +1102,19 @@ def merge_retry(
                 f"the retry wrote again claim {block.number}, which no question was about, "
                 "with no value in common with it, so its number may not name that claim"
             )
+    # Read by the one identity a revision's merge reads claims by.
+    from malspark.pipeline.revision_merge import written_under_another_number
+
+    crossed = written_under_another_number(
+        [claim for block in first_blocks for claim in block.claims],
+        [(int(b.number), b.claims) for b in retry_blocks if b.number in by_number],
+        withdrawn={int(number) for number in withdrawn_numbers},
+    )
+    if crossed is not None:
+        return _not_merged(
+            f"the retry wrote what claim {crossed[1]} states as claim {crossed[0]}, so its "
+            "numbers do not name the claims of the answer being fixed"
+        )
     left = [
         number
         for number in sorted(asked_numbers, key=_digits_key)

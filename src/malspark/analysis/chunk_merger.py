@@ -8,14 +8,14 @@ authoritative ISR before the negotiation loop.
 Design:
   merge_chunk_isrs() implements a three-step hierarchical merge:
 
-  1. Claim deduplication: Claims referring to the same technique_id (same
-     MITRE technique) from different chunks are deduplicated. The claim with
-     the highest confidence is kept as the representative; others are discarded.
+  1. Claim deduplication: two claims are one only when they carry the same
+     technique_id (or both carry none) and the same sentence, spacing and case
+     aside. The one with the highest confidence stands for both, and the
+     ledger ids the other cites join its evidence. Two different sentences
+     under one technique are two findings and both stay.
 
-  2. Evidence consolidation: For claims without a technique_id, exact
-     duplicates (same claim text after lowercasing + stripping) are removed.
-     Non-duplicate claims are sorted by confidence and the top MAX_CLAIMS
-     are retained to avoid prompt bloat.
+  2. Order: claims with a technique_id come first, then the others, each group
+     by confidence.
 
   3. Dissent reconciliation: All dissent_items across all chunks are merged
      and deduplicated. This ensures that a legitimate dispute raised in one
@@ -40,22 +40,41 @@ from collections.abc import Iterable
 
 from pydantic import BaseModel
 
+from malspark.analysis.sandbox_sections import ITEM_ID_RE
 from malspark.core.logger import logger
+from malspark.schemas.evidence import ENTRY_ID_RE
 from malspark.schemas.isr_models import AgentISR, ClaimEvidence
 
 
 def _ranks_above(claim: ClaimEvidence, kept: ClaimEvidence) -> bool:
-    """Whether ``claim`` takes the place of ``kept`` as the one claim for their technique.
+    """Whether ``claim`` stands for ``kept``, the same sentence under the same technique.
 
     A claim that reads as absence, kept when its analyst was asked, never takes
-    the place of one that does not: the positive claim is what the technique
-    is published from, and the higher number on "does not contain any obvious
-    persistence mechanisms" is not a firmer statement that the sample persists.
-    Otherwise the higher confidence wins, as before.
+    the place of one that does not carry that note. Otherwise the higher
+    confidence wins.
     """
     if claim.kept_after_absence_question != kept.kept_after_absence_question:
         return not claim.kept_after_absence_question
     return claim.confidence > kept.confidence
+
+
+def _ids(text: str) -> dict[str, None]:
+    """The ledger entry and sandbox item ids ``text`` writes, lower-cased, in order."""
+    found = [*ENTRY_ID_RE.findall(text), *ITEM_ID_RE.findall(text)]
+    return dict.fromkeys(i.lower() for i in found)
+
+
+def _with_evidence_of(kept: ClaimEvidence, other: ClaimEvidence) -> ClaimEvidence:
+    """``kept`` citing also the ids ``other``, the same claim from another part, cites.
+
+    ``kept`` itself where ``other`` cites no more.
+    """
+    there = _ids(kept.evidence_ref)
+    more = [i for i in _ids(other.evidence_ref) if i not in there]
+    if not more:
+        return kept
+    line = ", ".join(p for p in (kept.evidence_ref.rstrip(" ;,"), *(f"[{i}]" for i in more)) if p)
+    return kept.model_copy(update={"evidence_ref": line})
 
 
 def _once[M: BaseModel](items: Iterable[M]) -> list[M]:
@@ -104,37 +123,31 @@ def merge_chunk_isrs(chunk_isrs: list[AgentISR]) -> AgentISR:
     )
 
     # ------------------------------------------------------------------
-    # Step 1: Collect all claims, bucket by technique_id
+    # Step 1: One claim per technique and sentence
     # ------------------------------------------------------------------
-    # Keyed claims: technique_id -> best ClaimEvidence (highest confidence)
-    technique_claims: dict[str, ClaimEvidence] = {}
-    # Unkeyed claims: no technique_id — stored flat, deduped by text
-    unkeyed_claims: list[ClaimEvidence] = []
-    seen_claim_texts: set[str] = set()
-
+    best: dict[tuple[str | None, str], ClaimEvidence] = {}
     for isr in chunk_isrs:
         for claim in isr.claims:
-            if claim.technique_id is not None:
-                existing = technique_claims.get(claim.technique_id)
-                if existing is None or _ranks_above(claim, existing):
-                    technique_claims[claim.technique_id] = claim
+            key = (claim.technique_id, " ".join(claim.claim.split()).casefold())
+            existing = best.get(key)
+            if existing is None:
+                best[key] = claim
+            elif _ranks_above(claim, existing):
+                best[key] = _with_evidence_of(claim, existing)
             else:
-                normalized = claim.claim.lower().strip()
-                if normalized not in seen_claim_texts:
-                    seen_claim_texts.add(normalized)
-                    unkeyed_claims.append(claim)
+                best[key] = _with_evidence_of(existing, claim)
 
     # ------------------------------------------------------------------
-    # Step 2: Consolidate
+    # Step 2: Order
     # ------------------------------------------------------------------
-    # Keyed claims come first (they have explicit TTPs — higher value)
+    # Claims with a technique come first (they have explicit TTPs — higher value)
     keyed_sorted = sorted(
-        technique_claims.values(),
+        (c for c in best.values() if c.technique_id is not None),
         key=lambda c: c.confidence,
         reverse=True,
     )
     unkeyed_sorted = sorted(
-        unkeyed_claims,
+        (c for c in best.values() if c.technique_id is None),
         key=lambda c: c.confidence,
         reverse=True,
     )

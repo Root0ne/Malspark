@@ -672,13 +672,7 @@ class StaticAnalyst(BaseAnalyst):
                 "%s: all initial claims were meta-claims; emitting zero-claim ISR.",
                 self.name,
             )
-            return AgentISR(
-                agent_id=self.name,
-                domain="static",
-                claims=[],
-                dissent_items=[],
-                revision_round=0,
-            )
+            return self._parsed_isr([], content, "static")
 
         if not claims:
             # No block the strict parser reads: the lenient reading, which
@@ -762,7 +756,7 @@ class StaticAnalyst(BaseAnalyst):
         # binary data") that parse as well-formed blocks; a no-real-finding
         # revision must collapse to a zero-claim ISR so the run is honestly
         # marked degraded instead of crediting a fake high-confidence claim.
-        claims = self._drop_meta_claims(parsed)
+        claims = self._drop_meta_claims(parsed, revision_round)
         dissent = _parse_disputes(content)
 
         if parsed and not claims:
@@ -770,13 +764,9 @@ class StaticAnalyst(BaseAnalyst):
                 "%s: all revision claims were meta-claims; emitting zero-claim ISR.",
                 self.name,
             )
-            return content, AgentISR(
-                agent_id=self.name,
-                domain="static",
-                claims=[],
-                dissent_items=dissent,
-                revision_round=revision_round,
-            )
+            isr = self._parsed_isr([], content, "static", revision_round)
+            isr.dissent_items = dissent
+            return content, isr
 
         if not claims:
             # The lenient reading keeps the disputes the answer wrote: a
@@ -785,14 +775,10 @@ class StaticAnalyst(BaseAnalyst):
             lenient.dissent_items = dissent
             return content, lenient
 
-        isr = AgentISR(
-            agent_id=self.name,
-            domain="static",
-            claims=claims,
-            dissent_items=dissent,
-            revision_round=revision_round,
-        )
-        self._with_claims_read(isr)
+        # Built as the first answer's is: a claim the reader turned away for its
+        # confidence is counted, and the validation turn asks about it.
+        isr = self._parsed_isr(claims, content, "static", revision_round)
+        isr.dissent_items = dissent
         return content, isr
 
 

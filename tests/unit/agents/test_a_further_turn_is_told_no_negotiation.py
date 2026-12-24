@@ -135,7 +135,8 @@ def test_the_further_turn_prompt_in_full() -> None:
         "it claims none. An id the claim does not assert (negated, absent, not supported) is "
         "left off the line, and the claim sentence says so; a doubt about an id the claim "
         "does assert is said in the claim and in its CONFIDENCE.\n"
-        "Example:\nCLAIM: ...\nEVIDENCE: ...\nCONFIDENCE: 0.8\nTECHNIQUE: T1071\n---\n"
+        "Example:\nCLAIM 2: ...\nEVIDENCE: ...\nCONFIDENCE: 0.8\nTECHNIQUE: T1071\n---\n"
+        "WITHDRAW CLAIM 3: ...\n"
     )
     without = further_turn_messages("SYS", "DATA", "OWN", PLATFORM, techniques=False)[1][1]
     assert "TECHNIQUE" not in without
