@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
+from contextlib import suppress
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
@@ -823,6 +824,73 @@ async def test_a_database_that_never_answers_ends_the_record_of_the_cost(
 
     (line,) = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
     assert "was not stored, 0.1 USD, was not recorded (TimeoutError)" in line
+
+
+class _Deaf(_Session):
+    """A database whose driver, once cancelled, waits for an answer to that too."""
+
+    async def rollback(self) -> None:
+        self.rollbacks += 1
+        with suppress(asyncio.CancelledError):
+            await asyncio.Event().wait()
+        await asyncio.Event().wait()
+
+
+@pytest.mark.asyncio
+async def test_a_driver_that_waits_on_once_cancelled_ends_the_record_of_the_cost(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(follow_up, "USAGE_WRITE_TIMEOUT", 0.01)
+    monkeypatch.setattr(follow_up, "USAGE_WRITE_GRACE", 0.01, raising=False)
+    prepared: Any = SimpleNamespace(job_id=uuid.uuid4(), follow_up_id=uuid.uuid4())
+    db = _Deaf()
+    kept = asyncio.ensure_future(follow_up.keep_usage(db, prepared, [_usage("follow-up", 0.10)], 7))
+
+    ended, _ = await asyncio.wait({kept}, timeout=3)
+    while not kept.done():
+        kept.cancel()
+        await asyncio.sleep(0)
+
+    assert ended, "the write outlived its bound"
+    assert kept.exception() is None
+    # The rollback after the write is held to the same bound.
+    assert db.rollbacks == 2
+    (line,) = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+    assert "was not stored, 0.1 USD, was not recorded (TimeoutError)" in line
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ends", ["the bound", "a cancellation", "a lost connection"])
+async def test_a_cost_whose_commit_is_cut_off_is_said_to_be_perhaps_recorded(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, ends: str
+) -> None:
+    committing = asyncio.Event()
+
+    class _Cut(_Session):
+        async def execute(self, *args: Any) -> Any:
+            return SimpleNamespace(scalar_one_or_none=lambda: None)
+
+        async def commit(self) -> None:
+            committing.set()
+            if ends == "a lost connection":
+                raise OSError("the server closed the connection")
+            await asyncio.Event().wait()
+
+    if ends == "the bound":
+        monkeypatch.setattr(follow_up, "USAGE_WRITE_TIMEOUT", 0.01)
+    prepared: Any = SimpleNamespace(job_id=uuid.uuid4(), follow_up_id=uuid.uuid4())
+    kept = asyncio.ensure_future(
+        follow_up.keep_usage(_Cut(), prepared, [_usage("follow-up", 0.10)], 7)
+    )
+    await committing.wait()
+    if ends == "a cancellation":
+        kept.cancel()
+    await asyncio.wait({kept}, timeout=3)
+
+    assert kept.done()
+    assert kept.cancelled() is (ends == "a cancellation")
+    (line,) = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+    assert "was not stored, 0.1 USD, may not have been recorded (" in line
 
 
 # ── The connection a question's place is held on ─────────────────────

@@ -529,6 +529,8 @@ COUNTER_TIMEOUT = 5.0
 # How long the record of an unstored answer's cost may take: it is written where
 # no cancellation reaches it, and the question's place is held meanwhile.
 USAGE_WRITE_TIMEOUT = 60.0
+# How much longer a driver may take to give up the connection once it is told to.
+USAGE_WRITE_GRACE = 5.0
 # ``store``'s default: take the usage numbers itself, before the job row is locked.
 RESERVE = object()
 
@@ -727,6 +729,21 @@ async def store(
     return row
 
 
+@asynccontextmanager
+async def _usage_bound() -> AsyncIterator[None]:
+    """End the body after :data:`USAGE_WRITE_TIMEOUT`, whatever the database answers.
+
+    A bound cancels once, and the driver answers that by asking the server to
+    stop and waiting for its reply. Where the server is silent only a second
+    cancellation ends that wait, :data:`USAGE_WRITE_GRACE` later.
+    """
+    async with (
+        asyncio.timeout(USAGE_WRITE_TIMEOUT + USAGE_WRITE_GRACE),
+        asyncio.timeout(USAGE_WRITE_TIMEOUT),
+    ):
+        yield
+
+
 async def keep_usage(
     db: Any, prepared: Prepared, usage: list[dict[str, Any]], first: Any = RESERVE
 ) -> None:
@@ -735,17 +752,19 @@ async def keep_usage(
     The failed transaction is rolled back first and the calls are written in
     one of their own. ``first`` is :func:`store`'s. Nothing is written for a
     job that is gone, or where the follow-up is stored after all: its commit
-    landed, and its calls with it. It ends after :data:`USAGE_WRITE_TIMEOUT`.
-    A cost that could not be recorded is logged with its amount; only a
-    cancellation is raised, once that is said.
+    landed, and its calls with it. The write is held to :func:`_usage_bound`.
+    A cost that could not be recorded is logged with its amount, and one whose
+    commit was cut off as perhaps recorded; only a cancellation is raised, once
+    that is said.
     """
     from sqlalchemy import select
 
     from app.models.follow_up import JobFollowUp
     from app.models.job import AnalysisJob
 
+    committing = False
     try:
-        async with asyncio.timeout(USAGE_WRITE_TIMEOUT):
+        async with _usage_bound():
             await db.rollback()
             if not usage:
                 return
@@ -762,25 +781,30 @@ async def keep_usage(
                     await _usage_events(db, prepared.job_id, usage, first)
                 else:
                     logger.info("follow-up: the answer was stored, with the usage of its calls.")
+            committing = True
             await db.commit()
     except asyncio.CancelledError as exc:
-        _usage_lost(usage, exc)
+        _usage_lost(usage, exc, committing)
         raise
     except Exception as exc:  # noqa: BLE001 — the caller's own failure is the one to report
-        _usage_lost(usage, exc)
+        _usage_lost(usage, exc, committing)
         with suppress(Exception):
-            async with asyncio.timeout(USAGE_WRITE_TIMEOUT):
+            async with _usage_bound():
                 await db.rollback()
 
 
-def _usage_lost(usage: list[dict[str, Any]], exc: BaseException) -> None:
-    """Log what the calls of an unstored answer cost, where ``exc`` kept it from the record."""
+def _usage_lost(usage: list[dict[str, Any]], exc: BaseException, committing: bool) -> None:
+    """Log what the calls of an unstored answer cost, where ``exc`` kept it from the record.
+
+    ``committing`` says that ``exc`` ended the commit itself, which may have landed.
+    """
     from malspark.core.spend import usd_said
 
     charged = _charged_usd(usage)
     logger.error(
-        "follow-up: the usage of an answer that was not stored, %s, was not recorded (%s).",
+        "follow-up: the usage of an answer that was not stored, %s, %s (%s).",
         "at no known price" if charged is None else f"{usd_said(charged)} USD",
+        "may not have been recorded" if committing else "was not recorded",
         type(exc).__name__,
     )
 
