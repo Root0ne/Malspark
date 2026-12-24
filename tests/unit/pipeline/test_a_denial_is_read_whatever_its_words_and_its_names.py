@@ -163,6 +163,8 @@ def test_one_sentence_states_the_behaviour_and_names_the_row(silent: str) -> Non
     [
         "The sample injects code as pid 84.",
         "Pid 84 performed injection.",
+        "Pid 84 injected code into b.exe.",
+        "The process with pid 84 injected code into b.exe.",
         "The program with pid 84 injected shellcode into explorer.exe.",
         "Pid 84 injected code into pid 90. The sample injected a DLL in the sandbox.",
     ],
