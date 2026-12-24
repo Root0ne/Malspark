@@ -45,7 +45,7 @@ WORKDIR /app
 COPY --from=node /app/node_modules ./node_modules
 COPY cli-sidecar/requirements.txt ./
 RUN pip install --no-cache-dir --require-hashes -r requirements.txt
-COPY cli-sidecar/cli_sidecar.py webcrack-mcp/server.py webcrack-mcp/deobfuscate.mjs webcrack-mcp/package.json ./
+COPY cli-sidecar/LICENSE cli-sidecar/cli_sidecar.py webcrack-mcp/server.py webcrack-mcp/deobfuscate.mjs webcrack-mcp/package.json ./
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

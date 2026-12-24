@@ -12,7 +12,7 @@ does not follow.
   report.
 - Project URL: <https://malspark.com>
 - Repository URL: <https://github.com/Root0ne/Malspark>
-- Licence: MIT
+- Licence: AGPL-3.0-only
 
 The evidence URLs point at `main`. Files added on `dev` (`RELEASING.md`,
 `fuzz/`, `.clusterfuzzlite/`, the release and fuzzing workflows) resolve once
@@ -40,11 +40,11 @@ request must pass; the pull request template lists them.
 Evidence: https://github.com/Root0ne/Malspark/blob/main/.github/pull_request_template.md
 
 ### `floss_license` — Met
-The project is released under the MIT licence.
+The project is released under the GNU Affero General Public License, version 3.
 Evidence: https://github.com/Root0ne/Malspark/blob/main/LICENSE
 
 ### `floss_license_osi` — Met
-MIT is an OSI-approved licence.
+The Open Source Initiative approves the GNU AGPL, version 3.
 Evidence: https://github.com/Root0ne/Malspark/blob/main/LICENSE
 
 ### `license_location` — Met

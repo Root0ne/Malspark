@@ -14,6 +14,10 @@ olevba would call where it is installed is neither installed nor allowed
 encrypted with one of Office's default passwords is decrypted in memory for
 `ole_vba` and `ole_macro_risk`; nothing is written to disk.
 
+olevba loads pcodedmp, a library under the GNU General Public License, version 3,
+into its process. Section 13 of that licence and of Malspark's permits the
+combination.
+
 Shipped as the built-in server block `oletools`, switched off, reached at
 `http://oletools-mcp:8094/mcp` under the compose profile `oletools`.
 

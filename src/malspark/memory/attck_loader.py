@@ -22,7 +22,7 @@ it in one rename (``attck_update``), so a reader never sees half a file.
 Cache location: ~/.cache/malspark/attck/ (or MALSPARK_ATTCK_CACHE env var).
 Update the cache: ``python -m malspark.memory.attck_loader`` (runs ``attck_update``).
 
-MITRE ATT&CK data is CC BY 4.0 licensed.
+MITRE ATT&CK data is used under the ATT&CK Terms of Use (THIRD-PARTY-NOTICES.md).
 Source: https://github.com/mitre-attack/attack-stix-data
 """
 
