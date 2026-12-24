@@ -68,11 +68,14 @@ small call takes about 20 ms or more where the test is written, since another
 machine may be five times as fast: a ratio over a small run of a few
 clock ticks says nothing about the code, and a quadratic call whose small run
 is that short passes any limit. Where the best small run is under
-:data:`FLOOR_SECONDS`, :func:`assert_ratio` repeats both calls alike, which
-leaves the ratio what it is at the stated size, as long as a machine
-:data:`FASTER_MACHINE` times as fast explains it. It fails a shorter one, so a
-test cannot pass by being too small to measure; :func:`assert_scales_grown`
-grows the input instead.
+:data:`FLOOR_SECONDS` on the measure's own clock, :func:`assert_ratio` repeats
+both calls alike, which leaves the ratio what it is at the stated size, as
+long as a machine :data:`FASTER_MACHINE` times as fast explains it, and an
+allowance the test adds shrinks with the run. It fails a shorter one, and any
+short one timed by the test's own clock or by the call itself, so a test
+cannot pass by being too small to measure; :func:`assert_scales_grown` grows
+the input instead. A timed call is run many times: one that uses up what it is
+given builds it again.
 """
 
 from __future__ import annotations
@@ -368,6 +371,7 @@ def assert_ratio(
     whole_process: bool = False,
     clock: Callable[[], float] | None = None,
     self_timed: bool = False,
+    repeat_short: bool = True,
 ) -> tuple[float, float]:
     """Assert ``large`` costs under ``limit`` times what ``small`` costs, on their best times.
 
@@ -379,8 +383,11 @@ def assert_ratio(
     ``limit=a, floor=b / a`` and keeps that bound exactly; without it the
     bound is ``limit * small``. Where the best small time is under
     :data:`FLOOR_SECONDS`, both calls are repeated until the small one spans
-    :data:`GROWN_SECONDS`; one over :data:`FASTER_MACHINE` times under it
-    fails whatever the floor: grow the input until the small run is measurable.
+    :data:`GROWN_SECONDS`, and ``floor`` is lowered by as much as the small
+    time is under it, so the bound is no easier than at :data:`FLOOR_SECONDS`;
+    one over :data:`FASTER_MACHINE` times under it, or any one without
+    ``repeat_short``, fails whatever the floor: grow the input until the small
+    run is measurable.
     With ``self_timed`` each call returns the seconds it measured itself (a
     child process timing its own work), and the clock is not read.
     Where the default clock's tick is coarse (Windows), each timed run
@@ -416,7 +423,9 @@ def assert_ratio(
         return {"small": best_small, "large": best_large}
 
     first = one_round()
-    if may_repeat and FLOOR_SECONDS / FASTER_MACHINE <= first["small"] < FLOOR_SECONDS:
+    under = first["small"] / FLOOR_SECONDS
+    if may_repeat and repeat_short and 1 / FASTER_MACHINE <= under < 1:
+        floor *= under
         repeat(math.ceil(GROWN_SECONDS / first["small"]))
         first = one_round()
     if first["small"] < FLOOR_SECONDS:
@@ -563,6 +572,7 @@ def assert_scales_grown(
                     repeats=repeats,
                     whole_process=whole_process,
                     clock=clock,
+                    repeat_short=False,
                 )
             except TooShortToMeasure:
                 if times >= MOST_REPEATS:

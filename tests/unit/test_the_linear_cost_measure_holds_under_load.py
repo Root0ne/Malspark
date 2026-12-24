@@ -177,19 +177,80 @@ class TestOnAMachineFasterThanTheOneASizeWasStatedOn:
         with pytest.raises(AssertionError, match=r"took 64\.0 times as long.*each run \d+ calls"):
             assert_ratio(machine.work(small), machine.work(64 * small), 24)
 
-    def test_an_allowance_stays_one_call_s(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        # Limit 8 plus 10 ms on a small run of 1 ms: 18 ms.
+    def test_an_allowance_shrinks_with_the_run_and_stays_one_call_s(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Limit 8 plus 10 ms on a small run of 1 ms, half the floor: 8 ms and half of 10 ms.
         machine = self._machine(monkeypatch)
-        assert_ratio(machine.work(0.001), machine.work(0.0179), 8, floor=0.01 / 8)
+        assert_ratio(machine.work(0.001), machine.work(0.0129), 8, floor=0.01 / 8)
         with pytest.raises(AssertionError, match="limit 8 plus"):
-            assert_ratio(machine.work(0.001), machine.work(0.0181), 8, floor=0.01 / 8)
+            assert_ratio(machine.work(0.001), machine.work(0.0131), 8, floor=0.01 / 8)
+
+    @pytest.mark.parametrize("allowed", [0.05, 0.1])
+    @pytest.mark.parametrize("small", [0.0019, 0.0011, 0.0005])
+    def test_no_allowance_hides_quadratic_work(
+        self, monkeypatch: pytest.MonkeyPatch, small: float, allowed: float
+    ) -> None:
+        machine = self._machine(monkeypatch)
+        assert_ratio(machine.work(small), machine.work(10 * small), 15, floor=allowed / 15)
+        with pytest.raises(AssertionError, match=r"took 100\.0 times as long"):
+            assert_ratio(machine.work(small), machine.work(100 * small), 15, floor=allowed / 15)
+
+    def test_the_small_call_is_repeated_until_it_spans_ten_floors(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        machine = self._machine(monkeypatch)
+        assert_ratio(machine.work(2**-10), machine.work(2**-7), 24)
+        # One to warm up, three pairs of one call, then three of 21, which take 20.5 ms.
+        assert machine.runs == 1 + 2 * 3 + 2 * 3 * 21
 
     def test_a_size_too_small_for_any_machine_is_refused(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         machine = self._machine(monkeypatch)
         with pytest.raises(TooShortToMeasure, match="grow the input"):
-            assert_ratio(machine.work(0.0003), machine.work(0.0024), 24)
+            assert_ratio(machine.work(0.00039), machine.work(0.00312), 24)
+        assert machine.runs == 1 + 2 * 3
+
+    @pytest.mark.parametrize("own", ["clock", "self_timed"])
+    def test_a_call_the_test_times_is_never_repeated(self, own: str) -> None:
+        machine = _Machine(lambda _run: 1.0)
+
+        def timed(cost: float) -> Callable[[], float]:
+            run = machine.work(cost)
+
+            def once() -> float:
+                run()
+                return cost
+
+            return once
+
+        over = {"clock": machine.clock} if own == "clock" else {"self_timed": True}
+        with pytest.raises(TooShortToMeasure, match="grow the input"):
+            assert_ratio(timed(0.001), timed(0.008), 24, **over)
+        assert machine.runs == 1 + 2 * 3
+
+    def test_a_grown_measure_grows_its_input_and_repeats_none(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # 25 times slower while the size is chosen: 1,000 spans enough then and
+        # takes 1 ms once the ratio is read, where the square is not yet seen.
+        machine = self._machine(monkeypatch)
+        built: list[int] = []
+
+        def build(size: int) -> Callable[[], None]:
+            built.append(size)
+            cost = 0.0009 + 1e-10 * size**2
+
+            def run() -> None:
+                machine.now += cost * (25.0 if machine.runs < 4 else 1.0)
+                machine.runs += 1
+
+            return run
+
+        with pytest.raises(AssertionError, match="times as long"):
+            assert_scales_grown(build, 1_000)
+        assert built[-2:] == [16_000, 128_000]
 
     def test_assert_scales_reads_the_size_the_test_states(
         self, monkeypatch: pytest.MonkeyPatch
