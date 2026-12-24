@@ -258,9 +258,11 @@ def with_values(pattern: str, value_of: Callable[[Comparison], str]) -> str:
     return "".join([*out, text[last:]])
 
 
-def with_comparisons(pattern: str, written: Callable[[Comparison], list[str]]) -> str:
+def with_comparisons(pattern: str, written: Callable[[int, Comparison], list[str]]) -> str:
     """``pattern`` with each ``=`` comparison replaced by the comparisons ``written`` gives for it.
 
+    ``written`` is given the comparison's place among those
+    :func:`read_comparisons` reads, since two may hold the same text.
     The object path, the operator and the value go; the brackets, the
     qualifiers and every other comparison stay as written. Several are joined
     by ``AND``, in brackets of their own unless the comparison is alone in its
@@ -270,14 +272,16 @@ def with_comparisons(pattern: str, written: Callable[[Comparison], list[str]]) -
     text = str(pattern or "")
     out: list[str] = []
     last = outside = 0
+    place = -1
     for kind, start, end, comparison in _quoted_spans(text):
         if kind == _KEY:
             continue
+        place += comparison is not None
         paths = [found.start() for found in _OBJECT_PATH_RE.finditer(text[outside:start])]
         at, outside = outside + (paths[-1] if paths else 0), end
         if not paths or comparison is None or not comparison.readable:
             continue
-        said = written(comparison) if comparison.operator == "=" else []
+        said = written(place, comparison) if comparison.operator == "=" else []
         if not said:
             continue
         alone = _beside(text, at - 1, -1) == "[" and _beside(text, end, 1) == "]"

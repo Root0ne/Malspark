@@ -128,8 +128,8 @@ def test_each_id_is_derived_from_what_identifies_the_object() -> None:
         "type": "indicator",
         "spec_version": "2.1",
         "id": _derived("indicator", *REPORT, f"[ipv4-addr:value = '{C2}']"),
-        "created": "2026-05-16T08:30:00Z",
-        "modified": "2026-05-16T08:30:00Z",
+        "created": "2026-05-16T08:30:00.000Z",
+        "modified": "2026-05-16T08:30:00.000Z",
         "created_by_ref": PRODUCER_IDENTITY_ID,
         "object_marking_refs": ["marking-definition--94868c89-83c2-464b-929b-a1a8aa3c8487"],
         "name": f"IP {C2}",
@@ -137,7 +137,7 @@ def test_each_id_is_derived_from_what_identifies_the_object() -> None:
         "indicator_types": ["malicious-activity"],
         "pattern": f"[ipv4-addr:value = '{C2}']",
         "pattern_type": "stix",
-        "valid_from": "2026-05-16T08:30:00Z",
+        "valid_from": "2026-05-16T08:30:00.000Z",
     }
     indicates = [
         o
@@ -164,10 +164,17 @@ def test_every_time_is_the_time_the_report_was_built() -> None:
         # The TLP marking keeps the time its standard definition states.
         if name in o and o["type"] != "marking-definition"
     }
-    assert {stamp for _type, _name, stamp in stamps} == {"2026-05-16T08:30:00Z"}
+    # An object every report shares keeps one version across them.
+    shared = {"identity", "attack-pattern"}
+    assert {stamp for kind, _name, stamp in stamps if kind not in shared} == {
+        "2026-05-16T08:30:00.000Z"
+    }
+    assert {stamp for kind, _name, stamp in stamps if kind in shared} == {
+        "2025-01-01T00:00:00.000Z"
+    }
     indicators = [o for o in bundle["objects"] if o["type"] == "indicator"]
     assert len(indicators) == 2
-    assert {o["valid_from"] for o in indicators} == {"2026-05-16T08:30:00Z"}
+    assert {o["valid_from"] for o in indicators} == {"2026-05-16T08:30:00.000Z"}
 
 
 def test_the_judge_s_labels_name_the_ids_the_export_publishes_under() -> None:
@@ -266,9 +273,9 @@ def test_one_instant_written_three_ways_is_one_bundle() -> None:
     (observed,) = [o for o in bundle["objects"] if o["type"] == "observed-data"]
     (report_object,) = [o for o in bundle["objects"] if o["type"] == "report"]
     assert (observed["first_observed"], observed["last_observed"], report_object["published"]) == (
-        "2026-05-16T08:30:00Z",
-        "2026-05-16T08:30:00Z",
-        "2026-05-16T08:30:00Z",
+        "2026-05-16T08:30:00.000Z",
+        "2026-05-16T08:30:00.000Z",
+        "2026-05-16T08:30:00.000Z",
     )
 
 

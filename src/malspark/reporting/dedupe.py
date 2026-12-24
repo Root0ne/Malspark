@@ -241,6 +241,20 @@ def hive_spellings(key: Any) -> list[str]:
     )
 
 
+def hive_names(key: Any) -> tuple[list[str], str]:
+    """Each name of the hive a registry path opens with, the full one first, and what follows it.
+
+    In capitals, as a file writes them; no name for a path that opens with no hive.
+    """
+    text = str(key or "")
+    read = _hive_and_rest(text)
+    if read is None:
+        return [], text
+    full, rest = read
+    named = [name.upper() for name, hive in _FULL_HIVES.items() if hive == full]
+    return list(dict.fromkeys([full, *named])), rest
+
+
 def registry_record(key: Any, name: Any) -> tuple[str, str, str]:
     """A recorded registry write as its key, its value's name and the whole path of the value.
 

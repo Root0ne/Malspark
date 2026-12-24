@@ -610,17 +610,18 @@ def _as_consumers_match_it(indicator: Indicator, report: Any) -> Indicator:
         return str(comparison.literal)
 
     comparisons = read_comparisons(indicator.pattern)
-    # A key paired with the name it already ends in is named without it.
+    # A key paired with the name it already ends in is named without it. By the
+    # key's place: the same key may stand elsewhere in the pattern without one.
     paired = {
-        comparisons[key].literal: comparisons[name].literal
+        key: comparisons[name].literal
         for name, key in _registry_pairs(indicator.pattern, comparisons).items()
     }
 
-    def _written(comparison: Any) -> list[str]:
+    def _written(place: int, comparison: Any) -> list[str]:
         if comparison.path != _REGISTRY_KEY_PATH:
             return []
-        if comparison.literal in paired:
-            name = paired[comparison.literal]
+        if place in paired:
+            name = paired[place]
             key, _name, path = registry_record(comparison.literal, name)
             if path != comparison.literal.strip():
                 return []

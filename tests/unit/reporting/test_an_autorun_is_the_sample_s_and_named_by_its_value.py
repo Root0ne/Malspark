@@ -21,7 +21,11 @@ import yaml
 from malspark.pipeline.validation import UNATTRIBUTED_INDICATOR_CODE
 from malspark.reporting.builder import build_consolidated_iocs
 from malspark.reporting.dedupe import full_hive, registry_record
-from malspark.reporting.detection_signatures import build_detection_rules, drafts_not_built
+from malspark.reporting.detection_signatures import (
+    _yara_registry_string,
+    build_detection_rules,
+    drafts_not_built,
+)
 from malspark.reporting.ledger_projection import persistence_from_ledger
 from malspark.reporting.misp import build_misp_attributes
 from malspark.reporting.models import (
@@ -39,6 +43,8 @@ from malspark.reporting.models import (
 from malspark.reporting.renderers import MarkdownRenderer
 from malspark.reporting.renderers.stix_renderer import (
     ExtendedSTIXRenderer,
+    _as_consumers_match_it,
+    asserted_values,
     catalogue_registry_reason,
     corroborating_values,
     judge_value_answer,
@@ -398,10 +404,9 @@ class TestAKeyEveryHostHas:
 
     def test_the_yara_draft_does_not_match_the_key_alone(self) -> None:
         report = _report([_write("Updater", "200")], [_run("Updater", "200")])
-        escaped = RUN.replace("\\", "\\\\")
 
-        assert f'"{escaped}"' not in _body(report, "yara")
-        assert f'"{escaped}\\\\Updater"' in _body(report, "yara")
+        assert _yara_registry_string(RUN) not in _body(report, "yara")
+        assert _yara_registry_string(f"{RUN}\\Updater") in _body(report, "yara")
 
     def test_the_value_with_its_key_is_on_every_surface(self) -> None:
         report = _report([_write("Updater", "200")], [_run("Updater", "200")])
@@ -546,8 +551,8 @@ class TestARecordSaysWhereTheNameBegins:
                 "\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\Updater"
             ]
         }
-        assert f'"{_escaped(path)}"' in _body(report, "yara")
-        assert f'"{_escaped(RUN)}"' not in _body(report, "yara")
+        assert _yara_registry_string(path) in _body(report, "yara")
+        assert _yara_registry_string(RUN) not in _body(report, "yara")
 
     @pytest.mark.parametrize("operation", ["create", "modify"])
     def test_a_key_a_write_names_alone_is_a_key(self, operation: Any) -> None:
@@ -663,7 +668,7 @@ class TestAnExportNamesNoUserOfTheGuest:
 
         assert "S-1-5-21" not in exports
         assert [a["value"] for a in attributes if a["type"] == "regkey"] == [f"{RUN}\\Updater"]
-        assert f'"{_escaped(RUN)}\\\\Updater"' in _body(report, "yara")
+        assert _yara_registry_string(f"{RUN}\\Updater") in _body(report, "yara")
         # The table keeps what the sandbox recorded.
         assert path in _rows(report)
 
@@ -752,6 +757,39 @@ class TestTheJudgeSPatternIsKeptAroundTheValue:
 
         assert f"[{' OR '.join(split)}]" in self._exported(f"[{' OR '.join(both)}]")
 
+    @pytest.mark.parametrize("beside", ["Updater", "Other"])
+    @pytest.mark.parametrize("turned", [False, True])
+    def test_one_path_beside_two_names_keeps_the_value_each_place_says(
+        self, beside: str, turned: bool
+    ) -> None:
+        whole = f"windows-registry-key:key = '{_escaped(RUN)}\\\\Updater'"
+        named = f"({whole} AND windows-registry-key:values[*].name = '{beside}')"
+        last = f"({whole} AND windows-registry-key:values[*].name = 'Updater')"
+        for other in (whole, last):
+            pattern = f"[{' OR '.join([other, named] if turned else [named, other])}]"
+            judged = Indicator(
+                name="autorun",
+                indicator_types=["malicious-activity"],
+                pattern=pattern,
+                pattern_type="stix",
+                valid_from=datetime(2026, 1, 2, tzinfo=UTC),
+            )
+            written = _as_consumers_match_it(judged, _report([_write("Updater", "200")])).pattern
+
+            assert written != pattern
+            assert [one.value for one in asserted_values(written)] == [
+                one.value for one in asserted_values(pattern)
+            ]
+
+    def test_no_exported_half_names_the_key_alone(self) -> None:
+        whole = f"windows-registry-key:key = '{_escaped(RUN)}\\\\Updater'"
+        exported = self._exported(
+            f"[{whole} AND windows-registry-key:values[*].name = 'Updater'] OR [{whole}]"
+        )
+
+        value = _value_pattern(RUN, "Updater")
+        assert f"{value} OR {value}" in exported
+
     def test_rewriting_a_comparison_costs_the_pattern_s_length(self) -> None:
         def _pattern(size: int) -> str:
             return "[" + " OR ".join(["mutex:name = 'a7731'"] * size) + "]"
@@ -759,5 +797,5 @@ class TestTheJudgeSPatternIsKeptAroundTheValue:
         assert_scales(
             _pattern,
             500,
-            lambda pattern: with_comparisons(pattern, lambda one: [f"{one.path} = 'b'"] * 2),
+            lambda pattern: with_comparisons(pattern, lambda _at, one: [f"{one.path} = 'b'"] * 2),
         )

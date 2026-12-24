@@ -224,6 +224,57 @@ def test_a_value_recorded_whole_and_one_recorded_apart_are_one_in_the_run_diff()
             assert [row["status"] for row in one["rows"]] == ["unchanged"]
 
 
+@pytest.mark.parametrize(
+    ("one", "other"),
+    [
+        (FULL, f"{SHORT}\\"),
+        (f"{FULL}\\A", f"{SHORT}\\\\a"),
+    ],
+)
+def test_two_spellings_of_a_path_s_separators_are_one_in_the_run_diff(one: str, other: str) -> None:
+    a, b = (_stored(path, "Updater", form="bare") for path in (one, other))
+    for run in (a, b):
+        run.malware_report["dynamic"] = {}
+
+    for section in diff_runs(a, b)["sections"]:
+        if section["key"] in ("indicators", "persistence", "stix"):
+            assert [row["status"] for row in section["rows"]] == ["unchanged"], section["key"]
+
+
+KEY_IS = "windows-registry-key:key = 'HKCU\\\\X7731'"
+NAME_IS = "windows-registry-key:values[*].name = 'Updater'"
+
+
+@pytest.mark.parametrize(
+    ("one", "other"),
+    [
+        (f"[{KEY_IS}]", f"[{KEY_IS} AND windows-registry-key:number_of_subkeys > 3]"),
+        (f"[{KEY_IS}]", f"[{KEY_IS}] REPEATS 3 TIMES"),
+        (f"[{KEY_IS}]", f"[{KEY_IS.replace('=', '!=')}]"),
+        (f"[{KEY_IS} AND {NAME_IS}]", f"[{KEY_IS} OR {NAME_IS}]"),
+        (
+            f"[{KEY_IS} AND {NAME_IS}]",
+            f"[{KEY_IS} AND {NAME_IS} AND windows-registry-key:number_of_subkeys > 3]",
+        ),
+    ],
+)
+def test_a_pattern_that_says_more_than_a_path_is_another_in_the_run_diff(
+    one: str, other: str
+) -> None:
+    a, b = (
+        RunRecord(
+            report_id=name,
+            job_id=name,
+            malware_report={},
+            stix_bundle={"objects": [{"type": "indicator", "id": name, "pattern": pattern}]},
+        )
+        for name, pattern in (("a", one), ("b", other))
+    )
+    (section,) = [s for s in diff_runs(a, b)["sections"] if s["key"] == "stix"]
+
+    assert sorted(row["status"] for row in section["rows"]) == ["added", "removed"]
+
+
 def test_a_stored_key_stands_for_each_value_and_for_itself_where_it_was_written() -> None:
     from malspark.reporting.run_diff import _indicator_items
 

@@ -30,7 +30,8 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from malspark.reporting.dedupe import REGISTRY_KINDS, full_hive, registry_record
+from malspark.reporting.dedupe import REGISTRY_KINDS, indicator_fingerprint, registry_record
+from malspark.schemas.stix_pattern import canonical_pattern
 
 # ── Row statuses ─────────────────────────────────────────────────────────────
 
@@ -317,11 +318,12 @@ def _ids(*sources: Any) -> list[str]:
 def canonical_value(kind: str, value: str) -> str:
     """``value`` as compared under the one case rule (see ``CASELESS_KINDS``).
 
-    A registry key is one key under each name of its hive (``HKCU``,
-    ``HKEY_CURRENT_USER``).
+    A registry path is compared by the key the table compares it by
+    (``dedupe.indicator_fingerprint``): one under each name of its hive
+    (``HKCU``, ``HKEY_CURRENT_USER``) and in each spelling of its separators.
     """
     if kind in REGISTRY_KINDS:
-        value = full_hive(value)
+        return indicator_fingerprint("registry", value)[1]
     if kind in CASELESS_KINDS:
         return value.lower()
     if kind == "email":
@@ -1015,20 +1017,29 @@ def _detection_items(run: RunRecord) -> tuple[list[_Item], bool, list[str]]:
     return items, recorded, evidence
 
 
+# The two whole patterns that name one registry path and nothing else, read as
+# ``canonical_pattern`` spells them with their values left out.
+_REGISTRY_PATTERNS = frozenset(
+    {
+        "[windows-registry-key:key='']",
+        "[windows-registry-key:key=''and windows-registry-key:values[*].name='']",
+    }
+)
+
+
 def _registry_path_of(pattern: str) -> str:
     """The identity of the one registry path a whole pattern names, or ``""``.
 
     One export writes a value as its whole path in ``key``, another as its
-    key and its name.
+    key and its name (:data:`_REGISTRY_PATTERNS`). Any other pattern says more
+    than a path, or something else, and is compared as written.
     """
-    from malspark.reporting.renderers.stix_renderer import asserted_values, names_one_value
+    from malspark.reporting.renderers.stix_renderer import asserted_values
 
-    if "windows-registry-key" not in pattern or not pattern.endswith("]"):
+    if canonical_pattern(pattern, lambda _comparison: "") not in _REGISTRY_PATTERNS:
         return ""
-    if not names_one_value(pattern):
-        return ""
-    (value, *_rest) = asserted_values(pattern)
-    return f"registry|{registry_identity(value.value)}" if value.kind in REGISTRY_KINDS else ""
+    named = asserted_values(pattern)
+    return f"registry|{registry_identity(named[0].value)}" if named else ""
 
 
 def _stix_object_key(obj: Mapping[str, Any]) -> str | None:
