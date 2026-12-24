@@ -103,7 +103,11 @@ list is never the only thing said:
   with `notes` saying that it may end earlier; a reader that cannot carry the
   note takes the shorter one. A name of five labels is listed only where the
   text writes a host: behind `://` or `Host:`, and, unless its labels are a code
-  name's, before a port or a path.
+  name's, before a port or a path. A name with a two-letter ending, which is a
+  country's and may be a file's extension, is read by what stands around it: one
+  that stands only at the end of a file path is not in `iocs`, and
+  `file_names_left_out` gives it; one that stands alone is listed as a domain,
+  and `may_be_file_names` says that it may be a file's name, and why.
 - `elf_info`: a file whose section headers do not lead to its dynamic table is
   read through its program headers (`dynamic_read_from`), and `imports_unread`
   says why its imported functions could not be listed. An interpreter path over

@@ -4883,7 +4883,7 @@ def _strings(data: dict[str, Any]) -> str:
 
 def _iocs(data: dict[str, Any]) -> str:
     rows = [r for r in (data.get("iocs") or []) if isinstance(r, dict)]
-    left_out = _addresses_left_out(data)
+    left_out = _addresses_left_out(data) + _file_names_said(data)
     if not rows:
         return f"none{left_out}"
     counts: dict[str, int] = {}
@@ -4914,6 +4914,26 @@ def _addresses_left_out(data: dict[str, Any]) -> str:
         listed = f" ({head}{values})" if values else ""
         said.append(f"{_n(row.get('count'))} dotted quads{listed} because {row.get('why')}")
     return f"; not listed as addresses: {'; '.join(said)}" if said else ""
+
+
+def _file_names_said(data: dict[str, Any]) -> str:
+    """The domain-shaped names that are or may be a file's: which, whether listed, and why."""
+    text = ""
+    for key, head in (
+        ("file_names_left_out", "not listed as domains"),
+        ("may_be_file_names", "listed as domains and maybe file names"),
+    ):
+        said = []
+        for row in data.get(key) or []:
+            if not isinstance(row, dict):
+                continue
+            values = _sample_names(row.get("values"))
+            first = f"the first {_n(row['listed'])}: " if row.get("listed") else ""
+            listed = f" ({first}{values})" if values else ""
+            said.append(f"{_n(row.get('count'))}{listed}: {row.get('why')}")
+        if said:
+            text += f"; {head}: {'; '.join(said)}"
+    return text
 
 
 def _yara(data: dict[str, Any]) -> str:
