@@ -341,9 +341,11 @@ def _count(value: Any) -> int | None:
 
 
 def _capture(entries: Sequence[Any]) -> InventoryCapture | None:
-    """The first capture an entry of the declared kind ``pcap`` read whole enough to time."""
+    """The first capture an entry of the declared kind ``pcap`` timed, one whose every packet
+    was read before one read in part: a duration covers the packets read."""
     from malspark.reporting.tool_kinds import kind_of
 
+    in_part: InventoryCapture | None = None
     for entry in entries:
         if not getattr(entry, "ok", True) or kind_of(entry) != CAPTURE_KIND:
             continue
@@ -353,13 +355,25 @@ def _capture(entries: Sequence[Any]) -> InventoryCapture | None:
         duration = held.get("duration_s")
         if not isinstance(duration, int | float) or isinstance(duration, bool):
             continue
-        return InventoryCapture(
+        capture = InventoryCapture(
             entry=str(getattr(entry, "id", "") or ""),
             duration_s=float(duration),
             packets=_count(held.get("packets_in_capture")),
             packets_read=_count(held.get("packets_read")),
         )
-    return None
+        if not _read_in_part(capture):
+            return capture
+        in_part = in_part or capture
+    return in_part
+
+
+def _read_in_part(capture: InventoryCapture) -> bool:
+    """Whether the entry read fewer packets than its capture holds."""
+    return (
+        capture.packets is not None
+        and capture.packets_read is not None
+        and capture.packets_read < capture.packets
+    )
 
 
 def _questions(
@@ -653,6 +667,17 @@ def _capture_row(inv: LimitationInventory, entry: Callable[[str], str] = str) ->
         if capture.packets_read is not None and capture.packets_read != capture.packets:
             packets += f", {_number(capture.packets_read)} read"
         packets = f" ({packets})"
+    if _read_in_part(capture):
+        # A packet not read was captured: nothing is said of what the capture missed.
+        return [
+            InventoryRow(
+                CAPTURE,
+                f"The packets read of packet capture [{entry(capture.entry)}] cover "
+                f"{capture.duration_s:.1f} s{packets}; the others were captured and not read.",
+                (capture.entry,),
+                printed=True,
+            )
+        ]
     return [
         InventoryRow(
             CAPTURE,

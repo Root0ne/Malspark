@@ -699,12 +699,13 @@ _DENIES_REDO = re.compile(
     r"\b(?:not|never)\s+(?:been\s+)?(?:redone|retried|re-?run|re-?issued|answered)\b",
     re.IGNORECASE,
 )
-_TOKEN = re.compile(r"[A-Za-z0-9]+|[;:,()—–.]")
+# A number grouped by commas is one word.
+_TOKEN = re.compile(r"(?<![\w,])\d{1,3}(?:,\d{3})+(?![\w,])|[A-Za-z0-9]+|[;:,()—–.]")
 _BREAKS = frozenset(";:,()—–.")
 
 
 def _number(word: str) -> int | None:
-    lowered = word.lower()
+    lowered = word.lower().replace(",", "")
     if lowered.isdigit() and len(lowered) <= 6:
         return int(lowered)
     return _NUMBERS.get(lowered)
@@ -732,11 +733,36 @@ def _counted(tokens: Sequence[str], at: int) -> tuple[int, bool]:
     return after, any(noun in _COUNTED_NOUNS for noun in nouns)
 
 
+# What narrows a count to one place of the sample: an address right after a word that
+# points at it ("at 0x3728"), or a function's name as a program writes one after "for"
+# ("for CreateMutexW"). "12 VirusTotal calls failed" names whose calls they are.
+_ADDRESS_WORD = re.compile(r"0[xX][0-9A-Fa-f]+")
+_FUNCTION_WORD = re.compile(r"[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]*)+")
+_POINTS_AT = frozenset({"for", "of", "at", "on", "in"})
+
+
+def _narrowed_at(tokens: Sequence[str], at: int) -> bool:
+    """Whether the word at ``at`` narrows its clause's count to one place."""
+    pointer = tokens[at - 1].lower() if 0 < at < len(tokens) else ""
+    return (
+        pointer in _POINTS_AT
+        and (
+            _ADDRESS_WORD.fullmatch(tokens[at]) is not None
+            or (pointer == "for" and _FUNCTION_WORD.fullmatch(tokens[at]) is not None)
+        )
+        and not (at + 1 < len(tokens) and tokens[at + 1].lower() in _COUNTED_NOUNS)
+    )
+
+
 def failure_counts(sentence: str) -> list[int]:
     """Each number the sentence gives failed calls: a number counting calls
     (:func:`_counted`) at most :data:`_COUNT_REACH` words before a word saying they
     failed, in its clause ("4 of 158 tool calls failed": 4). None where the sentence
-    names no call. One pass over the words."""
+    names no call, and none of a count its own words narrow to an address or a function
+    (:func:`_narrowed_at`): "two decompile calls for 0x3728 failed" counts some of them, and
+    no total of the ledger answers for it. Its own words run from the number to right
+    after the word of failure ("failed at 0x3728"), with a place written right before the
+    number ("for 0x3728 two calls failed"). One pass over the words."""
     if not _NAMES_CALLS.search(sentence):
         return []
     tokens = [m.group(0) for m in _TOKEN.finditer(sentence)]
@@ -746,10 +772,13 @@ def failure_counts(sentence: str) -> list[int]:
     # Calls counted before ("Of 158 tool calls, 12 hit cached answers and 4 failed"):
     # a bare number right before a word saying they failed counts them.
     calls_named = False
+    narrowed = -2  # Where a word last narrowed a count to a place.
     for at, token in enumerate(tokens):
         if token in _BREAKS:
             last = None
             continue
+        if _narrowed_at(tokens, at):
+            narrowed = at
         if at < skip_to:
             continue
         value = _number(token)
@@ -765,7 +794,8 @@ def failure_counts(sentence: str) -> list[int]:
             continue
         if token.lower() in _FAILED_WORDS and last is not None:
             if at - last[0] <= _COUNT_REACH:
-                out.append(last[1])
+                if narrowed < last[0] - 1 and not _narrowed_at(tokens, at + 2):
+                    out.append(last[1])
             last = None
     return out
 

@@ -243,6 +243,37 @@ _OUTCOME_BRACKETED = (
     # ... never a tag a word follows, which is the sample's ("writes a [CONFIRMED] tag").
     re.compile(_RUN_START + rf"\s*[\[(]\s*{_OUTCOME}\s*[\])](?!\s*\w)"),
 )
+# The outcome that takes a claim back, where it is a label: it opens a sentence or a line,
+# stands in brackets, follows a dash or a colon, or is said of a claim or a verdict
+# ("claim 4 is REFUTED"), and a mark, its reason or the end follows it; after "Verdict:" in
+# any case and whatever follows. Nothing says for sure which sentence of a statement one is
+# of, so a statement that holds one keeps every sentence and every label. In any other place
+# the word is the sample's ("answers REJECTED on the pipe").
+_BACK = "(?:REJECTED" + _PIPE + r"REFUTED)(?!_?[A-Za-z0-9])"
+_LABEL_ENDS = (
+    r"(?=[*_]*+[^\S\n]*+(?:"
+    + _PIPE.join((r"[.,;:)\]—–\n]", r"-\s", r"\Z", ""))
+    + "(?:"
+    + _PIPE.join(("by", "because", "since", "as", "in", "for"))
+    + r")\b))"
+)
+_TAKEN_BACK = re.compile(
+    _PIPE.join(
+        (
+            r"(?:"
+            + _PIPE.join((r"\A", r"[.!?]\s", r"\n"))
+            + rf")[\s*_>\[(-]*+{_BACK}{_LABEL_ENDS}",
+            rf"[\[(]\s*+{_BACK}\s*+[\])](?!\s*\w)",
+            r"(?:" + _PIPE.join(("[:—–]", r"\s-(?=\s)")) + rf")[\s*_]*+{_BACK}{_LABEL_ENDS}",
+            r"\b(?i:claim"
+            + _PIPE
+            + r"verdict)(?:\s++\d++)?+\s++(?:is"
+            + _PIPE
+            + rf"was)\s++[*_]*+{_BACK}{_LABEL_ENDS}",
+            r"(?i:\bverdict[*_]*+\s*+:[\s*_]*+(?:rejected" + _PIPE + r"refuted))(?!_?[A-Za-z0-9])",
+        )
+    )
+)
 # An analyst's claim named by its number: "claim 72", "CLAIM 43", "claims 12 and 13".
 _CLAIM_REF = (
     r"\bclaims?\s+(?:no\.?\s*"
@@ -3136,7 +3167,15 @@ class _Analyst:
                 stands = False
         return sentence, stands
 
-    def _without_markers(self, text: str, named: re.Pattern[str] | None) -> tuple[str, int]:
+    @staticmethod
+    def _holds_one_taken_back(text: str) -> bool:
+        """Whether ``text`` says outside a quoted string that a claim was taken back."""
+        shield = _Shield.of(text)
+        return any(shield.at(m.end() - 1) is not True for m in _TAKEN_BACK.finditer(text))
+
+    def _without_markers(
+        self, text: str, named: re.Pattern[str] | None, *, as_written: bool | None = None
+    ) -> tuple[str, int]:
         """``text`` as the appendix prints it, and how many of its sentences were left out.
 
         What the debate wrote of a claim is taken out where the sentence stands
@@ -3147,22 +3186,35 @@ class _Analyst:
         "as static_r2 found") is left out and counted. Words of the sample are
         never read as markers: only claim numbers, the outcome words and the
         run's analysts' names are.
+
+        A text that says REJECTED or REFUTED of a claim keeps every sentence and
+        every outcome label as written, and is left out whole where one of its
+        sentences does not stand without a claim number or a name.
+        ``as_written`` says so of a sentence of such a text; read from ``text``
+        where it is not given.
         """
         kept: list[str] = []
         left = 0
-        for sentence in sentences(text):
-            label = _VERDICT_LEAD.match(sentence) or _OUTCOME_LABEL.match(sentence)
+        said = sentences(text)
+        if as_written is None:
+            as_written = self._holds_one_taken_back(text)
+        for sentence in said:
+            label = None
+            if not as_written:
+                label = _VERDICT_LEAD.match(sentence) or _OUTCOME_LABEL.match(sentence)
             if label:
                 sentence = sentence[label.end() :]
                 if not sentence:
                     continue
                 sentence = sentence[0].upper() + sentence[1:]
-            elif _OUTCOME_HEAD.match(sentence) and not _VALUE.search(
-                _OUTCOME_WORD.sub("", sentence)
+            elif (
+                not as_written
+                and _OUTCOME_HEAD.match(sentence)
+                and not _VALUE.search(_OUTCOME_WORD.sub("", sentence))
             ):
                 left += 1
                 continue
-            for bracketed in _OUTCOME_BRACKETED:
+            for bracketed in () if as_written else _OUTCOME_BRACKETED:
                 sentence = bracketed.sub("", sentence)
             sentence, stands = self._claims_out(sentence)
             if named is not None:
@@ -3187,6 +3239,8 @@ class _Analyst:
                     and all(shield.at(m.start()) is True for m in named.finditer(sentence))
                 )
             if not stands:
+                if as_written:
+                    return "", len(said)
                 left += 1
                 continue
             kept.append(sentence)
@@ -3211,6 +3265,8 @@ class _Analyst:
         # A value section 11's measured list names is named there, not discussed (T-601).
         have = set(_VALUE.findall("\n".join(self.described(self.written))))
         named = self._named()
+        # The values of refuted statements alone: no fact, so said nowhere yet.
+        refuted: set[str] = set()
         out: list[str] = []
         left = 0
         for cell in sorted(report.capability_matrix, key=_tactic_key):
@@ -3228,11 +3284,13 @@ class _Analyst:
                 # The statement's facts: a claim number, an outcome or a name is none.
                 facts = _OUTCOME_WORD.sub("", _CLAIM.sub("", written))
                 facts = named.sub("", facts) if named is not None else facts
-                if not [v for v in _VALUE.findall(facts) if v not in have]:
+                whole = self._holds_one_taken_back(written)
+                known = have | refuted if whole else have
+                if not [v for v in _VALUE.findall(facts) if v not in known]:
                     continue
-                text, dropped = self._without_markers(written, named)
+                text, dropped = self._without_markers(written, named, as_written=whole)
                 left += dropped
-                new = [v for v in dict.fromkeys(_VALUE.findall(text)) if v not in have]
+                new = [v for v in dict.fromkeys(_VALUE.findall(text)) if v not in known]
                 if len(new) < _NEW_VALUES:
                     continue
                 # Each sentence of it the agreement question left out is counted with the
@@ -3250,12 +3308,13 @@ class _Analyst:
                     readings=[
                         (printed, said)
                         for said in sentences(written)
-                        if (printed := self._without_markers(said, named)[0]) and printed != said
+                        if (printed := self._without_markers(said, named, as_written=whole)[0])
+                        and printed != said
                     ],
                 )
                 left += cut
                 # Only what prints counts as printed: a statement left out whole counts none.
-                have.update(value for value in new if value in text)
+                (refuted if whole else have).update(value for value in new if value in text)
                 if not text.strip():
                     continue
                 out.append(

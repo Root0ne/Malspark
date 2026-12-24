@@ -111,13 +111,32 @@ is assembled from what the run gathered rather than recomputed beside it:
   of zero places nothing); an external assessment of the whole file (a
   reputation answer, whose root is "an external assessment of the whole
   file", read from the platform's one table of reputation tools,
-  `evidence_roots.FILE_ASSESSMENT_TOOLS`); or a citation placed nowhere. A run
+  `evidence_roots.FILE_ASSESSMENT_TOOLS`); or a citation placed nowhere. An
+  analyst says itself which of its entries it cites for an absence: the ids
+  after `NOT IN:` on a claim's EVIDENCE line, or a finding's `not_in_ids`
+  (`analysis.stated_absence`), are placed nowhere, and an id on both sides of
+  the label is evidence. Each label governs its own part of the line, up to a
+  semicolon, a stop or a line break, and on over a part that lists ids alone;
+  `NONE` after it says that no entry is cited for an absence, and an empty
+  `not_in_ids` says nothing. Only a statement that says nothing of the kind is read
+  by its words, and one that names a technique, holds a negation and rests on
+  one run observation is asked which it means (`isr.absence_not_stated`) beside
+  a question its analyst is sent anyway. By its words, a run
   observation or a rule cited by a sentence or evidence item of the statement
   that says it was not seen or holds no record (`_NOT_SEEN_RE`, `_HOLDS_NO_RE`:
   "capa has no injection rule", "no write is recorded"; a negating word that
   says nothing of the source, "resolved, not imported", is not one) is cited
   for its absence and placed nowhere; a citation written only in the evidence
-  line is read against the claim's sentences too. The clause that writes a
+  line is cited for an absence when a sentence of the claim says so. One written
+  form is the exception (`_only_the_network_was_silent`): each sentence of the claim
+  either states an act (`_STATES_A_BEHAVIOUR_RE`: the sample, a program or a process,
+  then what it did as an active verb, "Process 84 injected code into b.exe.", "The
+  sample creates the Run key for persistence.") or says that no network activity was
+  seen ("No network traffic was observed."); one of the acts is the technique's
+  behaviour and names a row or a value of that very entry; and the catalogue places
+  the technique under none of command and control, exfiltration and lateral
+  movement. A technique the catalogue does not know is not in it.
+  The clause that writes a
   citation — the part of the sentence or evidence item between commas, colons
   and dashes, its quoted text left out — also denies for that citation alone
   with "no match", "do not appear" or "never occurs", and only where the cited
@@ -125,7 +144,7 @@ is assembled from what the run gathered rather than recomputed beside it:
   answer's rows sit (`ToolFacts.rows`), the answer holds that place, and no row
   stands there (`validation.answer_found_nothing`). Elsewhere those words deny
   nothing. A source every statement naming the technique cites in a clause
-  that negates or denies so is cited to state an absence and listed in `absence_sources`
+  that negates or denies so, or says it cites for an absence, is cited to state one and listed in `absence_sources`
   (`validation.technique_absence_sources`); a source one statement cites for
   the behaviour, or an asserting tool's own row names, is evidence.
   `independent_sources` counts the sources that stand behind a
