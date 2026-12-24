@@ -975,20 +975,20 @@ _ABSENT_TAIL_RE = re.compile(
     + r")\b){0,2}",
     re.IGNORECASE,
 )
-_ABSENT_SENTENCE_END_RE = re.compile(r"\s*[)\]\"'’”]*\s*(?:$|[.!?](?!\w))")
+_ABSENT_SENTENCE_END_RE = re.compile(r"\s*+[)\]\"'’”]*+\s*+(?:$|[.!?](?!\w))")
 _ABSENT_BOUNDARY_RE = re.compile(r"\s*([;:,)\]])\s*")
 _ABSENT_CLOSING_RE = re.compile(r"\s*\)")
 # A reason in brackets after the predicate: "T1430 is not asserted (no GPS API)".
 _ABSENT_BRACKET_REASON_RE = re.compile(r"\s*\([^()\n]*\)")
 _ABSENT_REASON_RE = re.compile(rf"\s+(?:{_alternation(ABSENT_ID_REASONS)})\b", re.IGNORECASE)
 _ABSENT_JOINT_RE = re.compile(
-    rf"\s*,?\s+(?:{_alternation(ABSENT_ID_JOINTS)})\s+"
+    rf"(?:\s*+,)?+\s++(?:{_alternation(ABSENT_ID_JOINTS)})\s+"
     rf"(?:(?:{_ABSENT_COPULA})\s+(?:(?:{_alternation(ABSENT_ID_ADVERBS)})\s+)?)?"
     rf"(?:(?:{_ABSENT_PREDICATE})\b|[(\[\"']?{ID_BODY}\b[)\]\"']?)",
     re.IGNORECASE,
 )
 _ABSENT_CONTINUATION_RE = re.compile(
-    rf"(?:\s*,?\s+(?:{_alternation(ABSENT_ID_JOINTS)})\s+)?"
+    rf"(?:(?:\s*+,)?+\s++(?:{_alternation(ABSENT_ID_JOINTS)})\s+)?"
     rf"(?:{_alternation(ABSENT_ID_CONTINUATIONS)})\b",
     re.IGNORECASE,
 )
@@ -7765,7 +7765,7 @@ _LIBRARY_VERB = (
     r"utili[sz]es|leverages|depends\s+on|makes\s+use\s+of)"
 )
 _LIBRARY_SENTENCE = re.compile(
-    r"\A\s*(?:" + _LIBRARY_SUBJECT + r")?" + _LIBRARY_VERB + r"\s+(?P<rest>.+?)\s*\.?\s*\Z",
+    r"\A\s*(?:" + _LIBRARY_SUBJECT + r")?" + _LIBRARY_VERB + r"\s++(?P<rest>.+)\Z",
     re.IGNORECASE | re.DOTALL,
 )
 # Where a purpose phrase begins after the object: "for y". A "to" after the
@@ -7787,7 +7787,12 @@ _LIBRARY_PIECE = re.compile(
     r"|(?:windows|win32|native)\s+apis?)\Z",
     re.IGNORECASE,
 )
-_LIBRARY_JOINS = re.compile(r"\s*(?:,\s*(?:and\s+)?|\s+and\s+|\s*&\s*|\s*/\s*)", re.IGNORECASE)
+# A join is read from the start of the spaces before it, so a run of spaces is read once.
+_LIBRARY_JOINS = re.compile(
+    r"(?<!\s)\s++and\s++|(?:(?<!\s)\s++)?+(?:,\s*+(?:and\s++)?+|[&/]\s*+)", re.IGNORECASE
+)
+# A bracketed detail and the spaces before it; ``closed`` is empty where nothing closes it.
+_BRACKETED_DETAIL = re.compile(r"(?:(?<!\s)\s++)?+\(([^)]*+)(?P<closed>\))?")
 # The words an import listing's detail may carry besides names: what the
 # listing is. Any other word is a detail beyond it.
 _LISTING_WORDS = frozenset(
@@ -7820,6 +7825,23 @@ def _without_entry_ids(text: str) -> str:
     return re.sub(r"\bev_\d+\b", " ", str(text or ""), flags=re.IGNORECASE)
 
 
+def _without_its_full_stop(rest: str) -> str:
+    """``rest`` without the full stop that ends it and the white space around that one.
+
+    A ``rest`` that is only a full stop stays as it is.
+    """
+    rest = rest.rstrip()
+    return rest.removesuffix(".").rstrip() or rest
+
+
+def _library_detail(match: re.Match[str]) -> str:
+    """What stands for a bracketed detail: nothing for an import listing's own, else a mark
+    no library piece holds. A bracket nothing closes is left as it is written."""
+    if not match["closed"]:
+        return match[0]
+    return "" if _is_an_import_listing_detail(match[1]) else "|"
+
+
 def _is_library_only(claim: Any) -> bool:
     text = str(getattr(claim, "claim", "") or "").strip()
     evidence = str(getattr(claim, "evidence_ref", "") or "")
@@ -7832,16 +7854,14 @@ def _is_library_only(claim: Any) -> bool:
     sentence = _LIBRARY_SENTENCE.match(text)
     if sentence is None:
         return False
-    rest = sentence.group("rest")
+    rest = _without_its_full_stop(sentence.group("rest"))
     purpose = _LIBRARY_PURPOSE.search(rest)
     thing = rest[: purpose.start()] if purpose else rest
     if purpose is not None:
         said = rest[purpose.end() :]
         if _PURPOSE_SAYS_MORE.search(said) or len(said.split()) > _LIBRARY_PURPOSE_WORDS:
             return False
-    thing = re.sub(
-        r"\s*\(([^)]*)\)", lambda m: "" if _is_an_import_listing_detail(m.group(1)) else "|", thing
-    )
+    thing = _BRACKETED_DETAIL.sub(_library_detail, thing)
     pieces = [piece for piece in _LIBRARY_JOINS.split(thing.strip()) if piece]
     if not pieces or not all(_LIBRARY_PIECE.match(piece) for piece in pieces):
         return False
@@ -9238,7 +9258,9 @@ _PUBLISH_WORD_RE = re.compile(r"(?<![a-z])publish(?:ed|es)?\b", re.IGNORECASE)
 # A named state's own "not published" opening: the one "published" it may carry.
 _NOT_PUBLISHED_OPENING_RE = re.compile(r"^\W*(?:not|never)\s+(?:yet\s+)?published\b", re.IGNORECASE)
 # The words that withhold a value, each read for a negation just before it.
-_WITHHOLDING_RE = re.compile(r"withheld|kept\s+out|excluded|un\w*published", re.IGNORECASE)
+_WITHHOLDING_RE = re.compile(r"withheld|kept\s+out|excluded", re.IGNORECASE)
+# "unpublished", with whatever its word holds between the two, read from the word's first "un".
+_UNPUBLISHED_RE = re.compile(r"(?<!\w)(?>\w*?(?P<un>un))\w*published", re.IGNORECASE)
 # How many words before a withholding word a negation turns it around.
 _WITHHOLDING_NEGATION_WINDOW = 4
 _NEGATIONS = frozenset({"no", "not", "never", "nor"})
@@ -9319,9 +9341,13 @@ def _reads_withheld(said: str) -> bool:
     rest = _NOT_PUBLISHED_OPENING_RE.sub(" ", said, count=1)
     if _PUBLISH_WORD_RE.search(rest):
         return False
-    for match in _WITHHOLDING_RE.finditer(rest):
-        before = re.findall(r"\w+", rest[: match.start()].lower())
-        if _NEGATIONS & set(before[-_WITHHOLDING_NEGATION_WINDOW:]):
+    words = [match.span() for match in re.finditer(r"\w+", rest)]
+    withheld = [match.start() for match in _WITHHOLDING_RE.finditer(rest)]
+    withheld += [match.start("un") for match in _UNPUBLISHED_RE.finditer(rest)]
+    for at in withheld:
+        last = bisect.bisect_left(words, (at, 0))
+        before = words[max(0, last - _WITHHOLDING_NEGATION_WINDOW) : last]
+        if any(rest[begin : min(end, at)].lower() in _NEGATIONS for begin, end in before):
             return False
     return True
 
@@ -10779,7 +10805,7 @@ _WHOLE_DIGEST_RE = re.compile(
 # A bare library or API name: one word of letters, digits and underscores that
 # is not only a number. The only shape a Windows library is written in without
 # its extension ("WinINet" for ``wininet.dll``).
-_BARE_NAME_RE = re.compile(r"[a-z_][a-z0-9_]*[a-z_][a-z0-9_]*", re.IGNORECASE)
+_BARE_NAME_RE = re.compile(r"[a-z_][0-9]*+[a-z_][a-z0-9_]*+", re.IGNORECASE)
 
 
 def library_spellings(value: str) -> tuple[str, ...]:
@@ -11065,6 +11091,11 @@ def _literal_shape(token: str) -> bool:
     )
 
 
+# What a pair of brackets holds on one line; ``closed`` is empty where the line closes none,
+# so a line of opening brackets is read once.
+_BRACKETED_ON_A_LINE_RE = re.compile(r"\[[^\]\n]*+(?P<closed>\])?")
+
+
 def literal_values(text: str) -> list[str]:
     """What ``text`` states as a literal value without quoting it, once each, in order.
 
@@ -11074,7 +11105,7 @@ def literal_values(text: str) -> list[str]:
     (:func:`decidable`) is kept.
     """
     plain = _QUOTED_SPAN_RE.sub(" ", _CODE_SPAN_RE.sub(" ", str(text or "")))
-    plain = re.sub(r"\[[^\]\n]*\]", " ", plain)
+    plain = _BRACKETED_ON_A_LINE_RE.sub(lambda m: " " if m["closed"] else m[0], plain)
     found: list[str] = []
     for match in _LITERAL_TOKEN_RE.finditer(plain):
         token = match.group(0).strip(_LITERAL_EDGE)
@@ -12542,8 +12573,9 @@ _COMPARED_OPERAND_RE = re.compile(
 )
 # A compare instruction, read by its shape rather than by an architecture's
 # list: a mnemonic that begins with ``cmp`` (any suffix: ``cmpl``, ``cmp.w``),
-# then its operands.
-_COMPARE_MNEMONIC_RE = re.compile(r"\bcmp[a-z0-9.]*[ \t]+", re.ASCII | re.IGNORECASE)
+# then its operands. ``gap`` is empty where no space ends the word, which is then no
+# mnemonic, and nothing inside it is one either.
+_COMPARE_MNEMONIC_RE = re.compile(r"\bcmp[a-z0-9.]*+(?P<gap>[ \t]++)?", re.ASCII | re.IGNORECASE)
 # The operands: two or more, each ending where its text does, at the line's
 # end, a ``;`` or ``//`` comment or a closing quote (bounded, so a line of
 # many mnemonics is read in linear time).
@@ -12701,6 +12733,9 @@ def _read_compared_operands(text: str) -> tuple[frozenset[int], bool]:
         found.update(range(low, high + 1))
     at = 0
     while mnemonic := _COMPARE_MNEMONIC_RE.search(text, at):
+        if mnemonic["gap"] is None:
+            at = mnemonic.end()
+            continue
         operands = _INSTRUCTION_OPERANDS_RE.match(text, mnemonic.end())
         if operands is None and _instruction_ends(text, mnemonic.end()):
             # A mnemonic with no operands (``repe cmpsb``) compares no number.
@@ -13022,7 +13057,7 @@ _STATED_VALUE_ROWS = {
 # A number written alone or with a unit: ``1000``, ``0x3e8``, ``1,000 ms``,
 # ``1000ms``. The unit is one word of ``_UNITS``.
 _NUMBER_WITH_UNIT_RE = re.compile(
-    r"(0x[0-9a-f]+|\d{1,3}(?:,\d{3})+|\d+)(\s*)([a-z]+)?", re.IGNORECASE
+    r"(0x[0-9a-f]++|\d{1,3}(?:,\d{3})++|\d++)(\s*+)([a-z]++)?+", re.IGNORECASE
 )
 # The units a configuration value's number is written with: time and size.
 _UNITS = frozenset(
@@ -13806,8 +13841,8 @@ _HOLDS_NOTHING_RE = re.compile(
     re.IGNORECASE,
 )
 _HOLDS_ONE_LINE_RE = re.compile(
-    rf"\b{_HOLDING_VERBS}\s+(?:only|just|nothing\s+but|no\s+more\s+than)\s+"
-    r"(?:a|an|one|the|its)?\s*(?:single\s+)?(?:header(?:\s+line)?|heading|line|row|record|"
+    rf"\b{_HOLDING_VERBS}\s++(?:only|just|nothing\s++but|no\s++more\s++than)\s++"
+    r"(?:a|an|one|the|its)?\s*+(?:single\s++)?(?:header(?:\s+line)?|heading|line|row|record|"
     r"value|field)\b",
     re.IGNORECASE,
 )
@@ -14417,10 +14452,13 @@ def _clause_starts(sentence: str) -> list[int]:
 
 # The tokens of a subject: a quoted or backticked value, a word (an address,
 # an identifier, a possessive), a separator, a bracket, or other marks.
-_SUBJECT_TOKEN_RE = re.compile(
-    r"`[^`\n]++`|\"[^\"\n]++\"|“[^”\n]++”|[A-Za-z0-9_$.]++(?:['’]s\b)?|[,&]|[(\[]|[)\]]"
+_UNCURLED_TOKEN = (
+    r"`[^`\n]++`|\"[^\"\n]++\"|[A-Za-z0-9_$.]++(?:['’]s\b)?|[,&]|[(\[]|[)\]]"
     r"|[^\sA-Za-z0-9_$.,&()\[\]`\"“]++"
 )
+_SUBJECT_TOKEN_RE = re.compile(rf"“[^”\n]++”|{_UNCURLED_TOKEN}")
+# The same past a line's last ``”``, where no ``“`` opens a value.
+_UNCURLED_TOKEN_RE = re.compile(_UNCURLED_TOKEN)
 # Words a subject may open with before its head.
 _DETERMINERS = frozenset(
     {"the", "a", "an", "this", "these", "that", "those", "both", "all", "each"}
@@ -14531,9 +14569,18 @@ _HEAD_IDS = "ids"
 _HEAD_PRONOUN = "pronoun"
 
 
+def _written_tokens(subject: str) -> Iterator[str]:
+    """Each token of ``subject`` as it is written, no line's opening quotes read twice."""
+    for line in subject.split("\n"):
+        last, at = line.rfind("”"), 0
+        while found := (_SUBJECT_TOKEN_RE if at <= last else _UNCURLED_TOKEN_RE).search(line, at):
+            yield found[0]
+            at = found.end()
+
+
 def _subject_tokens(subject: str) -> list[str]:
     tokens: list[str] = []
-    for token in _SUBJECT_TOKEN_RE.findall(subject):
+    for token in _written_tokens(subject):
         if token[:1] in '`"“':
             tokens.append(token)
             continue
@@ -16952,10 +16999,14 @@ def partial_grounding_reason(state: CorpusState) -> str:
     )
 
 
+# A quoted value of a pattern, its escapes read; ``closed`` is empty where nothing closes it.
+_PATTERN_VALUE_RE = re.compile(r"'(?:[^'\\]++|\\.)*+(?P<closed>')?")
+
+
 def _names_alternatives(pattern: str) -> bool:
     """Whether every comparison of ``pattern`` is an alternative of the others: it joins them
     by ``OR`` or lists them with ``IN``, and joins none by ``AND`` or ``FOLLOWEDBY``."""
-    outside = re.sub(r"'(?:[^'\\]|\\.)*'", " ", pattern)
+    outside = _PATTERN_VALUE_RE.sub(lambda m: " " if m["closed"] else m[0], pattern)
     words = {word.upper() for word in re.findall(r"[A-Za-z]+", outside)}
     return bool(words & {"OR", "IN"}) and not words & {"AND", "FOLLOWEDBY"}
 
@@ -18216,8 +18267,9 @@ _RETRY_DROP_REASON_RE = re.compile(r"[\s*_`]*+(?:[:\-–—.)]|\bbecause\b)\s*+"
 # A comma after a decision's labels, ``and`` or ``then`` allowed, when another
 # decision follows it.
 _RETRY_DROP_NEXT_RE = re.compile(r"[\s*_`]*+,(?:[\s*_`]*+(?:and|then)\b)?+", re.IGNORECASE)
-# A sentence's end inside a reason: a decision may begin after it.
-_RETRY_DROP_SENTENCE_END_RE = re.compile(r"[.!?]++\s++")
+# A sentence's end inside a reason: a decision may begin after it. Marks with no white
+# space after them (``gap`` is empty) end none.
+_RETRY_DROP_SENTENCE_END_RE = re.compile(r"[.!?]++(?P<gap>\s++)?")
 # What a decision begun after a sentence's end has to be followed by, so a
 # sentence of a reason that opens with a decision word ("Withdraw C2 would
 # lose data") stays a sentence: its reason, a mark, or the clause's end.
@@ -18628,6 +18680,9 @@ def read_retry_drop_answers(text: str, labels: Iterable[str]) -> dict[str, tuple
                     ended = _RETRY_DROP_SENTENCE_END_RE.search(clause, scan)
                     if ended is None:
                         break
+                    if ended["gap"] is None:
+                        scan = ended.end()
+                        continue
                     found = _retry_drop_decision_at(clause, ended.end(), after_sentence=True)
                     if found is not None:
                         until = ended.start()
@@ -19461,7 +19516,7 @@ def _cites_to_negate(
 
 # Where a piece of a statement breaks into clauses: a comma, a colon or a dash
 # between words. A citation is read for an absence by its own clause only.
-_CITING_CLAUSE_BREAK = re.compile(r"[,:]\s+|\s+-\s+")
+_CITING_CLAUSE_BREAK = re.compile(r"[,:]\s++|(?<!\s)\s++-\s++")
 
 
 def _citing_clauses(said: str, citation: str) -> list[str]:

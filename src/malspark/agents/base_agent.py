@@ -1901,11 +1901,11 @@ _BLOCK_CLAIM_RE = re.compile(
 # (``_is_field_line``): "Evidence: [ev_0003] (strings output)" is a field,
 # "Evidence: the routine at 0x10 decodes strings." is a sentence.
 _FIELD_LINE_RE = re.compile(
-    r"^" + LINE_PREFIX + r"(?:EVIDENCE|CONFIDENCE|TECHNIQUE|DISSENT)[ \t]*(?:\*\*)?[ \t]*:",
+    r"^" + LINE_PREFIX + r"(?:EVIDENCE|CONFIDENCE|TECHNIQUE|DISSENT)" + _LABEL_COLON,
     re.IGNORECASE,
 )
 _FIELD_LABEL_AS_TAIL_RE = re.compile(
-    r"^" + LINE_PREFIX + r"(?:EVIDENCE|CONFIDENCE|(?i:TECHNIQUE|DISSENT))[ \t]*(?:\*\*)?[ \t]*:"
+    r"^" + LINE_PREFIX + r"(?:EVIDENCE|CONFIDENCE|(?i:TECHNIQUE|DISSENT))" + _LABEL_COLON
 )
 # A ledger id anywhere after a field label: a field line in any casing,
 # whatever words sit around its ids.
@@ -1983,7 +1983,7 @@ _BLOCK_CONFIDENCE_RE = re.compile(
 # slash before a second value below 1 ("0.40 / 0.30") joins two confidences, and
 # the first is read, as with any words after it.
 _CONFIDENCE_NUMBER_RE = re.compile(
-    r"(\d+(?:\.\d+)?|\.\d+)(?![\d.]*\d)(?!\s*[,\-\u2013\u2014]\s*\d)"
+    r"(\d++(?:\.\d++)?+|\.\d++)(?![\d.]*\d)(?!\s*[,\-\u2013\u2014]\s*\d)"
     r"(?!\s*(?:/(?!\s*0\.\d)|(?i:(?:out\s+)?of\b))\s*(?!1(?:\.0)?+(?!\.?\d))\d)\s*(%)?"
 )
 # Marks a model writes around a value: emphasis, code quotes and a bracket.
@@ -2130,7 +2130,7 @@ _TECHNIQUE_LIST_SEPARATOR_RE = re.compile(
 # TECHNIQUE line with a dot or bar before it ("TECHNIQUE: T1027 · ---", the
 # next claim on the line after). It is no part of what the line claims. A
 # next claim written on the same line after it is not read by this.
-_TRAILING_BLOCK_SEPARATOR_RE = re.compile(r"(?<![\s·•|])[\s·•|]*+-{3,}+\s*+$")
+_TRAILING_BLOCK_SEPARATOR_RE = re.compile(r"(?<![\s·•|])(?:[\s·•|]++|(?<!-))-{3,}+\s*+$")
 
 
 def _bare_technique(text: str) -> str:
@@ -2629,14 +2629,20 @@ def read_technique_line(line: str) -> tuple[tuple[str, ...], str | None]:
 # opening tag and a half-written argument object, which is exactly the shape
 # most likely to survive into a claim.
 _SCAFFOLD_TAGS = ("tool_call", "function_call", "tool_use", "tool_response")
+# A tag nothing ends with ``>`` opens no block (``block`` is empty): it is matched to the
+# text's end, which then holds no block, and is kept.
 _SCAFFOLD_BLOCK_RE = re.compile(
-    r"<(?P<tag>" + "|".join(_SCAFFOLD_TAGS) + r")\b[^>]*>.*?(?:</(?P=tag)\s*>|\Z)",
+    r"<(?P<tag>" + "|".join(_SCAFFOLD_TAGS) + r")\b[^>]*+(?P<block>>.*?(?:</(?P=tag)\s*+>|\Z))?",
     re.DOTALL | re.IGNORECASE,
 )
 # A fenced block is stripped only when what it fences is a tool invocation: a
 # name plus its arguments. A model quoting real JSON evidence (an import list,
 # a config blob) is citing an artifact, and that has to survive.
-_FENCED_JSON_RE = re.compile(r"```(?:json|tool_code)?\s*(\{.*?\})\s*```", re.DOTALL)
+# A fence nothing closes (``closed`` is empty) is matched to the text's end, which then
+# holds no closed one, and is kept.
+_FENCED_JSON_RE = re.compile(
+    r"```(?:json|tool_code)?\s*+(\{.*?(?:\}(?=\s*+```)|\Z))(?P<closed>\s*+```)?", re.DOTALL
+)
 _INVOCATION_KEYS = ({"name", "arguments"}, {"name", "parameters"}, {"tool", "arguments"})
 
 
@@ -2662,9 +2668,9 @@ def strip_tool_call_scaffolding(text: str) -> str:
     """
     if not text:
         return text
-    cleaned = _SCAFFOLD_BLOCK_RE.sub("", text)
+    cleaned = _SCAFFOLD_BLOCK_RE.sub(lambda m: "" if m["block"] else m[0], text)
     cleaned = _FENCED_JSON_RE.sub(
-        lambda m: "" if _is_tool_invocation(m.group(1)) else m.group(0), cleaned
+        lambda m: "" if m["closed"] and _is_tool_invocation(m[1]) else m[0], cleaned
     )
     if cleaned == text:
         return text
@@ -3095,7 +3101,7 @@ def _confidence_as_written(match: re.Match[str]) -> str:
 
 
 # A field label written after the value on the same line, where the value ends.
-_LABEL_AFTER_VALUE_RE = re.compile(r"\s+(?:TECHNIQUE|EVIDENCE):")
+_LABEL_AFTER_VALUE_RE = re.compile(r"(?<!\s)\s++(?:TECHNIQUE|EVIDENCE):")
 
 
 def withdrawn_yet_stated(
@@ -4388,9 +4394,15 @@ def cited_entry_texts(
                     continue
         ledger = question_evidence(rows)
         touched = _read_in_loop(agent, rows)
-        block = re.compile(re.escape(RUN_STATE_BEGIN) + r".*?" + re.escape(RUN_STATE_END), re.S)
+        # A block nothing ends is matched to the text's end and kept.
+        block = re.compile(
+            re.escape(RUN_STATE_BEGIN) + rf".*?(?:(?P<ended>{re.escape(RUN_STATE_END)})|\Z)", re.S
+        )
         conversation = "\n".join(
-            block.sub("", content if isinstance(content, str) else answer_text(content))
+            block.sub(
+                lambda m: "" if m["ended"] else m[0],
+                content if isinstance(content, str) else answer_text(content),
+            )
             for content in (getattr(m, "content", m) for m in messages)
         )
         summaries: dict[str, str] = {}

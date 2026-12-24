@@ -1846,11 +1846,18 @@ _CLAUSE_BREAK = re.compile(r"[;:,()\u2014\u2013]|\s(?:but|while|whereas|although
 
 # The clause the platform adds to a section 5 sentence on an unread callee
 # (``unread_callee_clause``): its callers are read routines, named by the fact.
+# ``whole`` is empty where the clause has no such end: what is matched then runs to the
+# semicolon or the text's end, holds no whole clause, and stays.
 _UNREAD_CLAUSE = re.compile(
-    r"the routine at [^;]*?, called by the read routines? at [^;]*?, has no listed code "
-    r"\(decompiled or disassembled\)",
+    r"the routine at [^;]*?(?:, called by the read routines? at [^;]*?"
+    r"(?:(?P<whole>, has no listed code \(decompiled or disassembled\))|(?=;)|\Z)|(?=;)|\Z)",
     re.IGNORECASE,
 )
+
+
+def _without_unread_clauses(text: str) -> str:
+    """``text`` without the platform's own clauses on an unread callee."""
+    return _UNREAD_CLAUSE.sub(lambda m: "" if m["whole"] else m[0], text)
 
 
 def _addresses_before(text: str) -> set[int]:
@@ -1873,7 +1880,7 @@ def _said_unread(passages: Iterable[Passage]) -> set[int]:
     """
     out: set[int] = set()
     for passage in passages:
-        starts, _ends = _sentence_units(_UNREAD_CLAUSE.sub("", passage.text))
+        starts, _ends = _sentence_units(_without_unread_clauses(passage.text))
         ordered = [s for _at, s in sorted((at, s) for s, ats in starts.items() for at in ats)]
         for index, sentence in enumerate(ordered):
             found, _own = _unread_addresses(sentence, ordered[index - 1] if index else "")
@@ -2182,8 +2189,8 @@ def unread_listed_sentences(
         if not _SAID_UNREAD.search(sentence):
             continue
         found, own = _unread_addresses(
-            _UNREAD_CLAUSE.sub("", sentence),
-            _UNREAD_CLAUSE.sub("", ordered[index - 1]) if index else "",
+            _without_unread_clauses(sentence),
+            _without_unread_clauses(ordered[index - 1]) if index else "",
         )
         facts = [fact for fact in listed if not fact.addresses.isdisjoint(found)]
         if facts:
