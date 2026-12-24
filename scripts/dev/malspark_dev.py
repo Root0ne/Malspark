@@ -730,11 +730,9 @@ TARGETS: tuple[Target, ...] = (
 )
 
 # The Sigma corpus is SigmaHQ's work, not ours, and it lands outside external/
-# because the layer reads it from data/sigma_rules by default. It used to be
-# committed here: 2,651 rule files by Florian Roth, Nasreddine Bencherchali,
-# frack113 and the rest of SigmaHQ, carrying no licence and no attribution, in a
-# repository that calls itself MIT. Their rules are under the Detection Rule
-# License. Fetching beats vendoring for the same reason it does above.
+# because the layer reads it from data/sigma_rules by default. Its rules are
+# under the Detection Rule License, not under this repository's terms, so they
+# are fetched and never committed.
 SIGMA_URL = "https://github.com/SigmaHQ/sigma.git"
 SIGMA_REF = "r2026-07-01"
 # The commit that tag names, held as a Target's is.

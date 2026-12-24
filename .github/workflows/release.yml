@@ -254,6 +254,9 @@ jobs:
             file: services/yarax-mcp/Dockerfile
     env:
       IMAGE: ghcr.io/root0ne/malspark-${{ matrix.name }}
+      # The licences of this repository's own files in the image. These two hold
+      # services/oletools-mcp/ole_report.py, which is under the GPL.
+      LICENSES: ${{ contains(fromJSON('["backend", "oletools-mcp"]'), matrix.name) && 'LicenseRef-Malspark-1.0 AND GPL-3.0-or-later' || 'LicenseRef-Malspark-1.0' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -280,6 +283,8 @@ jobs:
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
+          labels: |
+            org.opencontainers.image.licenses=${{ env.LICENSES }}
 
       # The provenance is GitHub's attestation on the manifest list, so Buildx
       # adds none of its own and each pushed digest is the image manifest.
@@ -291,7 +296,9 @@ jobs:
           file: ${{ matrix.file }}
           build-args: ${{ matrix.build-args }}
           platforms: linux/${{ matrix.arch }}
-          labels: ${{ steps.meta.outputs.labels }}
+          # MinIO is another project's program: its Dockerfile labels it with
+          # that project's version, source and licence.
+          labels: ${{ matrix.name != 'minio' && steps.meta.outputs.labels || '' }}
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           provenance: false
           sbom: false
@@ -352,6 +359,9 @@ jobs:
           - yarax-mcp
     env:
       IMAGE: ghcr.io/root0ne/malspark-${{ matrix.name }}
+      # The licences of this repository's own files in the image. These two hold
+      # services/oletools-mcp/ole_report.py, which is under the GPL.
+      LICENSES: ${{ contains(fromJSON('["backend", "oletools-mcp"]'), matrix.name) && 'LicenseRef-Malspark-1.0 AND GPL-3.0-or-later' || 'LicenseRef-Malspark-1.0' }}
     steps:
       # Before the download, which it would clear away.
       - name: Checkout
@@ -395,6 +405,8 @@ jobs:
             type=semver,pattern={{major}}.{{minor}},enable=${{ steps.moving.outputs.line }}
           flavor: |
             latest=${{ steps.moving.outputs.latest }}
+          annotations: |
+            org.opencontainers.image.licenses=${{ matrix.name == 'minio' && 'AGPL-3.0-or-later' || env.LICENSES }}
 
       # Empty while the version is not published. A rerun of this job after
       # the version was pushed finds its own list there and goes on with it;

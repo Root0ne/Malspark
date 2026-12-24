@@ -1,21 +1,99 @@
-MIT License
+Required Notice: Copyright (c) 2026 Düzgün Küçük (https://github.com/Root0ne/Malspark)
 
-Copyright (c) 2026 Düzgün Küçük and Fatih Ertam
+Anyone may install, use and change Malspark free of charge: private persons,
+universities, companies, government institutions and every other organisation.
+No one may make money with it. The terms below say what that means.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+What is not under the terms below:
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+- The documentation and images under apps/docs/content, apps/docs/public and the
+  top-level docs directory are under CC BY-NC 4.0, see LICENSE-docs. Beyond that
+  licence, every organisation may copy and change them for its own use. The code
+  samples in them and the files under docs/examples are under the terms below.
+- services/oletools-mcp/ole_report.py is under the GNU General Public License,
+  version 3 or later, see services/oletools-mcp/COPYING.
+- Third-party parts keep their own licences, see THIRD-PARTY-NOTICES.md.
+- The name Malspark and the logo, in whichever directory its files are, may stay
+  in copies of this software and may be used to refer to it. No other use of them
+  is licensed.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+Everything else in this version of the repository is under these terms:
+
+# Malspark Licence 1.0
+
+## Acceptance
+
+In order to get any licence under these terms, you must agree to them as both strict obligations and conditions to all your licences.
+
+## Copyright Licence
+
+The licensor grants you a copyright licence for the software to do everything you might do with the software that would otherwise infringe the licensor's copyright in it for any permitted purpose.  However, you may only distribute the software according to [Distribution Licence](#distribution-licence) and make changes or new works based on the software according to [Changes and New Works Licence](#changes-and-new-works-licence).
+
+## Permitted Purposes
+
+Any purpose is a permitted purpose, except making money with the software.  You may use it for your own needs, also as a company or a government institution, for example to protect your own computers, networks and data, to study, to teach or to do research.
+
+## Making Money with the Software
+
+You must not make money with the software.  You make money with it when you ask for or take a payment, or anything else of value, for any of these, alone or as part of something else you offer:
+
+- the software or a part of it, changed or not, or a product that contains it;
+- access to the software, to an installation of it or to a service that runs it;
+- an analysis, a report, a detection rule or anything else made with the software;
+- work that you do for someone else with the software;
+- installing, running, changing, supporting or teaching the software.
+
+It makes no difference who pays, what the payment is called or whether you make a profit: a server fee, a donation, a sponsorship or advertising income for any of these counts too.  Offering any of these free of charge to win or keep customers is making money with the software too.
+
+These are not making money with the software:
+
+- the pay of an organisation's own staff, contract staff in its own teams included, for work that serves the organisation itself; a firm or consultant hired to install, run, change, support or teach the software, or to do analyses with it, is not staff;
+- the budget that a public body gets for its own tasks, and a grant for your own research;
+- the fees that students pay a school or a university for studies towards a school-leaving certificate or a degree in which the software is only one of the tools;
+- publishing your findings or your changes for everyone, and sharing findings with organisations that are not your customers, when nobody pays for it and it does not serve to win or keep customers.
+
+## Distribution Licence
+
+The licensor grants you an additional copyright licence to distribute copies of the software free of charge for any permitted purpose.  Your licence to distribute covers distributing the software with changes and new works permitted by [Changes and New Works Licence](#changes-and-new-works-licence).  Everyone who gets a copy from you gets their licences to the software from the licensor, under these terms.  You must license your changes and new works to them under these terms and no others.  A contribution to Malspark itself follows CONTRIBUTING.md.
+
+## Notices
+
+You must ensure that anyone who gets a copy of any part of the software from you also gets a copy of these terms or the web address where the licensor publishes them, as well as copies of any plain-text lines beginning with `Required Notice:` that the licensor provided with the software.  If you changed the software, your copies must say so.
+
+## Changes and New Works Licence
+
+The licensor grants you an additional copyright licence to make changes and new works based on the software for any permitted purpose.
+
+## Patent Licence
+
+The licensor grants you a patent licence for the software that covers patent claims the licensor can license, or becomes able to license, that you would infringe by using the software for any permitted purpose.
+
+## Fair Use
+
+The law may give you rights in the software that need no licence, such as "fair use".  These terms do not limit them.
+
+## No Other Rights
+
+These terms do not allow you to sublicense or transfer any of your licences to anyone else, or prevent the licensor from granting licences to anyone else, on other terms too.  These terms do not imply any other licences.
+
+## Patent Defence
+
+If you, or the organisation you use the software for, make any written claim that the software infringes or contributes to infringement of any patent, your patent licence for the software granted under these terms ends immediately.
+
+## Violations
+
+The first time you are notified in writing that you have violated any of these terms, or done anything with the software not covered by your licences, your licences can nonetheless continue if you come into full compliance with these terms, and take practical steps to correct past violations, within 32 days of receiving notice.  Otherwise, all your licences end immediately.  Either way, the licensor keeps every claim for what happened before.
+
+## No Liability
+
+***As far as the law allows, the software comes as is, without any warranty or condition, and the licensor will not be liable to you for any damages arising out of these terms or the use or nature of the software, under any kind of legal claim.***
+
+## Definitions
+
+The **licensor** is the copyright holder named in the `Required Notice:` line at the head of this file, and the **software** is the software the licensor makes available under these terms.
+
+**You** refers to the person or organisation agreeing to these terms.
+
+**Your licences** are all the licences granted to you for the software under these terms.
+
+**Use** means anything you do with the software requiring one of your licences.
