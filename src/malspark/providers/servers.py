@@ -20,10 +20,12 @@ added is never the evidence the run was measured on.
 from __future__ import annotations
 
 import asyncio
+import functools
+import json
 import sys
 import threading
 import weakref
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from malspark.core.logger import logger
@@ -151,6 +153,31 @@ def _own_child_pids() -> set[int]:
         except (OSError, ValueError):
             continue
     return children
+
+
+def _leads_a_session(pid: int) -> bool:
+    """Whether ``pid`` started a session of its own, as the transport starts its child."""
+    import os
+
+    try:
+        return os.getsid(pid) == pid
+    except OSError:
+        return False
+
+
+def _environment_names(pid: int) -> set[bytes]:
+    """The names of the environment ``pid`` was started with; empty where it cannot be read."""
+    try:
+        with open(f"/proc/{pid}/environ", "rb") as fh:
+            return {entry.split(b"=", 1)[0] for entry in fh.read().split(b"\0") if entry}
+    except OSError:
+        return set()
+
+
+def _no_more_attaches(toolkit: Any) -> None:
+    """Take from a toolkit being closed its way to connect again."""
+    if getattr(toolkit, "attach_again", None) is not None:
+        toolkit.attach_again = None
 
 
 # Child pids already attributed to a handle, by the handle that owns each. Two
@@ -315,6 +342,11 @@ _ATTACHED_HANDLES: set[ServerHandle] = set()
 _HOOK_REGISTERED = threading.Event()
 
 
+# How long a server gets to come back up when it is attached again inside a
+# call: as long as a blocking attach waits for its handshake.
+REATTACH_TIMEOUT = 120.0
+
+
 def _abandon_handles_on(loop: asyncio.AbstractEventLoop) -> None:
     """Drop every handle bound to a retired loop and reap its child.
 
@@ -442,6 +474,9 @@ class ServerHandle:
         # When each of those started, read as it was claimed: with its pid it
         # is the child's identity, so a reused pid is never the old child.
         self._child_starts: dict[int, str | None] = {}
+        # The one of them claimed as the child of a launcher, whose argv is
+        # not the one it was launched with (``_claim_a_launcher_s_child``).
+        self._launcher_child: int | None = None
         # The argv that child was launched with, which is what makes the pid
         # above this handle's rather than merely contemporaneous.
         self._launch_argv: tuple[str, ...] = ()
@@ -842,6 +877,7 @@ class ServerHandle:
                     watch.stop()
                     watch.thread.join()
             self._settle_children(before, window)
+            self._claim_a_launcher_s_child(before)
         except BaseException:
             self._release_claims()
             raise
@@ -861,6 +897,37 @@ class ServerHandle:
                 del _CLAIMED_PIDS[key]
         self._child_pids = ()
         self._child_starts = {}
+        self._launcher_child = None
+
+    def _claim_a_launcher_s_child(self, before: set[int]) -> None:
+        """Claim the child of an attach that succeeded where its argv is not the one launched.
+
+        A launcher (``npx``, ``env``, a script with an interpreter line) runs
+        another argv under the pid it was started with, so the argv check
+        finds nothing and a close that hangs would have no process to end. The
+        transport starts its child at the head of a session of its own with
+        the environment it was handed; a new child of this process that is
+        both, and that no other handle claimed, is this attach's. With more
+        than one such child nothing is claimed: a signal goes only to a
+        process known to be this handle's.
+        """
+        if self._child_pids or not self._launch_argv:
+            return
+        handed = {name.encode() for name in self._launch_env_names}
+        with _CLAIMED_LOCK:
+            started = [
+                (pid, _start_time(pid))
+                for pid in _own_child_pids() - before
+                if _leads_a_session(pid) and handed <= _environment_names(pid)
+            ]
+            started = [child for child in started if child not in _CLAIMED_PIDS]
+            if len(started) != 1:
+                return
+            _CLAIMED_PIDS[started[0]] = id(self)
+        pid, start = started[0]
+        self._launcher_child = pid
+        self._child_starts = {pid: start}
+        self._child_pids = (pid,)
 
     def _init_sync(self, toolkit: Any) -> None:
         """Initialise ``toolkit``, or tear it down and raise."""
@@ -881,10 +948,7 @@ class ServerHandle:
             )
             self._teardown(toolkit)
             raise
-        self._toolkit = toolkit
-        self.server_info = dict(getattr(toolkit, "server_info", None) or {})
-        self.attached_once = True
-        _ATTACHED_HANDLES.add(self)
+        self._hold(toolkit)
         self._opened_async = False
         # ``_run_async`` hands the coroutine to the shared agent loop, so that
         # is the loop this toolkit's exit stack was wound on.
@@ -948,6 +1012,18 @@ class ServerHandle:
         # Recorded *before* ``initialize``, so the failure path below unwinds
         # on the loop that wound the partial attach too.
         self._owner_loop = asyncio.get_running_loop()
+        await self._alaunch(toolkit)
+        self._opened_async = True
+        await self._afinish_open(toolkit)
+
+    async def _alaunch(
+        self, toolkit: Any, connect: Callable[[], Awaitable[None]] | None = None
+    ) -> None:
+        """Initialise ``toolkit`` on this loop, with the child it starts noted as this handle's.
+
+        ``connect`` is what opens the connection where that is not the
+        toolkit's first (:meth:`_attach_again`).
+        """
         launch = _launch_lock(self._launch_argv)
         if launch is not None:
             # Taken off the loop: a holder on another loop may be waiting on
@@ -959,24 +1035,30 @@ class ServerHandle:
             before = _own_child_pids()
             watch = _watch_for_child(self, before, window) if launch is not None else None
             try:
-                await self._ainit(toolkit, before, window)
+                await self._ainit(toolkit, before, window, connect)
             finally:
                 if watch is not None:
                     watch.stop()
                     # Joined off the loop: the thread may be mid-poll.
                     await asyncio.get_running_loop().run_in_executor(None, watch.thread.join)
             self._settle_children(before, window)
+            self._claim_a_launcher_s_child(before)
         except BaseException:
             self._release_claims()
             raise
         finally:
             window.release()
-        await self._afinish_open(toolkit)
 
-    async def _ainit(self, toolkit: Any, before: set[int], window: _LaunchWindow) -> None:
+    async def _ainit(
+        self,
+        toolkit: Any,
+        before: set[int],
+        window: _LaunchWindow,
+        connect: Callable[[], Awaitable[None]] | None = None,
+    ) -> None:
         """Initialise ``toolkit`` and note the child it started, or tear it down and raise."""
         try:
-            await toolkit.initialize()
+            await (connect or toolkit.initialize)()
         except (Exception, asyncio.CancelledError):
             logger.warning(
                 "mcp server '%s' failed to initialize; closing the partial attach.",
@@ -989,11 +1071,146 @@ class ServerHandle:
                 await self._reap_after_abandon()
             self._child_pids = ()
             raise
+        if connect is None:
+            self._hold(toolkit)
+
+    def _hold(self, toolkit: Any) -> None:
+        """Keep ``toolkit`` as the one this handle is attached through."""
         self._toolkit = toolkit
         self.server_info = dict(getattr(toolkit, "server_info", None) or {})
         self.attached_once = True
         _ATTACHED_HANDLES.add(self)
-        self._opened_async = True
+        # A connection that ends while the handle is attached is opened again
+        # beneath the tools already bound, on the next use of one.
+        toolkit.attach_again = functools.partial(self._attach_again, toolkit)
+
+    async def _attach_again(self, toolkit: Any) -> None:
+        """Attach the server again beneath the tools already bound to agents.
+
+        For a server whose process or connection ended while this handle was
+        attached. The tools keep their objects and read the new session on
+        their next call. What the old one held is not assumed of the new one:
+        the attach counts as a change of the server, the sample staged to it
+        is uploaded again, and the job's notes of what was open on it are
+        dropped or checked by opening the job's current program again. What
+        the server declared and its manifest are kept from the first attach.
+
+        Asked for by one call at a time (``MCPLangChainToolkit._live_session``)
+        inside the breaker's admission, so a server that keeps ending is
+        rested as any failing one is.
+        """
+        if self._toolkit is not toolkit:
+            raise RuntimeError(f"mcp server '{self.name}' is closed")
+        if self._owner_loop is not asyncio.get_running_loop():
+            raise RuntimeError(f"mcp server '{self.name}' is attached on another loop")
+        logger.warning(
+            "mcp server '%s': its process or connection ended; attaching it again.", self.name
+        )
+        if not await self._acleanup(toolkit):
+            await self._reap_after_abandon()
+        self._release_claims()
+
+        async def connect() -> None:
+            async with asyncio.timeout(REATTACH_TIMEOUT):
+                await toolkit.reconnect()
+
+        await self._alaunch(toolkit, connect)
+        if self._toolkit is not toolkit:
+            # Closed while it was being attached: nothing else ends this one.
+            if not await self._acleanup(toolkit):
+                await self._reap_after_abandon()
+            self._release_claims()
+            raise RuntimeError(f"mcp server '{self.name}' was closed while it was attached again")
+        self._note_isolation()
+        self._note_attach()
+        await self._stage_again(toolkit)
+        await self._open_the_sample_again(toolkit)
+        logger.info("mcp server '%s' is attached again.", self.name)
+
+    def _asks(self, toolkit: Any) -> Callable[[str, dict[str, Any]], Awaitable[str]]:
+        """One tool of the server by name, asked by an attach itself.
+
+        Past the breaker, whose admission the call that asked for the attach
+        already holds, each held to the clock the breaker gives that tool, and
+        its answer read by the errors the block declares.
+        """
+        from malspark.providers.declared_errors import declared_failure
+
+        async def ask(tool: str, arguments: dict[str, Any]) -> str:
+            limit = self.guard.call_timeout(tool) if self.guard is not None else None
+            answer = str(await toolkit.ask(tool, arguments, limit))
+            failure = declared_failure(self.config.error_patterns, tool, answer)
+            return answer if failure is None else json.dumps(failure)
+
+        return ask
+
+    async def _stage_again(self, toolkit: Any) -> None:
+        """Upload the job's sample again to a server it was staged to. Never raises.
+
+        A server that ended may have lost what was staged to it, and the path
+        the agents' tools are pinned to names that file.
+        """
+        from malspark.agents.sample_staging import stage_again
+
+        ask = self._asks(toolkit)
+        try:
+            moved = await stage_again(self._job_id, self.name, self, ask)
+        except Exception as exc:  # noqa: BLE001 — the call that follows is answered by the server
+            logger.warning(
+                "mcp server '%s': the sample could not be staged again (%s).",
+                self.name,
+                type(exc).__name__,
+            )
+            return
+        if moved is not None and self.held_sample_path == moved[0]:
+            self.held_sample_path = moved[1]
+
+    async def _open_the_sample_again(self, toolkit: Any) -> None:
+        """Open the job's current program on a server attached again. Never raises.
+
+        A local server's new process holds nothing, so its notes go first. On
+        a server reached at an address the program may still be open: where a
+        select tool is declared, the opener asks it and opens afresh only what
+        it refuses; without one nothing can say so, and the notes go as well.
+        A program that does not open leaves no note, so the next open of it
+        asks the server.
+        """
+        from malspark.providers.sample_open import (
+            SampleOpener,
+            declared,
+            is_refusal,
+            is_shared_address,
+        )
+
+        notes, spec = self.sample_notes, getattr(self.config, "sample_open", None)
+        if notes is None or spec is None or not declared(spec):
+            return
+        server, shared = self.note_key, is_shared_address(self.config)
+        opened = notes.opened_as_current(server)
+        if not shared or not spec.select_tool:
+            notes.drop_named(server, None)
+        if opened is None:
+            return
+        path, arguments = opened
+        if notes.lock(server, path, arguments).locked():
+            # The call that asked for this attach is itself opening the
+            # program; what it does next opens it on the new connection.
+            return
+        opener = SampleOpener(server, spec, notes, shared=shared)
+        try:
+            answer = await opener.aopen(path, self._asks(toolkit), arguments, held=path)
+            refused = is_refusal(answer)
+            why = "the server refused it"
+        except Exception as exc:  # noqa: BLE001 — said, and the note is dropped
+            refused, why = True, type(exc).__name__
+        if refused:
+            notes.nothing_open(server)
+            logger.warning(
+                "mcp server '%s': the program that was open on it could not be opened again "
+                "(%s); it is opened by the next call that opens it.",
+                self.name,
+                why,
+            )
 
     async def _afinish_open(self, toolkit: Any) -> None:
         """What an async attach does once its child is noted."""
@@ -1113,8 +1330,7 @@ class ServerHandle:
     async def _close_bounded(self, closer: Callable[[], Any], budget: float) -> bool:
         """Await ``closer()`` under ``budget``, killing its child before any cancel.
 
-        **The child dies first; only then may the unwind be cancelled.** That
-        is the opposite of what the bound used to do.
+        **The child dies first; only then may the wait for the unwind end.**
         A stdio transport's exit stack waits on its child process, and a child
         that does not exit waits forever; the obvious answer — a plain
         ``asyncio.wait_for`` — cancels the unwind while the child is still
@@ -1143,14 +1359,11 @@ class ServerHandle:
         So a timer takes the child away at ``budget``, and the unwind is given
         ``CHILD_EXIT_GRACE`` more to finish by itself. With the process gone
         every wait inside the stack returns, the scope empties, and the fence
-        usually has nothing left to cancel. If it does cancel, it is cancelling
-        a stack whose child is already dead, so each wait in it completes
-        rather than parking.
+        usually has nothing left to end.
 
-        The close is awaited in the caller's own task, never wrapped in one:
-        anyio cancel scopes are task-bound, and running the unwind in a
-        separate task turns every close into "Attempted to exit cancel scope in
-        a different task" plus a cancellation delivered to the wrong task.
+        The unwind itself runs in the task that opened the connection
+        (``agents.connection_owner``), and this waits for it: ending the wait
+        leaves that task to finish, with a child that is already dead.
 
         Returns True when the toolkit closed itself, False when it was
         abandoned — the caller reaps the child in that case.
@@ -1259,6 +1472,10 @@ class ServerHandle:
             return False
         if pid in self._child_starts and _start_time(pid) != self._child_starts[pid]:
             return False
+        if pid == self._launcher_child:
+            # Claimed by its session and its environment; its start time above
+            # is what says it is still that process.
+            return True
         try:
             with open(f"/proc/{pid}/cmdline", "rb") as fh:
                 argv = fh.read().split(b"\0")
@@ -1463,6 +1680,7 @@ class ServerHandle:
         toolkit, self._toolkit = self._toolkit, None
         self._all_tools = []
         self._opened_async = False
+        _no_more_attaches(toolkit)
         if toolkit is None:
             self._forget_attachment()
             return
@@ -1845,11 +2063,10 @@ class ServerHandle:
     def close(self) -> None:
         """Release the client or subprocess. Never raises.
 
-        A handle ``aopen`` attached must be released through ``aclose`` on the
-        loop that opened it: the synchronous path here runs the toolkit's
-        exit stack through ``_run_coro_blocking`` on the *shared agent loop*,
-        which is not the graph loop ``aopen`` wound it on, and produces
-        anyio's "cancel scope in a different task" on unwind. Skip it here and
+        A handle ``aopen`` attached must be released through ``aclose``: its
+        connection is unwound by a task on the loop that opened it, which may
+        be the loop this blocking call is made from, and that task then never
+        gets its turn. Skip it here and
         let the async caller (``ServiceContainer.aclose``) close it instead;
         on the normal path that has already happened by the time this runs.
         """
@@ -1863,6 +2080,7 @@ class ServerHandle:
             return
         toolkit, self._toolkit = self._toolkit, None
         self._all_tools = []
+        _no_more_attaches(toolkit)
         if toolkit is None:
             self._forget_attachment()
             return

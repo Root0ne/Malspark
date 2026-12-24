@@ -433,13 +433,18 @@ def _two_loops(budget: int, structure: Any) -> tuple[list[Any], list[Any]]:
         _keep_for_function_map=lambda entries: None,
         _live_map_entries=None,
     )
+
+    def _loop(entries: list[Any]) -> Any:
+        """The recorder of a loop that ended with no call still running."""
+        return SimpleNamespace(entries=entries, close=lambda: 0)
+
     first = [_prose_entry(1, structure), _text_entry(2, 100_000)]
     second = [_text_entry(3, 120_000), _text_entry(4, 30_000)]
     with patch("malspark.agents.base_agent.get_settings") as settings:
         settings.return_value.reporting.evidence_budget_bytes = budget
-        BaseAnalyst._finish_evidence(agent, SimpleNamespace(entries=first))
+        BaseAnalyst._finish_evidence(agent, _loop(first))
         kept_after_first = first[0].structured
-        BaseAnalyst._finish_evidence(agent, SimpleNamespace(entries=second))
+        BaseAnalyst._finish_evidence(agent, _loop(second))
     assert kept_after_first == structure, "loop 1 kept its structure"
     return first, second
 

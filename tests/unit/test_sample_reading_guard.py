@@ -83,6 +83,7 @@ ALLOWED = {
     ("src/malspark/providers/sandbox/formats.py", "detect_sample_format"): HASH,
     ("src/malspark/analysis/isolation.py", "environ_names"): NOT_THE_SAMPLE,
     ("src/malspark/providers/servers.py", "_start_time"): NOT_THE_SAMPLE,
+    ("src/malspark/providers/servers.py", "_environment_names"): NOT_THE_SAMPLE,
     ("src/malspark/providers/servers.py", "ServerHandle._child_matches"): NOT_THE_SAMPLE,
     ("src/malspark/loaders/pe_loader.py", "_detect_file_type"): NOT_REACHED,
     ("src/malspark/loaders/pe_loader.py", "PELoader._get_strings"): NOT_REACHED,

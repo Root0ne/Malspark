@@ -372,7 +372,7 @@ class TestHttpTransport:
             async def __aexit__(self, *exc: object) -> bool:
                 return False
 
-        def _fake_streamablehttp_client(url, headers=None):
+        def _fake_streamablehttp_client(url, headers=None, httpx_client_factory=None):
             captured["url"] = url
             captured["headers"] = headers
             return _FakeStreamCtx()
@@ -406,7 +406,9 @@ class TestHttpTransport:
 
         assert captured["url"] == "http://vm:9004/mcp/"
         assert captured["headers"] == {"Authorization": "Bearer secret"}
-        assert captured["read_write"] == ("read", "write")
+        read, write = captured["read_write"]
+        # The session reads through the toolkit's own view of the read stream.
+        assert (read._inner, write) == ("read", "write")
         assert tk.session is fake_session
         fake_session.initialize.assert_awaited_once()
 

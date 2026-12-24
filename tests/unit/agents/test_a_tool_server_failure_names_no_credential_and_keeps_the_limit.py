@@ -46,7 +46,7 @@ class TestNoCredentialIsNamed:
         secret = password()
         url = f"https://op:{secret}@sandbox.example:8443/mcp?token={secret}"
 
-        def _refuse(target: str, headers: Any = None) -> Any:
+        def _refuse(target: str, headers: Any = None, **_: Any) -> Any:
             raise ConnectionError(f"could not connect to {target}")
 
         import mcp.client.streamable_http as transport

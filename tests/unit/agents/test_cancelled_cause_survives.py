@@ -25,7 +25,7 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -149,6 +149,8 @@ class TestInitializeRunsCleanupOnCancellation:
     ) -> None:
         import contextlib as _contextlib
 
+        from malspark.agents import connection_owner
+
         toolkit = self._toolkit()
         cleaned = MagicMock()
 
@@ -163,9 +165,8 @@ class TestInitializeRunsCleanupOnCancellation:
             async def enter_async_context(self, cm: Any) -> Any:
                 raise asyncio.CancelledError
 
-        # ``initialize`` imports AsyncExitStack inside the function body, so the
-        # substitution has to happen on the module it imports from.
-        monkeypatch.setattr(_contextlib, "AsyncExitStack", _CancellingStack)
+        # The task that owns the connection enters its contexts on a stack.
+        monkeypatch.setattr(connection_owner, "AsyncExitStack", _CancellingStack)
 
         async def _run() -> None:
             with pytest.raises(asyncio.CancelledError):
@@ -178,11 +179,23 @@ class TestInitializeRunsCleanupOnCancellation:
         """Teardown that can throw is teardown nobody calls — and this is now
         driven from a job-end ``finally``, so it must survive anything."""
         toolkit = self._toolkit()
-        stack = MagicMock()
-        stack.aclose = AsyncMock(side_effect=RuntimeError("Attempted to exit cancel scope"))
-        toolkit._exit_stack = stack
+        left: list[str] = []
 
-        asyncio.run(toolkit.cleanup())  # must not raise
-        assert toolkit._exit_stack is None
-        asyncio.run(toolkit.cleanup())  # second call is a no-op
-        stack.aclose.assert_awaited_once()
+        async def _connect(stack: Any) -> list[Any]:
+            async def _breaks() -> None:
+                left.append("left")
+                raise RuntimeError("the transport broke as it closed")
+
+            stack.push_async_callback(_breaks)
+            return []
+
+        toolkit._connect = _connect  # type: ignore[method-assign]
+
+        async def _run() -> None:
+            await toolkit.initialize()
+            await toolkit.cleanup()  # must not raise
+            assert toolkit._connection is None
+            await toolkit.cleanup()  # second call is a no-op
+
+        asyncio.run(_run())
+        assert left == ["left"]

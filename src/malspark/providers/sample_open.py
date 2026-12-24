@@ -161,6 +161,30 @@ class SampleNotes:
         with self._guard:
             return self._current.get(server)
 
+    def opened_as_current(self, server: str) -> tuple[str, dict[str, Any]] | None:
+        """The noted open of the job's current program on ``server``: its path, its other arguments.
+
+        ``None`` where the job holds no current program there, or holds one no
+        note names (an open the opener forwarded).
+        """
+        with self._guard:
+            name = self._current.get(server)
+            for (noted, path, options), opened in self._opened.items():
+                if noted == server and opened.name == name:
+                    return path, json.loads(options)
+        return None
+
+    def nothing_open(self, server: str) -> None:
+        """Drop the server's notes and its current program; what the job opened stays its own.
+
+        For a server that holds nothing this job knows of any more. The names
+        it opened are kept, so a program that is still open there is closed at
+        the job's teardown and no other job's is taken for it.
+        """
+        with self._guard:
+            self._current.pop(server, None)
+        self.drop_named(server, None)
+
     def owns(self, server: str, name: Any) -> bool:
         """Whether this job opened a program named ``name`` on ``server``."""
         with self._guard:
