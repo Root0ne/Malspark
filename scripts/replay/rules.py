@@ -1427,7 +1427,12 @@ def _decided_by_the_corpus() -> Callable[[str], bool]:
 
 
 def _degradation(
-    run: _Run, stored: Mapping[str, Any], decided: Sequence[str], grounding: str = ""
+    run: _Run,
+    stored: Mapping[str, Any],
+    decided: Sequence[str],
+    grounding: str = "",
+    *,
+    stated: bool = False,
 ) -> tuple[list[str], list[str], bool]:
     """The report's degradation reasons, the operator's choices and whether the run is degraded.
 
@@ -1440,14 +1445,25 @@ def _degradation(
     (``run_is_degraded``), the verdict's reasons making it degraded as the
     judge node's do; a stored degraded report with no reason stays degraded.
     A stored reason that is the operator's choice (``pipeline.operator_choice``)
-    is moved to the choices, as the judge node now lists it, and named.
+    is moved to the choices, as the judge node now lists it, and named; one of
+    the pack that a later equal call made good is left out, and named. ``stated``
+    says the verdict is the one an answer that was no bundle stated whole: the
+    fallback and its failed retry are then listed and make nothing degraded.
     """
+    from malspark.agents.judge_agent import (
+        VERDICT_FALLBACK_REASON,
+        VERDICT_RETRY_FAILED_TEXT_REASON,
+    )
     from malspark.pipeline.nodes import informational_reasons
     from malspark.pipeline.operator_choice import SampleFacts, split_operator_choices
     from malspark.pipeline.outcome import corrected_reasons
-    from malspark.pipeline.triage_pack import run_is_degraded
+    from malspark.pipeline.triage_pack import run_is_degraded, standing_reasons
 
-    stored_reasons, moved = split_operator_choices(stored.get("degradation_reasons") or [])
+    # As the judge node: a pack failure a later equal call made good is no loss.
+    written = [str(reason) for reason in stored.get("degradation_reasons") or []]
+    standing = standing_reasons(written, run.ledger)
+    made_good = len(written) - len(standing)
+    stored_reasons, moved = split_operator_choices(standing)
     choices = list(dict.fromkeys([*(str(r) for r in stored.get("operator_choices") or []), *moved]))
     by_the_verdict = _decided_by_the_verdict()
     by_the_corpus = _decided_by_the_corpus()
@@ -1466,11 +1482,13 @@ def _degradation(
         file_type=str(run.identity.get("file_type") or ""),
         failures=tuple(run.ledger),
     )
-    degraded = run_is_degraded(
-        grounded, informational=informational_reasons(run.isrs, grounded), facts=facts
-    )
-    degraded = degraded or bool(decided)
-    if stored.get("degraded_mode") and not stored_reasons and not moved:
+    noted = informational_reasons(run.isrs, grounded)
+    marking = list(decided)
+    if stated:
+        noted += [r for r in grounded if r.startswith(VERDICT_RETRY_FAILED_TEXT_REASON)]
+        marking = [r for r in decided if r != VERDICT_FALLBACK_REASON]
+    degraded = run_is_degraded(grounded, informational=noted, facts=facts) or bool(marking)
+    if stored.get("degraded_mode") and not written:
         degraded = True
         run.name("report", "the stored report is degraded and states no reason: it stays degraded")
     run.degradation = {
@@ -1478,7 +1496,15 @@ def _degradation(
         "stored_decided_again": len(stored_reasons) - len(kept),
         "kept_as_stored": len(kept),
         **({"moved_to_choices": len(moved)} if moved else {}),
+        **({"made_good": made_good} if made_good else {}),
     }
+    if made_good:
+        run.name(
+            "report",
+            f"{made_good} stored degradation reason(s) are a triage pack failure a later equal "
+            "call of the run made good: the run lost nothing by it, so it is no reason of the "
+            "report and stays in the run summary's record as redone",
+        )
     if moved:
         run.name(
             "report",
@@ -1589,7 +1615,9 @@ def _build(run: _Run, judged: _Judged, built: _Built) -> dict[str, Any]:
     grounding = (
         partial_grounding_reason(corpus_state) if run.ledger or corpus_state.missing_answers else ""
     )
-    reasons, choices, degraded = _degradation(run, stored, decided, grounding)
+    reasons, choices, degraded = _degradation(
+        run, stored, decided, grounding, stated=bool(fallback and fallback["stated"])
+    )
 
     summary = copy.deepcopy(run.stored.run_summary)
     summary["validation"] = _replayed_validation(run)

@@ -248,6 +248,7 @@ __all__ = [
     "renderer_of",
     "room_beside",
     "run_pack",
+    "standing_reasons",
 ]
 
 # The agent and server every in-process entry of the pack is recorded under.
@@ -421,6 +422,7 @@ def is_pack_reason(reason: str) -> bool:
 
 
 _DEGRADED_RE = re.compile(r"^triage\.(?P<tool>.+)_degraded$")
+_FAILED_RE = re.compile(r"^triage\..+_failed$")
 
 
 def degrades_run(reason: str, facts: Any = None, not_configured: Iterable[str] = ()) -> bool:
@@ -476,6 +478,41 @@ def run_is_degraded(
         for reason in reasons or []
         if str(reason) not in noted
     )
+
+
+def standing_reasons(reasons: Iterable[Any] | None, ledger: Iterable[Any]) -> list[str]:
+    """The pack's ``reasons`` less each failure a later equal call of the run made good.
+
+    A failed step's reason goes only when every failed call of the pack behind
+    it was redone (``reporting.redone_calls``, the map the run summary's
+    ``evidence.redone`` lists it by): what the step was to establish is on the
+    record then, and the run lost nothing. A reason no failed entry of the
+    pack stands behind stays, and so does every other one. Never raises.
+    """
+    held = [str(reason) for reason in reasons or []]
+    if not any(_FAILED_RE.match(reason) for reason in held):
+        return held
+    try:
+        from malspark.reporting.redone_calls import redone_failures
+
+        entries = sorted(ledger, key=lambda entry: entry.seq)
+        redone = {row["entry_id"] for row in redone_failures(entries)}
+        made_good: dict[str, bool] = {}
+        for entry in entries:
+            if entry.agent != PIPELINE or entry.ok or entry.repeated_of or _was_not_made(entry):
+                continue
+            reason = failure_reason(_failed_step(entry))
+            made_good[reason] = made_good.get(reason, True) and entry.id in redone
+    except Exception as exc:  # noqa: BLE001 — a redo that could not be read redoes nothing
+        logger.warning("triage pack: redone failures were not read (%s).", type(exc).__name__)
+        return held
+    return [reason for reason in held if not made_good.get(reason, False)]
+
+
+def _failed_step(entry: LedgerEntry) -> str:
+    """The name a failed pack entry's reason gives it: its tool's, or the reputation step's."""
+    step = (entry.pack_step or {}).get("id")
+    return REPUTATION_STEP if step == REPUTATION_STEP else entry.tool
 
 
 def reason_sentence(reason: str) -> str:

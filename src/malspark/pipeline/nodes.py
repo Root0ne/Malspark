@@ -173,8 +173,10 @@ from malspark.pipeline.outcome import (
     VERDICT_READ_FALLBACK,
     corrected_reasons,
     decide_from_bundle,
+    fallback_states_its_verdict,
     normalise_verdict,
     read_stated_verdict,
+    states_the_verdict,
     unrecognised_verdict_reason,
     unstated_verdict_reason,
     verdict_for_run,
@@ -223,6 +225,7 @@ from malspark.pipeline.triage_pack import (
     rules_already_recorded,
     run_is_degraded,
     run_pack,
+    standing_reasons,
 )
 from malspark.pipeline.validation import (
     VALIDITY_CODE,
@@ -7764,9 +7767,11 @@ def make_judge_node(
             # here, for the run summary; the prompt below gets them as
             # sentences.
             _triage_facts = dict(state.get("triage_facts") or {})
-            _degradation_reasons = [
-                str(reason) for reason in (_triage_facts.get("degradation_reasons") or [])
-            ]
+            # A failure a later equal call made good cost the run nothing: it
+            # stays in the record as redone (``evidence.redone``).
+            _degradation_reasons = standing_reasons(
+                _triage_facts.get("degradation_reasons"), _ledger
+            )
             # The previous guard required
             # ``_technique_count > 0`` and so silently *missed* the most
             # degraded outcome of all — a run with zero corroboration AND
@@ -8075,9 +8080,12 @@ def make_judge_node(
             # model stands behind — and before this it reached the reader as an
             # ordinary verdict with a slightly emptier STIX object.
             _verdict_codes = {v.code for v in verdict.violations}
+            # Where that answer stated its assessment whole, the verdict is the
+            # judge's own and nothing of it was lost: said, and no mark.
+            _kept_as_stated = fallback_states_its_verdict(verdict.bundle)
             if VERDICT_FALLBACK_CODE in _verdict_codes:
                 _degradation_reasons.append(VERDICT_FALLBACK_REASON)
-                _degraded_mode = True
+                _degraded_mode = _degraded_mode or not _kept_as_stated
             if VERDICT_TIMEOUT_CODE in _verdict_codes:
                 _degradation_reasons.append(VERDICT_TIMEOUT_REASON)
                 _degraded_mode = True
@@ -8097,7 +8105,7 @@ def make_judge_node(
             _retry_failed = retry_failed_reason(verdict.violations)
             if _retry_failed:
                 _degradation_reasons.append(_retry_failed)
-                _degraded_mode = True
+                _degraded_mode = _degraded_mode or not _kept_as_stated
             # A leaf of the judge's assessment that could not be read is
             # published absent; the reader is told which.
             _absent_leaves = [
@@ -8244,11 +8252,7 @@ def make_judge_node(
                     # Whether the unreadable answer had stated its assessment
                     # whole, with the verdict this run publishes: then the
                     # confidence beside that verdict is the judge's own.
-                    "stated": bool(
-                        isinstance(bundle, Bundle)
-                        and bundle.x_malspark_assessment is not None
-                        and normalise_verdict(bundle.x_malspark_assessment.verdict) == decision
-                    ),
+                    "stated": states_the_verdict(bundle, decision),
                 }
 
             # What the analysts and the judge were told and did not fix. Both
