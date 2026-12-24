@@ -65,6 +65,31 @@ INDICATOR_ROLE_WORDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     "domain": (frozenset({"domain", "hostname", "fqdn"}), frozenset({"hostname", "idn-hostname"})),
     "url": (frozenset({"url", "uri"}), frozenset({"uri", "iri"})),
 }
+# The words that say an argument takes something about an indicator, not the
+# indicator, where one ends its name: its kind, its age, how many of them.
+_PROPERTY_WORDS: frozenset[str] = frozenset(
+    {
+        *("type", "kind", "algorithm", "algo", "format", "encoding", "version"),
+        *("count", "limit", "max", "min", "size", "length", "number", "num"),
+        *("age", "days", "depth", "include"),
+    }
+)
+# The words that say so where one leads the name.
+_LEADING_PROPERTY_WORDS: frozenset[str] = frozenset({"max", "min", "include", "num"})
+# The schema types no indicator is given in.
+NOT_INDICATOR_TYPES: frozenset[str] = frozenset({"integer", "number", "boolean"})
+
+
+def names_a_property(words: Sequence[str]) -> bool:
+    """Whether an argument's name, as its words in order, names something about an indicator.
+
+    By the word that ends it (``hash_type``, ``domain_age_days``) or a word of
+    amount that leads it (``max_url_depth``). A word elsewhere only qualifies
+    the value: ``file_version_hash`` is a hash, ``email_domain`` a domain.
+    """
+    return bool(words) and (words[-1] in _PROPERTY_WORDS or words[0] in _LEADING_PROPERTY_WORDS)
+
+
 # The kinds a lookup about an indicator declares, beside a reputation lookup
 # about the sample: a service's report on an indicator, and its reputation.
 INDICATOR_LOOKUP_KINDS: tuple[str, ...] = ("indicator_report", "indicator_reputation")

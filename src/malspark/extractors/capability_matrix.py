@@ -43,7 +43,7 @@ from __future__ import annotations
 import re
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, NamedTuple
 
 from malspark.analysis.corroboration import corroborated as stands_on_two
 from malspark.analysis.corroboration import corroboration_row
@@ -58,11 +58,13 @@ from malspark.schemas.isr_models import (
     FAILED_CALLS_MARKER,
     JUDGE_ONLY_TECHNIQUE_MARKER,
     JUDGE_UNCONFIRMED_TECHNIQUE_MARKER,
+    beside_note,
     carried_marker,
     judge_and_findings_note,
     judge_dropped_reason,
     judge_kept_note,
     retry_added_marker,
+    with_beside_note,
 )
 from malspark.schemas.judgement import BENIGN_VERDICT
 from malspark.schemas.stix_models import (
@@ -220,14 +222,15 @@ def build_capability_matrix(
         )
         layers = info.get("layers") or []
         valid = bool(info.get("valid", True))
-        independent, identical = independent_statements(info.get("statements") or [])
+        statements = info.get("statements") or []
+        independent, identical = independent_statements([(s.layer, s.text) for s in statements])
         # The layers that named it only in claims a tool-less retry added and
         # nothing of their own backs: named, and not counted as naming it.
         backed_layers = info.get("backed_layers") or set()
         retry_only = [
-            str(layer)
-            for (layer, _text), _round in info.get("retry_statements") or []
-            if str(layer) not in backed_layers
+            said.layer
+            for said, _round in info.get("retry_statements") or []
+            if said.layer not in backed_layers
         ]
         retry_only = list(dict.fromkeys(retry_only))
         counted = RootCount()
@@ -323,11 +326,14 @@ def build_capability_matrix(
             # same: the analyst decided; the row says so.
             notes.append(retry_added_marker(min(retried)))
         carried = info.get("carried") or []
-        if carried and all(isinstance(r, int) for r in carried):
+        if carried and all(isinstance(r, int) for r, _beside in carried):
             # Every analyst claim naming it stands only because a revision
-            # carried it forward unwritten. Published all the same; the row
-            # says so.
-            notes.append(carried_marker(min(carried)))
+            # carried it forward unwritten, or beside a later wording that
+            # names no such technique. Published all the same; the row says so.
+            # Which claim is the later wording stands with the statement
+            # itself; where one claim has none, the row speaks of those.
+            alone = [since for since, beside in carried if not beside]
+            notes.append(carried_marker(min(alone)) if alone else EARLIER_WORDING_ONLY_NOTE)
         if tid.upper() in earlier and _no_source_of_this_run(row, bool(rows)):
             # An earlier run on this sample also reported it, and nothing of
             # this run stands behind it. Published by the same rules as any
@@ -374,11 +380,11 @@ def build_capability_matrix(
                 # Each analyst statement naming it, verbatim, by analyst: what
                 # the analysts said is theirs to weigh, never classified here.
                 statements=[
-                    *(f"{who}: {text}" for who, text in info.get("statements") or [] if text),
+                    *(f"{said.layer}: {said.printed}" for said in statements if said.text),
                     *(
-                        f"{who}: {text} ({retry_added_marker(round_)})"
-                        for (who, text), round_ in info.get("retry_statements") or []
-                        if text
+                        f"{said.layer}: {said.printed} ({retry_added_marker(round_)})"
+                        for said, round_ in info.get("retry_statements") or []
+                        if said.text
                     ),
                 ],
                 independent_layers=independent,
@@ -463,6 +469,10 @@ NO_CORROBORATION_ROW_NOTE = (
     "no corroboration row for this technique; counted from the analysts' independent "
     "statements only"
 )
+
+# The note on a technique every claim of which stands beside a later wording that
+# does not name it.
+EARLIER_WORDING_ONLY_NOTE = "only an earlier wording of a claim names it"
 
 # What the judge is called in ``contributing_layers``. It is listed, because a
 # technique the judge named and no analyst claimed should say where it came
@@ -847,7 +857,12 @@ def _collect_techniques(
                 )
                 # The round from which a revision carried each claim naming it
                 # forward unwritten, or ``None``: a note on the row.
-                row.setdefault("carried", []).append(getattr(claim, "carried_since_round", None))
+                row.setdefault("carried", []).append(
+                    (
+                        getattr(claim, "carried_since_round", None),
+                        str(getattr(claim, "carried_beside", "") or ""),
+                    )
+                )
                 # An id the catalogue does not have stays in the matrix and is
                 # marked. Dropping it deleted the analyst's answer from the one
                 # surface a reader looks at, which is the behaviour this whole
@@ -860,7 +875,11 @@ def _collect_techniques(
                 if layer and str(layer) not in row["layers"]:
                     row["layers"].append(str(layer))
                 quote = getattr(claim, "claim", None) or getattr(claim, "evidence_ref", None) or ""
-                if quote and quote not in row["evidence"]:
+                if quote and beside_note(claim):
+                    # An earlier wording stands after the statements in force,
+                    # with its note: the row's own statement is the later one.
+                    row.setdefault("earlier", []).append(with_beside_note(str(quote), claim))
+                elif quote and quote not in row["evidence"]:
                     row["evidence"].append(str(quote))
                 if not unbacked:
                     statement, cited = _claim_statement(str(layer), claim)
@@ -933,6 +952,8 @@ def _collect_techniques(
         row["layers"].append(_JUDGE_SOURCE)
         if decision.reason.strip():
             row["evidence"].append(decision.reason.strip())
+    for row in techniques.values():
+        row["evidence"].extend(dict.fromkeys(row.pop("earlier", ())))
 
     # The catalogue question, asked of every id still standing. A claim was
     # asked it in the analyst's own loop and carries the answer; an id that
@@ -973,8 +994,21 @@ def _technique_evidence(
     return sorted((eid for eid in ids if eid in entry_order), key=entry_order.__getitem__)
 
 
-def _claim_statement(layer: str, claim: Any) -> tuple[tuple[str, str], tuple[str, list[str]]]:
-    """A claim's statement ``(layer, text)`` and what it cites ``(text read, entry ids)``.
+class _Statement(NamedTuple):
+    """One statement naming a technique: who made it, its words, and its words as printed.
+
+    ``printed`` carries the note of the claim it was read from
+    (``isr_models.with_beside_note``), so the note stands with that claim's
+    words and with no other's that are the same.
+    """
+
+    layer: str
+    text: str
+    printed: str
+
+
+def _claim_statement(layer: str, claim: Any) -> tuple[_Statement, tuple[str, list[str]]]:
+    """A claim's statement and what it cites ``(text read, entry ids)``.
 
     The text read for its evidence roots is the claim's statement and its
     evidence line together, and the ids are the ones either writes.
@@ -984,17 +1018,17 @@ def _claim_statement(layer: str, claim: Any) -> tuple[tuple[str, str], tuple[str
     said = f"{getattr(claim, 'claim', '') or ''} {ref}"
     from malspark.analysis.sandbox_sections import item_ids_in
 
-    return (layer, str(quote)), (said, [*sorted(entry_ids_in(said)), *item_ids_in(ref)])
+    statement = _Statement(layer, str(quote), with_beside_note(str(quote), claim))
+    return statement, (said, [*sorted(entry_ids_in(said)), *item_ids_in(ref)])
 
 
-def _finding_statement(
-    layer: str, finding: Any
-) -> tuple[tuple[str, str] | None, tuple[str, list[str]]]:
+def _finding_statement(layer: str, finding: Any) -> tuple[_Statement | None, tuple[str, list[str]]]:
     """A finding's statement (its detail, ``None`` without one) and what it cites."""
     detail = str(getattr(finding, "detail", "") or "").strip()
     cited = [str(i) for i in getattr(finding, "evidence_ids", None) or [] if i]
     title = str(getattr(finding, "title", "") or "")
-    return ((layer, detail) if detail else None), (f"{title} {detail}", cited)
+    statement = _Statement(layer, detail, detail) if detail else None
+    return statement, (f"{title} {detail}", cited)
 
 
 def technique_statements(
@@ -1015,7 +1049,7 @@ def technique_statements(
                 continue
             statement, cited = _claim_statement(layer, claim)
             held = out.setdefault(str(claim_tid), ([], []))
-            held[0].append(statement)
+            held[0].append((statement.layer, statement.text))
             held[1].append(cited)
         for finding in getattr(isr, "findings", None) or []:
             for raw in getattr(finding, "technique_ids", None) or []:
@@ -1025,7 +1059,7 @@ def technique_statements(
                 said, cited = _finding_statement(layer, finding)
                 held = out.setdefault(tid, ([], []))
                 if said is not None:
-                    held[0].append(said)
+                    held[0].append((said.layer, said.text))
                 held[1].append(cited)
     return out
 
@@ -1410,7 +1444,7 @@ def judge_questions(
             evidence = str(getattr(claim, "evidence_ref", "") or "")
             mention = (
                 agent,
-                str(getattr(claim, "claim", "") or ""),
+                with_beside_note(str(getattr(claim, "claim", "") or ""), claim),
                 list(dict.fromkeys(found.lower() for found in ENTRY_ID_RE.findall(evidence))),
             )
             by_technique.setdefault(tid, []).append((agent, claim, mention))

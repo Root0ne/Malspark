@@ -20,7 +20,8 @@ from malspark.pipeline.validation import UNGROUNDED_TECHNIQUE_CODE, ungrounded_t
 from malspark.reporting.renderers.markdown import MarkdownRenderer
 from malspark.schemas.evidence import EvidenceCounter
 from malspark.schemas.isr_models import ClaimEvidence
-from malspark.schemas.stix_models import Bundle, TechniqueDecision, TechniqueReview
+from malspark.schemas.stix_models import TechniqueDecision, TechniqueReview
+from tests.stated_bundle import stated_bundle
 from tests.unit.pipeline.test_degraded_mode_at_the_judge_node import _Container
 from tests.unit.pipeline.test_degraded_mode_at_the_judge_node import _state as _corroborated_state
 from tests.unit.reporting.test_renderers_markdown import _build
@@ -57,7 +58,7 @@ def _judged(state: dict[str, Any]) -> tuple[dict[str, Any], Any]:
     container = _Container(EvidenceCounter())
     judge = container.get_judge_agent(role="judge")
     judge.give_verdict = AsyncMock(
-        return_value=JudgeVerdict(bundle=Bundle(objects=[]), violations=[], retries=0, fed_back={})
+        return_value=JudgeVerdict(bundle=stated_bundle(), violations=[], retries=0, fed_back={})
     )
     judge.decide_techniques = AsyncMock(
         return_value=TechniqueReview(

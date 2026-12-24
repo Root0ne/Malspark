@@ -257,6 +257,7 @@ class TestPrecedence:
     def test_gap_fields_at_zero_are_not_gaps_and_a_missing_one_is_unknown(self) -> None:
         given = {
             "rows": [],
+            "not_read": "",
             "calls_unnamed": {},
             "undecoded_functions": 0,
             "unplaced": {},

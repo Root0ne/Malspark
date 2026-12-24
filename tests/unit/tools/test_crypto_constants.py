@@ -13,6 +13,9 @@ import struct
 import zlib
 from pathlib import Path
 
+import pytest
+
+from malspark.pipeline import triage_pack
 from malspark.tools import crypto_constants
 from malspark.tools.crypto_constants import catalogue, find_crypto_constants
 from tests.linear_cost import assert_scales
@@ -164,6 +167,8 @@ class TestTheSetsComputeTheAlgorithms:
 
     def test_sha224(self) -> None:
         digest = _sha2(self.MESSAGE, _set("sha256_k").values, _set("sha224_init").values, 32)
+        # The algorithm under test, not a security use.
+        # nosemgrep: python.lang.security.audit.sha224-hash.sha224-hash
         assert digest[:28] == hashlib.sha224(self.MESSAGE).digest()
 
     def test_sha512_and_sha384(self) -> None:
@@ -332,7 +337,7 @@ class TestOverlappingSetsAreNamedOnlyByWhatDistinguishesThem:
         shared = _le(_set("md5_sha1_init").values, 4)
         found, _ = self._scan(tmp_path, shared + b"\x90" * 3072 + _le((0xC3D2E1F0,), 4))
         assert "sha1_init" not in found
-        assert found["md5_sha1_init"]["algorithm"] == "MD5/SHA-1 family"
+        assert found["md5_sha1_init"]["algorithm"] == "MD5/SHA-1 family, MD4, RIPEMD-160"
 
     def test_sha512_alone_is_not_said_to_be_sha256(self, tmp_path: Path) -> None:
         found, lone = self._scan(
@@ -347,9 +352,11 @@ class TestOverlappingSetsAreNamedOnlyByWhatDistinguishesThem:
         assert "sha224_init" not in lone
 
     def test_sha256_alone_is_sha256(self, tmp_path: Path) -> None:
-        found, _ = self._scan(tmp_path, _le(_set("sha256_init").values, 4))
-        assert set(found) == {"sha256_init"}
-        assert found["sha256_init"]["algorithm"] == "SHA-256"
+        found, _ = self._scan(
+            tmp_path, _le(_set("sha256_init").values, 4) + _le(_set("sha256_k").values, 4)
+        )
+        assert set(found) == {"sha256_init", "sha256_k"}
+        assert {row["algorithm"] for row in found.values()} == {"SHA-256"}
 
     def test_sha512_split_into_halves_is_the_sha2_family(self, tmp_path: Path) -> None:
         """x86 code keeps a 64-bit constant as two 32-bit immediates, apart."""
@@ -359,6 +366,59 @@ class TestOverlappingSetsAreNamedOnlyByWhatDistinguishesThem:
         found, _ = self._scan(tmp_path, _le(high, 4) + b"\x90" * 16 + _le(low, 4))
         assert found["sha256_k"]["algorithm"] == "SHA-2 family"
         assert "sha512_k" not in found
+
+
+class TestAConstantSeveralAlgorithmsPublishNamesThemAll:
+    """The values as each algorithm's own specification lists them, alone in a buffer."""
+
+    RIPEMD160_ROUNDS = (0x5A827999, 0x6ED9EBA1, 0x8F1BBCDC, 0xA953FD4E)
+
+    @pytest.mark.parametrize(
+        "values, width, entry, algorithms",
+        [
+            ((0x5A827999, 0x6ED9EBA1), 4, "sha1_k", "SHA-1, MD4, RIPEMD-160"),
+            (RIPEMD160_ROUNDS, 4, "sha1_k", "SHA-1, RIPEMD-160"),
+            ((0x5A827999, 0x6ED9EBA1, 0x8F1BBCDC, 0xCA62C1D6), 4, "sha1_k", "SHA-1"),
+            (_set("sha1_init").values, 4, "sha1_init", "SHA-1, RIPEMD-160"),
+            (
+                _set("sha256_init").values,
+                4,
+                "sha256_init",
+                "SHA-256, BLAKE-256, BLAKE2s, BLAKE3",
+            ),
+            (_set("sha512_init").values, 8, "sha512_init", "SHA-512, BLAKE-512, BLAKE2b"),
+            (_set("sha256_k").values, 4, "sha256_k", "SHA-256, SHA-224"),
+        ],
+    )
+    def test_the_values_alone(
+        self, tmp_path: Path, values: tuple[int, ...], width: int, entry: str, algorithms: str
+    ) -> None:
+        target = tmp_path / "buffer.bin"
+        target.write_bytes(bytes(512) + _le(values, width) + bytes(512))
+        row = _found(find_crypto_constants(str(target)))[entry]
+        assert row["algorithm"] == algorithms
+        assert row.get("published_by_all", ["SHA-1"]) == algorithms.split(", ")
+        said = triage_pack._constant_item(row)
+        either = "one of " if ", " in algorithms else ""
+        assert said.startswith(f"{either}{algorithms} {row['what']}")
+
+    @pytest.mark.parametrize(
+        "rounds, initial",
+        [((0x5A827999, 0x6ED9EBA1, 0x8F1BBCDC, 0xCA62C1D6), "SHA-1"), (RIPEMD160_ROUNDS, None)],
+    )
+    def test_the_round_constants_beside_them_tell_the_initial_values_apart(
+        self, tmp_path: Path, rounds: tuple[int, ...], initial: str | None
+    ) -> None:
+        target = tmp_path / "buffer.bin"
+        target.write_bytes(_le(_set("sha1_init").values, 4) + bytes(512) + _le(rounds, 4))
+        found = _found(find_crypto_constants(str(target)))
+        assert found["sha1_init"]["algorithm"] == (initial or "SHA-1, RIPEMD-160")
+
+    def test_one_shared_value_alone_names_them_too(self, tmp_path: Path) -> None:
+        target = tmp_path / "buffer.bin"
+        target.write_bytes(bytes(512) + _le((0x6ED9EBA1,), 4))
+        lone = _found(find_crypto_constants(str(target)), "lone")
+        assert lone["sha1_k"]["algorithm"] == "SHA-1, MD4, RIPEMD-160"
 
 
 class TestAGoldenRatioValueIsTheConstant:

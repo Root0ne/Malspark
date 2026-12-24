@@ -139,6 +139,7 @@ def _built_summary(
                 "iteration_count": state.get("iteration_count", 0),
                 "is_consensus": state.get("is_consensus", False),
                 "consensus_applicable": state.get("consensus_applicable", True),
+                "debate_ended_at_ceiling": state.get("debate_ended_at_ceiling", False),
                 "sycophancy_detected": state.get("sycophancy_detected", False),
                 "discussion_history": state.get("discussion_history") or [],
                 "revision_rounds": state.get("revision_rounds") or [],

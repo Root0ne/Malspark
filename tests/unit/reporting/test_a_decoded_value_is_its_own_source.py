@@ -19,6 +19,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from app.services.report_service import ioc_feed_rows
 from malspark.reporting.builder import build_consolidated_iocs
 from malspark.reporting.models import (
@@ -39,6 +41,7 @@ from malspark.reporting.renderers.stix_renderer import (
     emulation_record,
     indicator_publish_reason,
     publishes,
+    recovered_network_values,
 )
 from malspark.schemas.evidence import LedgerEntry
 from malspark.schemas.stix_models import Bundle
@@ -143,6 +146,21 @@ class TestTheRecord:
         assert record.values[C2_URL] == "ev_0012" and record.values[C2] == "ev_0012"
         assert "plain.example.org" not in record.values
         assert record.partial == ""
+
+    @pytest.mark.parametrize(
+        ("text", "url"),
+        [
+            (f"http://{C2}/gate.php;Mozilla/5.0 (Windows NT 10.0)", f"http://{C2}/gate.php"),
+            (f"url=http://{C2}/a,b/c key=1", f"http://{C2}/a"),
+        ],
+    )
+    def test_a_url_that_may_end_earlier_is_recovered_in_its_shorter_reading(
+        self, text: str, url: str
+    ) -> None:
+        """A recovered value carries no note, and its longer reading would stand as certain."""
+        record = emulation_from_ledger([_strings_entry("x"), _floss_entry(("decoded", text))])
+
+        assert set(recovered_network_values(record)) == {C2, url}
 
     def test_the_record_is_stored_on_the_report(self) -> None:
         stored = MalwareReport.model_validate(_report().model_dump(mode="json"))

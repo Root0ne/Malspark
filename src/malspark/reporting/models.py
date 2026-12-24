@@ -99,7 +99,8 @@ class SignatureInfo(BaseModel):
     # issuer above were read from.
     signer_thumbprint: str | None = None
     signature_valid: bool | None = None
-    # The pack's ``signing_info`` entry these facts were read from.
+    # The pack's ``signing_info`` entry these facts were read from; without one
+    # ``is_signed=False`` says only that no check looked.
     evidence_id: str | None = None
 
 
@@ -612,6 +613,12 @@ class NetworkDomain(BaseModel):
     source: Literal["sandbox", "analyst", "strings"] | None = None
     # Filled asynchronously by the threat-intel enrichment worker.
     reputation: dict[str, Any] | None = None
+    # The reputation sources the enrichment asked that did not answer: what
+    # they hold on the value is not known, whatever ``reputation`` says.
+    # A tuple, so that the rows nobody asked about share the one empty default.
+    reputation_not_answered: tuple[str, ...] = Field(default=(), exclude_if=lambda value: not value)
+    # The sources that answered that they hold no record of the value.
+    reputation_no_record: tuple[str, ...] = Field(default=(), exclude_if=lambda value: not value)
     # Which analysts listed this value as an indicator (an artifact of
     # endpoints, network values or IOCs), in the words the publish rule
     # reports. Stated in the reason a row is not published; a listing
@@ -752,6 +759,14 @@ class NetworkIP(BaseModel):
     # ``None`` for a producer that does not record it.
     source: Literal["sandbox", "analyst", "strings"] | None = None
     reputation: dict[str, Any] | None = None
+    # As a domain's: the sources asked that did not answer, and those that
+    # hold no record.
+    reputation_not_answered: tuple[str, ...] = Field(default=(), exclude_if=lambda value: not value)
+    reputation_no_record: tuple[str, ...] = Field(default=(), exclude_if=lambda value: not value)
+    # Whether a registry answered the ASN question and named none, or referred
+    # to a registry that is not asked (``asn`` is then absent for good, and not
+    # asked for again).
+    asn_asked: bool = Field(default=False, exclude_if=lambda value: not value)
     # Whether the sandbox saw the sample's own process tree reach this address:
     # ``True`` when a flow to it came from the sample or a process it started,
     # ``False`` when every flow the report attributes came from another
@@ -2035,6 +2050,9 @@ class ClaimNotDiscussed(BaseModel):
     # The first round whose revision carried the claim forward unwritten
     # (``ClaimEvidence.carried_since_round``), or ``None``.
     carried_since_round: int | None = None
+    # The later wording of it that stands beside it (``ClaimEvidence.carried_beside``).
+    # Left out of the serialised row when empty.
+    carried_beside: str = Field(default="", exclude_if=lambda value: not value)
     # Every technique id the claim names, in its order: a claim mapped to
     # several techniques is one row with all of them.
     technique_ids: list[str] = Field(default_factory=list)

@@ -87,8 +87,18 @@ class TestEveryFormOfARangeOrAListNamesEachClaim:
         assert _named(line) == {"static": [5]}
         assert read_claim_references([line], PARTICIPANTS).unplaced == ()
 
-    def test_a_claim_said_again_for_another_analyst_is_not_given_to_the_first(self) -> None:
-        line = f"{STATIC} STATIC ANALYST claim 3 and claim 4 of the dynamic analyst. {BLOCKS}"
+    @pytest.mark.parametrize("other", ["claim 4 of the dynamic analyst", "DYNAMIC claim 4"])
+    def test_a_claim_said_again_for_another_analyst_is_not_given_to_the_first(
+        self, other: str
+    ) -> None:
+        """It is the other analyst's, whom the line's field does not ask."""
+        line = f"{STATIC} STATIC ANALYST claim 3 and {other}. {BLOCKS}"
+
+        assert _named(line) == {"static": [3]}
+        assert read_claim_references([line], PARTICIPANTS).unplaced == ()
+
+    def test_a_claim_of_nobody_in_the_debate_is_said_to_be_unread(self) -> None:
+        line = f"{STATIC} STATIC ANALYST claim 3 and claim 4 of the network analyst. {BLOCKS}"
 
         refs = read_claim_references([line], PARTICIPANTS)
 

@@ -23,6 +23,7 @@ from malspark.pipeline.outcome import (
     nothing_was_analysed,
     verdict_for_run,
 )
+from malspark.schemas.evidence import build_entry
 from malspark.schemas.isr_models import AgentISR, ClaimEvidence
 
 
@@ -35,6 +36,21 @@ def _isr(claims: int = 1) -> AgentISR:
             for n in range(claims)
         ],
     )
+
+
+def _entry(**over: Any) -> Any:
+    """A tool's answer to a call the static analyst asked for."""
+    fields = {
+        "entry_id": "ev_0001",
+        "seq": 1,
+        "agent": "static",
+        "tool": "strings",
+        "args": {},
+        "server": "analysis",
+        "output": "three strings",
+        "stage": "analysis",
+    }
+    return build_entry(**{**fields, **over})
 
 
 class TestAnEmptyRunIsNeverBenign:
@@ -54,7 +70,7 @@ class TestAnEmptyRunIsNeverBenign:
 
     def test_a_tool_call_is_enough_on_its_own(self) -> None:
         decision, reason = verdict_for_run(
-            "Benign", evidence_entries=[object()], isr_reports={"static": _isr(claims=0)}
+            "Benign", evidence_entries=[_entry()], isr_reports={"static": _isr(claims=0)}
         )
 
         assert (decision, reason) == ("Benign", "")
@@ -66,8 +82,47 @@ class TestAnEmptyRunIsNeverBenign:
     def test_the_two_signals_are_read_together(self) -> None:
         assert nothing_was_analysed([], {}) is True
         assert nothing_was_analysed([], {"static": _isr(claims=0)}) is True
-        assert nothing_was_analysed([object()], {}) is False
+        assert nothing_was_analysed([_entry()], {}) is False
         assert nothing_was_analysed([], {"static": _isr()}) is False
+
+
+class TestWhatCountsAsAnExamination:
+    """The platform opens every run itself; that alone examined nothing."""
+
+    @pytest.mark.parametrize(
+        "entry",
+        [
+            _entry(agent="pipeline", stage="triage_pack"),
+            _entry(ok=False, error="the server went away"),
+            _entry(output='{"error": "no such file"}'),
+            _entry(ok=False, ran=False, error="not run: the budget was spent"),
+        ],
+        ids=["the platform's own step", "a failed call", "an answer that says so", "not run"],
+    )
+    def test_a_benign_over_it_is_inconclusive(self, entry: Any) -> None:
+        decision, reason = verdict_for_run("Benign", evidence_entries=[entry], isr_reports={})
+
+        assert (decision, reason) == ("Suspicious", INCONCLUSIVE_REASON)
+        assert nothing_was_analysed([entry, _entry(entry_id="ev_0002", seq=2)], {}) is False
+
+    @staticmethod
+    def _served_again(**holder: Any) -> list[Any]:
+        """An answer the platform filed, and the note an agent got for asking for it again."""
+        return [
+            _entry(agent="pipeline", stage="triage_pack", **holder),
+            _entry(
+                entry_id="ev_0002",
+                seq=2,
+                output="Answered before as ev_0001.",
+                repeated_of="ev_0001",
+            ),
+        ]
+
+    def test_an_answer_served_again_is_judged_by_the_entry_that_holds_it(self) -> None:
+        failed = self._served_again(output='{"error": "no such file"}')
+
+        assert nothing_was_analysed(failed, {}) is True
+        assert nothing_was_analysed(self._served_again(), {}) is False
 
 
 class TestARunWithNoAnalysisAtAll:

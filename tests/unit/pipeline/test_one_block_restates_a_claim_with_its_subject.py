@@ -205,8 +205,19 @@ class TestAClaimWithNoAddress:
 
         assert merge.replaced == (2,) and _carried(merge) == [1]
 
-    def test_one_block_with_half_its_values_restates_it(self) -> None:
+    def test_one_block_with_half_its_names_leaves_it_beside_that_block(self) -> None:
         answer = _block('The group "Littlehw" and the campaign "qx7camp" are set.') + GATE_HELPERS
+
+        merge = merge_revision(_isr(_block(self.CONFIG) + _block(GATE)), _isr(answer), answer, 1)
+
+        assert merge.replaced == () and _carried(merge) == [1, 2]
+        assert [(n, a) for n, _s, _k, a in merge.beside] == [(1, ("b77x",))]
+
+    def test_one_block_with_all_its_names_restates_it(self) -> None:
+        answer = (
+            _block('Group "Littlehw", campaign "qx7camp" and build "b77x" are the configuration.')
+            + GATE_HELPERS
+        )
 
         merge = merge_revision(_isr(_block(self.CONFIG) + _block(GATE)), _isr(answer), answer, 1)
 
@@ -295,13 +306,14 @@ class TestAClaimCarriedBesideItsRestatementIsMarked:
         carried = merge.merged.claims[0]
         assert carried.carried_since_round == 2
         assert carried_note(carried) == (
-            "carried forward beside claim 3 of the answer the round-2 revision left in force, "
-            "which states it again without 0x1030"
+            "carried forward: the analyst's later wording is claim 3 of the answer the round-2 "
+            "revision left in force; this earlier one names 0x1030 instead and was not withdrawn"
         )
         assert (
             "Claim 1 of the static analyst's answer in force (\"0x405000 runs net view through "
-            '0x1030 into net_view.") is carried beside claim 3 of the answer the round-2 '
-            "revision left in force, which states it again without 0x1030."
+            "0x1030 into net_view.\") is carried forward: the analyst's later wording is claim 3 "
+            "of the answer the round-2 revision left in force; this earlier one names 0x1030 "
+            "instead and was not withdrawn."
         ) in merge.sentences("static", 2)
 
     def test_a_changed_constant_is_read_as_an_address_and_the_claim_is_marked(self) -> None:
@@ -329,23 +341,40 @@ class TestAClaimCarriedBesideItsRestatementIsMarked:
 
         assert merge.replaced == (1,) and merge.beside == ()
 
-    def test_a_later_merge_that_carries_it_unwritten_drops_the_mark(self) -> None:
+    def test_the_mark_stays_with_the_new_number_while_both_claims_stand(self) -> None:
         # The mark names a claim by its number in one merged answer; the next
-        # merge numbers anew, so it says only what that merge read.
+        # merge numbers anew, and the two are still one claim in two versions.
         corrected = "0x405000 runs net view through 0x1034 into net_view."
         answer = _block(corrected, "T1018") + _block(GATE_AGAIN)
         first = merge_revision(
             _isr(_block(self.NET_VIEW, "T1018") + _block(GATE)), _isr(answer), answer, 1
         ).merged
         added = "0x409000 enumerates the running processes with a snapshot."
-        later = _block(added)
+        later = _block(added) + "WITHDRAW CLAIM 2: the gate is another routine's.\n"
+
+        merge = merge_revision(first, _isr(later), later, 2)
+
+        assert merge.merged is not None
+        assert [c.claim for c in merge.merged.claims] == [self.NET_VIEW, corrected, added]
+        # No row again: this revision put nothing beside a claim.
+        assert merge.beside == ()
+        carried = merge.merged.claims[0]
+        assert carried.carried_beside.startswith("claim 2 of the answer the round-2 revision ")
+        assert carried.carried_since_round == 1
+
+    def test_the_mark_goes_with_the_later_wording(self) -> None:
+        corrected = "0x405000 runs net view through 0x1034 into net_view."
+        answer = _block(corrected, "T1018") + _block(GATE_AGAIN)
+        first = merge_revision(
+            _isr(_block(self.NET_VIEW, "T1018") + _block(GATE)), _isr(answer), answer, 1
+        ).merged
+        later = "WITHDRAW CLAIM 3: the helper was misread.\n"
 
         merge = merge_revision(first, _isr(later), later, 2)
 
         assert merge.merged is not None and merge.beside == ()
-        carried = merge.merged.claims[0]
-        assert carried.claim == self.NET_VIEW and carried.carried_beside == ""
-        assert carried.carried_since_round == 1
+        assert [c.claim for c in merge.merged.claims] == [self.NET_VIEW, GATE_AGAIN]
+        assert merge.merged.claims[0].carried_beside == ""
 
 
 class TestTheRecordOfDroppedClaims:

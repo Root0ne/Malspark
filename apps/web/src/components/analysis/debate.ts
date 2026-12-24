@@ -322,6 +322,7 @@ const ENDINGS: Record<string, string> = {
   carried_without_new_evidence: "Every remaining blocking line was raised again a second time with no new evidence, so it was left open",
   reworded: "The last revisions only reworded the claims in force",
   ledger_stated: "Every remaining blocking line stated only counts the ledger already states",
+  spend_ceiling: "The job's spend ceiling was reached, so no further round was held",
   not_applicable: "No agreement was measured: fewer than two analysts produced claims, or the debate did not run",
 };
 

@@ -5,6 +5,8 @@ string sweep, host reader, publish checks and defanger made of it, recorded
 from dev's code: a host written after a kernel object's namespace, a host at
 the end of an ordinary path, and a two-label name under a multipart second
 level (``co.com``, ``in.com``) are read, asked about and defanged as before.
+The sweep's own answer also holds a host that a sentence's full stop ends, which
+the host reader always had.
 """
 
 from __future__ import annotations
@@ -49,7 +51,7 @@ DEV = [
     ),
     (
         "Block the host AppData\\Local\\c2.example.com.",
-        [],
+        ["c2.example.com"],
         [("domain", "c2.example.com")],
         ["c2.example.com"],
         1,

@@ -205,6 +205,17 @@ class YaraMatch:
 # ---------------------------------------------------------------------------
 
 
+def literal_expression(pattern: str) -> str:
+    """The expression the fallback searches a rule's string with, in both forms the engine reads.
+
+    As written and with a zero byte after each of its bytes, which is how a
+    program calling the wide Windows APIs holds it. The text it is searched in
+    is the file's bytes decoded as UTF-8.
+    """
+    wide = b"".join(bytes((byte, 0)) for byte in pattern.encode("utf-8"))
+    return f"{re.escape(pattern)}|{re.escape(wide.decode('utf-8', 'surrogateescape'))}"
+
+
 def _pattern_of(rule: Any, identifier: str) -> str | None:
     """The rule's own text for a compiled string identifier, or ``None``.
 
@@ -262,11 +273,11 @@ class YaraLayer:
         else:
             # No yara-python: build the regex fallback so scanning still works.
             self._compiled = {
-                rule.id: [re.compile(re.escape(p), re.IGNORECASE) for p in rule.patterns]
+                rule.id: [re.compile(literal_expression(p), re.IGNORECASE) for p in rule.patterns]
                 for rule in rules
             }
             self._compiled_all_of = {
-                rule.id: [re.compile(re.escape(p), re.IGNORECASE) for p in rule.all_of]
+                rule.id: [re.compile(literal_expression(p), re.IGNORECASE) for p in rule.all_of]
                 for rule in rules
             }
             if rules:
@@ -365,7 +376,8 @@ class YaraLayer:
         """Compile YAML pattern rules into a yara.Rules object.
 
         Translates each YaraTTPRule into a YARA rule string and compiles
-        the combined source. Returns None if compilation fails.
+        the combined source. Each string is looked for in its ASCII and its
+        UTF-16LE form. Returns None if compilation fails.
         """
         if yara is None:
             return None, {}
@@ -386,12 +398,12 @@ class YaraLayer:
             yara_id = _yara_safe_id(rule.id)
             _id_map[yara_id] = rule.id
             strings_block = "\n".join(
-                f'        ${i} = "{_escape_yara_string(p)}" nocase'
+                f'        ${i} = "{_escape_yara_string(p)}" ascii wide nocase'
                 for i, p in enumerate(rule.patterns)
             )
             if rule.all_of:
                 together = "\n".join(
-                    f'        $a{i} = "{_escape_yara_string(p)}" nocase'
+                    f'        $a{i} = "{_escape_yara_string(p)}" ascii wide nocase'
                     for i, p in enumerate(rule.all_of)
                 )
                 strings_block = f"{strings_block}\n{together}" if strings_block else together
@@ -474,7 +486,7 @@ class YaraLayer:
         compiled = index.get(rule.id)
         if compiled is None:
             strings = rule.all_of if group else rule.patterns
-            compiled = [re.compile(re.escape(p), re.IGNORECASE) for p in strings]
+            compiled = [re.compile(literal_expression(p), re.IGNORECASE) for p in strings]
             index[rule.id] = compiled
         return compiled
 
@@ -620,7 +632,8 @@ class YaraLayer:
             return matches
 
         # Fallback: regex-based string matching. Decode the bytes leniently so
-        # ASCII API names / string IOCs embedded in the binary still match.
+        # API names / string IOCs embedded in the binary still match, in ASCII
+        # and in UTF-16LE.
         text = data_bytes.decode("utf-8", errors="replace")
         regex_matches: list[YaraMatch] = []
 

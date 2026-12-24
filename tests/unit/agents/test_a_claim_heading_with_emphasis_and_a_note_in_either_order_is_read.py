@@ -50,7 +50,7 @@ from malspark.agents.repeat_watch import ClaimRepeatReader
 from malspark.pipeline.retry_merge import read_withdrawals
 from malspark.pipeline.validation import analyst_cut_violation
 from tests.claim_block_counts import begun_and_distinct
-from tests.linear_cost import assert_scales, assert_under, cpu_seconds
+from tests.linear_cost import assert_scales_grown, assert_under
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "claims"
 
@@ -549,17 +549,6 @@ _READERS = {
 }
 
 
-def _small_size(shape: str, read: Any) -> int:
-    """The line length whose read takes a few milliseconds, so a ratio can be read from it."""
-    size = 20_000
-    while size < 4_000_000:
-        text = _hostile(shape, size)
-        if cpu_seconds(lambda text=text: read(text)) >= 0.004:
-            break
-        size *= 2
-    return size
-
-
 class TestTheCostStaysLinear:
     @pytest.mark.parametrize("shape", sorted(_HOSTILE_PARTS))
     @pytest.mark.parametrize("reader", sorted(_READERS))
@@ -582,5 +571,8 @@ class TestTheCostStaysLinear:
         self, shape: str, reader: str
     ) -> None:
         read = _READERS[reader]
-        small = _small_size(shape, read)
-        assert_scales(lambda size: _hostile(shape, size), small, read, factor=4)
+        # A reader that stops at the line's first characters is not given a
+        # longer one than this: it reads that one as often as it takes.
+        assert_scales_grown(
+            lambda size: _hostile(shape, size), 20_000, read, most=2_560_000, factor=4
+        )

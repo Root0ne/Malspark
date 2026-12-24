@@ -20,6 +20,7 @@ import { ScrollToAnchor } from "./ReportGate";
 import SafeMarkdown from "./SafeMarkdown";
 import { reportAbsence } from "./reportAbsence";
 import { FOLLOW_UP_EVENT, canAskFollowUp, followUpRows } from "./followUps";
+import { signedWords } from "./identitySection";
 import { indicatorRows } from "./indicators";
 import { keyFindings, noSummaryReason, outcomeLine, questionAnswers } from "./reportProse";
 import {
@@ -591,7 +592,7 @@ function FileFacts({ mr }: { mr: MalwareReport }) {
     ["Size", id.file_size_bytes > 0 ? `${formatBytes(id.file_size_bytes)} (${id.file_size_bytes.toLocaleString("en-US")} bytes)` : ""],
     ["MIME type", id.mime_type ?? ""],
     ["Compiled", formatCompileTime(id.compile_timestamp)],
-    ["Signed", id.signing ? (id.signing.is_signed ? id.signing.signer_subject || "Yes" : "No") : ""],
+    ["Signed", id.signing ? signedWords(id.signing) : ""],
     ["Export name", id.export_name ?? ""],
     ["Internal name", id.internal_name ?? ""],
     ["Compiler", id.language_or_compiler ?? ""],

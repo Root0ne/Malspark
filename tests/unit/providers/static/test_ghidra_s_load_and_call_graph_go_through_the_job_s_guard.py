@@ -43,6 +43,7 @@ class _Ghidra:
         self.sent: list[str] = []
         self.fail = False
         self.status = 200
+        self.graph = "entry -> CreateProcessA\n"
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         self.sent.append(request.url.path)
@@ -54,7 +55,7 @@ class _Ghidra:
         if path == "/load_program":
             return httpx.Response(200, text=LOADED)
         if path == "/get_full_call_graph":
-            return httpx.Response(200, text="entry -> CreateProcessA\n")
+            return httpx.Response(200, text=self.graph)
         return httpx.Response(200, text=json.dumps({"success": True, "program": "s.exe"}))
 
 
@@ -345,6 +346,19 @@ class TestTheCallGraph:
         graph = provider.call_graph(HELD)
         assert graph is not None
         assert ghidra.sent == ["/get_full_call_graph"]
+
+    def test_an_error_answered_with_status_200_is_no_graph(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An empty graph says that no function reaches a sensitive sink."""
+        provider, ghidra = self._opened(monkeypatch)
+        ghidra.graph = json.dumps({"error": "No program loaded."})
+        with pytest.raises(Exception, match="No program loaded"):
+            provider.call_graph(HELD)
+        assert provider.priority_functions(HELD) is None
+        ghidra.graph = ""
+        graph = provider.call_graph(HELD)
+        assert graph is not None and not graph.callees
 
     def test_a_resting_ghidra_skips_the_pre_pass_and_says_why(
         self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture

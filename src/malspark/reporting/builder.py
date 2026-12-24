@@ -70,6 +70,7 @@ from malspark.reporting.technique_evidence import (
     technique_sandbox_items,
 )
 from malspark.schemas.judgement import SEVERITY_RATINGS
+from malspark.tools.strings import URL_MAY_END_EARLIER
 
 if TYPE_CHECKING:
     from malspark.reporting.detection_signatures import OwnSample
@@ -1942,7 +1943,8 @@ def _ioc_count(report: MalwareReport) -> int:
     Also count network IOCs recovered from static
     strings (``static.interesting_strings`` with kind domain/ip/url), so a
     hard-coded C2 domain like ``888kafa.com`` is no longer reported as "0
-    domains" just because the sandbox never observed it on the wire.
+    domains" just because the sandbox never observed it on the wire. A URL
+    given in two readings is counted once.
     """
     total = 0
     if report.network is not None:
@@ -1952,5 +1954,6 @@ def _ioc_count(report: MalwareReport) -> int:
             1
             for s in report.static.interesting_strings
             if getattr(s, "kind", None) in {"domain", "ip", "url"}
+            and s.notes != URL_MAY_END_EARLIER
         )
     return total

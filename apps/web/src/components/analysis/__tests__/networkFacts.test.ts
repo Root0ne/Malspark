@@ -3,7 +3,14 @@ import { describe, expect, it } from "vitest";
 import type { MalwareReport, NetworkDomain, NetworkIOCs, NetworkIP } from "@/types/malware-report";
 import { relatedFindings } from "../iocList";
 import { domainFacts, endpointCounts, formValues, ipFacts, networkCounts, valueKey } from "../networkFacts";
-import { hostLabel, hostReading, hostRows, hostSuspicious } from "../networkView";
+import {
+  hostLabel,
+  hostNotAnswered,
+  hostReading,
+  hostRows,
+  hostSuspicious,
+  hostWithoutReputation,
+} from "../networkView";
 
 function ip(over: Partial<NetworkIP> = {}): NetworkIP {
   return {
@@ -185,5 +192,34 @@ describe("a row of the sample's strings the API serves as its form (T-778)", () 
       ["Domain", true],
     ]);
     expect(networkCounts(dotted)).toEqual({ domains: 2, ips: 0, urls: 0, suspicious: 1 });
+  });
+});
+
+describe("the reputation sources that did not answer about a host", () => {
+  it("names them for both kinds, and none on a row that states none", () => {
+    const net = {
+      domains: [domain({ reputation_not_answered: ["first", "second"] })],
+      ips: [ip({ reputation_not_answered: ["first"] }), ip({ address: "203.0.113.8" })],
+    } as unknown as NetworkIOCs;
+    const named = Object.fromEntries(hostRows(net).map((row) => [row.host, hostNotAnswered(row)]));
+    expect(named).toEqual({ "c2.example": ["first", "second"], "203.0.113.7": ["first"], "203.0.113.8": [] });
+  });
+});
+
+describe("a host no source gave a reputation record for", () => {
+  const words = (over: Partial<NetworkIP>) => {
+    const [row] = hostRows({ domains: [], ips: [ip(over)] } as unknown as NetworkIOCs);
+    return hostWithoutReputation(row);
+  };
+
+  it("names the sources that hold none and those that did not answer", () => {
+    expect(words({ reputation_no_record: ["first"] })).toBe("No record: first");
+    expect(words({ reputation_no_record: ["first"], reputation_not_answered: ["second"] })).toBe(
+      "No record: first; second did not answer",
+    );
+  });
+
+  it("says it was not looked up where the row names no source", () => {
+    expect(words({})).toBe("Not looked up");
   });
 });

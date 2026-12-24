@@ -58,7 +58,8 @@ SCAN_RULE = (
     "value by value, each little-endian anywhere in the file, and the round-constant sets "
     "also whole; a set of several values is found when at least two of its distinct values "
     "stand in the file and lone when exactly one does; sets that share values are named only by "
-    "a value that tells them apart, standing within 64 bytes of the shared ones"
+    "a value that tells them apart, standing within 64 bytes of the shared ones; values that "
+    "several algorithms publish name every one of them"
 )
 
 TABLE = "table"
@@ -89,6 +90,12 @@ class ConstantSet:
     requires: tuple[Any, ...] = ()
     # A set whose values are all in another set, dropped when that one is found.
     yields_to: str = ""
+    # Other algorithms that publish values of this set, each with those values:
+    # the ones whose values hold all that were found are named beside it
+    # (``_sharing``), unless a set of ``told_by`` was found too and its values
+    # are not theirs.
+    published_by: tuple[tuple[str, tuple[int, ...]], ...] = ()
+    told_by: tuple[str, ...] = ()
     # The capa namespaces (last segment) that name the same algorithm.
     capa: tuple[str, ...] = ()
 
@@ -220,6 +227,9 @@ def catalogue() -> tuple[ConstantSet, ...]:
     md5_t = tuple(int(abs(math.sin(i + 1)) * 2**32) & 0xFFFFFFFF for i in range(64))
     md5_init = (0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476)
     sha1_k = tuple(math.isqrt(n << 60) & 0xFFFFFFFF for n in (2, 3, 5, 10))
+    sha256_init = tuple(_fraction_of_root(p, 32, cube=False) for p in primes[:8])
+    sha224_init = tuple(value & 0xFFFFFFFF for value in sha384_init)
+    sha1_init = (*md5_init, 0xC3D2E1F0)
     return (
         ConstantSet(
             "aes_sbox", "AES", "forward substitution box", TABLE, 1, aes["sbox"], capa=("aes",)
@@ -262,6 +272,8 @@ def catalogue() -> tuple[ConstantSet, ...]:
             halves_of="sha512_k",
             half="high",
             family="SHA-2 family",
+            published_by=(("SHA-224", sha256_k),),
+            told_by=("sha256_init",),
             capa=("sha256",),
         ),
         ConstantSet(
@@ -270,10 +282,12 @@ def catalogue() -> tuple[ConstantSet, ...]:
             "initial hash values",
             VALUES,
             4,
-            tuple(_fraction_of_root(p, 32, cube=False) for p in primes[:8]),
+            sha256_init,
             halves_of="sha512_init",
             half="high",
             family="SHA-2 family",
+            published_by=tuple((name, sha256_init) for name in ("BLAKE-256", "BLAKE2s", "BLAKE3")),
+            told_by=("sha256_k",),
             capa=("sha256",),
         ),
         ConstantSet(
@@ -282,10 +296,12 @@ def catalogue() -> tuple[ConstantSet, ...]:
             "initial hash values",
             VALUES,
             4,
-            tuple(value & 0xFFFFFFFF for value in sha384_init),
+            sha224_init,
             halves_of="sha384_init",
             half="low",
             family="SHA-2 family",
+            published_by=(("BLAKE-224", sha224_init),),
+            told_by=("sha256_k",),
             capa=("sha224",),
         ),
         ConstantSet(
@@ -296,6 +312,8 @@ def catalogue() -> tuple[ConstantSet, ...]:
             8,
             sha512_k,
             also_whole=True,
+            published_by=(("SHA-384", sha512_k),),
+            told_by=("sha512_init",),
             capa=("sha512", "sha384"),
         ),
         ConstantSet(
@@ -305,6 +323,8 @@ def catalogue() -> tuple[ConstantSet, ...]:
             VALUES,
             8,
             sha512_init,
+            published_by=(("BLAKE-512", sha512_init), ("BLAKE2b", sha512_init)),
+            told_by=("sha512_k",),
             capa=("sha512",),
         ),
         ConstantSet(
@@ -314,6 +334,8 @@ def catalogue() -> tuple[ConstantSet, ...]:
             VALUES,
             8,
             sha384_init,
+            published_by=(("BLAKE-384", sha384_init),),
+            told_by=("sha512_k",),
             capa=("sha384",),
         ),
         ConstantSet("md5_t", "MD5", "sine table", VALUES, 4, md5_t, also_whole=True, capa=("md5",)),
@@ -325,6 +347,8 @@ def catalogue() -> tuple[ConstantSet, ...]:
             4,
             md5_init,
             yields_to="sha1_init",
+            published_by=(("MD4", md5_init), ("RIPEMD-160", md5_init)),
+            told_by=("md5_t",),
             capa=("md5", "sha1"),
         ),
         ConstantSet(
@@ -333,11 +357,24 @@ def catalogue() -> tuple[ConstantSet, ...]:
             "initial hash values",
             VALUES,
             4,
-            (*md5_init, 0xC3D2E1F0),
+            sha1_init,
             requires=(0xC3D2E1F0,),
+            published_by=(("RIPEMD-160", sha1_init),),
+            told_by=("sha1_k",),
             capa=("sha1",),
         ),
-        ConstantSet("sha1_k", "SHA-1", "round constants", VALUES, 4, sha1_k, capa=("sha1",)),
+        # The fourth, the root of ten, is SHA-1's alone.
+        ConstantSet(
+            "sha1_k",
+            "SHA-1",
+            "round constants",
+            VALUES,
+            4,
+            sha1_k,
+            published_by=(("MD4", sha1_k[:2]), ("RIPEMD-160", sha1_k[:3])),
+            told_by=("sha1_init",),
+            capa=("sha1",),
+        ),
         ConstantSet(
             "golden_ratio",
             "golden-ratio constant",
@@ -633,6 +670,28 @@ def _required_beside(entry: ConstantSet, offsets: dict[Any, Any]) -> bool:
     return False
 
 
+def _sharing(
+    entry: ConstantSet, sets: dict[str, ConstantSet], standing: dict[str, set[Any]]
+) -> list[str]:
+    """The other algorithms that publish every value of ``entry`` found, and nothing rules out.
+
+    ``standing`` is the values found of each set found. SHA-1's initial values
+    are RIPEMD-160's as well; its round constants found beside them rule
+    RIPEMD-160 out where they hold the one only SHA-1 publishes.
+    """
+
+    def publishing(one: ConstantSet) -> list[str]:
+        values = standing.get(one.id, set())
+        return [name for name, published in one.published_by if values <= set(published)]
+
+    names = publishing(entry)
+    for other in entry.told_by:
+        if other in standing:
+            also = publishing(sets[other])
+            names = [name for name in names if name in also]
+    return names
+
+
 def _row(entry: ConstantSet, **found: Any) -> dict[str, Any]:
     return {
         "id": entry.id,
@@ -679,6 +738,7 @@ def find_crypto_constants(
 
     found: list[dict[str, Any]] = []
     lone: list[dict[str, Any]] = []
+    standing_of: dict[str, set[Any]] = {}
     for entry in catalogue():
         if entry.kind == TABLE:
             whole = _table_offsets(entry, data)
@@ -707,6 +767,7 @@ def find_crypto_constants(
                 values.append({"value": said, "places": places.listed(offsets[value])})
         row = _row(entry, matched=len(values), values=values)
         row["algorithm"] = algorithm
+        standing_of[entry.id] = set(offsets)
         if algorithm != entry.algorithm:
             row["shared_with"] = sets[entry.halves_of].algorithm
         if whole:
@@ -717,6 +778,16 @@ def find_crypto_constants(
             lone.append(row)
     named = {row["id"] for row in found}
     found = [row for row in found if sets[row["id"]].yields_to not in named]
+    found_values = {name: values for name, values in standing_of.items() if name in named}
+    for row in (*found, *lone):
+        entry = sets[row["id"]]
+        # A family named for its halves says already that its members share them.
+        if row["algorithm"] == entry.algorithm:
+            held = {**found_values, entry.id: standing_of.get(entry.id, set())}
+            sharing = _sharing(entry, sets, held)
+            if sharing:
+                row["algorithm"] = ", ".join([entry.algorithm, *sharing])
+                row["published_by_all"] = [entry.algorithm, *sharing]
 
     answer: dict[str, Any] = {
         "tool": TOOL,

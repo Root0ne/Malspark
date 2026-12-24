@@ -63,8 +63,11 @@ Two producers use it:
   the claims changed alone (`ANALYST_FEEDBACK_CLOSING_BY_NUMBER`, below). The retry's text is logged at debug, and its claim
   count beside the first answer's, with which one was kept, goes on the loop's
   budget record (`validation_retry`). A retry's findings block travels on the
-  retry's own ISR: findings and artifacts follow the answer that is kept, and a
-  discarded retry takes its findings with it. Tool-call markup is left out of
+  retry's own ISR: findings follow the answer that is kept, and a
+  discarded retry takes its findings with it. The first answer's artifacts and
+  open questions that a kept retry does not write again are carried onto it; an
+  artifact of the same kind and value, or the same kind and label, is written again.
+  Tool-call markup is left out of
   the replay. With the consistency gate on, the answer is replayed whole and
   the question names the claims the gate set aside (`gate_removed_note`).
   A claim is stored whole, however long: a claim stored at 300 characters was
@@ -456,11 +459,19 @@ values does not fail `Bundle.model_validate` or cost the run every object it
 has. A value that is not text is stated and unrecognised like any other, shown
 back as its own compact JSON.
 
-Four rules follow from the statement:
+Five rules follow from the statement:
 
 * **Unstated is recorded, not guessed at.** A bundle whose field is absent is
   still read by its objects, for stored runs and for a model that omitted it,
   and `verdict.unstated` is fed back once and recorded when it survives. A
+  malware object reads as Malware, and an indicator, attack-pattern or
+  relationship alone as Suspicious; a set that holds none of them decides
+  nothing, and `INCONCLUSIVE_VERDICT` is published, never Benign. Both add a
+  degradation reason (`outcome.unstated_verdict_reason`). A verdict written at
+  the top of the answer, or on a line of its own in the text around the bundle
+  ("Final verdict: Malware"), is read into an assessment that states no readable
+  one, with a `verdict.assessment_relocated` row. An empty value or a null-like
+  word is no statement. A
   bundle this pipeline built out of text states its own verdict and is not
   asked for a second one.
 * **Unrecognised is asked about, and the objects stay out of it.** The run
@@ -471,6 +482,30 @@ Four rules follow from the statement:
   conflict rows are silent for that turn, and correctly: there is no stated
   verdict for them to disagree with, and they return the moment the retry
   states one.
+* **Of the judge's two answers one stands, by one table** (`answer_that_stands`).
+  A retry that is a whole bundle and states a readable verdict stands. One
+  that states none, or a word nobody can read, does not displace a verdict
+  the first answer states: a whole first bundle stands, and where the first
+  was no bundle its verdict is written into the retry's. A word written in
+  place of the whole assessment counts as one nobody can read; a number or
+  `true` there is no word. Only a first Benign gives way to such a word, unless
+  the word is Benign itself, and the retry's bundle is then read as if it were
+  the only answer. A retry that is no bundle (prose, cut or wrapped
+  JSON, JSON without `objects`) leaves a first bundle and its objects
+  standing: its verdict is written into one that states none, and it replaces
+  one that states a verdict only by an assessment it closed. Of two answers
+  that were no bundle the retry stands where its text states a verdict, else
+  the first if it states one. A verdict goes into the other bundle with the
+  assessment it stood in and a `verdict.assessment_relocated` row, and that
+  bundle's own confidence is dropped: it was given for no verdict or for
+  another word. A field of either assessment that could not be read keeps its
+  `verdict.assessment_unreadable` row only where the published bundle holds no
+  value for it, and a retry's own unreadable word
+  under the verdict put over it is recorded as `verdict.unrecognised`. Prose
+  states a verdict here only as a line of its own outside the JSON; "if the
+  verdict is malware" counts only where neither answer was a bundle. After a
+  retry that gave no answer the first stands, and one that was no bundle is
+  inconclusive where it states no verdict.
 * **The conflict check compares the statement with the rest.** The severity
   rating (Malware over Informational, Benign over High or Critical), the
   category (a Malware verdict whose category says the sample is legitimate),
@@ -535,7 +570,8 @@ The published confidence is `x_malspark_assessment.confidence`, the judge's own
 number for the verdict the judge itself stated, and nothing else. It is
 published only *with* such a verdict: on the two other paths the verdict is not
 the judge's, and the number is about something else. A recorded answer with
-no `verdict` field publishes its verdict from the objects with
+no `verdict` field publishes its verdict from the objects, or the inconclusive
+one where they decide none, with
 `verdict.unstated` and `overall_confidence` `None`. A verdict
 the judge stated and put no number on is published with `None` too and the
 header says "not assessed"; the analysts' mean is their confidence in their own claims and is

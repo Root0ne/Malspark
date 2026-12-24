@@ -28,7 +28,9 @@ block for an APK; `LC_CODE_SIGNATURE` for a Mach-O; and for anything else the
 fact that it has no signing scheme);
 the format tool the routed type selects (`pe_info`, `elf_info`, `macho_info`,
 `apk_info`, `document_info` or `archive_list`, which carry the section
-entropies, the packer signature hits and the import rows); the identification
+entropies, the packer signature hits and the import rows; a format none of them
+reads, such as a bare dex file, a RAR or a disc image, gets no such step, and
+the run says its container was not parsed); the identification
 servers' steps, each off (no call, no entry) while its server is not switched
 on: `die_scan` (Detect It Easy) on every sample, then `dotnet_types` (ILSpy)
 and `go_symbols` (GoReSym) where `die_scan`'s declared `name` value says .NET
@@ -52,7 +54,8 @@ routed format's own platform, and a format the catalogue has no block for —
 a Mach-O, an APK — is not asked, so it yields no profile and no rule hit)
 and `lolbin_lookup` over the sandbox's command lines; the sandbox
 projections at summary level (processes, network, signatures, dropped
-files, channels) and `pcap_summary` when a capture was fetched; one reputation
+files, channels; a part the report does not give is named as not given, never
+as none) and `pcap_summary` when a capture was fetched; one reputation
 lookup on the sha256 (the first enabled server's tool that declares
 `kind: reputation` and a hash argument, lowest declared rank first: with the
 shipped declarations `get_file_report` on `virustotal` when it is enabled,
@@ -146,7 +149,11 @@ tells them apart: MD5's initial values are SHA-1's first four, so a set needs
 SHA-1's fifth, within 64 bytes of them (found by bisecting the sorted places, so the check stays O(n log n) on any layout), to be SHA-1 and is otherwise the MD5/SHA-1 family; SHA-256's and
 SHA-224's values are halves of SHA-512's and SHA-384's, so a half that sits
 inside a 64-bit value found is that value's, and halves standing beside the
-other halves are the SHA-2 family. A set whose algorithm capa's rules name at
+other halves are the SHA-2 family. Values that several algorithms publish, and
+that nothing else in the file tells apart, name every one of them ("one of A, B, C"): the initial
+values of SHA-256 are also those of BLAKE2s and BLAKE3, and stand for SHA-256
+alone only where its round constants stand too; two of SHA-1's round constants
+are MD4's, and three are RIPEMD-160's. A set whose algorithm capa's rules name at
 the function its place stands in is said to agree with capa there, not
 repeated. Ghidra's own `detect_crypto_constants` answers "not yet implemented",
 so the platform scans itself; the analysis server serves the same function.
@@ -486,7 +493,10 @@ sections, imports and entry point (the `carved_path` alone in less room), and
 the models decide what to open next. The entry's evidence root is the start of
 the compressed data in the packed file; a call that reads the program by its
 `carved_path` is about that program, named by its digest and placed against
-its own section table.
+its own section table. The line calls it the program held in the file's UPX
+data, since that the data decodes does not show that the file runs it: the
+entry states where the packed file itself starts (`packed_entry`), and where
+that is outside the section of the data, the line says so.
 
 **A sandbox report is sections of items, each with an id a claim cites.**
 Where a sandbox produced a report, the pack's last entry is

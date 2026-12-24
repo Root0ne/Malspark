@@ -135,6 +135,7 @@ from malspark.reporting.models import (
     ProcessNode,
     RegistryMod,
     SandboxSignature,
+    SignatureInfo,
     TechnicalSubsection,
     is_open_question_section,
     outcome_words,
@@ -784,7 +785,7 @@ class MarkdownRenderer:
             lines.append(_row("Internal name", _code_span(ctx.plain(str(ident.internal_name)))))
         signing = ident.signing
         cited = f" ({ctx.value(signing.evidence_id)})" if signing.evidence_id else ""
-        lines.append(_row("Signed", f"{'yes' if signing.is_signed else 'no'}{cited}"))
+        lines.append(_row("Signed", f"{signed_words(signing)}{cited}"))
         if signing.signer_subject:
             lines.append(_row("Signer", ctx.value(signing.signer_subject)))
         if signing.signer_issuer:
@@ -5952,23 +5953,41 @@ def _analysed(stamp: Any) -> str:
 
 
 def _reputations(report: MalwareReport) -> dict[str, str]:
-    """A short reputation cell per network value the enrichment answered for.
+    """A short reputation cell per network value the enrichment asked about.
 
     The counts each record holds (:func:`_network_counts`). A report stored
     before the lookups' records (``reputation`` is ``None``) prints a cell as
     it was printed then (``core.legacy_reputation``) only where the value's
     record holds all of :data:`_NETWORK_COUNTS` as whole numbers, the record
     every such cell was printed from; any other record of such a report, one
-    a later enrichment wrote among them, is printed by its counts.
+    a later enrichment wrote among them, is printed by its counts. The sources
+    that were asked and did not answer are named in the cell, beside a record
+    of another source and where there is none; those that hold no record are
+    named where no source gave one.
     """
     out: dict[str, str] = {}
     net = report.network
     if net is None:
         return out
-    rows = [(d.fqdn, d.reputation) for d in net.domains] + [
-        (ip.address, ip.reputation) for ip in net.ips
+    rows = [
+        (d.fqdn, d.reputation, d.reputation_not_answered, d.reputation_no_record)
+        for d in net.domains
+    ] + [
+        (ip.address, ip.reputation, ip.reputation_not_answered, ip.reputation_no_record)
+        for ip in net.ips
     ]
-    for value, rep in rows:
+    for value, rep, silent, empty in rows:
+        key = value.strip().lower().rstrip(".")
+        unanswered = "; ".join(
+            f"{_inline_safe(name, pipes=False)} did not answer" for name in silent
+        )
+        nothing_held = (
+            ""
+            if isinstance(rep, dict) and rep.get("source")
+            else "; ".join(f"{_inline_safe(name, pipes=False)} holds no record" for name in empty)
+        )
+        if unanswered or nothing_held:
+            out[key] = "; ".join(part for part in (nothing_held, unanswered) if part)
         if not isinstance(rep, dict) or "malicious" not in rep:
             continue
         held = [_held_count(rep.get(k)) for k in _NETWORK_COUNTS]
@@ -5982,7 +6001,7 @@ def _reputations(report: MalwareReport) -> dict[str, str]:
             if not said:
                 continue
         said += _analysed(rep.get("last_analysis_date_unix"))
-        out[value.strip().lower().rstrip(".")] = said
+        out[key] = f"{said}; {unanswered}" if unanswered else said
     return out
 
 
@@ -6017,7 +6036,7 @@ def _title_heading(title: str) -> str:
 def _claims_not_discussed_lines(report: MalwareReport, ctx: _Context) -> list[str]:
     """The claims in force whose code the body does not name, each whole, with what it lacks."""
     from malspark.reporting.claim_coverage import COVERAGE_RULE, carried_sentence, claim_label
-    from malspark.schemas.isr_models import retry_added_marker
+    from malspark.schemas.isr_models import retry_added_marker, with_beside_note
 
     rows = list(getattr(report, "claims_not_discussed", None) or [])
     if not rows:
@@ -6026,18 +6045,27 @@ def _claims_not_discussed_lines(report: MalwareReport, ctx: _Context) -> list[st
     # A claim a revision carried forward unwritten is counted per analyst,
     # not listed: each is in the run summary and the evidence bundle.
     carried: dict[str, list[int]] = {}
+    earlier: dict[str, int] = {}
     listed = []
     for row in rows:
         since = getattr(row, "carried_since_round", None)
-        if isinstance(since, int) and not isinstance(since, bool):
+        # One a further turn left as it was (round 0) is listed: no revision
+        # passed over it.
+        if isinstance(since, int) and not isinstance(since, bool) and since > 0:
             carried.setdefault(row.agent, []).append(since)
+            earlier[row.agent] = earlier.get(row.agent, 0) + bool(row.carried_beside)
         else:
             listed.append(row)
     for agent, rounds in carried.items():
+        beside = (
+            f", {earlier[agent]} of them an earlier wording of a claim that stands beside it,"
+            if earlier[agent]
+            else ""
+        )
         lines.append(
             _item(
                 f"**{ctx.plain(agent)}**: {len(rounds)} claim{'s' if len(rounds) != 1 else ''} "
-                f"carried forward unwritten by a revision (from round {min(rounds)}) "
+                f"carried forward unwritten by a revision (from round {min(rounds)}){beside} "
                 f"{'is' if len(rounds) == 1 else 'are'} not discussed in the body; each is "
                 "listed in the evidence bundle."
             )
@@ -6046,7 +6074,8 @@ def _claims_not_discussed_lines(report: MalwareReport, ctx: _Context) -> list[st
         stated = (
             f"confidence {row.confidence:.2f}; " if isinstance(row.confidence, int | float) else ""
         )
-        evidence = f" Evidence: {row.evidence_ref}" if row.evidence_ref.strip() else ""
+        ref = with_beside_note(row.evidence_ref, row)
+        evidence = f" Evidence: {ref}" if ref.strip() else ""
         retried = getattr(row, "added_by_retry_in_round", None)
         added = f"{retry_added_marker(retried)}; " if isinstance(retried, int) else ""
         # A claim mapped to several techniques is one claim: its ids together.
@@ -8777,6 +8806,19 @@ def _truncate_escaped(text: str, length: int) -> str:
     if visible <= length or cut is None:
         return text
     return text[: _outside_marks(text, cut)] + "…"
+
+
+def signed_words(signing: SignatureInfo) -> str:
+    """What the "Signed" row says: a signature that is there is not one that was verified.
+
+    "no" is said only where the signing check's entry says it; without one
+    (``evidence_id``) nothing looked for a signature.
+    """
+    if not signing.is_signed:
+        return "no" if signing.evidence_id else "not checked"
+    if signing.signature_valid is None:
+        return "present, not verified"
+    return "yes" if signing.signature_valid else "present, does not verify"
 
 
 # A size a row states as text: a number written out, read as it is written.

@@ -52,3 +52,41 @@ def test_a_function_cited_twice_is_counted_once() -> None:
     assert "(2 functions reachable)" in violation.message
     assert violation.message.count("row holds") == 1
     assert " for function " in violation.message and " for functions " not in violation.message
+
+
+def test_a_value_called_by_the_function_after_it_is_that_function_s() -> None:
+    other_va = f"0x{BASE + OTHER:x}"
+    found = _check(
+        f"CreateMutexW is called by {MAIN_VA} and WriteProcessMemory is called by {other_va}."
+    )
+    assert found.violations == []
+    assert found.not_checked == [
+        f"claim 1: {fc.UNATTRIBUTED.format(value='CreateMutexW', where=fc.BEFORE_ANY_NAME)}",
+        f"claim 1: {fc.GIVEN_ELSEWHERE.format(value='WriteProcessMemory', address=other_va)}",
+    ]
+
+
+def test_a_value_the_cited_function_after_it_does_not_hold_is_asked() -> None:
+    other_va = f"0x{BASE + OTHER:x}"
+    found = _check(f"After {other_va}, SleepEx is called by the function at {MAIN_VA}.")
+    (violation,) = found.violations
+    assert f'names "SleepEx" for function {MAIN_VA}' in violation.message
+
+
+def test_a_value_either_function_may_own_is_nobody_s() -> None:
+    other_va = f"0x{BASE + OTHER:x}"
+    found = _check(f"{MAIN_VA} runs, while SleepEx and VirtualAlloc are called by {other_va}.")
+    assert found.violations == []
+    assert found.not_checked == [
+        f"claim 1: {fc.UNATTRIBUTED.format(value='SleepEx', where=fc.BETWEEN_TWO_NAMES)}",
+        f"claim 1: {fc.GIVEN_ELSEWHERE.format(value='VirtualAlloc', address=other_va)}",
+    ]
+
+
+def test_a_value_after_the_function_that_calls_it_is_read_as_before() -> None:
+    other_va = f"0x{BASE + OTHER:x}"
+    found = _check(f"{MAIN_VA} calls SleepEx and CreateMutexW is called by {other_va}.")
+    (violation,) = found.violations
+    assert (
+        '"SleepEx"' in violation.message and "CreateMutexW" not in violation.message.split("(")[2]
+    )

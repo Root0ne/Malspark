@@ -7,6 +7,8 @@ Decision priority (highest to lowest), in ``debate_route``:
   2. A mediation that failed, one whose mediator wrote no answer (empty, or
      cut at the output cap before any text), or consensus that does not
      apply — judge.
+     The job's spend ceiling, reached after a mediation measured an
+     agreement — judge (``spend_ceiling``), with the agreement as measured.
   3. Convergence — every revision of the round right before this mediation is
      the answer in force again, whitespace aside: another round would argue
      over the same answers. Judge.
@@ -170,6 +172,9 @@ REWORDED = "reworded"
 # Every blocking line of this mediation states only counts the ledger states,
 # and the analysts were told them by an earlier mediation.
 LEDGER_STATED = "ledger_stated"
+# The job's spend ceiling was reached before the debate's next mediation: no
+# further round is held, and the agreement stays as the last one measured it.
+SPEND_CEILING = "spend_ceiling"
 # Why a revision round opens.
 NO_CONSENSUS = "no_consensus"
 
@@ -439,6 +444,13 @@ def route_within_limit(
     if state.get("consensus_applicable") is False:
         say("Consensus not applicable at round %d. Proceeding to judge.", iteration)
         return "judge", NOT_APPLICABLE
+
+    # The job's spend ceiling kept the next mediation from being held. The
+    # agreement the last one measured stands in the state; only the reason the
+    # debate ended is the ceiling's.
+    if state.get("debate_ended_at_ceiling"):
+        say("The spend ceiling ended the debate at round %d. Proceeding to judge.", iteration)
+        return "judge", SPEND_CEILING
 
     # Every revision of the round before is the answer in force again,
     # whitespace aside: the answers the next mediation would read are the

@@ -17,6 +17,10 @@ it advertises, and its triage pack step runs.
 
 None of the programs runs the sample: each reads the file it is given.
 
+GoReSym 3.4.1 reads programs built with Go up to 1.26. For one built with a
+later release its tools answer `unsupported_format`, as they do for a file that
+is not Go and may for a packed one; the message names these possibilities.
+
 Detect It Easy names the Go compiler from its PE and ELF signatures and has
 none for Mach-O, so on a Mach-O sample the GoReSym steps run only where
 Detect It Easy's answer still names `Go`; otherwise each is a `not run:`

@@ -115,6 +115,25 @@ class TestTheHashRead:
         got = _fetch()
         assert got == [] and "HTTPStatusError" in got.unavailable
 
+    @pytest.mark.parametrize("answered_before", [0, 1])
+    def test_an_error_answered_with_status_200_is_no_empty_page(
+        self, monkeypatch: Any, answered_before: int
+    ) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/load_program":
+                return httpx.Response(200, text=LOADED)
+            if request.url.path == "/get_bulk_function_hashes":
+                if int(request.url.params["offset"]) >= answered_before:
+                    return httpx.Response(200, json={"error": "No program loaded."})
+                row = {"name": "f0", "hash": "h0", "instruction_count": 5}
+                return httpx.Response(200, json={"functions": [row]})
+            return httpx.Response(200, json={"success": True})
+
+        _mock(monkeypatch, handler)
+        got = _fetch()
+        assert len(got) == answered_before
+        assert "No program loaded." in (got.cut if answered_before else got.unavailable)
+
     def test_a_program_with_no_function_is_a_read_with_nothing_unread(
         self, monkeypatch: Any
     ) -> None:

@@ -52,7 +52,7 @@ def _entry_key(item: dict[str, Any]) -> tuple[str, str] | None:
     return str(where), str(item.get("hash") or "")
 
 
-def _step_refusal(response: Any) -> str | None:
+def step_refusal(response: Any) -> str | None:
     """Why a load-time step's answer is a refusal (a 4xx/5xx or an error body), else ``None``."""
     from malspark.providers.sample_open import is_refusal
 
@@ -224,11 +224,11 @@ def fetch_bulk_function_hashes(
                     switched = http.post(
                         f"{base}{SWITCH_PATH}", params={SWITCH_PARAM: name}, json={}
                     )
-                    refused = _step_refusal(switched)
+                    refused = step_refusal(switched)
                     step = "switch"
                     if refused is None:
                         analysed = http.post(f"{base}/run_analysis", json={})
-                        refused = _step_refusal(analysed)
+                        refused = step_refusal(analysed)
                         step = "run_analysis"
                 except ServerResting:
                     raise
@@ -294,6 +294,10 @@ def fetch_bulk_function_hashes(
                         params={"offset": offset, "limit": page_limit, **program},
                     )
                     resp.raise_for_status()
+                    refused = step_refusal(resp)
+                    if refused is not None:
+                        # An error answered with status 200 is no empty last page.
+                        raise RuntimeError(f"Ghidra refused the page: {refused}")
                     items = _extract_functions(resp.json() if resp.text.strip() else None)
                 except Exception as exc:
                     if not read_any:

@@ -52,7 +52,7 @@ def _domain_spans(text: str) -> list[tuple[int, int, str]]:
     found: list[tuple[int, int, str]] = []
     for match in S._DOMAIN_RE.finditer(text.encode("ascii", errors="ignore")):
         candidate = match.group().decode("ascii", errors="ignore")
-        if S._looks_like_domain(candidate):
+        if S._reads_as_domain(text, match.start(), match.end()):
             found.append((match.start(), match.end(), candidate))
     if all(found[index][1] <= found[index + 1][0] for index in range(len(found) - 1)):
         return found
@@ -68,16 +68,12 @@ def _hits(blob: bytes) -> Iterator[_Hit]:
             return base + span[0] * width, base + span[1] * width
 
         for match in S._URL_RE.finditer(encoded):
-            yield (
-                "url",
-                match.group().decode("ascii", errors="ignore"),
-                None,
-                0,
-                *at(match.span()),
-            )
+            for end, said in S.url_readings(match.group()):
+                value = match.group()[:end].decode("ascii", errors="ignore")
+                yield ("url", value, said, 0, *at((match.start(), match.start() + end)))
         for found in S._IP_RE.finditer(encoded):
             ip = found.group().decode("ascii", errors="ignore")
-            if S._is_meaningful_ip(ip) and not S._written_as_a_version(encoded, found.start()):
+            if S.address_reading(encoded, found.start(), ip) == "":
                 yield ("ip", ip, None, 0, *at(found.span()))
         for match in S._REG_RE.finditer(encoded):
             value = match.group().decode("ascii", errors="ignore")
@@ -86,13 +82,14 @@ def _hits(blob: bytes) -> Iterator[_Hit]:
             candidate = match.group().decode("ascii", errors="ignore")
             if S._looks_like_path(candidate):
                 yield ("path", candidate, None, 0, *at(match.span()))
-        for span in _email_spans(encoded):
+        named = S.without_url_users(encoded)
+        for span in _email_spans(named):
             value = encoded[span[0] : span[1]].decode("ascii", errors="ignore")
             yield ("email", value, None, 0, *at(span))
         for match in S._MUTEX_RE.finditer(encoded):
             value = match.group().decode("ascii", errors="ignore")
             yield ("mutex", value, None, 0, *at(match.span()))
-        for start, end, candidate in _domain_spans(text):
+        for start, end, candidate in _domain_spans(named.decode("ascii")):
             short = S.two_character_label_with_a_digit(candidate.split(".", 1)[0])
             floor = S._SHORT_RUN_LENGTH if short else 0
             yield ("domain", candidate, None, floor, *at((start, end)))

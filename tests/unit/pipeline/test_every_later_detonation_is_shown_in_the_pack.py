@@ -112,10 +112,16 @@ def test_the_room_is_shared_evenly_within_the_bound() -> None:
     assert len(later) <= 2000
     share = (2000 - 2) // 3
     parts = _by_detonation(later)
-    longest = max(len(line) for line in later.split("\n"))
+    whole = _by_detonation(_later(0)[1])
+    room = share
     for name, text in parts.items():
-        # Each takes no more than its share, and is no more than a line short of it.
-        assert share - longest <= len(text) <= share, (name, len(text), share)
+        # Each takes no more than its share and what the one before left of its own,
+        # and has no room for the next line it leaves out.
+        shown = [line for line in text.split("\n") if line.startswith("[ev_")]
+        entries = whole[name].split("\n")
+        assert shown == entries[: len(shown)] and len(shown) < len(entries), name
+        assert len(text) <= room <= len(text) + len(entries[len(shown)]), (name, len(text), room)
+        room = share + room - len(text)
 
 
 def test_a_detonation_that_needs_little_leaves_its_share_to_the_others() -> None:

@@ -39,6 +39,7 @@ from malspark.core.config import MEDIATOR_AGENT_NAME
 from malspark.core.rule_matches import is_rule_fact
 from malspark.core.token_ledger import CALL_PARTS
 from malspark.pipeline.mediation_models import (
+    AGREEMENT_UNREADABLE_NOTE,
     CONTRADICTIONS_BLOCK_MISSING_NOTE,
     CONTRADICTIONS_BLOCK_MIXED_NOTE,
     MEDIATOR_NO_ANSWER,
@@ -103,7 +104,7 @@ class NegotiationMetrics:
                              mediation_failed / not_mediated / not_revised /
                              no_contested_point / contested_points_unchanged /
                              carried_without_new_evidence / ledger_stated /
-                             reworded),
+                             reworded / spend_ceiling),
                              read
                              from the router's own rules
                              (``pipeline.routing.debate_route``).
@@ -210,6 +211,8 @@ VALIDATION_ANSWER_KEYS: tuple[str, ...] = (
     "retry_drops",
     "claims_unread_replaced",
     "retry_withdrawals",
+    "retry_withdrawals_set_aside",
+    "placeholder_claims",
 )
 
 
@@ -2633,8 +2636,15 @@ class RunSummaryBuilder:
                     if getattr(arg, "agent_name", "") == MEDIATOR_AGENT_NAME
                     and getattr(arg, "note", "")
                     and (
-                        getattr(arg, "note", "")
-                        in (CONTRADICTIONS_BLOCK_MISSING_NOTE, CONTRADICTIONS_BLOCK_MIXED_NOTE)
+                        # One argument may carry several of these sentences.
+                        any(
+                            sentence in str(getattr(arg, "note", ""))
+                            for sentence in (
+                                CONTRADICTIONS_BLOCK_MISSING_NOTE,
+                                CONTRADICTIONS_BLOCK_MIXED_NOTE,
+                                AGREEMENT_UNREADABLE_NOTE,
+                            )
+                        )
                         or getattr(arg, "status", "complete") == MEDIATOR_NO_ANSWER
                     )
                 )

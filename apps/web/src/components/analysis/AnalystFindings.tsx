@@ -2,7 +2,7 @@
 
 import { useId } from "react";
 
-import { retryAddedLabel } from "@/lib/conversation";
+import { carriedLabel, retryAddedLabel } from "@/lib/conversation";
 import { rosterNames } from "@/lib/rosterNames";
 import { useReport } from "./AnalysisContext";
 import ConfidenceMeter from "./ConfidenceMeter";
@@ -59,6 +59,9 @@ export default function AnalystFindings({ findings }: { findings: AnalystClaims[
                     )}
                     {Number.isInteger(c.added_by_retry_in_round) && (
                       <span>{retryAddedLabel(Number(c.added_by_retry_in_round))}</span>
+                    )}
+                    {carriedLabel(c) && (
+                      <span className="[overflow-wrap:anywhere]">{carriedLabel(c)}</span>
                     )}
                     {evidence && (
                       <span className="inline-flex min-w-0 flex-wrap items-center gap-1.5 [overflow-wrap:anywhere]">

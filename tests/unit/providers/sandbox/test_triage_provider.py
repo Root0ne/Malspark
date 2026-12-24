@@ -502,18 +502,19 @@ def test_a_traversal_shaped_task_id_is_sanitised_in_the_destination_path(tmp_pat
     assert ".." not in written.name
 
 
-def test_a_traversal_shaped_task_name_is_sanitised_in_the_request_url(tmp_path):
+def test_a_traversal_shaped_task_name_is_encoded_in_the_request_url(tmp_path):
+    """One segment holding the name as Triage wrote it: no character of it is a path step."""
     seen_paths: list[str] = []
     overview = {"tasks": [{"name": "../../secrets", "kind": "behavioral"}]}
 
     def handler(request):
-        seen_paths.append(request.url.path)
+        seen_paths.append(request.url.raw_path.decode())
         if request.url.path.endswith("overview.json"):
             return httpx.Response(200, json=overview)
         return httpx.Response(200, content=b"\xd4\xc3\xb2\xa1" + b"\x00" * 40)
 
     _provider(handler).fetch_pcap("s1", tmp_path)
-    assert not any("/../" in p or p.count("..") for p in seen_paths), seen_paths
+    assert seen_paths[-1].endswith("/samples/s1/..%2F..%2Fsecrets/dump.pcap"), seen_paths
 
 
 def test_no_behavioral_task_means_no_pcap_and_no_pcap_request(tmp_path):
@@ -891,7 +892,9 @@ def test_a_dropped_response_is_reconciled_against_the_owned_samples(tmp_path):
 
     provider = _provider(handler)
     provider._sleep = lambda _s: None
-    provider._now_utc = lambda: datetime(2026, 9, 7, 15, 15, 0, tzinfo=UTC)
+    # Posted at 15:13:20: the listed sample of 15:13:26 can be this submission,
+    # the one of 15:00 cannot.
+    provider._now_utc = lambda: datetime(2026, 9, 7, 15, 13, 20, tzinfo=UTC)
 
     assert provider.submit(path) == "260907-slyq5axxbt"
     assert len(posts) == 1, "a reconciled submission must not be posted twice"

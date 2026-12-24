@@ -321,12 +321,14 @@ class TestTheProviderStatesWhatItAsked:
         def dropped(request: httpx.Request) -> httpx.Response:
             raise httpx.RemoteProtocolError("dropped", request=request)
 
-        held = [{"id": SAMPLE_ID, "sha256": sha, "submitted": "2026-11-14T19:20:37Z"}]
+        # An id no other submission of this process was answered with.
+        own = f"{SAMPLE_ID}-own"
+        held = [{"id": own, "sha256": sha, "submitted": "2026-11-14T19:25:02Z"}]
         provider = self._provider(dropped, held, analysis_seconds=420)
-        assert provider.submit(path) == SAMPLE_ID
-        facts = stated_by(provider, provider.fetch(SAMPLE_ID)) or {}
+        assert provider.submit(path) == own
+        facts = stated_by(provider, provider.fetch(own)) or {}
         assert "requested_seconds" not in facts
-        row = _row(facts, task_id=SAMPLE_ID)
+        row = _row(facts, task_id=own)
         assert row["analysis_time"] == [
             {"task": "behavioral1", "requested_seconds": NR, "granted_seconds": 150},
             {"task": "behavioral2", "requested_seconds": NR, "granted_seconds": 150},

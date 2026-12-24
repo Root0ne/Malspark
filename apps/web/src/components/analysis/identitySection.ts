@@ -76,13 +76,15 @@ const SIGNING_FIELDS: ReadonlySet<string> = new Set(["authenticode", "apk", "mac
  */
 const TOOL_FIELDS: ReadonlySet<string> = new Set(["format", "applicable"]);
 
-/** The `k=v, k=v` prose a dict value is flattened into, back as pairs. */
+/** The `k=v, k=v` prose a dict value is flattened into, back as pairs. The
+ * first of a key stands: a fat Mach-O's own answer comes before its slices'. */
 function pairsOf(value: string): Map<string, string> {
   const pairs = new Map<string, string>();
   for (const part of value.split(",")) {
     const at = part.indexOf("=");
     if (at < 0) continue;
-    pairs.set(part.slice(0, at).trim(), part.slice(at + 1).trim());
+    const key = part.slice(0, at).trim();
+    if (!pairs.has(key)) pairs.set(key, part.slice(at + 1).trim());
   }
   return pairs;
 }
@@ -97,6 +99,7 @@ export function signingSentence(value: string): string | null {
   const pairs = pairsOf(value);
   const present = pairs.get("present");
   if (present === undefined) return saysSomething(value) ? value : null;
+  if (present === "") return "Not checked";
   if (present !== "yes") return "Not signed";
 
   /* Presence, never validity: verifying a chain needs a trust store the tool
@@ -203,14 +206,27 @@ export interface SigningBadge {
  * check looked at and found unsigned, and both were drawn UNSIGNED. The check
  * stamps its ledger entry on the facts (`evidence_id`), so "unsigned" is said
  * only where an entry says it; without one the signature was not checked and
- * the badge says that. A signed sample is signed whichever way it was read.
+ * the badge says that. A signature that is there and that nothing verified is
+ * said to be just that.
  */
 export function signingBadge(signing: SignatureInfo | null | undefined): SigningBadge {
   if (signing?.is_signed) {
-    return signing.signature_valid === false
-      ? { label: "SIGNED (INVALID)", tone: "invalid" }
-      : { label: "SIGNED", tone: "signed" };
+    if (signing.signature_valid === false) return { label: "SIGNED (INVALID)", tone: "invalid" };
+    return { label: signing.signature_valid ? "SIGNED" : "PRESENT, NOT VERIFIED", tone: "signed" };
   }
   if (signing?.evidence_id) return { label: "UNSIGNED", tone: "unsigned" };
   return { label: "SIGNATURE NOT CHECKED", tone: "unchecked" };
+}
+
+/**
+ * The overview's "Signed" fact, in the words the report's own row uses: a
+ * signature that is there is not one that was verified. The signer, where the
+ * certificate names one, stands in front of them. "No" needs the signing
+ * check's entry, as the badge's "unsigned" does.
+ */
+export function signedWords(signing: SignatureInfo): string {
+  if (!signing.is_signed) return signing.evidence_id ? "No" : "Not checked";
+  if (signing.signature_valid) return signing.signer_subject || "Yes";
+  const state = signing.signature_valid === false ? "does not verify" : "not verified";
+  return signing.signer_subject ? `${signing.signer_subject} (present, ${state})` : `Present, ${state}`;
 }

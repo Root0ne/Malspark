@@ -8,9 +8,13 @@ strict mode lets a rule meet only the events that hold a field it needs.
 
 The per-pair evaluator is inlined below as it stood, and both are run over
 the same rules and events: every hit, its matched fields and every rule error
-must be the same, except for a rule testing ``field: null``, which now reads
-as the Sigma specification says. Cost is counted in rule-event evaluations,
-never wall-clock.
+must be the same for the rules both read alike, those testing plain strings,
+regular expressions, numbers and booleans on a field. One thing in it is not as
+it stood: a regular expression ignores case only where its rule says so. The
+other values and the keywords are read
+as the Sigma specification says
+(``test_a_sigma_modifier_is_evaluated_or_its_rule_is_named``). Cost is
+counted in rule-event evaluations, never wall-clock.
 
 The crafted rule set below runs everywhere and is the proof CI carries. The
 shipped corpus (``data/sigma_rules``) is ignored by version control, so the
@@ -34,10 +38,13 @@ from sigma.conditions import (
     ConditionOR,
 )
 from sigma.types import (
-    SigmaNull,
+    Placeholder,
+    SigmaBool,
+    SigmaCasedString,
     SigmaNumber,
     SigmaRegularExpression,
     SigmaString,
+    SigmaTimestampPart,
     SpecialChars,
 )
 
@@ -114,10 +121,12 @@ class _PerPairEvaluator:
     def _to_regex(self, val: Any, strict: bool) -> re.Pattern[str]:
         if isinstance(val, SigmaRegularExpression):
             names = {getattr(flag, "name", "") for flag in getattr(val, "flags", ()) or ()}
-            flags = (re.MULTILINE if "MULTILINE" in names else 0) | (
-                re.DOTALL if "DOTALL" in names else 0
+            flags = (
+                (re.IGNORECASE if "IGNORECASE" in names else 0)
+                | (re.MULTILINE if "MULTILINE" in names else 0)
+                | (re.DOTALL if "DOTALL" in names else 0)
             )
-            return re.compile(str(val.regexp), re.IGNORECASE | flags)
+            return re.compile(str(val.regexp), flags)
         if isinstance(val, SigmaNumber):
             pat = re.escape(str(val.number))
             return re.compile(f"^{pat}$" if strict else pat, re.IGNORECASE)
@@ -159,43 +168,45 @@ def _per_pair_scan(
     return hits, errors, evaluations
 
 
-def _uses_null(rule: Any) -> bool:
-    """Whether a rule tests ``field: null``, the one value whose reading changed on purpose."""
+def _plain(node: Any) -> bool:
+    """Whether a leaf tests a plain string, a regex, a number or a boolean on a field."""
+    if not isinstance(node, ConditionFieldEqualsValueExpression):
+        return False
+    value = node.value
+    if isinstance(value, SigmaCasedString | SigmaTimestampPart):
+        return False
+    if isinstance(value, SigmaRegularExpression):
+        value = value.regexp
+    if isinstance(value, SigmaString):
+        return not any(isinstance(part, Placeholder) for part in value.s)
+    return isinstance(value, SigmaNumber | SigmaBool)
+
+
+def _read_alike(rule: Any) -> bool:
+    """Whether both evaluators read every value of the rule alike."""
     try:
         conditions = getattr(rule.detection, "parsed_condition", None) or []
         stack = [condition.parsed for condition in conditions]
-    except Exception:  # noqa: BLE001 — a rule that cannot parse tests nothing
-        return False
+    except Exception:  # noqa: BLE001 — a rule that cannot parse raises in both
+        return True
     while stack:
         node = stack.pop()
-        if isinstance(node, ConditionFieldEqualsValueExpression):
-            if isinstance(node.value, SigmaNull):
-                return True
-        else:
-            stack.extend(getattr(node, "args", None) or [])
-    return False
-
-
-def _null_positions(layer: SigmaLayer) -> set[int]:
-    return {p for p, (rule, _e) in enumerate(layer._evaluators) if _uses_null(rule)}
+        if isinstance(node, ConditionAND | ConditionOR | ConditionNOT):
+            stack.extend(node.args)
+        elif not _plain(node):
+            return False
+    return True
 
 
 def _assert_same(layer: SigmaLayer, events: list[dict[str, str]]) -> None:
-    """Every rule fires as before, except a rule testing ``field: null`` in strict mode.
-
-    ``null`` now reads as the Sigma specification says (the field absent or
-    empty) where it used to be matched as the text of pySigma's object; only
-    the rules that test it may differ, and only in strict mode.
-    """
-    nulls = _null_positions(layer)
+    """Every rule both evaluators read alike fires as before (:func:`_read_alike`)."""
+    alike = {p for p, (rule, _e) in enumerate(layer._evaluators) if _read_alike(rule)}
     for strict, platform in ((True, None), (True, "windows"), (True, "linux"), (False, None)):
         batch = events if strict else [{"_raw": json.dumps(e)} for e in events]
         old_hits, old_errors, _ = _per_pair_scan(layer, batch, strict, platform)
         scan = layer.scan(batch, strict=strict, sample_platform=platform)
-        new_hits = [(p, m) for p, _r, m in scan.hits]
-        if strict:
-            old_hits = [(p, m) for p, m in old_hits if p not in nulls]
-            new_hits = [(p, m) for p, m in new_hits if p not in nulls]
+        new_hits = [(p, m) for p, _r, m in scan.hits if p in alike]
+        old_hits = [(p, m) for p, m in old_hits if p in alike]
         assert new_hits == old_hits, (strict, platform)
         assert scan.rule_errors == old_errors, (strict, platform)
 

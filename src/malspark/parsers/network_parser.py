@@ -1,10 +1,12 @@
 import ipaddress
+from collections.abc import Iterable
 from typing import Any
 
 from malspark.extractors.network_extractor import _is_emittable_ip, is_private_flow_address
 from malspark.parsers.base_parser import BaseParser
 from malspark.parsers.registry import register_parser
-from malspark.schemas.sandbox_document import DnsAnswers, dns_row_name
+from malspark.schemas.sandbox_document import DnsAnswers, dns_row_name, place
+from malspark.schemas.sandbox_report import _as_str_list
 
 # What a flow table writes in the ASN / Country column of a flow to a private,
 # loopback or link-local address.
@@ -34,6 +36,53 @@ def _context_column(rows: list[list[str]], column: int) -> str:
     if any(row[column] not in _NOT_ASN for row in rows):
         return ASN_COUNTRY_COLUMN
     return CONTEXT_COLUMN
+
+
+def list_block(value: Any) -> list[Any]:
+    """A block's rows where the sandbox wrote a list, else none (:func:`unread_block` says so)."""
+    return value if isinstance(value, list) else []
+
+
+def unread_block(name: str, value: Any, *, texts: bool = False) -> str:
+    """What of a block the tables do not hold, as one line, or ``""`` where they hold it all.
+
+    A block that is no list, and a row that is no object (nor a text, for a
+    block whose rows may be one), is the sandbox's own arrangement this reader
+    does not know: said, never shown as an empty table.
+    """
+    if value is None:
+        return ""
+    if not isinstance(value, list):
+        return f"- {name}: not read, a {type(value).__name__} where a list is expected"
+    odd = sum(not isinstance(row, (dict, str) if texts else dict) for row in value)
+    return f"- {name}: {odd} of {len(value)} rows not read, in no form known here" if odd else ""
+
+
+def unread_section(lines: Iterable[str]) -> str:
+    """The parts not read, under one heading; ``""`` where every part was."""
+    said = [line for line in lines if line]
+    return "\n\n#### Not read, so not known (this is not none):\n" + "\n".join(said) if said else ""
+
+
+def _unread_blocks(network: dict[str, Any]) -> str:
+    return unread_section(
+        unread_block(kind, network.get(kind), texts=kind in ("hosts", "domains"))
+        for kind in ("dns", "http", "tcp", "udp", "hosts", "domains")
+    )
+
+
+def unavailable_network(report: dict[str, Any]) -> str:
+    """The network parts the report names unavailable and holds no row of, as one section.
+
+    An empty table alone reads as no traffic; ``""`` where the report names none.
+    """
+    named = place(report, "unavailable")
+    held = {str(name) for name in named} if isinstance(named, list) else set()
+    return unread_section(
+        f"- {kind}: the report names it unavailable from its sandbox"
+        for kind in ("dns", "http", "tcp", "udp", "hosts", "domains")
+        if kind in held and not place(report, f"network.{kind}")
+    )
 
 
 def _private_network(address: str) -> str:
@@ -90,12 +139,13 @@ class NetworkParser(BaseParser):
 
         # Host metadata (ip -> asn/country/ports) to annotate the flow tables.
         host_meta: dict[str, dict[str, Any]] = {}
-        for h in raw_data.get("hosts", []):
+        unread = _unread_blocks(raw_data)
+        for h in list_block(raw_data.get("hosts")):
             if isinstance(h, dict) and h.get("ip"):
                 host_meta[str(h["ip"])] = h
 
         # DNS: a later question of a request reads the request's answers.
-        dns_entries = raw_data.get("dns", [])
+        dns_entries = list_block(raw_data.get("dns"))
         resolved = DnsAnswers(dns_entries)
         for entry in dns_entries:
             if not isinstance(entry, dict):
@@ -108,7 +158,7 @@ class NetworkParser(BaseParser):
             dns_rows.append([str(query), str(ans)])
 
         # HTTP
-        for entry in raw_data.get("http", []):
+        for entry in list_block(raw_data.get("http")):
             if not isinstance(entry, dict):
                 continue
             host = entry.get("host", "N/A")
@@ -133,7 +183,7 @@ class NetworkParser(BaseParser):
             # ones the network holds, so a sweep of a subnet is one row that
             # says so, and no flow is left out.
             groups: dict[tuple[str, str], tuple[int, str, set[str]]] = {}
-            for entry in raw_data.get(proto, []):
+            for entry in list_block(raw_data.get(proto)):
                 if not isinstance(entry, dict):
                     continue
                 dst = str(entry.get("dst", "")).strip()
@@ -155,16 +205,16 @@ class NetworkParser(BaseParser):
                     rows[index][0] = f"{network}: {len(members)} destinations, the first {first}"
 
         # Contacted hosts (ip / ASN+country / ports)
-        for h in raw_data.get("hosts", []):
+        for h in list_block(raw_data.get("hosts")):
             if isinstance(h, dict):
                 ip = str(h.get("ip") or h.get("address") or "N/A")
-                ports = ",".join(str(p) for p in (h.get("ports") or [])) or "—"
+                ports = ",".join(_as_str_list(h.get("ports"))) or "—"
                 host_rows.append([ip, self._host_ctx(h), ports])
             elif isinstance(h, str):
                 host_rows.append([h, "—", "—"])
 
         # Domains
-        for domain in raw_data.get("domains", []):
+        for domain in list_block(raw_data.get("domains")):
             name = domain.get("domain") if isinstance(domain, dict) else domain
             if not name:
                 continue
@@ -190,7 +240,7 @@ class NetworkParser(BaseParser):
         # Note we deliberately do NOT emit the raw ``.pcap`` path here so the
         # analyst reasons on this summary directly rather than re-entering the
         # slow, budget-starving MCP tool loop.
-        extras = ""
+        extras = unread
         pcap = raw_data.get("pcap_local_path")
         if isinstance(pcap, str) and pcap:
             from malspark.analysis.pcap_summary import summarize_pcap
@@ -221,6 +271,8 @@ class NetworkParser(BaseParser):
         conn_rows: list[list[str]] = []
 
         for entry in raw_data:
+            if not isinstance(entry, dict):
+                continue
             service = entry.get("service", "N/A")
             ip = entry.get("id.resp_h", "N/A")
             port = entry.get("id.resp_p", "N/A")

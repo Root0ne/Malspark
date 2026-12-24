@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -150,6 +151,10 @@ class StatedVerdict:
         return bool(self.written) and self.recognised is None
 
 
+# What a field with no answer in it is filled with, compared as a verdict word is.
+_NO_WORD = frozenset({"", "null", "none", "nil", "n/a", "undefined"})
+
+
 def written_verdict_text(raw: Any) -> str:
     """What the judge put in the field, as one line of text, or ``""``.
 
@@ -157,12 +162,14 @@ def written_verdict_text(raw: Any) -> str:
     spelling and losing the bundle over either is the failure this schema was
     shaped to avoid. A list, a number or an object is written back to the judge
     and shown in the report as its own compact JSON, which is what the judge
-    wrote rather than a Python repr of it.
+    wrote rather than a Python repr of it. An empty list or object and a
+    null-like word ("null", "n/a") are a field left without an answer.
     """
-    if raw is None:
+    if raw is None or (isinstance(raw, (list, tuple, dict)) and not raw):
         return ""
     if isinstance(raw, str):
-        return " ".join(raw.split())
+        text = " ".join(raw.split())
+        return "" if text.strip(_VERDICT_TRIM).lower() in _NO_WORD else text
     try:
         return json.dumps(raw, separators=(",", ":"), default=str)
     except (TypeError, ValueError):
@@ -181,6 +188,20 @@ def read_stated_verdict(bundle: Any) -> StatedVerdict:
         return StatedVerdict()
     raw = getattr(assessment, "verdict", None)
     return StatedVerdict(written=written_verdict_text(raw), recognised=normalise_verdict(raw))
+
+
+def read_verdict_beside(written: Any) -> StatedVerdict:
+    """The verdict an answer states as its own top-level ``verdict``, beside the assessment.
+
+    A word there is the judge's statement, written one level up. An object is
+    read for its own ``verdict`` and otherwise states none: what else it holds
+    is not known to be the judge's word on the sample.
+    """
+    if isinstance(written, Mapping):
+        written = written.get("verdict")
+    return StatedVerdict(
+        written=written_verdict_text(written), recognised=normalise_verdict(written)
+    )
 
 
 def stated_confidence(bundle: Any) -> float | None:
@@ -258,6 +279,39 @@ def unrecognised_verdict_reason(bundle: Any) -> str:
     )
 
 
+# How the reason for a verdict no judge stated opens, whatever stood in for it.
+UNSTATED_VERDICT_OPENING = "the judge stated no verdict"
+
+
+def unstated_verdict_reason(bundle: Any) -> str:
+    """Why this run's verdict is one the judge never stated, or ``""``.
+
+    Beside :func:`unrecognised_verdict_reason` among the degradation reasons:
+    a reader who sees the verdict is told that the objects of the bundle
+    decided it, or that nothing did and the inconclusive one is published.
+    """
+    if verdict_reading(bundle) != VERDICT_READ_UNSTATED:
+        return ""
+    decided = _decided_by_the_objects(bundle)
+    if decided:
+        return (
+            f"{UNSTATED_VERDICT_OPENING}; the verdict reported, {decided}, is read from the "
+            "objects of its bundle and no confidence is published for it"
+        )
+    return (
+        f"{UNSTATED_VERDICT_OPENING} and the objects of its bundle decide none; the verdict "
+        f"reported is {INCONCLUSIVE_VERDICT} and no confidence is published for it"
+    )
+
+
+def _decided_by_the_objects(bundle: Any) -> str:
+    """The verdict a bundle's object set decides where the judge stated none, or ``""``."""
+    kinds = {getattr(obj, "type", "") for obj in getattr(bundle, "objects", None) or []}
+    if "malware" in kinds:
+        return "Malware"
+    return "Suspicious" if kinds & {"indicator", "attack-pattern", "relationship"} else ""
+
+
 def decide_from_bundle(bundle: Any) -> str:
     """The verdict a final STIX bundle carries.
 
@@ -289,13 +343,14 @@ def decide_from_bundle(bundle: Any) -> str:
 
     The object set is read only for a bundle whose field is truly absent — a
     stored run, or a model that omitted it, which ``pipeline.validation``
-    records as ``verdict.unstated``:
+    records as ``verdict.unstated`` (:func:`unstated_verdict_reason` tells the
+    report's reader):
       * a ``malware`` object marks the sample malicious.
       * an ``indicator``/``attack-pattern``/``relationship`` set with no
         ``malware`` object but suspicious confidence is "Suspicious".
-      * an explicitly empty findings set (no indicators, no attack patterns,
-        no malware) maps to "Benign", which :func:`verdict_for_run` then reads
-        against what the run actually examined.
+      * a set holding none of these decides nothing, and the inconclusive
+        verdict is published. Never "Benign": only a judge that says a sample
+        is benign makes it so.
 
     Here rather than in the node that used to hold it, because the validator
     that asks whether the judge's own severity agrees with its verdict has to
@@ -312,46 +367,73 @@ def decide_from_bundle(bundle: Any) -> str:
     if stated.unrecognised:
         return INCONCLUSIVE_VERDICT
 
-    has_malware = False
-    has_suspicious_indicator = False
-    for obj in getattr(bundle, "objects", None) or []:
-        obj_type = getattr(obj, "type", "")
-        if obj_type == "malware":
-            has_malware = True
-            break
-        if obj_type in {"indicator", "attack-pattern", "relationship"}:
-            has_suspicious_indicator = True
+    return _decided_by_the_objects(bundle) or INCONCLUSIVE_VERDICT
 
-    if has_malware:
-        return "Malware"
-    if has_suspicious_indicator:
-        return "Suspicious"
-    return "Benign"
+
+def _an_agent_was_answered(entry: Any, holder: Any) -> bool:
+    """Whether a ledger entry is the answer to a call an agent asked for.
+
+    Not one the platform filed itself (the triage pack's steps, a further
+    detonation it reads), a call that failed or whose answer only says it did,
+    a step that was never run, or a guard's refusal, which holds no answer. An
+    answer served again is one the agent asked for, and ``holder``, the entry
+    that holds it (the entry itself for a call that ran), says whether it is
+    a failure. It reads who asked and whether an answer came, not what was
+    asked: no declaration says that an answer is reference knowledge and not
+    about the sample, so a catalogue look-up counts.
+    """
+    from malspark.core.platform_sources import PIPELINE_AGENT
+    from malspark.pipeline.validation import _answer_failed
+    from malspark.schemas.evidence import is_guard_answer
+
+    agent = str(getattr(entry, "agent", "") or "").strip()
+    if not agent or agent == PIPELINE_AGENT or getattr(entry, "pack_step", None) is not None:
+        return False
+    return not (is_guard_answer(entry) or _answer_failed(entry) or _answer_failed(holder))
 
 
 def nothing_was_analysed(evidence_entries: Any, isr_reports: Any) -> bool:
-    """Whether the run produced no tool evidence and no analyst claim.
+    """Whether the run produced no answer an agent asked for and no analyst claim.
 
     The two together, because either alone has an innocent reading: an analyst
     can reach a claim from the pre-extracted profile without calling a tool,
     and a tool call can be made by an analyst that then declines to claim
-    anything. Neither happening is a run in which nothing was examined.
+    anything. Neither happening is a run in which nothing was examined: what
+    the platform files on every run before an agent is asked is an opening
+    step and no examination (:func:`_an_agent_was_answered`).
     """
-    if list(evidence_entries or []):
-        return False
+    from malspark.schemas.evidence import repeat_holders
+
+    entries = list(evidence_entries or [])
+    ids = [str(getattr(entry, "id", "") or "").strip().lower() for entry in entries]
+    by_id = dict(zip(ids, entries, strict=True))
+    holders = repeat_holders(entries)
+    for own, entry in zip(ids, entries, strict=True):
+        holder = by_id.get(holders[own], entry) if own in holders else entry
+        if _an_agent_was_answered(entry, holder):
+            return False
     values = isr_reports.values() if hasattr(isr_reports, "values") else (isr_reports or ())
     return not any(getattr(isr, "claims", None) for isr in values)
 
 
-def verdict_for_run(decision: str, *, evidence_entries: Any, isr_reports: Any) -> tuple[str, str]:
+def verdict_for_run(
+    decision: str, *, evidence_entries: Any, isr_reports: Any, bundle: Any = None
+) -> tuple[str, str]:
     """The verdict to report, and the reason if the run forced it.
 
     ``("Benign", "")`` for a run that established nothing is the shape this
     exists to prevent: the bundle is empty because nothing was examined, not
-    because something was examined and found clean. Every other verdict is the
-    judge's and passes through untouched, reason empty.
+    because something was examined and found clean. A ``bundle`` that states no
+    verdict and whose objects decide none gives the same reason over such a run.
+    Every other verdict is the judge's and passes through untouched, reason
+    empty.
     """
-    if str(decision).strip().lower().startswith("benign") and nothing_was_analysed(
+    undecided = (
+        bundle is not None
+        and verdict_reading(bundle) == VERDICT_READ_UNSTATED
+        and not _decided_by_the_objects(bundle)
+    )
+    if (undecided or str(decision).strip().lower().startswith("benign")) and nothing_was_analysed(
         evidence_entries, isr_reports
     ):
         return INCONCLUSIVE_VERDICT, INCONCLUSIVE_REASON

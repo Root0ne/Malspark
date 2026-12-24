@@ -29,6 +29,7 @@ from malspark.reporting import tool_kinds
 from malspark.reporting.dedupe import distinct_processes
 from malspark.reporting.models import MalwareReport, is_open_question_section
 from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY, section_id
+from malspark.tools.strings import URL_MAY_END_EARLIER
 
 # Section keys the Composer authors. Kept as plain strings (not an enum) so the
 # Composer can iterate a config-driven subset per malware type.
@@ -229,9 +230,9 @@ def _routed(claim: Mapping[str, Any]) -> str:
 def _claims_text(report: MalwareReport, isr_reports: dict[str, Any] | None) -> list[dict[str, str]]:
     """Every claim in force as ``{claim, evidence_ref, agent, label}``, in the answers' order.
 
-    A claim the mediator ruled on at the round limit also holds
-    :data:`ROUTED_REF`, its evidence without the rulings, which routes it; the
-    composer renders the fields above alone.
+    A claim the mediator ruled on at the round limit, or one that stands beside
+    a later wording of it, also holds :data:`ROUTED_REF`, its evidence without
+    that note, which routes it; the composer renders the fields above alone.
 
     ``label`` names the claim by its analyst and its number in the answer in
     force (``claim_coverage.claim_label``): the name the coverage check reads
@@ -260,9 +261,12 @@ def _claims_text(report: MalwareReport, isr_reports: dict[str, Any] | None) -> l
             "agent": claim.agent,
             "label": claim.label,
         }
-        if claim.limit_rulings:
-            # Routed by the evidence it had before the rulings were noted.
-            row[ROUTED_REF] = _noted(dataclasses.replace(claim, limit_rulings=()))
+        if claim.limit_rulings or claim.carried_beside:
+            # Routed by the evidence it had before the rulings, or the values of
+            # a later wording it stands beside, were noted.
+            row[ROUTED_REF] = _noted(
+                dataclasses.replace(claim, limit_rulings=(), carried_beside="")
+            )
         return row
 
     return [_row(claim) for claim in claims_in_force(isr_reports)]
@@ -818,14 +822,20 @@ def binary_facts(report: MalwareReport) -> dict[str, Any]:
                 seen.add(name)
                 dlls.append(name)
 
+    signing = identity.signing
     facts: dict[str, Any] = {
         "file_type": identity.file_type,
         "platform": identity.platform,
         "language_or_compiler": identity.language_or_compiler,
-        "is_signed": identity.signing.is_signed,
+        # Unsigned is a fact only where a signing check looked.
+        "is_signed": signing.is_signed or (False if signing.evidence_id else "not checked"),
     }
-    if identity.signing.signer_subject:
-        facts["signer"] = identity.signing.signer_subject
+    if signing.is_signed:
+        # A signature that is there is not one that was verified.
+        valid = signing.signature_valid
+        facts["signature_valid"] = "not verified" if valid is None else valid
+    if signing.signer_subject:
+        facts["signer"] = signing.signer_subject
     if static is not None and static.pdb_path:
         # The linker's own build path. On the observed failure this named
         # BdUserHost — a native product — while the prose claimed .NET.
@@ -1981,8 +1991,11 @@ def _technical_facts(section: str, report: MalwareReport) -> dict[str, Any]:
         resolution: dict[str, Any] = {
             **counted,
             # The strings an indicator reading typed (url, ip, path, registry
-            # key, ...), not every string the file holds.
-            "strings_typed_as_indicators_count": len(static.interesting_strings),
+            # key, ...), not every string the file holds; a URL given in two
+            # readings is one.
+            "strings_typed_as_indicators_count": sum(
+                row.notes != URL_MAY_END_EARLIER for row in static.interesting_strings
+            ),
             IMPORT_TABLE_PROFILE_FACT: dict(sorted(caps.items(), key=lambda kv: -kv[1])),
         }
         if static.api_capabilities_resolved:

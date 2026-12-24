@@ -22,7 +22,6 @@ import ntpath
 import random
 import re
 from collections.abc import Callable
-from functools import partial
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import Any
 
@@ -47,7 +46,7 @@ from malspark.reporting.renderers.layout import ANALYST
 from malspark.schemas.evidence import EvidenceCounter
 from malspark.tools import capabilities, emulated_strings, rules, sidecar_needs
 from malspark.tools.errors import BAD_ARGUMENT, MISSING_DEPENDENCY, error_parts
-from tests.linear_cost import assert_scales, cpu_seconds
+from tests.linear_cost import assert_scales_grown
 from tests.unit.pipeline.test_triage_pack import SANDBOX_REPORT, _inputs, _write
 from tests.unit.tools.test_binary import _pe
 from tests.unit.tools.test_rules import SIGMA_RULE
@@ -847,12 +846,7 @@ class TestOnlyAHostPathIsMasked:
 
         assert "alice" not in host_paths_masked(document(3))
         for text in (document, brackets, lambda count: repr(document(count))):
-            # The least count whose text costs a measurable time; only the
-            # ratio is asserted.
-            count = 200
-            while cpu_seconds(partial(host_paths_masked, text(count)), repeats=3) < 0.005:
-                count *= 2
-            assert_scales(text, count, host_paths_masked, factor=4)
+            assert_scales_grown(text, 200, host_paths_masked, factor=4)
 
     @pytest.mark.parametrize(
         "text",
@@ -867,12 +861,7 @@ class TestOnlyAHostPathIsMasked:
     def test_a_quoted_run_of_backslashes_is_masked_in_linear_time(
         self, text: Callable[[int], str]
     ) -> None:
-        # The least count whose text costs a measurable time; only the ratio
-        # is asserted.
-        count = 1_000
-        while cpu_seconds(partial(host_paths_masked, text(count)), repeats=3) < 0.005:
-            count *= 2
-        assert_scales(text, count, host_paths_masked, factor=4)
+        assert_scales_grown(text, 1_000, host_paths_masked, factor=4)
 
     @pytest.mark.parametrize(
         "directory",
@@ -913,12 +902,7 @@ class TestOnlyAHostPathIsMasked:
     def test_the_words_after_a_path_are_read_in_linear_time(
         self, text: Callable[[int], str]
     ) -> None:
-        # The least count whose text costs a measurable time; only the ratio
-        # is asserted.
-        count = 1_000
-        while cpu_seconds(partial(host_paths_masked, text(count)), repeats=3) < 0.005:
-            count *= 2
-        assert_scales(text, count, host_paths_masked, factor=4)
+        assert_scales_grown(text, 1_000, host_paths_masked, factor=4)
 
     def test_a_written_windows_path_is_normalised_as_ntpath_does(self) -> None:
         rng = random.Random(591)
@@ -938,12 +922,7 @@ class TestOnlyAHostPathIsMasked:
         def text(count: int) -> str:
             return "open \\\\srv\\share" + part * count + " and C:\\x" + part * count
 
-        # The least count whose text costs a measurable time; only the ratio
-        # is asserted.
-        count = 4_000
-        while cpu_seconds(partial(host_paths_masked, text(count)), repeats=3) < 0.005:
-            count *= 2
-        assert_scales(text, count, host_paths_masked, factor=16)
+        assert_scales_grown(text, 4_000, host_paths_masked, factor=16)
 
     def test_any_space_windows_allows_in_a_name_is_inside_it(self) -> None:
         for space in " \u00a0\u1680\u2009\u3000":
@@ -984,7 +963,7 @@ class TestOnlyAHostPathIsMasked:
             f"/a/a/a | a/a/a | '{OUTSIDE_PROJECT}' | '{OUTSIDE_PROJECT}'\n'{OUTSIDE_PROJECT}"
             "\n'\\\\a\\\\\\"
         )
-        assert_scales(text, 5_000, lambda written: host_paths_masked(written, root), factor=4)
+        assert_scales_grown(text, 5_000, lambda written: host_paths_masked(written, root), factor=4)
 
     @pytest.mark.parametrize(
         "unit",
@@ -1027,12 +1006,7 @@ class TestOnlyAHostPathIsMasked:
             def masked(written: str, home: PurePath = home) -> str:
                 return host_paths_masked(written, root, home)
 
-            # The least count whose text costs a measurable time; only the
-            # ratio is asserted.
-            count = 1_000
-            while cpu_seconds(partial(masked, text(count)), repeats=3) < 0.005 and count < 1 << 22:
-                count *= 2
-            assert_scales(text, count, masked, factor=4)
+            assert_scales_grown(text, 1_000, masked, factor=4)
 
     def test_the_home_directory_is_one_path_whatever_its_name_holds(self) -> None:
         root = Path(r"C:\Users\Jane Doe\proj")

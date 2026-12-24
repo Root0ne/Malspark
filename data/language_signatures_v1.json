@@ -1,11 +1,12 @@
 {
   "schema": "malspark-language-signatures/v1",
-  "version": "1.0",
-  "_note": "Source-language and runtime fingerprints for compiled binaries. Scored 3x strong + 1x weak; highest total wins, ties broken by list order. Strong markers are runtime symbols or section names that only that toolchain emits; weak markers are suggestive but shared. Deliberately does NOT cover MSVC/MFC/MinGW — the Rich-header and linker-version path in _pe_compiler_fingerprint identifies those far more precisely than any string table could.",
+  "version": "1.1",
+  "_note": "Source-language and runtime fingerprints for compiled binaries. Scored 3x strong + 1x weak; highest total wins, ties broken by list order, and at least two markers are needed, or one listed under `alone`: a format's own stamp, not a text a program quotes. Every marker is searched as UTF-8 and as UTF-16LE, but for a row with a `pe_directory`, whose names a native program that only loads the runtime can hold as UTF-16LE. Strong markers are runtime symbols or section names that only that toolchain emits; weak markers are suggestive but shared. Deliberately does NOT cover MSVC/MFC/MinGW — the Rich-header and linker-version path in _pe_compiler_fingerprint identifies those far more precisely than any string table could.",
   "languages": [
     {
       "name": "Go",
       "min_score": 3,
+      "alone": ["Go build ID: \""],
       "strong": ["Go build ID", ".gopclntab", "runtime.gopanic", "go.buildinfo", "runtime.morestack"],
       "weak": ["golang", "goroutine", "runtime.gc", "GOMAXPROCS"]
     },
@@ -48,6 +49,7 @@
     {
       "name": "AutoIt",
       "min_score": 3,
+      "alone": ["AU3!EA06"],
       "strong": ["AU3!EA06", "AutoIt v3", ">>>AUTOIT SCRIPT<<<"],
       "weak": ["autoit"]
     },
@@ -58,7 +60,9 @@
       "weak": ["Delphi", "TForm", "vcl"]
     },
     {
+      "_note": "Directory 14 is the CLR runtime header: every managed PE has it, and a native one that only loads the runtime does not.",
       "name": ".NET / C#",
+      "pe_directory": 14,
       "min_score": 3,
       "strong": ["mscoree.dll", "_CorExeMain", "#Strings", "#Blob", "System.Runtime"],
       "weak": ["mscorlib", "System.Reflection", "v4.0.30319"]
@@ -80,7 +84,7 @@
       "name": "C/C++ (UPX packed)",
       "min_score": 3,
       "strong": ["UPX!"],
-      "weak": ["UPX0", "UPX1"]
+      "weak": ["UPX0", "UPX1", "the UPX executable packer"]
     }
   ]
 }

@@ -21,6 +21,7 @@ import sys
 import threading
 import time
 from abc import ABC, abstractmethod
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import CancelledError as _FuturesCancelled
 from concurrent.futures import Future as _ConcurrentFuture
@@ -50,6 +51,7 @@ from malspark.agents.claim_headings import (
     CLAIM_HEADING_EXAMPLE,
     CLAIM_HEADING_FORM,
     LINE_PREFIX,
+    begins_a_claim,
     claim_numbers_written,
     claims_headed_with_notes,
     count_claims_after_disputes,
@@ -82,9 +84,9 @@ from malspark.agents.tool_answer_clearing import (
     read_evidence_tool,
     tier_clear_pays,
 )
-from malspark.analysis.sandbox_sections import item_index_of
+from malspark.analysis.sandbox_sections import ITEM_ID_RE, item_index_of
 from malspark.analysis.slot_names import slot_names
-from malspark.analysis.technique_ids import ID_BODY
+from malspark.analysis.technique_ids import ID_BODY, is_technique_id
 from malspark.core.config import get_settings
 from malspark.core.exceptions import AgentLoopCancelled, AnalystError, SampleNotOpened
 from malspark.core.input_meter import TOOL_LOOP, request_parts
@@ -130,7 +132,7 @@ from malspark.llm.transient import note_a_window_that_moved as note_a_window_tha
 from malspark.llm.transient import provider_fault as _provider_fault  # noqa: F401 — read from here
 from malspark.llm.transient import retry_after as _retry_after  # noqa: F401 — read from here
 from malspark.llm.transient import retry_on_connection_error as retry_on_connection_error
-from malspark.pipeline.claim_drops import values_as_written
+from malspark.pipeline.claim_drops import claim_identity, values_as_written
 from malspark.pipeline.events import safe_finding_value
 from malspark.pipeline.exit_branches import (
     EXITS_LISTED,
@@ -200,6 +202,7 @@ from malspark.pipeline.validation import (
     exit_branches_left_out,
     library_only_claims,
     parse_violations,
+    placeholder_claim_row,
     read_retry_drop_answers,
     retry_drop_cited,
     retry_drop_question,
@@ -208,6 +211,7 @@ from malspark.pipeline.validation import (
     retry_restated_few_question,
     retry_unplaced_question,
     retry_with_feedback_sync,
+    retry_withdrawal_set_aside_row,
     retry_withdrawn_row,
     rewritten_pairs,
     run_image_bases,
@@ -1959,9 +1963,15 @@ _BLOCK_CONFIDENCE_RE = re.compile(
 # full stop, a comma, a bracketed note, words) is the sentence around it, and
 # a number that runs on into more digits ("0.9.5") is no number read here, nor
 # one a comma or a dash joins to more digits: a decimal comma ("0,85") or a
-# range ("0.8-0.9") is a value this reader would have to guess at.
+# range ("0.8-0.9") is a value this reader would have to guess at. A number
+# written as a share of another ("1/10", "1 of 10", "1 out of 10") is on that
+# other number's scale, not on this one, and is no number read here either; a
+# share of exactly 1 ("0.8/1", "0.8 of 1.0") is on this scale and is read. A
+# slash before a second value below 1 ("0.40 / 0.30") joins two confidences, and
+# the first is read, as with any words after it.
 _CONFIDENCE_NUMBER_RE = re.compile(
-    r"(\d+(?:\.\d+)?|\.\d+)(?![\d.]*\d)(?!\s*[,\-\u2013\u2014]\s*\d)\s*(%)?"
+    r"(\d+(?:\.\d+)?|\.\d+)(?![\d.]*\d)(?!\s*[,\-\u2013\u2014]\s*\d)"
+    r"(?!\s*(?:/(?!\s*0\.\d)|(?i:(?:out\s+)?of\b))\s*(?!1(?:\.0)?+(?!\.?\d))\d)\s*(%)?"
 )
 # Marks a model writes around a value: emphasis, code quotes and a bracket.
 _CONFIDENCE_MARKS = "*_`([ \t"
@@ -2038,7 +2048,40 @@ def _evidence_field(tail: str) -> str | None:
     if end is not None:
         return rest[: end.start()]
     inline = _EVIDENCE_ENDS_INLINE_RE.match(rest)
-    return rest[: inline.end()] if inline else rest
+    return rest[: inline.end()] if inline else _before_prose(rest)
+
+
+# What a paragraph after a blank line opens with when it goes on with the
+# evidence: a list mark, a bracketed reference, a table's bar, or an entry's or
+# an item's bare id.
+_EVIDENCE_GOES_ON_RE = re.compile(
+    r"[ \t>]*+(?:(?:[-+*•]|\d++[.)])[ \t]|[*_`]*+(?:\[|\||(?:"
+    + ENTRY_ID_RE.pattern
+    + "|"
+    + ITEM_ID_RE.pattern
+    + ")))",
+    re.IGNORECASE,
+)
+
+
+def _before_prose(value: str) -> str:
+    """``value`` up to the first blank line that prose follows.
+
+    An EVIDENCE value no other field ends is the block's last field, and what
+    an answer writes in a paragraph of its own after it is the answer's text,
+    not what the claim cites. A list, a table or a reference after a blank
+    line goes on with the evidence. Each line is read once.
+    """
+    lines = value.splitlines(keepends=True)
+    written = after_blank = False
+    for index, line in enumerate(lines):
+        if not line.strip():
+            after_blank = written
+            continue
+        if after_blank and not _EVIDENCE_GOES_ON_RE.match(line):
+            return "".join(lines[:index])
+        written, after_blank = True, False
+    return value
 
 
 def _field(
@@ -2991,7 +3034,8 @@ def _stated_confidence(match: re.Match[str] | None) -> float | None:
     read as written, as the prompts ask, and a percentage written with its
     sign is read as its share ("85%" is 0.85). Anything else — a word, a
     number above one written without a percent sign, a negative number, a
-    number that runs on into more digits, a decimal comma, a range — is not
+    number that runs on into more digits, a decimal comma, a range, a number
+    out of another one ("1/10", "1 of 10") — is not
     read: the claim
     is unread and the sentence recording it quotes the value, and nothing
     here decides what a number outside the scale meant.
@@ -3019,6 +3063,157 @@ def _confidence_as_written(match: re.Match[str]) -> str:
 
 # A field label written after the value on the same line, where the value ends.
 _LABEL_AFTER_VALUE_RE = re.compile(r"\s+(?:TECHNIQUE|EVIDENCE):")
+
+
+def withdrawn_yet_stated(
+    first_answer: AgentISR,
+    answer: AgentISR,
+    withdrawn: Sequence[tuple[str, Any, str]],
+    *,
+    by_number: bool = False,
+) -> set[int]:
+    """The ids of the withdrawn items ``answer`` still states, by its claims and findings.
+
+    ``withdrawn`` are items of ``first_answer`` a retry withdrew. A finding is
+    still stated under its title. A claim is still stated when ``answer``
+    states every value of it (``retry_drops`` over the claims and findings,
+    not the text, which carries the WITHDRAW lines naming it) and writes its
+    sentence, or writes it again in one block that is no other claim's
+    (``revision_merge.Rewritings``): a claim withdrawn because it repeats
+    another is not stated by the block that states the other. With
+    ``by_number``, for a retry written by the first answer's claim numbers, a
+    claim whose number a block carries is still stated whatever the block
+    says of it, unless the block writes another claim of the first answer
+    (:func:`_numbers_of_their_own`).
+    """
+    from malspark.pipeline.revision_merge import Rewritings
+
+    stated = SimpleNamespace(claims=answer.claims, findings=answer.findings or [])
+    gone = retry_drops(first_answer, stated)
+    stated_nowhere = {id(claim) for claim, _missing in gone.claims}
+    stated_nowhere.update(id(finding) for finding in gone.findings)
+    sentences = {" ".join(str(c.claim).split()) for c in answer.claims}
+    held = {id(c) for c in answer.claims}
+    held.update(id(f) for f in answer.findings or [])
+    out_of_it = {id(item) for _kind, item, _reason in withdrawn}
+    others = [c for c in first_answer.claims if id(c) not in out_of_it]
+    rewritings = Rewritings(answer, others)
+    numbers: dict[int, str] = {}
+    written: set[str] = set()
+    if by_number:
+        places = claim_block_indexes(list(first_answer.claims))
+        numbers = {
+            id(claim): str(place + 1)
+            for claim, place in zip(first_answer.claims, places, strict=True)
+        }
+        written = _numbers_of_their_own(first_answer, answer, numbers)
+    still: set[int] = set()
+    for kind, item, _reason in withdrawn:
+        # Held by identity, it is taken out and recorded.
+        if id(item) in held:
+            continue
+        if kind == "claim" and numbers.get(id(item)) in written:
+            still.add(id(item))
+            continue
+        if id(item) in stated_nowhere:
+            continue
+        if (
+            kind == "claim"
+            and " ".join(str(item.claim).split()) not in sentences
+            and (
+                not values_as_written(str(item.claim), item.technique_id or "")
+                or rewritings.of(item) is None
+            )
+        ):
+            continue
+        still.add(id(item))
+    return still
+
+
+def _numbers_of_their_own(
+    first_answer: AgentISR, answer: AgentISR, numbers: Mapping[int, str]
+) -> set[str]:
+    """The numbers ``answer`` wrote over a block that is not another claim of ``first_answer``.
+
+    ``numbers`` is each claim of ``first_answer`` by ``id`` and its number. A
+    retry that takes a claim out may number the rest anew: a block under a
+    number that writes another claim's sentence, or restates another claim and
+    not this one (``revision_merge.written_under_another_number``), says
+    nothing of the claim that had the number.
+    """
+    from malspark.pipeline.revision_merge import written_under_another_number
+
+    first_claims = list(first_answer.claims)
+    owners: dict[str, set[str]] = {}
+    for claim in first_claims:
+        owners.setdefault(" ".join(str(claim.claim).split()), set()).add(numbers[id(claim)])
+    blocks: dict[str, list[Any]] = {}
+    for claim in answer.claims:
+        number = getattr(claim, "number", None)
+        if number is not None:
+            blocks.setdefault(str(number), []).append(claim)
+    own: set[str] = set()
+    for number, claims in blocks.items():
+        owned_by = owners.get(" ".join(str(claims[0].claim).split()), {number})
+        if number not in owned_by:
+            continue
+        if (
+            number.isdecimal()
+            and written_under_another_number(first_claims, [(int(number), claims)]) is not None
+        ):
+            continue
+        own.add(number)
+    return own
+
+
+def withdrawals_that_stand(
+    first_answer: AgentISR,
+    withdrawn: Sequence[tuple[str, Any, str]],
+    retried: AgentISR,
+    whole: AgentISR | None = None,
+) -> tuple[tuple[str, Any, str], ...]:
+    """The withdrawals of a retry that hold where the first answer is the one kept.
+
+    ``retried`` wrote the withdrawals, by the first answer's claim numbers;
+    ``whole`` is the whole answer asked for after it, when one came. That
+    answer is the later word and is read alone; without one the retry itself
+    is read. An item it still states was not given up
+    (:func:`withdrawn_yet_stated`) and stays in the first answer; an item it
+    only withdraws is out.
+    """
+    if not withdrawn:
+        return ()
+    if whole is not None:
+        stated = withdrawn_yet_stated(first_answer, whole, withdrawn)
+    else:
+        stated = withdrawn_yet_stated(first_answer, retried, withdrawn, by_number=True)
+    return tuple(entry for entry in withdrawn if id(entry[1]) not in stated)
+
+
+def _unwritten_artifacts(before: Sequence[Artifact], own: Sequence[Artifact]) -> list[Artifact]:
+    """The artefacts of ``before`` a retry that wrote ``own`` neither wrote again nor corrected.
+
+    One of the same kind and the same value or rows is written again, whatever
+    its label, source or cited entries. One of the same kind and label is its
+    correction, where ``before`` holds that label once.
+    """
+
+    def _said(artifact: Artifact) -> tuple[str, str]:
+        held = artifact.value if artifact.value is not None else artifact.rows
+        return artifact.kind, repr(held)
+
+    def _labelled(artifact: Artifact) -> tuple[str, str]:
+        return artifact.kind, artifact.label.strip()
+
+    said = {_said(artifact) for artifact in own}
+    labelled = {_labelled(artifact) for artifact in own if artifact.label.strip()}
+    held = Counter(_labelled(artifact) for artifact in before)
+    return [
+        artifact
+        for artifact in before
+        if _said(artifact) not in said
+        and not (_labelled(artifact) in labelled and held[_labelled(artifact)] == 1)
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -3878,18 +4073,22 @@ _REVISION_ISR_FORMAT_WITHOUT_TECHNIQUES = (
 # (``pipeline.detonations.further_turns``) goes through the revision path, and
 # is no negotiation round: no peer report is handed and no mediator wrote its
 # text. So it is told none of that: the platform's text is headed as the
-# platform's, and the claim shape it is read in asks for no disputes.
+# platform's, and the claim shape it is read in asks for no disputes. Its answer
+# is merged into the one in force by claim number (``detonations._directive``
+# says so), so the example is numbered and shows a withdrawal.
 _FURTHER_TURN_HEADING = "FROM THE PLATFORM:"
 _FURTHER_TURN_FORMAT = (
     "Format your response as structured claims (CLAIM/EVIDENCE/CONFIDENCE/TECHNIQUE).\n"
     f"{TECHNIQUE_LINE_RULE}\n"
     "Example:\n"
-    "CLAIM: ...\nEVIDENCE: ...\nCONFIDENCE: 0.8\nTECHNIQUE: T1071\n---\n"
+    "CLAIM 2: ...\nEVIDENCE: ...\nCONFIDENCE: 0.8\nTECHNIQUE: T1071\n---\n"
+    "WITHDRAW CLAIM 3: ...\n"
 )
 _FURTHER_TURN_FORMAT_WITHOUT_TECHNIQUES = (
     "Format your response as structured claims (CLAIM/EVIDENCE/CONFIDENCE).\n"
     "Example:\n"
-    "CLAIM: ...\nEVIDENCE: ...\nCONFIDENCE: 0.8\n---\n"
+    "CLAIM 2: ...\nEVIDENCE: ...\nCONFIDENCE: 0.8\n---\n"
+    "WITHDRAW CLAIM 3: ...\n"
 )
 
 
@@ -8500,17 +8699,26 @@ class BaseAnalyst(BudgetMeter, ABC):
         DISPUTES section where the report wrote one (:func:`_replaces_read_in_part`);
         otherwise the report stands as written, its shortfall recorded where
         it is read.
+
+        The answer kept is the one the validation turn checks, so how it ended
+        (``_last_answer_cut``, ``_last_answer_ended``) is kept with it: a reply
+        not taken leaves both as the kept answer's own.
         """
         self._answer_unstructured = False
         read_in_part = answer_is_isr(content)
         if read_in_part and not count_claims_begun_unread(content):
             return content
+        ended = (
+            getattr(self, "_last_answer_cut", None),
+            bool(getattr(self, "_last_answer_ended", False)),
+        )
         nudged = self._nudge_for_final_answer(
             msgs, timeout, elapsed, max_steps, question=final_answer_nudge(content)
         )
         if read_in_part:
             if nudged is not None and _replaces_read_in_part(content, nudged):
                 return nudged
+            self._last_answer_cut, self._last_answer_ended = ended
             return content
         # Only when the nudge answered the question. Taking any non-empty text
         # would let a second non-report — often shorter than the first —
@@ -8523,6 +8731,7 @@ class BaseAnalyst(BudgetMeter, ABC):
             NO_STRUCTURED_REPORT_STATUS,
         )
         self._answer_unstructured = True
+        self._last_answer_cut, self._last_answer_ended = ended
         return content
 
     def _nudge_for_final_answer(
@@ -10275,7 +10484,9 @@ class BaseAnalyst(BudgetMeter, ABC):
         total_max_tokens: int | None = None,
     ) -> AgentISR:
         """View-decomposition: run ``n_views`` focused sub-prompts over the SAME
-        evidence concurrently, then merge the per-view ISRs.
+        evidence concurrently, then merge the per-view ISRs. A sentence two
+        views write alike is one claim; one finding in two views' words stays
+        two (``merge_chunk_isrs``).
 
         Equal-budget (the control §3.2 lacked): each view is capped at
         ``total_max_tokens // n_views`` so total generation budget matches the
@@ -10379,8 +10590,9 @@ class BaseAnalyst(BudgetMeter, ABC):
         capped at ``total_max_tokens // n_tiers`` so total generation budget
         matches the monolithic arm. A tier that errors is skipped and the chain
         continues from the last good context (fault isolation). Per-tier ISRs
-        are merged (``merge_chunk_isrs`` dedups the claims tiers naturally
-        repeat). Tools-free text path only.
+        are merged (``merge_chunk_isrs``: a sentence two tiers write alike is one
+        claim, and one finding in two tiers' words stays two). Tools-free text
+        path only.
         """
         from malspark.analysis.chunk_merger import merge_chunk_isrs
 
@@ -11272,21 +11484,22 @@ class BaseAnalyst(BudgetMeter, ABC):
             if only_cut or loop_cuts or _repeated(isr) is not None
             else numbering_unsettled(isr)
         )
-        closing = analyst_feedback_closing(
-            whole=bool(merge_why), techniques=techniques, tools=tooled
-        )
-        if isr.gate_removed and isr.answer_text:
-            closing = f"{gate_removed_note(isr.gate_removed)}\n{closing}"
-        # A question about technique ids carries what the catalogue holds for
-        # each id the answer writes: deterministic facts, not a look-up the
-        # model makes for each (its tools stay attached).
+
+        def _closing_of(found: Sequence[Violation], whole: bool) -> str:
+            text = analyst_feedback_closing(whole=whole, techniques=techniques, tools=tooled)
+            if isr.gate_removed and isr.answer_text:
+                text = f"{gate_removed_note(isr.gate_removed)}\n{text}"
+            # A question about technique ids carries what the catalogue holds for
+            # each id the answer writes: deterministic facts, not a look-up the
+            # model makes for each (its tools stay attached).
+            facts = technique_facts_note(found, isr.claims, knowledge)
+            return f"{facts}\n{text}" if facts else text
+
         # Every measure of the window is taken on the turn as it is without the
         # branches, so it is the turn's measure without them; the branches go
         # first where the turn with them does not fit what that measure kept.
         measured = _left_out(initial)
-        facts = technique_facts_note(measured, isr.claims, knowledge)
-        if facts:
-            closing = f"{facts}\n{closing}"
+        closing = _closing_of(measured, bool(merge_why))
         sent = with_question(messages, feedback_text(measured, closing=closing))
         loop_repeat = _repeated(isr)
         widest = max((cap for cap, _text, _chunk in loop_cuts), default=0)
@@ -11305,25 +11518,31 @@ class BaseAnalyst(BudgetMeter, ABC):
         ):
             cards = False
             sent = with_question(messages, feedback_text(measured, closing=closing, cards=False))
+
         # The tool results the answer was written from are not in the
         # conversation the retry is sent in: the ledger entries the answer
         # cites are shown in front of the closing, as the analyst had them in
         # view, as many as fit beside an answer of the cap the cards were
         # measured with. What fitted before still fits. The model may read
         # any of them again, or check a value, with its tools.
+        def _entries_shown(text: str) -> str:
+            return BaseAnalyst._with_cited_entries(  # type: ignore[arg-type]
+                self,
+                isr,
+                messages,
+                text,
+                lambda closing_text: [
+                    *messages,
+                    AIMessage(content=str(_PriorAnswer(isr).content or "")),
+                    HumanMessage(
+                        content=feedback_text(measured, closing=closing_text, cards=cards)
+                    ),
+                ],
+                max(widest, int(self.output_cap_tokens() or 0)),
+            )
+
         bare_closing = closing
-        with_entries = BaseAnalyst._with_cited_entries(  # type: ignore[arg-type]
-            self,
-            isr,
-            messages,
-            closing,
-            lambda text: [
-                *messages,
-                AIMessage(content=str(_PriorAnswer(isr).content or "")),
-                HumanMessage(content=feedback_text(measured, closing=text, cards=cards)),
-            ],
-            max(widest, int(self.output_cap_tokens() or 0)),
-        )
+        with_entries = _entries_shown(closing)
         if with_entries != closing:
             closing = with_entries
             sent = with_question(messages, feedback_text(measured, closing=closing, cards=cards))
@@ -11399,13 +11618,23 @@ class BaseAnalyst(BudgetMeter, ABC):
             # to the answer, which is sent back whole.
             shown_repeat = None
             first[:] = [_PriorAnswer(isr)]
-            # The whole-answer questions are recorded above; what is left is
-            # asked only where it opens a turn of its own.
-            alone = _describe_alone(
-                [v for v in initial if v.code not in (ANALYST_CUT_CODE, ANALYST_REPEATED_CODE)]
-            )
+            # The whole-answer questions are recorded above, and the turn is
+            # from here on the one it is without them: what is left is asked
+            # only where it opens a turn of its own, its question asks for a
+            # fix and not for a whole answer, the retry is merged by its
+            # numbers where it can be, and what a kept retry leaves out of the
+            # first answer is settled with the analyst.
+            initial = [
+                v for v in initial if v.code not in (ANALYST_CUT_CODE, ANALYST_REPEATED_CODE)
+            ]
+            alone = _describe_alone(initial)
             if alone is not None:
                 return alone
+            measured = _left_out(initial)
+            if not only_cut:
+                merge_why = numbering_unsettled(isr)
+                bare_closing = _closing_of(measured, bool(merge_why))
+                closing = _entries_shown(bare_closing)
 
         # The loop conversation the answer was written in, which every
         # question of this turn is asked over where the answer is the one it
@@ -11581,8 +11810,11 @@ class BaseAnalyst(BudgetMeter, ABC):
                 parsed.findings = findings[f_mark:]
                 del findings[f_mark:]
             if isinstance(artifacts, list):
-                parsed.artifacts = artifacts[a_mark:]
+                # As the open questions below: the retry's own, then each of
+                # the answer's it did not write again (``_unwritten_artifacts``).
+                own = artifacts[a_mark:]
                 del artifacts[a_mark:]
+                parsed.artifacts = [*own, *_unwritten_artifacts(isr.artifacts, own)]
             questions = getattr(self, "_open_questions_buffer", None)
             if isinstance(questions, list):
                 # The retry's own, then each of the answer's it did not repeat:
@@ -11759,39 +11991,6 @@ class BaseAnalyst(BudgetMeter, ABC):
                 return None
             return _parse(answer)
 
-        def _still_stated(
-            first_answer: AgentISR,
-            answer: AgentISR,
-            withdrawn: Sequence[tuple[str, Any, str]],
-        ) -> set[int]:
-            """The ids of the withdrawn items ``answer`` still states, by its claims and findings.
-
-            An item is gone when ``answer`` does not hold it and states none of
-            its values (``retry_drops`` over the claims and findings, not the
-            text, which carries the WITHDRAW lines naming it); a claim with no
-            value is gone when no claim of ``answer`` writes its sentence.
-            """
-            stated = SimpleNamespace(claims=answer.claims, findings=answer.findings or [])
-            gone = retry_drops(first_answer, stated)
-            stated_nowhere = {id(claim) for claim, _missing in gone.claims}
-            stated_nowhere.update(id(finding) for finding in gone.findings)
-            sentences = {" ".join(str(c.claim).split()) for c in answer.claims}
-            held = {id(c) for c in answer.claims}
-            held.update(id(f) for f in answer.findings or [])
-            out: set[int] = set()
-            for kind, item, _reason in withdrawn:
-                # Held by identity, it is taken out and recorded.
-                if id(item) in held or id(item) in stated_nowhere:
-                    continue
-                if (
-                    kind == "claim"
-                    and not values_as_written(str(item.claim), item.technique_id or "")
-                    and " ".join(str(item.claim).split()) not in sentences
-                ):
-                    continue
-                out.add(id(item))
-            return out
-
         def _keep(first_answer: AgentISR, retried: AgentISR) -> AgentISR:
             merge = _merged(first_answer, retried)
             answer_text = raw_answers.get(id(retried), "")
@@ -11828,6 +12027,7 @@ class BaseAnalyst(BudgetMeter, ABC):
                 )
             withdrawn: tuple[tuple[str, Any, str], ...] = ()
             whole_asked = False
+            written = retried
             # A retry that numbered none of its claim blocks and wrote at least
             # as many as the answer it fixes is a whole answer as written: it
             # is read whole, as it always was.
@@ -11843,7 +12043,7 @@ class BaseAnalyst(BudgetMeter, ABC):
                 # it is a doubt, as it is to the merge: its whole answer is
                 # asked for.
                 restated = (
-                    _still_stated(first_answer, retried, withdrawn)
+                    withdrawn_yet_stated(first_answer, retried, withdrawn)
                     if written_whole and withdrawn
                     else set()
                 )
@@ -11866,7 +12066,7 @@ class BaseAnalyst(BudgetMeter, ABC):
             if merge is not None and not written_whole:
                 # Not placed by its numbers: the analyst is asked once for its
                 # whole corrected answer, which is read as a whole answer
-                # always was. What its retry withdrew stays withdrawn.
+                # always was. What its retry only withdrew stays withdrawn.
                 whole_asked = True
                 whole = _whole_answer(first_answer, retried, merge.why)
                 if whole is None:
@@ -11890,7 +12090,15 @@ class BaseAnalyst(BudgetMeter, ABC):
                         },
                     )
                     return BaseAnalyst._apply_withdrawals(  # type: ignore[arg-type]
-                        self, first_answer, withdrawn, int(isr.revision_round or 0)
+                        self,
+                        first_answer,
+                        BaseAnalyst._standing_withdrawals(  # type: ignore[arg-type]
+                            self,
+                            withdrawn,
+                            withdrawals_that_stand(first_answer, withdrawn, retried),
+                            int(isr.revision_round or 0),
+                        ),
+                        int(isr.revision_round or 0),
                     )
                 retried = whole
             kept = _choose(first_answer, retried)
@@ -11972,15 +12180,24 @@ class BaseAnalyst(BudgetMeter, ABC):
                         *(item for _kind, item, _reason in withdrawn),
                     ],
                 )
-            if withdrawn and kept is not first_answer:
-                # The whole answer stands: a withdrawal is recorded only for
-                # an item it no longer states, so the record never says an
-                # item it publishes was withdrawn.
-                stands = _still_stated(first_answer, kept, withdrawn)
-                withdrawn = tuple(entry for entry in withdrawn if id(entry[1]) not in stands)
             if withdrawn:
+                asked_out = withdrawn
+                if kept is first_answer:
+                    withdrawn = withdrawals_that_stand(
+                        first_answer, withdrawn, written, retried if whole_asked else None
+                    )
+                else:
+                    # The whole answer stands: a withdrawal is recorded only
+                    # for an item it no longer states, so the record never says
+                    # an item it publishes was withdrawn.
+                    stands = withdrawn_yet_stated(first_answer, kept, withdrawn)
+                    withdrawn = tuple(e for e in withdrawn if id(e[1]) not in stands)
+                revision_round = int(isr.revision_round or 0)
+                withdrawn = BaseAnalyst._standing_withdrawals(  # type: ignore[arg-type]
+                    self, asked_out, withdrawn, revision_round
+                )
                 kept = BaseAnalyst._apply_withdrawals(  # type: ignore[arg-type]
-                    self, kept, withdrawn, int(isr.revision_round or 0)
+                    self, kept, withdrawn, revision_round
                 )
             return kept
 
@@ -12312,12 +12529,18 @@ class BaseAnalyst(BudgetMeter, ABC):
         A retry that restates fewer of the first answer's claims than it
         leaves out does not replace the first answer (:meth:`_restated_few`):
         the question says so, and that the items stand beside the retry's
-        claims unless withdrawn. It also names each claim of the first answer
-        that holds no value and whose sentence no claim of the retry writes, so
-        no claim leaves the answer unasked.
+        claims unless withdrawn.
+
+        A claim of the first answer that holds no value is never among
+        ``retry_drops``, which reads a claim by its values. One whose sentence
+        no claim of the retry writes is named in the question too, whatever
+        else the retry left out, so no claim leaves the answer unasked.
         """
         drops = retry_drops(first_answer, retried, answer, asked_about, set_aside)
-        if not drops:
+        named = BaseAnalyst._with_unwritten_plain_claims(  # type: ignore[arg-type]
+            first_answer, retried, drops, set_aside
+        )
+        if not named:
             return retried
         restated = BaseAnalyst._restated_few(  # type: ignore[arg-type]
             self, first_answer, retried, answer, drops, set_aside
@@ -12326,10 +12549,7 @@ class BaseAnalyst(BudgetMeter, ABC):
         restated_said = ""
         if restated is not None:
             left_out = len(drops.claims)
-            drops = BaseAnalyst._with_unwritten_plain_claims(  # type: ignore[arg-type]
-                first_answer, retried, drops, set_aside
-            )
-            plain = len(drops.claims) - left_out
+            plain = len(named.claims) - left_out
             question = partial(
                 retry_restated_few_question, restated=restated, left_out=left_out, plain=plain
             )
@@ -12357,14 +12577,15 @@ class BaseAnalyst(BudgetMeter, ABC):
                 "Validation: the kept retry for '%s' no longer states %d claim(s) and %d "
                 "finding(s) of the first answer; asking once whether to keep each.",
                 self.name,
-                len(drops.claims),
-                len(drops.findings),
+                len(named.claims),
+                len(named.findings),
             )
             said = (
-                f"The kept retry no longer states {len(drops.claims)} claim(s) and "
-                f"{len(drops.findings)} finding(s) of the first answer; each is named to the "
+                f"The kept retry no longer states {len(named.claims)} claim(s) and "
+                f"{len(named.findings)} finding(s) of the first answer; each is named to the "
                 "analyst once, to keep or withdraw with a reason."
             )
+        drops = named
         answered_keep: set[int] = set()
         withdrawn = BaseAnalyst._ask_retry_drops(  # type: ignore[arg-type]
             self,
@@ -12499,25 +12720,42 @@ class BaseAnalyst(BudgetMeter, ABC):
     def _with_unwritten_plain_claims(
         first_answer: AgentISR, retried: AgentISR, drops: RetryDrops, set_aside: Sequence[Any]
     ) -> RetryDrops:
-        """``drops`` with each first-answer claim that holds no value and the retry does not write.
+        """``drops`` with each first-answer claim no value identifies and the retry does not write.
 
         ``retry_drops`` reads a claim by its values, so a claim that holds none
-        is never among them. Beside a retry that does not replace the first
-        answer, such a claim whose sentence (spacing aside) no claim of the
-        retry writes is named too, with no value, so the analyst keeps or
-        withdraws it. In the first answer's order. Linear in both answers.
+        is never among them, nor is one that holds a technique id alone where
+        another claim names the id: an id identifies no claim. Whatever else
+        the retry left out of the first answer, such a claim whose sentence
+        (spacing aside) no claim of the retry writes, and that no block of it
+        states in other words (``revision_merge.Rewritings.states``), is named
+        too, with no value, so the analyst keeps or withdraws it. In the first
+        answer's order.
         """
-        sentences = {" ".join(str(c.claim).split()) for c in retried.claims}
+        from malspark.pipeline.revision_merge import Rewritings
+
+        def _sentence(claim: Any) -> str:
+            return " ".join(str(claim.claim).split())
+
+        sentences = {_sentence(c) for c in retried.claims}
         aside = {id(item) for item in set_aside}
         named = {id(claim): missing for claim, missing in drops.claims}
+        # The claims the retry still writes: a block that holds one is its own.
+        written = [
+            c for c in first_answer.claims if id(c) not in named and _sentence(c) in sentences
+        ]
+        rewritings = Rewritings(retried, written)
         claims: list[tuple[Any, tuple[str, ...]]] = []
         for claim in first_answer.claims:
             if id(claim) in named:
                 claims.append((claim, named[id(claim)]))
             elif (
                 id(claim) not in aside
-                and not values_as_written(str(claim.claim), claim.technique_id or "")
-                and " ".join(str(claim.claim).split()) not in sentences
+                and all(
+                    is_technique_id(value)
+                    for value in values_as_written(str(claim.claim), claim.technique_id or "")
+                )
+                and _sentence(claim) not in sentences
+                and not rewritings.states(claim)
             ):
                 claims.append((claim, ()))
         return RetryDrops(claims=tuple(claims), findings=drops.findings)
@@ -12578,25 +12816,47 @@ class BaseAnalyst(BudgetMeter, ABC):
         )
 
     def _record_withdrawals(
-        self, withdrawn: Sequence[tuple[str, Any, str]], revision_round: int
+        self,
+        withdrawn: Sequence[tuple[str, Any, str]],
+        revision_round: int,
+        *,
+        set_aside: bool = False,
     ) -> None:
         """Record each item a retry withdrew with a WITHDRAW line, with its reason, once.
 
         The claims of one block are one item: the block is what was written.
+        ``set_aside`` are withdrawals that do not hold, recorded as that.
         """
         kept_rows = getattr(self, "validation_unparsed_answers", None)
         if not isinstance(kept_rows, list):
             kept_rows = []
             self.validation_unparsed_answers = kept_rows
+        row_of = retry_withdrawal_set_aside_row if set_aside else retry_withdrawn_row
         seen: set[tuple[str, str]] = set()
         for kind, item, reason in withdrawn:
             text = str(item.claim if kind == "claim" else item.title)
             if (kind, text) in seen:
                 continue
             seen.add((kind, text))
-            row = retry_withdrawn_row(str(self.name), revision_round, kind, text, reason)
+            row = row_of(str(self.name), revision_round, kind, text, reason)
             self.logger.info("%s", row["sentence"])
             kept_rows.append(row)
+
+    def _standing_withdrawals(
+        self,
+        withdrawn: Sequence[tuple[str, Any, str]],
+        standing: Sequence[tuple[str, Any, str]],
+        revision_round: int,
+    ) -> tuple[tuple[str, Any, str], ...]:
+        """``standing``, with each of ``withdrawn`` that is not among them recorded as set aside."""
+        held = {id(entry[1]) for entry in standing}
+        BaseAnalyst._record_withdrawals(  # type: ignore[arg-type]
+            self,
+            [entry for entry in withdrawn if id(entry[1]) not in held],
+            revision_round,
+            set_aside=True,
+        )
+        return tuple(standing)
 
     def _apply_withdrawals(
         self, answer: AgentISR, withdrawn: Sequence[tuple[str, Any, str]], revision_round: int
@@ -13272,7 +13532,10 @@ class BaseAnalyst(BudgetMeter, ABC):
             # read before the turn: what the turn leaves in force is compared
             # with this, whatever the turn does to the object it was given.
             written = (gated.answer_text, _answer_items(gated))
-            checked = self._validate_isr(gated, grounds)
+            if wrote_no_claim and self._only_withdraws(str(text or "")):
+                checked = gated
+            else:
+                checked = self._validate_isr(gated, grounds)
             checked = self._drain_findings(checked)
             if wrote_no_claim:
                 checked.note_revision_wrote_no_claim()
@@ -13296,6 +13559,25 @@ class BaseAnalyst(BudgetMeter, ABC):
         except Exception as e:
             self.logger.error("ISR revision failed: %s", e)
             raise AnalystError(f"{self.name} ISR revision failed: {e}") from e
+
+    def _only_withdraws(self, text: str) -> bool:
+        """Whether a revision that wrote no claim is whole as it stands: it withdraws claims.
+
+        A claim it does not write stays, so a revision that only takes claims
+        out writes a ``WITHDRAW`` line for each and no claim block
+        (``retry_merge.read_withdrawals``). It is asked nothing: the validation
+        turn would ask for claims it has none of. One the model ended at the
+        output cap is not whole and is asked about like any other, and so is
+        one that begins a claim under words that are no heading
+        (``claim_headings.begins_a_claim``).
+        """
+        if getattr(self, "_last_answer_cut", None) is not None:
+            return False
+        if not read_withdrawals(text).claims or begins_a_claim(text):
+            return False
+        # What the turn left out would have read of this answer's end.
+        self._last_answer_ended = False
+        return True
 
     def _revision_entries(
         self, entries: Mapping[str, str], data: str, truncated: str, beside: int
@@ -13362,6 +13644,8 @@ class BaseAnalyst(BudgetMeter, ABC):
     # of honestly collapsing to a zero-claim, degraded-flagged ISR. Kept tight
     # (requires "be performed/completed/conducted") so a genuine partial finding
     # like "Static analysis could not confirm RC4 but ..." is NOT swallowed.
+    # It reads how a sentence opens; the sentence is a placeholder unless it goes
+    # on to name something of the sample (``_is_placeholder_sentence``).
     _META_CLAIM_RE = re.compile(
         r"^\s*(?:"
         r"no\s+[a-z_]+\s+data\s+(?:available|was\s+available|provided|found)"
@@ -13372,6 +13656,9 @@ class BaseAnalyst(BudgetMeter, ABC):
         r")",
         flags=re.IGNORECASE,
     )
+
+    # The name of the sample a placeholder is about: "for sample <name>".
+    _PLACEHOLDER_SAMPLE_RE = re.compile(r"\bfor\s++(?:the\s++)?sample\s++[\w.-]++", re.IGNORECASE)
 
     # What a model writes on its way to a tool call rather than in a report:
     # "Let me search for more specific strings related to malware indicators:".
@@ -13424,11 +13711,40 @@ class BaseAnalyst(BudgetMeter, ABC):
         return bool(pieces) and all(self._is_placeholder_sentence(piece) for piece in pieces)
 
     def _is_placeholder_sentence(self, sentence: str) -> bool:
-        """Whether ``sentence``, a ``CLAIM:``/``EVIDENCE:`` label aside, says there was no data."""
-        unlabelled = re.sub(r"^\s*(?:claim|evidence)\s*:\s*", "", sentence, flags=re.IGNORECASE)
-        return bool(self._META_CLAIM_RE.match(sentence) or self._META_CLAIM_RE.match(unlabelled))
+        """Whether ``sentence``, a ``CLAIM:``/``EVIDENCE:`` label aside, only says no data was read.
 
-    def _drop_meta_claims(self, claims: list[ClaimEvidence]) -> list[ClaimEvidence]:
+        Read by its form: it opens as ``_META_CLAIM_RE`` reads, and it names
+        nothing of the sample, no place, name, hash, quoted value, address or
+        technique (``claim_drops.claim_identity``) and no ledger entry. The
+        name of the sample it is about is none of these. Linear in the
+        sentence.
+        """
+        unlabelled = re.sub(r"^\s*(?:claim|evidence)\s*:\s*", "", sentence, flags=re.IGNORECASE)
+        opening = self._META_CLAIM_RE.match(unlabelled)
+        if opening is None:
+            return False
+        rest = self._PLACEHOLDER_SAMPLE_RE.sub(" ", unlabelled[opening.end() :])
+        if ENTRY_ID_RE.search(rest):
+            return False
+        read = claim_identity(rest)
+        addresses = any(number.startswith("0x") for number in read.numbers)
+        return not (addresses or read.techniques or read.quoted or read.names or read.places)
+
+    def _is_placeholder_claim(self, claim: ClaimEvidence) -> bool:
+        """Whether ``claim`` is the "no data to read" placeholder and nothing else.
+
+        Its whole sentence says so and it cites no ledger entry. A claim that
+        cites one states what a call returned, and a claim that opens as a
+        step ("Next, the loader ...") or ends in a colon is what the analyst
+        wrote as a claim, with its evidence and confidence: both are kept.
+        """
+        return self._is_placeholder_text(claim.claim) and not ENTRY_ID_RE.search(
+            f"{claim.claim}\n{claim.evidence_ref or ''}"
+        )
+
+    def _drop_meta_claims(
+        self, claims: list[ClaimEvidence], revision_round: int = 0
+    ) -> list[ClaimEvidence]:
         """Strip parsed claims that are really "I could not analyse" meta-claims.
 
         ``_text_to_isr`` neutralises the placeholder on the
@@ -13436,9 +13752,32 @@ class BaseAnalyst(BudgetMeter, ABC):
         ``CLAIM/EVIDENCE/CONFIDENCE`` block bypasses it. Filtering the parsed list
         here makes a no-real-finding analyst collapse to a zero-claim ISR so the
         downstream confidence cap honestly marks the run degraded instead of
-        crediting a fake high-confidence claim.
+        crediting a fake high-confidence claim. Each claim taken out is logged
+        and goes to the run record with why (``validation.placeholder_claim_row``).
         """
-        return [c for c in claims if not self._is_meta_claim_text(c.claim)]
+        kept: list[ClaimEvidence] = []
+        for claim in claims:
+            if self._is_placeholder_claim(claim):
+                self._record_placeholder_claim(claim.claim, revision_round)
+            else:
+                kept.append(claim)
+        return kept
+
+    def _record_placeholder_claim(self, claim: str, revision_round: int) -> None:
+        """Log ``claim``, taken out as a placeholder, and put it on the run record, once."""
+        rows = getattr(self, "validation_unparsed_answers", None)
+        if not isinstance(rows, list):
+            rows = []
+            self.validation_unparsed_answers = rows
+        row = placeholder_claim_row(str(self.name), revision_round, claim)
+        self.logger.info(
+            "%s: a claim that only says there was no data to read is no finding and is "
+            "taken out: %s",
+            self.name,
+            row["claim"],
+        )
+        if row not in rows:
+            rows.append(row)
 
     def _read_claims(
         self, content: str, revision_round: int = 0, *, require_evidence: bool = True
@@ -13594,7 +13933,16 @@ class BaseAnalyst(BudgetMeter, ABC):
                 )
             )
 
-        if self._is_meta_claim_text(text):
+        # A text that begins a claim is read for its claims; only the placeholder
+        # in place of an answer is none. Without one, an intention is none either.
+        begins_a_claim = bool(
+            "CLAIM:" in text or count_claims_begun(text) or count_claims_after_disputes(text)
+        )
+        if self._is_placeholder_text(text) or (
+            not begins_a_claim and self._is_meta_claim_text(text)
+        ):
+            if begins_a_claim:
+                self._record_placeholder_claim(text.strip(), revision_round)
             return _meta()
 
         # Structured output first, and only. Several prompts —
@@ -13607,7 +13955,7 @@ class BaseAnalyst(BudgetMeter, ABC):
         shortfall = ""
         counts: tuple[int, int, int] | None = None
         under_disputes = 0
-        if "CLAIM:" in text or count_claims_begun(text) or count_claims_after_disputes(text):
+        if begins_a_claim:
             read = read_claim_blocks(text)
             structured, without_confidence = read.claims, read.without_confidence
             unreadable = read.confidence_unreadable
@@ -13618,7 +13966,7 @@ class BaseAnalyst(BudgetMeter, ABC):
             # whatever else the answer holds; an answer of nothing else is the
             # placeholder answer.
             if structured:
-                structured = [c for c in structured if not self._is_placeholder_text(c.claim)]
+                structured = self._drop_meta_claims(structured, revision_round)
                 if not structured:
                     return _meta()
         if structured:

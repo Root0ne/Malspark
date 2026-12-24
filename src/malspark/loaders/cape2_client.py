@@ -118,6 +118,7 @@ class CAPEv2Client:
         self._sleep = time.sleep
         self._upload_timeout = max(int(upload_timeout), int(timeout))
         self._headers: dict[str, str] = {}
+        self._token = token_value
         if token_value:
             self._headers["Authorization"] = f"Token {token_value}"
 
@@ -194,6 +195,7 @@ class CAPEv2Client:
             # which can hold a secret the sample needs.
             f" (fields: {', '.join(sorted(form))})" if form else "",
         )
+        withheld = self._withheld(mask)
         with open(path, "rb") as f:
             try:
                 # Its own deadline. The client-wide ``timeout`` is sized for
@@ -221,9 +223,9 @@ class CAPEv2Client:
                     None if mask else exc
                 )
 
-        self._raise_for_status(response, "submit", mask)
+        self._raise_for_status(response, "submit", withheld)
         try:
-            data = self._payload(response, "submit")
+            data = self._payload(response, "submit", withheld)
         except SandboxError as exc:
             if mask is None:
                 raise
@@ -242,8 +244,7 @@ class CAPEv2Client:
             or (inner.get("task_ids") or [None])[0]
         )
         if task_id is None:
-            said = mask(str(data)) if mask else str(data)
-            raise SandboxError(f"Unexpected submit response: {said}")
+            raise SandboxError(f"Unexpected submit response: {withheld(str(data))}")
 
         logger.info("CAPEv2Client: task_id=%s assigned.", task_id)
         return str(task_id)
@@ -292,6 +293,7 @@ class CAPEv2Client:
         # now absorbed and the deadline alone decides when to give up.
         last_error: str | None = None
         consecutive_errors = 0
+        withheld = self._withheld()
 
         while time.monotonic() < deadline:
             transient: str | None = None
@@ -301,19 +303,19 @@ class CAPEv2Client:
                 code = int(response.status_code)
                 if (code >= 500 and code not in PERMANENT_SERVER_STATUSES) or code == 429:
                     # "Come back later" — a loaded CAPE, not a verdict.
-                    transient = f"HTTP {code}: {response.text[:120]}"
+                    transient = f"HTTP {code}: {withheld(response.text)[:120]}"
                 else:
                     # Other 4xx are verdicts: a bad token or a deleted task
                     # will still be bad in twenty minutes, so abort rather
                     # than burn the budget; so are 501 and 505, a request the
                     # server can never serve. Propagates past this handler.
-                    self._raise_for_status(response, "poll")
+                    self._raise_for_status(response, "poll", withheld)
                     # An unparsable or non-object body stays transient, as it
                     # always was; a refusal CAPE states is a verdict.
                     data = response.json()
                     if not isinstance(data, dict):
                         raise ValueError(f"a {type(data).__name__}, not a JSON object")
-                    self.raise_for_envelope(data, "poll")
+                    self.raise_for_envelope(data, "poll", withheld)
                     inner = data.get("data")
                     status = str(
                         (inner if isinstance(inner, dict) else {}).get("status", "unknown")
@@ -358,7 +360,7 @@ class CAPEv2Client:
             f"Task {task_id} did not complete within {timeout_seconds}s.{suffix}"
         )
 
-    def fetch_report(self, task_id: str) -> SubmissionResult:
+    def fetch_report(self, task_id: str, poll_interval_seconds: float = 10) -> SubmissionResult:
         """Fetch the full JSON report for a completed task.
 
         GET /apiv2/tasks/get/report/{task_id}/
@@ -368,8 +370,12 @@ class CAPEv2Client:
         this client used ``/apiv2/tasks/report/<id>/`` which always 404'd
         against a real instance.
 
+        A transient failure (5xx, 429, a dropped transport) is asked again as
+        the capture's is, within the job's sandbox deadline.
+
         Args:
             task_id: Task ID from submit().
+            poll_interval_seconds: Seconds before the first retry.
 
         Returns:
             SubmissionResult with the report dict.
@@ -382,18 +388,31 @@ class CAPEv2Client:
         logger.info("CAPEv2Client: fetching report for task %s.", task_id)
         # Read whole, as it always was, but streamed to disk first: the
         # download is never held in memory, and the parse reads the file.
-        try:
+        from malspark.providers.sandbox.triage import fetch_report, status_failure
+
+        def once() -> bytes:
             with self._http.stream("GET", f"/apiv2/tasks/get/report/{task_id}/") as response:
                 if response.status_code >= 400:
                     # Only as much of the error body as the error quotes: an
                     # error body is no more bounded than a report.
                     said = self._head_of(response)
                     response.close()
-                    raise SandboxError(
+                    failure = status_failure(response)
+                    failure.error = SandboxError(
                         f"CAPEv2 fetch_report failed (HTTP {response.status_code}): {said}"
                     )
-                body = self._spooled_body(response)
-            report: dict[str, Any] = self._body_payload(body, "fetch_report")
+                    raise failure
+                return self._spooled_body(response)
+
+        try:
+            body: bytes = fetch_report(
+                once,
+                what=f"CAPEv2Client: task {task_id}",
+                sleep=self._sleep,
+                interval=float(poll_interval_seconds),
+                client=self._http,
+            )
+            report: dict[str, Any] = self._body_payload(body, "fetch_report", self._withheld())
         except SandboxError:
             raise
         except Exception as exc:
@@ -452,7 +471,7 @@ class CAPEv2Client:
                 logger.warning(
                     "CAPEv2Client: no PCAP for task %s: %s",
                     task_id,
-                    self._refusal_of(resp.read(), "fetch_pcap"),
+                    self._refusal_of(resp.read(), "fetch_pcap", self._withheld()),
                 )
                 return False
             self._write_capture(resp, out)
@@ -510,6 +529,13 @@ class CAPEv2Client:
     # Internal helpers
     # ------------------------------------------------------------------
 
+    def _withheld(self, mask: Callable[[str], str] | None = None) -> Callable[[str], str]:
+        """What an answer's text goes through before it is quoted: the API token is taken
+        out, and what ``mask`` withholds."""
+        from malspark.providers.submission import without_token
+
+        return lambda said: without_token(mask(said) if mask else said, self._token, "Token")
+
     @staticmethod
     def _raise_for_status(
         response: Any, operation: str, mask: Callable[[str], str] | None = None
@@ -526,24 +552,38 @@ class CAPEv2Client:
             )
 
     @classmethod
-    def _payload(cls, response: Any, operation: str) -> dict[str, Any]:
+    def _payload(
+        cls, response: Any, operation: str, mask: Callable[[str], str] | None = None
+    ) -> dict[str, Any]:
         """The response's JSON object; SandboxError where CAPE refused or sent no object."""
         try:
             data = response.json()
         except ValueError as exc:
             raise SandboxError(f"CAPEv2 {operation} answered no JSON: {exc}") from exc
-        cls.raise_for_envelope(data, operation)
+        cls.raise_for_envelope(data, operation, mask)
         return data  # type: ignore[no-any-return]
 
-    @staticmethod
-    def _head_of(response: Any) -> str:
-        """The first ``BODY_SHOWN`` characters of a streamed body, the rest never read."""
+    def _head_of(self, response: Any) -> str:
+        """The first ``BODY_SHOWN`` characters of a streamed body, the rest never read.
+
+        Read as far past them as the credential's longest form, so one that
+        starts before the cut is read whole and taken out before it. That much of the
+        end is not shown where the reading stopped: it can hold the start of
+        another one, which taking out the first would move into what is shown.
+        """
+        from malspark.providers.submission import token_forms
+
+        past = max((len(form.encode()) for form in token_forms(self._token, "Token")), default=0)
+        wanted = BODY_SHOWN + past
         head = bytearray()
         for chunk in response.iter_bytes(BODY_SHOWN):
             head.extend(chunk)
-            if len(head) >= BODY_SHOWN:
+            if len(head) >= wanted:
                 break
-        return bytes(head[:BODY_SHOWN]).decode("utf-8", errors="replace")
+        said = self._withheld()(bytes(head[:wanted]).decode("utf-8", errors="replace"))
+        if len(head) >= wanted:
+            said = said[: max(0, len(said) - past)]
+        return said[:BODY_SHOWN]
 
     @staticmethod
     def _spooled_body(response: Any) -> bytes:
@@ -563,7 +603,9 @@ class CAPEv2Client:
             return spool.read()
 
     @classmethod
-    def _body_payload(cls, body: bytes, operation: str) -> dict[str, Any]:
+    def _body_payload(
+        cls, body: bytes, operation: str, mask: Callable[[str], str] | None = None
+    ) -> dict[str, Any]:
         """``_payload`` for a body already read: its JSON object, else a SandboxError."""
         from malspark.core.safe_json import loads
 
@@ -572,14 +614,16 @@ class CAPEv2Client:
             data = loads(body)
         except ValueError as exc:
             raise SandboxError(f"CAPEv2 {operation} answered no JSON: {exc}") from exc
-        cls.raise_for_envelope(data, operation)
+        cls.raise_for_envelope(data, operation, mask)
         return data  # type: ignore[no-any-return]
 
     @classmethod
-    def _refusal_of(cls, body: bytes, operation: str) -> str:
+    def _refusal_of(
+        cls, body: bytes, operation: str, mask: Callable[[str], str] | None = None
+    ) -> str:
         """What a JSON body sent where bytes were asked for says, as one reason."""
         try:
-            cls.raise_for_envelope(json.loads(body), operation)
+            cls.raise_for_envelope(json.loads(body), operation, mask)
         except SandboxError as exc:
             return str(exc)
         except ValueError:
@@ -587,7 +631,9 @@ class CAPEv2Client:
         return f"CAPEv2 {operation} answered a JSON body instead of the file"
 
     @staticmethod
-    def raise_for_envelope(data: Any, operation: str) -> None:
+    def raise_for_envelope(
+        data: Any, operation: str, mask: Callable[[str], str] | None = None
+    ) -> None:
         """Raise SandboxError for CAPE's refusal envelope or a body that is no JSON object.
 
         CAPE answers a refusal with HTTP 200 and ``{"error": true,
@@ -600,5 +646,6 @@ class CAPEv2Client:
         if not data.get("error"):
             return
         stated = data.get("error_value") or data.get("message") or data.get("data")
-        reason = str(stated)[:BODY_SHOWN] if stated else "no reason stated"
+        said = str(stated) if stated else "no reason stated"
+        reason = (mask(said) if mask else said)[:BODY_SHOWN]
         raise SandboxError(f"CAPEv2 {operation} refused: {reason}")

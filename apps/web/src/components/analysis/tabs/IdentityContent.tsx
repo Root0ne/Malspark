@@ -195,7 +195,7 @@ export default function IdentityTab() {
               {
                 label: "Signature valid",
                 value:
-                  identity.signing.signature_valid === null
+                  identity.signing.signature_valid == null
                     ? "unverified"
                     : identity.signing.signature_valid
                       ? "yes"

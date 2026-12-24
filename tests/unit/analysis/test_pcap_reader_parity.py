@@ -65,12 +65,14 @@ _FRAMING = (
     "which byte, and no longer calls the packets read the whole capture"
 )
 _IPV6 = (
-    "; and each IPv6 datagram is counted in the protocols by its next header, where "
-    "only IPv4 ones were (its addresses are not read, so it names no conversation)"
+    "; and each IPv6 datagram is counted in the protocols by its next header and its "
+    "addresses are read, so an external one names a conversation, where only IPv4 ones "
+    "were; and packets that give no address are counted"
 )
 _IPV6_ONLY = (
-    "each IPv6 datagram is counted in the protocols by its next header, where only "
-    "IPv4 ones were (its addresses are not read, so it names no conversation)"
+    "each IPv6 datagram is counted in the protocols by its next header and its "
+    "addresses are read, so an external one names a conversation, where only IPv4 ones "
+    "were; and packets that give no address are counted"
 )
 _FRAMING_SURFACES = tuple(x for x in _EVERY_SURFACE if x != "read_pcap_summary_page")
 _LOOPBACK = (
@@ -95,9 +97,23 @@ _ANY_METHOD = (
     "(the OPTIONS request here) is read, where it was skipped"
 )
 
+_NO_PACKET_READ = (
+    "a file that could not be read as a capture was answered as an empty capture; the answer "
+    "now says why no packet was read"
+)
+_SUMMARY_TOOLS = ("tool_pcap_summary", "network_pcap_summary")
+
 # Each improved capture: why, and the surfaces whose answer changed. Every
 # other surface of it must still answer exactly as before.
 IMPROVED: dict[str, tuple[str, tuple[str, ...]]] = {
+    "empty_file.pcap": (_NO_PACKET_READ, _SUMMARY_TOOLS),
+    "gzip_cut_in_header.pcap.gz": (_NO_PACKET_READ, _SUMMARY_TOOLS),
+    "not_a_capture.pcap": (_NO_PACKET_READ, _SUMMARY_TOOLS),
+    "unknown_linktype.pcap": (
+        "a capture of a link type the reader does not read was said to hold no external "
+        "endpoint; the answer now counts the packets that gave no address",
+        _FACTS_LIMITED,
+    ),
     "ethernet_mixed.pcap": (
         _SNI + _IPV6 + _BOTH_WAYS + _ANY_METHOD + _ENDS,
         (*_FACTS_LIMITED, "extract_http"),
@@ -131,13 +147,16 @@ IMPROVED: dict[str, tuple[str, tuple[str, ...]]] = {
     ),
     "openbsd_loopback.pcap": (
         _LOOPBACK + _ENDS,
-        (*_FACTS_LIMITED, "extract_dns_limit_5"),
+        (*_FACTS_LIMITED, "read_pcap_summary_page", "extract_dns_limit_5"),
     ),
     "null_loopback.pcap": (
         _LOOPBACK + _ENDS,
         (*_FACTS_LIMITED, "extract_dns", "extract_dns_limit_5"),
     ),
-    "two_interfaces.pcapng": (_SNI + _IPV6 + _ENDS, _FACTS_LIMITED),
+    "two_interfaces.pcapng": (
+        _SNI + _IPV6 + _ENDS,
+        (*_FACTS_LIMITED, "read_pcap_summary_page"),
+    ),
     "truncated_block.pcapng": (
         "a pcapng file cut inside a block: the old reader raised and every surface "
         "answered that the capture could not be read; the new one ends the capture "
@@ -178,8 +197,9 @@ IMPROVED: dict[str, tuple[str, tuple[str, ...]]] = {
     ),
     "pcapng_without_interface.pcapng": (
         "a packet block naming an interface no description declared: skipped and "
-        "stated instead of ending the capture in silence",
+        "stated instead of ending the capture in silence, and by the summary tools too",
         (
+            *_SUMMARY_TOOLS,
             "capture_facts",
             "capture_facts_limit_3",
             "read_pcap_summary",
@@ -343,6 +363,7 @@ def test_the_server_name_comes_out_and_nothing_else_moves(
             new = rows[(row["dst"], row["dport"], row["proto"])]
             assert new["packets"] - new["packets_from_peer"] == row["packets"]
             assert new["bytes"] - new["bytes_from_peer"] == row["bytes"]
+        facts = {k: v for k, v in facts.items() if k != "addresses_unread"}
         assert {**facts, "sni": {}, "protocols": {}, "conversations": []} == {
             **old,
             "protocols": {},

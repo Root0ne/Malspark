@@ -1164,6 +1164,8 @@ class GhidraStaticProvider(StaticProvider):
         """
         from malspark.providers.sample_open import SampleOpener, is_shared_address, program_argument
         from malspark.providers.server_guard import ServerResting, guarded_http
+        from malspark.providers.static.ghidra.function_hashes import step_refusal
+        from malspark.providers.static.ghidra.passes import GhidraPassFailed
 
         if not self._over_http():
             return None
@@ -1199,6 +1201,11 @@ class GhidraStaticProvider(StaticProvider):
                 exc,
             )
             return None
+        refused = step_refusal(resp)
+        if refused is not None:
+            # An error answered with status 200 holds no edge line, and would
+            # read as a program whose functions reach nothing.
+            raise GhidraPassFailed(f"Ghidra refused the call graph: {refused}")
         return call_graph_from_text(resp.text)
 
     def anti_analysis_scan(
