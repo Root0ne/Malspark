@@ -66,6 +66,14 @@ def _forget_the_library_reading() -> None:
         logger.debug("tracing: the library's reading was not refreshed (%s).", type(exc).__name__)
 
 
+def _put(held: MutableMapping[str, str], name: str, value: str | None) -> None:
+    """Set ``name``, or unset it where there is no value."""
+    if value is None:
+        held.pop(name, None)
+    else:
+        held[name] = value
+
+
 def apply_tracing_setting(
     enabled: bool,
     *,
@@ -75,7 +83,9 @@ def apply_tracing_setting(
 ) -> bool:
     """Turn the setting into the environment, or undo what the platform set. Answer the effect.
 
-    On: the variables are saved, once, as the environment held them, and set.
+    On: the variables are saved, once, as the environment held them, and set;
+    a project or a key this job does not give is what the environment held, not
+    what an earlier job gave.
     Off: each variable the platform set is put back as it was before, unset
     where it was absent. The answer is whether tracing is on afterwards, as
     the library reads the environment; with the setting off and tracing still
@@ -89,16 +99,11 @@ def apply_tracing_setting(
             if _BEFORE is None:
                 _BEFORE = {name: held.get(name) for name in PLATFORM_NAMES}
             held["LANGCHAIN_TRACING_V2"] = "true"
-            if project:
-                held["LANGCHAIN_PROJECT"] = project
-            if api_key:
-                held["LANGCHAIN_API_KEY"] = api_key
+            for name, value in (("LANGCHAIN_PROJECT", project), ("LANGCHAIN_API_KEY", api_key)):
+                _put(held, name, value or _BEFORE[name])
         elif _BEFORE is not None:
-            for name, value in _BEFORE.items():
-                if value is None:
-                    held.pop(name, None)
-                else:
-                    held[name] = value
+            for name, before in _BEFORE.items():
+                _put(held, name, before)
             _BEFORE = None
         _forget_the_library_reading()
         traced = tracing_in_environment(held)

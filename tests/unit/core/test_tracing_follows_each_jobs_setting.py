@@ -50,6 +50,25 @@ def test_two_jobs_on_then_one_off_puts_back_what_the_environment_held_first() ->
     assert environ == {"LANGCHAIN_PROJECT": "operators-own"}
 
 
+def test_a_job_without_a_key_does_not_trace_with_an_earlier_job_s() -> None:
+    environ = {"PATH": "/bin"}
+
+    apply_tracing_setting(True, project="first", api_key="k1", environ=environ)
+    apply_tracing_setting(True, environ=environ)
+
+    assert environ == {"PATH": "/bin", "LANGCHAIN_TRACING_V2": "true"}
+
+
+def test_a_job_without_a_key_traces_with_the_environment_s_own() -> None:
+    held = {"LANGCHAIN_API_KEY": "operators-own", "LANGCHAIN_PROJECT": "theirs"}
+    environ = dict(held)
+
+    apply_tracing_setting(True, project="first", api_key="k1", environ=environ)
+    apply_tracing_setting(True, environ=environ)
+
+    assert {name: environ[name] for name in held} == held
+
+
 def test_the_operators_own_tracing_is_never_cleared_and_is_warned_about(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
