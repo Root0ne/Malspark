@@ -89,6 +89,10 @@ function pairsOf(value: string): Map<string, string> {
   return pairs;
 }
 
+/** The reason beside an empty `present`: the rest of the prose, commas and
+ * all, up to a fat Mach-O's own slices. */
+const NOT_CHECKED_REASON = /^\s*present=\s*,\s*reason=([^]*?)(?:,\s*slices=[^]*)?$/;
+
 /**
  * One signing block as a sentence.
  *
@@ -99,7 +103,10 @@ export function signingSentence(value: string): string | null {
   const pairs = pairsOf(value);
   const present = pairs.get("present");
   if (present === undefined) return saysSomething(value) ? value : null;
-  if (present === "") return "Not checked";
+  if (present === "") {
+    const reason = NOT_CHECKED_REASON.exec(value)?.[1].trim();
+    return reason ? `Not checked: ${reason}` : "Not checked";
+  }
   if (present !== "yes") return "Not signed";
 
   /* Presence, never validity: verifying a chain needs a trust store the tool
@@ -214,7 +221,7 @@ export function signingBadge(signing: SignatureInfo | null | undefined): Signing
     if (signing.signature_valid === false) return { label: "SIGNED (INVALID)", tone: "invalid" };
     return { label: signing.signature_valid ? "SIGNED" : "PRESENT, NOT VERIFIED", tone: "signed" };
   }
-  if (signing?.evidence_id) return { label: "UNSIGNED", tone: "unsigned" };
+  if (signing?.evidence_id && !signing.not_checked) return { label: "UNSIGNED", tone: "unsigned" };
   return { label: "SIGNATURE NOT CHECKED", tone: "unchecked" };
 }
 
@@ -225,7 +232,10 @@ export function signingBadge(signing: SignatureInfo | null | undefined): Signing
  * check's entry, as the badge's "unsigned" does.
  */
 export function signedWords(signing: SignatureInfo): string {
-  if (!signing.is_signed) return signing.evidence_id ? "No" : "Not checked";
+  if (!signing.is_signed) {
+    if (signing.not_checked) return `Not checked: ${signing.not_checked}`;
+    return signing.evidence_id ? "No" : "Not checked";
+  }
   if (signing.signature_valid) return signing.signer_subject || "Yes";
   const state = signing.signature_valid === false ? "does not verify" : "not verified";
   return signing.signer_subject ? `${signing.signer_subject} (present, ${state})` : `Present, ${state}`;

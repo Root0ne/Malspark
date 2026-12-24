@@ -102,6 +102,9 @@ class SignatureInfo(BaseModel):
     # The pack's ``signing_info`` entry these facts were read from; without one
     # ``is_signed=False`` says only that no check looked.
     evidence_id: str | None = None
+    # Why a check that looked could not tell: the file, or the part of it a
+    # signature stands in, could not be read. No entry is named beside it.
+    not_checked: str | None = None
 
 
 # Canonical platform vocabulary. Used by SampleIdentity, the Sigma and YARA

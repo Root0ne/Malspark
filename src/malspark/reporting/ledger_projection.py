@@ -657,6 +657,10 @@ def _header_facts(ledger: list[LedgerEntry]) -> dict[str, Any]:
     return out
 
 
+# The room a signing check's reason takes: one line of a table cell.
+_REASON_CHARS = 200
+
+
 def _signing_from_ledger(ledger: list[LedgerEntry]) -> SignatureInfo:
     """The signature facts as the pack's ``signing_info`` entry states them.
 
@@ -668,13 +672,17 @@ def _signing_from_ledger(ledger: list[LedgerEntry]) -> SignatureInfo:
     "present" as "valid". The entry id travels with the facts. An answer in
     which no signature block was read (a format without a signing scheme, a
     header that could not be walked) says neither "signed" nor "unsigned" and
-    is passed over.
+    is passed over; the reason it gives is kept where no other entry answers.
     """
+    unread = ""
     for entry, data in _payloads(ledger, "signing"):
         auth = _dict_of(data.get("authenticode"))
         apk = _dict_of(data.get("apk"))
         macho = _dict_of(data.get("macho"))
         if all(block.get("present") is None for block in (auth, apk, macho)):
+            reasons = (str(block.get("reason") or "") for block in (auth, apk, macho))
+            said = " ".join(next((reason for reason in reasons if reason), "").split())
+            unread = unread or said[:_REASON_CHARS]
             continue
         valid = auth.get("valid")
         return SignatureInfo(
@@ -685,7 +693,7 @@ def _signing_from_ledger(ledger: list[LedgerEntry]) -> SignatureInfo:
             signature_valid=valid if isinstance(valid, bool) else None,
             evidence_id=entry.id,
         )
-    return SignatureInfo()
+    return SignatureInfo(not_checked=unread or None)
 
 
 def _dict_of(value: Any) -> dict[str, Any]:

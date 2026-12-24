@@ -388,18 +388,29 @@ class TestSigningFromThePack:
         assert "| Signed | not checked |" in MarkdownRenderer().render(report)
 
     @pytest.mark.parametrize(
-        "answer",
+        ("answer", "said"),
         [
-            {"format": "elf", "applicable": False},
-            {"format": "mach-o", "macho": {"present": None, "reason": "header cut short"}},
+            ({"format": "elf", "applicable": False}, "not checked"),
+            (
+                {"format": "mach-o", "macho": {"present": None, "reason": "header cut short"}},
+                "not checked: header cut short",
+            ),
+            (
+                {"format": "apk", "apk": {"present": None, "reason": "a | b"}},
+                "not checked: a | b",
+            ),
         ],
     )
     def test_an_answer_that_read_no_signature_block_is_no_check(
-        self, answer: dict[str, Any]
+        self, answer: dict[str, Any], said: str
     ) -> None:
+        from malspark.reporting.renderers.markdown import MarkdownRenderer
+
         report = _build([entry("signing_info", answer, EvidenceCounter())])
         assert report.identity.signing.evidence_id is None
-        assert binary_facts(report)["is_signed"] == "not checked"
+        assert binary_facts(report)["is_signed"] == said
+        page = MarkdownRenderer().render(report)
+        assert f"| Signed | {said.replace('|', chr(92) + '|')} |" in page
 
     def test_a_signature_without_an_entry_is_still_present(self) -> None:
         from malspark.reporting.models import SignatureInfo

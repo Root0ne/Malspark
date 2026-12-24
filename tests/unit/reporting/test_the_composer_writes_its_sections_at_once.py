@@ -565,7 +565,8 @@ class TestAgainstTheSequentialBase:
     digests also move with the methodology's sentence on where the JSON report holds the text
     a page cut was made from (T-780). The request bodies and the Markdown and HTML digests were
     re-pinned when a signature no check looked for came to be called "not checked": that value is
-    the only change.
+    the only change. The report digest was re-pinned when the signature facts came to carry why a
+    check could not tell (``not_checked``): that key, ``null`` here, is the only change.
     """
 
     def test_the_requests_and_the_report_are_those_of_the_base(self) -> None:

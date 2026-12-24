@@ -1822,7 +1822,7 @@ class _Analyst:
         if ident.internal_name:
             lines.append(_row("Internal name", _code_span(ctx.plain(str(ident.internal_name)))))
         signing = ident.signing
-        signed = signed_words(signing)
+        signed = signed_words(signing, ctx.value)
         if signing.signer_subject:
             signed += f", {ctx.value(signing.signer_subject)}"
         lines.append(_row("Signed", signed + self.notes.marker([signing.evidence_id or ""])))

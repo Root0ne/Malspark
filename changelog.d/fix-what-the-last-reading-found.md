@@ -10,3 +10,8 @@
   the answer is kept.
 - **A part or a field of a sandbox report with the wrong kind of value is named as
   not read**, not counted as none, and the parts beside it are read.
+- **A file whose signature could not be looked for is "not checked", with the
+  reason**, not "not signed": a PE whose header does not parse and an APK whose
+  archive does not open, in the report, the triage pack and the console. A stage
+  condition on `triage.has_signature` then holds neither for "signed" nor for "not
+  signed".

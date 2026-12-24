@@ -791,7 +791,7 @@ class MarkdownRenderer:
             lines.append(_row("Internal name", _code_span(ctx.plain(str(ident.internal_name)))))
         signing = ident.signing
         cited = f" ({ctx.value(signing.evidence_id)})" if signing.evidence_id else ""
-        lines.append(_row("Signed", f"{signed_words(signing)}{cited}"))
+        lines.append(_row("Signed", f"{signed_words(signing, ctx.value)}{cited}"))
         if signing.signer_subject:
             lines.append(_row("Signer", ctx.value(signing.signer_subject)))
         if signing.signer_issuer:
@@ -8828,13 +8828,16 @@ def _truncate_escaped(text: str, length: int) -> str:
     return text[: _outside_marks(text, cut)] + "…"
 
 
-def signed_words(signing: SignatureInfo) -> str:
+def signed_words(signing: SignatureInfo, plain: Callable[[str], str] = str) -> str:
     """What the "Signed" row says: a signature that is there is not one that was verified.
 
     "no" is said only where the signing check's entry says it; without one
-    (``evidence_id``) nothing looked for a signature.
+    (``evidence_id``) nothing looked for a signature, or the check could not
+    read the file and says why, a tool's words written by ``plain``.
     """
     if not signing.is_signed:
+        if signing.not_checked:
+            return f"not checked: {plain(signing.not_checked)}"
         return "no" if signing.evidence_id else "not checked"
     if signing.signature_valid is None:
         return "present, not verified"

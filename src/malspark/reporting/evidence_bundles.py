@@ -828,12 +828,13 @@ def binary_facts(report: MalwareReport) -> dict[str, Any]:
                 dlls.append(name)
 
     signing = identity.signing
+    unread = f"not checked: {signing.not_checked}" if signing.not_checked else "not checked"
     facts: dict[str, Any] = {
         "file_type": identity.file_type,
         "platform": identity.platform,
         "language_or_compiler": identity.language_or_compiler,
         # Unsigned is a fact only where a signing check looked.
-        "is_signed": signing.is_signed or (False if signing.evidence_id else "not checked"),
+        "is_signed": signing.is_signed or (False if signing.evidence_id else unread),
     }
     if signing.is_signed:
         # A signature that is there is not one that was verified.

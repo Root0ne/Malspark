@@ -24,6 +24,8 @@ describe("the signature badge", () => {
   it("says the signature was not checked when no check ran", () => {
     expect(signingBadge(signing())).toEqual({ label: "SIGNATURE NOT CHECKED", tone: "unchecked" });
     expect(signingBadge(null)).toEqual({ label: "SIGNATURE NOT CHECKED", tone: "unchecked" });
+    // A check that could not read the file is no "unsigned" either.
+    expect(signingBadge(signing({ not_checked: "the archive could not be opened" })).tone).toBe("unchecked");
   });
 
   it("draws a signed sample signed, and an invalid chain invalid", () => {
@@ -48,6 +50,7 @@ describe("the overview's Signed fact", () => {
   it.each([
     [{}, "Not checked"],
     [{ evidence_id: "ev_0004" }, "No"],
+    [{ not_checked: "the archive could not be opened" }, "Not checked: the archive could not be opened"],
     [{ is_signed: true }, "Present, not verified"],
     [{ is_signed: true, signer_subject: "Acme Ltd" }, "Acme Ltd (present, not verified)"],
     [{ is_signed: true, signature_valid: false }, "Present, does not verify"],

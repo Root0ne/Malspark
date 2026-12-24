@@ -117,6 +117,9 @@ class TriageFacts:
     zero, while ``==`` and ``!=`` compare against ``None`` as written — so a
     condition that means "looked up and found malicious" says
     ``reputation_malicious != None and reputation_malicious > 0``.
+    ``has_signature`` is ``None`` when the signing check gave no answer or
+    could not read the file: a condition then takes it for neither "signed"
+    nor "not signed" (:data:`_NOT_KNOWN`).
 
     ``rule_hits`` is how many rules matched the sample in every answer of a
     rule-matching kind (:data:`RULE_MATCH_KINDS`) recorded so far, the pack's
@@ -132,7 +135,7 @@ class TriageFacts:
     capability-rule counts, as they always were.
     """
 
-    has_signature: bool = False
+    has_signature: bool | None = False
     reputation_malicious: int | None = None
     yara_hits: int = 0
     capa_hits: int = 0
@@ -162,8 +165,9 @@ class TriageFacts:
             # Facts written before the per-kind counts: the two the pack kept.
             hits = {k: v for k, v in ((SIGNATURE_RULES, yara), (CAPABILITY_RULES, capa)) if v}
         rule_hits = data.get("rule_hits")
+        signed = data.get("has_signature", False)
         return cls(
-            has_signature=bool(data.get("has_signature")),
+            has_signature=None if signed is None else bool(signed),
             reputation_malicious=int(malicious) if isinstance(malicious, int) else None,
             yara_hits=yara,
             capa_hits=capa,
@@ -437,6 +441,25 @@ def _stage_key(holder: ast.Attribute | ast.Subscript) -> str:
     return str(holder.slice.value)
 
 
+class _NotKnown:
+    """A yes-or-no fact nobody could establish: no answer, and falsy where one is asked for."""
+
+    def __bool__(self) -> bool:
+        return False
+
+
+# What ``triage.has_signature`` reads as where it is ``None``. ``not`` of it is
+# not known either, and ``and``/``or`` are decided by it only where no other
+# operand decides them, so a condition that rests on it does not hold however
+# it is written. A comparison sees ``None``.
+_NOT_KNOWN = _NotKnown()
+
+
+def _compared(value: Any) -> Any:
+    """``value`` as a comparison or a list holds it."""
+    return None if value is _NOT_KNOWN else value
+
+
 def _resolve(node: ast.AST, ctx: StageContext) -> Any:
     """Evaluate a node the checker has already accepted."""
     if isinstance(node, ast.Expression):
@@ -445,23 +468,30 @@ def _resolve(node: ast.AST, ctx: StageContext) -> Any:
         values = node.values
         if isinstance(node.op, ast.And):
             result: Any = True
+            not_known = False
             for value in values:
                 result = _resolve(value, ctx)
-                if not result:
+                if result is _NOT_KNOWN:
+                    not_known = True
+                elif not result:
                     return result
-            return result
+            return _NOT_KNOWN if not_known else result
         result = False
+        not_known = False
         for value in values:
             result = _resolve(value, ctx)
-            if result:
+            if result is _NOT_KNOWN:
+                not_known = True
+            elif result:
                 return result
-        return result
+        return _NOT_KNOWN if not_known else result
     if isinstance(node, ast.UnaryOp):
-        return not _resolve(node.operand, ctx)
+        operand = _resolve(node.operand, ctx)
+        return operand if operand is _NOT_KNOWN else not operand
     if isinstance(node, ast.Compare):
-        left = _resolve(node.left, ctx)
+        left = _compared(_resolve(node.left, ctx))
         for op, comparator_node in zip(node.ops, node.comparators, strict=True):
-            right = _resolve(comparator_node, ctx)
+            right = _compared(_resolve(comparator_node, ctx))
             if not _compare(op, left, right):
                 return False
             left = right
@@ -471,14 +501,16 @@ def _resolve(node: ast.AST, ctx: StageContext) -> Any:
     if isinstance(node, ast.Constant):
         return node.value
     if isinstance(node, ast.Tuple):
-        return tuple(_resolve(e, ctx) for e in node.elts)
+        return tuple(_compared(_resolve(e, ctx)) for e in node.elts)
     if isinstance(node, ast.List):
-        return [_resolve(e, ctx) for e in node.elts]
+        return [_compared(_resolve(e, ctx)) for e in node.elts]
     if isinstance(node, ast.Subscript) and _is_hits_lookup(node):
         assert isinstance(node.slice, ast.Constant)  # noqa: S101 — guaranteed by _check
         return int(ctx.triage.hits.get(str(node.slice.value), 0))
     if isinstance(node, ast.Attribute):
         if _is_triage_lookup(node):
+            if node.attr == "has_signature" and ctx.triage.has_signature is None:
+                return _NOT_KNOWN
             return getattr(ctx.triage, node.attr)
         holder = node.value
         assert isinstance(holder, (ast.Attribute, ast.Subscript))  # noqa: S101 — see _check
