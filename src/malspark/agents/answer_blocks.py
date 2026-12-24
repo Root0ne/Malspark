@@ -84,27 +84,49 @@ def _under_its_line(block: Any, text: str) -> str:
 
 
 def texts_in(text: str) -> list[str]:
-    """The texts in ``text`` without the lines the platform wrote for its blocks.
+    """The texts in ``text``, each by itself, without the lines the platform wrote for its blocks.
 
-    Each embedded text, where the first line names one, else ``text`` itself.
-    The lines behind them that stand for the blocks no text can show belong to
+    Each embedded text, where a line names one, else ``text`` itself. The lines
+    before and behind them that stand for the blocks no text can show belong to
     none, and a ``text`` of only such lines holds none. ``text`` is an entry's
     answer, its embedded text or all that stood beside it, in any case.
     """
-    lines = [line for line in text.split("\n") if line.strip()]
-    while lines and lines[-1].startswith("[") and lines[-1].endswith((_UNSHOWN_END, _MORE_END)):
-        lines.pop()
-    if not lines:
-        return []
-    if not _names_a_text(lines[0]):
-        return [text]
+    return _texts_and_lines(text)[0]
+
+
+def read_apart(beside: str) -> tuple[str, ...]:
+    """What stood ``beside`` an answer as the texts to read by themselves: each embedded text
+    as its server wrote it, then the lines the platform wrote, as one."""
+    texts, lines = _texts_and_lines(beside)
+    return (*texts, "\n".join(lines)) if lines else tuple(texts)
+
+
+def _texts_and_lines(text: str) -> tuple[list[str], list[str]]:
+    lines = text.split("\n")
+    first, last = 0, len(lines)
+    while first < last and _is_no_text(lines[first]):
+        first += 1
+    while last > first and _is_no_text(lines[last - 1]):
+        last -= 1
+    said = [line for line in (*lines[:first], *lines[last:]) if line.strip()]
+    if first == last:
+        return [], said
+    if not _names_a_text(lines[first]):
+        return [text], []
     texts: list[list[str]] = []
-    for line in lines:
+    for line in lines[first:last]:
         if _names_a_text(line):
             texts.append([])
+            said.append(line)
         else:
             texts[-1].append(line)
-    return ["\n".join(held) for held in texts]
+    return ["\n".join(held) for held in texts], said
+
+
+def _is_no_text(line: str) -> bool:
+    """Whether a line is blank or stands for blocks no text can show."""
+    stands = line.startswith("[") and line.endswith((_UNSHOWN_END, _MORE_END))
+    return stands or not line.strip()
 
 
 def _names_a_text(line: str) -> bool:

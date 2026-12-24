@@ -377,7 +377,8 @@ class TestWhatStandsBesideAnAnswer:
         corpus.remember(entry.id, tool, entry.output)
         if embedded:
             entry.embedded_text = f"[embedded text]\n{embedded}"
-        beside = "\n".join(part for part in (entry.embedded_text, self.IMAGE_LINE) if part)
+        # As the model reads it: the lines of the other blocks, then the embedded text.
+        beside = "\n".join(part for part in (self.IMAGE_LINE, entry.embedded_text) if part)
         corpus.remember(beside_key(entry.id), tool, beside)
         return second_source_reads(report, [entry], corpus)
 
@@ -396,6 +397,25 @@ class TestWhatStandsBesideAnAnswer:
         assert [value for read in reads for value in read.holds] == [WRITTEN.lower()] * held
         assert [read.only_in for read in reads] == [
             {} if held else {"other_process": [WRITTEN.lower()]}
+        ]
+
+    @pytest.mark.parametrize(
+        ("section", "held"), [("files", False), ("signatures", True), ("", True)]
+    )
+    @pytest.mark.parametrize("embedded", [False, True], ids=["the answer", "a document"])
+    def test_a_document_that_names_its_section_is_read_as_that_section(
+        self, embedded: bool, section: str, held: bool
+    ) -> None:
+        rows = {"section": section, "items": [{"path": WRITTEN}]}
+        reads = (
+            self._read("sandbox_items", {"total": 0}, json.dumps(rows))
+            if embedded
+            else self._read("sandbox_items", rows)
+        )
+
+        assert [bool(read.holds) for read in reads] == [held]
+        assert [read.only_in for read in reads] == [
+            {} if held else {"no_process": [WRITTEN.lower()]}
         ]
 
     @pytest.mark.parametrize(("tool", "held"), [("sandbox_dropped_files", False), ("look", True)])

@@ -10158,13 +10158,6 @@ def _answer_failed(entry: Any) -> bool:
     return error_parts(output) is not None or prose_error(output) is not None
 
 
-def _answer_in(parts: tuple[str, ...], beside: str) -> str:
-    """The texts one entry was read in, joined, without what stood ``beside`` its answer."""
-    from malspark.agents.run_evidence_corpus import without_beside
-
-    return "\n".join(without_beside(parts, beside))
-
-
 @dataclass(frozen=True)
 class EntryTexts:
     """Each ledger entry's text as this run holds it, lower-cased, and the tool behind it.
@@ -10193,9 +10186,12 @@ class EntryTexts:
     # joins them. A reader that reads a text's notation reads it part by part,
     # never on the join.
     parts: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
-    # The one of an entry's ``parts`` that stood beside its answer, where one
-    # did: it says nothing of what the answer is (:meth:`answer_of`).
-    beside: Mapping[str, str] = field(default_factory=dict)
+    # An entry's ``parts`` as the two kinds they are, where something stood
+    # beside its answer: the answer with its pages, and each embedded text, the
+    # lines the platform wrote behind them. The second say nothing of what the
+    # answer is (:meth:`answer_of`).
+    answers: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    beside: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     # The entries whose answer is a code listing stored as JSON: their tool
     # declares a code-listing kind (a repeat's, the entry that holds its
     # answer) and what they were read in, but for what stood beside the
@@ -10229,8 +10225,9 @@ class EntryTexts:
         default_factory=dict, compare=False, repr=False
     )
     # The numbers each cited text writes as a compared operand (:meth:`operands`),
-    # and whether it writes a compare the reader does not take.
-    _operands: dict[str, tuple[frozenset[int], bool]] = field(
+    # whether it writes a compare the reader does not take, and whether the
+    # entry's own answer writes any such number.
+    _operands: dict[str, tuple[frozenset[int], bool, bool]] = field(
         default_factory=dict, compare=False, repr=False
     )
     # The byte runs each entry's text writes outside the echo of its own call
@@ -10262,6 +10259,7 @@ class EntryTexts:
         followed to its end): citing it is citing that entry, whose text is the
         answer the model read, where the repeat's own text is the guard's note.
         """
+        from malspark.agents.answer_blocks import read_apart
         from malspark.schemas.evidence import repeat_holders
 
         ledger = list(ledger or ())
@@ -10272,7 +10270,8 @@ class EntryTexts:
         partial: set[str] = set()
         failed: set[str] = set()
         parts: dict[str, tuple[str, ...]] = {}
-        beside: dict[str, str] = {}
+        answers: dict[str, tuple[str, ...]] = {}
+        beside: dict[str, tuple[str, ...]] = {}
         for entry in ledger:
             written = str(getattr(entry, "id", "") or "").strip()
             entry_id = written.lower()
@@ -10292,8 +10291,8 @@ class EntryTexts:
             read = read or ((stored,) if stored else ())
             stood = stood or str(getattr(entry, "embedded_text", "") or "").lower()
             if stood:
-                beside[entry_id] = stood
-                read = (*read[:1], stood, *read[1:])
+                answers[entry_id], beside[entry_id] = read, read_apart(stood)
+                read = (*read[:1], *beside[entry_id], *read[1:])
             text = "\n".join(read)
             if getattr(entry, "truncated", False):
                 partial.add(entry_id)
@@ -10308,6 +10307,7 @@ class EntryTexts:
         for repeat in holders:
             texts.pop(repeat, None)
             parts.pop(repeat, None)
+            answers.pop(repeat, None)
             beside.pop(repeat, None)
             tools.pop(repeat, None)
             words.pop(repeat, None)
@@ -10318,7 +10318,7 @@ class EntryTexts:
                 texts[repeat] = texts[holder]
                 parts[repeat] = parts[holder]
                 if holder in beside:
-                    beside[repeat] = beside[holder]
+                    answers[repeat], beside[repeat] = answers[holder], beside[holder]
                 tools[repeat] = tools[holder]
                 words[repeat] = words[holder]
             if holder in partial:
@@ -10330,7 +10330,7 @@ class EntryTexts:
             for entry_id in texts
             if entry_id not in failed
             and _declares_a_code_listing(entries.get(holders.get(entry_id, entry_id)))
-            and _a_json_document(_answer_in(parts[entry_id], beside.get(entry_id, "")))
+            and _a_json_document("\n".join(answers.get(entry_id, parts[entry_id])))
         )
         return cls(
             texts=texts,
@@ -10340,15 +10340,21 @@ class EntryTexts:
             partial=frozenset(partial),
             failed=frozenset(failed),
             parts=parts,
+            answers=answers,
             beside=beside,
             code_listings=code_listings,
             holder_of=holders,
         )
 
-    def answer_of(self, entry_id: str) -> str:
-        """An entry's answer and the pages read of it, without what stood beside the answer."""
-        stood = self.beside.get(entry_id, "")
-        return _answer_in(self.parts[entry_id], stood) if stood else self.texts.get(entry_id, "")
+    def answer_of(self, cited: str) -> str:
+        """A cited entry's answer and the pages read of it, without what stood beside the
+        answer; a cited item's own text."""
+        held = self.answers.get(str(cited).strip().lower())
+        return self.text_of(cited) if held is None else "\n".join(held)
+
+    def separate_texts(self, cited: str) -> tuple[str, ...]:
+        """The texts a cited entry holds: its answer (:meth:`answer_of`), then each embedded one."""
+        return (self.answer_of(cited), *self.beside.get(str(cited).strip().lower(), ()))
 
     def words_of(self, entry_id: str) -> frozenset[str]:
         """The words a statement may name one entry by."""
@@ -10569,7 +10575,7 @@ class EntryTexts:
         (:func:`_answer_places`). Read once per entry: every value asks the same parts."""
         key = str(entry_id).strip().lower()
         if key not in self._places:
-            self._places[key] = _answer_places(self.answer_of(key) or self.text_of(key))
+            self._places[key] = _answer_places(self.answer_of(key))
         return self._places[key]
 
     def parts_of(self, cited: str) -> tuple[str, ...]:
@@ -10652,13 +10658,15 @@ class EntryTexts:
 
         The expressions :func:`compared_values` reads, read on the text as code
         reads it: the escapes a JSON text writes for a newline, a tab, a quote
-        or a backslash taken out (:func:`_code_read`). Read once per text.
+        or a backslash taken out (:func:`_code_read`). A text embedded beside
+        the answer is code of its own. Read once per text.
         """
         key = str(entry_id).strip().lower()
         if key not in self._compared:
             self._compared[key] = tuple(
                 frozenset(values)
-                for _subject, values in compared_values(_code_read(self.text_of(key)))
+                for text in self.separate_texts(key)
+                for _subject, values in compared_values(_code_read(text))
             )
         return self._compared[key]
 
@@ -10703,10 +10711,15 @@ class EntryTexts:
         """
         return self._operand_reading(cited)[0]
 
-    def _operand_reading(self, cited: str) -> tuple[frozenset[int], bool]:
+    def _operand_reading(self, cited: str) -> tuple[frozenset[int], bool, bool]:
         key = str(cited).strip().lower()
         if key not in self._operands:
-            self._operands[key] = _read_compared_operands(_code_read(self.text_of(key)))
+            read = [_read_compared_operands(_code_read(text)) for text in self.separate_texts(key)]
+            self._operands[key] = (
+                frozenset().union(*(numbers for numbers, _untaken in read)),
+                any(untaken for _numbers, untaken in read),
+                bool(read[0][0]),
+            )
         return self._operands[key]
 
     def code_not_read(self, cited: str) -> bool:
@@ -10716,13 +10729,13 @@ class EntryTexts:
         compare instruction at an instruction's place with an operand in no
         form it reads or not taken to the instruction's end, or a case range
         it does not expand — whatever its tool; or one whose tool
-        lists code (its declared kind, else its name) and whose text is
+        lists code (its declared kind, else its name) and whose answer is
         neither pseudo-C nor disassembly lines (:func:`holds_code`) and writes
-        no compared operand. A number absent from either may be written there
-        in a form not read.
+        no compared operand, whatever a text embedded beside it writes. A
+        number absent from either may be written there in a form not read.
         """
         key = str(cited).strip().lower()
-        read, untaken = self._operand_reading(key)
+        _numbers, untaken, read = self._operand_reading(key)
         if untaken:
             return True
         entry = self.entries.get(key)
@@ -10730,7 +10743,7 @@ class EntryTexts:
             entry is not None
             and entry_lists_any_code(entry)
             and not read
-            and not holds_code(_code_read(self.text_of(key)))
+            and not holds_code(_code_read(self.answer_of(key)))
         )
 
     def named(self, entry_id: str) -> str:
@@ -11913,11 +11926,12 @@ def _echo_holders(value: str, cited: Sequence[str], entries: EntryTexts) -> tupl
     a cited entry holds the value on its whole text, none holds it once its
     call's echoes are out (not even, case aside, inside a longer text), no
     other cited entry holds it inside a longer text, none is a part of its
-    answer only, each holder's text and every text it was read in (the
-    answer, each page: :meth:`EntryTexts.parts_of`) is a JSON object or array,
-    and in one of them the echo that holds it is longer than the value. Only
-    the key paths of a JSON answer tell the echo of the call from a match
-    equal to it.
+    answer only, each holder's answer and every text it was read in (the
+    answer, each page) is a JSON object or array, and in one of them the echo
+    that holds it is longer than the value. Only the key paths of a JSON
+    answer tell the echo of the call from a match equal to it. A text embedded
+    beside the answer that holds the value holds it for the entry; one that is
+    a JSON document is read without its echoes, as the answer is.
     """
     known = [entry_id for entry_id in cited if entries.has_text(entry_id)]
     holding = [entry_id for entry_id in known if entries.holds(entry_id, value, fields=True)]
@@ -11926,7 +11940,10 @@ def _echo_holders(value: str, cited: Sequence[str], entries: EntryTexts) -> tupl
     if not all(
         _a_json_document(text)
         for entry_id in holding
-        for text in (entries.text_of(entry_id), *entries.parts_of(entry_id))
+        for text in (
+            entries.answer_of(entry_id),
+            *entries.answers.get(entry_id, entries.parts_of(entry_id)),
+        )
     ):
         return ()
     if any(value.lower() in entries.text_of(e).lower() for e in known if e not in holding):
@@ -11935,7 +11952,10 @@ def _echo_holders(value: str, cited: Sequence[str], entries: EntryTexts) -> tupl
     longer = False
     for entry_id in holding:
         echoes = _call_echoes(entries, entry_id)
-        rest = _without_call_echoes(entries.text_of(entry_id), _call_arguments(entries, entry_id))
+        arguments = _call_arguments(entries, entry_id)
+        rest = "\n".join(
+            _without_call_echoes(text, arguments) for text in entries.separate_texts(entry_id)
+        )
         # Read as the entry is read: a listing's literal is one without the echo too.
         if EntryTexts(texts={entry_id: rest}, code_listings=entries.code_listings).holds(
             entry_id, value, fields=True
@@ -14408,7 +14428,7 @@ class _LedgerHolds:
                 # An answer about an address holds something of it only when
                 # it names another one (a caller, a callee, a listing's own
                 # calls): "no callers found" holds nothing to contradict.
-                text = entries.texts.get(key, "")
+                text = entries.answer_of(key)
                 if any(other != address for other in _prose_addresses(text)):
                     named.add(address, key)
         for form, ids in read.by_form.items():

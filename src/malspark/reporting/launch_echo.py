@@ -716,6 +716,7 @@ def launch_echoed(entry: Any, values: Iterable[str], held: Any, corpus: Any = No
     its decoded-run exception included. ``[]`` for an entry that reads no
     further detonation.
     """
+    from malspark.agents.answer_blocks import read_apart
     from malspark.analysis.detonation_reads import later_detonation_name
     from malspark.pipeline.validation import (
         ECHO_FREE_HOLDS_IT,
@@ -734,12 +735,12 @@ def launch_echoed(entry: Any, values: Iterable[str], held: Any, corpus: Any = No
             from malspark.agents.run_evidence_corpus import read_apart_of_entry
 
             read, beside = read_apart_of_entry(corpus, str(entry.id))
-            written = ["\n".join(read), *([beside] if beside else [])]
+            written = ["\n".join(read), *read_apart(beside)]
         except Exception:  # noqa: BLE001 — the stored answer is read instead
             written = []
     if not any(written):
-        embedded = str(getattr(entry, "embedded_text", "") or "")
-        written = [str(getattr(entry, "output", "") or ""), *([embedded] if embedded else [])]
+        embedded = read_apart(str(getattr(entry, "embedded_text", "") or ""))
+        written = [str(getattr(entry, "output", "") or ""), *embedded]
     if data:
         written.append(json.dumps(data, default=str))
     pairs: list[tuple[str, str | None]] = []

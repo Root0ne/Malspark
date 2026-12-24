@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from malspark.agents.answer_blocks import texts_in
+from malspark.agents.answer_blocks import read_apart, texts_in
 from malspark.agents.evidence_recorder import seeded_repeat_guard
 from malspark.agents.judge_agent import question_evidence
 from malspark.agents.ledger_reads import LedgerReads
@@ -25,22 +25,28 @@ from malspark.pipeline.nodes import _what_the_run_saw
 from malspark.pipeline.validation import (
     EntryTexts,
     _answer_failed,
+    cited_id_violations,
+    echoed_argument_citations,
     held_only_in_its_echo,
     ledger_absence_contradictions,
     misstated_entry_contents,
 )
 from malspark.reporting.composer import _bundle_text, code_compared_values
 from malspark.reporting.evidence_bundles import _filter_tool_outputs, value_entries
+from malspark.reporting.launch_echo import launch_echoed
 from malspark.reporting.ledger_projection import tool_sightings
 from malspark.reporting.ledger_report import MAX_TEXT_CHARS, build_sections
 from malspark.reporting.models import EvidenceIndexRow, MalwareReport
 from malspark.reporting.renderers.markdown import _evidence_body
 from malspark.reporting.renderers.stix_renderer import _entry_text
+from malspark.reporting.stated_host_values import _command_lines_of
 from malspark.schemas.evidence import LedgerEntry, build_entry, read_text
 from tests.linear_cost import assert_scales
 
 NOTE = "[embedded text, file:///r/notes.txt]\nbeside.example.net"
+APART = ("beside.example.net", "[embedded text, file:///r/notes.txt]")
 IMAGE_LINE = "[image content, image/png, 3 bytes; not shown as text]"
+LINK_LINE = "[resource_link content, text/csv, size not stated, at a:b; not shown as text]"
 CODE = "undefined4 FUN_00401000(void)\n\n{\n  return 1;\n}\n"
 
 
@@ -66,8 +72,8 @@ def _corpus(entry: LedgerEntry, lines: str = "") -> RunEvidenceCorpus:
     return corpus
 
 
-def _echo(entry: LedgerEntry) -> str:
-    texts = EntryTexts.from_ledger([entry])
+def _echo(entry: LedgerEntry, corpus: Any = None) -> str:
+    texts = EntryTexts.from_ledger([entry], corpus)
     value = "asked.example.net"
     return held_only_in_its_echo(texts, entry.id, lambda text: value in text, [value])
 
@@ -155,23 +161,30 @@ class TestWhatAnEntryHolds:
         assert len(said) == (1 if held else 0)
         assert not held or f"holds {held} values" in said[0]
 
-    def test_a_text_ends_before_the_lines_of_the_blocks_behind_it(self) -> None:
-        two = f"{NOTE}\n[embedded text]\n{{}}\n{IMAGE_LINE}\n[7 more such blocks]"
+    def test_a_text_stands_apart_from_the_lines_of_the_blocks_around_it(self) -> None:
+        texts = f"{NOTE}\n[embedded text]\n{{\n\n}}"
+        lines = f"{IMAGE_LINE}\n[7 more such blocks]"
+        names = "[embedded text, file:///r/notes.txt]\n[embedded text]"
 
-        assert texts_in(two) == ["beside.example.net", "{}"]
+        # The model reads the lines first; the job's store keeps them last.
+        for beside in (f"{lines}\n{texts}", f"{texts}\n{lines}"):
+            assert texts_in(beside) == ["beside.example.net", "{\n\n}"]
+            assert read_apart(beside) == ("beside.example.net", "{\n\n}", f"{lines}\n{names}")
+        assert (read_apart(lines), read_apart("")) == ((lines,), ())
         assert texts_in(f"{IMAGE_LINE}\nthe server's own words") == [
             f"{IMAGE_LINE}\nthe server's own words"
         ]
 
     def test_the_lines_that_name_a_block_are_read_in_linear_time(self) -> None:
         assert_scales(lambda n: f"{NOTE}\n{IMAGE_LINE}\n[embedded text" * n, 40_000, texts_in)
+        assert_scales(lambda n: f"{IMAGE_LINE}\n" * n + f"{NOTE}\n" * n, 40_000, read_apart)
 
     def test_a_repeat_holds_what_its_holder_holds(self) -> None:
         first = _entry('{"rows": []}', NOTE)
         again = _entry("answered before", seq=2, repeated_of=first.id)
         texts = EntryTexts.from_ledger([first, again])
 
-        assert texts.parts[again.id] == texts.parts[first.id] == ('{"rows": []}', NOTE)
+        assert texts.parts[again.id] == texts.parts[first.id] == ('{"rows": []}', *APART)
         assert texts.answer_of(again.id) == '{"rows": []}'
 
     def test_a_corpus_that_kept_one_of_the_two_leaves_the_other_to_the_store(self) -> None:
@@ -179,7 +192,8 @@ class TestWhatAnEntryHolds:
         for key, text in ((entry.id, entry.output), (beside_key(entry.id), NOTE)):
             corpus = RunEvidenceCorpus(1_000)
             corpus.remember(key, "look", text)
-            assert EntryTexts.from_ledger([entry], corpus).parts[entry.id] == (entry.output, NOTE)
+            read = EntryTexts.from_ledger([entry], corpus)
+            assert read.parts[entry.id] == (entry.output, *APART)
 
 
 class TestWhatASentenceSaysOfTheAnswer:
@@ -222,6 +236,142 @@ class TestWhatASentenceSaysOfTheAnswer:
         for corpus in (None, _corpus(entry, IMAGE_LINE)):
             texts = EntryTexts.from_ledger([entry], corpus)
             assert bool(ledger_absence_contradictions(said, texts)) is contradicted
+
+
+class TestEachTextIsReadByItself:
+    """A text embedded beside an answer is read as an answer of the same text is."""
+
+    ASKED = "asked.example.net"
+
+    @pytest.mark.parametrize("lines", ["", IMAGE_LINE], ids=["alone", "beside an image"])
+    @pytest.mark.parametrize(
+        ("rows", "reads"),
+        [([], "echo_free_holds_none"), ([{"name": ASKED}], "")],
+        ids=["it found nothing", "it found it"],
+    )
+    def test_an_echo_of_the_call_is_told_from_a_match(
+        self, rows: list[Any], reads: str, lines: str
+    ) -> None:
+        args = {"query": self.ASKED}
+        document = json.dumps({**args, "rows": rows})
+        beside = _entry("One document.", f"[embedded text]\n{document}", args=args)
+
+        assert _echo(_entry(document, args=args)) == reads
+        assert _echo(beside) == _echo(beside, _corpus(beside, lines)) == reads
+
+    def test_a_process_row_s_command_line_is_read(self) -> None:
+        row = {"pid": 4, "ppid": 1, "command_line": "a.exe -k b.dat"}
+        document = json.dumps({"processes": [row]})
+        beside = _entry("One document.", f"[embedded text, application/json]\n{document}")
+
+        for entry in (_entry(document), beside):
+            texts = EntryTexts.from_ledger([entry])
+            assert _command_lines_of(texts, entry.id) == [("a.exe", "-k", "b.dat")]
+
+    def test_a_launch_text_it_repeats_is_the_request_s_word(self) -> None:
+        launch = {"launched_with": "-host asked.example.net"}
+        document = f"[embedded text]\n{json.dumps(launch)}"
+
+        def _said(output: str, embedded: str = "") -> list[str]:
+            entry = _entry(output, embedded, agent="pipeline", tool="sandbox_signatures")
+            entry.source, entry.structured = "pack", {**launch, "detonation": "d2"}
+            return launch_echoed(entry, [self.ASKED], lambda value, text: value in text)
+
+        assert _said(json.dumps(launch)) == _said("{}", document) == [self.ASKED]
+        assert _said("{}", f"{document}\n[embedded text]\n{self.ASKED}") == []
+
+
+class TestAValueOnlyTheCallHolds:
+    """A sentence that takes a value of the call's own arguments for the answer's is asked about."""
+
+    ARGS = {"query": "find secret phrase now"}
+
+    def _asked(self, embedded: str = "", lines: str = "") -> list[bool]:
+        output = json.dumps({**self.ARGS, "rows": ["other"]})
+        entry = _entry(output, embedded, args=self.ARGS, tool="search_strings")
+        said = {"body": f'The file holds "secret phrase" [{entry.id}].'}
+        corpora = [_corpus(entry, lines), *([] if lines else [None])]
+        found = [
+            echoed_argument_citations(said, EntryTexts.from_ledger([entry], corpus))
+            for corpus in corpora
+        ]
+        assert all("is not in the answer of ev_0001" in v.message for one in found for v in one)
+        return [bool(one) for one in found]
+
+    @pytest.mark.parametrize(
+        ("embedded", "lines"),
+        [
+            ("", ""),
+            ("", IMAGE_LINE),
+            ("", LINK_LINE),
+            ("[embedded text]\nplain notes", ""),
+            ("[embedded text]\nplain notes", IMAGE_LINE),
+            (f"[embedded text]\n{json.dumps({**ARGS, 'rows': []})}", IMAGE_LINE),
+        ],
+        ids=["alone", "image", "link", "text", "text and image", "a document that repeats it"],
+    )
+    def test_nothing_that_stands_beside_the_answer_keeps_the_question_back(
+        self, embedded: str, lines: str
+    ) -> None:
+        assert all(self._asked(embedded, lines))
+
+    @pytest.mark.parametrize(
+        "beside",
+        ["the secret phrase stands here", "a secret phrases list", '{"rows": ["secret phrase"]}'],
+        ids=["whole", "inside a longer text", "in a document's row"],
+    )
+    def test_it_is_not_asked_where_an_embedded_text_holds_the_value(self, beside: str) -> None:
+        assert not any(self._asked(f"[embedded text]\n{beside}"))
+
+
+class TestTheCodeAnEntryHolds:
+    IDS = (3, 17, 21, 40, 55)
+
+    def _switch(self, *ids: int, over: str = "x") -> str:
+        cases = "".join(f"  case {n}:\n    f{n}();\n    break;\n" for n in ids)
+        return f"void run(int {over})\n{{\n  switch ({over}) {{\n{cases}  }}\n}}\n"
+
+    def _asked(self, cited: LedgerEntry, ids: tuple[int, ...] = IDS) -> list[str]:
+        rows = [{"id": str(n), "name": f"c{n}", "evidence_refs": [cited.id]} for n in ids]
+        other = _entry(self._switch(*self.IDS), seq=2, tool="decompile_function")
+        texts = EntryTexts.from_ledger([cited, other])
+        return [violation.message for violation in cited_id_violations({"commands": rows}, texts)]
+
+    @pytest.mark.parametrize("beside", ["", "plain notes", "if (x == 5) { y(); }"])
+    def test_an_own_listing_in_a_form_not_read_keeps_the_question_back(self, beside: str) -> None:
+        listing = _entry(
+            "a listing in a form of its own",
+            f"[embedded text]\n{beside}" if beside else "",
+            tool="decompile_function",
+        )
+        assert self._asked(listing) == []
+
+    def test_a_number_only_the_embedded_code_compares_is_held(self) -> None:
+        for ids, asked in ((self.IDS, False), ((3, 17, 21), True)):
+            document = f"[embedded text, text/x-c]\n{self._switch(*ids)}"
+            cited = _entry('{"written": true}', document, tool="write_listing")
+            assert bool(self._asked(cited)) is asked
+        assert self._asked(_entry('{"written": true}', "[embedded text]\nnotes", tool="write"))
+
+    def test_two_texts_are_two_expressions(self) -> None:
+        code = self._switch(*self.IDS)
+        cited = _entry(code, f"[embedded text]\n{self._switch(*self.IDS, 60)}")
+        texts = EntryTexts.from_ledger([cited])
+
+        assert texts.compares(cited.id) == (frozenset(self.IDS), frozenset((*self.IDS, 60)))
+        # Which of the two the code chooses by is not told, so neither is named.
+        assert texts.choosing(self.IDS) == {}
+
+    def test_an_address_beside_an_answer_about_another_is_not_the_answer_s(self) -> None:
+        def _asked(output: Any, embedded: str = "") -> bool:
+            entry = _entry(json.dumps(output), embedded, args={"address": "0x401000"})
+            said = {"body": "0x401000 is not in the ledger."}
+            return bool(ledger_absence_contradictions(said, EntryTexts.from_ledger([entry])))
+
+        none = {"address": "0x401000", "callers": []}
+        assert not _asked(none)
+        assert not _asked(none, "[embedded text]\nmap of 0x402000")
+        assert _asked({"address": "0x401000", "callers": ["0x402000"]})
 
 
 class TestWhatWasRead:
