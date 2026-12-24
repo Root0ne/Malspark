@@ -195,10 +195,11 @@ def error_parts(value: Any) -> tuple[str, str, str | None] | None:
                 parsed = json.loads(text)
             except RecursionError:
                 # Nested deeper than ``json.loads`` reads: the reader of any
-                # depth marks what lies below its guard and says so in the log.
+                # depth. Only the error is read here and the answer is kept as
+                # it is, so nothing is dropped and the log says nothing.
                 from malspark.core import safe_json
 
-                parsed = safe_json.loads(text)
+                parsed = safe_json.loads(text, say_marked=False)
         except (ValueError, TypeError):
             return None
     if not isinstance(parsed, dict):

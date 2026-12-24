@@ -204,13 +204,15 @@ def _entries(node: Any) -> Any:
     return iter(node.items()) if isinstance(node, dict) else enumerate(node)
 
 
-def loads(text: str | bytes | bytearray) -> Any:
+def loads(text: str | bytes | bytearray, *, say_marked: bool = True) -> Any:
     """``json.loads(text)``, each container below :data:`DEPTH_GUARD` read as :data:`DEEPER_MARK`.
 
     A body nested too deeply for ``json.loads`` is read by the iterative
     reader; one ``json.loads`` reads is cut at the guard in place, in the tree
     it returned (:func:`_cut_below`), with no copy. Where the guard marks
     anything, a warning says how many containers it marked (once per body).
+    ``say_marked=False`` leaves the warning out, for a caller that keeps
+    nothing of the value and so drops nothing.
     """
     try:
         value = json.loads(text)
@@ -220,9 +222,12 @@ def loads(text: str | bytes | bytearray) -> Any:
             text = text.decode(json.detect_encoding(text), "surrogatepass")
         marked = [0]
         value = _loads_iteratively(text, marked=marked)
-        _say_marked(marked[0])
+        if say_marked:
+            _say_marked(marked[0])
         return value
-    _say_marked(_cut_below(value, DEPTH_GUARD))
+    count = _cut_below(value, DEPTH_GUARD)
+    if say_marked:
+        _say_marked(count)
     return value
 
 

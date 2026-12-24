@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import logging
 import sys
 from typing import Any
 
@@ -95,6 +96,14 @@ class TestTheErrorShape:
         assert error_parts('{"data": ' + deep + "}") is None
         # Nested as deeply and never closed: no JSON, so no failure of the tool's own shape.
         assert error_parts('{"error": "x", "data": ' + "[" * 200_000) is None
+
+    def test_an_answer_read_only_for_its_error_logs_no_kept_or_dropped_part(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        deep = '{"error": "no such file: a", "data": ' + "[" * 200_000 + "]" * 200_000 + "}"
+        with caplog.at_level(logging.DEBUG):
+            assert error_parts(deep) is not None
+        assert caplog.records == []
 
     def test_normalising_a_flat_error_gives_it_the_code_s_remedy(self) -> None:
         out = normalise_error({"error": "olefile is not installed", "tool": "document_info"})
