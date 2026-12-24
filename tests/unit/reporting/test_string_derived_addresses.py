@@ -287,7 +287,7 @@ class TestWhatIsSentToAProvider:
         from unittest.mock import AsyncMock, MagicMock
 
         from malspark.enrichment.declared import ReadySource, SourceAnswer, effective_sources
-        from malspark.enrichment.orchestrator import _enrich_ips
+        from malspark.enrichment.orchestrator import PutQuestions, _enrich_ips
 
         asker = MagicMock()
         asker.answer = AsyncMock(return_value=SourceAnswer("not_answered"))
@@ -296,7 +296,9 @@ class TestWhatIsSentToAProvider:
         whois.geoip = MagicMock(return_value=None)
         source = ReadySource(key="virustotal", source=effective_sources({})["virustotal"])
 
-        asyncio.run(_enrich_ips(ips, sources=[source], asker=asker, whois=whois, cap=25, put=set()))
+        asyncio.run(
+            _enrich_ips(ips, sources=[source], asker=asker, whois=whois, cap=25, put=PutQuestions())
+        )
         return [call.args[2] for call in asker.answer.await_args_list]
 
     def test_a_string_derived_address_costs_no_lookup(self) -> None:

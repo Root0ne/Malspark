@@ -245,14 +245,14 @@ async def enrich_malware_report(
         return malware_report
 
     ready = sorted((s for s in sources if s.configured), key=lambda s: s.source.order)
-    put: set[Question] = set()
+    put = PutQuestions(on_ask)
     own_client = http_client is None
     client = http_client or httpx.AsyncClient(timeout=30.0)
     try:
         asker = SourceAsker(
-            client, tool_caller=tool_caller, tool_arguments=tool_arguments, on_ask=on_ask
+            client, tool_caller=tool_caller, tool_arguments=tool_arguments, on_ask=put.told
         )
-        whois = WhoisClient(client, on_ask=on_ask)
+        whois = WhoisClient(client, on_ask=put.told)
 
         if not ready:
             logger.warning("enrich: no enrichment source configured; reputation fields left null.")
@@ -301,6 +301,24 @@ async def enrich_malware_report(
 Question = tuple[str, str, str]
 
 
+class PutQuestions(set[Question]):
+    """The questions an enrichment has sent, each noted as its listener is told of it.
+
+    ``asking`` is the question the next one told belongs to. Stands between
+    the askers and ``on_ask`` (``enrichment.declared.AskListener``).
+    """
+
+    def __init__(self, on_ask: AskListener | None = None) -> None:
+        super().__init__()
+        self.asking: Question | None = None
+        self._on_ask = on_ask
+
+    def told(self, source: str, host: str, kind: str, server: str) -> Any:
+        if self.asking is not None:
+            self.add(self.asking)
+        return self._on_ask(source, host, kind, server) if self._on_ask is not None else None
+
+
 def _take_the_asked_out(malware_report: dict[str, Any], put: set[Question]) -> None:
     """Take the questions in ``put`` out of the report's not-asked statement."""
     stated = malware_report.get(NOT_ASKED_KEY)
@@ -324,14 +342,14 @@ async def _ask_reputation(
     asker: SourceAsker,
     kind: str,
     value: str,
-    put: set[Question],
+    put: PutQuestions,
 ) -> None:
     """Keep the first record a source gives, and note what each other source said.
 
     Which did not answer and which hold no record are kept on the row, also
     where the enrichment is stopped between two sources: the one being asked
-    then keeps its earlier state. ``put`` is given the question once a source
-    was asked it.
+    then keeps its earlier state. ``put`` is given the question as it is sent,
+    or once a source did not answer because it could not be reached.
 
     A row that holds a record is asked about only at the sources that owe an
     answer, each of them. The first record replaces the held one, and a later
@@ -345,6 +363,7 @@ async def _ask_reputation(
     silent: list[str] = []
     empty: list[str] = []
     replaced = False
+    put.asking = question = (kind, value, "reputation")
     try:
         for source in _still_to_ask(row, sources):
             said = await asker.answer(source, kind, value)
@@ -371,7 +390,7 @@ async def _ask_reputation(
         ):
             keep_keys(row, name, [*(key for key in before if key not in asked), *now])
         if asked:
-            put.add((kind, value, "reputation"))
+            put.add(question)
 
 
 def _judged(rep: dict[str, Any], source: ReadySource) -> dict[str, Any]:
@@ -411,11 +430,11 @@ async def _enrich_domains(
     sources: Sequence[ReadySource],
     asker: SourceAsker,
     cap: int,
-    put: set[Question],
+    put: PutQuestions,
 ) -> tuple[int, list[dict[str, Any]]]:
     """Ask about the domains; the count left aside, and the rows the cap left unasked.
 
-    ``put`` is given each question as it is asked.
+    ``put`` is given each question as it is sent.
     """
     skipped = 0
     if not sources:
@@ -481,11 +500,11 @@ async def _enrich_ips(
     asker: SourceAsker,
     whois: WhoisClient,
     cap: int,
-    put: set[Question],
+    put: PutQuestions,
 ) -> list[dict[str, Any]]:
     """Ask about the addresses; the rows the cap left unasked, with the questions not asked.
 
-    ``put`` is given each question as it is asked.
+    ``put`` is given each question as it is sent.
     """
     askable: list[dict[str, Any]] = []
     # A geography no database here can answer is no question left to ask.
@@ -524,16 +543,16 @@ async def _enrich_ips(
         if _reputation_lacking(ip, sources):
             await _ask_reputation(ip, sources, asker, "ip", address, put)
         if not asn_settled(ip):
+            put.asking = ("ip", address, "asn")
             asn = await whois.asn_lookup(address)
-            put.add(("ip", address, "asn"))
             if asn:
                 ip["asn"] = asn
             elif address in whois.asn_answered:
                 ip[ASN_ASKED_KEY] = True
         if not ip.get("geo"):
-            geo = whois.geoip(address)
             if geography:
                 put.add(("ip", address, "geo"))
+            geo = whois.geoip(address)
             if geo:
                 ip["geo"] = geo
     unasked: list[dict[str, Any]] = []

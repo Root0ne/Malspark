@@ -4,18 +4,25 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import sys
 import uuid
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
 
+from app.services.enrichment_tools import ServerToolCaller
 from app.worker import enrich_worker, lasting_store
 from app.worker.enrich_worker import enrich_threat_intel
-from malspark.enrichment.declared import EnrichmentSource, ReadySource
+from malspark.core.config import MCPServerConfig
+from malspark.enrichment.declared import EnrichmentSource, ReadySource, SourceAsker, tell_listener
+from malspark.enrichment.orchestrator import enrich_malware_report as _enrich_malware_report
 
 ANSWER = {"source": "intel", "malicious": 3}
+_ask_rest = SourceAsker._ask_rest
 
 
 class _Row:
@@ -234,6 +241,14 @@ def _unasked(value: str, *questions: str) -> dict[str, Any]:
     return {"kind": "ip", "value": value, "questions": list(questions), "cap": 1}
 
 
+async def _real_lookups(payload: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+    return await _enrich_malware_report(payload, **kwargs)
+
+
+async def _refuses_a(asker: SourceAsker, ready: ReadySource, kind: str, value: str) -> Any:
+    return None if ready.key == "a" else await _ask_rest(asker, ready, kind, value)
+
+
 async def _stopped_while_asked(
     row: _Row, hangs: tuple[str, str], cap: int = 1, **said: Any
 ) -> None:
@@ -254,10 +269,9 @@ async def _stopped_while_asked(
         )
 
     client = httpx.AsyncClient(transport=httpx.MockTransport(_wire))
-    from malspark.enrichment import enrich_malware_report
 
     async def _lookups(payload: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
-        return await enrich_malware_report(payload, http_client=client, **kwargs)
+        return await _real_lookups(payload, http_client=client, **kwargs)
 
     sources = [_source("a", 1), _source("b", 2)]
     async with client:
@@ -326,11 +340,59 @@ async def test_a_network_asked_without_an_answer_is_not_said_to_be_left_out_by_t
         _unasked(FIRST, "reputation", "asn"),
         _unasked(SECOND, "reputation", "asn"),
     ]
-    with patch(
-        "malspark.enrichment.orchestrator.WhoisClient.asn_lookup", AsyncMock(return_value=None)
-    ):
+
+    async def _silent(whois: Any, address: str) -> None:
+        await tell_listener(whois._on_ask, "registry", "rdap.example", "ip", "")
+
+    with patch("malspark.enrichment.orchestrator.WhoisClient.asn_lookup", new=_silent):
         await _stopped_while_asked(row, ("a", SECOND), cap=2, a={"malicious": 0})
-    assert row.stored["enrichment_not_asked"] == [_unasked(SECOND, "reputation", "asn")]
+    # The second address was being asked about its reputation, not yet its network.
+    assert row.stored["enrichment_not_asked"] == [_unasked(SECOND, "asn")]
+
+
+@pytest.mark.asyncio
+async def test_a_question_in_flight_at_the_stop_is_not_said_to_be_left_out_by_the_cap() -> None:
+    row = _Row(domains=[], ips=[_address(FIRST, asn=None), _address(SECOND)])
+    row.stored["enrichment_not_asked"] = [
+        _unasked(FIRST, "reputation", "asn"),
+        _unasked(SECOND, "reputation"),
+    ]
+    sent = asyncio.Event()
+
+    async def _hangs(whois: Any, address: str) -> None:
+        await tell_listener(whois._on_ask, "registry", "rdap.example", "ip", "")
+        sent.set()
+        await asyncio.Event().wait()
+
+    with (
+        patch("malspark.enrichment.orchestrator.WhoisClient.asn_lookup", new=_hangs),
+        patch("app.services.enrichment_sources.ready_sources", AsyncMock(return_value=[])),
+    ):
+        task = asyncio.create_task(_enrich(_Db(row), _real_lookups))
+        await asyncio.wait_for(sent.wait(), 10)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    # No source is asked here, so both reputations are still unasked.
+    assert row.stored["enrichment_not_asked"] == [
+        _unasked(FIRST, "reputation"),
+        _unasked(SECOND, "reputation"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_source_that_could_not_be_reached_was_not_left_out_by_the_cap() -> None:
+    row = _Row(domains=[], ips=[_address(FIRST), _address(SECOND)])
+    row.stored["enrichment_not_asked"] = [
+        _unasked(FIRST, "reputation"),
+        _unasked(SECOND, "reputation"),
+    ]
+    # Its request leaves the host it declares, so nothing is sent; it did not answer.
+    with patch.object(SourceAsker, "_ask_rest", new=_refuses_a):
+        await _stopped_while_asked(row, ("b", FIRST))
+    [first, _] = row.stored["network"]["ips"]
+    assert first["reputation_not_answered"] == ["a"]
+    assert row.stored["enrichment_not_asked"] == [_unasked(SECOND, "reputation")]
 
 
 class _Tools:
@@ -369,9 +431,93 @@ async def test_a_shutdown_while_the_tool_servers_close_keeps_the_answers() -> No
         task.cancel()
         await asyncio.wait({task}, timeout=10)
     assert row.stored["network"]["domains"][0]["reputation"] == ANSWER
+    assert task.result()["status"] == "ok", "a finished enrichment ends as one"
     # A server's connection is closed by the task that opened it: closing it from
     # another one cancels the job.
     assert tools.closed_by is task
+
+
+# A tool server that writes a line no reader can decode once ``argv[1]`` exists,
+# then says so in ``argv[2]``.
+BREAKING_SERVER = """
+import sys, threading, time
+from pathlib import Path
+from mcp.server.fastmcp import FastMCP
+app = FastMCP("stub")
+
+@app.tool()
+def lookup(addr: str) -> str:
+    return '{"score": 70}'
+
+def breaks():
+    while not Path(sys.argv[1]).exists():
+        time.sleep(0.01)
+    sys.stdout.buffer.write(b"\\xff\\xfe\\n")
+    sys.stdout.buffer.flush()
+    Path(sys.argv[2]).touch()
+
+threading.Thread(target=breaks, daemon=True).start()
+app.run()
+"""
+
+
+@pytest.mark.parametrize("during", ["store", "close"])
+@pytest.mark.asyncio
+async def test_a_connection_that_fails_after_the_answers_does_not_cost_them(
+    tmp_path: Path, during: str
+) -> None:
+    script, go, broken = tmp_path / "server.py", tmp_path / "go", tmp_path / "broken"
+    script.write_text(BREAKING_SERVER, encoding="utf-8")
+    server = MCPServerConfig.model_validate(
+        {
+            "enabled": True,
+            "command": sys.executable,
+            "args": [str(script), str(go), str(broken)],
+            "roles": ["reputation"],
+        }
+    )
+    core = SimpleNamespace(mcp=SimpleNamespace(servers={"intel": server}))
+    row = _two_domains()
+    write, close = enrich_worker.write_under_lock, ServerToolCaller.aclose
+    attached: list[bool] = []
+
+    async def _asks_it(payload: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+        assert "70" in str(await kwargs["tool_caller"]("intel", "lookup", {"addr": FIRST}))
+        attached.append(True)
+        return await _answers_one(payload, **kwargs)
+
+    async def _store(*args: Any, **kwargs: Any) -> bool:
+        if during == "store" and kwargs.get("kind", "enrichment") == "enrichment" and attached:
+            # With the connection still open its failure arrives here.
+            go.touch()
+            while not broken.exists():
+                await asyncio.sleep(0.01)
+            await asyncio.sleep(1)
+        return await write(*args, **kwargs)
+
+    async def _close(tools: Any) -> None:
+        if during == "close":
+            go.touch()
+            try:
+                await asyncio.wait_for(asyncio.Event().wait(), 30)
+            except asyncio.CancelledError:
+                pass  # the failed connection's, told to the task that opened it
+        await close(tools)
+        attached.clear()
+
+    with (
+        patch("app.services.enrichment_sources.asks_a_server", return_value=True),
+        patch("app.services.enrichment_sources.ready_sources", AsyncMock(return_value=[])),
+        patch.object(enrich_worker.runtime_config, "core", AsyncMock(return_value=core)),
+        patch.object(enrich_worker, "ENRICH_CLOSE_GRACE", 60.0),
+        patch.object(enrich_worker, "write_under_lock", new=_store),
+        patch.object(ServerToolCaller, "aclose", new=_close),
+    ):
+        task = asyncio.create_task(_enrich(_Db(row), _asks_it))
+        done, _ = await asyncio.wait({task}, timeout=60)
+    assert done
+    assert row.stored["network"]["domains"][0].get("reputation") == ANSWER
+    assert not task.cancelled() and task.result()["status"] == "ok"
 
 
 # ── the long-term memory it reads ───────────────────────────────────
