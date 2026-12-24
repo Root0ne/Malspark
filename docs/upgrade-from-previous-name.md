@@ -1,6 +1,6 @@
 # Upgrading a deployment from the previous name
 
-Malspark was called Maljan before T-576. Every name an operator sees changed
+Malspark was called Maljan before version 1.0. Every name an operator sees changed
 with the rename; the data a deployment already holds did not move by itself.
 This page carries an existing deployment across. Nothing here deletes the old
 data: the old volumes stay until you remove them.

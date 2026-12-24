@@ -6935,10 +6935,9 @@ UNCITED_CONFIGURATION_CODE = "report.configuration_uncited"
 # told that writes the same long answer again, into the same cap.
 SECTION_CUT_CODE = "composer.cut_at_output_cap"
 
-# An analyst's answer the output cap ended. The judge and the composer were
-# asked about theirs; an analyst whose answer stopped at the cap — 42 claims,
-# the last one cut — was asked its other questions over the cut answer, spent
-# the retry's whole cap again, and returned no claim at all.
+# An analyst's answer the output cap ended. It is asked about before any other
+# question: asked its other questions over the cut answer, an analyst spends the
+# retry's whole cap again and may return no claim at all.
 ANALYST_CUT_CODE = "isr.cut_at_output_cap"
 
 
