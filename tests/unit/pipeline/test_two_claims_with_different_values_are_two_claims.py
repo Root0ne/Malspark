@@ -413,6 +413,7 @@ class TestAPathWrittenByItsFileName:
             ("%TEMP%\\host.exe", "Host.exe"),
             ('"C:\\Program Files\\My Tools\\host.exe"', "host.exe"),
             ("\\\\srv\\share\\host.exe", "host.exe"),
+            ('"C:\\\\Program Files (x86)\\\\Vendor\\\\host.dll"', "host.dll"),
             ("/opt/tools/host.sh", "host.sh"),
             ("/usr/bin/crontab", "`crontab`"),
         ],
@@ -607,6 +608,25 @@ class TestAValueTheClaimNoLongerNames:
 
             assert claims == [new, elsewhere] and merge.corrected == ()
 
+    @pytest.mark.parametrize(
+        ("held", "states"),
+        [
+            ("reads 2,504 bytes of configuration data", "reads 2504 bytes of configuration data"),
+            ("opens ports 443,445 for settings", "opens ports 443,3389 for settings"),
+        ],
+    )
+    def test_a_number_beside_a_separated_one_that_changed_corrects_none(
+        self, held: str, states: str
+    ) -> None:
+        waits = "then waits 30 seconds between two requests to its operator server."
+        old = f"The loader {held}, {waits}"
+        new = old.replace(held, states).replace("30 seconds", "some seconds")
+        elsewhere = "It stops after 30 tries."
+        merge, claims = _merged(_block(old) + _block(elsewhere), _block(new) + _block(elsewhere))
+
+        assert claims == [new, elsewhere] and merge.corrected == ()
+        assert merge.unnamed == ((1, ("30",)),)
+
     def test_a_number_that_also_stands_by_itself_is_one(self) -> None:
         old = self.GROUPED.replace("8080", "440")
         anew = "The sample listens on a port and reads 731,552 bytes of operator commands."
@@ -781,6 +801,56 @@ class TestARevisionByNumber:
 
             assert merge.placed_by == "statement" and merge.beside == ()
             assert self.LOCKS in claims and self.LOCKS_ANEW in claims
+
+    RUNS = "The sample writes the Run key value `Qx7Camp`."
+    CARRIES = "Web protocols carry the command traffic of this family."
+    ASKS = "The updater requests its settings from upd.example.org on port 9443 every ten minutes."
+    ASKS_NOW = ASKS.replace("minutes.", "minutes after a check of the locale.")
+
+    def _renumbered(
+        self, second: str, before: str = "", after: str = "", named: Any = None
+    ) -> tuple[Any, list[Any]]:
+        in_force = (
+            _block(self.RUNS, 1) + _block(self.CARRIES, 2, "T1071") + _block(self.ASKS, 3, "T1071")
+        )
+        answer = before + _block(self.RUNS, 1) + _block(second, 2, "T1071") + after
+        merge = merge_revision(_isr(in_force), _isr(answer), answer, 1, named)
+        stands = merge.merged if merge.merged is not None else _isr(answer)
+        return merge, stands.claims
+
+    def test_a_block_that_writes_another_claim_is_no_new_wording_of_its_number_s(self) -> None:
+        merge, claims = self._renumbered(self.ASKS_NOW, named={3: [(1, True)]})
+
+        assert [c.claim for c in claims] == [self.RUNS, self.CARRIES, self.ASKS_NOW]
+        assert merge.placed_by == "statement" and merge.replaced == (1, 3)
+        assert merge.withdrawn_by_rule == () and merge.beside == ()
+        assert not claims[1].carried_beside
+
+    def test_nor_where_the_claim_of_its_number_is_withdrawn(self) -> None:
+        withdraws = "WITHDRAW CLAIM 2: not supported.\n\n"
+        moved = self.ASKS_NOW.replace("upd.", "cfg.")
+        for second, corrected in (
+            (self.ASKS_NOW, []),
+            (moved, [(("upd.example.org",), ("cfg.example.org",))]),
+        ):
+            merge, claims = self._renumbered(second, before=withdraws)
+
+            assert [c.claim for c in claims] == [self.RUNS, second]
+            assert [n for n, *_row in merge.withdrawn] == [2]
+            assert [row[3:] for row in merge.corrected] == corrected
+
+    def test_nor_where_a_block_beside_it_wrote_no_number(self) -> None:
+        merge, claims = self._renumbered(self.ASKS_NOW, after=_block(OTHER))
+
+        assert [c.claim for c in claims] == [self.RUNS, self.CARRIES, self.ASKS_NOW, OTHER]
+        assert merge.beside == () and not claims[1].carried_beside
+
+    def test_the_numbers_hold_where_the_other_claim_has_its_own_block(self) -> None:
+        merge, claims = self._renumbered(self.ASKS_NOW, after=_block(self.ASKS, 3, "T1071"))
+
+        assert merge.placed_by == "number" and merge.replaced == (1, 3)
+        assert merge.beside == ((2, self.CARRIES, 4, ()),)
+        assert [c.claim for c in claims] == [self.RUNS, self.CARRIES, self.ASKS, self.ASKS_NOW]
 
 
 class TestARetryByNumber:

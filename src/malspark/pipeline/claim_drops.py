@@ -338,9 +338,13 @@ def subject_kinds(text: str) -> dict[str, str]:
 
 
 def _holds_a_second_path(value: str) -> bool:
-    """Whether a path starts inside ``value``, past its own start: a command line's argument."""
+    """Whether a path starts inside ``value``, past its own start: a command line's argument.
+
+    Two backslashes open one only after whitespace, ``=`` or ``:``: elsewhere they
+    are a separator written twice.
+    """
     return any(
-        match.start() > 0
+        match.start() > 0 and (match.group(0)[:2] != "\\\\" or value[match.start() - 1] in " \t=:")
         for pattern in (_WINDOWS_PATH, _UNIX_PATH)
         for match in pattern.finditer(value)
     )

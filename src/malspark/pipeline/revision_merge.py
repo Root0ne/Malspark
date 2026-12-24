@@ -1515,7 +1515,8 @@ def _by_number(
     half of whose words it writes (:func:`_half_worded`). One that writes the id
     and fewer of the words (:func:`_by_id_alone`) may be that claim in new words: it
     is ``near`` it where another block restates the claim its own number names, and
-    the numbers name nothing where none does. A claim ``withdrawn``
+    the numbers name nothing where none does, or where that block writes another
+    claim in force whose number the revision leaves out. A claim ``withdrawn``
     in the same answer is no other claim a block may write.
     """
     if not revision:
@@ -1555,6 +1556,9 @@ def _by_number(
                     continue
             confirmed = True
         placed[index] = number
+    unwritten = [block for block in standing if block.number not in seen]
+    if any(_block_restates(other, readings[index]) for index in near for other in unwritten):
+        return None
     return _Numbered(placed, near) if confirmed or not near else None
 
 
@@ -1747,6 +1751,8 @@ def _numbers_changed(earlier: _Block, whole: _Reading, reading: _Reading) -> tup
     of a number written with thousands separators (``claim_drops.grouped_parts``). Only
     where the two sentences are the same but for the values they name
     (:func:`_same_but_for_values`): a number of another sentence corrects none.
+    Nor is one read where a number with separators changed too: which one took
+    the place of which is then open.
     """
 
     def numbers(sentence: str) -> list[str]:
@@ -1757,6 +1763,10 @@ def _numbers_changed(earlier: _Block, whole: _Reading, reading: _Reading) -> tup
         ]
 
     if not _same_but_for_values(earlier, reading):
+        return None
+    if not all(_says(n, reading) for n in grouped_parts(earlier.sentence)) or not all(
+        _says(n, whole) for n in grouped_parts(reading.sentence)
+    ):
         return None
     was = [n for n in numbers(earlier.sentence) if not _says(n, reading)]
     now = [n for n in numbers(reading.sentence) if not _says(n, whole)]
