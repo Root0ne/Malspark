@@ -78,6 +78,14 @@ Tests** to the required status checks of `main` and `dev`, and the same name to
 `REQUIRED_CHECKS` in `scripts/ci/release_gate.py`, so a release waits for it
 too.
 
+### The whole-stack job stays optional
+
+*One analysis through the compose stack* (`whole-stack.yml`) runs only on a
+pull request that touches the images, the services, the lock files or the
+workflow itself. Do not add it to the required checks: a pull request that
+does not start it would wait for it forever. Read it on the pull requests
+that do, and in the nightly run on `dev`.
+
 ### Release tags
 
 No rule protects a `v*` tag today, so any account with write access can

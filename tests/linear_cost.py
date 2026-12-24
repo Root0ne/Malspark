@@ -32,6 +32,12 @@ that such a run is not the one the assertion reads.
   times the factor (a quadratic reader takes ``factor`` times more). It
   refuses a limit a quadratic's ``factor`` squared is not over
   :data:`ROUND_DRIFT` times, which that bound would not keep failing.
+* :func:`assert_scales_grown` is :func:`assert_scales` for a test that cannot
+  state a size every machine takes long enough over: it grows the input, both
+  sizes by the same factor, until the small run spans :data:`GROWN_SECONDS`,
+  and grows it on where the measure itself then finds the small run under the
+  floor, so a machine that is fast, or was slow while the size was chosen,
+  gets a larger input and not a failure.
 * :func:`assert_under` holds one call under an absolute CPU-time bound, for
   a hostile input whose cost the test bounds rather than compares. It runs
   the call again only when a run is over the bound, so a passing call is
@@ -58,11 +64,12 @@ rather than with the work, and macOS counts user time exactly. That time is
 the whole process's, so a test measured on macOS must not leave a thread
 spinning behind it: its time would be read as the measured call's.
 :func:`default_clock` is that clock, for a test that counts runs by it. Size the inputs so the
-small call takes about 10 ms or more: a ratio over a small run of a few
+small call takes about 20 ms or more where the test is written, since another
+machine may be five times as fast: a ratio over a small run of a few
 clock ticks says nothing about the code, and a quadratic call whose small run
 is that short passes any limit. :func:`assert_ratio` fails a measure whose
 best small run is under :data:`FLOOR_SECONDS`, so such a test cannot pass by
-being too fast to measure.
+being too fast to measure; :func:`assert_scales_grown` grows the input instead.
 """
 
 from __future__ import annotations
@@ -83,12 +90,15 @@ except ImportError:  # Windows, whose default clock is the thread's anyway
 __all__ = [
     "FLOOR_SECONDS",
     "GRAINS",
+    "GROWN_SECONDS",
     "ROUNDS",
     "ROUND_DRIFT",
     "SCALING_SLACK",
     "TIME_RATIO_LIMIT",
+    "TooShortToMeasure",
     "assert_ratio",
     "assert_scales",
+    "assert_scales_grown",
     "assert_under",
     "calls",
     "clock_grain",
@@ -124,6 +134,15 @@ ROUND_DRIFT = 1.3
 # the measure fails rather than read it.
 FLOOR_SECONDS = 0.002
 
+# What a small run is grown to span where the measure chooses the size: far
+# enough over the floor that a size chosen on a stretch five times slower than
+# the one the ratio is read on is still over it.
+GROWN_SECONDS = 10 * FLOOR_SECONDS
+
+# The most times a grown measure repeats a call whose largest input is still
+# too quick: a count, so the search ends on any machine and any clock.
+MOST_REPEATS = 1 << 20
+
 # The fewest of the clock's ticks a timed run spans where a tick is coarse:
 # Windows' thread and process clocks move in steps of about 15.6 ms, so a run
 # of one or two steps is read as up to half or twice what it took.
@@ -131,6 +150,10 @@ GRAINS = 8
 
 # Each clock's tick, once measured.
 _GRAIN: dict[Callable[[], float], float] = {}
+
+
+class TooShortToMeasure(AssertionError):
+    """The small run took under :data:`FLOOR_SECONDS`: the ratio says nothing about the code."""
 
 
 def calls(call: Callable[[], Any]) -> int:
@@ -377,10 +400,11 @@ def assert_ratio(
         return {"small": best_small, "large": best_large}
 
     first = one_round()
-    assert first["small"] >= FLOOR_SECONDS, (
-        f"the small run of {what} took {first['small'] * 1000:.2f} ms, under the "
-        f"{FLOOR_SECONDS * 1000:g} ms a ratio can be read from: grow the input"
-    )
+    if first["small"] < FLOOR_SECONDS:
+        raise TooShortToMeasure(
+            f"the small run of {what} took {first['small'] * 1000:.2f} ms, under the "
+            f"{FLOOR_SECONDS * 1000:g} ms a ratio can be read from: grow the input"
+        )
     unread = [first]
     held, taken, best = held_over_rounds(
         lambda: unread.pop() if unread else one_round(),
@@ -409,6 +433,19 @@ def assert_ratio(
     )
 
 
+def _scaling_bound(factor: int, limit: float | None) -> float:
+    """The limit ``factor`` times the input is held to, refused where a quadratic may pass it."""
+    bound = SCALING_SLACK * factor if limit is None else limit
+    # The refusal line is ROUND_DRIFT times the limit: a call at factor 4 with
+    # the default limit of 12 sits just above it, 16 against 15.6.
+    assert factor**2 > ROUND_DRIFT * bound, (
+        f"a limit of {bound:g} on {factor} times the input is within {ROUND_DRIFT:g} of "
+        f"a quadratic call's {factor**2}, which a later round's drift may pass: "
+        f"state a limit under {factor**2 / ROUND_DRIFT:.1f} or a larger factor"
+    )
+    return bound
+
+
 def assert_scales(
     build: Callable[[int], Any],
     small: int,
@@ -433,14 +470,7 @@ def assert_scales(
     ``factor`` (a cost that does not grow) is always further from ``factor``
     squared than that.
     """
-    bound = SCALING_SLACK * factor if limit is None else limit
-    # The refusal line is ROUND_DRIFT times the limit: a call at factor 4 with
-    # the default limit of 12 sits just above it, 16 against 15.6.
-    assert factor**2 > ROUND_DRIFT * bound, (
-        f"a limit of {bound:g} on {factor} times the input is within {ROUND_DRIFT:g} of "
-        f"a quadratic call's {factor**2}, which a later round's drift may pass: "
-        f"state a limit under {factor**2 / ROUND_DRIFT:.1f} or a larger factor"
-    )
+    bound = _scaling_bound(factor, limit)
 
     def timed(size: int) -> Callable[[], Any]:
         made = build(size)
@@ -455,6 +485,74 @@ def assert_scales(
         floor=floor,
         whole_process=whole_process,
     )
+
+
+def assert_scales_grown(
+    build: Callable[[int], Any],
+    start: int,
+    call: Callable[[Any], Any] | None = None,
+    *,
+    most: int | None = None,
+    factor: int = 8,
+    repeats: int = 3,
+    limit: float | None = None,
+    whole_process: bool = False,
+    clock: Callable[[], float] | None = None,
+) -> tuple[float, float]:
+    """:func:`assert_scales` from the first size, ``start`` or a doubling of it, that can be timed.
+
+    The small size is doubled until the best of three runs spans
+    :data:`GROWN_SECONDS`, and the large one is always ``factor`` times it.
+    Where the ratio's own small runs then come out under the floor (the size
+    was chosen while the machine was slow), the input is grown again and
+    measured again; a ratio over the limit is never measured again.
+
+    ``most`` is the largest small size built, a thousand times ``start``
+    unless the test states it: a test whose larger inputs would leave the
+    processor's cache, or whose reader stops at the first characters however
+    long the text, states a small one. From there on both calls are repeated,
+    as often each, which leaves their ratio what it is. Every step is counted
+    and none is timed by another clock, so the search ends however slow the
+    machine is; a call that :data:`MOST_REPEATS` runs do not make measurable
+    fails as :class:`TooShortToMeasure`.
+    """
+    bound = _scaling_bound(factor, limit)
+    clocked = _clock_of(clock, whole_process)
+    most = start * 1024 if most is None else most
+    size, times = start, 1
+
+    def timed(of: int) -> Callable[[], Any]:
+        made = build(of)
+        run = made if call is None else (lambda: call(made))
+        return repeated(run, times) if times > 1 else run
+
+    def spans(run: Callable[[], Any]) -> bool:
+        runs = 1 if clock is not None else _runs_to_span_the_clock(run, clocked)
+        timed_run = repeated(run, runs) if runs > 1 else run
+        return min(_timed_once(timed_run, clocked) for _ in range(3)) >= GROWN_SECONDS * runs
+
+    small = timed(size)
+    small()
+    while True:
+        if times >= MOST_REPEATS or spans(small):
+            try:
+                return assert_ratio(
+                    small,
+                    timed(size * factor),
+                    bound,
+                    what=f"{factor} times the input ({size} to {size * factor})",
+                    repeats=repeats,
+                    whole_process=whole_process,
+                    clock=clock,
+                )
+            except TooShortToMeasure:
+                if times >= MOST_REPEATS:
+                    raise
+        if size * 2 <= most:
+            size *= 2
+        else:
+            times *= 2
+        small = timed(size)
 
 
 def assert_under(
