@@ -29,7 +29,7 @@ from malspark.pipeline.claim_drops import (
 from malspark.pipeline.retry_merge import merge_retry
 from malspark.pipeline.revision_merge import Rewritings, merge_revision, rewritten_in
 from malspark.schemas.isr_models import AgentISR
-from tests.linear_cost import assert_scales, calls
+from tests.linear_cost import assert_scales, assert_scales_grown, calls
 
 
 def _block(sentence: str, number: int | None = None, technique: str = "NONE") -> str:
@@ -98,7 +98,7 @@ class TestTheOneReader:
         # Past the cache: one text's reading is kept, and only the first costs.
         read = claim_identity.__wrapped__
         for piece in ("/a", "a.", "C:\\", "%a%", "http://", "\\\\a\\", "/a.b ", "a.exe ", "a1"):
-            assert_scales(lambda n, piece=piece: piece * n, 4_000, read)  # type: ignore[misc]
+            assert_scales_grown(lambda n, piece=piece: piece * n, 4_000, read)  # type: ignore[misc]
 
 
 class TestARevisionByStatement:

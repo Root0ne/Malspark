@@ -14,7 +14,8 @@ Suricata rule). Rules are validated when feasible:
   - Suricata: textual sanity check (``alert PROTO ...; sid:N; msg:"...";``).
 
 A format with no draft says why where the drafts are listed
-(:func:`drafts_not_built`), so a missing Sigma rule is never silent.
+(:func:`drafts_not_built`), so a missing Sigma rule, or a Suricata draft whose
+every value was refused, is never silent.
 
 Validation failure does NOT drop the rule body — it sets
 ``DetectionRule.compile_error`` so the operator can edit and re-validate.
@@ -30,21 +31,30 @@ from __future__ import annotations
 
 import errno
 import hashlib
+import ipaddress
 import os
 import re
 import stat
 import unicodedata
 import uuid
-from collections.abc import Callable, Iterable
+from collections import Counter
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlsplit
 
 import yaml
 
 from malspark.core import ctype_locale
 from malspark.core.logger import logger
-from malspark.reporting.dedupe import printed_signatures
+from malspark.reporting.dedupe import (
+    REGISTRY_KINDS,
+    full_hive,
+    hive_names,
+    printed_signatures,
+    registry_record,
+)
 from malspark.reporting.models import (
     DetectionRule,
     DraftNotBuilt,
@@ -500,11 +510,23 @@ def _hunt_quoted(value: str) -> str:
 
 
 # The IOC-table kinds a draft may match on, and the network kinds among them.
-_DRAFT_STRING_KINDS = frozenset({"url", "domain", "ip", "registry", "mutex", "command", "path"})
+_DRAFT_STRING_KINDS = frozenset(
+    {"url", "domain", "ip", "registry", "registry_value", "mutex", "command", "path"}
+)
 _DRAFT_NETWORK_KINDS = frozenset({"domain", "ip", "url"})
 # The IOC-table kind of a user agent the code sends, which a Suricata draft
 # matches in the request header and no other draft reads.
 _USER_AGENT_KIND = "user_agent"
+
+
+def _table_rows(report: MalwareReport) -> list[Any]:
+    """Every row of the report's IOC table, built where the report holds none yet."""
+    rows = list(getattr(report, "consolidated_iocs", None) or [])
+    if not rows:
+        from malspark.reporting.builder import build_consolidated_iocs
+
+        rows = build_consolidated_iocs(report)
+    return rows
 
 
 def _published_rows(report: MalwareReport) -> list[Any]:
@@ -513,14 +535,9 @@ def _published_rows(report: MalwareReport) -> list[Any]:
     The table the report prints and ``/iocs`` serves, and the one publish rule's
     answer on each row: a draft matches only on what the platform publishes.
     """
-    rows = list(getattr(report, "consolidated_iocs", None) or [])
-    if not rows:
-        from malspark.reporting.builder import build_consolidated_iocs
-
-        rows = build_consolidated_iocs(report)
     from malspark.reporting.renderers.stix_renderer import publishes
 
-    return [row for row in rows if publishes(getattr(row, "published", ""))]
+    return [row for row in _table_rows(report) if publishes(getattr(row, "published", ""))]
 
 
 def _matchable_rows(report: MalwareReport) -> list[Any]:
@@ -533,6 +550,16 @@ def _matchable_rows(report: MalwareReport) -> list[Any]:
     from malspark.reporting.stated_host_values import listed_only
 
     return [row for row in _published_rows(report) if not listed_only(row.published)]
+
+
+def _as_exported(row: Any) -> str:
+    """A row's value as every export writes it: a registry path under its hive's full name.
+
+    The guest user's own hive is that user's ``HKEY_CURRENT_USER``
+    (``dedupe.full_hive``): its identifier is on no other machine.
+    """
+    value = str(getattr(row, "value", "") or "")
+    return full_hive(value) if getattr(row, "kind", "") in REGISTRY_KINDS else value
 
 
 def _why_published(row: Any) -> str:
@@ -549,7 +576,7 @@ def _why_published(row: Any) -> str:
 
     answer = str(getattr(row, "published", "") or "")
     why = answer.split(":", 1)[1].strip() if ":" in answer else "the publish rule published it"
-    value = str(getattr(row, "value", "") or "")
+    value = _as_exported(row)
     kind = str(getattr(row, "kind", "") or "")
     shown = defang(value, kind) if kind in _DRAFT_NETWORK_KINDS else value
     said = f"{_defanged_text(shown)}: published because {_defanged_text(why)}"
@@ -702,15 +729,18 @@ def _build_yara(report: MalwareReport, sample: OwnSample | None = None) -> Detec
 
     imphash = report.identity.hashes.imphash
     strings: list[tuple[str, str]] = []  # (slot, value)
+    registry: set[str] = set()  # the slots whose value is a registry path
     reasons: dict[str, str] = {}  # slot -> why the value is published
     sources: list[str] = [f"sha256:{sha256}"]
 
     eligible = [row for row in _matchable_rows(report) if _yara_string_eligible(row)]
     for row in eligible[:_MAX_YARA_STRINGS]:
         slot = f"$s{len(strings)}"
-        strings.append((slot, row.value))
+        strings.append((slot, _as_exported(row)))
+        if row.kind in REGISTRY_KINDS:
+            registry.add(slot)
         reasons[slot] = _why_published(row)
-        sources.append(f"string:{row.kind}:{row.value}")
+        sources.append(f"string:{row.kind}:{_as_exported(row)}")
 
     # The values the sample stores as they are, which a draft matches the
     # file's own bytes on where the published values are kept encoded.
@@ -740,6 +770,7 @@ def _build_yara(report: MalwareReport, sample: OwnSample | None = None) -> Detec
         reasons=reasons,
         seeds=seeds,
         hashes=hashes,
+        registry=registry,
     )
     body = rendered.draft
 
@@ -787,6 +818,7 @@ def _render_yara(
     reasons: dict[str, str] | None = None,
     seeds: list[tuple[str, bytes]] | None = None,
     hashes: list[tuple[str, bytes]] | None = None,
+    registry: Collection[str] = (),
 ) -> _YaraSources:
     """The drafted rule and its probe ruleset, written from the same declarations.
 
@@ -803,6 +835,9 @@ def _render_yara(
     is written only with a seed and a hash both; a draft with no such group is
     written as it always was.
 
+    ``registry`` names the slots whose value is a registry path, declared under
+    every name its hive has (:func:`_yara_registry_string`).
+
     ``imphash`` is written in ``meta:`` only, never as a clause, so the rule
     imports no module but ``hash``.
     """
@@ -810,7 +845,8 @@ def _render_yara(
     seeds, hashes = list(seeds or []), list(hashes or [])
     stored = [*seeds, *hashes] if seeds and hashes else []
     declared = [
-        (slot, f'"{_escape_yara(value)}" {_YARA_STRING_MODIFIERS}') for slot, value in strings
+        (slot, (_yara_registry_string if slot in registry else _yara_string)(value))
+        for slot, value in strings
     ] + [(slot, f"{{ {raw.hex(' ')} }}") for slot, raw in stored]
     quantifier = str(max(2, len(strings) // 3)) if len(strings) >= 2 else "any"
     clauses: list[tuple[RuleClause, str]] = [
@@ -1006,7 +1042,70 @@ def _yara_string_eligible(ioc: Any) -> bool:
         return False
     if len(value) < 4 or len(value) > 200:
         return False
-    return str(getattr(ioc, "kind", "") or "") in _DRAFT_STRING_KINDS
+    kind = str(getattr(ioc, "kind", "") or "")
+    # A value's name alone is one many programs hold; with its key it is a place of its own.
+    if kind == "registry_value" and "\\" not in value:
+        return False
+    return kind in _DRAFT_STRING_KINDS
+
+
+def _yara_string(value: str) -> str:
+    """A published value as a rule's string: its text, or its bytes where text cannot say it.
+
+    A control character has no place in a text string, and ``wide`` only puts
+    a zero after each byte, which is UTF-16 for ASCII alone. A value holding
+    either is written as the bytes a file stores it as, UTF-8 or UTF-16LE, one
+    string with both; bytes are matched in the case written.
+    """
+    if _is_plain(value):
+        return f'"{_escape_yara(value)}" {_YARA_STRING_MODIFIERS}'
+    encoded = [raw.hex(" ").upper() for raw in _in_both_encodings(value)]
+    return f"{{ ( {' | '.join(encoded)} ) }}"
+
+
+def _yara_registry_string(path: str) -> str:
+    """A registry path as one string that matches it under every name its hive has.
+
+    A file writes ``HKCU`` as often as ``HKEY_CURRENT_USER``. The names stand
+    in one alternation (``dedupe.hive_names``), so a file holding several of
+    them still holds one value for the rule's ``N of``. The string is a regular
+    expression with every character of the path that is no ASCII letter or
+    digit written as its bytes, so nothing in it is read as syntax. ``wide``
+    is UTF-16 for ASCII alone, so a path outside plain ASCII is written out in
+    UTF-8 and in UTF-16LE. Either way an ASCII letter matches in any case, as
+    Windows reads a key, and any other letter in the case written. A path that
+    opens with no hive is any other value (:func:`_yara_string`).
+    """
+    names, rest = hive_names(path)
+    if not names:
+        return _yara_string(path)
+    if not _is_plain(rest):
+        hives_in_each = zip(*(_in_both_encodings(name) for name in names), strict=True)
+        forms = [
+            f"({'|'.join(map(_yara_literal, hives))}){_yara_literal(under)}"
+            for hives, under in zip(hives_in_each, _in_both_encodings(rest), strict=True)
+        ]
+        return f"/({'|'.join(forms)})/ nocase"
+    hives = "|".join(_yara_literal(name.encode("ascii")) for name in names)
+    return f"/({hives}){_yara_literal(rest.encode('ascii'))}/ {_YARA_STRING_MODIFIERS}"
+
+
+def _is_plain(value: str) -> bool:
+    """Whether a rule's text can say ``value``: printable ASCII and tabs alone."""
+    return all(" " <= char <= "~" or char == "\t" for char in value)
+
+
+def _in_both_encodings(text: str) -> tuple[bytes, bytes]:
+    """The bytes a file stores ``text`` as: UTF-8 and UTF-16LE."""
+    return text.encode("utf-8", "surrogatepass"), text.encode("utf-16-le", "surrogatepass")
+
+
+def _yara_literal(raw: bytes) -> str:
+    """Bytes as a regular expression that matches them alone: letters and digits, else ``\\xNN``."""
+    return "".join(
+        chr(byte) if chr(byte).isascii() and chr(byte).isalnum() else f"\\x{byte:02x}"
+        for byte in raw
+    )
 
 
 def _escape_yara(value: str) -> str:
@@ -1495,9 +1594,9 @@ def _stated_drafts(report: MalwareReport) -> tuple[list[_SigmaDraft], int]:
             continue
         seen.add((selection, value.lower()))
         values.append(value)
-        draft.sources.append(f"{kind}:{row.value}")
+        draft.sources.append(f"{kind}:{_as_exported(row)}")
         draft.picked[(selection, value.lower())] = draft.sources[-1]
-        draft.held[(selection, value.lower())] = (row.value, marks_of(row))
+        draft.held[(selection, value.lower())] = (_as_exported(row), marks_of(row))
     return [drafts[s] for s in _STATED_TITLES if s in drafts], generic
 
 
@@ -1516,28 +1615,72 @@ def sigma_admits(report: MalwareReport) -> frozenset[str]:
     """
     from malspark.reporting.launch_echo import launch_supplied_refusal
     from malspark.reporting.platform_names import platform_given_refusal
-    from malspark.reporting.renderers.stix_renderer import publishes
-
-    rows = list(getattr(report, "consolidated_iocs", None) or [])
-    if not rows:
-        from malspark.reporting.builder import build_consolidated_iocs
-
-        rows = build_consolidated_iocs(report)
-    # A network row the sandbox recorded is admitted on the table's own answer:
-    # a flow the report does not attribute to the sample's process tree is the
-    # guest's traffic, not the sample's, until the judge keeps it — and one live
-    # run drafted rules over a public resolver the guest asked.
-    return frozenset(
-        row.value.strip().lower()
-        for row in rows
-        if publishes(row.published)
-        or (
-            str(row.source or "") == "sandbox"
-            and row.kind not in _DRAFT_NETWORK_KINDS
-            and not launch_supplied_refusal(report, str(row.kind or ""), row.value)
-            and not platform_given_refusal(report, str(row.kind or ""), row.value)
-        )
+    from malspark.reporting.renderers.stix_renderer import (
+        one_reading,
+        publishes,
+        writes_of_the_sample_s_tree,
     )
+
+    def _admits(row: Any) -> bool:
+        # A network row the sandbox recorded is admitted on the table's own answer:
+        # a flow the report does not attribute to the sample's process tree is the
+        # guest's traffic, not the sample's, until the judge keeps it — and one live
+        # run drafted rules over a public resolver the guest asked.
+        if publishes(row.published):
+            return True
+        kind, source = str(row.kind or ""), str(row.source or "")
+        if source == "sandbox":
+            return (
+                kind not in _DRAFT_NETWORK_KINDS
+                and not _another_s_autostart(report, row)
+                and not launch_supplied_refusal(report, kind, row.value)
+                and not platform_given_refusal(report, kind, row.value)
+            )
+        # A key every host has is no indicator, and what the sample's tree
+        # registered under it is still the run's observation of the sample.
+        return (
+            source == "persistence"
+            and kind == "registry"
+            and _common_key(row.value)
+            and writes_of_the_sample_s_tree(report, kind, row.value)
+        )
+
+    # The lookups each answer reads are built once for the table.
+    with one_reading(report):
+        return frozenset(row.value.strip().lower() for row in _table_rows(report) if _admits(row))
+
+
+def _unplaced_autostarts(report: MalwareReport) -> int:
+    """How many recorded values no draft selects for their writer (:func:`_another_s_autostart`)."""
+    from malspark.reporting.renderers.stix_renderer import one_reading, publishes
+
+    with one_reading(report):
+        return sum(
+            1
+            for row in _table_rows(report)
+            if row.source in ("sandbox", "persistence")
+            and not publishes(row.published)
+            and _another_s_autostart(report, row)
+        )
+
+
+def _another_s_autostart(report: MalwareReport, row: Any) -> bool:
+    """Whether a row is a value under a key every host has that the sample's tree did not write.
+
+    Every installed program registers itself under such a key, so a value
+    there says whose it is by its writer alone.
+    """
+    from malspark.reporting.ledger_projection import value_key
+    from malspark.reporting.renderers.stix_renderer import (
+        registry_places,
+        writes_of_the_sample_s_tree,
+    )
+
+    if row.kind != "registry_value":
+        return False
+    place = registry_places(report).get(value_key("registry", row.value))
+    key = place.key if place is not None else str(row.value).rpartition("\\")[0]
+    return _common_key(key) and not writes_of_the_sample_s_tree(report, row.kind, row.value)
 
 
 # The spellings of a registry hive a run writes: a sandbox's short name, the
@@ -1614,8 +1757,18 @@ def _collect_registry_targets(report: MalwareReport, admitted: frozenset[str]) -
     out: list[str] = []
     seen: set[str] = set()
 
-    def _add(key: str, name: str = "") -> None:
-        if not _admitted_value(key, admitted):
+    def _add(at: str, called: str | None) -> None:
+        # A record that names a value is admitted as that value: another
+        # process's autorun stands under the same Run key. Its key is
+        # selected beside it only where it is admitted itself.
+        key, name, path = registry_record(at, called)
+        if name:
+            _select(key, "")
+        if _admitted_value(path, admitted):
+            _select(key, name, asked=False)
+
+    def _select(key: str, name: str, *, asked: bool = True) -> None:
+        if asked and not _admitted_value(key, admitted):
             return
         # Without its hive: Sysmon logs a user hive as ``HKU\\<SID>\\...``, so
         # a selection naming ``HKCU`` would match no event; the key with a
@@ -1628,14 +1781,10 @@ def _collect_registry_targets(report: MalwareReport, admitted: frozenset[str]) -
 
     if report.dynamic is not None:
         for reg in report.dynamic.registry_mods:
-            # A value written under a key every installation has is the
-            # sample's by its name alone (an autorun under the Run key): the
-            # event's target is the key and the value's name.
-            named = _written_under_a_common_key(reg)
-            _add(_registry_full_path(reg), (reg.value_name or "") if named else "")
+            _add(_registry_full_path(reg), reg.value_name)
     for mech in report.persistence:
         if mech.kind in _REGISTRY_PERSISTENCE_KINDS:
-            _add(mech.target)
+            _add(mech.target, mech.value_name)
     return out
 
 
@@ -1664,7 +1813,8 @@ def _common_key(key: str) -> bool:
 
 def _written_under_a_common_key(reg: RegistryMod) -> bool:
     """Whether a sandbox's record is a write under a key every installation has."""
-    return reg.operation in ("create", "modify") and _common_key(_registry_full_path(reg))
+    key = registry_record(_registry_full_path(reg), reg.value_name)[0]
+    return reg.operation in ("create", "modify") and _common_key(key)
 
 
 def _persistence_image_source(mech: PersistenceMechanism, admitted: frozenset[str]) -> str:
@@ -1677,9 +1827,10 @@ def _persistence_image_source(mech: PersistenceMechanism, admitted: frozenset[st
     selected as an image matches no process event; so a registry target, by
     its kind or by its hive, is never one.
     """
+    key, _name, path = registry_record(mech.target, mech.value_name)
     if mech.payload and (
         _admitted_value(mech.payload, admitted)
-        or (_admitted_value(mech.target, admitted) and _common_key(mech.target))
+        or (_common_key(key) and _admitted_value(path, admitted))
     ):
         return mech.payload
     target = mech.target or ""
@@ -1787,8 +1938,8 @@ def _written_data(report: MalwareReport, admitted: frozenset[str]) -> list[str]:
         reg.new_value
         for reg in report.dynamic.registry_mods
         if reg.new_value
-        and _admitted_value(_registry_full_path(reg), admitted)
         and _written_under_a_common_key(reg)
+        and _admitted_value(registry_record(_registry_full_path(reg), reg.value_name)[2], admitted)
     ]
 
 
@@ -1936,7 +2087,7 @@ def _sigma_values(report: MalwareReport) -> tuple[list[str], _Registered, _Held]
         if target.lower() not in held and len(held) < _MAX_STATED_VALUES * 4:
             held.add(target.lower())
             targets.append(target)
-            observed[target.lower()] = (row.value, marks_of(row))
+            observed[target.lower()] = (_as_exported(row), marks_of(row))
     return (
         targets,
         _collect_persistence_images(
@@ -2284,11 +2435,16 @@ _SIGMA_GENERIC_LEFT_OUT = (
 _SIGMA_EVERY_HOST_LEFT_OUT = (
     "; {count} a sandbox watched or the run publishes {are} never selected on: {reasons}"
 )
+# The clause for the values under a key every host has whose writer no record places.
+_SIGMA_UNPLACED_LEFT_OUT = (
+    "; {count} a sandbox recorded under a key every Windows installation has {are} left out, "
+    "since no record places {their} writer in the sample's process tree"
+)
 _SIGMA_SIGNATURES_SELECT_NOTHING = (
     "; the {count} the sandbox recorded {are} its reading of what it saw, a field of no log, "
     "so a rule selecting on {them} would match no event"
 )
-_SIGMA_DRAFT_RAISED = "its draft failed while it was built; the worker log names the error"
+_DRAFT_RAISED = "its draft failed while it was built; the worker log names the error"
 # How a format is named in the sentence that says it has no draft.
 _DRAFT_LABEL = {"yara": "YARA", "sigma": "Sigma", "suricata": "Suricata", "snort": "Snort"}
 
@@ -2296,19 +2452,45 @@ _DRAFT_LABEL = {"yara": "YARA", "sigma": "Sigma", "suricata": "Suricata", "snort
 def drafts_not_built(report: MalwareReport, rules: list[DetectionRule]) -> list[DraftNotBuilt]:
     """The formats the drafts left out for want of a value to match on, each with why.
 
-    A Sigma draft selects only on a value a log records (:func:`_build_sigma`);
-    when none is left the run has no Sigma rule, and the report says so where
-    it lists the drafts instead of leaving the format out unsaid. A Benign
-    verdict, which drafts nothing and says so on its own, and a draft the gate
-    refused (:func:`_sigma_gate_reason`) add nothing here.
+    The report says so where it lists the drafts instead of leaving the format
+    out unsaid. A Benign verdict, which drafts nothing and says so on its own,
+    adds nothing here.
     """
-    if is_benign(report) or _sigma_gate_reason(report):
+    if is_benign(report):
+        return []
+    return [*_sigma_not_built(report, rules), *_suricata_not_built(report, rules)]
+
+
+def _suricata_not_built(report: MalwareReport, rules: list[DetectionRule]) -> list[DraftNotBuilt]:
+    """Why no published network value left a rule to draft (:func:`_suricata_draft`).
+
+    A run that publishes no network value has no Suricata draft and adds nothing.
+    """
+    if any(rule.kind == "suricata" for rule in rules):
+        return []
+    try:
+        draft, why = _suricata_draft(report)
+    except Exception:  # noqa: BLE001 - the builder raised the same and logged it
+        return [DraftNotBuilt(kind="suricata", why=_DRAFT_RAISED)]
+    if draft is not None:
+        return [DraftNotBuilt(kind="suricata", why=_DRAFT_RAISED)]
+    return [DraftNotBuilt(kind="suricata", why=why)] if why else []
+
+
+def _sigma_not_built(report: MalwareReport, rules: list[DetectionRule]) -> list[DraftNotBuilt]:
+    """Why the run has no Sigma rule.
+
+    A Sigma draft selects only on a value a log records (:func:`_build_sigma`);
+    when none is left there is none. A draft the gate refused
+    (:func:`_sigma_gate_reason`) adds nothing here.
+    """
+    if _sigma_gate_reason(report):
         return []
     if any(rule.kind == "sigma" for rule in rules):
         return []
     drafts, generic, every_host = _sigma_drafts(report)
     if drafts:
-        return [DraftNotBuilt(kind="sigma", why=_SIGMA_DRAFT_RAISED)]
+        return [DraftNotBuilt(kind="sigma", why=_DRAFT_RAISED)]
     why = _SIGMA_NOTHING_TO_SELECT
     if generic:
         why += _SIGMA_GENERIC_LEFT_OUT.format(
@@ -2320,6 +2502,13 @@ def drafts_not_built(report: MalwareReport, rules: list[DetectionRule]) -> list[
             count="the value" if len(every_host) == 1 else f"the {len(every_host)} values",
             are="is" if len(every_host) == 1 else "are",
             reasons=" and ".join(dict.fromkeys(every_host)),
+        )
+    unplaced = _unplaced_autostarts(report)
+    if unplaced:
+        why += _SIGMA_UNPLACED_LEFT_OUT.format(
+            count="the value" if unplaced == 1 else f"the {unplaced} values",
+            are="is" if unplaced == 1 else "are",
+            their="its" if unplaced == 1 else "their",
         )
     # The rows the report's signature table prints, not the texts a draft's
     # description lists (two signatures may share one description).
@@ -2469,13 +2658,24 @@ _SURICATA_MAX_BODY_BYTES = 16_000
 
 
 def _build_suricata(report: MalwareReport) -> DetectionRule | None:
+    """The Suricata draft of this run, or ``None`` where it would hold no rule."""
+    return _suricata_draft(report)[0]
+
+
+def _suricata_draft(report: MalwareReport) -> tuple[DetectionRule | None, str]:
     """Alert rules over the network indicators this run publishes, and no others.
+
+    Without one ``alert`` line there is no draft, and the second answer is why
+    (:func:`_suricata_nothing_left`); it is ``""`` beside a draft and for a run
+    that publishes no network value.
 
     A published user agent is one of them: the header every HTTP request the
     sample's session makes carries, matched in the sensor's ``http.user_agent``
     buffer. Its rules follow the others, so a run that publishes none keeps the
     SIDs it had.
     """
+    from malspark.reporting.defang import defang
+
     published = [
         row
         for row in _matchable_rows(report)
@@ -2494,7 +2694,7 @@ def _build_suricata(report: MalwareReport) -> DetectionRule | None:
     agents = list(agent_why)
 
     if not (domains or ips or urls or agents):
-        return None
+        return None, ""
 
     seed = _rule_name_seed(report)
     # "unattributed" rather than "unknown": the comment is read by whoever
@@ -2535,10 +2735,20 @@ def _build_suricata(report: MalwareReport) -> DetectionRule | None:
             sources.append("ips:" + ",".join(ip.address for ip in ips[:_MAX_SURICATA_RULES]))
             sid += 1
 
+    refusals: list[str] = []
+    without_rule: list[str] = []
     for url in urls[:_MAX_SURICATA_RULES]:
+        refused = _whole_host_refusal(url.url)
+        if refused:
+            without_rule.append(_comment(f"{_NO_RULE}{defang(str(url.url), 'url')}: {refused}"))
+            refusals.append(refused)
+            continue
         rule = _suricata_http_rule(url, sid, sha256, family)
         if rule is not None:
             lines.append(_comment(why.get(("url", url.url), url.url)))
+            if rule.startswith("alert tls"):
+                named = rule.startswith("alert tls any any -> any any ")
+                lines.append(_comment(_WHOLE_HOST_RULE if named else _WHOLE_ADDRESS_RULE))
             lines.append(rule)
             sources.append(f"url:{url.url}")
             sid += 1
@@ -2551,6 +2761,8 @@ def _build_suricata(report: MalwareReport) -> DetectionRule | None:
             sources.append(f"{_USER_AGENT_KIND}:{agent}")
             sid += 1
 
+    # After every rule: a comment never takes the room of a rule.
+    lines.extend(without_rule)
     counted: tuple[tuple[str, list[Any]], ...] = (
         ("domains", domains),
         ("addresses", ips),
@@ -2565,15 +2777,44 @@ def _build_suricata(report: MalwareReport) -> DetectionRule | None:
 
     capped = sum(max(0, len(rows) - _MAX_SURICATA_RULES) for _what, rows in counted)
     body = _suricata_body_within(lines, header=3, capped=capped)
+    if not any(line.startswith("alert") for line in body.splitlines()):
+        tried = sum(min(len(rows), _MAX_SURICATA_RULES) for _what, rows in counted)
+        why_none = _suricata_nothing_left(
+            refusals, tried - len(refusals), capped, cut=any(x.startswith("alert") for x in lines)
+        )
+        return None, why_none
 
     compile_error = _validate_suricata(body)
-    return DetectionRule(
+    draft = DetectionRule(
         kind="suricata",
         name=rule_name,
         body=body,
         source_evidence=sources,
         compile_error=compile_error,
     )
+    return draft, ""
+
+
+def _suricata_nothing_left(refusals: list[str], unmatched: int, capped: int, *, cut: bool) -> str:
+    """Why a run that publishes network values has no Suricata rule, as a clause.
+
+    ``refusals`` is the reason of each URL refused (:func:`_whole_host_refusal`),
+    ``unmatched`` how many values no rule could be written for, ``capped`` how
+    many the per-kind cap left untried; ``cut`` that a rule was written and
+    passed the draft's size. Counts and reasons only: the IOC table has the values.
+    """
+    if cut:
+        return "its first rule does not fit the draft's size, and a rule is never cut short"
+    why = "no published network value is left to match on"
+    for reason, count in Counter(refusals).items():
+        whose = "a published URL" if count == 1 else f"each of {count} published URLs"
+        why += f"; for {whose}, {reason}"
+    if unmatched:
+        what = "a published value" if unmatched == 1 else f"each of {unmatched} published values"
+        why += f"; for {what}, this draft has no rule form for it"
+    if capped:
+        why += f"; {capped} more {'was' if capped == 1 else 'were'} not tried, past the draft's cap"
+    return why
 
 
 def _suricata_body_within(lines: list[str], header: int = 0, capped: int = 0) -> str:
@@ -2596,10 +2837,15 @@ def _suricata_body_within(lines: list[str], header: int = 0, capped: int = 0) ->
         if used > _SURICATA_MAX_BODY_BYTES:
             break
         kept.append(line)
-    # The comments above the first rule left out belong to it.
+    # The comments above the first rule left out belong to it; one that stands
+    # for a value without a rule is whole by itself.
     while len(kept) > header and kept[-1].startswith("#"):
+        if kept[-1].startswith(f"# {_NO_RULE}"):
+            break
         kept.pop()
-    left_out = capped + sum(1 for line in lines[len(kept) :] if line.startswith("alert"))
+    left_out = capped + sum(
+        1 for line in lines[len(kept) :] if line.startswith(("alert", f"# {_NO_RULE}"))
+    )
     kept.append(
         f"# (cut at the draft's size: {left_out:,} more indicators are not included; "
         "the report's IOC table carries every indicator)"
@@ -2631,14 +2877,20 @@ def _suricata_content_escape(value: str) -> str:
 
 
 def _suricata_dns_rule(domain: NetworkDomain, sid: int, sha256: str, family: str) -> str | None:
-    fqdn = domain.fqdn.strip()
+    """One rule matching lookups of the published name and of names under it, and of no other.
+
+    The buffer is read with a dot before it (``dotprefix``) and the content
+    starts with one and is anchored at the end: a name that only holds the
+    published one's letters (``notevil.example``, ``evil.example.net``) is another name.
+    """
+    fqdn = domain.fqdn.strip().strip(".")
     if not fqdn:
         return None
-    content = _suricata_content_escape(fqdn)
+    content = _suricata_content_escape(f".{fqdn}")
     msg = f"Malspark AutoGen DNS: {fqdn} ({family})"
     return (
         f'alert dns any any -> any any (msg:"{_suricata_msg_escape(msg)}"; '
-        f'dns.query; content:"{content}"; nocase; '
+        f'dns.query; dotprefix; content:"{content}"; endswith; nocase; '
         f"classtype:trojan-activity; sid:{sid}; rev:1; "
         f"metadata:auto_generated malspark, sha256 {sha256[:12]};)"
     )
@@ -2665,27 +2917,111 @@ def _suricata_ip_rule(ips: list[NetworkIP], sid: int, sha256: str, family: str) 
     )
 
 
+# What stands above a rule on the host of an encrypted request.
+_WHOLE_HOST_RULE = (
+    "The rule matches every connection to this host: the path is encrypted and not compared."
+)
+# What stands above one whose URL names an address: the handshake states no name.
+_WHOLE_ADDRESS_RULE = (
+    "The rule matches every TLS connection to this address and port: "
+    "the path is encrypted and not compared."
+)
+# How a comment for a published URL without a rule begins.
+_NO_RULE = "No rule for "
+
+
+def _whole_host_refusal(url: str) -> str:
+    """Why no rule is drafted on the host of a published URL, or ``""``.
+
+    A rule on an encrypted request, or on a request whose URL names no path,
+    matches everything sent to the host, and a well-known benign host is one
+    ordinary machines contact: the URL is the indicator there, not its host.
+    """
+    from malspark.extractors.network_extractor import is_well_known_benign_host
+
+    try:
+        parts = urlsplit(str(url or "").strip())
+        host = parts.hostname or ""
+    except ValueError:
+        return ""
+    scheme = parts.scheme.lower()
+    if scheme in _TLS_SCHEMES:
+        compared = "address and port" if _address_in(host) else "host"
+        why = f"its request is encrypted, so a rule could compare the {compared} alone"
+    elif scheme in _HTTP_SCHEMES and parts.path in ("", "/") and not parts.query:
+        why = "it names no path, so a rule could compare the host alone"
+    else:
+        return ""
+    if not host or not is_well_known_benign_host(host):
+        return ""
+    return f"{why}, which is a well-known benign host"
+
+
+def _address_in(host: str) -> str:
+    """The address a URL's host is, in its one form, or ``""`` for a name."""
+    try:
+        return str(ipaddress.ip_address(host))
+    except ValueError:
+        return ""
+
+
 def _suricata_http_rule(url: NetworkURL, sid: int, sha256: str, family: str) -> str | None:
-    raw_url = url.url or ""
-    if not raw_url:
+    """One rule matching requests to a published URL, in the buffers a sensor fills.
+
+    The host is the URL's alone, without its port and its user part, matched
+    whole, and the fragment is left out: ``http.host`` holds no port and no
+    request sends a fragment. An ``https`` request is encrypted: its host is
+    the name the handshake states (``tls.sni``), and one on an address states
+    none, so the rule names the address itself. A path written with ``%XX``
+    is compared with the request's own spelling, since ``http.uri`` holds the
+    decoded one. Any other scheme is not HTTP, and no HTTP rule matches it:
+    none is drafted.
+    """
+    try:
+        parts = urlsplit(str(url.url or "").strip())
+        host, port = parts.hostname or "", parts.port
+    except ValueError:
         return None
-    # Decompose into host + path heuristically; the alert keys off both.
-    match = re.match(r"^[a-z]+://([^/]+)(/.*)?$", raw_url, re.IGNORECASE)
-    if not match:
+    if parts.scheme.lower() not in _TLS_SCHEMES | _HTTP_SCHEMES or not host:
         return None
-    host = match.group(1)
-    path = match.group(2) or "/"
-    host_content = _suricata_content_escape(host)
-    path_content = _suricata_content_escape(path)
+    address = _address_in(host)
+    tail = (
+        f"classtype:trojan-activity; sid:{sid}; rev:1; "
+        f"metadata:auto_generated malspark, sha256 {sha256[:12]};)"
+    )
+    if parts.scheme.lower() in _TLS_SCHEMES:
+        msg = _suricata_msg_escape(f"Malspark AutoGen TLS host: {host} ({family})")
+        if address:
+            return (
+                f'alert tls any any -> [{address}] {port or 443} (msg:"{msg}"; '
+                f"flow:established,to_server; {tail}"
+            )
+        return (
+            f'alert tls any any -> any any (msg:"{msg}"; '
+            f"flow:established,to_server; "
+            f'tls.sni; content:"{_suricata_content_escape(host)}"; startswith; endswith; nocase; '
+            f"{tail}"
+        )
+    # The buffer holds an IPv6 host in its brackets, and any host in lower case.
+    host_content = _suricata_content_escape(f"[{host}]" if ":" in host else host)
+    target = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+    path_content = _suricata_content_escape(target)
+    path_buffer = "http.uri.raw" if _PERCENT_ENCODED_RE.search(target) else "http.uri"
     msg = f"Malspark AutoGen HTTP host: {host} ({family})"
     return (
         f'alert http any any -> any any (msg:"{_suricata_msg_escape(msg)}"; '
         f"flow:established,to_server; "
-        f'http.host; content:"{host_content}"; nocase; '
-        f'http.uri; content:"{path_content}"; nocase; '
-        f"classtype:trojan-activity; sid:{sid}; rev:1; "
-        f"metadata:auto_generated malspark, sha256 {sha256[:12]};)"
+        f'http.host; content:"{host_content}"; startswith; endswith; '
+        f'{path_buffer}; content:"{path_content}"; nocase; '
+        f"{tail}"
     )
+
+
+# The URL schemes whose requests a sensor sees encrypted.
+_TLS_SCHEMES = frozenset({"https", "wss"})
+# The ones whose requests it reads.
+_HTTP_SCHEMES = frozenset({"http", "ws"})
+_PERCENT_ENCODED_RE = re.compile(r"%[0-9A-Fa-f]{2}")
 
 
 # The fewest bytes, spaces aside, a user agent holds before a draft matches

@@ -24,6 +24,7 @@ from malspark.reporting.models import (
     NetworkIOCs,
     ObservedIn,
     PersistenceMechanism,
+    ProcessNode,
     SampleIdentity,
 )
 from malspark.reporting.renderers.stix_renderer import (
@@ -98,16 +99,18 @@ def test_a_host_value_only_a_condition_names_is_written_as_the_platform_s() -> N
     report = _report(
         judge,
         persistence=[
-            PersistenceMechanism(kind="registry_run", target=key, payload="relay.exe")
+            PersistenceMechanism(kind="registry_run", target=key, payload="relay.exe", pids=["1"])
             for key in (named, excluded)
         ],
+        dynamic=DynamicBehavior(process_tree=[ProcessNode(pid=1, name=f"{'a' * 64}.exe")]),
     )
     indicators, _renderer = _export(report, judge)
 
     assert [o["name"] for o in indicators if "judge" in o["name"]] == ["judge 1"]
+    # The export names a hive in full, in the judge's indicator as in its own.
     assert [o["pattern"] for o in indicators if "windows-registry-key" in o["pattern"]] == [
-        judge["objects"][0]["pattern"],
-        f"[windows-registry-key:key = '{_escaped(excluded)}']",
+        judge["objects"][0]["pattern"].replace("HKCU", "HKEY_CURRENT_USER"),
+        f"[windows-registry-key:key = '{_escaped(excluded)}']".replace("HKCU", "HKEY_CURRENT_USER"),
     ]
 
 

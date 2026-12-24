@@ -56,7 +56,9 @@ def test_a_value_beside_it_is_listed_as_before(monkeypatch: pytest.MonkeyPatch) 
 
 @pytest.mark.parametrize(
     ("kind", "value", "key"),
-    [("domain", "...", ""), ("path", "C:\\x\\.", "c:\\x\\"), ("ip", ".", ""), ("url", "", "")],
+    [("domain", "...", ""), ("path", "C:\\x\\.", "c:\\x\\."), ("ip", ".", ""), ("url", "", "")],
 )
-def test_the_shared_spelling_is_as_it_was(kind: str, value: str, key: str) -> None:
+def test_an_empty_value_has_no_key_and_a_path_keeps_its_last_component(
+    kind: str, value: str, key: str
+) -> None:
     assert value_key(kind, value) == key

@@ -391,9 +391,9 @@ def _malware_exports() -> list[tuple[str, Bundle]]:
 def _benign_typed_indicator() -> Bundle:
     """A judge indicator for a vendor updater file, typed ``benign``, related to nothing.
 
-    The sandbox saw the file written, which is the second source the one
-    publish rule asks of the judge's value; a file name is a value the export
-    mints no row of its own for, so the object carried is the judge's.
+    The sandbox saw a process of the sample's tree write the file, which is
+    the second source the one publish rule asks of the judge's value; a file name is a value
+    the export mints no row of its own for, so the object carried is the judge's.
     """
     judge = _judge(
         {
@@ -413,7 +413,10 @@ def _benign_typed_indicator() -> Bundle:
     )
     report = _report("Malware", judge)
     report.dynamic = DynamicBehavior(
-        file_operations=[{"operation": "write", "path": "C:\\ProgramData\\vendor_update.exe"}]
+        process_tree=[ProcessNode(pid=100, name=f"{SHA256}.exe")],
+        file_operations=[
+            {"operation": "write", "path": "C:\\ProgramData\\vendor_update.exe", "pid": 100}
+        ],
     )
     return ExtendedSTIXRenderer().render(report, judge)
 

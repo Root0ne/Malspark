@@ -419,7 +419,6 @@ class TestWhatTheDataNames:
 
         (rule,) = [r for r in report.detection_signatures if r.kind == "sigma"]
         assert [(v.value, v.why) for v in rule.values_left_out] == [
-            (RUN_TARGET, "a registry key or value every Windows installation has"),
             # The data holds the program as written, which the event records.
             ("rundll32.exe", "a file Windows ships, in the folder Windows keeps it in"),
         ]

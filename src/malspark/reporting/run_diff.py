@@ -26,9 +26,12 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
+
+from malspark.reporting.dedupe import REGISTRY_KINDS, indicator_fingerprint, registry_record
+from malspark.schemas.stix_pattern import canonical_pattern
 
 # ── Row statuses ─────────────────────────────────────────────────────────────
 
@@ -97,12 +100,26 @@ def detection_sections() -> dict[str, tuple[str, tuple[str, ...]]]:
 # The one case rule, applied to indicator values and STIX keys alike: a value
 # is compared without regard to case only where it is case-insensitive by
 # definition. A domain name (DNS), an IP address and a hash or a MAC address
-# (hexadecimal) and a Windows registry key are; an e-mail address is in its
+# (hexadecimal) and a Windows registry key and value name are; an e-mail address is in its
 # domain part only. Everything else — a URL, a path, a mutex name, a malware
 # or tool name — is compared as written.
 CASELESS_KINDS = frozenset(
-    {"domain", "ip", "ipv4", "ipv6", "hash", "md5", "sha1", "sha256", "sha512", "mac", "registry"}
+    {
+        "domain",
+        "ip",
+        "ipv4",
+        "ipv6",
+        "hash",
+        "md5",
+        "sha1",
+        "sha256",
+        "sha512",
+        "mac",
+        *REGISTRY_KINDS,
+    }
 )
+# The persistence mechanisms whose target is a registry key.
+_REGISTRY_MECHANISMS = frozenset({"registry_run", "image_hijack", "appinit_dll", "winlogon_helper"})
 
 # The indicator kind each keyed STIX observable type is read as.
 _STIX_VALUE_KINDS = {
@@ -161,11 +178,14 @@ MATCH_KEYS: dict[str, str] = {
     "indicators": (
         "the indicator kind and value (consolidated_iocs.kind and .value); a row stored "
         "without a kind is keyed by its type and value as stored and pairs only with rows "
-        "of the same shape"
+        "of the same shape; a registry key and a registry value are one kind, by the whole path"
     ),
     "key_findings": "the exact text of the finding; nothing is paired by resemblance",
     "analysts": "the agent name (agent_findings.agent_name)",
-    "persistence": "the mechanism kind and target (persistence.kind, .target)",
+    "persistence": (
+        "the mechanism kind and target (persistence.kind, .target), a registry one by the whole "
+        "path of its value (.value_name)"
+    ),
     "configuration": "the configuration key (technical_analysis.configuration.key)",
     "commands": "the command id, or its name when it has none",
     "c2_channels": "the channel name (c2_channels.name)",
@@ -173,7 +193,8 @@ MATCH_KEYS: dict[str, str] = {
     "detection": "the engine and the rule name (the Rule column of each rule-match section)",
     "stix": (
         "the STIX type and a key from the object's identifying property: the ATT&CK id "
-        "for an attack-pattern, the pattern for an indicator, the name for a named object, "
+        "for an attack-pattern, the pattern for an indicator (the path where it names one "
+        "registry key or value), the name for a named object, "
         "the value for an address or a URL, the SHA-256 or the name for a file, the key "
         "for a registry key, the path for a directory; a relationship by its type and the "
         "keys of both ends, a sighting by the key of what it sights. Any other object, "
@@ -242,6 +263,17 @@ def publishes(answer: Any) -> bool:
     return _publishes(answer)
 
 
+# A registry row's type says how its run stored it, a key or a value, and is
+# shown and not compared either: the path is one autorun under both.
+_REGISTRY_SHOWN: dict[str, Any] = {
+    "derived": frozenset({"publish_reason", "type"}),
+    "derived_note": {
+        "publish_reason": _REASON_SHOWN["derived_note"],
+        "type": "one run stored the path as a key, the other as a value",
+    },
+}
+
+
 # ── Small readers ────────────────────────────────────────────────────────────
 
 
@@ -284,13 +316,62 @@ def _ids(*sources: Any) -> list[str]:
 
 
 def canonical_value(kind: str, value: str) -> str:
-    """``value`` as compared under the one case rule (see ``CASELESS_KINDS``)."""
+    """``value`` as compared under the one case rule (see ``CASELESS_KINDS``).
+
+    A registry path is compared by the key the table compares it by
+    (``dedupe.indicator_fingerprint``): one under each name of its hive
+    (``HKCU``, ``HKEY_CURRENT_USER``) and in each spelling of its separators.
+    """
+    if kind in REGISTRY_KINDS:
+        return indicator_fingerprint("registry", value)[1]
     if kind in CASELESS_KINDS:
         return value.lower()
     if kind == "email":
         local, at, domain = value.rpartition("@")
         return f"{local}@{domain.lower()}" if at else value
     return value
+
+
+def registry_identity(at: Any, name: Any = "") -> str:
+    """The one key of a recorded registry path, a key's or a value's, by its whole path.
+
+    The path is ``dedupe.registry_record``'s, so a value recorded with its key
+    and its name apart and one recorded as its whole path are one, whichever
+    of :data:`REGISTRY_KINDS` the run stored it as.
+    """
+    return canonical_value("registry", registry_record(at, name)[2])
+
+
+@dataclass(frozen=True)
+class _Written:
+    """What a run's sandbox wrote at one key: its named values, and whether the key itself."""
+
+    values: tuple[tuple[str, str], ...] = ()  # (whole path, data)
+    itself: bool = False
+
+
+def _written_by_key(run: RunRecord) -> dict[str, _Written]:
+    """``{key: what was written there}`` from the run's registry record (``dynamic.registry_mods``).
+
+    A stored table or mechanism may name the key alone where the record names
+    the values written under it: such a row stands for those values.
+    """
+    values: dict[str, dict[str, tuple[str, str]]] = {}
+    themselves: set[str] = set()
+    for raw in _list(_map(_map(run.malware_report).get("dynamic")).get("registry_mods")):
+        mod = _map(raw)
+        if _text(mod.get("operation")) not in ("create", "modify"):
+            continue
+        key, name, path = registry_record(mod.get("key"), mod.get("value_name"))
+        if name:
+            held = values.setdefault(registry_identity(key), {})
+            held.setdefault(registry_identity(path), (path, _text(mod.get("new_value"))))
+        elif path:
+            themselves.add(registry_identity(path))
+    return {
+        key: _Written(tuple(values.get(key, {}).values()), key in themselves)
+        for key in {*values, *themselves}
+    }
 
 
 def _fingerprint(value: Any) -> str:
@@ -576,6 +657,12 @@ def _indicator_items(run: RunRecord) -> tuple[list[_Item], list[_Item], bool, st
     """
     mr = _map(run.malware_report)
     consolidated = _list(mr.get("consolidated_iocs"))
+    written = _written_by_key(run)
+    held = {
+        registry_identity(_map(row).get("value"))
+        for row in consolidated
+        if _text(_map(row).get("kind")).lower() in REGISTRY_KINDS
+    }
     by_kind: list[_Item] = []
     by_type: list[_Item] = []
     if consolidated:
@@ -596,7 +683,17 @@ def _indicator_items(run: RunRecord) -> tuple[list[_Item], list[_Item], bool, st
             }
             if not value:
                 continue
-            if kind:
+            if kind in REGISTRY_KINDS:
+                for path in _paths_a_row_stands_for(value, written, held):
+                    by_kind.append(
+                        _Item(
+                            f"registry|{registry_identity(path)}",
+                            f"{kind}: {path}",
+                            fields,
+                            **_REGISTRY_SHOWN,
+                        )
+                    )
+            elif kind:
                 key = f"{kind}|{canonical_value(kind, value)}"
                 by_kind.append(_Item(key, f"{kind}: {value}", fields, **_REASON_SHOWN))
             elif type_label:
@@ -636,6 +733,22 @@ def _indicator_items(run: RunRecord) -> tuple[list[_Item], list[_Item], bool, st
         "holds no consolidated indicator table; its network block is read instead, "
         "which records no publish decision",
     )
+
+
+def _paths_a_row_stands_for(
+    value: str, written: Mapping[str, _Written], held: Collection[str]
+) -> list[str]:
+    """The registry paths one row of the table stands for: its own, or the values under it.
+
+    A row of a key the record names values under, none of which has a row of
+    its own, stands for each of them, and for the key too where the record
+    names it alone.
+    """
+    under = written.get(registry_identity(value))
+    if under is None or any(registry_identity(path) in held for path, _data in under.values):
+        return [value]
+    named = [path for path, _data in under.values]
+    return [value, *named] if under.itself or not named else named
 
 
 def _indicator_rows(
@@ -705,18 +818,39 @@ def _analyst_items(run: RunRecord) -> list[_Item]:
 
 def _persistence_items(run: RunRecord) -> list[_Item]:
     items: list[_Item] = []
-    for raw in _list(_map(run.malware_report).get("persistence")):
-        row = _map(raw)
+    rows = [_map(raw) for raw in _list(_map(run.malware_report).get("persistence"))]
+    written = _written_by_key(run)
+    named = {
+        registry_identity(registry_record(row.get("target"), row.get("value_name"))[0])
+        for row in rows
+        if _text(row.get("value_name"))
+    }
+    for row in rows:
         kind, target = _text(row.get("kind")), _text(row.get("target"))
         if not target:
             continue
-        items.append(
+        payload = _text(row.get("payload"))
+        # Each value under one key is a mechanism of its own, named by its path.
+        placed = [(target, target, payload)]
+        if kind in _REGISTRY_MECHANISMS:
+            path = registry_record(target, _text(row.get("value_name")))[2]
+            places = [(path, payload)]
+            under = written.get(registry_identity(path), _Written()).values
+            if registry_identity(path) not in named and (
+                not payload or payload in [data for _path, data in under]
+            ):
+                # Stored before a mechanism named its value: the key stands
+                # for the values the record names under it.
+                places = list(under) or places
+            placed = [(registry_identity(at), at, data) for at, data in places]
+        items.extend(
             _Item(
-                f"{kind}|{target}",
-                f"{kind}: {target}",
-                {"technique_id": row.get("technique_id"), "payload": row.get("payload") or None},
+                f"{kind}|{compared}",
+                f"{kind}: {shown}",
+                {"technique_id": row.get("technique_id"), "payload": data or None},
                 _ids(row.get("evidence_ref")),
             )
+            for compared, shown, data in placed
         )
     return items
 
@@ -883,6 +1017,31 @@ def _detection_items(run: RunRecord) -> tuple[list[_Item], bool, list[str]]:
     return items, recorded, evidence
 
 
+# The two whole patterns that name one registry path and nothing else, read as
+# ``canonical_pattern`` spells them with their values left out.
+_REGISTRY_PATTERNS = frozenset(
+    {
+        "[windows-registry-key:key='']",
+        "[windows-registry-key:key=''and windows-registry-key:values[*].name='']",
+    }
+)
+
+
+def _registry_path_of(pattern: str) -> str:
+    """The identity of the one registry path a whole pattern names, or ``""``.
+
+    One export writes a value as its whole path in ``key``, another as its
+    key and its name (:data:`_REGISTRY_PATTERNS`). Any other pattern says more
+    than a path, or something else, and is compared as written.
+    """
+    from malspark.reporting.renderers.stix_renderer import asserted_values
+
+    if canonical_pattern(pattern, lambda _comparison: "") not in _REGISTRY_PATTERNS:
+        return ""
+    named = asserted_values(pattern)
+    return f"registry|{registry_identity(named[0].value)}" if named else ""
+
+
 def _stix_object_key(obj: Mapping[str, Any]) -> str | None:
     """The deterministic key of one STIX object, or ``None`` when it has none."""
     kind = _text(obj.get("type"))
@@ -895,7 +1054,7 @@ def _stix_object_key(obj: Mapping[str, Any]) -> str | None:
         return f"{kind}|name:{name}" if name else None
     if kind == "indicator":
         pattern = _text(obj.get("pattern"))
-        return f"{kind}|{pattern}" if pattern else None
+        return f"{kind}|{_registry_path_of(pattern) or pattern}" if pattern else None
     if kind in _STIX_NAMED_TYPES:
         name = _text(obj.get("name"))
         return f"{kind}|{name}" if name else None

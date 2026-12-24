@@ -56,6 +56,7 @@ from malspark.reporting.models import (
     NetworkDomain,
     NetworkIOCs,
     SampleIdentity,
+    SecondSourceRead,
     StaticAnalysis,
     StringIOC,
 )
@@ -88,7 +89,7 @@ SHAPE_REFUSALS = (NOT_A_FILE_SHAPE, COMPILE_ARTIFACT_PATH, CLASS_REFERENCE_PATH)
 # The values: a path whose shape passes, one whose shape fails, a network name.
 VALUES = {
     "path-shaped": ("path", "C:\\ProgramData\\relay.dat"),
-    "path-unshaped": ("path", "/opt/relay/bin/agentd"),
+    "path-unshaped": ("path", "/relay/bin/agentd"),
     "domain": ("domain", "relay-c2.example.net"),
 }
 # Where else each value stands.
@@ -177,12 +178,16 @@ def _report(
     if place.startswith("sweep"):
         fields["static"] = StaticAnalysis(interesting_strings=[StringIOC(kind=kind, value=value)])
     if place in ("second-source", "sweep-second-source"):
-        fields["dynamic"] = DynamicBehavior(
-            process_tree=[
-                {"pid": 1, "name": "s.exe", "command_line": f"s.exe {value}"},
-                {"pid": 2, "name": "s.exe", "command_line": f"s.exe {OTHER[kind]}"},
-            ]
-        )
+        # A cited entry of a tool that watched the sample, whose answer holds both.
+        fields["second_source_reads"] = [
+            SecondSourceRead(
+                entry="ev_0009",
+                tool="watcher",
+                standing="observes",
+                cited=True,
+                holds=[value.lower(), OTHER[kind].lower()],
+            )
+        ]
     if place == "host-row":
         fields["dynamic"] = DynamicBehavior(
             process_tree=[{"pid": 1, "name": f"{SHA256}.exe"}],

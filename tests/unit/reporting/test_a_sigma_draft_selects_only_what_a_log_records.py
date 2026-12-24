@@ -114,7 +114,7 @@ class TestASelection:
         rule = _sigma(_report(LONG_SIGNATURES, keys=[WATCHED_KEY]))
 
         values = _values(yaml.safe_load(rule.body)["detection"])
-        assert values == ["\\" + WATCHED_KEY]
+        assert values == [f"\\{WATCHED_KEY}\\x"]
         assert not any(CUT_MARK in value for value in values)
 
     def test_the_signatures_are_named_whole_in_the_description(self) -> None:

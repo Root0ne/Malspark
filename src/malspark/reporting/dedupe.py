@@ -27,6 +27,7 @@ is a fact removed from a report with nothing saying it happened.
 
 from __future__ import annotations
 
+import ipaddress
 import re
 from collections.abc import Callable
 from typing import Any
@@ -130,6 +131,29 @@ _PATH_LIKE = frozenset(
     }
 )
 
+# The kinds whose value opens with a registry hive.
+REGISTRY_KINDS = frozenset({"registry", "registry_key", "registry_value", "windows-registry-key"})
+# A hive's full name, which STIX 2.1 asks for, by each way a tool or a writer
+# spells it: the short name, the full name, and the kernel's object path.
+_FULL_HIVES = {
+    "hklm": "HKEY_LOCAL_MACHINE",
+    "hkey_local_machine": "HKEY_LOCAL_MACHINE",
+    "registry\\machine": "HKEY_LOCAL_MACHINE",
+    "hkcu": "HKEY_CURRENT_USER",
+    "hkey_current_user": "HKEY_CURRENT_USER",
+    "hkcr": "HKEY_CLASSES_ROOT",
+    "hkey_classes_root": "HKEY_CLASSES_ROOT",
+    "hku": "HKEY_USERS",
+    "hkey_users": "HKEY_USERS",
+    "registry\\user": "HKEY_USERS",
+    "hkcc": "HKEY_CURRENT_CONFIG",
+    "hkey_current_config": "HKEY_CURRENT_CONFIG",
+}
+_HIVE_RE = re.compile(
+    r"\\*(?P<hive>" + "|".join(re.escape(name) for name in _FULL_HIVES) + r")(?=[\\/]|$)",
+    re.IGNORECASE,
+)
+
 # A path whose separators and case are Windows': a drive letter, or a UNC root.
 _WINDOWS_PATH_RE = re.compile(r"[A-Za-z]:[\\/]|\\\\[^\\/]")
 _RUNS_OF_SEPARATOR_RE = re.compile(r"/{2,}")
@@ -172,12 +196,149 @@ def canonical_path(value: Any, *, strip: bool = True) -> str:
     return f"/{text}" if unc else text
 
 
+# The key a signed-in user's own hive has under ``HKEY_USERS``: the account's
+# identifier, and beside it the same with ``_Classes``, which is that user's
+# ``Software\Classes``. The system's own accounts (``S-1-5-18``) and
+# ``.DEFAULT`` are nobody's ``HKEY_CURRENT_USER`` and stay as written.
+_USER_HIVE_RE = re.compile(r"[\\/]+S-1-5-21(?:-\d+)+(?P<classes>_Classes)?(?=[\\/]|$)", re.I)
+
+
+def _hive_and_rest(text: str) -> tuple[str, str] | None:
+    """The full name of the hive a registry path opens with and what follows, or None."""
+    found = _HIVE_RE.match(text)
+    if found is None:
+        return None
+    hive, rest = _FULL_HIVES[case_key(found.group("hive"))], text[found.end() :]
+    user = _USER_HIVE_RE.match(rest) if hive == "HKEY_USERS" else None
+    if user is None:
+        return hive, rest
+    classes = "\\Software\\Classes" if user.group("classes") else ""
+    return "HKEY_CURRENT_USER", classes + rest[user.end() :]
+
+
+def full_hive(key: Any) -> str:
+    """A registry path with the hive it opens with written in full, the rest as written.
+
+    ``HKCU\\...``, ``HKEY_CURRENT_USER\\...`` and the kernel's ``\\REGISTRY\\USER\\...``
+    are spellings of a hive's name, and the hive of a signed-in user
+    (``HKEY_USERS\\S-1-5-21-...``) is that user's ``HKEY_CURRENT_USER``; a key
+    that opens with none passes through.
+    """
+    text = str(key or "")
+    read = _hive_and_rest(text)
+    return text if read is None else "".join(read)
+
+
+def hive_spellings(key: Any) -> list[str]:
+    """A registry path under each name its hive has, the path as written first."""
+    text = str(key or "")
+    read = _hive_and_rest(text)
+    if read is None:
+        return [text]
+    full, rest = read
+    return list(
+        dict.fromkeys([text, *(name + rest for name, hive in _FULL_HIVES.items() if hive == full)])
+    )
+
+
+def hive_names(key: Any) -> tuple[list[str], str]:
+    """Each name of the hive a registry path opens with, the full one first, and what follows it.
+
+    In capitals, as a file writes them; no name for a path that opens with no hive.
+    """
+    text = str(key or "")
+    read = _hive_and_rest(text)
+    if read is None:
+        return [], text
+    full, rest = read
+    named = [name.upper() for name, hive in _FULL_HIVES.items() if hive == full]
+    return list(dict.fromkeys([full, *named])), rest
+
+
+def registry_record(key: Any, name: Any) -> tuple[str, str, str]:
+    """A recorded registry write as its key, its value's name and the whole path of the value.
+
+    One recorder writes the key and the name apart, another writes the whole
+    path of the value where the key belongs and the name beside it. Where the
+    recorded key already ends in the name, compared without case, that key is
+    the whole path and what stands before the name is the key; the whole name
+    is compared, since a value's name may hold separators of its own. A record
+    without a name is its key alone.
+
+    A value named like the last part of its own key, recorded with the key
+    alone, reads one level too high: nothing in such a record tells the two
+    apart.
+    """
+    at, called = str(key or "").strip(), str(name or "").strip()
+    if not called:
+        return at, "", at
+    ending = "\\" + called
+    if len(at) > len(ending) and at[-len(ending) :].lower() == ending.lower():
+        return at[: -len(ending)].rstrip("\\"), called, at
+    under = at.rstrip("\\")
+    return under, called, f"{under}\\{called}" if under else called
+
+
+# The kinds whose whole value is one host, and those of them that are an address.
+_ADDRESS_KINDS = frozenset({"ip", "ipv4", "ipv6"})
+_HOST_NAMED = frozenset({"domain"}) | _ADDRESS_KINDS
+# A URL's scheme, where it is written, and its authority; of the two only the
+# scheme and the host mean the same in any case, a user name and a password do
+# not. Read at the start of the value only (``match``).
+_URL_ORIGIN_RE = re.compile(r"([a-z][a-z0-9+.\-]*://)?([^/?#]*)", re.IGNORECASE)
+_PORT_RE = re.compile(r":\d*\Z")
+
+
+def _one_host(host: str) -> str:
+    """A host as every writer of it means it: lower case, no trailing dot, IPv6 compressed."""
+    text = host.lower()
+    inner = text[1:-1] if text.startswith("[") and text.endswith("]") else text
+    try:
+        address = str(ipaddress.ip_address(inner))
+    except ValueError:
+        return text.rstrip(".")
+    return f"[{address}]" if inner != text else address
+
+
+def _one_origin(url: str) -> str:
+    """A URL with its scheme and host in one form, its user part and its path as written."""
+    origin = _URL_ORIGIN_RE.match(url)
+    if origin is None:
+        return url
+    scheme, authority = origin.group(1) or "", origin.group(2)
+    user, at, place = authority.rpartition("@")
+    port = _PORT_RE.search(place)
+    host = place[: port.start()] if port else place
+    said = f"{scheme.lower()}{user}{at}{_one_host(host)}{place[len(host) :]}"
+    return said + url[origin.end() :]
+
+
 def indicator_fingerprint(kind: Any, value: Any) -> tuple[str, str]:
-    """What makes two indicator rows the same indicator."""
+    """What makes two indicator rows the same indicator.
+
+    A URL's scheme and host are read without case, its user part and its path
+    as written; a host without its trailing dot, a name without the port its
+    writer gave it, and an address in one form, its brackets off; a registry
+    key by its hive's full name (:func:`full_hive`), whichever name its writer
+    gave it, and in one case whatever its value's name holds. A registry value
+    is read so where it names its key; a value's name alone only loses its case.
+    """
     name = str(kind or "").strip().lower()
+    if name in REGISTRY_KINDS:
+        key = full_hive(str(value or "").strip())
+        if name != "registry_value" or key.upper().startswith("HKEY_"):
+            return (name, canonical_path(key).lower())
+        return (name, canonical_value(value))
     if name in _PATH_LIKE:
         return (name, canonical_path(value))
-    return (name, canonical_value(value, fold_case=folds_case(name)))
+    text = canonical_value(value, fold_case=folds_case(name))
+    if name == "url":
+        text = _one_origin(text)
+    elif name in _HOST_NAMED:
+        # One colon opens a port; an IPv6 address has more.
+        text = _one_host(_PORT_RE.sub("", text) if text.count(":") == 1 else text)
+        text = text.strip("[]") if name in _ADDRESS_KINDS else text
+    return (name, text)
 
 
 # The object path a STIX comparison is made against, mapped to the kind
@@ -223,6 +384,8 @@ def _comparison_value(comparison: Comparison) -> str:
         return literal.lower() if folds_case(kind) or windows else literal
     if kind in _EDGE_SPACE_BLIND:
         return indicator_fingerprint(kind, literal)[1]
+    if kind in REGISTRY_KINDS:
+        return canonical_path(full_hive(literal), strip=False).lower()
     if kind in _PATH_LIKE:
         return canonical_path(literal, strip=False)
     return canonical_value(literal, fold_case=False, strip=False)

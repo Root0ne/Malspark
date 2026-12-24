@@ -202,8 +202,9 @@ class TestThePredicateAnswersEveryKind:
         assert indicator_pattern("pcap", "capture.pcap") is None
 
     def test_the_pattern_function_answers_every_kind_it_names(self) -> None:
+        values = {"ip": "8.8.8.8", "domain": "c2.example.org", "url": "http://c2.example.org/x"}
         for kind in NETWORK_KINDS:
-            assert indicator_pattern(kind, "8.8.8.8") is not None, kind
+            assert indicator_pattern(kind, values[kind]) is not None, kind
 
     def test_every_string_kind_has_an_answer(self) -> None:
         """A kind with no answer is a kind that falls past the rule."""

@@ -19248,13 +19248,18 @@ def unattributed_indicator_violations(
     value is one question, with the fact written beside it; ``subject`` names
     the value the fact is about, which is what the report's publish rule reads.
     A file, a digest, a key or a mutex no process of the sample's tree is
-    recorded as making is asked the same way, in the words of a host record.
+    recorded as making is asked the same way, in the words of a host record,
+    and so are one of them and a mailbox the run's records only mention.
     Nothing is removed: a keep after the question is the judge's answer.
     """
     if facts is None:
         return []
     from malspark.reporting.ledger_projection import value_key
-    from malspark.reporting.renderers.stix_renderer import HOST_KINDS, rule_values, url_host
+    from malspark.reporting.renderers.stix_renderer import (
+        ASKED_HOST_KINDS,
+        rule_values,
+        url_host,
+    )
 
     out: list[Violation] = []
     seen: set[str] = set()
@@ -19263,7 +19268,7 @@ def unattributed_indicator_violations(
             continue
         name = safe_finding_value(getattr(obj, "name", "") or getattr(obj, "pattern", ""))
         for value in rule_values(str(getattr(obj, "pattern", "") or "")):
-            if value.kind in HOST_KINDS:
+            if value.kind in ASKED_HOST_KINDS:
                 said = facts(value.kind, value.value)
                 subject = f"{value.kind}:{value_key(value.kind, value.value)}"
                 if not said or subject in seen:
@@ -19276,8 +19281,8 @@ def unattributed_indicator_violations(
                             f"the indicator {name!r} names {safe_finding_value(value.value)!r} "
                             f"and {safe_finding_value(said, whole=True)}. Keep the indicator "
                             "only if an entry of this run shows a process of the sample's tree "
-                            "made it, and cite that entry in the indicator's description; "
-                            "otherwise remove the indicator."
+                            "made it or used it, and cite that entry in the indicator's "
+                            "description; otherwise remove the indicator."
                         ),
                         path=f"objects.{subject}",
                         subject=subject,

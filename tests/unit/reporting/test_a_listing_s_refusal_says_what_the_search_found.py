@@ -272,13 +272,12 @@ BUILT: list[tuple[str, str, str, list[LedgerEntry], list[str]]] = [
     (
         "B4 a path escaped in a JSON text",
         "registry",
-        "Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+        "Software\\ExampleVendor7731\\Agent\\Setup",
         [
             _entry(
                 1,
                 "reg_dump",
-                output='{"key": "HKLM\\\\Software\\\\Microsoft\\\\Windows\\\\'
-                'CurrentVersion\\\\Run"}',
+                output='{"key": "HKLM\\\\Software\\\\ExampleVendor7731\\\\Agent\\\\Setup"}',
             )
         ],
         [],

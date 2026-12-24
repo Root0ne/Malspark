@@ -21,6 +21,7 @@ after this deterministic phase.
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -35,7 +36,7 @@ from malspark.pipeline.outcome import (
     INCONCLUSIVE_VERDICT,
     normalise_verdict,
 )
-from malspark.reporting.dedupe import MergeTally
+from malspark.reporting.dedupe import MergeTally, indicator_fingerprint, registry_record
 from malspark.reporting.ledger_projection import (
     analyst_listed_values,
     directed_text_from_ledger,
@@ -790,6 +791,20 @@ def _build_version_history(front_matter: ReportFrontMatter) -> list[VersionHisto
     ]
 
 
+@dataclasses.dataclass
+class _RegistryWrite:
+    """What the sandbox and the persistence records say of one registry path."""
+
+    # The key the path stands under, itself where no record names a value there.
+    key: str
+    path: str
+    # Each operation recorded, in the order it was first met.
+    operations: dict[str, None] = dataclasses.field(default_factory=dict)
+    data: str = ""
+    # Whether a persistence mechanism names it.
+    run: bool = False
+
+
 def build_consolidated_iocs(
     report: MalwareReport, *, word: Callable[[str], str] = str
 ) -> list[ConsolidatedIOC]:
@@ -918,19 +933,21 @@ def _build_consolidated_iocs(
     from malspark.extractors.network_extractor import url_host
     from malspark.reporting.call_bindings import BOUND_SOURCE, binding_context
     from malspark.reporting.detonation_marks import entry_marks
-    from malspark.reporting.ledger_projection import listed_non_network_values
+    from malspark.reporting.ledger_projection import listed_non_network_values, value_key
     from malspark.reporting.ledger_report import artifact_sections, listed_headings, listed_rows
     from malspark.reporting.renderers.stix_renderer import (
         UNATTRIBUTED_CAPTURE_VALUE,
         bound_kwargs,
+        catalogue_registry_reason,
         corroborating_values,
         digest_label,
         emulation_kwargs,
         emulation_record,
         judge_names_none_of,
+        kind_as_recorded,
         listed_value_sightings,
+        mentioned_kwargs,
         path_names_a_file,
-        persistence_run_keys,
         publishes,
         query_answers,
         recovered_by_words,
@@ -955,8 +972,7 @@ def _build_consolidated_iocs(
     rows: list[ConsolidatedIOC] = []
     seen: set[tuple[str, str]] = set()
     judged = {
-        (str(item.kind or ""), str(item.value or "").strip().lower())
-        for item in report.judge_indicators or []
+        indicator_fingerprint(item.kind, item.value) for item in report.judge_indicators or []
     }
     corroborating = corroborating_values(report)
     # What the run's FLOSS entry recovered by emulation and the static decoder
@@ -969,6 +985,11 @@ def _build_consolidated_iocs(
     # its mark is theirs as one (``detonation_marks.entry_marks``).
     added: dict[tuple[str, str], ConsolidatedIOC] = {}
     reads: dict[tuple[str, str], list[str]] = {}
+
+    def _slot(ioc_type: str, kind: str, value: str) -> tuple[str, str]:
+        # Two spellings of one value share a row; two values that differ in a
+        # case that means something (a URL's path, a mutex) are two rows.
+        return (ioc_type, indicator_fingerprint(kind, value)[1])
 
     def _add(
         ioc_type: str,
@@ -984,7 +1005,11 @@ def _build_consolidated_iocs(
         value = (value or "").strip()
         if not value:
             return
-        key = (ioc_type, value.lower())
+        if kind_as_recorded(report, kind, value) != kind:
+            # A path the sandbox recorded as a value is that value, whoever reads it as a key.
+            kind = "registry_value"
+            ioc_type = _EXPORTED_TYPE_LABELS[kind]
+        key = _slot(ioc_type, kind, value)
         evidence = [*evidence]
         if key in seen:
             # The first adder's row stands; this adder's reads join its mark.
@@ -1022,8 +1047,11 @@ def _build_consolidated_iocs(
             corroborating=corroborating,
             # A value the judge's indicator names is the judge's, whichever
             # row holds it: the sweep did not bring it alone.
-            judge_s_value=(kind, value.strip().lower()) in judged,
-            **emulation_kwargs(report, kind, value, emulated),
+            judge_s_value=indicator_fingerprint(kind, value) in judged,
+            **{
+                **emulation_kwargs(report, kind, value, emulated),
+                **mentioned_kwargs(report, kind, value, corroborating),
+            },
         )
 
     # The sample's own identity, established by the router, each digest asked
@@ -1130,36 +1158,76 @@ def _build_consolidated_iocs(
             ioc_type = "File path" if path_names_a_file(s.value) else "Directory"
             _add(ioc_type, "path", s.value, "strings", word(s.notes) if s.notes else "")
 
-    # The key is the row's value, as every surface carries it (a STIX
-    # registry key, a MISP regkey, the Sigma selection); each value the sample
-    # wrote under it is named in the row's context. A key a persistence
-    # mechanism names is that mechanism's row, answered as a persistence
-    # record, with the sandbox's writes under it in its context.
-    written: dict[str, tuple[str, dict[str, None]]] = {}
+    # A record that names a value is that value's row, its whole path the row's
+    # value; a key has a row only where a record names it and no value
+    # (``stix_renderer.registry_places``). Each is attributed by the pids of
+    # the calls that wrote it, where the sandbox kept them
+    # (``RegistryMod.pids``). What a persistence mechanism names is a row of
+    # source ``persistence``, with the sandbox's writes to it in its context;
+    # one that names a key alone says nothing more of the values recorded
+    # under that key than that they are run at a start.
+    written: dict[str, _RegistryWrite] = {}
+
+    def _write(at: str, name: str | None, said: str, data: str | None, run: bool) -> None:
+        key, _called, path = registry_record(at, name)
+        if not path:
+            return
+        held = written.setdefault(value_key("registry", path), _RegistryWrite(key, path))
+        held.run = held.run or run
+        held.data = held.data or str(data or "").strip()
+        if said:
+            held.operations[said] = None
+
     for mod in dynamic.registry_mods if dynamic else []:
-        if mod.operation in ("create", "modify") and mod.key.strip():
+        if mod.operation in ("create", "modify"):
             said = (
                 f"{mod.operation} value {word(mod.value_name)}" if mod.value_name else mod.operation
             )
-            written.setdefault(mod.key.strip().lower(), (mod.key.strip(), {}))[1][said] = None
-    run_keys = persistence_run_keys(report.persistence)
-    for folded, (key, operations) in written.items():
-        if folded in run_keys:
+            _write(mod.key, mod.value_name, said, mod.new_value, False)
+    runs = [mech for mech in report.persistence if mech.kind == "registry_run"]
+    for mech in runs:
+        if mech.value_name:
+            _write(mech.target, mech.value_name, "", mech.payload, True)
+    under: dict[str, list[_RegistryWrite]] = {}
+    for held_write in written.values():
+        if held_write.key != held_write.path:
+            under.setdefault(value_key("registry", held_write.key), []).append(held_write)
+    for mech in runs:
+        if mech.value_name:
             continue
-        # A key is attributed by the pids of the calls that wrote it, where
-        # the sandbox kept them (``RegistryMod.pids``).
+        named_under = under.get(value_key("registry", mech.target), [])
+        for held_write in named_under:
+            held_write.run = True
+        if not named_under:
+            _write(mech.target, None, "", mech.payload, True)
+
+    for wrote in sorted(written.values(), key=lambda one: one.run):
+        kind = kind_as_recorded(report, "registry", wrote.path)
+        context = [*(["run key"] if wrote.run else []), *wrote.operations]
+        if kind == "registry_value" and catalogue_registry_reason("registry", wrote.key):
+            # What the value starts or sets, which its path does not say.
+            shared = "written under a key every host has"
+        elif kind == "registry_value" and catalogue_registry_reason(kind, wrote.path):
+            shared = "written to a value every host has"
+        else:
+            shared = ""
+        if shared:
+            context.append(f"{shared}: {word(wrote.data)}" if wrote.data else shared)
+        source = "persistence" if wrote.run else "sandbox"
         _add(
-            "Registry key",
-            "registry",
-            key,
-            "sandbox",
-            "; ".join(operations),
-            published=_sandbox_host("registry", key),
+            _EXPORTED_TYPE_LABELS[kind],
+            kind,
+            wrote.path,
+            source,
+            "; ".join(context),
+            published=publish_answer(
+                kind,
+                wrote.path,
+                source,
+                report=report,
+                **sandbox_host_kwargs(report, kind, wrote.path),
+            ),
         )
-    for folded, target in run_keys.items():
-        under = written.get(folded)
-        context = "; ".join(["run key", *(under[1] if under else [])])
-        _add("Registry key", "registry", target, "persistence", context)
     for s in strings:
         if s.kind == "registry":
             _add("Registry key", "registry", s.value, "strings", word(s.notes) if s.notes else "")
@@ -1247,31 +1315,31 @@ def _build_consolidated_iocs(
     # analysis's row, so every surface reads one answer for it. A row the rule
     # refuses is printed with its reason in the identifier table, not here
     # (``stated_host_values.identifier_answers``).
-    from malspark.reporting.ledger_projection import value_key
 
     by_key = {(row.kind or "", value_key(row.kind or "", row.value)): row for row in rows}
-    by_type = {(row.type, row.value.strip().lower()): row for row in rows}
+    by_type = {_slot(row.type, row.kind or "", row.value): row for row in rows}
     for stated, answer in identifier_answers(report):
         if not publishes(answer):
             continue
-        slot = (stated.table_kind, value_key(stated.table_kind, stated.value))
+        kind = kind_as_recorded(report, stated.table_kind, stated.value)
+        slot = (kind, value_key(kind, stated.value))
         held_row = by_key.get(slot)
         if held_row is not None and publishes(held_row.published):
             continue
         if held_row is None:
             # A refused row printed under the same type and value (a strings
             # sweep's named pipe is a ``path`` row) is the same row too.
-            held_row = by_type.get((stated.label, stated.value.lower()))
+            held_row = by_type.get(_slot(stated.label, stated.table_kind, stated.value))
             if held_row is not None and publishes(held_row.published):
                 continue
         if held_row is not None:
-            held_row.kind = stated.table_kind
+            held_key = _slot(held_row.type, held_row.kind or "", held_row.value)
+            held_row.kind = kind
             held_row.source = ANALYSIS_SOURCE
             held_row.published = answer
             held_row.context = held_row.description = "stated by the analysis"
             held_row.evidence_ids = _in_the_index(stated.held_in or (), index)
             # The replaced row's reads stay behind its mark.
-            held_key = (held_row.type, held_row.value.lower())
             reads[held_key] = [*reads.get(held_key, ()), *(stated.held_in or ())]
             held_row.observed_in = entry_marks(reads[held_key], report)
             by_key[slot] = held_row
@@ -1297,7 +1365,7 @@ def _build_consolidated_iocs(
         headings = listed_headings(section)
         for analyst, cited, cells in listed_rows(section):
             for ioc_kind, value, _payload in listed_non_network_values(kind, [cells], headings):
-                if (ioc_kind, value.strip().lower()) in judged:
+                if indicator_fingerprint(ioc_kind, value) in judged:
                     continue
                 listed = f"an artifact of the {analyst} analyst" if analyst else ""
                 sighted, searched = listed_value_sightings(report, ioc_kind, value)
@@ -1342,8 +1410,9 @@ def _build_consolidated_iocs(
     if net:
         for d in net.domains:
             reputations[d.fqdn.strip().lower().rstrip(".")] = d.reputation
-            if ("Domain", d.fqdn.strip().lower()) not in seen:
-                named[("Domain", d.fqdn.strip().lower())] = d
+            slot = _slot("Domain", "domain", d.fqdn)
+            if slot not in seen:
+                named[slot] = d
             _add(
                 "Domain",
                 "domain",
@@ -1502,7 +1571,7 @@ def _form_rows_said_as_text(
         if not exported_form(row, forms):
             out.append(row)
             continue
-        record = named.get((row.type, row.value.lower()))
+        record = named.get((row.type, indicator_fingerprint(row.kind, row.value)[1]))
         if record is not None:
             context = _domain_context(record, word, as_a_host=False)
             row = row.model_copy(update={"context": context, "description": context})
@@ -1636,6 +1705,7 @@ _EXPORTED_TYPE_LABELS = {
     "email": "Email",
     "path": "File path",
     "registry": "Registry key",
+    "registry_value": "Registry value",
     "mutex": "Mutex",
     "command": "Command line",
 }
@@ -1669,16 +1739,16 @@ def _with_the_judge_s_values(
         (row.kind or "", value_key(row.kind or "", row.value)): str(row.published or "")
         for row in out
     }
-    given = judge_values_given_a_row(judged, held)
+    given = judge_values_given_a_row(judged, held, report)
     for item, answer in judged:
-        wanted = item.value.strip().lower()
+        wanted = indicator_fingerprint(item.kind, item.value)
         if (item.kind, value_key(item.kind, item.value)) not in given:
             # Named only jointly, by an indicator the export does not carry.
             continue
         same = [
             index
             for index, row in enumerate(out)
-            if (row.kind or "") == item.kind and row.value.strip().lower() == wanted
+            if indicator_fingerprint(row.kind, row.value) == wanted
         ]
         if same:
             # The row was asked the rule under the source that recorded it,

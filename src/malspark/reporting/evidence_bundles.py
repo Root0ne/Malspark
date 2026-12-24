@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
-from malspark.analysis.sandbox_sections import ItemIndex
+from malspark.analysis.sandbox_sections import ItemIndex, split_qualifier
 from malspark.reporting import tool_kinds
 from malspark.reporting.dedupe import distinct_processes
 from malspark.reporting.models import MalwareReport, is_open_question_section
@@ -1216,7 +1216,8 @@ def sandbox_item_observation(
         text = str(value).strip().lower()
         if not items.known(text):
             return False
-        if not text.startswith("net:"):
+        # An item of a further detonation is named with it (``d2/net:3``).
+        if not split_qualifier(text)[1].startswith("net:"):
             return True
         # A row that states its own attribution is read by it; else the run's rule.
         found = read_item(text) if callable(read_item) else None
@@ -1486,7 +1487,7 @@ def _holds_as_a_process_row(entry: Any, same: Callable[[str], bool]) -> bool:
     process's command line) was observed in process items only (their prefix,
     ``sandbox_sections.SECTION_PREFIXES``).
     """
-    from malspark.analysis.sandbox_sections import SECTION_PREFIXES, split_qualifier
+    from malspark.analysis.sandbox_sections import SECTION_PREFIXES
 
     kind = tool_kinds.kind_of(entry)
     if kind in _PROCESS_ROW_KINDS:
@@ -1953,9 +1954,9 @@ def _technical_facts(section: str, report: MalwareReport) -> dict[str, Any]:
             facts["packer_matches"] = [_packer_line(m) for m in static.packer_matches]
         elif static.packer_hint:
             facts["packer_hint"] = static.packer_hint
-        else:
-            # Stated rather than omitted: "no packer was identified" is a
-            # finding, and an absent key reads as "not measured".
+        elif static.packer_checked:
+            # Stated where a check answered: "no packer was identified" is a
+            # finding. Where none did, nothing was measured, and nothing is said.
             facts["packer_detected"] = False
         return facts
 
@@ -1980,8 +1981,15 @@ def _technical_facts(section: str, report: MalwareReport) -> dict[str, Any]:
     if section == "cli_flags":
         return {IMPORT_TABLE_PROFILE_FACT: dict(sorted(caps.items(), key=lambda kv: -kv[1]))}
     if section == "string_resolution":
+        # The import tables' size, where a read of them answered: none read is
+        # no table of size zero, and a part of one is said to be a part.
+        counted: dict[str, Any] = {}
+        if static.imports or static.imports_read:
+            counted["static_import_count"] = len(static.imports)
+            if static.imports_partial:
+                counted["static_import_count_is_of_part"] = list(static.imports_partial)
         resolution: dict[str, Any] = {
-            "static_import_count": len(static.imports),
+            **counted,
             # The strings an indicator reading typed (url, ip, path, registry
             # key, ...), not every string the file holds; a URL given in two
             # readings is one.

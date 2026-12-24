@@ -576,6 +576,10 @@ class TestTheReport:
         # (C49, C47), with the ATT&CK table's note on the sources that table marks
         # `(rule match)` (T-845), and, of every shape, with the methodology's sentence on where
         # the JSON report holds the text a page cut was made from (T-780); the dump does not.
+        # Re-pinned when the bare Run key, which every Windows installation has, came to be
+        # published by no surface, and an autorun to be asked which process registered it:
+        # the row's answer and its MISP attribute, in the rich and hostile shapes, whose static
+        # block also came to say that a packer check and a read of the imports answered.
         name, build = shape
         golden = json.loads((GOLDEN / f"{name}.json").read_text(encoding="utf-8"))
         # The build stamps today's date into the report number, and the

@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 import re
 from collections import deque
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any, cast
@@ -1721,6 +1721,16 @@ LINEAGE_FILE = "file"
 # it is, the display name its report format declares
 # (``core.report_formats.reader_display_name``).
 LINEAGE_MARKED_BY_KEY = "lineage_marked_by"
+# On a flow's row whose process is outside the sample's tree: the processes of
+# the tree the sandbox's own signatures record acting on that process (a write
+# into its memory, a thread created in it), each with the signature that says
+# so. The flow stays outside the tree; the publish rule states the link beside
+# the process it names, for the judge who decides the address.
+ACTED_ON_KEY = "acted_on_by"
+# How many of them a row names, and the key that says there are more: many
+# flows of one process many processes acted on cost their sum.
+ACTED_ON_NAMED = 8
+ACTED_ON_MORE_KEY = "acted_on_by_more"
 # The keys a flow's row states the process that made it under, which an HTTP
 # request riding on that flow takes from it (``triage_overview_to_sandbox_report``).
 TRAFFIC_PROCESS_KEYS: tuple[str, ...] = (
@@ -1732,6 +1742,8 @@ TRAFFIC_PROCESS_KEYS: tuple[str, ...] = (
     LINEAGE_MARKED_BY_KEY,
     FLOW_PROCESS_KEY,
     PROCESS_UNLISTED_KEY,
+    ACTED_ON_KEY,
+    ACTED_ON_MORE_KEY,
 )
 # The value a row stored before the normalisation gives a marked process, and
 # the sandbox such a row, which names no marker, was marked by: the one
@@ -1792,8 +1804,12 @@ class _Lineage:
         disputed: dict[Any, str],
         images: dict[Any, str],
         stated: bool,
+        acted_on: Mapping[str, list[dict[str, str]]] | None = None,
     ) -> None:
         self.tree = frozenset(tree)
+        # The tree's processes a signature records acting on each listed
+        # process outside it (:data:`ACTED_ON_KEY`).
+        self.acted_on = dict(acted_on or {})
         self.disputed = dict(disputed)
         self.images = dict(images)
         # Whether either fact names any process, which is what lets a listed
@@ -1831,8 +1847,41 @@ def _sample_process_tree(task: dict[str, Any], sample: dict[str, Any]) -> _Linea
     if marked and named:
         disputed = {procid: LINEAGE_MARKED for procid in by_mark - by_file}
         disputed.update({procid: LINEAGE_FILE for procid in by_file - by_mark})
-        return _Lineage(by_mark & by_file, disputed, images, True)
-    return _Lineage(by_mark or by_file, {}, images, bool(marked or named))
+        both = by_mark & by_file
+        return _Lineage(both, disputed, images, True, _acted_on(task, both, images))
+    tree = by_mark or by_file
+    return _Lineage(tree, {}, images, bool(marked or named), _acted_on(task, tree, images))
+
+
+def _acted_on(
+    task: Mapping[str, Any], tree: Collection[str], images: Mapping[str, str]
+) -> dict[str, list[dict[str, str]]]:
+    """``{process outside the tree: the tree's processes that acted on it}``, by the task's
+    signatures: each indicator naming a process of the tree as its source and a listed process
+    outside it as its target. Linear in the indicators."""
+    out: dict[str, dict[str, dict[str, str]]] = {}
+    for signature in _rows(task.get("signatures")):
+        for indicator in _rows(signature.get("indicators")):
+            target = _indicator_pid(indicator, _INDICATOR_TARGET_KEYS[:1])
+            source = _indicator_pid(indicator, _INDICATOR_SOURCE_KEYS[:1])
+            if source in tree and target in images and target not in tree:
+                out.setdefault(target, {}).setdefault(
+                    source,
+                    {
+                        "process": images.get(source, ""),
+                        TRAFFIC_PROCESS_KEY: source,
+                        "signature": str(signature.get("name") or "").strip(),
+                    },
+                )
+    return {target: list(by.values()) for target, by in out.items()}
+
+
+def _state_acted_on(row: dict[str, Any], acting: list[dict[str, str]]) -> None:
+    """Give ``row`` the processes that acted on its own, up to :data:`ACTED_ON_NAMED`."""
+    if acting:
+        row[ACTED_ON_KEY] = [dict(one) for one in acting[:ACTED_ON_NAMED]]
+    if len(acting) > ACTED_ON_NAMED:
+        row[ACTED_ON_MORE_KEY] = True
 
 
 # The sandbox whose ``orig`` mark a row stored without its marker's name was
@@ -1873,6 +1922,7 @@ def _flow_attribution(
             out[SAMPLE_TREE_KEY] = False
             if lineage.images.get(procid):
                 out[FLOW_PROCESS_KEY] = lineage.images[procid]
+            _state_acted_on(out, lineage.acted_on.get(procid, []))
         elif lineage.images and procid not in lineage.images:
             out[PROCESS_UNLISTED_KEY] = True
     if flow.get("pid") not in (None, ""):
@@ -2458,6 +2508,8 @@ def attribute_the_launcher(report: SandboxReport, launcher: Any) -> None:
         procid = pid_of(row.get(TRAFFIC_PROCESS_KEY))
         for key in (SAMPLE_TREE_KEY, LINEAGE_DISPUTED_KEY, LINEAGE_MARKED_BY_KEY, LINEAGE_KEY):
             row.pop(key, None)
+        acting = row.pop(ACTED_ON_KEY, None)
+        more_acting = row.pop(ACTED_ON_MORE_KEY, None)
         node = (str(row.get(PROCESS_TASK_KEY) or ""), procid)
         if not procid or node not in parent:
             continue
@@ -2485,6 +2537,18 @@ def attribute_the_launcher(report: SandboxReport, launcher: Any) -> None:
             row[FLOW_PROCESS_KEY] = images[node]
         if node in launcher_nodes:
             row[LINEAGE_KEY] = LINEAGE_LAUNCHER
+            continue
+        # Of the processes that acted on this one, those of this reading's tree.
+        still = [
+            one
+            for one in acting or []
+            if isinstance(one, dict)
+            and (node[0], pid_of(one.get(TRAFFIC_PROCESS_KEY))) in sample_tree
+        ]
+        if still:
+            row[ACTED_ON_KEY] = still
+            if more_acting:
+                row[ACTED_ON_MORE_KEY] = True
     # The per-task signatures: each row's processes are its task's.
     by_name: dict[str, list[set[_Node] | None]] = {}
     for channel_row in report.channels.get(TASK_SIGNATURES_CHANNEL) or []:

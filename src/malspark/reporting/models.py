@@ -33,6 +33,7 @@ from pydantic import (
     ValidatorFunctionWrapHandler,
     WrapValidator,
     model_serializer,
+    model_validator,
 )
 from pydantic.json_schema import SkipJsonSchema
 
@@ -309,6 +310,11 @@ class StaticAnalysis(BaseModel):
     # T1027 over-claim cap keys on "is this really packed", and a bare
     # non-None string cannot answer that.
     packer_matches: list[dict[str, Any]] = Field(default_factory=list)
+    # Whether an answer of the run looked for a packer's signatures, and whether
+    # one read the import tables: what an empty list above says nothing about.
+    # Left out of the dump when unset, as on a report stored before they existed.
+    packer_checked: bool = Field(default=False, exclude_if=lambda value: not value)
+    imports_read: bool = Field(default=False, exclude_if=lambda value: not value)
     # The linker's debug PDB path, e.g.
     # ``E:\build-dir\CODRU-CL23M-SOURCES\bin\Win32\Release\BdUserHost.pdb``.
     # One field carrying the build machine's layout, the internal project name,
@@ -853,6 +859,46 @@ class NetworkIOCs(BaseModel):
     ja3_fingerprints: list[str] = Field(default_factory=list)
     ja3s_fingerprints: list[str] = Field(default_factory=list)
 
+    @model_validator(mode="after")
+    def _an_address_is_an_address(self) -> NetworkIOCs:
+        """A stored domain row whose name is an address, read as that address's row.
+
+        The address's own row stands where the block holds one; otherwise the
+        name's becomes it, with what the row states of the traffic.
+        """
+        from malspark.extractors.network_extractor import address_as_a_host, is_public_resolver
+
+        named = [(row, address_as_a_host(row.fqdn)) for row in self.domains]
+        if not any(address for _row, address in named):
+            return self
+        held = {address_as_a_host(row.address) for row in self.ips}
+        for row, address in named:
+            if not address or address in held:
+                continue
+            held.add(address)
+            outside = list(row.made_by.outside) if row.made_by else []
+            unlisted = list(row.made_by.unlisted) if row.made_by else []
+            self.ips.append(
+                NetworkIP(
+                    address=address,
+                    source=row.source,
+                    reputation=row.reputation,
+                    # ``False`` says a process outside the tree made every flow:
+                    # stated only where the row names one.
+                    sample_process_tree=(
+                        True if row.sample_process_tree else False if outside else None
+                    ),
+                    outside_processes=outside,
+                    unlisted_processes=unlisted if not outside else [],
+                    public_resolver=is_public_resolver(address),
+                    kept_by=list(row.kept_by),
+                    mentioned_by=list(row.mentioned_by),
+                    observed_in=list(row.observed_in),
+                )
+            )
+        self.domains = [row for row, address in named if not address]
+        return self
+
 
 # ---------------------------------------------------------------------------
 # Persistence
@@ -931,6 +977,12 @@ class PersistenceMechanism(BaseModel):
     payload: str = ""  # command line / dll path / binary
     technique_id: str | None = None
     evidence_ref: str = ""
+    # The registry value the mechanism was written as under ``target``, and the
+    # pids of the calls that wrote it, where the record names them: what
+    # attributes the mechanism to the sample's process tree. Left out of the
+    # dump where the record names none, as on a report stored before them.
+    value_name: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    pids: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
 
 
 # ---------------------------------------------------------------------------
@@ -1814,6 +1866,10 @@ class SecondSourceRead(BaseModel):
     # detonation. Empty, and left out of the dump, on every other entry.
     launch_echo: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     detonation: str = Field(default="", exclude_if=lambda value: not value)
+    # On an entry that observes: each asked value it holds only in a
+    # record that confirms nothing, by what that record is (a key of
+    # ``stix_renderer.LEFT_OUT``). Empty, and left out of the dump, elsewhere.
+    only_in: dict[str, list[str]] = Field(default_factory=dict, exclude_if=lambda value: not value)
 
 
 class LaunchValue(BaseModel):

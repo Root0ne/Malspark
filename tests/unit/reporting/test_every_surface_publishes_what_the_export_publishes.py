@@ -28,6 +28,7 @@ from malspark.reporting.models import (
     NetworkDomain,
     NetworkIOCs,
     SampleIdentity,
+    SecondSourceRead,
     StaticAnalysis,
     StringIOC,
 )
@@ -87,6 +88,13 @@ def _report(judge: dict[str, Any], **over: Any) -> MalwareReport:
             for v in exported_indicator_values(judge)
         ],
         **over,
+    )
+
+
+def _watched(value: str) -> SecondSourceRead:
+    """A cited entry of a tool that watched the sample, whose answer holds ``value`` whole."""
+    return SecondSourceRead(
+        entry="ev_0009", tool="watcher", standing="observes", cited=True, holds=[value.lower()]
     )
 
 
@@ -318,7 +326,7 @@ class TestAStringPathIsAskedItsShapeByTheOneRule:
     The shape is the one rule's question now, so both refuse it, with the reason.
     """
 
-    PATH = "/opt/kit/notes.cfg"
+    PATH = "/kit7731/notes.cfg"
 
     def _report(self, path: str) -> MalwareReport:
         from malspark.reporting.models import StaticAnalysis, StringIOC
@@ -326,9 +334,7 @@ class TestAStringPathIsAskedItsShapeByTheOneRule:
         return _report(
             _judge(),
             static=StaticAnalysis(interesting_strings=[StringIOC(kind="path", value=path)]),
-            dynamic=DynamicBehavior(
-                process_tree=[{"pid": 1, "name": "sample.exe", "command_line": path}]
-            ),
+            second_source_reads=[_watched(path)],
         )
 
     def test_the_table_the_feed_and_the_export_refuse_it_alike(self) -> None:
@@ -347,7 +353,7 @@ class TestAStringPathIsAskedItsShapeByTheOneRule:
         )
 
     def test_a_path_of_a_listed_shape_is_published_by_all_three(self) -> None:
-        path = "/opt/kit/stage.dat"
+        path = "/kit7731/stage.dat"
         report = self._report(path)
         exported, _renderer = _export(report, _judge())
 
@@ -429,10 +435,10 @@ class TestTheExportReadsTheRowAndAsksNothing:
 class TestTheShapeQuestionBindsTheStringSweepOnly:
     """A path a sandbox watched the sample write is the sample's record, whatever its extension."""
 
-    PATH = "/opt/kit/notes.cfg"
+    PATH = "/kit7731/notes.cfg"
 
     def test_an_observed_path_without_a_listed_extension_stays_published(self) -> None:
-        judge = _judge("[file:name = 'notes.cfg' AND file:parent_directory_ref.path = '/opt/kit']")
+        judge = _judge("[file:name = 'notes.cfg' AND file:parent_directory_ref.path = '/kit7731']")
         report = _report(
             judge,
             # The sample's own process, staged under its digest, wrote it.
@@ -478,9 +484,7 @@ class TestAValueOnlyTheJudgeRecordsIsTheJudgesIndicator:
         judge = _judge("[mutex:name='runmark']")
         report = _report(
             judge,
-            dynamic=DynamicBehavior(
-                process_tree=[{"pid": 1, "name": "sample.exe", "command_line": "runmark"}]
-            ),
+            second_source_reads=[_watched("runmark")],
         )
         # As the builder records them: each value with the type the judge gave it.
         report.judge_indicators = [
@@ -513,15 +517,13 @@ class TestTheShapeQuestionIsNotAskedOfAJudgesValue:
     file's text is the string sweep's, and its shape refuses it everywhere.
     """
 
-    @pytest.mark.parametrize("value", ["/opt/relay/bin/agentd", "relay_agent"])
+    @pytest.mark.parametrize("value", ["/relay7731/bin/agentd", "relay_agent"])
     def test_the_judge_s_value_is_published_everywhere(self, value: str) -> None:
         judge = _judge(f"[file:name = '{value}']")
         report = _report(
             judge,
             overall_confidence=0.9,
-            dynamic=DynamicBehavior(
-                process_tree=[{"pid": 1, "name": "s", "command_line": f"s {value}"}]
-            ),
+            second_source_reads=[_watched(value)],
         )
         exported, _renderer = _export(report, judge)
         from malspark.reporting.misp import build_misp_attributes
@@ -535,7 +537,7 @@ class TestTheShapeQuestionIsNotAskedOfAJudgesValue:
             o.get("pattern") for o in exported["objects"] if o.get("type") == "indicator"
         ]
 
-    @pytest.mark.parametrize("value", ["/opt/relay/bin/agentd", "relay_agent"])
+    @pytest.mark.parametrize("value", ["/relay7731/bin/agentd", "relay_agent"])
     def test_the_same_value_only_the_file_s_text_holds_is_refused_everywhere(
         self, value: str
     ) -> None:
@@ -545,9 +547,7 @@ class TestTheShapeQuestionIsNotAskedOfAJudgesValue:
             _judge(),
             overall_confidence=0.9,
             static=StaticAnalysis(interesting_strings=[StringIOC(kind="path", value=value)]),
-            dynamic=DynamicBehavior(
-                process_tree=[{"pid": 1, "name": "s", "command_line": f"s {value}"}]
-            ),
+            second_source_reads=[_watched(value)],
         )
         exported, _renderer = _export(report, _judge())
 
@@ -567,7 +567,7 @@ class TestAValueTheSweepAndTheJudgeBothHoldIsTheJudges:
     the judge's own indicator, as on a run where the sweep never read it.
     """
 
-    @pytest.mark.parametrize("value", ["/opt/relay/bin/agentd", "relay_agent", "Relay_Agent"])
+    @pytest.mark.parametrize("value", ["/relay7731/bin/agentd", "relay_agent", "Relay_Agent"])
     def test_it_is_published_everywhere_as_the_judge_s_indicator(self, value: str) -> None:
         from malspark.reporting.misp import build_misp_attributes
         from malspark.reporting.models import StaticAnalysis, StringIOC
@@ -577,9 +577,7 @@ class TestAValueTheSweepAndTheJudgeBothHoldIsTheJudges:
             judge,
             overall_confidence=0.9,
             static=StaticAnalysis(interesting_strings=[StringIOC(kind="path", value=value)]),
-            dynamic=DynamicBehavior(
-                process_tree=[{"pid": 1, "name": "s", "command_line": f"s {value}"}]
-            ),
+            second_source_reads=[_watched(value)],
         )
         report.judge_indicators = [
             JudgeIndicator(
@@ -607,7 +605,7 @@ class TestAValueTheSweepAndTheJudgeBothHoldIsTheJudges:
         ]
         assert naming == [f"[file:name = '{value}']"]
 
-    @pytest.mark.parametrize("value", ["/opt/relay/bin/agentd", "relay_agent"])
+    @pytest.mark.parametrize("value", ["/relay7731/bin/agentd", "relay_agent"])
     def test_without_a_second_source_nothing_changes(self, value: str) -> None:
         from malspark.reporting.models import StaticAnalysis, StringIOC
 
@@ -666,9 +664,7 @@ def _both_hold(judge: dict[str, Any], verdict: str, confidence: float | None) ->
         judge,
         overall_confidence=confidence,
         static=StaticAnalysis(interesting_strings=[StringIOC(kind="path", value=_RELAY)]),
-        dynamic=DynamicBehavior(
-            process_tree=[{"pid": 1, "name": "s.exe", "command_line": f"s.exe {_RELAY}"}]
-        ),
+        second_source_reads=[_watched(_RELAY)],
     )
     report.verdict = verdict  # type: ignore[assignment]
     report.judge_indicators = [
@@ -736,9 +732,7 @@ class TestTheJudgesValueIsTheSameKindAndText:
             static=StaticAnalysis(
                 interesting_strings=[StringIOC(kind="path", value="relay_agent")]
             ),
-            dynamic=DynamicBehavior(
-                process_tree=[{"pid": 1, "name": "s", "command_line": "s relay_agent"}]
-            ),
+            second_source_reads=[_watched("relay_agent")],
         )
 
         (row,) = [r for r in build_consolidated_iocs(report) if r.kind == "path"]
@@ -784,9 +778,7 @@ def test_a_sweep_path_of_the_toolchain_s_shape_stays_refused_everywhere() -> Non
         _judge(),
         overall_confidence=0.9,
         static=StaticAnalysis(interesting_strings=[StringIOC(kind="path", value=path)]),
-        dynamic=DynamicBehavior(
-            process_tree=[{"pid": 1, "name": "s", "command_line": f"s {path}"}]
-        ),
+        second_source_reads=[_watched(path)],
     )
     exported, _renderer = _export(report, _judge())
 
@@ -842,15 +834,14 @@ def test_a_sweep_path_a_declined_judge_indicator_names_is_as_before() -> None:
     """X5, as dev answered it: published on the judge's naming, and no object carries it."""
     from malspark.reporting.misp import build_misp_attributes
 
-    value = "E:\\x\\agentd"
+    # Rooted at no drive and in no folder a system has: no file's shape.
+    value = "\\relay\\agentd"
     judge = _judge(f"[file:name = '{value}']")  # single backslashes: the grammar refuses it
     report = _report(
         judge,
         overall_confidence=0.9,
         static=StaticAnalysis(interesting_strings=[StringIOC(kind="path", value=value)]),
-        dynamic=DynamicBehavior(
-            process_tree=[{"pid": 1, "name": "s.exe", "command_line": f"s.exe {value}"}]
-        ),
+        second_source_reads=[_watched(value)],
     )
     report.judge_indicators = _recorded(judge)
     exported, _renderer = _export(report, judge)
@@ -898,9 +889,7 @@ def test_a_host_row_is_written_after_the_judge_s_own_indicator() -> None:
     report = _report(
         judge,
         overall_confidence=0.9,
-        dynamic=DynamicBehavior(
-            process_tree=[{"pid": 1, "name": "s.exe", "command_line": f"s.exe {_RELAY}"}]
-        ),
+        second_source_reads=[_watched(_RELAY)],
     )
     report.static = StaticAnalysis(
         embedded_resources=[{"id": "RCDATA/101", "carved": True, "sha256": carved}]
@@ -925,9 +914,7 @@ def test_a_value_only_a_declined_one_value_judge_indicator_names_is_its_row() ->
     report = _report(
         judge,
         overall_confidence=0.9,
-        dynamic=DynamicBehavior(
-            process_tree=[{"pid": 1, "name": "s.exe", "command_line": f"s.exe {_RELAY}"}]
-        ),
+        second_source_reads=[_watched(_RELAY)],
     )
     report.judge_indicators = _recorded(judge)
     exported, _renderer = _export(report, judge)
@@ -954,9 +941,7 @@ def test_a_joint_judge_indicator_the_export_declines_gives_no_row(joint: str) ->
     report = _report(
         judge,
         overall_confidence=0.9,
-        dynamic=DynamicBehavior(
-            process_tree=[{"pid": 1, "name": "s.exe", "command_line": f"s.exe {_RELAY}"}]
-        ),
+        second_source_reads=[_watched(_RELAY)],
     )
     report.judge_indicators = _recorded(judge)
     exported, _renderer = _export(report, judge)
@@ -977,9 +962,7 @@ def test_a_file_named_with_its_directory_is_one_value_carried_or_not() -> None:
     report = _report(
         judge,
         overall_confidence=0.9,
-        dynamic=DynamicBehavior(
-            process_tree=[{"pid": 1, "name": "s.exe", "command_line": f"s.exe {_RELAY}"}]
-        ),
+        second_source_reads=[_watched(_RELAY)],
     )
     report.judge_indicators = _recorded(judge)
 
@@ -992,9 +975,7 @@ def test_a_shape_beside_a_value_the_export_declines_gives_no_row() -> None:
     report = _report(
         judge,
         overall_confidence=0.9,
-        dynamic=DynamicBehavior(
-            process_tree=[{"pid": 1, "name": "s.exe", "command_line": "relaymark"}]
-        ),
+        second_source_reads=[_watched("relaymark")],
     )
     report.judge_indicators = _recorded(judge)
     exported, renderer = _export(report, judge)
@@ -1020,7 +1001,10 @@ def test_a_host_row_a_declined_judge_indicator_names_keeps_the_platform_s_type(
     report = _report(
         judge,
         overall_confidence=confidence,
-        persistence=[PersistenceMechanism(kind="registry_run", target=key, payload="relay.exe")],
+        persistence=[
+            PersistenceMechanism(kind="registry_run", target=key, payload="relay.exe", pids=["1"])
+        ],
+        dynamic=DynamicBehavior(process_tree=[{"pid": 1, "name": f"{SHA256}.exe"}]),
     )
     report.verdict = "Suspicious"
     report.judge_indicators = _recorded(judge)

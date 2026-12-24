@@ -1032,6 +1032,7 @@ NOT_PRINTED = frozenset(
         "reputation[].summary",
         "reputation[].tool",
         "second_source_reads[].detonation",
+        "persistence[].pids[]",
         "second_source_reads[].entry",
         "second_source_reads[].holds[]",
         "second_source_reads[].launch_echo[]",

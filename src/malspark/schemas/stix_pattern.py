@@ -40,7 +40,7 @@ import difflib
 import ipaddress
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 # An object path written outside the quotes: the type, then the property. The
 # property steps through plain names, list indices and quoted keys, because
@@ -97,11 +97,19 @@ class Comparison:
     # Which observation expression (``[...]``) of the pattern the comparison
     # is in, counted from 0.
     observation: int = 0
+    # Whether ``AND`` alone stands between the comparison before this one and
+    # this one's path: the two are then said of one object, whatever the rest
+    # of the pattern joins them to.
+    joined_by_and: bool = field(default=False, compare=False)
 
     @property
     def path(self) -> str:
         """The object path this value is compared against, lowercased."""
         return f"{self.object_type}:{self.prop}" if self.object_type else ""
+
+
+# The grammar's second spelling of an operator, read as the first.
+_ONE_SPELLING = {"==": "=", "<>": "!="}
 
 
 def read_comparisons(pattern: str) -> list[Comparison]:
@@ -158,6 +166,7 @@ def _quoted_spans(pattern: str) -> list[tuple[str, int, int, Comparison | None]]
             written_type = paths[-1].group(1)
             prop = paths[-1].group(2).lower()
             operator = before[paths[-1].end() :].strip().lower()
+            operator = _ONE_SPELLING.get(operator, operator)
             observation_closed = False
         else:
             # No new path: either the value list of the comparison before this
@@ -181,6 +190,8 @@ def _quoted_spans(pattern: str) -> list[tuple[str, int, int, Comparison | None]]
                     readable=closed and bool(object_type),
                     stray_backslash=stray,
                     observation=observation,
+                    joined_by_and=bool(paths)
+                    and before[: paths[-1].start()].strip().lower() == "and",
                 ),
             )
         )
@@ -224,6 +235,67 @@ def canonical_pattern(pattern: str, canonical: Callable[[Comparison], str]) -> s
         last = end
     out.append(_canonical_syntax(text[last:]))
     return "".join(out)
+
+
+def with_values(pattern: str, value_of: Callable[[Comparison], str]) -> str:
+    """``pattern`` with each value a comparison answers written as ``value_of`` gives it.
+
+    A value it returns as it is keeps the text it was written in, and so does
+    everything that is not a readable value.
+    """
+    text = str(pattern or "")
+    out: list[str] = []
+    last = 0
+    for _kind, start, end, comparison in _quoted_spans(text):
+        if comparison is None or not comparison.readable:
+            continue
+        value = value_of(comparison)
+        if value == comparison.literal:
+            continue
+        escaped = value.replace("\\", "\\\\").replace("'", "\\'")
+        out.append(f"{text[last:start]}'{escaped}'")
+        last = end
+    return "".join([*out, text[last:]])
+
+
+def with_comparisons(pattern: str, written: Callable[[int, Comparison], list[str]]) -> str:
+    """``pattern`` with each ``=`` comparison replaced by the comparisons ``written`` gives for it.
+
+    ``written`` is given the comparison's place among those
+    :func:`read_comparisons` reads, since two may hold the same text.
+    The object path, the operator and the value go; the brackets, the
+    qualifiers and every other comparison stay as written. Several are joined
+    by ``AND``, in brackets of their own unless the comparison is alone in its
+    observation expression, so what stood beside it still joins the whole. An
+    empty list leaves the comparison as it is.
+    """
+    text = str(pattern or "")
+    out: list[str] = []
+    last = outside = 0
+    place = -1
+    for kind, start, end, comparison in _quoted_spans(text):
+        if kind == _KEY:
+            continue
+        place += comparison is not None
+        paths = [found.start() for found in _OBJECT_PATH_RE.finditer(text[outside:start])]
+        at, outside = outside + (paths[-1] if paths else 0), end
+        if not paths or comparison is None or not comparison.readable:
+            continue
+        said = written(place, comparison) if comparison.operator == "=" else []
+        if not said:
+            continue
+        alone = _beside(text, at - 1, -1) == "[" and _beside(text, end, 1) == "]"
+        joined = " AND ".join(said)
+        out.append(text[last:at] + (joined if alone or len(said) == 1 else f"({joined})"))
+        last = end
+    return "".join([*out, text[last:]])
+
+
+def _beside(text: str, at: int, step: int) -> str:
+    """The first character that is no space, read from ``at`` by ``step``; ``""`` at the end."""
+    while 0 <= at < len(text) and text[at].isspace():
+        at += step
+    return text[at] if 0 <= at < len(text) else ""
 
 
 def _canonical_syntax(text: str) -> str:

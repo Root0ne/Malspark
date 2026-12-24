@@ -275,15 +275,17 @@ class TestEachCitedHolderIsAFact:
         assert _standing(report, "ev_0068") == "rereads"
         assert "file's text again" not in str(answer)
 
-    def test_an_entry_no_analyst_section_cites_is_not_named(self) -> None:
+    def test_an_entry_no_analyst_section_cites_is_named_as_uncited(self) -> None:
         uncited = _holder("ev_0055", "extract_iocs", "", f"{PATH}")
         report = _built([_sweep(("path", PATH)), uncited])
 
         answer = _answer(report, PATH)
 
         assert not _cites(report, "ev_0055")
-        assert answer.facts == ()
-        assert "ev_0055" not in str(answer) and "extract_iocs" not in str(answer)
+        assert answer.facts == (
+            "extract_iocs (ev_0055) holds it, and an entry confirms a value only where "
+            "a claim cites it",
+        )
 
     def test_a_cited_holder_of_a_reputation_kind_on_a_network_row(self) -> None:
         lookup = _holder(
