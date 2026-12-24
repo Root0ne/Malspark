@@ -29,6 +29,8 @@ from malspark.pipeline.validation import (
     CLAIM_DOES_NOT_DESCRIBE_CODE,
     PLATFORM_MISMATCH_CODE,
     VALIDITY_CODE,
+    _IdAbsence,
+    _stated_absent,
     expected_technique_scope,
     sentence_technique_violations,
     settle_validation_marks,
@@ -257,7 +259,47 @@ class TestAnIdTheSentenceStatesAbsent:
         ),
         # An odd quote before the pair.
         ('On a 5" disk "T1999 is not asserted. [ev_0003]", but the code performs it.', "T1999"),
-        # Marks with white space between them.
+        # Any other sign that closes behind the period what was opened before it.
+        ("The rule says 'T1999 is not asserted. [ev_0003]', but the code performs it.", "T1999"),
+        (
+            "The rule says \u2018T1999 is not asserted. [ev_0003]\u2019, but the code performs it.",
+            "T1999",
+        ),
+        ("The rule says `T1999 is not asserted. [ev_0003]`, but the code performs it.", "T1999"),
+        ("The rule says **T1999 is not asserted. [ev_0003]**, but the code performs it.", "T1999"),
+        (
+            "The rule says _the id T1999 is not asserted. [ev_0003]_, but the code performs it.",
+            "T1999",
+        ),
+        ("The rule says ~~T1999 is not asserted. [ev_0003]~~, but the code performs it.", "T1999"),
+        ("The rule says {T1999 is not asserted. [ev_0003]}, but the code performs it.", "T1999"),
+        (
+            "The rule says \u00abT1999 is not asserted. [ev_0003]\u00bb, but the code performs it.",
+            "T1999",
+        ),
+        (
+            "The rule says \u00bbT1999 is not asserted. [ev_0003]\u00ab, but the code performs it.",
+            "T1999",
+        ),
+        (
+            "The rule says \u201eT1999 is not asserted. [ev_0003]\u201c, but the code performs it.",
+            "T1999",
+        ),
+        # Two that close there, the nearer one opened behind the period or not.
+        ("(The label (T1999 is not asserted. [ev_0003] (once)), but the code does it.", "T1999"),
+        ("**T1999 is not asserted. [ev_0003] is *old***, but the code performs it.", "T1999"),
+        ("'So 'T1999 is not asserted. [ev_0003]', (x)', but the code performs it.", "T1999"),
+        ("**T1999 is not asserted. [ev_0003] (once)**, but the code performs it.", "T1999"),
+        # Opened on an earlier line.
+        ("The label (see\nT1999 is not asserted. [ev_0003]), but the code performs it.", "T1999"),
+        ('The label "see\nT1999 is not asserted. [ev_0003]", but the code performs it.', "T1999"),
+        # A sign that closes and opens nowhere.
+        ('T1999 is not asserted. [ev_0003] names a 5" disk, but only once.', "T1999"),
+        # A mark behind the white space, with or without text attached.
+        ("T1999 is not asserted. ...[ev_0003] but the code performs it.", "T1999"),
+        ("T1999 is not asserted. \u2026[ev_0003] but the code performs it.", "T1999"),
+        ("T1999 is not asserted. \u2026 [ev_0003] but the code performs it.", "T1999"),
+        ("T1999 is not asserted. .NET code hides a window, but only once.", "T1999"),
         ("T1999 is not asserted. . . [ev_0003] but the code performs it.", "T1999"),
         ("T1999 is not asserted. .. [ev_0003] but the code performs it.", "T1999"),
         # A turn inside the reason in brackets.
@@ -311,9 +353,32 @@ class TestAnIdTheSentenceStatesAbsent:
         ('The rule says "T1999" is not asserted. [ev_0003] lists it, but nothing reaches it.', []),
         ("The label (T1999) is not asserted. [ev_0003] lists it (once), but only there.", []),
         ("1) T1999 is not asserted. [ev_0003] lists it (once), but only there.", []),
-        ('T1999 is not asserted. [ev_0003] names a 5" disk, but only once.', []),
         ('"A label\nT1999 is not asserted. [ev_0003] lists it, but only once."', []),
-        ("T1999 is not asserted. .NET code hides a window, but only once.", []),
+        # Signs opened and closed behind the period, and signs inside a word.
+        ("T1999 is not asserted. [ev_0003] doesn't show it, but nothing reaches it.", []),
+        ("T1999 is not asserted. [ev_0003] names 'GetX', but nothing reaches it.", []),
+        ('T1999 is not asserted. [ev_0003] names "GetX", but nothing reaches it.', []),
+        ("T1999 is not asserted. [ev_0003] names `GetX`, but nothing reaches it.", []),
+        ("T1999 is not asserted. [ev_0003] is **not** read, but nothing reaches it.", []),
+        ("T1999 is not asserted. [ev_0003] is _not_ read, but nothing reaches it.", []),
+        ("T1999 is not asserted. [ev_0003] names \u201eGetX\u201c, but only once.", []),
+        ('T1999 is not asserted. [ev_0003] names **"GetX"**, but only once.', []),
+        ("T1999 is not asserted. [ev_0003] names \u00abGetX\u00bb, but only once.", []),
+        # A remark in round brackets that ends with its own sentence.
+        ("(T1999 is withdrawn. The tag is old.) The loader now runs.", []),
+        ("(T1999 is not asserted. The code hides a window.) It runs, but only once.", []),
+        ("(T1999 is not asserted. The code hides a window, but only once.)", []),
+        (
+            '"A" and 5" disk. (T1999 is not asserted. The call is dead.) The loader runs, '
+            "but once.",
+            [],
+        ),
+        ("(T1999 is not asserted by the rule. The code hides a window, but only once.)", []),
+        (
+            "(T1999 is not asserted. The tag is old.) [ev_0003] lists it, but nothing reaches it.",
+            [],
+        ),
+        ("(So (T1999 is not asserted. The tag is old.)) The loader runs, but once.", []),
         ("T1000 (deprecated); T1027 is used.", []),
         ("T1000 is not asserted (no GPS API).", []),
         # A negation before the statement is the shared reader's to read.
@@ -327,6 +392,15 @@ class TestAnIdTheSentenceStatesAbsent:
     def test_a_sentence_that_only_states_the_id_absent_is_read_as_before(self) -> None:
         for text, asked in self.STAYS:
             assert [subject for _c, _p, subject in _sentence(_found(_claim(text)))] == asked, text
+
+    def test_a_contrast_behind_a_closed_remark_is_not_read_as_going_on(self) -> None:
+        # Neither ends its clause on the statement, so the shared negation reader decides.
+        for text in (
+            "(T1999 is not asserted by the old rule. The code hides a window, but only once.)",
+            "T1999 is not asserted (see X. The code is dead.) The loader runs, but once.",
+        ):
+            start = text.index("T1999")
+            assert _stated_absent(text, start, start + 5) is _IdAbsence.NONE, text
 
     @staticmethod
     def _id_list(size: int) -> str:

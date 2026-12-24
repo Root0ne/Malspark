@@ -37,6 +37,19 @@ def _absence(text: str) -> Any:
     return validation._stated_absent(text, 0, len("T1059"))
 
 
+def _absences(text: str) -> list[Any]:
+    index = validation._AbsenceIndex(text)
+    return [
+        validation._stated_absent(text, found.start(), found.end(), index)
+        for found in validation.TECHNIQUE_RE.finditer(text)
+    ]
+
+
+def _statements(size: int, behind: str) -> str:
+    one = "T1059 is not asserted. [a]" + behind
+    return one * (size // len(one)) + ", but"
+
+
 def _library_only(text: str) -> bool:
     return validation._is_library_only(SimpleNamespace(claim=text, evidence_ref=""))
 
@@ -90,6 +103,22 @@ _READERS: dict[str, tuple[Callable[[str], Any], Callable[[int], str]]] = {
     "a statement of absence before closed quotes and brackets": (
         _absence,
         lambda n: "T1059 is not asserted. [a]" + ' "a. (B)" \u201cC\u201d' * (n // 13),
+    ),
+    "statements of absence before closed signs": (
+        _absences,
+        lambda n: _statements(n, " (a. B.) (a. B) [a] {a} 'a' `a` **a** _a_ \u201ea\u201c"),
+    ),
+    "statements of absence before open signs": (
+        _absences,
+        lambda n: _statements(n, " (a. B [a {a \"a 'a `a **a _a \u201ea \u00aba"),
+    ),
+    "statements of absence before stray signs": (
+        _absences,
+        lambda n: _statements(n, " a. B) a] a} a\" a' a` a** a_ a\u201c a\u00bb"),
+    ),
+    "statements of absence before one long run of a sign": (
+        _absences,
+        lambda n: _statements(n // 2, "") + " a" + "*" * (n // 4) + " a" + "." * (n // 4) + ")",
     ),
     "a claim of a library's use, before spaces": (_library_only, lambda n: f"uses a{' ' * n}b"),
     "a claim of a library's use, before open brackets": (

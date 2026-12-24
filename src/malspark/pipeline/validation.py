@@ -26,6 +26,7 @@ import ipaddress
 import json
 import re
 import types
+import unicodedata
 from collections import Counter
 from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -33,7 +34,6 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from functools import cache, cached_property, lru_cache, partial, wraps
-from itertools import accumulate
 from typing import Annotated, Any, Union, get_args, get_origin
 
 from pydantic import ValidationError
@@ -996,58 +996,133 @@ _ABSENT_CONTINUATION_RE = re.compile(
 _ABSENT_TURN_RE = re.compile(rf"\b(?:{_alternation(ABSENT_ID_TURNS)})\b", re.IGNORECASE)
 # Where a sentence ends, for the contrast read anywhere after the statement: at a line
 # break, and at a mark, white space and a capital, an opening bracket, quote or backtick.
-# A run of single letters each with its period ("e.g. GetVersion") ends none, nor does a
-# mark inside a closed bracket on its line ("(incl. GetVersion)"). An end read too late
+# A run of single letters each with its period ("e.g. GetVersion") ends none. An end inside
+# round brackets closed on its line counts for a contrast in the same brackets, and for one
+# behind them only where the brackets themselves close a sentence. An end read too late
 # asks one question too many, an end read too early leaves an asserted id unasked.
 _ABSENCE_SENTENCE_END_RE = re.compile(
     r"(?<=[.!?])(?<!\b[^\W\d_]\.[^\W\d_]\.)\s++(?=[A-Z(`\"“'])|\n+"
 )
-_ABSENCE_BRACKET_RE = re.compile(r"\([^()\n]*+\)")
-# The end right behind the statement: one mark and white space, whatever opens the next
-# sentence (a citation, a list mark, a code name) but a bare number or a word in small
-# letters, since the statement's tail may end on an abbreviation ("by approx. half"), or
-# another mark with white space behind it (". . ."). It counts only where the mark stands
-# in no closed pair of brackets or double quotes on its line (:func:`_closed_pairs`).
-_ABSENCE_ENDS_HERE_RE = re.compile(
-    r"[)\]\"'’”]*+(?P<mark>[.!?])\s++(?!(?:\d++|[^\W\d_A-Z]++)\b|[.!?]++(?!\S))"
+# What shows behind a mark's white space that the sentence goes on: a bare number, a word
+# in small letters ("by approx. half") or another mark (". . .").
+_ABSENCE_GOES_ON = r"(?:\d++|[^\W\d_A-Z]++)\b|[.!?…]"
+# A mark and the signs right behind it, where no sentence goes on after them. Brackets
+# among those signs close a sentence, if each of the signs may close (:func:`_may_close`).
+_ABSENCE_CLOSED_SENTENCE_RE = re.compile(
+    rf"(?<![.!?…])[.!?…]++(?P<signs>(?:[^\w\s.!?…]|_)++)(?=$|\n|\s++(?!{_ABSENCE_GOES_ON}))"
 )
-_PAIR_MARK_RE = re.compile(r"[()\[\]\"“”\n]")
-_PAIR_CLOSINGS = {"(": ")", "[": "]", "“": "”"}
+_ROUND_BRACKET_RE = re.compile(r"[()\n]")
+# The end right behind the statement: one mark and white space, whatever opens the next
+# sentence (a citation, a list mark, a code name) that does not show it goes on. It counts
+# only where no sign between the mark and the contrast word closes what was opened before
+# the mark, or nowhere (:func:`_closings_left_over`).
+_ABSENCE_ENDS_HERE_RE = re.compile(rf"[)\]\"'’”]*+(?P<mark>[.!?])\s++(?!{_ABSENCE_GOES_ON})")
+# A run of one character that is no letter, digit or white space.
+_SIGN_RUN_RE = re.compile(r"(?P<sign>[^\w\s])(?P=sign)*+|_++")
+# The signs outside Unicode's bracket and quote categories that open and close alike.
+_TWO_WAY_SIGNS = frozenset("\"'`*_~")
+# The quotes that Unicode's order does not pair, with the signs that close them.
+_QUOTE_CLOSINGS = {
+    "„": "“”",
+    "‚": "‘’",
+    "«": "»",
+    "»": "«»",
+    "›": "‹›",
+    "‟": "”",
+    "‛": "’",
+    "”": "”",
+    "’": "’",
+}
 
 
-def _closed_pairs(text: str) -> list[tuple[int, int]]:
-    """The first and last position of each pair of brackets or double quotes closed on
-    its line, sorted, read in one pass.
+def _may_close(sign: str) -> bool:
+    """Whether ``sign`` may close what an earlier one opened: a bracket, a quote, emphasis."""
+    return sign in _TWO_WAY_SIGNS or unicodedata.category(sign) in ("Pe", "Pi", "Pf")
 
-    Straight quotes pair in turn. An odd quote on a line may pair wrongly: there all from
-    the first quote to the last counts as one pair, so a statement between them is read
-    as if no mark ended it, which asks one question too many and not one too few.
+
+def _closings_of(sign: str) -> str:
+    """The signs that close what ``sign`` opens."""
+    if sign in _TWO_WAY_SIGNS:
+        return sign
+    if sign in _QUOTE_CLOSINGS:
+        return _QUOTE_CLOSINGS[sign]
+    # Unicode places a closing sign one or two behind its opening one.
+    behind = chr(ord(sign) + 1)
+    return behind if unicodedata.category(behind) in ("Pe", "Pf") else chr(ord(sign) + 2)
+
+
+def _sign_opens(text: str, run: re.Match[str], waited_for: bool) -> bool | None:
+    """Whether a run of a sign that opens and closes alike opens; ``None`` inside a word.
+
+    Its neighbours tell: a letter or digit behind it says it opens, one before it, or
+    white space or a mark behind it, that it closes. Where they do not tell, it closes,
+    unless a later sign waits for its opening one (``waited_for``).
     """
-    pairs: list[tuple[int, int]] = []
-    opened: dict[str, list[int]] = {closing: [] for closing in _PAIR_CLOSINGS.values()}
-    straight: list[int] = []
+    before = text[run.start() - 1] if run.start() else ""
+    behind = text[run.end() : run.end() + 1]
+    if before.isalnum() and behind.isalnum():
+        return None
+    ends_a_word = bool(before) and (
+        before.isalnum() or before in ".,;:!?…" or unicodedata.category(before) == "Pe"
+    )
+    if behind.isalnum():
+        return waited_for if ends_a_word else True
+    parted = (not behind or behind.isspace()) and bool(before) and not before.isspace()
+    return False if ends_a_word or parted else waited_for
 
-    def end_line() -> None:
-        if len(straight) % 2:
-            pairs.append((straight[0], straight[-1]))
+
+def _closings_left_over(text: str) -> tuple[list[int], list[int]]:
+    """Where each run of signs starts, and beside it the nearest closing sign from there on
+    whose opening one does not stand between, the text's length for none.
+
+    Read in one pass from the right, over all lines. A run of quotes or emphasis marks is
+    one sign that closes as many as it holds; brackets are read one by one.
+    """
+    starts: list[int] = []
+    nearest: list[int] = []
+    waiting: dict[str, list[int]] = {}
+    for run in reversed(list(_SIGN_RUN_RE.finditer(text))):
+        sign, size = run.group()[0], run.end() - run.start()
+        opens = unicodedata.category(sign) == "Ps"
+        if not opens and not _may_close(sign):
+            continue
+        closings = _closings_of(sign)
+        if not opens and unicodedata.category(sign) != "Pe":
+            read = _sign_opens(text, run, any(waiting.get(closing) for closing in closings))
+            if read is None:
+                continue
+            opens = read
+        if opens:
+            for _ in range(size):
+                held = [waiting[closing] for closing in closings if waiting.get(closing)]
+                if not held:
+                    break
+                min(held, key=lambda positions: positions[-1]).pop()
         else:
-            pairs.extend(zip(straight[::2], straight[1::2], strict=True))
-        straight.clear()
-        for positions in opened.values():
-            positions.clear()
+            waiting.setdefault(sign, []).extend([run.start()] * size)
+        starts.append(run.start())
+        nearest.append(min((held[-1] for held in waiting.values() if held), default=len(text)))
+    return starts[::-1], nearest[::-1]
 
-    for found in _PAIR_MARK_RE.finditer(text):
-        mark, at = found.group(), found.start()
-        if mark == "\n":
-            end_line()
-        elif mark == '"':
-            straight.append(at)
-        elif mark in _PAIR_CLOSINGS:
-            opened[_PAIR_CLOSINGS[mark]].append(at)
-        elif opened[mark]:
-            pairs.append((opened[mark].pop(), at))
-    end_line()
-    return sorted(pairs)
+
+def _brackets_the_sentence_leaves(text: str) -> list[tuple[int, int]]:
+    """The round brackets closed on their line after which the sentence goes on."""
+    closing_a_sentence: set[int] = set()
+    for found in _ABSENCE_CLOSED_SENTENCE_RE.finditer(text):
+        if all(_may_close(sign) for sign in found.group("signs")):
+            closing_a_sentence.update(range(*found.span("signs")))
+    left: list[tuple[int, int]] = []
+    opened: list[int] = []
+    for bracket in _ROUND_BRACKET_RE.finditer(text):
+        if bracket.group() == "(":
+            opened.append(bracket.start())
+        elif bracket.group() == "\n":
+            opened.clear()
+        elif opened:
+            start = opened.pop()
+            if bracket.start() not in closing_a_sentence:
+                left.append((start, bracket.start()))
+    return left
 
 
 class _IdAbsence(enum.Enum):
@@ -1060,16 +1135,13 @@ class _IdAbsence(enum.Enum):
 
 class _AbsenceIndex:
     """What :func:`_stated_absent` reads of one text once: its contrast words,
-    its sentence ends, its closed pairs of brackets and double quotes, where
-    each id's list ends, and the reading after each list already made."""
+    the sentence end before each, the closing signs left over, where each
+    id's list ends, and the reading after each list already made."""
 
     def __init__(self, text: str) -> None:
         self.turns = [m.start() for m in _ABSENT_TURN_RE.finditer(text)]
-        self.ends = self._sentence_ends(text)
-        pairs = _closed_pairs(text)
-        self.pair_starts = [start for start, _end in pairs]
-        # The furthest end of the pairs up to each, for pairs inside or across others.
-        self.pair_reach = list(accumulate((end for _start, end in pairs), max))
+        self.ended = self._ends_before_the_turns(text)
+        self.sign_starts, self.left_over = _closings_left_over(text)
         # Each id's end mapped to the end of the last id its list joins on.
         self.list_end: dict[int, int] = {}
         later: re.Match[str] | None = None
@@ -1083,37 +1155,48 @@ class _AbsenceIndex:
             later = match
         self.after_list: dict[int, _IdAbsence] = {}
 
-    @staticmethod
-    def _sentence_ends(text: str) -> list[int]:
-        """Each sentence end outside a closed bracket, both read in one pass."""
-        brackets = _ABSENCE_BRACKET_RE.finditer(text)
-        bracket = next(brackets, None)
-        ends: list[int] = []
-        for found in _ABSENCE_SENTENCE_END_RE.finditer(text):
-            end = found.start()
-            while bracket is not None and bracket.end() <= end:
-                bracket = next(brackets, None)
-            if bracket is None or end < bracket.start():
-                ends.append(end)
-        return ends
+    def _ends_before_the_turns(self, text: str) -> list[int]:
+        """For each contrast word the last sentence end before it that counts for it, or -1.
 
-    def in_a_closed_pair(self, pos: int) -> bool:
-        """Whether ``pos`` stands inside a closed pair of brackets or double quotes."""
-        pair = bisect.bisect_left(self.pair_starts, pos)
-        return pair > 0 and pos < self.pair_reach[pair - 1]
+        Ends, contrast words and the brackets a sentence goes on behind are walked in
+        text order: such a bracket puts the last end aside and its closing one takes it
+        back, so an end inside counts for no contrast word behind.
+        """
+        steps = [(found.start(), "end") for found in _ABSENCE_SENTENCE_END_RE.finditer(text)]
+        steps += [(turn, "turn") for turn in self.turns]
+        for opening, closing in _brackets_the_sentence_leaves(text):
+            steps += [(opening, "open"), (closing, "close")]
+        ended: list[int] = []
+        last, aside = -1, []
+        for at, step in sorted(steps):
+            if step == "end":
+                last = at
+            elif step == "turn":
+                ended.append(last)
+            elif step == "open":
+                aside.append(last)
+            else:
+                last = aside.pop()
+        return ended
 
     def turns_between(self, pos: int, end: int) -> bool:
         """Whether a contrast word stands at or after ``pos`` and before ``end``."""
         turn = bisect.bisect_left(self.turns, pos)
         return turn < len(self.turns) and self.turns[turn] < end
 
+    def closes_before_the_turn(self, mark: int) -> bool:
+        """Whether a sign between ``mark`` and the next contrast word closes what was
+        opened before the mark, or nowhere."""
+        sign = bisect.bisect_left(self.sign_starts, mark)
+        turn = bisect.bisect_left(self.turns, mark)
+        if sign == len(self.sign_starts) or turn == len(self.turns):
+            return False
+        return self.left_over[sign] < self.turns[turn]
+
     def before_the_sentence_ends(self, pos: int) -> bool:
         """Whether a contrast word stands at or after ``pos`` within the same sentence."""
         turn = bisect.bisect_left(self.turns, pos)
-        if turn == len(self.turns):
-            return False
-        end = bisect.bisect_left(self.ends, pos)
-        return end == len(self.ends) or self.turns[turn] < self.ends[end]
+        return turn < len(self.turns) and self.ended[turn] < pos
 
 
 def _stated_absent(
@@ -1132,12 +1215,17 @@ def _stated_absent(
     statement set off by a comma or a parenthesis ("T1430, not asserted",
     "T1064 (deprecated)") ends with its sentence or clause. It is
     :attr:`_IdAbsence.GOES_ON` when a word of :data:`ABSENT_ID_TURNS` follows
-    in the same sentence (a mark right behind the statement or its reason in
-    brackets ends it, whatever opens the next, where the mark stands in no closed
-    pair of brackets or double quotes on its line), or the next clause opens with one of
+    in the same sentence, or the next clause opens with one of
     :data:`ABSENT_ID_CONTINUATIONS`: the sentence asserts more of the id, and
     the id is asked. Anything else is :attr:`_IdAbsence.NONE`, and the shared
     negation reader decides.
+
+    Two ends of a sentence are read with care. One inside round brackets closed
+    on its line does not count for a contrast word behind the brackets where the
+    sentence goes on after them ("(T1430 is not asserted. See X), but"). A mark
+    right behind the statement or its reason in brackets ends the sentence
+    whatever opens the next, unless a sign between it and the contrast word closes
+    what was opened before the mark, or nowhere.
 
     The reading is lexical. It does not see an assertion hidden in a reason
     ("T1430 is not asserted because the code performs it under another name")
@@ -1193,7 +1281,7 @@ def _after_the_statement(
     ended = _ABSENCE_ENDS_HERE_RE.match(text, reason_end)
     if (
         ended
-        and not index.in_a_closed_pair(ended.start("mark"))
+        and not index.closes_before_the_turn(ended.start("mark"))
         and not index.turns_between(pos, ended.end())
     ):
         return _IdAbsence.STATED
