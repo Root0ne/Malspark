@@ -24,6 +24,8 @@ break, after the mark ends the sentence whatever the word before it.
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
+from functools import lru_cache
 
 # What may close a sentence after its end mark: any closing quote, bracket or emphasis markup.
 SENTENCE_CLOSE = "\"'\u2019\u201d)]*_"
@@ -39,16 +41,46 @@ _WORD_OPEN = "\"'\u2018\u201c([*_`"
 _SINGLE_LETTERS = re.compile(r"(?:[^\W\d_]\.){2,}")
 
 
-def _marks(text: str, at: int, mark: str) -> list[int]:
-    """Where emphasis by ``mark`` opens or closes on the line before ``text[at]``: each mark
-    the first of its run, following no ``*``, ``\\`` or ``/``."""
-    line = text.rfind("\n", 0, at) + 1
-    out = []
-    for i in range(line, at):
-        before = text[i - 1] if i > line else ""
-        if text[i] == mark and before != mark and not (before and before in _NO_EMPHASIS_AFTER):
-            out.append(i)
-    return out
+# Where a mark of emphasis may open or close emphasis: the first of its run, following no
+# character of ``_NO_EMPHASIS_AFTER``.
+_EMPHASIS_AT = {
+    mark: re.compile(rf"(?<![{re.escape(mark + _NO_EMPHASIS_AFTER)}]){re.escape(mark)}")
+    for mark in _EMPHASIS
+}
+# A letter or a digit, as ``str.isalnum`` reads one.
+_ALNUM = re.compile(r"[^\W_]")
+# How many texts' marks are kept: a caller asks one text at each of its sentence ends in turn.
+_TEXTS_KEPT = 8
+
+
+@lru_cache(maxsize=_TEXTS_KEPT)
+def _emphasis_of(text: str) -> tuple[list[int], dict[str, tuple[list[int], list[int]]]]:
+    """Where ``text``'s lines break, and for each mark of emphasis where one may open or close
+    emphasis (``_EMPHASIS_AT``) with the place of the first letter or digit after each.
+
+    Read once per text, so a line of many sentences is not read again at each of them."""
+    marks = {}
+    for mark, pattern in _EMPHASIS_AT.items():
+        places = [found.start() for found in pattern.finditer(text)]
+        words: list[int] = []
+        word = -1
+        for place in places:
+            if word < place:
+                found = _ALNUM.search(text, place)
+                word = found.start() if found is not None else len(text)
+            words.append(word)
+        marks[mark] = (places, words)
+    return [found.start() for found in re.finditer("\n", text)], marks
+
+
+def _marks(text: str, at: int, mark: str) -> range:
+    """Which of ``text``'s places of ``mark`` (:func:`_emphasis_of`) stand on the line before
+    ``text[at]``, by their index among them."""
+    breaks, marks = _emphasis_of(text)
+    before = bisect_left(breaks, at)
+    line = breaks[before - 1] + 1 if before else 0
+    places = marks[mark][0]
+    return range(bisect_left(places, line), bisect_left(places, at))
 
 
 def _opens_emphasis(text: str, at: int, mark: str) -> bool:
@@ -56,7 +88,7 @@ def _opens_emphasis(text: str, at: int, mark: str) -> bool:
     an odd count of its marks there (:func:`_marks`), the last followed by a letter or a digit
     before ``at``."""
     opened = _marks(text, at, mark)
-    return len(opened) % 2 == 1 and any(c.isalnum() for c in text[opened[-1] : at])
+    return len(opened) % 2 == 1 and _emphasis_of(text)[1][mark][1][opened[-1]] < at
 
 
 def close_end(text: str, at: int) -> int:
