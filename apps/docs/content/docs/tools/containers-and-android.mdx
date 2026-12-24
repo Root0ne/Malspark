@@ -88,8 +88,12 @@ container refuses to start without it.
 
 <Step>
 
-Start it: `docker compose -f docker/docker-compose.yml up -d unblob-mcp
-unblob-port` (or the `jadx-` pair). The first start builds the image.
+Start the stack again: `make docker-up` (`make dev-up` for the development
+stack), or without make `uv run --no-project python
+scripts/dev/malspark_dev.py docker-up` (or `up`). It starts the server and its relay
+beside what already runs, under the user id that owns the worker's sample
+copies, which it reads through a read-only mount. The first start builds the
+image.
 
 </Step>
 
@@ -125,8 +129,8 @@ it), the samples directory read-only at `/data/samples`, its own token as its
 only secret, a memory ceiling with swap pinned to it (`UNBLOB_MEM_LIMIT` 2g,
 `JADX_MEM_LIMIT` 4g, JADX's heap half of it), and an internal network of its own shared only with the
 API and the worker, published by a bare relay. Each run is a process group of
-its own, so `TOOL_TIMEOUT_SECONDS` and a call the platform gave up on kill it
-with every process it started.
+its own, so `TOOL_TIMEOUT_SECONDS` (unset: no bound of its own) and a call the
+platform gave up on kill it with that group.
 
 ## What their tools declare
 

@@ -361,7 +361,7 @@ REWRITTEN_CODE = "agreement.rewritten"
 # as a flagged statement naming the passage, asked about and left standing, as the
 # text its place stores holds it. The analyst report treats it as any sentence a check
 # left standing, the bundle marking it as asked about and left standing wherever that text
-# prints, at every copy whatever the white space between its words (T-613).
+# prints, at every copy whatever the white space between its words.
 LISTED_CODE = "agreement.listed"
 # A rewrite of a limitations sentence that still says a call failed, or a
 # reading could not be made, where a later call redid it.
@@ -377,21 +377,21 @@ FAILURE_REDONE_CODE = "agreement.failure_redone"
 # record's value cell or a capability bullet of the summary, that no answer passing
 # the checks answers after the retry (refused, never answered, or standing twice in
 # its passage), or that the round dropped: left out with what holds it, a cell left
-# with no sentence printing "-" and a bullet left with none not printed (T-600). Also a
+# with no sentence printing "-" and a bullet left with none not printed. Also a
 # sentence of a passage printed in its writer's own words (an analyst's statement or claim
 # sentence, the judge's words in its note, reason or sentences) that the round dropped naming
 # a source it contradicts (a fact, a section 5 passage, a debate round or a passage shown as a
 # source only), whether or not another check refused that drop, or listed and no keep passing
 # the checks answers: left out of the analyst report at every place the sentence prints,
 # whichever text it stands in there, and counted there, its passage's text and the bundle
-# keeping it whole, and recorded naming the passage, as left out (T-613). A record of the
-# round's own keeps its sentence whole on its row (``stood``), its message a bounded copy
-# (T-705). A name the round holds no source for decides no closing sentence's end: a row
+# keeping it whole, and recorded naming the passage, as left out. A record of the
+# round's own keeps its sentence whole on its row (``stood``), its message a bounded copy.
+# A name the round holds no source for decides no closing sentence's end: a row
 # also naming one is left out as the same row without it, where a refusal other than that
 # name stands and it names a source the round holds, and where the round read its rewrite
 # as keeping the sentence and refused that keep, whatever it names; but where the platform
 # appends the ledger's listing fact instead. The record names only the sources the round
-# holds, or says the row names none (T-895).
+# holds, or says the row names none.
 DROPPED_CODE = "agreement.dropped"
 # A held sentence (any sentence of the conclusion or the limitations, of a
 # record's value cell or of a capability bullet; one calling open an address or a
@@ -405,7 +405,7 @@ HELD_UNLISTED_CODE = "agreement.held_unlisted"
 # on no source): the platform adds what the ledger shows to it, in
 # the facts' own words, and records what stood. Never left as written; a sentence
 # the ledger's own lines hold, and one of a value cell or a capability bullet where
-# a row was read, is left out instead, as its question says (T-600). Also a
+# a row was read, is left out instead, as its question says. Also a
 # section 5 denial a decoded value's fact contradicts whose rewrite in the model's
 # words passed no check: the fact's clause is added, and what stood recorded.
 QUALIFIED_CODE = "agreement.qualified"
@@ -418,7 +418,7 @@ HELD_KEPT_CODE = "agreement.held_kept"
 # A held sentence whose own clause calls code not read that an entry lists,
 # which the answer left standing or rewrote still calling it not read: the
 # retry names the listing, so the model may state it in its own words, and what
-# becomes of the sentence where that answer is its last (T-600).
+# becomes of the sentence where that answer is its last.
 UNREAD_STANDING_CODE = "agreement.unread_standing"
 # A rewrite resting on a fact that states again the absence of the sentence the
 # fact contradicts, the same words on the same addresses.
@@ -437,7 +437,7 @@ ABSENCE_KEPT_CODE = "agreement.absence_kept"
 # rest on, and offers a keep on the words of each that state the same absence. Still so
 # after the retry, a closing sentence is left out and recorded (``DROPPED_CODE``), but where
 # only those two word tests refuse a quote standing whole in one sentence of a section 5
-# passage: the sentence then stands as written (``KEPT_ON_ITS_QUOTE_CODE``, T-736); a body
+# passage: the sentence then stands as written (``KEPT_ON_ITS_QUOTE_CODE``); a body
 # absence stands, recorded
 # (``HELD_KEPT_CODE``). A rewrite the round reads as keeping its sentence
 # (``repeats_sentence``) is refused as such a keep, the refusal saying that the rewrite
@@ -446,7 +446,7 @@ ABSENCE_KEPT_CODE = "agreement.absence_kept"
 # sources only those its keep is read on: of a closing sentence, the facts, section 5
 # passages and debate rounds the round holds; of a held body sentence, those and a passage
 # written without the code, never a passage shown as a source only. Where the row names
-# none, it says so, and nothing of a quote (T-895).
+# none, it says so, and nothing of a quote.
 KEEP_UNQUOTED_CODE = "agreement.keep_unquoted"
 # A sentence of the conclusion or the limitations, of a record's value cell or of a
 # capability bullet, kept on a quote that stands whole, in whole words, in one sentence of a
@@ -454,27 +454,27 @@ KEEP_UNQUOTED_CODE = "agreement.keep_unquoted"
 # only on the words of what the sentence denies something of (the words before its negation,
 # what a denied item is), still so after the retry: the composer's sentence stands as written,
 # recorded with the source and the quote, and counted (``kept_on_quote``); the source's
-# sentence is not moved (T-736). A quote no one sentence of a section 5 passage it names holds
+# sentence is not moved. A quote no one sentence of a section 5 passage it names holds
 # (one running across two, one standing only in a fact or a debate round, which the report
 # does not print), or one whose sentence the round itself leaves out or changes, leaves the
 # sentence out as before (``DROPPED_CODE``). Every report printing such a sentence prints the
 # platform's mark beside it (``KEPT_ON_ITS_QUOTE_MARK``), drawn from this record when the
 # report is rendered; a passage the report prints in which two different sentences answer this
-# record ends in one note naming neither (``KEPT_IN_PASSAGE_NOTE``) (T-881).
+# record ends in one note naming neither (``KEPT_IN_PASSAGE_NOTE``).
 KEPT_ON_ITS_QUOTE_CODE = "agreement.kept_on_its_quote"
 # A row of the answer the row schema accepts, naming a passage no list of the question
 # writes, whose copy exactly one passage a row may answer holds, each of its sentences once
 # there and none of them in another passage: placed there by its text, checked and ended as
 # any row naming that passage, and recorded with the passage it named and its sentence. A copy
 # a sentence of which stands in two passages, in none, or twice in one leaves the row refused
-# as naming an unknown passage (``UNKNOWN_PASSAGE_CODE``) (T-736).
+# as naming an unknown passage (``UNKNOWN_PASSAGE_CODE``).
 PLACED_BY_SENTENCE_CODE = "agreement.placed_by_sentence"
 # A sentence, or a rewrite, giving failed calls a number the ledger's count
 # does not.
 FAILURE_COUNT_CODE = "agreement.failure_count"
 # A sentence the answer left out on a passage of the judge's decision, the one end a row naming
 # one may give, whatever else it names: recorded with the row's sources, the reason and the
-# sentence whole, and counted where it is left out as a ``DROPPED_CODE`` sentence is (T-717).
+# sentence whole, and counted where it is left out as a ``DROPPED_CODE`` sentence is.
 JUDGE_LEFT_OUT_CODE = "agreement.judge_left_out"
 # The records of a sentence the round left out, which the analyst report counts.
 LEFT_OUT_CODES = frozenset({DROPPED_CODE, JUDGE_LEFT_OUT_CODE})
@@ -488,13 +488,13 @@ SECTION_5 = "section 5"
 FACT = "fact"
 DEBATE = "debate"
 # The judge's decision as the run recorded it (``reporting.judge_decision``): a source of
-# every passage the round may rewrite, section 5 included (T-717).
+# every passage the round may rewrite, section 5 included.
 JUDGE = "judge"
 
 # The fields of each record that hold the report model's sentences, which a
 # rewrite may replace, and the fields that hold a value in a record's cell (a
 # cipher's name, a channel's protocol), each answered whole as a closing passage is,
-# and printed "-" where no answer passes (T-600). A host identifier's value or a
+# and printed "-" where no answer passes. A host identifier's value or a
 # channel's endpoint is the indicator itself and is not shown at all.
 _PROSE_FIELDS: dict[type[BaseModel], tuple[str, ...]] = {
     KeyFinding: ("text",),

@@ -116,7 +116,7 @@ the shipped ones and before `COMPOSE_FILE_EXTRA`'s:
   [Deployment](/docs/deployment/).
 - `docker/docker-compose.dev-polling.yml` makes the stack reload by polling.
   Docker Desktop delivers no change notification inside the containers for an
-  edit made on the host, so the API's and the worker's watchers
+  edit made on the host, so the API's and both workers' watchers
   (`WATCHFILES_FORCE_POLLING`, `WATCHFILES_POLL_DELAY_MS`) and `next dev`
   (`WATCHPACK_POLLING`) look for changed files once a second. The API's reload
   watches `src/` and `apps/api/` only. `MALSPARK_WATCH_POLL_MS`, which the

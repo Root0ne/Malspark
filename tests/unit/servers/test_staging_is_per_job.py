@@ -1409,9 +1409,16 @@ class TestARunWithNoJobIdEndsLikeOne:
             ending.append(how_it_ends)
             with pytest.raises((typer.Exit, KeyboardInterrupt)):
                 # Called as a function, an option not named here holds the
-                # framework's own marker; the launch arguments are checked as
-                # text, so the call states that none were given.
-                cli.analyze(file_hash="a" * 64, mock=True, launch_arguments=None)
+                # framework's own marker; those checked before the run are
+                # stated as not given.
+                cli.analyze(
+                    file_hash="a" * 64,
+                    mock=True,
+                    launch_arguments=None,
+                    max_iterations=None,
+                    output=None,
+                    report=None,
+                )
 
         assert len(released) == 2, "both ways out released the run"
         for app in made:

@@ -502,6 +502,31 @@ class TestTheExtraction:
         assert not old.exists() and busy.is_dir()
         unblob._writing.discard(busy_id)
 
+    @pytest.mark.posix
+    @pytest.mark.skipif(
+        not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root deletes in any directory"
+    )
+    def test_an_extraction_with_read_only_directories_is_swept(
+        self, carve: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        run_id, top = unblob.new_run_directory()
+        unblob._writing.discard(run_id)
+        deep = top / "image" / "etc"
+        deep.mkdir(parents=True)
+        (deep / "passwd").write_bytes(b"x")
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        outside.chmod(0o555)
+        (top / "image" / "link").symlink_to(outside)
+        (deep.parent / "shut").mkdir(mode=0o000)
+        deep.chmod(0o555)
+        deep.parent.chmod(0o555)
+        monkeypatch.setenv(unblob.KEEP_ENV, "60")
+        unblob.sweep(now=time.time() + 120)
+        assert not top.exists()
+        # What a link in it points at is somebody else's.
+        assert stat.S_IMODE(outside.stat().st_mode) == 0o555
+
     def test_a_run_without_room_removes_the_oldest_finished_runs_first(
         self, carve: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

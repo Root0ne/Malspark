@@ -75,9 +75,12 @@ to start without it. For YARA-X, put your rule files under
 
 <Step>
 
-Start it: `docker compose -f docker/docker-compose.yml up -d yarax-mcp
-yarax-port` (or the `oletools-` or `webcrack-` pair). The first start builds
-the image.
+Start the stack again: `make docker-up` (`make dev-up` for the development
+stack), or without make `uv run --no-project python
+scripts/dev/malspark_dev.py docker-up` (or `up`). It starts the server and its relay
+beside what already runs, under the user id that owns the worker's sample
+copies, which it reads through a read-only mount. The first start builds the
+image.
 
 </Step>
 
@@ -110,8 +113,8 @@ ceiling with swap pinned to it (`YARAX_MEM_LIMIT`, `OLETOOLS_MEM_LIMIT`,
 `WEBCRACK_MEM_LIMIT`, 2g each), and an internal network of its own shared
 only with the API and the worker, published by a bare relay. `yarax-mcp`
 mounts the rule directory read-only besides. Each report runs as a program of
-its own, in a process group of its own, so `TOOL_TIMEOUT_SECONDS` and a call
-the platform gave up on kill it with every process it started.
+its own, in a process group of its own, so `TOOL_TIMEOUT_SECONDS` (unset: no
+bound of its own) and a call the platform gave up on kill it with that group.
 
 ## What their tools declare
 

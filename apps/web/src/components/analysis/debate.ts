@@ -312,7 +312,7 @@ export function roundGist(round: DebateRound): string {
 const ENDINGS: Record<string, string> = {
   consensus: "The analysts reached consensus",
   convergence: "The analysts' confidence stopped moving between rounds, so the debate closed without full agreement",
-  converged: "The analysts' confidence stopped moving between rounds, so the debate closed without full agreement",
+  converged: "Every revision of the last round repeated the answer already in force, so the debate closed",
   hard_limit: "The debate reached its round limit",
   mediation_failed: "A mediation round failed, so the debate did not run to its end",
   not_mediated: "The last mediator wrote no answer, so the round was not mediated",

@@ -75,8 +75,8 @@ decide.
    confidence then cites what both cite, an entry cited for an absence still under
    `NOT IN:` unless the other cites it for what is there; where one states this
    and the other denies only in its words, the two are not joined and both
-   stay). A benign control run had published thirteen techniques from such
-   claims. **A claim citing only failed calls** is flagged the same way once
+   stay).
+   **A claim citing only failed calls** is flagged the same way once
    the run's ledger is known (the judge node,
    `validation.mark_claims_citing_only_failed_calls`): every reference its
    evidence names is an entry id and every entry it cites is a call the
@@ -456,13 +456,11 @@ decide.
    build on a thread and go without. The index never substitutes an id.
 
    Whether that ranking may also *question* a claim is
-   `validation.weak_alignment`, and it is false. The end-to-end audit measured
-   the cost of the check as it stood: the index is domain-blind, so a claim
-   about a Windows PE was answered with Mobile and ICS candidates (`T1406`,
-   `T1471` for `T1027`; `T0885`, `T0874`, `T1639` for `T1071.001`), and it
-   scores a *correct* id near zero often enough that 81 of 92 corrections in
-   one run, 16 of 19 in another and 33 of 33 in a third were of this kind —
-   each batch a full extra model turn. With the setting on, a claim is
+   `validation.weak_alignment`, and it is false. The index is domain-blind, so
+   it can rank Mobile and ICS candidates for a claim about a Windows PE
+   (`T1406`, `T1471` for `T1027`; `T0885`, `T0874`, `T1639` for `T1071.001`),
+   it often scores a *correct* id near zero, and each batch of questions costs
+   a full extra model turn. With the setting on, a claim is
    questioned only when all four hold: the claimed id scores under
    `validation.alignment_threshold` (0.05); the index did not rank the claimed
    id itself among its in-scope candidates (wherever it ranked it, it did not
@@ -471,8 +469,8 @@ decide.
    claimed id's score by `validation.alignment_margin` (0.20). At most one
    weak-alignment batch is sent per agent turn.
 
-   Measured on the audit's own recordings (188 corrections, 105 distinct
-   rankings, replayed in `tests/fixtures/attck_alignment_recorded.json`): of the 36 rankings whose claimed id the audit read as right for its sample — `T1027`, `T1071.001`, `T1055`, `T1547.001` and the ELF ids this corpus holds rankings for — the rule questions none. Of the other 69 it questions 5, each naming a candidate from the sample's own domain and another tactic that beats the claim by the margin.
+   Measured on recorded rankings (188 corrections, 105 distinct
+   rankings, replayed in `tests/fixtures/attck_alignment_recorded.json`): of the 36 rankings whose claimed id is right for its sample — `T1027`, `T1071.001`, `T1055`, `T1547.001` and the ELF ids this corpus holds rankings for — the rule questions none. Of the other 69 it questions 5, each naming a candidate from the sample's own domain and another tactic that beats the claim by the margin.
 
    The "not ranked" conjunct cannot be measured on those recordings, since none of the 105 rankings contains the claimed id. The fixture carries 105 derived rows
    for it, each a recorded ranking with the claimed id put back at the gate
@@ -548,11 +546,10 @@ bundle. An answer that stops at the budget is told so — `verdict.cut_at_output
 with the cap, the answer's characters, the objects it began by type and its
 indented lines, the length it was cut at as the bound the next answer stays
 under and the kind of object it began most of, asking for the compact bundle —
-rather than that it was not JSON, which made a judge whose bundle was too large
-write the same bundle again. The retry is the first prompt and that question:
-the cut answer is described, not sent back. Sent back, it made the retry's
-prompt larger by exactly the cap, and at temperature 0 a benign control's judge
-answered with a response one byte shorter than the one it was asked about. When the retry is still not a bundle, the fallback reads the
+rather than that it was not JSON, which would have a judge whose bundle is too
+large write the same bundle again. The retry is the first prompt and that question:
+the cut answer is described, not sent back, since sending it back would make the
+retry's prompt larger by exactly the cap. When the retry is still not a bundle, the fallback reads the
 `x_malspark_assessment` object the answer wrote whole, if it did, through the
 reader a whole answer goes through and `JudgeAssessment`, and keeps it only
 when its verdict is one of the three words. The run then publishes that
@@ -1156,8 +1153,8 @@ turn, each once, and what the analyst answers stands.
     exits they hold and how many no claim names, the lines a question lists,
     and whether the turn asked them. The reader runs in time linear in the
     listing.
-  - *Why.* A reverser had decompiled two routines holding half of what the
-    analysis needed and described neither.
+  - *Why.* A routine an analyst decompiled and describes nowhere is work the
+    report cannot use.
 - **Functions not read** (`isr.callees_not_read`, `agents/callees_question.py`).
   - *Which functions.* Every routine a listing of the analyst holds counts,
     whether or not a claim names it; a listing at an address inside a
@@ -1388,8 +1385,7 @@ from an earlier chunk (`earlier_chunk_answer`); an entry whose result the run
 did not keep whole (the byte budget blanked it) is served once more, as a
 failure is, and the block marks it so ("result not kept; may be made once
 more"). A recorded result that was shortened when first answered carries the
-same shortening notice. A reverser's second chunk, told only where the result was, asked 24
-calls for 3 new entries and ended at its repeat stop. That first answer is not counted toward
+same shortening notice. That first answer is not counted toward
 the loop's repeat stop, since the model has not been told in this conversation;
 asking again after it counts as any repeat does. A failed earlier call is served
 once more, as any retry after a failure is. A replayed conversation keeps the

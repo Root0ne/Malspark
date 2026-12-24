@@ -320,8 +320,31 @@ def _runs(root: Path) -> list[tuple[float, str]]:
     return sorted(found)
 
 
+def _open_directories(top: bytes) -> None:
+    """Give every directory under ``top`` its owner's rights back, from the top down.
+
+    An image's directories keep the modes they had in it, and in one without
+    the write bit nothing can be deleted by an unprivileged owner. By bytes,
+    and no link is followed.
+    """
+    pending = [top]
+    while pending:
+        here = pending.pop()
+        with contextlib.suppress(OSError):
+            # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions — owner-only directory  # noqa: E501
+            os.chmod(here, 0o700)
+            with os.scandir(here) as entries:
+                pending += [e.path for e in entries if e.is_dir(follow_symlinks=False)]
+
+
 def _remove(root: Path, run_id: str) -> None:
-    shutil.rmtree(root / run_id, ignore_errors=True)
+    where = root / run_id
+    shutil.rmtree(where, ignore_errors=True)
+    if where.exists():
+        _open_directories(os.fsencode(where))
+        shutil.rmtree(where, ignore_errors=True)
+    if where.exists():
+        sidecar.logger.warning("an extraction could not be removed and keeps its space: %s", run_id)
     _names.pop(run_id, None)
 
 

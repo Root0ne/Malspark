@@ -196,7 +196,7 @@ uv run malspark analyze sample_1 --mock --name test.exe
 ```
 
 It builds the core `Settings` model directly, so it reads the process
-environment (and a `.env` in the working directory) rather than the settings
+environment (and the project's `.env`, see [Command line](/docs/cli/)) rather than the settings
 store. `--ignore-earlier-runs` is the job option `ignore_earlier_runs` for a
 command-line run, and `--sandbox-launch-arguments "<arguments>"` is the job
 option `sandbox_launch_arguments`, checked the same way. The command line has no `isolated_memory` option: its runs

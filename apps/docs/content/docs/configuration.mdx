@@ -12,8 +12,7 @@ format, and how secrets are stored.
 <Callout title="Looking for a first setup">
 
 The [quick start](/docs/getting-started/) walks the settings a first run needs.
-This page is the full reference: every group, every setting and every rule
-behind them.
+This page is the reference for the settings and the rules behind them.
 
 </Callout>
 
@@ -55,13 +54,13 @@ same contract in short form.
 | `JWT_PREVIOUS_KEY_ID` | no | `v0` | |
 | `JWT_PREVIOUS_SECRET_NOT_AFTER` | no | — | ISO-8601 moment (UTC when it carries no offset) after which a token signed with the previous secret is refused. Unset means the window has no end, which the startup check warns about at every start; a value that does not read as a moment is refused at startup. |
 | `APP_NAME` | no | `Malspark` | |
-| `APP_VERSION` | no | `0.1.0` | |
+| `APP_VERSION` | no | the installed package's version | The version `/health`, the system status and the OpenAPI document report. |
 | `DEBUG` | no | `false` | Also enables `/docs`, `/redoc` and `/openapi.json`. |
 | `SQL_ECHO` | no | `false` | Independent of `DEBUG`. |
 | `CORS_ORIGINS` | no | `["http://localhost:3000","http://127.0.0.1:3000"]` | JSON list. |
 | `CORS_ALLOW_METHODS` | no | `GET, POST, PUT, PATCH, DELETE, OPTIONS` | JSON list. |
 | `CORS_ALLOW_HEADERS` | no | `Authorization, Content-Type, X-Correlation-Id, X-API-Key` | JSON list. |
-| `COOKIE_SECURE` | no | inverse of `DEBUG` | `Secure` flag on the refresh cookie. |
+| `COOKIE_SECURE` | no | inverse of `DEBUG`; `false` in the compose stack | `Secure` flag on the refresh cookie. The compose stack serves plain HTTP on loopback; set it to `true` in `docker/.env` where the console and the API are served over HTTPS. |
 | `AUTH_DISABLED` | no | `false` | Local development only; refused when `DEBUG` is false. |
 | `AUTH_DISABLED_USER_ID` / `_EMAIL` / `_FULL_NAME` | no | seeded dev admin | Only read when the bypass is on. |
 | `SAMPLES_DIR` | no | `data/samples` | Host directory the worker copies each job's sample under, one subdirectory per server that needs a copy. A containerised server mounts it at its declared `sample_mount`. |
@@ -91,8 +90,9 @@ environment may carry ([Which directories a sidecar may read](#which-directories
 says how that is held).
 
 One warning does not block startup: `COOKIE_SECURE` false outside debug, which
-means the refresh cookie crosses the wire unencrypted unless a trusted proxy
-terminates TLS.
+means a browser sends the refresh cookie over plain HTTP too. The compose stack
+as shipped starts with it; set `COOKIE_SECURE=true` where the console and the
+API are served over HTTPS.
 
 Outside Compose, keep these in the gitignored `bootstrap.env` at the repository
 root. `make dev-up`, `make dev-down`, `make dev-logs` and `make migrate` source
@@ -1609,8 +1609,8 @@ was sent* (every model client stamps its answers with that time), from
 
 then a `prices` row of the vendored model table
 (`data/model_context_windows_v1.json`), which carries DeepSeek's documented
-prices for `deepseek-flash` and `deepseek-v4-pro` and Anthropic's for
-`claude-sonnet-5-6` and `claude-haiku-5-5`, each with the page it is
+prices for `deepseek-flash`, `deepseek-v4-flash` and `deepseek-v4-pro` and
+Anthropic's for `claude-sonnet-5-6` and `claude-haiku-5-5`, each with the page they are
 documented on — data, not a limit. A row's own figures are its price outside
 every window; a window is a span of the day in UTC (its start in it, its end
 not; a window whose end is before its start runs past midnight), on the
@@ -2201,8 +2201,9 @@ the memory limit about 2g above the heap: Ghidra's database is memory-mapped
 and its direct buffers live outside the heap. A host short of memory runs it
 with `GHIDRA_JAVA_OPTS="-Xmx2g -XX:+UseG1GC"` and `GHIDRA_MEM_LIMIT=4g`, and
 `GHIDRA_RESTART=no` keeps a stopped container stopped across a reboot, for a
-host that starts Ghidra only for the runs that need it
-(`docker compose -f docker/docker-compose.yml up -d ghidra-mcp`, then `stop`).
+host that starts Ghidra only for the runs that need it: `make docker-up`
+creates the container, and `docker compose -f docker/docker-compose.yml stop
+ghidra-mcp` and `start ghidra-mcp` stop and start that same one.
 A binary larger than the lighter heap can analyse fails its Ghidra calls
 rather than the host.
 

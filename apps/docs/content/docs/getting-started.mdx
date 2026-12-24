@@ -174,7 +174,10 @@ guides you need:
 
 - **Connect a language model.** Provider, endpoint and key. A local
   OpenAI-compatible server is reached from the containers at
-  `http://host.docker.internal:8080/v1`. See [LLM providers](/docs/providers/).
+  `http://host.docker.internal:8080/v1`, and has to listen on an address they
+  reach, not on `127.0.0.1` alone. For llama.cpp, also set `compat` to
+  `llama_cpp`; see [Local llama.cpp](/docs/providers/llama-cpp/) and
+  [LLM providers](/docs/providers/).
 - **Choose a static analyser.** For the bundled container, the Ghidra URL is
   `http://ghidra-mcp:8089` with your `GHIDRA_MCP_AUTH_TOKEN`.
 - **Connect a sandbox.** CAPEv2, Hatching Triage, any REST sandbox, an uploaded

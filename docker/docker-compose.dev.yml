@@ -28,8 +28,8 @@ services:
       NODE_ENV: development
       NEXT_TELEMETRY_DISABLED: "1"
       # Baked at build time in production; supplied at runtime here.
-      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
-      NEXT_PUBLIC_WS_URL: ${NEXT_PUBLIC_WS_URL:-ws://localhost:8000}
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:${API_PORT:-8000}}
+      NEXT_PUBLIC_WS_URL: ${NEXT_PUBLIC_WS_URL:-ws://localhost:${API_PORT:-8000}}
       # Defaults to SECURE, exactly as in production. Set it to "true" in .env
       # only if you want the local stack unauthenticated — it disables auth for
       # every visitor, which is why the production build refuses to assume it.
@@ -68,3 +68,15 @@ services:
       # A reload mid-analysis kills the run, so keep the probe verbose here —
       # it is the only trace of what the process was doing when it went.
       MALSPARK_MEMPROBE: ${MALSPARK_MEMPROBE:-basic}
+
+  # Reloaded as the worker is: it runs the same source.
+  enrichment-worker:
+    command: >
+      uv run watchfiles
+      "arq app.worker.enrich_worker.EnrichmentWorkerSettings"
+      /app/src /app/apps/api
+    volumes:
+      - ../src:/app/src
+      - ../apps:/app/apps
+      - ../tests:/app/tests
+      - ../services:/app/services

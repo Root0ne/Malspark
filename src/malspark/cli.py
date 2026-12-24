@@ -6,16 +6,20 @@ It does not mutate global settings or know about internal architecture.
 
 import asyncio
 import json
+import os
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import typer
+from pydantic import ValidationError
 
+from malspark.agents.composition import limit_every_debate
 from malspark.analysis.run_summary import NEGOTIATION_CONFIDENCE_LABEL, NOT_APPLICABLE_SENTENCE
 from malspark.app import MalsparkApp
-from malspark.core.config import Settings
+from malspark.core.config import Settings, install_settings
 from malspark.core.logger import logger
 from malspark.core.plugins import id_refusal, install_allow_list, load_allowed, shipped_ids
+from malspark.llm.provider_base import role_block_problem
 from malspark.memory.long_term_memory import MemoryStore
 from malspark.providers.submission import launch_arguments_problem
 
@@ -36,6 +40,52 @@ def _settings() -> Settings:
     install_allow_list(allowed)
     load_allowed(allowed)
     return Settings()
+
+
+def _settings_with(config: Settings, provider: str | None, max_iterations: int | None) -> Settings:
+    """``config`` built again with the options the operator gave, so every check sees them.
+
+    An option replaces its one value over the environment's; a team's debate
+    stages, which copy the round limit when the settings are built, then hold
+    the given one, as they do for a job.
+    """
+    given: dict[str, Any] = {}
+    if provider is not None:
+        given["llm"] = {"provider": provider}
+    if max_iterations is not None:
+        given["negotiation"] = {"max_iterations": max_iterations}
+    if not given:
+        return config
+    try:
+        config = Settings(**given)
+    except ValidationError as exc:
+        # The refusals' own words, never the values they were given.
+        said = "; ".join(str(error["msg"]) for error in exc.errors(include_input=False))
+        raise typer.BadParameter(f"the settings refuse it: {said}") from None
+    if provider is not None:
+        problem = role_block_problem(config)
+        if problem:
+            raise typer.BadParameter(problem, param_hint="--provider")
+    if max_iterations is not None:
+        limit_every_debate(config)
+    return config
+
+
+def _refuse_unwritable(path: str | None, option: str) -> None:
+    """Refuse a file the run could not write, before the run is paid for; empty asks for none."""
+    if not path:
+        return
+    target = Path(path)
+    folder = target.parent
+    problem = ""
+    if target.is_dir():
+        problem = f"{path} is a directory"
+    elif not folder.is_dir():
+        problem = f"the directory {folder} does not exist"
+    elif not os.access(target if target.exists() else folder, os.W_OK):
+        problem = f"{path} cannot be written"
+    if problem:
+        raise typer.BadParameter(problem, param_hint=option)
 
 
 @app.command()
@@ -101,15 +151,23 @@ def analyze(
         if refused:
             known = ", ".join(shipped_ids("llm"))
             raise typer.BadParameter(f"provider must be one of {known}; {refused}")
-        config.llm.provider = cast(Any, provider)
-    if max_iterations is not None:
-        config.negotiation.max_iterations = max_iterations
+    config = _settings_with(config, None if mock else provider, max_iterations)
     if launch_arguments is not None:
         # The job's own check (``providers.submission``), so the command and
         # the API refuse the same values.
         problem = launch_arguments_problem(launch_arguments)
         if problem:
             raise typer.BadParameter(problem, param_hint="--sandbox-launch-arguments")
+    _refuse_unwritable(output, "--output")
+    _refuse_unwritable(report, "--report")
+    if report and config.reporting.enabled:
+        # The evidence bundle the report links to is written beside it.
+        from malspark.reporting.renderers.layout import BUNDLE_HTML, BUNDLE_JSON
+
+        for name in (BUNDLE_HTML, BUNDLE_JSON):
+            _refuse_unwritable(str(Path(report).parent / name), "--report")
+    # What reads ``get_settings()`` below the application reads these too.
+    install_settings(config)
 
     # Create and run. The ``finally`` covers the whole of it — a completed
     # run, a failed one and an interrupted one alike — because what the run
@@ -163,8 +221,9 @@ def analyze(
         _print_run_summary_inline(run_summary_dict)
 
     # Write full Markdown report to disk
+    written = True
     if report:
-        _write_markdown_report(result, report)
+        written = _write_markdown_report(result, report)
 
     # Judge report
     judge_report = result.get("judge_report", "")
@@ -180,11 +239,18 @@ def analyze(
         stix_json = json.dumps(stix, indent=2, default=str)
         typer.echo(f"\nSTIX 2.1 Bundle:\n{stix_json}")
         if output:
-            with open(output, "w", encoding="utf-8") as f:
-                f.write(stix_json)
-            typer.echo(f"\nSTIX output written to: {output}")
+            try:
+                Path(output).write_text(stix_json, encoding="utf-8")
+                typer.echo(f"\nSTIX output written to: {output}")
+            except OSError as exc:
+                written = False
+                typer.echo(f"\nThe STIX output was not written to {output}: {exc}", err=True)
     else:
         typer.echo("\nNo STIX output generated.")
+        written = written and not output
+    if not written:
+        # A script that asked for a file does not take this run for a whole one.
+        raise typer.Exit(code=1)
 
 
 def _print_run_summary_inline(run_summary_dict: dict) -> None:
@@ -253,15 +319,16 @@ def _print_run_summary_inline(run_summary_dict: dict) -> None:
             )
 
 
-def _write_report_products(result: dict, report_path: Path) -> bool:
+def _write_report_products(result: dict, report_path: Path) -> bool | None:
     """The report and its evidence bundle, rendered from the result's report document.
 
-    ``False`` when the result holds no report document that validates, or a
-    file could not be written; the caller then writes what the pipeline left.
+    ``None`` when the result holds no report document, ``False`` when one does
+    not validate or a file could not be written; the caller then writes what
+    the pipeline left.
     """
     document = result.get("malware_report")
     if not isinstance(document, dict):
-        return False
+        return None
     from malspark.reporting.models import MalwareReport, key_ordered
     from malspark.reporting.renderers import HtmlRenderer, MarkdownRenderer
     from malspark.reporting.renderers.bundle import bundle_json
@@ -280,6 +347,7 @@ def _write_report_products(result: dict, report_path: Path) -> bool:
             path.write_text(text, encoding="utf-8")
     except Exception as exc:  # noqa: BLE001 — the pipeline's own Markdown is written instead
         logger.warning(f"Failed to write the report and its evidence bundle: {exc}")
+        typer.echo(f"\nThe report and its evidence bundle were not written: {exc}", err=True)
         return False
     typer.echo(
         f"\nMalwareReport markdown written to: {report_path} "
@@ -288,8 +356,8 @@ def _write_report_products(result: dict, report_path: Path) -> bool:
     return True
 
 
-def _write_markdown_report(result: dict, report_path: str) -> None:
-    """Write the Markdown report to disk.
+def _write_markdown_report(result: dict, report_path: str) -> bool:
+    """Write the Markdown report to disk. Whether all of it was written.
 
     Prefers the comprehensive ``MalwareReport`` rendering that the
     ``report`` pipeline node leaves in ``result["malware_report_markdown"]``
@@ -304,21 +372,25 @@ def _write_markdown_report(result: dict, report_path: str) -> None:
     payload is absent — happens when ``MALSPARK_REPORTING__ENABLED=false``
     flips the pipeline back to the legacy ``judge → END`` edge.
     """
-    if _write_report_products(result, Path(report_path)):
-        return
+    products = _write_report_products(result, Path(report_path))
+    if products:
+        return True
     new_markdown = result.get("malware_report_markdown")
     if isinstance(new_markdown, str) and new_markdown.strip():
         try:
             Path(report_path).write_text(new_markdown, encoding="utf-8")
             typer.echo(f"\nMalwareReport markdown written to: {report_path}")
-            return
+            # Without the evidence bundle its links name where that failed.
+            return products is None
         except OSError as exc:
             logger.warning(f"Failed to write malware_report_markdown: {exc}")
+            typer.echo(f"\nThe report was not written to {report_path}: {exc}", err=True)
+            products = False
 
     run_summary_dict = result.get("run_summary")
     if not run_summary_dict:
         typer.echo("\nNo run summary available to write.")
-        return
+        return False
 
     try:
         from malspark.analysis.run_summary import (
@@ -389,9 +461,12 @@ def _write_markdown_report(result: dict, report_path: str) -> None:
 
         Path(report_path).write_text(summary.to_markdown(), encoding="utf-8")
         typer.echo(f"\nLegacy run-summary report written to: {report_path}")
+        return products is None
 
     except Exception as e:
         logger.warning(f"Failed to write report: {e}")
+        typer.echo(f"\nThe report was not written to {report_path}: {e}", err=True)
+        return False
 
 
 def _release(malspark_app: MalsparkApp | None) -> None:

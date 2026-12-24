@@ -249,18 +249,19 @@ prompt cache (`cached_input_tokens`, from the client's `cache_read` or
 DeepSeek's `prompt_cache_hit_tokens`) and the output spent reasoning
 (`reasoning_tokens`). Each is part of the input or output count, not added to
 it, carries the number of calls that reported it, and is absent where no call
-did. A cost the provider reports in its answer is used as it is; any other call
-is priced from `core.llm.model_prices`, then from the vendored model table's
-documented prices (see *The spend ceiling* in the
+did. A cost in the ledger is one the provider reported, never one worked out
+from a price. The job's spend ceiling counts apart: it takes a reported cost as
+it is and prices any other call from `core.llm.model_prices`, then from the
+vendored model table's documented prices (see *The spend ceiling* in the
 [configuration reference](/docs/configuration/)). A model neither names has no
 price.
 
 **A tool server that keeps failing.** Each tool server the job's registry
 attaches — the built-in sidecars and every operator-configured server — has one
 guard (`malspark.providers.server_guard`), shared by every handle the registry
-opens for it. The Ghidra static provider and the CAPE sandbox provider build
-their own toolkits outside the registry and are not guarded; bringing them
-under it is a recorded follow-up. `core.mcp.breaker.failures_to_open` calls in a row the server
+opens for it. The Ghidra static provider and the CAPE sandbox provider open
+their servers outside the registry, and each holds one guard of its own for the
+job. A Ghidra launched over stdio is the exception: its calls pass no guard. `core.mcp.breaker.failures_to_open` calls in a row the server
 did not answer — a timeout, a refused connection, the server's process gone, or
 a call that did not finish within its caller's budget — rest the server
 for `core.mcp.breaker.cooldown_seconds`. A call made while it rests is not

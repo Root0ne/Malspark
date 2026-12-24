@@ -277,7 +277,7 @@ class TokenUsageMetrics:
     Their tokens are not in the sums and are not estimated: a sum is what the
     providers reported, and the calls that reported nothing are said to have
     reported nothing. ``cost`` is present only where a provider reported one,
-    over ``cost_calls`` calls; there is no price table. ``cached_input_tokens``
+    over ``cost_calls`` calls, never worked out from a price. ``cached_input_tokens``
     (the part of the input read from the provider's prompt cache),
     ``cache_write_input_tokens`` (the part written to it) and
     ``reasoning_tokens`` (the part of the output spent reasoning) are present

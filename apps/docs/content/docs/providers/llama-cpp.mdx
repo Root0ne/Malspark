@@ -31,8 +31,13 @@ core.llm.provider             = openai
 core.llm.openai.base_url      = http://host.docker.internal:8080/v1
 core.llm.openai.expert_model  = <the model name the server serves>
 core.llm.openai.judge_model   = <the model name the server serves>
-core.llm.openai.compat        = auto
+core.llm.openai.compat        = llama_cpp
 ```
+
+A container cannot reach a server that listens on `127.0.0.1` of the host on
+Linux: start it with `--host 0.0.0.0`, or with the address of Docker's bridge.
+A server on `0.0.0.0` also answers other machines, so block its port from them
+or start it with an `--api-key`.
 
 </Tab>
 
@@ -40,8 +45,9 @@ core.llm.openai.compat        = auto
 
 `api_key` is needed only if the server was started with one. Under `compat =
 auto`, a loopback, link-local, `.local` or private host is taken to be
-llama.cpp; a local server reached through a public name needs `compat =
-llama_cpp` set explicitly.
+llama.cpp; a server reached through any other name, `host.docker.internal`
+and a compose service's name among them, needs `compat = llama_cpp` set
+explicitly.
 
 ## What a llama.cpp endpoint is sent
 

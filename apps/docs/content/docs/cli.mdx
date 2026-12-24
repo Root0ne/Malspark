@@ -16,8 +16,9 @@ uv run malspark --help
 ## Where it reads its settings
 
 The command line builds the settings model directly. It reads the process
-environment and a `.env` file at the project root, not the settings store the
-console edits. Nested settings use a double underscore:
+environment and a `.env` file, not the settings store the console edits. The
+file is the first `.env` found from the package's own folder up to the project
+root, else the one in the working directory. Nested settings use a double underscore:
 
 ```bash
 export LLM__PROVIDER=anthropic
@@ -41,7 +42,8 @@ uv run malspark analyze <sha256> --sample ./sample.dll --report report.md --outp
 | `--name`, `-n` | A readable file name for the report. |
 | `--sample`, `-s` | The path of the sample file, for sandbox submission. |
 | `--provider`, `-p` | A registered LLM provider's name, in place of the configured one. |
-| `--max-iterations`, `-i` | The debate's round limit, in place of `negotiation.max_iterations`. |
+| `--sandbox-launch-arguments` | The arguments the sandbox starts the sample with, as one quoted value: the job option [`sandbox_launch_arguments`](/docs/usage/running-an-analysis/), checked the same way. |
+| `--max-iterations`, `-i` | The round limit of every debate in the active team, in place of `negotiation.max_iterations` and of a debate stage's own limit. |
 | `--mock`, `-m` | Run without real model calls. |
 | `--output`, `-o` | Write the STIX 2.1 bundle to this file. |
 | `--report`, `-r` | Write the Markdown report to this file. |
@@ -49,7 +51,9 @@ uv run malspark analyze <sha256> --sample ./sample.dll --report report.md --outp
 
 The command prints the verdict, the number of debate rounds, whether
 consensus was reached, a short run summary and the STIX bundle. It exits with
-code 1 when the pipeline fails.
+code 1 when the pipeline fails, or when a file it was asked for was not written.
+A path for `--output` or `--report` that cannot be written is refused before the
+run starts.
 
 A run from the command line has no account, so it uses the unscoped memory.
 There is no `isolated_memory` option.

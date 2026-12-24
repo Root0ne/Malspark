@@ -618,6 +618,32 @@ class TestTheScriptScan:
         assert data[vbscript["start"] : vbscript["end"]] == b"MsgBox 1"
         assert vbscript["language"] == "text/vbscript"
 
+    @pytest.mark.parametrize(
+        ("codec", "mark"), [("utf-16-le", b"\xff\xfe"), ("utf-16-be", b"\xfe\xff")]
+    )
+    def test_a_file_with_a_utf_16_mark_is_read_as_utf_16(
+        self, tmp_path: Path, codec: str, mark: bytes
+    ) -> None:
+        # A letter whose lower case is longer than it, before the block.
+        markup = '<html><p>\u0130</p><SCRIPT Language="JScript">var s = "\u011f";</Script></html>'
+        hta, js = tmp_path / "a.hta", tmp_path / "a.js"
+        hta.write_bytes(mark + markup.encode(codec))
+        (row,) = _scan(hta)["rows"]
+        assert (row["language"], row["source"]) == ("jscript", 'var s = "\u011f";')
+        data = hta.read_bytes()
+        assert data[row["start"] : row["end"]].decode(codec) == row["source"]
+        # A plain script, its last byte cut off.
+        js.write_bytes(mark + 'run("\u011f");'.encode(codec) + b"\x0a")
+        (row,) = _scan(js)["rows"]
+        assert row["source"] == 'run("\u011f");'
+        assert (row["start"], row["end"]) == (0, js.stat().st_size)
+
+    def test_a_utf_16_file_is_scanned_in_linear_time(self, tmp_path: Path) -> None:
+        many = tmp_path / "open.hta"
+        many.write_bytes(b"\xff\xfe" + ("<html>" + "<script>a" * 120_000).encode("utf-16-le"))
+        held = _scan(many)
+        assert held["ms"] < 1000 and len(held["rows"]) == 1
+
     def test_a_wsf_blocks_cdata_is_read_past(self, tmp_path: Path) -> None:
         wsf = tmp_path / "a.wsf"
         wsf.write_bytes(b'<job><script language="JScript">\n <![CDATA[ x = 1; ]]>\n</script></job>')

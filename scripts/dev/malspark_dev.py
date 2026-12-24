@@ -38,6 +38,7 @@ import argparse
 import base64
 import contextlib
 import hashlib
+import ipaddress
 import itertools
 import os
 import platform
@@ -227,11 +228,16 @@ CORPORA = ("data/sigma_rules", "data/capa-rules", "data/capa-signatures")
 
 @dataclass(frozen=True)
 class Step:
-    """One command: its arguments, where it runs, and the variables it is given."""
+    """One command: its arguments, where it runs, and the variables it is given.
+
+    ``without`` names the variables of the environment it is not handed, so
+    that compose reads docker/.env's own.
+    """
 
     argv: tuple[str, ...]
     cwd: Path
     env: Mapping[str, str] = field(default_factory=dict)
+    without: frozenset[str] = frozenset()
 
 
 def compose_ids(
@@ -420,14 +426,148 @@ class Context:
         return compose_ids(environ, docker_env, self.getuid, self.getgid)
 
 
-def _with(ctx: Context, *, bootstrap: bool = False, ids: bool = False) -> dict[str, str]:
-    """The variables a command is given beyond the environment it starts from."""
-    added: dict[str, str] = {}
-    if bootstrap:
-        added.update(ctx.bootstrap())
+# The addresses compose hands to the containers from bootstrap.env or from a
+# shell that sourced it. The file is written for a process on the host, and
+# there a loopback address is this machine; in a container it is the container
+# itself.
+ANCHOR_ADDRESS = "AUDIT_ANCHOR_DATABASE_URL"
+CONTAINER_ADDRESSES = (ANCHOR_ADDRESS,)
+# The API and the worker refuse to start on this kind without an address, so it
+# is kept back with one.
+ANCHOR_KIND = "AUDIT_ANCHOR"
+_NEEDS_THE_ADDRESS = "database"
+
+
+def _is_loopback(host: str) -> bool:
+    """Whether a host as written is this machine's loopback. No name is looked up."""
+    name = host.lower().removesuffix(".")
+    if name == "localhost" or name.endswith(".localhost"):
+        return True
+    if name.startswith("["):
+        try:
+            address = ipaddress.IPv6Address(name.strip("[]"))
+        except ValueError:
+            return False
+        return (address.ipv4_mapped or address).is_loopback
+    try:
+        # Reads every numeric spelling a connection takes: 127.1, 2130706433.
+        return socket.inet_aton(name)[0] == 127
+    except (OSError, ValueError):
+        return False
+
+
+def _names_loopback(url: str) -> bool:
+    """Whether a URL's host is this machine's loopback, whatever its password or query holds."""
+    rest = url.partition("://")[2]
+    before_query = rest.partition("?")[0]
+    # A ``?`` ahead of the only ``@`` may begin the query or stand in the password.
+    readings = [before_query] if "@" in before_query else [before_query, rest]
+    hosts = (re.match(r"\[[^\]]*\]|[^:/?#]*", part.rpartition("@")[2]) for part in readings)
+    return any(host is not None and _is_loopback(host[0]) for host in hosts)
+
+
+def host_only(values: Mapping[str, str]) -> list[str]:
+    """The names in ``values`` that hold an address only a process on the host can use."""
+    return [name for name in CONTAINER_ADDRESSES if _names_loopback(values.get(name, ""))]
+
+
+def _needs_the_address(kind: str) -> bool:
+    return kind.strip().lower() == _NEEDS_THE_ADDRESS
+
+
+@dataclass(frozen=True)
+class Handed:
+    """What the containers are handed of bootstrap.env and of the shell, and what is kept back."""
+
+    # bootstrap.env's values, without those kept back.
+    added: Mapping[str, str]
+    # Each name kept back, with where it was given.
+    kept_back: Mapping[str, str]
+    # The shell's names among them.
+    without: frozenset[str]
+    # What compose then reads, docker/.env's values included.
+    read: Mapping[str, str]
+
+
+def handed_to_containers(ctx: Context, *, bootstrap: bool) -> Handed:
+    """bootstrap.env over the shell, without the addresses only the host can use.
+
+    A name is kept back from the source that gives it, so the one below it
+    stands: the shell's under bootstrap.env's, docker/.env's under both.
+    """
+    added = ctx.bootstrap() if bootstrap else {}
+    shell = dict(ctx.environ)
+    docker_env = read_env(ctx.root / "docker" / ".env")
+    kept_back: dict[str, str] = {}
+    without: set[str] = set()
+
+    def _read() -> dict[str, str]:
+        return {**docker_env, **shell, **added}
+
+    def _keep_back(name: str, unfit: Callable[[str], bool]) -> None:
+        if name in added and unfit(added[name]):
+            del added[name]
+            kept_back[name] = "bootstrap.env"
+        if name not in added and name in shell and unfit(shell[name]):
+            del shell[name]
+            without.add(name)
+            kept_back.setdefault(name, "the shell's environment")
+
+    for name in CONTAINER_ADDRESSES:
+        _keep_back(name, _names_loopback)
+    if ANCHOR_ADDRESS in kept_back and not _read().get(ANCHOR_ADDRESS):
+        _keep_back(ANCHOR_KIND, _needs_the_address)
+    return Handed(added, kept_back, frozenset(without), _read())
+
+
+def _without_an_anchor_address(read: Mapping[str, str]) -> str:
+    """What holds of the audit chain's anchor when the containers have no address for one."""
+    kind = read.get(ANCHOR_KIND, "").strip().lower()
+    if kind == _NEEDS_THE_ADDRESS:
+        return (
+            f"docker/.env asks for {ANCHOR_KIND}={kind} and names no address, so the API and"
+            " the worker will not start"
+        )
+    if kind and kind != "none":
+        return f"{ANCHOR_KIND}={kind} holds"
+    return "the audit chain is kept and its head is anchored nowhere outside the database"
+
+
+def warn_host_only_addresses(ctx: Context, *, bootstrap: bool = True) -> None:
+    """Say which address the containers are not handed, what then holds, and the remedy."""
+    handed = handed_to_containers(ctx, bootstrap=bootstrap)
+    where = handed.kept_back.get(ANCHOR_ADDRESS)
+    if where is None:
+        return
+    said = (
+        f"warning: {ANCHOR_ADDRESS} in {where} names this machine's loopback, which a"
+        " container cannot reach"
+    )
+    if handed.read.get(ANCHOR_ADDRESS):
+        # The file's own address beside docker/.env's is how the two are meant to be set.
+        if where != "bootstrap.env":
+            print(f"{said}, so the containers are given docker/.env's own", file=sys.stderr)
+        return
+    left_out = "it"
+    if ANCHOR_KIND in handed.kept_back:
+        left_out = f"it and without {ANCHOR_KIND}={_NEEDS_THE_ADDRESS}, which needs it"
+    print(
+        f"{said}, so the containers run without {left_out}:"
+        f" {_without_an_anchor_address(handed.read)}; set {ANCHOR_ADDRESS} in docker/.env with"
+        " the database's address there (host postgres, port 5432, for the stack's own)",
+        file=sys.stderr,
+    )
+
+
+def _compose_step(
+    ctx: Context, argv: Sequence[str], cwd: Path, *, bootstrap: bool = False, ids: bool = False
+) -> Step:
+    """A compose command with the variables it is given beyond its environment, and without some."""
+    handed = handed_to_containers(ctx, bootstrap=bootstrap)
+    added = dict(handed.added)
     if ids:
         added.update(ctx.ids({**ctx.environ, **added}))
-    return added
+    return Step(tuple(argv), cwd, added, handed.without)
 
 
 def stack_plan(command: str, ctx: Context, email: str | None = None) -> list[Step]:
@@ -438,19 +578,21 @@ def stack_plan(command: str, ctx: Context, email: str | None = None) -> list[Ste
     root = ctx.root
     plans: dict[str, Callable[[], list[Step]]] = {
         "docker-build": lambda: [Step((*prod, "build"), docker_dir)],
-        "docker-up": lambda: [Step((*prod, "up", "-d"), docker_dir, _with(ctx, ids=True))],
+        "docker-up": lambda: [_compose_step(ctx, (*prod, "up", "-d"), docker_dir, ids=True)],
         # `--profile *` so a down also stops the optional services (ghidra,
         # qdrant) whatever COMPOSE_PROFILES says now.
         "docker-down": lambda: [Step((*prod, "--profile", "*", "down"), docker_dir)],
         "docker-logs": lambda: [Step((*prod, "logs", "-f"), docker_dir)],
-        "up": lambda: [Step((*dev, "up", "-d"), root, _with(ctx, bootstrap=True, ids=True))],
-        "down": lambda: [Step((*dev, "--profile", "*", "down"), root, _with(ctx, bootstrap=True))],
-        "logs": lambda: [Step((*dev, "logs", "-f"), root, _with(ctx, bootstrap=True))],
+        "up": lambda: [_compose_step(ctx, (*dev, "up", "-d"), root, bootstrap=True, ids=True)],
+        "down": lambda: [
+            _compose_step(ctx, (*dev, "--profile", "*", "down"), root, bootstrap=True)
+        ],
+        "logs": lambda: [_compose_step(ctx, (*dev, "logs", "-f"), root, bootstrap=True)],
         "migrate": lambda: [
             Step(
                 ("uv", "run", "--directory", "apps/api", "alembic", "upgrade", "head"),
                 root,
-                _with(ctx, bootstrap=True),
+                ctx.bootstrap(),
             )
         ],
         # exec reaches the service by the compose project's name, whichever
@@ -462,8 +604,8 @@ def stack_plan(command: str, ctx: Context, email: str | None = None) -> list[Ste
             )
         ],
         "fe-rebuild": lambda: [
-            Step((*prod, "build", "frontend"), docker_dir, _with(ctx, ids=True)),
-            Step((*prod, "up", "-d", "--no-deps", "frontend"), docker_dir, _with(ctx, ids=True)),
+            _compose_step(ctx, (*prod, "build", "frontend"), docker_dir, ids=True),
+            _compose_step(ctx, (*prod, "up", "-d", "--no-deps", "frontend"), docker_dir, ids=True),
         ],
         "worker-restart": lambda: [Step(("docker", "restart", "malspark-worker"), root)],
     }
@@ -484,7 +626,14 @@ def describe(step: Step, root: Path) -> str:
         f"{key}={value}" if key in _SHOWN else key for key, value in sorted(step.env.items())
     )
     env = f" [{names}]" if names else ""
-    return f"({where}){env} {shlex.join(step.argv)}"
+    left = f" [without {' '.join(sorted(step.without))}]" if step.without else ""
+    return f"({where}){env}{left} {shlex.join(step.argv)}"
+
+
+def step_environ(step: Step, environ: Mapping[str, str]) -> dict[str, str]:
+    """The whole environment a step's command runs in."""
+    kept = {name: value for name, value in environ.items() if name not in step.without}
+    return {**kept, **step.env}
 
 
 def run_steps(steps: Sequence[Step], environ: Mapping[str, str], root: Path) -> int:
@@ -501,7 +650,7 @@ def run_steps(steps: Sequence[Step], environ: Mapping[str, str], root: Path) -> 
             done = subprocess.run(
                 [program, *step.argv[1:]],
                 cwd=step.cwd,
-                env={**environ, **step.env},
+                env=step_environ(step, environ),
                 check=False,
             )
         except KeyboardInterrupt:
@@ -561,12 +710,20 @@ class Target:
     name: str
     url: str
     ref: str
+    # The commit a tag names. A tag can be moved to other code; a tree whose tag
+    # names another commit is not checked out. Empty where the ref is a commit.
+    commit: str = ""
     # Fetched by a run that names no tree; otherwise only when named.
     default: bool = True
 
 
 TARGETS: tuple[Target, ...] = (
-    Target("ghidra-mcp", "https://github.com/bethington/ghidra-mcp.git", "v5.6.0"),
+    Target(
+        "ghidra-mcp",
+        "https://github.com/bethington/ghidra-mcp.git",
+        "v5.6.0",
+        commit="0c0299d1588f17bdb457ff8591c98c0b5eae0a68",
+    ),
     # The commit the paper pins as the inference engine. Only a host that builds
     # the local model server needs it, so it is fetched when named.
     Target("ik_llama.cpp", "https://github.com/ikawrakow/ik_llama.cpp", "eb570eb9", default=False),
@@ -580,6 +737,8 @@ TARGETS: tuple[Target, ...] = (
 # License. Fetching beats vendoring for the same reason it does above.
 SIGMA_URL = "https://github.com/SigmaHQ/sigma.git"
 SIGMA_REF = "r2026-07-01"
+# The commit that tag names, held as a Target's is.
+SIGMA_COMMIT = "552f3fee420ef232a8e5790c4fae591847e32347"
 
 # capa's rules and its library-identification signatures, for the flare-capa
 # version uv.lock pins; the flare-capa wheel carries neither. They land where
@@ -717,6 +876,16 @@ def _commit(dest: Path, ref: str) -> str:
     return done.stdout.strip() if done.returncode == 0 else ""
 
 
+def _hold_to_commit(dest: Path, name: str, ref: str, commit: str) -> None:
+    """Stop where ``ref`` names another commit in ``dest`` than the one it was pinned at."""
+    at = _commit(dest, ref)
+    if commit and at != commit:
+        raise _fail(
+            f"  FAIL     {name}: {ref} is {at or 'not there'}, not the pinned {commit}; the tag"
+            f" was moved, so it is not checked out (see git -C {dest} log {ref})"
+        )
+
+
 def _head(dest: Path, *flags: str) -> str:
     done = _git(dest, "rev-parse", *flags, "HEAD", quiet=True)
     if done.returncode != 0:
@@ -764,13 +933,14 @@ def _fetch_tree(layout: Layout, target: Target) -> None:
         have = _head(dest, "--short")
         # The pin is an exact ref: a tree merely ahead of it was not built or
         # measured against it, so only HEAD == ref counts as in place.
-        want = _commit(dest, ref)
+        want = target.commit or _commit(dest, ref)
         if (want and _head(dest) == want) or have == ref[: len(have)]:
             _say(f"  ok       {name} at {have}")
         else:
             _say(f"  checkout {name} -> {ref}")
             _unpatch(layout, target, dest)
             _git_ok(dest, "fetch", "--quiet", "--tags", "origin")
+            _hold_to_commit(dest, name, ref, target.commit)
             if _runs(*GIT, "-C", str(dest), "checkout", "--quiet", ref) != 0:
                 raise _fail(
                     f"  FAIL     {name}: cannot check out {ref}; local changes in {dest} are"
@@ -786,6 +956,7 @@ def _fetch_tree(layout: Layout, target: Target) -> None:
         status = _runs(*GIT, "clone", "--quiet", "--no-checkout", target.url, str(dest))
         if status != 0:
             raise Stop(status)
+        _hold_to_commit(dest, name, ref, target.commit)
         _git_ok(dest, "checkout", "--quiet", ref)
 
     # The tag's own files differ in line endings by checkout (CRLF as released,
@@ -807,14 +978,14 @@ def _fetch_tree(layout: Layout, target: Target) -> None:
             raise Stop(1)
 
 
-def fetch_sigma(dest: Path, url: str = SIGMA_URL, ref: str = SIGMA_REF) -> None:
-    """The Sigma corpus at its exact pin.
+def fetch_sigma(dest: Path, url: str = SIGMA_URL, ref: str = SIGMA_REF, commit: str = "") -> None:
+    """The Sigma corpus at its exact pin, and at ``commit`` where one is recorded for the tag.
 
     A tree ahead of (or behind) the ref is not the corpus measured, and a ref
     that is not there never falls back to the default branch.
     """
     if _is_dir(dest / ".git"):
-        want = _commit(dest, ref)
+        want = commit or _commit(dest, ref)
         if want and _head(dest) == want:
             _say(f"  ok       sigma rules at {_head(dest, '--short')}")
             return
@@ -826,6 +997,7 @@ def fetch_sigma(dest: Path, url: str = SIGMA_URL, ref: str = SIGMA_REF) -> None:
             and _runs(*git, "fetch", "--quiet", "--tags", "origin") != 0
         ):
             raise _fail(f"  FAIL     cannot fetch sigma rules {ref}")
+        _hold_to_commit(dest, "sigma rules", ref, commit)
         if _runs(*git, "checkout", "--quiet", ref) != 0:
             raise _fail(f"  FAIL     sigma rules {ref} not available")
     elif _present(dest):
@@ -834,6 +1006,12 @@ def fetch_sigma(dest: Path, url: str = SIGMA_URL, ref: str = SIGMA_REF) -> None:
         _say(f"  clone    sigma rules {ref}")
         if _runs(*GIT, "clone", "--quiet", "--depth", "1", "--branch", ref, url, str(dest)):
             raise _fail(f"  FAIL     cannot clone sigma rules at {ref}")
+        try:
+            _hold_to_commit(dest, "sigma rules", ref, commit)
+        except Stop:
+            # The clone wrote the tag's files; none stays where the scans read them.
+            _git_ok(dest, "rm", "-r", "--force", "--quiet", "--ignore-unmatch", ".")
+            raise
 
 
 def _download_checked(url: str, sha256: str, out: Path) -> None:
@@ -959,7 +1137,7 @@ def fetch_external(
     names: Sequence[str],
     layout: Layout,
     targets: Sequence[Target] = TARGETS,
-    sigma: tuple[str, str] = (SIGMA_URL, SIGMA_REF),
+    sigma: tuple[str, ...] = (SIGMA_URL, SIGMA_REF, SIGMA_COMMIT),
     capa: Capa | None = None,
 ) -> int:
     """Every default tree, the Sigma rules and capa's data; or only the named trees."""
@@ -2052,6 +2230,8 @@ def _main(argv: Sequence[str] | None, root: Path) -> int:
     warn_data_volumes_value(environ)
     if args.command == "docker-up":
         warn_missing_corpora(root)
+    if args.command in ("up", "docker-up"):
+        warn_host_only_addresses(ctx, bootstrap=args.command == "up")
     starts_named_data = args.command in ("up", "docker-up") and bool(
         host_overlays(root, ctx.system, ctx.environ)
     )

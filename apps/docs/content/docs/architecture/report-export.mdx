@@ -24,9 +24,7 @@ what **the publish rule would publish** — the same rule the STIX bundle is
 built with, asked of the same values, so a name only the sample's own byte
 image knows is not offered to something that would block on it. `include=all`
 returns everything and `include=unpublished` only the withheld rows. Every row
-carries its `source` and a `published` flag; `IOCEntry` declared neither, so
-FastAPI dropped the source the service had always attached and the distinction
-never reached a consumer. A value a judge indicator names is a row whose
+carries its `source` and a `published` flag. A value a judge indicator names is a row whose
 source is `judge`, with the one publish rule's answer — the answer the export
 acted on — and may be of a kind the network block has no rows of (`email`,
 `path`, `registry`, `mutex`, `command`, or a `hash` of another file).

@@ -94,7 +94,12 @@ The code watches each revision but never rewrites it:
 | End | When | Consensus claimed |
 | :-- | :-- | :-- |
 | `consensus` | The agreement level reaches the threshold (`negotiation.consensus_threshold`, 0.85 by default) and no line blocks. | Yes |
-| `converged` | Every revision repeats the answer in force, or the agreement level stops moving with nothing blocking. | Yes |
+| `converged` | Every revision of the last round repeats the answer in force. | As the last mediation measured it |
+| `convergence` | The mean confidence of the analysts' claims stops moving and the last mediation lists no contradiction. | No |
+| `no_contested_point` | The last mediation names no analyst in a blocking line, so there is nobody to revise. | No |
+| `not_revised` | No analyst was revised in the last round and no consensus was stated. | No |
+| `ledger_stated` | Every blocking line states only counts the ledger already states, and the analysts were told them. | No |
+| `not_mediated` | The last mediator wrote no answer. | No |
 | `reworded` | Every revision states the same claims in other words. | No |
 | `contested_points_unchanged` | A round left every contested point as it was. | No |
 | `carried_without_new_evidence` | A point went through two rounds with nothing new to read. | No |
@@ -108,7 +113,8 @@ blocking, do the cited entries uphold it? Its ruling is written onto the
 claims the line names. No analyst is called again.
 
 The run summary records the reason as `negotiation.termination_reason`, with
-the agreement level after each round.
+the mean confidence of the analysts' claims after each round
+(`confidence_history`).
 
 ## The judge
 

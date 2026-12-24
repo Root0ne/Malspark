@@ -1,0 +1,4 @@
+### Added
+
+- **A published technique lists the same ledger entries everywhere.** The report's ATT&CK table, the STIX and MISP exports, the Navigator layer and `/reports/{id}/mitre` (`evidence_ids`) print one set: the entries the statements naming the technique cite. The STIX `uses` edge carries it as `x_malspark_evidence_refs`. Sandbox items are named apart (`sandbox_items` in the API), and a technique with no entry says so (`x_malspark_evidence_note` in STIX, `[]` in the API). A report stored earlier shows the entries among the technique's sources.
+- **A command's id in a report table is checked against the entries the row cites.** Where another entry holds the id and the cited ones do not, the report model is asked once (`report.id_not_in_cited_entry`); a row it keeps is marked beside its evidence.

@@ -21,8 +21,9 @@ Windows Script File) is read for its `<script>` blocks: each block in
 JavaScript or JScript is rewritten, and a block in another language (VBScript)
 is listed as it is. A script encoded with JScript.Encode (`#@~^`), or one
 webcrack cannot parse as JavaScript, is left unread on its row (`error`); the
-call answers `unsupported_format` only when no script was read. Each row's
-`start` and `end` are byte offsets of its text in the file.
+call answers `unsupported_format` only when no script was read. A file that
+opens with a UTF-16 byte order mark is read as UTF-16, any other as UTF-8. Each
+row's `start` and `end` are byte offsets of its text in the file.
 
 Shipped as the built-in server block `webcrack`, switched off, reached at
 `http://webcrack-mcp:8095/mcp` under the compose profile `webcrack`.

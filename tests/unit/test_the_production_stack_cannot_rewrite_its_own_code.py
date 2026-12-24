@@ -94,9 +94,19 @@ def test_the_production_api_does_not_reload() -> None:
 def test_the_development_overlay_gives_both_back() -> None:
     services = _services(DEVELOPMENT)
     assert "--reload" in str(services["backend-api"]["command"])
-    for name in ("backend-api", "backend-worker"):
+    for name in ("backend-api", "backend-worker", "enrichment-worker"):
         mounts = _mounts(services[name])
         assert {mounts[target] for target in SOURCE_TREES} == {"rw"}, (name, mounts)
+
+
+@pytest.mark.parametrize("name", ["backend-worker", "enrichment-worker"])
+def test_the_development_overlay_restarts_each_worker_on_a_source_edit(name: str) -> None:
+    """watchfiles supervises the very command production runs."""
+    command = " ".join(str(_services(PRODUCTION)[name]["command"]).split())
+    supervised = " ".join(str(_services(DEVELOPMENT)[name]["command"]).split())
+    arq = command.removeprefix("uv run ")
+    assert arq.startswith("arq ")
+    assert supervised == f'uv run watchfiles "{arq}" /app/src /app/apps/api'
 
 
 @pytest.mark.skipif(shutil.which("docker") is None, reason="docker not installed")

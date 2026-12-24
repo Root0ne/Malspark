@@ -100,6 +100,20 @@ def active_profile(settings: Settings) -> ProfileDefinition:
     return settings.agents.profiles[settings.agents.profile]
 
 
+def limit_every_debate(settings: Settings) -> None:
+    """The settings' round limit on each debate stage of the active team with options of its own.
+
+    A stage without options reads ``negotiation.max_iterations`` itself; one
+    with options reads its own ``max_rounds``, which a limit the run was
+    started with outranks. The stage's other options stand.
+    """
+    for stage in active_profile(settings).stages:
+        if stage.debate is not None:
+            stage.debate = stage.debate.model_copy(
+                update={"max_rounds": settings.negotiation.max_iterations}
+            )
+
+
 def display_name(settings: Settings, key: str) -> str:
     """The label an operator gave this agent, or its key when they gave none.
 
