@@ -173,17 +173,26 @@ def test_each_tool_is_one_its_server_offers(name: str) -> None:
 def test_a_container_is_held_to_what_compose_holds_a_sidecar_to(tmp_path: Path) -> None:
     compose = yaml.safe_load((ROOT / "docker" / "docker-compose.yml").read_text(encoding="utf-8"))
     held = compose["x-cli-sidecar"]
-    said = sidecar_reads.run_arguments("an-image", 8096, tmp_path, tmp_path)
+    said = sidecar_reads.run_arguments("an-image", 8096, tmp_path, tmp_path, "3g")
     options = dict(zip(said, said[1:], strict=False))
     assert held["read_only"] is True and "--read-only" in said
     assert [options["--cap-drop"]] == held["cap_drop"]
     assert [options["--security-opt"]] == held["security_opt"]
     assert options["--pids-limit"] == str(held["pids_limit"])
+    assert options["--memory"] == options["--memory-swap"] == "3g"
     assert options["--tmpfs"].split(":")[0] in held["tmpfs"]
     # The image's own command runs, on this machine's loopback alone.
     assert said[-1] == "an-image" and "--entrypoint" not in said
     assert options["--publish"].startswith("127.0.0.1:")
     assert all(part.endswith(":ro") for part in said if part.startswith(str(tmp_path)))
+
+
+@pytest.mark.parametrize("name", sorted(READS))
+def test_a_container_gets_the_memory_its_service_gets(name: str) -> None:
+    compose = yaml.safe_load((ROOT / "docker" / "docker-compose.yml").read_text(encoding="utf-8"))
+    service = compose["services"][name]
+    for limit in ("mem_limit", "memswap_limit"):
+        assert re.fullmatch(r"\$\{\w+:-(\w+)\}", service[limit])[1] == READS[name].memory  # type: ignore[index]
 
 
 def test_a_place_is_read_through_rows_and_a_missing_one_is_empty() -> None:

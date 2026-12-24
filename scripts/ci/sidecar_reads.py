@@ -270,6 +270,8 @@ class Read:
 @dataclass(frozen=True)
 class Sidecar:
     reads: tuple[Read, ...]
+    # Its service's ``mem_limit`` and ``memswap_limit`` in the compose file.
+    memory: str = "2g"
     # Files the operator mounts under ``/data/rules``.
     rules: Mapping[str, str] = field(default_factory=dict)
 
@@ -289,7 +291,8 @@ READS: dict[str, Sidecar] = {
                 (("source", "int CountLanterns()"), ("source", "return 41;")),
                 {"type_name": "Quiet.Harbour"},
             ),
-        )
+        ),
+        memory="4g",
     ),
     "jadx-mcp": Sidecar(
         (
@@ -299,7 +302,8 @@ READS: dict[str, Sidecar] = {
                 (("source", "int lanterns()"), ("source", "return 41;")),
                 {"class_name": "quiet.Harbour"},
             ),
-        )
+        ),
+        memory="4g",
     ),
     "oletools-mcp": Sidecar(
         (
@@ -429,12 +433,13 @@ def _reason(exc: BaseException) -> str:
 # ------------------------------------------------------------- the container
 
 
-def run_arguments(image: str, port: int, samples: Path, rules: Path) -> list[str]:
+def run_arguments(image: str, port: int, samples: Path, rules: Path, memory: str) -> list[str]:
     """``docker run`` with what the compose file holds a sidecar to; the token comes by name."""
     return [
         "docker", "run", "--detach", "--user", "10001:10001", "--cap-drop", "ALL",
         "--security-opt", "no-new-privileges:true", "--read-only", "--tmpfs", "/tmp:size=1536m",
-        "--pids-limit", "256", "--memory", "4g", "--env", "MCP_AUTH_TOKEN",
+        "--pids-limit", "256", "--memory", memory, "--memory-swap", memory,
+        "--env", "MCP_AUTH_TOKEN",
         "--publish", f"127.0.0.1::{port}", "--volume", f"{samples}:{SAMPLES}:ro",
         "--volume", f"{rules}:{RULES}:ro", image,
     ]  # fmt: skip
@@ -448,14 +453,14 @@ def _docker(*arguments: str) -> str:
 
 
 @contextlib.contextmanager
-def started(image: str, samples: Path, rules: Path, token: str) -> Iterator[str]:
+def started(image: str, samples: Path, rules: Path, token: str, memory: str) -> Iterator[str]:
     """The image running its own command; its MCP endpoint, once it answers a listing."""
     exposed = json.loads(
         _docker("image", "inspect", "--format", "{{json .Config.ExposedPorts}}", image)
     )
     (port,) = (int(name.split("/")[0]) for name in exposed)
     container = subprocess.run(
-        run_arguments(image, port, samples, rules),
+        run_arguments(image, port, samples, rules, memory),
         check=True,
         stdout=subprocess.PIPE,
         text=True,
@@ -502,7 +507,7 @@ def main(argv: list[str] | None = None) -> int:
         for directory in (samples, rules, work):
             directory.mkdir()
         names = write_files(sidecar, samples, rules, work)
-        with started(args.image, samples, rules, token) as url:
+        with started(args.image, samples, rules, token, sidecar.memory) as url:
             found = failures(sidecar, url, token, names)
     for line in found:
         print(f"FAIL {args.sidecar}: {line}")
