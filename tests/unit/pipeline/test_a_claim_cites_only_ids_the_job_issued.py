@@ -105,6 +105,7 @@ class TestTheClaimCheck:
         assert found.subject == "ev_9999"
         assert "The claim sentence names ev_9999, which this run never issued" in found.message
         assert "EVIDENCE names" not in found.message
+        assert found.message.endswith("if it is a value of the sample, leave it and say so.")
 
     def test_an_issued_id_in_the_claim_sentence_is_not_asked(self) -> None:
         assert _found(_claim("[ev_0002]", text="unlike ev_0007, it reads a file")) == []

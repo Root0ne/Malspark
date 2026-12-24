@@ -883,7 +883,8 @@ def unissued_evidence_violation(never: _NeverIssued, *, path: str) -> Violation:
             )
     return Violation(
         code=UNISSUED_EVIDENCE_CODE,
-        message=f"{' '.join(said)} Cite the entry the claim was read from, or remove the id.",
+        message=f"{' '.join(said)} Cite the entry the claim was read from, or remove the id; "
+        "if it is a value of the sample, leave it and say so.",
         path=path,
         subject=str([*never.line, *never.sentence, *never.items][0]),
     )
