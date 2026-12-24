@@ -6,7 +6,10 @@ description: "The optional malspark-findings JSON block an analyst ends its answ
 An analyst may end its answer with a fenced `malspark-findings` block holding
 JSON: `artifacts` (a kind, a label, and either a value or columns and rows) and
 `findings` (a title, techniques, a confidence), each naming the ledger ids it
-came from. It is optional in both directions — an analyst that emits nothing
+came from. A finding may name in `not_in_ids` those of its `evidence_ids` it cites
+to say that something is not in them, as a claim does with `NOT IN:` on its
+EVIDENCE line, or `["NONE"]` when it cites none so; an empty list or a word that is no
+id says nothing. The block is optional in both directions — an analyst that emits nothing
 loses no claim, and the CLAIM/EVIDENCE/CONFIDENCE/TECHNIQUE contract the
 negotiation runs on is untouched. What the block adds is the *table* a claim
 cannot carry: the import list, the permission set, the endpoints.

@@ -32,13 +32,13 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
-from functools import cache, cached_property, lru_cache, wraps
+from functools import cache, cached_property, lru_cache, partial, wraps
 from typing import Annotated, Any, Union, get_args, get_origin
 
 from pydantic import ValidationError
 
 from malspark.agents.claim_headings import claim_blocks, count_claims_begun
-from malspark.agents.prompt_fragments import TECHNIQUE_LINE_RULE
+from malspark.agents.prompt_fragments import EVIDENCE_LINE_RULE, TECHNIQUE_LINE_RULE
 from malspark.agents.run_evidence_corpus import CorpusState, both_searched
 from malspark.agents.tool_fence import quoted_value
 
@@ -47,6 +47,7 @@ from malspark.agents.tool_fence import quoted_value
 from malspark.analysis.corroboration import corroboration_row as corroboration_row
 from malspark.analysis.corroboration import corroboration_sources as corroboration_sources
 from malspark.analysis.sandbox_sections import ItemIndex, cited_item_ids, is_item_id, item_ids_in
+from malspark.analysis.stated_absence import NOT_IN_LABEL, absences_of
 from malspark.analysis.technique_ids import (
     ID_BODY,
     TECHNIQUE_ID_EXACT_RE,
@@ -661,6 +662,7 @@ _UNPARSED_ANSWER_MESSAGE = (
     "CONFIDENCE: <0.0-1.0>\n"
     "TECHNIQUE: <T-ID, several separated by commas, or NONE>\n"
     "---\n"
+    f"{EVIDENCE_LINE_RULE}\n"
     "A finding you cannot put a confidence on stays in your prose."
 )
 # The same question for an analyst whose definition turns the technique line off.
@@ -673,6 +675,7 @@ _UNPARSED_ANSWER_MESSAGE_WITHOUT_TECHNIQUES = (
     "for example [ev_0002]>\n"
     "CONFIDENCE: <0.0-1.0>\n"
     "---\n"
+    f"{EVIDENCE_LINE_RULE}\n"
     "A finding you cannot put a confidence on stays in your prose."
 )
 
@@ -1681,7 +1684,8 @@ def _absent_by_its_own_statement(text: str, start: int, end: int) -> bool:
     noun list a cue in its own clause negates, the list ending at its head noun
     ("does not contain persistence, lateral movement, or exfiltration
     mechanisms"); or it ends the object of a negated verb ("does not import the
-    registry APIs required for persistence"). The same cue words and clause
+    registry APIs required for persistence"); or it stands in one of the other
+    written forms (:func:`_denied_beside`). The same cue words and clause
     breaks as the capability check's reader, and a cue that opens an assertion
     ("no longer") negates no list and no object. One reading, asked by the
     absence question and by the capability check alike. Read by
@@ -1714,7 +1718,7 @@ def _subject_is_absent(text: str, start: int, end: int) -> bool:
 # A negated verb: "does not import", "did not contain", "never calls".
 _NEGATED_VERB_RE = re.compile(
     r"\b(?:does|do|did|could|can|will|would|should)\s+not\b"
-    r"|\b(?:doesn't|don't|didn't|cannot|can't|won't|never)\b",
+    r"|\b(?:(?:does|do|did|ca|wo)n['’]t|cannot|never)\b",
     re.IGNORECASE,
 )
 # The verb and its object up to the mention: a few words and then the
@@ -4602,10 +4606,10 @@ _CLAUSE_BREAK_RE = re.compile(
 # behaviour" claim nothing.
 #
 # The first cue is one word; each other one ends in a word of its own after
-# another, or (``n't``) starts inside a word.
+# another, or (``n't``, with either apostrophe) starts inside a word.
 _NEGATION_CUES = (
     r"\b(?:no|not|never|without|lack(?:s|ed|ing)?|absence|none)\b",
-    r"n't\b",
+    r"n['’]t\b",
     r"\bfailed to\b",
     r"\brather\s+than\b",
     r"\binstead\s+of\b",
@@ -4724,6 +4728,117 @@ _SUBJECT_PREDICATE = (
     r"|not\s+(?:present|observed|seen|found|detected|supported|established|confirmed)\b)"
 )
 _SUBJECT_ABSENT_RE = re.compile(rf"^(?:\s+{_SUBJECT_CATEGORY})?{_SUBJECT_PREDICATE}", re.IGNORECASE)
+
+# The forms of denial read beside the ones above, each written down whole: what
+# stands at the term, and the end of its sentence, line or cell right after that
+# or after one phrase of place in the run. A sentence that goes on in any other
+# way ("cannot persist without admin rights", "Exfiltration: not observed until
+# the second hour") is in none of them.
+_IN_THE_RUN = (
+    r"\s++(?:in|during|from)\s++(?:(?:the|this)\s++)?(?:(?:sandbox|dynamic|static)\s++)?"
+    r"(?:sandbox|run|analysis|capture|trace|evidence)\b"
+)
+# In a table row the rest of the row says nothing: a later cell may assert what this one denies.
+_ENDS_THERE = (
+    rf"(?:{_IN_THE_RUN})?+(?:\s*+\[ev_\d++\])*+[*_`]*+"
+    r"(?:[.!](?=[\s)\]\"'*_`]|\Z)(?![^\n]*\|)"
+    r"|[^\S\n]*+(?:\|(?:[^\S\n]|\||,|\[ev_\d++\])*+(?=\n|\Z)|\Z"
+    r"|\n(?=\s|(?-i:[A-Z0-9])|[-*#|\[(]|\Z)))"
+)
+# The noun that may stand before the term as a part of its name.
+_TERM_S_KIND = r"(?:(?:data|process|code)\s++)?"
+# The term as a label or a subject: "Data exfiltration: not observed.", "Injection is
+# ruled out.", "Evidence of persistence could not be found.". A table cell beside it is no
+# value of it: the column's title says what the cell answers. The term opens its sentence
+# or its line, and nothing but its kind stands before it: in "AV detection of the
+# keylogger: none" and "The key used for encryption could not be found" something else is
+# denied, and "Accidental exfiltration was ruled out" denies one kind of it.
+_OPENS_ITS_LINE = r"(?:(?:\A|\n)[\s*_#>|-]*+|[.!?]\s++[*_]*+)"
+_BEFORE_THE_ABSENT_RE = re.compile(
+    rf"{_OPENS_ITS_LINE}(?P<evidence>(?:evidence|signs?|indications?|traces?)\s++of\s++)?+"
+    rf"{_TERM_S_KIND}\Z",
+    re.IGNORECASE,
+)
+# "The injection method could not be established" says that it injects: only a noun for
+# the behaviour itself may follow the term.
+_BEHAVIOUR_ITSELF = r"(?:capabilit(?:y|ies)|behaviou?rs?|activit(?:y|ies)|functionality)"
+_SAID_ABSENT_RE = re.compile(
+    rf"(?:\s++{_BEHAVIOUR_ITSELF})?+(?:[^\S\n]*+:[^\S\n]*+"
+    r"(?:not\s++(?:present|observed|seen|found|detected|confirmed)"
+    r"|(?:none|no)(?:\s++(?:observed|seen|found|detected))?+)"
+    r"|\s++(?:(?P<out>(?:is|are|was|were)\s++ruled\s++out)"
+    r"|could(?:\s++not|n['’]t)\s++be\s++(?:observed|found|confirmed|established)"
+    rf"|cannot\s++be\s++(?:confirmed|established))){_ENDS_THERE}",
+    re.IGNORECASE,
+)
+# Who the active forms speak of: the sample or the run, never a victim or a user.
+_SAMPLE_OR_RUN = (
+    r"(?:it|(?:(?:the|this)\s++)?(?:(?:malware|sandbox|static|dynamic)\s++)?"
+    r"(?:sample|malware|binary|file|program|sandbox|run|analysis|evidence|trace|capture))"
+)
+_OPENS_A_SENTENCE = r"(?:\A|[.!?]\s|[\n|*]|\n-)\s*+"
+# Words of the term's own noun phrase before it: "additional persistence" is one kind of it.
+_TERM_S_WORDS = rf"(?:any\s++)?{_TERM_S_KIND}"
+_PAIR_S_WORDS = r"(?:[\w-]++\s++){1,5}?"
+# A name with a stop or a colon inside it, which ends a clause for the readers above.
+_DOTTED_NAME = r"[\w\\/-]++(?:[.:][\w\\/-]++)++"
+# "The sample cannot exfiltrate", "nor does it persist", "Unable to observe
+# persistence", "performs neither keylogging nor exfiltration", "no evidence that
+# a.exe is used for injection", "does not call a.dll for exfiltration".
+_DENIED_BEFORE_RE = re.compile(
+    rf"(?:{_OPENS_A_SENTENCE}{_SAMPLE_OR_RUN}\s++(?:"
+    r"(?:cannot|(?:is|was)\s++unable\s++to)\s++"
+    rf"(?:(?:perform|establish|confirm)\s++{_TERM_S_WORDS})?"
+    rf"|performs?\s++neither\s++(?:{_PAIR_S_WORDS}nor\s++)?{_TERM_S_WORDS})"
+    rf"|\bnor\s++(?:does|did|can)\s++{_SAMPLE_OR_RUN}\s++"
+    rf"|{_OPENS_A_SENTENCE}unable\s++to\s++(?:observe|find|confirm|establish)\s++{_TERM_S_WORDS}"
+    rf"|\bno\s++(?:evidence|signs?|indications?|traces?)\s++that\s++{_DOTTED_NAME}\s++"
+    rf"(?:is|was)\s++used\s++(?:for|to)\s++{_TERM_S_WORDS}"
+    rf"|\b(?:does|did)(?:\s++not|n['’]t)\s++(?:call|use|run|load|import|contact)\s++"
+    rf"{_DOTTED_NAME}\s++(?:for|to)\s++{_TERM_S_WORDS})\Z",
+    re.IGNORECASE,
+)
+_ITS_OBJECT_ENDS_RE = re.compile(
+    rf"(?:\s++(?:data|files|code|credentials|{_SUBJECT_CATEGORY}))?+"
+    r"(?:\s++nor(?:\s++(?!(?:without|unless|until|before|after|if|when|by|for|to|in)\b)[\w-]++)"
+    rf"{{1,3}})?{_ENDS_THERE}",
+    re.IGNORECASE,
+)
+# "Neither keylogging nor data exfiltration was observed.", the term either of the two.
+_FIRST_OF_A_PAIR_RE = re.compile(rf"\bneither\s++{_TERM_S_WORDS}\Z", re.IGNORECASE)
+_SECOND_OF_A_PAIR_RE = re.compile(
+    rf"\bneither\s++{_PAIR_S_WORDS}nor\s++{_TERM_S_WORDS}\Z", re.IGNORECASE
+)
+_PAIR_OBSERVED = rf"(?:was|were)\s++(?:observed|seen|found|detected|recorded){_ENDS_THERE}"
+_AFTER_THE_FIRST_RE = re.compile(
+    rf"(?:\s++{_SUBJECT_CATEGORY})?+\s++nor\s++{_PAIR_S_WORDS}{_PAIR_OBSERVED}", re.IGNORECASE
+)
+_AFTER_THE_SECOND_RE = re.compile(
+    rf"(?:\s++{_SUBJECT_CATEGORY})?+\s++{_PAIR_OBSERVED}", re.IGNORECASE
+)
+# How far on each side of the term those forms are read.
+_DENIED_FORM_REACH = 120
+
+
+def _denied_beside(text: str, start: int, end: int) -> bool:
+    """Whether the term ``text[start:end]`` stands in one of the written forms above: as
+    what is said to be absent (``_SAID_ABSENT_RE``), or as what a denial before it governs."""
+    low, high = max(0, start - _DENIED_FORM_REACH), end + _DENIED_FORM_REACH
+    # The mark says that the text goes on: a form cut there has not ended.
+    after = text[end:high] + ("\0" if high < len(text) else "")
+    if low:
+        # So does the character before a cut: no sentence opens there.
+        low = max(low, text.find(" ", low, start))
+    before = text[low:start] if not low else "\0" + text[low:start]
+    absent = _SAID_ABSENT_RE.match(after)
+    opened = _BEFORE_THE_ABSENT_RE.search(before) if absent else None
+    return bool(
+        # Evidence ruled out is evidence set aside.
+        (absent and opened and not (absent["out"] and opened["evidence"]))
+        or (_ITS_OBJECT_ENDS_RE.match(after) and _DENIED_BEFORE_RE.search(before))
+        or (_AFTER_THE_FIRST_RE.match(after) and _FIRST_OF_A_PAIR_RE.search(before))
+        or (_AFTER_THE_SECOND_RE.match(after) and _SECOND_OF_A_PAIR_RE.search(before))
+    )
 
 
 def _is_negated(text: str, start: int, end: int | None = None) -> bool:
@@ -5575,6 +5690,7 @@ class _NegationReader:
                 self.subject_is_absent(start, end)
                 or self.in_a_negated_object(start)
                 or self.in_a_negated_list(start, end)
+                or _denied_beside(self.text, start, end)
             )
         return self._absent[key]
 
@@ -10122,6 +10238,10 @@ class EntryTexts:
     _decoded: dict[str, tuple[tuple[str, bool, bool], ...]] = field(
         default_factory=dict, compare=False, repr=False
     )
+    # The named parts of each entry's answer (:meth:`places_of`), read once per entry.
+    _places: dict[str, dict[str, tuple[str, ...]]] = field(
+        default_factory=dict, compare=False, repr=False
+    )
 
     @classmethod
     def from_ledger(cls, ledger: Iterable[Any], corpus: Any = None) -> EntryTexts:
@@ -10420,6 +10540,14 @@ class EntryTexts:
         if not text and self.items is not None and is_item_id(key):
             text = self.items.text(key) or ""
         return text
+
+    def places_of(self, entry_id: str) -> Mapping[str, tuple[str, ...]]:
+        """The parts of an entry's answer by the place they are named for
+        (:func:`_answer_places`). Read once per entry: every value asks the same parts."""
+        key = str(entry_id).strip().lower()
+        if key not in self._places:
+            self._places[key] = _answer_places(self.text_of(key))
+        return self._places[key]
 
     def parts_of(self, cited: str) -> tuple[str, ...]:
         """The texts a cited entry was read in (:attr:`parts`); its text as one where none."""
@@ -11058,7 +11186,8 @@ def wrong_entry_citations(
         holders = [
             holder
             for holder in entries.holding(value, fields=True)
-            if not _an_echo_holding_inside(entries, holder, value)
+            # A failed call's text is the failure's: it is no source to cite.
+            if holder not in entries.failed and not _an_echo_holding_inside(entries, holder, value)
         ]
         if not holders:
             return
@@ -11168,25 +11297,45 @@ def _an_echo_holding_inside(entries: EntryTexts, holder: str, value: str) -> boo
     """Whether an entry the holder search found holds ``value`` whole only in its call's echo,
     and elsewhere only inside a longer run of text.
 
-    :func:`held_only_in_its_echo` with :meth:`EntryTexts.holds`' own test and
-    the spellings it reads: such an entry holds the value no more than the
+    Read by :func:`_only_echoed`: such an entry holds the value no more than the
     cited one may, and is not offered. One whose echo-free text holds no
     spelling of the value (a search that found nothing, a lookup about its own
     argument) is offered as before: by shape it is an answer about the value.
     """
+    return _only_echoed(entries, holder, value, fields=True) == ECHO_FREE_HOLDS_IT_INSIDE
+
+
+def _answer_holds(entries: EntryTexts, entry_id: str, value: str) -> bool:
+    """Whether an entry's own answer holds ``value``.
+
+    A failed call's text is the failure's. An answer that only repeats the value
+    as the call's argument holds it where it says something about it (a lookup's
+    addresses); one that found nothing, or holds nothing beside the echo, does not.
+    """
+    if entry_id in entries.failed or not entries.holds(entry_id, value):
+        return False
+    if not _only_echoed(entries, entry_id, value, fields=False):
+        return True
+    return not answer_found_nothing(entries.entries.get(entry_id)) and (
+        _held_values(entries.texts.get(entry_id, ""), _call_echoes(entries, entry_id)) > 0
+    )
+
+
+def _only_echoed(entries: EntryTexts, holder: str, value: str, *, fields: bool) -> str:
+    """:func:`held_only_in_its_echo` with :meth:`EntryTexts.holds`' own test and the
+    spellings it reads."""
     listing = str(holder).strip().lower() in entries.code_listings
     forms = [form for spelling in library_spellings(value) for form in written_forms(spelling)]
     if listing:
         forms += [
             form for spelling in library_spellings(value) for form in code_literal_forms(spelling)
         ]
-    found = held_only_in_its_echo(
+    return held_only_in_its_echo(
         entries,
         holder,
-        lambda text: _text_holds(text, value, fields=True, listing=listing),
+        lambda text: _text_holds(text, value, fields=fields, listing=listing),
         forms,
     )
-    return found == ECHO_FREE_HOLDS_IT_INSIDE
 
 
 # One question of :func:`wrong_entry_citations`: the cited entries searched,
@@ -12905,7 +13054,8 @@ def _stated_spellings(value: str, *, numbers: bool = False) -> list[str]:
     string literal writes it in a decompile. With ``numbers`` (a configuration
     value), a number is also held when the
     entry writes it in decimal or in hex, the way a decompiler or a
-    configuration dump does, and a number written with a unit of ``_UNITS``
+    configuration dump does, and with its digits grouped by commas or not, and a
+    number written with a unit of ``_UNITS``
     is held by the number. The unit follows a space, or is written against
     the number only when its first letter is no hex digit: ``1000ms`` is a
     number and a unit, ``1deadbeef`` and ``2bytes`` are not. A 32-bit
@@ -12929,6 +13079,8 @@ def _stated_spellings(value: str, *, numbers: bool = False) -> list[str]:
             return spellings
         amount = int(written, 16) if written.lower().startswith("0x") else int(written)
         forms: tuple[str, ...] = (str(amount), hex(amount))
+        if amount >= 1000:
+            forms = (*forms, f"{amount:,}")
         if _SIGN_BIT_32 <= amount <= _LOW_32:
             forms = (*forms, hex(amount | _HIGH_32))
         elif _HIGH_32 | _SIGN_BIT_32 <= amount <= _HIGH_32 | _LOW_32:
@@ -12951,6 +13103,11 @@ _CELL_LIST_RE = re.compile(r"[;()\[\]{}]|,(?=\s|$)")
 # One span of a part: a quoted text, the quotes no part of it, or a run no
 # space ends.
 _CELL_SPAN_RE = re.compile(r'"[^"\n]*"|\S+')
+# A network address written with dots, alone or with its port: a value of its own,
+# never the number of the word before it.
+_ADDRESS_SPAN_RE = re.compile(r"\d{1,3}(?:\.\d{1,3}){3}(?::\d{1,5})?")
+# A host or a dotted address joined to its port.
+_HOST_AND_PORT_RE = re.compile(r"((?:[\w-]+\.)+[\w-]+):(\d{1,5})")
 # Where a path's components part.
 _PATH_SEPARATOR_RE = re.compile(r"[\\/]+")
 
@@ -12965,7 +13122,8 @@ def _cell_spans(cell: str) -> list[str]:
     never cut at a space. A number is never a span apart from the span before
     it in its part (``first_key 0x2b``, :func:`field_value_spellings`); the
     pair never crosses list punctuation, and a number first in its part is a
-    span of its own.
+    span of its own. So is a dotted address, which is no number of the word
+    before it; an "and" that joins two of them is list punctuation.
     """
     spans: list[str] = []
     for part in _CELL_LIST_RE.split(cell):
@@ -12979,6 +13137,15 @@ def _cell_spans(cell: str) -> list[str]:
             if "\\" in token or "/" in token:
                 spans.append(part[match.start() :].strip())
                 break
+            if _ADDRESS_SPAN_RE.fullmatch(token):
+                if (
+                    len(spans) > opened + 1
+                    and spans[-1].lower() == "and"
+                    and _ADDRESS_SPAN_RE.fullmatch(spans[-2])
+                ):
+                    spans.pop()
+                spans.append(token)
+                continue
             if len(spans) > opened and _ONLY_A_NUMBER_RE.fullmatch(token):
                 spans[-1] = f"{spans[-1]} {token}"
                 continue
@@ -13067,7 +13234,8 @@ def stated_value_violations(payload: Any, entries: EntryTexts | None) -> list[Vi
     lists items joined by ", " is held where one cited entry holds every item.
     A configuration cell of several spans (:func:`_cell_spans`) is held where
     every span of it is held by a cited entry; a cell of one span and an
-    identifier row are read whole. A value with a backslash is also held as a
+    identifier row are read whole. A host joined to its port in a configuration
+    value is held where one cited entry holds both. A value with a backslash is also held as a
     C string writes it, a 32-bit constant also sign-extended to 64 bits, and a
     registry path's leading hive also by its other name or its predefined
     handle where that stands before the rest of the path on the same line of
@@ -13151,6 +13319,14 @@ def stated_value_violations(payload: Any, entries: EntryTexts | None) -> list[Vi
         # the path on one line of an entry.
         if _held_by(literal, among, numbers):
             return True
+        endpoint = _HOST_AND_PORT_RE.fullmatch(literal.strip()) if numbers else None
+        if endpoint is not None:
+            # An entry records a host and its port in two fields: one entry holds both.
+            host, port = endpoint.groups()
+            return any(
+                _held_by(host, {ref}, False) and _held_by(port, {ref}, True)
+                for ref in sorted(among)
+            )
         hive = _hive_and_rest(literal)
         if hive is None or not hive[1]:
             return False
@@ -13606,6 +13782,13 @@ def _named_literals(literals: Sequence[str]) -> str:
     return shown + (f" and {more} more" if more > 0 else "")
 
 
+# What goes on after "shows no data" or "holds nothing" to name what the sample did not do
+# or the answer does not tell: "no data exfiltration", "nothing of interest". After any
+# other words ("beyond a header", "for port 443", "when asked") the statement is that the
+# entry holds nothing.
+_ONE_THING_MISSING = (
+    r"\s+(?:exfiltration|theft|leak(?:age)?|upload|of\s+interest)\s*(?=[.,;:!?()\[\]]|$)"
+)
 # A statement that an entry holds nothing, or one line and no more. Asked of
 # the entry itself: one live report's key finding said the capture entry
 # "holds only a header line with no parsed flows" about an entry listing its
@@ -13613,7 +13796,7 @@ def _named_literals(literals: Sequence[str]) -> str:
 _HOLDING_VERBS = r"(?:holds|held|contains|contained|carries|carried|has|had|records|recorded|returned|returns|shows|showed|lists|listed)"  # noqa: E501
 _HOLDS_NOTHING_RE = re.compile(
     rf"\b{_HOLDING_VERBS}\s+(?:nothing|no\s+(?:data|content|contents|output|entries|rows|"
-    r"records|values|lines))\b|\b(?:is|was|came\s+back)\s+empty\b",
+    rf"records|values|lines))\b(?!{_ONE_THING_MISSING})|\b(?:is|was|came\s+back)\s+empty\b",
     re.IGNORECASE,
 )
 _HOLDS_ONE_LINE_RE = re.compile(
@@ -13663,6 +13846,19 @@ def _held_values(text: str, echoes: Iterable[str] = ()) -> int:
         return len(lines)
 
     return _count(parsed)
+
+
+def _one_line_of_prose(text: str) -> bool:
+    """Whether an answer is one line that is no JSON: "No matches found." may say that it
+    holds nothing, and only its words tell."""
+    lines = [line for line in str(text).splitlines() if line.strip()]
+    if len(lines) != 1:
+        return False
+    try:
+        json.loads(text)
+    except (ValueError, TypeError):
+        return True
+    return False
 
 
 def _call_echoes(entries: EntryTexts, entry_id: str) -> frozenset[str]:
@@ -13807,7 +14003,9 @@ def misstated_entry_contents(
     entry`` names the capture summary's, as does its id), and about no other. It is
     checked against that entry's own text: a statement that it holds nothing is
     false when the entry holds a value, one that it holds one line when it
-    holds more. An entry whose text is not the whole answer is not judged. The
+    holds more. An entry whose text is not the whole answer is not judged, nor is
+    a failed one, one whose own answer states that it found nothing
+    (:func:`answer_found_nothing`) or one line of prose. The
     model is asked once; the statement is never rewritten.
     """
     if payload is None or entries is None or not entries.texts:
@@ -13826,9 +14024,15 @@ def misstated_entry_contents(
                     continue
                 known = [i for i in cited if i in entries.texts]
                 for entry_id in _statement_subject(entries, sentence, match.start(), known):
-                    if entry_id in entries.partial:
+                    if entry_id in entries.partial or entry_id in entries.failed:
                         continue
-                    held = _held_values(entries.texts[entry_id], _call_echoes(entries, entry_id))
+                    if answer_found_nothing(entries.entries.get(entry_id)):
+                        # Its counters and its status text are no finding.
+                        continue
+                    text = entries.texts[entry_id]
+                    if _one_line_of_prose(text):
+                        continue
+                    held = _held_values(text, _call_echoes(entries, entry_id))
                     if held > most:
                         found.append((entry_id, said, held, sentence.strip(), (read, begin, end)))
                 break
@@ -13974,9 +14178,10 @@ def _prose_addresses(text: str) -> list[int]:
 class _AddressIndex:
     """Ledger entries by the routine address they hold, folded by the image bases the run read.
 
-    An offset and its virtual address are one routine (:func:`_one_function`):
-    they differ by an image base the run read, or, with none read, by a multiple
-    of 64 KiB, which is a shared low half-word. Each address is filed under every
+    An offset and its virtual address are one routine where they differ by an
+    image base the run read. With none read, only equal addresses are: two
+    routines 64 KiB apart share their low half-word, and what is read here
+    contradicts a writer flatly. Each address is filed under every
     form it is one routine with, so a lookup is one dictionary read.
     """
 
@@ -13985,8 +14190,6 @@ class _AddressIndex:
         self.by_form: dict[int, list[str]] = {}
 
     def _forms(self, address: int) -> list[int]:
-        if not self.bases:
-            return [address % _IMAGE_BASE_ALIGNMENT]
         return [
             address,
             *(address + base for base in self.bases),
@@ -14000,8 +14203,7 @@ class _AddressIndex:
                 held.append(entry_id)
 
     def holders(self, address: int) -> list[str]:
-        key = address % _IMAGE_BASE_ALIGNMENT if not self.bases else address
-        return list(self.by_form.get(key, ()))
+        return list(self.by_form.get(address, ()))
 
 
 class _NameIndex(_AddressIndex):
@@ -14033,8 +14235,7 @@ class _NameIndex(_AddressIndex):
                 self.by_entry.setdefault((form, entry_id), []).append(fact)
 
     def facts(self, address: int, entry_id: str) -> list[str]:
-        key = address % _IMAGE_BASE_ALIGNMENT if not self.bases else address
-        return list(self.by_entry.get((key, entry_id), ()))
+        return list(self.by_entry.get((address, entry_id), ()))
 
     @classmethod
     def of(cls, entries: EntryTexts, answered: frozenset[str], bases: Sequence[int]) -> _NameIndex:
@@ -14128,9 +14329,8 @@ class _LedgerHolds:
         shown, listings = _batch_listings(output)
         if not shown:
             return _listing_text(output).strip()
-        key = address % _IMAGE_BASE_ALIGNMENT if not self.read.bases else address
         for at, text in listings.items():
-            if key in self.read._forms(at):
+            if address in self.read._forms(at):
                 return text.strip()
         return ""
 
@@ -14724,6 +14924,101 @@ def absence_holders_note(text: str, entries: EntryTexts | None) -> str:
     return f" ({ABSENCE_HELD_LEAD}{'; '.join(notes)})" if notes else ""
 
 
+# What a statement "not listed in ..." is about: the words up to where its phrase ends.
+_CONFIRMING_PHRASE_RE = re.compile(
+    r"(?:(?!\b(?:and|but|or|nor|so|which|that|while|because|although|as|when|where|if|yet)\b)"
+    r"[^\n.,;:!?()\[\]—])*+",
+    re.IGNORECASE,
+)
+# Ids written one after the other, joined or bracketed: "[ev_0002] or [ev_0004]".
+_ID_LIST_RE = re.compile(r"(?:[\s,()\[\]]|\b(?:and|or|nor)\b|\bev_\d++)*+", re.IGNORECASE)
+# How far after the statement that object is looked for.
+_CONFIRMING_REACH = 160
+# Words of such an object that name nothing.
+_CONFIRMING_FILLERS = frozenset(
+    {"the", "a", "an", "this", "that", "its", "any", "it", "in", "by", "at", "all", "here"}
+) | {"cited", "either", "of", "for", "from"}
+# An object that is a place in an answer ("the import table", "the imports", "the section
+# headers").
+_ANSWER_PLACES = ("import", "export", "string", "section", "resource")
+_PLACE_IN_AN_ANSWER_RE = re.compile(
+    rf"\s*+(?:(?:the|its|any)\s++)?(?P<place>{'|'.join(_ANSWER_PLACES)})"
+    r"(?:s?\s++(?:table|list|director(?:y|ies)|headers?)|s)"
+    r"(?=\s*+(?:[.,;:!?()\[\]—]|\Z|of\s++(?:the\s++(?:file|sample|binary)\b|\[?ev_\d)))",
+    re.IGNORECASE,
+)
+
+
+def _confirming_entries(
+    entries: EntryTexts, sentence: str, at: int, cited: Sequence[str]
+) -> tuple[list[str], str]:
+    """The cited entries that are the object of a statement ending at ``at``, and the
+    place in them it speaks of, or "".
+
+    Every cited one, but for two objects: the ids themselves ("not listed in
+    [ev_0002] or [ev_0004]", "in the cited entry [ev_0002]") name those; a phrase of
+    words of some of the cited entries alone ("by pe_info", "in the triage output")
+    names these. A place in an answer (``_PLACE_IN_AN_ANSWER_RE``) is asked of each
+    entry's own part of that name (:func:`_part_lacks`).
+    """
+    rest = sentence[at : at + _CONFIRMING_REACH]
+    phrase = _CONFIRMING_PHRASE_RE.match(rest)
+    words = [w for w in re.split(r"[^\w]+", phrase.group(0).lower() if phrase else "") if w]
+    own = {w for w in words if not ENTRY_ID_RE.fullmatch(w)} - _CONFIRMING_FILLERS
+    if not own - {"entry", "entries"}:
+        first = ENTRY_ID_RE.search(rest)
+        listed = _ID_LIST_RE.match(rest, first.start()) if first else None
+        ids = entry_ids_in(listed.group(0)) if listed else set()
+        return [entry_id for entry_id in cited if entry_id.lower() in ids] or list(cited), ""
+    # "Import" and "imports" are one word here, and "output" is no entry's own.
+    own = {word.rstrip("s") for word in own - (_ENTRY_NOUNS - {"capture"})}
+    named = [
+        entry_id
+        for entry_id in cited
+        if own
+        <= {
+            word.rstrip("s")
+            for word in (str(entries.tools.get(entry_id, "")).lower(), *entries.words_of(entry_id))
+        }
+    ]
+    if named:
+        return named, ""
+    part = _PLACE_IN_AN_ANSWER_RE.match(rest)
+    return list(cited), part["place"].lower() if part else ""
+
+
+def _part_lacks(entries: EntryTexts, entry_id: str, place: str, value: str) -> bool:
+    """Whether an entry's answer has a part named for ``place`` ("imports" for "import")
+    and no such part holds ``value``: "not listed in the import table" is then true of it."""
+    parts = entries.places_of(entry_id).get(place, ())
+    return bool(parts) and not any(_text_holds(part, value) for part in parts)
+
+
+def _answer_places(text: str) -> dict[str, tuple[str, ...]]:
+    """The parts of a JSON answer under a key that opens with one of ``_ANSWER_PLACES``,
+    each as text; empty for an answer that is no JSON or is nested past what can be read."""
+    places: dict[str, tuple[str, ...]] = {}
+    try:
+        answer = json.loads(text)
+        for place in _ANSWER_PLACES:
+            pending: list[Any] = [answer]
+            parts: list[str] = []
+            while pending:
+                node = pending.pop()
+                if isinstance(node, dict):
+                    for key, held in node.items():
+                        if str(key).lower().startswith(place) and isinstance(held, dict | list):
+                            parts.append(json.dumps(held, ensure_ascii=False))
+                        else:
+                            pending.append(held)
+                elif isinstance(node, list):
+                    pending.extend(node)
+            places[place] = tuple(parts)
+    except (ValueError, TypeError, RecursionError):
+        return {}
+    return places
+
+
 def ledger_absences(payload: Any, entries: EntryTexts | None) -> list[_Absence]:
     """Sentences that say the ledger lacks what an answered entry of this run holds.
 
@@ -14739,9 +15034,13 @@ def ledger_absences(payload: Any, entries: EntryTexts | None) -> list[_Absence]:
       address answered;
     * an address, an entry id or a value "not in the ledger": false when an
       answered entry holds it (for an address, an entry given it whose answer
-      names another address, or a decompile of it);
+      names another address, or a decompile of it; for a value, one that found
+      something, never an empty search that repeats it: :func:`_answer_holds`);
     * a value "not confirmed by", "not shown in" or "not listed in" the entry
-      the sentence cites: false when that entry holds the value;
+      the sentence cites: false when that entry holds the value. The entry is
+      the object the statement writes (:func:`_confirming_entries`); "not listed
+      in the import table [ev_0002]" is true where that entry's imports lack
+      the value, whatever its other parts hold;
     * an address "unresolved" (or "unnamed", "unidentified"): false when an
       answered entry's object pairs it with a name (:class:`_NameIndex`).
 
@@ -14771,9 +15070,13 @@ def ledger_absences(payload: Any, entries: EntryTexts | None) -> list[_Absence]:
             # from its clause's start, or from the statement before it in the
             # same clause, to the statement: no text is read for two of them.
             starts = _clause_starts(sentence)
-            cited = [
-                entry_id for _line, ids in _sentences_with_citations(sentence) for entry_id in ids
-            ]
+            cited = list(
+                dict.fromkeys(
+                    entry_id
+                    for _line, ids in _sentences_with_citations(sentence)
+                    for entry_id in ids
+                )
+            )
             before_addresses: list[int] | None = None
             at_start = 0
             done = 0
@@ -14852,7 +15155,12 @@ def ledger_absences(payload: Any, entries: EntryTexts | None) -> list[_Absence]:
                     continue
                 whats: list[str] = []
                 held: list[str] = []
-                for what, holders in _contradicted(kind, tokens, cited):
+                asked_of, place = (
+                    _confirming_entries(entries, sentence, match.end(), cited)
+                    if kind == _NOT_CONFIRMED
+                    else (cited, "")
+                )
+                for what, holders in _contradicted(kind, tokens, asked_of, place):
                     if holders and (kind, what) not in asked:
                         asked.add((kind, what))
                         whats.append(what)
@@ -14869,7 +15177,7 @@ def ledger_absences(payload: Any, entries: EntryTexts | None) -> list[_Absence]:
                     )
 
     def _contradicted(
-        kind: str, tokens: list[str], cited: list[str]
+        kind: str, tokens: list[str], cited: list[str], place: str
     ) -> list[tuple[str, list[str]]]:
         out: list[tuple[str, list[str]]] = []
         addresses = _head_addresses(tokens)
@@ -14894,7 +15202,11 @@ def ledger_absences(payload: Any, entries: EntryTexts | None) -> list[_Absence]:
                 out.append(
                     (
                         value,
-                        [i for i in entries.texts if i in candidates and entries.holds(i, value)],
+                        [
+                            i
+                            for i in entries.texts
+                            if i in candidates and _answer_holds(entries, i, value)
+                        ],
                     )
                 )
             return out
@@ -14907,7 +15219,9 @@ def ledger_absences(payload: Any, entries: EntryTexts | None) -> list[_Absence]:
                     [
                         entry_id
                         for entry_id in dict.fromkeys(cited)
-                        if entry_id not in entries.partial and entries.holds(entry_id, value)
+                        if entry_id not in entries.partial
+                        and _answer_holds(entries, entry_id, value)
+                        and not (place and _part_lacks(entries, entry_id, place, value))
                     ],
                 )
             )
@@ -15773,8 +16087,11 @@ def validate_verdict_bundle(
                         # Only an absence goes advisory, and only when the
                         # evidence searched was partial. A denylisted host or a
                         # malformed digest is refused on its own account and no
-                        # amount of evidence would change it.
-                        advisory=absent and how_whole.partial,
+                        # amount of evidence would change it. So does an
+                        # absence of one alternative beside another the run
+                        # saw: dropping the object would drop that value too.
+                        advisory=absent
+                        and (how_whole.partial or bool(getattr(problem, "partly", False))),
                     )
                 )
         elif kind == "file" and not getattr(obj, "hashes", None) and not getattr(obj, "name", None):
@@ -16125,8 +16442,29 @@ _BENIGN_CATEGORY_WORDS: tuple[str, ...] = (
 )
 
 
+# What such a phrase may be said of in a category that says nothing else: "legitimate
+# utility", "clean signed software". Any other word beside it may be what the sample is
+# ("trojanized legitimate installer", "infostealer masquerading as clean software").
+_NEUTRAL_CATEGORY_WORDS = frozenset(
+    {
+        "a", "an", "the", "software", "utility", "tool", "application", "app", "program",
+        "installer", "file", "library", "component", "package", "driver", "binary",
+        "executable", "sample", "document", "script", "system", "admin", "administration",
+        "administrative", "remote", "network", "terminal", "signed", "commercial", "open",
+        "source", "client",
+    }
+)  # fmt: skip
+
+
+def _category_is_a_benign_phrase(category: str) -> bool:
+    """Whether a category is a benign phrase and neutral words, and nothing else."""
+    words = re.sub(r"[^a-z0-9]+", " ", category.lower()).strip()
+    rest, found = _benign_category_re().subn(" ", words)
+    return bool(found) and all(word in _NEUTRAL_CATEGORY_WORDS for word in rest.split())
+
+
 def _category_says_benign(category: str) -> bool:
-    """Whether a free-text category asserts the sample is not malware."""
+    """Whether a free-text category holds a word that says a sample is not malware."""
     words = re.sub(r"[^a-z0-9]+", " ", category.lower()).strip()
     # Whole words and phrases, or one of them as the stem of "-ware": "illegitimate"
     # holds "legitimate" and "fake system cleaner" holds "clean", and neither says
@@ -16180,14 +16518,21 @@ def assessment_conflict_violations(bundle: Any) -> list[Violation]:
 
     category = str(getattr(assessment, "malware_category", "") or "").strip()
     if verdict == "Malware" and category and _category_says_benign(category):
+        said = (
+            "This bundle's verdict is Malware and x_malspark_assessment.malware_category says "
+            f"{safe_finding_value(category)!r}"
+        )
         found.append(
             Violation(
                 code=ASSESSMENT_CONFLICT_CODE,
                 message=(
-                    f"This bundle's verdict is Malware and x_malspark_assessment."
-                    f"malware_category says {safe_finding_value(category)!r}, which says it is "
-                    "not. Reconcile them: give the verdict the category describes, or a category "
-                    "that describes the verdict."
+                    f"{said}, which says it is not. Reconcile them: give the verdict the "
+                    "category describes, or a category that describes the verdict."
+                    if _category_is_a_benign_phrase(category)
+                    # The words may name what the malware poses as or abuses.
+                    else f"{said}. If the category describes malware, keep both as they are; if "
+                    "it says the sample is not malware, give the verdict it describes or a "
+                    "category that describes the verdict."
                 ),
                 path="x_malspark_assessment.malware_category",
             )
@@ -16510,6 +16855,8 @@ class _Problem(str):
     """
 
     absent: bool = False
+    # An alternative of the same pattern was found: the object is not all wrong.
+    partly: bool = False
 
 
 def _an_absence(sentence: str) -> _Problem:
@@ -16599,6 +16946,14 @@ def partial_grounding_reason(state: CorpusState) -> str:
     )
 
 
+def _names_alternatives(pattern: str) -> bool:
+    """Whether every comparison of ``pattern`` is an alternative of the others: it joins them
+    by ``OR`` or lists them with ``IN``, and joins none by ``AND`` or ``FOLLOWEDBY``."""
+    outside = re.sub(r"'(?:[^'\\]|\\.)*'", " ", pattern)
+    words = {word.upper() for word in re.findall(r"[A-Za-z]+", outside)}
+    return bool(words & {"OR", "IN"}) and not words & {"AND", "FOLLOWEDBY"}
+
+
 def _indicator_problem(
     pattern: str, haystack: Haystack, runtime_paths: set[str], identity: Iterable[str] = ()
 ) -> str:
@@ -16675,6 +17030,12 @@ def _indicator_problem(
     # answered for the whole expression. What one comparison establishes is
     # that *it* raised no problem; the others are still asked.
     grounded = False
+    # Each value the evidence does not hold, with what its own check says of it. An
+    # absence waits for the other comparisons, as an alternative seen beside it keeps
+    # the object; a refusal of any other kind is returned at once.
+    missed: list[tuple[str, str]] = []
+    # Those of them that name a file.
+    file_names: set[str] = set()
     # A ``LIKE`` value is a shape, not a value: ``'%host.example%'`` matches
     # whatever contains the text between its wildcards. That text is what the
     # evidence is asked for, each run of it; the wildcards themselves appear in
@@ -16694,22 +17055,26 @@ def _indicator_problem(
             # the evidence holds, and neither grounds nor refuses the pattern.
             fixed = matches_fixed_text(literal)
             if fixed and not _written(fixed[0]):
-                return _an_absence(
+                told = (
                     f"the text {safe_finding_value(fixed[0])!r}, which the pattern's MATCHES "
                     f"{safe_finding_value(literal)!r} is written for, appears nowhere in this "
                     "run's evidence."
                 )
+                missed.append((literal, told))
+                continue
             grounded = grounded or bool(fixed)
             continue
         if (path, literal) in shapes:
             fixed = like_fixed_text(literal)
             missing = next((part for part in fixed if not _written(part)), None)
             if missing is not None:
-                return _an_absence(
+                told = (
                     f"the text {safe_finding_value(missing)!r}, which the pattern's LIKE "
                     f"{safe_finding_value(literal)!r} requires of every value it matches, "
                     "appears nowhere in this run's evidence."
                 )
+                missed.append((literal, told))
+                continue
             # A run of a character or three is found in any evidence at all, so
             # it says nothing about which value this run saw.
             if fixed and not any(len(part.strip()) >= _SHAPE_TEXT_MIN for part in fixed):
@@ -16722,13 +17087,15 @@ def _indicator_problem(
             continue
         if path.startswith("file:hashes") or path.endswith("imphash"):
             if _HEX_TOKEN_RE.match(literal) and len(literal) in _DIGEST_LENGTHS:
-                if not _whole_token_in(literal, haystack, own):
-                    return _an_absence(
-                        f"the indicator pattern names {safe_finding_value(literal)}, which "
-                        "appears nowhere in the evidence this run collected as a value of its "
-                        "own."
-                    )
-                grounded = True
+                if _whole_token_in(literal, haystack, own):
+                    grounded = True
+                    continue
+                told = (
+                    f"the indicator pattern names {safe_finding_value(literal)}, which "
+                    "appears nowhere in the evidence this run collected as a value of its "
+                    "own."
+                )
+                missed.append((literal, told))
                 continue
             # A fuzzy hash is not a run of hex and has no length this code
             # knows — an ssdeep carries block sizes and slashes, a TLSH opens
@@ -16738,7 +17105,10 @@ def _indicator_problem(
             # ssdeep the ``hashes`` tool had just reported "appears nowhere in
             # the evidence", spent the one retry on that and dropped the
             # object.
-            grounded = grounded or _found(literal)
+            if _found(literal):
+                grounded = True
+            else:
+                missed.append((literal, ""))
             continue
         if path.startswith("url:"):
             host = _url_host(literal)
@@ -16747,12 +17117,13 @@ def _indicator_problem(
                     f"the URL host in {safe_finding_value(literal)!r} is documentation or "
                     "vendor infrastructure."
                 )
-            if not _found(literal):
-                return _an_absence(
-                    f"the URL {safe_finding_value(literal)!r} appears nowhere in this run's "
-                    "evidence."
-                )
-            grounded = True
+            if _found(literal):
+                grounded = True
+                continue
+            told = (
+                f"the URL {safe_finding_value(literal)!r} appears nowhere in this run's evidence."
+            )
+            missed.append((literal, told))
             continue
         if path.startswith("file:name") or path.startswith("directory:path"):
             if COMPILE_ARTIFACT_RE.search(literal):
@@ -16783,12 +17154,14 @@ def _indicator_problem(
                         "an environment variable or a registry hive — and at least one named "
                         "step under it."
                     )
-                if not _place_in_the_evidence(literal, haystack, runtime_paths, own):
-                    return _an_absence(
-                        f"{safe_finding_value(literal)!r} appears nowhere in the evidence "
-                        "this run collected as a value of its own."
-                    )
-                grounded = True
+                if _place_in_the_evidence(literal, haystack, runtime_paths, own):
+                    grounded = True
+                    continue
+                told = (
+                    f"{safe_finding_value(literal)!r} appears nowhere in the evidence "
+                    "this run collected as a value of its own."
+                )
+                missed.append((literal, told))
                 continue
             if not (anchored or any(lowered.endswith(ext) for ext in IOC_FILE_EXTENSIONS)):
                 return (
@@ -16796,26 +17169,65 @@ def _indicator_problem(
                     "anchor and was not "
                     "observed at runtime, so nothing says it is a real path."
                 )
-            grounded = True
+            # A tool names the file it read by its last component as often as by
+            # its path, so either one found is the file.
+            if _place_in_the_evidence(literal, haystack, runtime_paths, own) or _found(
+                re.split(r"[\\/]", literal.rstrip("\\/"))[-1]
+            ):
+                grounded = True
+                continue
+            told = (
+                f"the file {safe_finding_value(literal)!r} appears nowhere in the evidence "
+                "this run collected, by its path or by its name."
+            )
+            file_names.add(literal)
+            missed.append((literal, told))
             continue
         # A digest-shaped literal under a path this does not model is still a
         # digest: it is asked as a whole token wherever it is written.
         if _HEX_TOKEN_RE.match(literal) and len(literal) in _DIGEST_LENGTHS:
-            if not _whole_token_in(literal, haystack, own):
-                return (
-                    f"the indicator pattern names {safe_finding_value(literal)}, which appears "
-                    "nowhere in the evidence this run collected as a value of its own."
-                )
-            grounded = True
+            if _whole_token_in(literal, haystack, own):
+                grounded = True
+                continue
+            told = (
+                f"the indicator pattern names {safe_finding_value(literal)}, which appears "
+                "nowhere in the evidence this run collected as a value of its own."
+            )
+            missed.append((literal, told))
             continue
-        grounded = grounded or _found(literal)
+        if _found(literal):
+            grounded = True
+        else:
+            missed.append((literal, ""))
 
-    # One comparison is enough to ground the pattern. ``[file:hashes.'SHA-256'
-    # = '<hex>']`` quotes the hash algorithm as well as the hash, and requiring
-    # every quoted string to appear in the corpus would reject the digest for
-    # the company it keeps.
     if grounded:
-        return ""
+        # Each value of an ``OR`` or an ``IN`` list is an indicator of its own: a
+        # value this run saw keeps the object, and every unseen one is named. A
+        # pattern whose comparisons hold together matches nothing without each of
+        # them: a value with a check of its own (a hash, a URL, a directory, a
+        # shape) that the run never saw refuses it, and one value seen answers for
+        # a plain one or a file's name beside it.
+        alternatives = _names_alternatives(pattern)
+        unseen = [
+            (value, told)
+            for value, told in missed
+            if alternatives or (told and value not in file_names)
+        ]
+        if not unseen:
+            return ""
+        told = unseen[0][1]
+        if alternatives and (len(unseen) > 1 or not told):
+            named = safe_finding_value(", ".join(value for value, _told in unseen))
+            told = (
+                f"the indicator pattern names {named} beside a value this run saw, and that "
+                "appears nowhere in the evidence this run collected."
+            )
+        problem = _an_absence(told)
+        problem.partly = alternatives
+        return problem
+    said = next((told for _value, told in missed if told), "")
+    if said:
+        return _an_absence(said)
     return _an_absence(
         f"the indicator pattern names {safe_finding_value(', '.join(literals))}, which "
         "appears nowhere "
@@ -18785,23 +19197,174 @@ def _negates(piece: str) -> bool:
     return bool(_NOT_SEEN_RE.search(piece) or _HOLDS_NO_RE.search(piece))
 
 
-def _cites_to_negate(said: str, citation: str, claim: str | None = None) -> bool:
+# A negation that is no cue of the capability check, as it need not deny the
+# behaviour it stands before.
+_OTHER_NEGATION_RE = re.compile(r"\b(?:cannot|neither|nor|unable\s+to)\b", re.IGNORECASE)
+
+
+def _holds_a_negation(text: str) -> bool:
+    """Whether ``text`` negates anything at all outside what it quotes."""
+    own = _QUOTED_SPAN_RE.sub(" ", _read_dashes(text))
+    return bool(_NEGATION_RE.search(own) or _OTHER_NEGATION_RE.search(own))
+
+
+# The one sentence that states a behaviour of the sample, written down whole: who does it,
+# the behaviour as an active verb or as what somebody performs or sets up, and at most one
+# object, the process it is done as and one phrase of place in the run. "Process 84 ran
+# "a.exe" and injected code into "b.exe" (pid 90).", "The process with pid 84 creates the Run
+# key for persistence.". Read with each quotation blanked (:func:`_quotation_as_a_mark`).
+_A_ROW = r"(?:pid|process)\s++\d++"
+_A_FILE = r"(?:\"\"|[\w-]++\.(?:exe|dll|scr|sys|bin|com)\b)"
+_A_PROCESS = (
+    rf"(?:(?:{_A_FILE}|{_A_ROW})(?:\s*+\({_A_ROW}\))?+"
+    rf"|(?:the|a|another)\s++(?:remote\s++)?process(?:\s++{_A_FILE})?+(?:\s*+\({_A_ROW}\))?+)"
+)
+_WHO_ACTS = (
+    rf"(?:(?:(?:the|this)\s++)?(?:sample|malware|process|program)(?:\s++{_A_FILE})?+"
+    rf"(?:\s++(?:with|as)\s++{_A_ROW}|\s*+\({_A_ROW}\))?+"
+    rf"|it|{_A_FILE}(?:\s*+\({_A_ROW}\))?+|{_A_ROW}(?:\s*+\({_A_FILE}\))?+)"
+)
+_ACTS = (
+    r"inject(?:s|ed)(?:\s++(?:(?:its|the|a)\s++)?(?:code|shellcode|payload|dll|thread))?+"
+    r"|(?:logs|logged|captures|captured|records|recorded)\s++keystrokes"
+    r"|(?:steals|stole|dumps|dumped|harvests|harvested)\s++credentials"
+    r"|(?:clears|cleared|wipes|wiped|deletes|deleted)\s++(?:the\s++)?event\s++logs"
+    r"|perform(?:s|ed)\s++(?:(?:process|code|dll)\s++)?"
+    r"(?:injection|keylogging|credential\s++(?:theft|dumping))"
+    r"|(?:creates|created|writes|wrote|sets|set)\s++(?:(?:the|a|its)\s++)?"
+    r"(?:(?:registry\s++)?run\s++(?:key|value)|registry\s++(?:key|value)|scheduled\s++task"
+    r"|service)\s++(?:for\s++persistence|to\s++persist)"
+)
+_IN_A_RUN = (
+    r"(?:\s++(?:in|during)\s++(?:the\s++|this\s++)?(?:(?:sandbox|dynamic|network)\s++)?"
+    r"(?:sandbox|run|analysis|execution|capture|trace))?+"
+)
+_STATES_A_BEHAVIOUR_RE = re.compile(
+    rf"\s*+{_WHO_ACTS}\s++(?:(?:ran|runs|started|starts|launched|launches)\s++(?:as\s++)?"
+    rf"{_A_PROCESS}\s++and\s++)?(?P<behaviour>{_ACTS})"
+    rf"(?:\s++(?:into|in)\s++{_A_PROCESS})?+(?:\s++as\s++{_A_ROW})?+{_IN_A_RUN}\s*+\.?+\s*+",
+    re.IGNORECASE,
+)
+# What a quotation of a file's name, a command line or a path holds.
+_NAMES_A_FILE_RE = re.compile(r"\w\.\w|[\\/]")
+
+
+def _quotation_as_a_mark(quoted: re.Match[str]) -> str:
+    """The two marks ``_A_FILE`` reads for a quotation that holds a file name or a path; for
+    any other ('the sample "never" injected code') one that no form of the sentence holds."""
+    return '""' if _NAMES_A_FILE_RE.search(quoted.group(0)) else "\0"
+
+
+# The one closing sentence that denies network activity and nothing else: "No outbound
+# network traffic was observed in the sandbox.", "Network traffic was not observed.",
+# "The sandbox recorded no DNS requests."
+_NETWORK_KIND = (
+    r"(?:(?:outbound|inbound|outgoing|incoming|external|network|dns|https?|tcp|udp)\s++)"
+)
+_NETWORK_ACTIVITY = (
+    rf"(?:{_NETWORK_KIND}*(?:traffic|connections?|packets?)"
+    rf"|{_NETWORK_KIND}+(?:activity|communication|requests?))"
+)
+_NO_NETWORK_SEEN_RE = re.compile(
+    rf"\s*+(?:no\s++{_NETWORK_ACTIVITY}\s++(?:was|were)\s++(?:observed|seen|recorded|captured)"
+    rf"{_IN_A_RUN}"
+    rf"|{_NETWORK_ACTIVITY}\s++(?:was|were)\s++not\s++(?:observed|seen|recorded|captured)"
+    rf"{_IN_A_RUN}"
+    r"|the\s++(?:sandbox|run|capture|trace)\s++(?:recorded|showed|shows|captured)\s++no\s++"
+    rf"{_NETWORK_ACTIVITY})\s*+[.!]?\s*+",
+    re.IGNORECASE,
+)
+# The tactics whose techniques a network carries: for one of them, "no traffic was
+# observed" denies the technique itself.
+_NETWORK_TACTICS = frozenset({"command-and-control", "exfiltration", "lateral-movement"})
+
+
+def _no_network_carries(technique_id: str) -> bool:
+    """Whether the catalogue knows the technique and places it under none of
+    ``_NETWORK_TACTICS``."""
+    from malspark.memory.attck_loader import technique_entry
+
+    entry = technique_entry(technique_id)
+    return entry is not None and bool(entry.tactics) and _NETWORK_TACTICS.isdisjoint(entry.tactics)
+
+
+@cache
+def _behaviour_without_a_network(technique_id: str) -> re.Pattern[str] | None:
+    """The capability terms of a technique no network carries, or ``None``.
+
+    Only of the rows none of whose techniques a network carries: "backdoor" and
+    "loader" name a behaviour a silent network speaks against.
+    """
+    base = _base_technique(technique_id)
+    rows = [
+        pattern
+        for _label, pattern, techniques, _keys in CAPABILITY_TERMS
+        if base in techniques and all(map(_no_network_carries, techniques))
+    ]
+    if not rows or not _no_network_carries(technique_id):
+        return None
+    return re.compile("|".join(f"(?:{row})" for row in rows), re.IGNORECASE)
+
+
+def _only_the_network_was_silent(
+    sentences: Sequence[str], technique_id: str, names_a_row: Callable[[str], bool]
+) -> bool:
+    """Whether a claim reports the behaviour from the entry and denies network activity alone.
+
+    Each of its sentences either states a behaviour (``_STATES_A_BEHAVIOUR_RE``) or says
+    that no network activity was seen (``_NO_NETWORK_SEEN_RE``), so nothing in it doubts
+    or takes back the other. One states the technique's own, which no network carries
+    (:func:`_behaviour_without_a_network`), and names a row or a value of the entry
+    (``names_a_row``).
+    """
+    behaviour = _behaviour_without_a_network(technique_id)
+    if behaviour is None:
+        return False
+    observed = False
+    for sentence in sentences:
+        if _NO_NETWORK_SEEN_RE.fullmatch(sentence):
+            continue
+        stated = _STATES_A_BEHAVIOUR_RE.fullmatch(
+            _QUOTED_SPAN_RE.sub(_quotation_as_a_mark, sentence)
+        )
+        if stated is None:
+            return False
+        if behaviour.search(stated["behaviour"]) and names_a_row(sentence):
+            observed = True
+    return observed
+
+
+def _cites_to_negate(
+    said: str,
+    citation: str,
+    claim: str | None = None,
+    names_a_row: Callable[[str], bool] | None = None,
+    technique_id: str = "",
+) -> bool:
     """Whether the pieces of ``said`` that cite ``citation`` cite it for an absence.
 
     A piece is a sentence or an evidence-line item; the ones that write the
     citation are read for a negation governing an observation, a record or a
     match (``_NOT_SEEN_RE``, ``_HOLDS_NO_RE``). A citation written only in the
     evidence line is also read against the claim's own sentences (``claim``),
-    which say what it was cited for. A statement that writes the citation
-    nowhere is read whole.
+    which say what it was cited for: one that negates makes it cited for an
+    absence, unless the claim reports the behaviour from the entry and closes with
+    "No network traffic was observed." (:func:`_only_the_network_was_silent`). A
+    statement that writes the citation nowhere is read whole.
     """
     text = _read_dashes(said)
     needle = citation.lower()
     pieces = [p for p in _CITING_PIECE_BREAK.split(text) if p.strip()]
     mine = [p for p in pieces if needle in p.lower()] or [text]
-    if claim is not None and needle not in claim.lower():
-        mine = [*mine, *(p for p in _CITING_PIECE_BREAK.split(_read_dashes(claim)) if p.strip())]
-    return any(_negates(p) for p in mine)
+    if any(_negates(p) for p in mine):
+        return True
+    if claim is None or needle in claim.lower():
+        return False
+    sentences = [p for p in _CITING_PIECE_BREAK.split(_read_dashes(claim)) if p.strip()]
+    return any(_negates(p) for p in sentences) and not (
+        names_a_row is not None
+        and _only_the_network_was_silent(sentences, technique_id, names_a_row)
+    )
 
 
 # Where a piece of a statement breaks into clauses: a comma, a colon or a dash
@@ -18845,17 +19408,90 @@ def _cited_for_an_absence(said: str, citation: str, found_nothing: bool = False)
 
 
 def _negated_for_its_technique(
-    said: str, citation: str, claim: str | None = None, *, found_nothing: bool = False
+    said: str,
+    citation: str,
+    claim: str | None = None,
+    *,
+    found_nothing: bool = False,
+    stated: frozenset[str] | None = None,
+    names_a_row: Callable[[str], bool] | None = None,
+    technique_id: str = "",
 ) -> bool:
     """Whether a statement cites ``citation`` for an absence, as a technique's sources read it.
 
-    The pieces that cite it negate (:func:`_cites_to_negate`), or, for an entry
-    whose own answer found nothing (``found_nothing``), a clause that writes it
-    is in one of the clause reader's forms of denial (:func:`_denies`).
+    What its analyst states decides (``stated``, ``analysis.stated_absence``).
+    Where nothing is stated, the pieces that cite it negate
+    (:func:`_cites_to_negate`), or, for an entry whose own answer found nothing
+    (``found_nothing``), a clause that writes it is in one of the clause reader's
+    forms of denial (:func:`_denies`). ``names_a_row`` tells whether a sentence
+    names a row or a value of the entry, and ``technique_id`` is the statement's.
     """
-    return _cites_to_negate(said, citation, claim) or (
+    if stated is not None:
+        return citation.lower() in stated
+    return _cites_to_negate(said, citation, claim, names_a_row, technique_id) or (
         found_nothing and any(_denies(clause) for clause in _citing_clauses(said, citation))
     )
+
+
+# A claim whose words leave open what its one run observation is cited for.
+ABSENCE_NOT_STATED_CODE = "isr.absence_not_stated"
+
+
+def absence_not_stated_violations(isr: Any, ledger: Sequence[Any] | None) -> list[Violation]:
+    """The claims to ask which cited entry they give for an absence.
+
+    A claim is asked where the answer decides its support: it names a
+    technique, holds a negation outside what it quotes, states no ``NOT IN:``,
+    and cites exactly one observation of a run. Each is a question and no
+    finding (``Violation.question_only``): it is put beside the findings of a
+    turn that is sent anyway and opens none, and left unanswered the claim is
+    read by its words (:func:`_negated_for_its_technique`). One question per
+    claim block. Empty without a ledger.
+    """
+    from malspark.analysis.evidence_roots import READING_RUN, run_roots
+
+    entries = list(ledger or ())
+    claims = list(getattr(isr, "claims", None) or [])
+    if not entries or not claims:
+        return []
+    agent = str(getattr(isr, "agent_id", "") or "")
+    blocks = claim_block_indexes(claims)
+    roots: Any = None
+    asked: list[Violation] = []
+    seen: set[int] = set()
+    for claim, block in zip(claims, blocks, strict=True):
+        tid = str(getattr(claim, "technique_id", "") or "").strip().upper()
+        if not tid or block in seen or absences_of(claim) is not None:
+            continue
+        ref = str(getattr(claim, "evidence_ref", "") or "")
+        said = f"{getattr(claim, 'claim', '') or ''} {ref}"
+        if not _holds_a_negation(said):
+            continue
+        if roots is None:
+            roots = run_roots(entries)
+        held = roots.sources_of_statement(said, [*sorted(entry_ids_in(said)), *item_ids_in(ref)])
+        observed = [ref_id for ref_id, (reading, _r) in held.items() if reading == READING_RUN]
+        if len(observed) != 1:
+            continue
+        seen.add(block)
+        source = safe_finding_value(observed[0])
+        path = f"{agent}.claims[{block}]" if agent else f"claims[{block}]"
+        asked.append(
+            Violation(
+                code=ABSENCE_NOT_STATED_CODE,
+                message=(
+                    f"the claim of {safe_finding_value(tid)} cites {source} as its only "
+                    f"observation of a run. Does {source} show {safe_finding_value(tid)}? If "
+                    "it does, even if something else is missing from it, end the EVIDENCE line "
+                    f"with {NOT_IN_LABEL} NONE; if it is cited only because "
+                    f"{safe_finding_value(tid)} is not seen in it, write it last on that line "
+                    f"after {NOT_IN_LABEL}."
+                ),
+                path=path,
+                question_only=True,
+            )
+        )
+    return asked
 
 
 def technique_absence_sources(
@@ -18864,8 +19500,9 @@ def technique_absence_sources(
     """Per technique id, its sources every statement naming it cites for an absence.
 
     Read over the statements :func:`technique_sources` reads, valid claims and
-    findings: a source cited by each of them in a clause that negates
-    (:func:`_cited_for_an_absence`). A source one statement cites for the
+    findings: a source each of them states it cites for an absence
+    (``analysis.stated_absence``) or, where one states nothing, cites in a
+    clause that negates (:func:`_cited_for_an_absence`). A source one statement cites for the
     behaviour, or an asserting tool's own row names, is evidence. Sorted; a
     technique with none is left out. Empty without a ledger.
     """
@@ -18884,9 +19521,13 @@ def technique_absence_sources(
     absent: dict[str, set[str]] = {}
     present: dict[str, set[str]] = {}
 
-    def read(tid: str, said: str, cited: list[str]) -> None:
+    def read(tid: str, said: str, cited: list[str], stated: frozenset[str] | None) -> None:
         for source in roots.sources_of_statement(said, cited):
-            denied = _cited_for_an_absence(said, source, source.lower() in empty)
+            denied = (
+                source.lower() in stated
+                if stated is not None
+                else _cited_for_an_absence(said, source, source.lower() in empty)
+            )
             into = absent if denied else present
             into.setdefault(tid, set()).add(source)
 
@@ -18901,14 +19542,15 @@ def technique_absence_sources(
             said = f"{getattr(claim, 'claim', '') or ''} {ref}"
             # Cited entries sorted as in ``technique_roots``; no output reads
             # this order, since the sources are sorted below.
-            read(tid, said, [*sorted(entry_ids_in(said)), *item_ids_in(ref)])
+            cited = [*sorted(entry_ids_in(said)), *item_ids_in(ref)]
+            read(tid, said, cited, absences_of(claim))
         for finding in getattr(isr, "findings", None) or []:
             said = f"{getattr(finding, 'title', '') or ''} {getattr(finding, 'detail', '') or ''}"
             cited = [str(i) for i in getattr(finding, "evidence_ids", None) or [] if i]
             for raw in getattr(finding, "technique_ids", None) or []:
                 tid = str(raw or "").strip().upper()
                 if tid:
-                    read(tid, said, cited)
+                    read(tid, said, cited, absences_of(finding))
     invalid = invalid_technique_ids(entries)
     for entry in entries:
         if asserting_source(entry) is None or getattr(entry, "repeated_of", None):
@@ -18942,7 +19584,8 @@ def technique_sources(
     its rows; otherwise it is placed nowhere. A run observation or a rule cited
     by a piece of the statement that negates, or by a clause that denies it
     where its own answer found nothing (``_negated_for_its_technique``), is
-    cited for its absence: a source, placed nowhere. Empty
+    cited for its absence: a source, placed nowhere. So is any source the
+    statement itself says it cites for one (``analysis.stated_absence``). Empty
     without a ledger. ``found`` is the run's ``RunRoots`` where the caller
     already read it.
     """
@@ -18988,13 +19631,24 @@ def technique_sources(
             }
 
     def cited_sources(
-        said: str, cited: list[str], tid: str, claim: str | None = None
+        said: str,
+        cited: list[str],
+        tid: str,
+        claim: str | None = None,
+        *,
+        stated: frozenset[str] | None = None,
     ) -> dict[str, tuple[str, tuple[str, ...]]]:
         held = roots.sources_of_statement(said, cited)
         found_here: dict[str, tuple[str, tuple[str, ...]]] = {}
         for source, (reading, placed) in held.items():
             negates = _negated_for_its_technique(
-                said, source, claim, found_nothing=source.lower() in empty
+                said,
+                source,
+                claim,
+                found_nothing=source.lower() in empty,
+                stated=stated,
+                names_a_row=partial(roots.names_a_row_of, source),
+                technique_id=tid,
             )
             rows = [root for root in placed if not root.startswith(_WHOLE_ANSWER_OPENING)]
             if source in asserts:
@@ -19006,7 +19660,7 @@ def technique_sources(
                     found_here[source] = (READING_RULE, tuple(rows))
                 else:
                     found_here[source] = (READING_UNPLACED, ())
-            elif negates and reading == READING_RUN:
+            elif negates and (stated is not None or reading == READING_RUN):
                 found_here[source] = (READING_UNPLACED, ())
             else:
                 found_here[source] = (reading, placed)
@@ -19024,14 +19678,15 @@ def technique_sources(
             # The entries one statement cites, sorted as in ``technique_roots``
             # (fixed-width ids sort in issue order; another width as a string).
             cited = [*sorted(entry_ids_in(said)), *item_ids_in(ref)]
-            add(tid, cited_sources(said, cited, tid, str(getattr(claim, "claim", "") or "")))
+            sentence = str(getattr(claim, "claim", "") or "")
+            add(tid, cited_sources(said, cited, tid, sentence, stated=absences_of(claim)))
         for finding in getattr(isr, "findings", None) or []:
             said = f"{getattr(finding, 'title', '') or ''} {getattr(finding, 'detail', '') or ''}"
             cited = [str(i) for i in getattr(finding, "evidence_ids", None) or [] if i]
             for raw in getattr(finding, "technique_ids", None) or []:
                 tid = str(raw or "").strip().upper()
                 if tid:
-                    add(tid, cited_sources(said, cited, tid))
+                    add(tid, cited_sources(said, cited, tid, stated=absences_of(finding)))
     for entry in entries:
         if asserting_source(entry) is None:
             continue
@@ -19466,14 +20121,30 @@ def with_exit_branches(
     return [*violations, *([replace(alone, question_only=True)] if alone else [])]
 
 
+def with_absence_questions(
+    violations: Sequence[Violation], candidate: Any, ledger: Sequence[Any] | None
+) -> list[Violation]:
+    """``violations`` with the open absences of ``candidate`` put beside them.
+
+    The questions (:func:`absence_not_stated_violations`) join a turn another
+    finding opens and never open one; :func:`exit_branches_left_out` takes
+    them out of what a record keeps, with the branches.
+    """
+    if not _askable(violations):
+        return list(violations)
+    return [*violations, *absence_not_stated_violations(candidate, ledger)]
+
+
 def exit_branches_left_out(violations: Sequence[Violation]) -> list[Violation]:
     """``violations`` without what :func:`with_exit_branches` put: as the turn without them.
 
     The decompiled question keeps the functions alone, and the question the
-    branches stood as alone goes.
+    branches stood as alone goes, as :func:`with_absence_questions`'s do.
     """
     out: list[Violation] = []
     for v in violations:
+        if v.code == ABSENCE_NOT_STATED_CODE:
+            continue
         if v.code != DECOMPILED_NOT_DESCRIBED_CODE:
             out.append(v)
         elif not v.question_only:

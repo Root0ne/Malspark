@@ -65,6 +65,7 @@ from malspark.agents.own_question import OWN_QUESTION_CALL
 from malspark.agents.prompt_fragments import (
     CLAIM_FORMAT_FRAGMENT,
     CLAIM_FORMAT_WITHOUT_TECHNIQUE_FRAGMENT,
+    EVIDENCE_LINE_RULE,
     KEEP_REPLY,
     TECHNIQUE_LINE_RULE,
 )
@@ -86,6 +87,7 @@ from malspark.agents.tool_answer_clearing import (
 )
 from malspark.analysis.sandbox_sections import ITEM_ID_RE, item_index_of
 from malspark.analysis.slot_names import slot_names
+from malspark.analysis.stated_absence import NONE_CITED, ids_as_line, stated_absences
 from malspark.analysis.technique_ids import ID_BODY, is_technique_id
 from malspark.core.config import get_settings
 from malspark.core.exceptions import AgentLoopCancelled, AnalystError, SampleNotOpened
@@ -220,6 +222,7 @@ from malspark.pipeline.validation import (
     validation_entries_text,
     validity_check_available,
     whole_answer_questions,
+    with_absence_questions,
     with_exit_branches,
 )
 from malspark.schemas.evidence import (
@@ -1779,6 +1782,8 @@ def _finding_line(finding: Any) -> str:
     said = [f"technique {', '.join(finding.technique_ids)}"] if finding.technique_ids else []
     if finding.evidence_ids:
         said.append(f"evidence {', '.join(finding.evidence_ids)}")
+    if finding.not_in_ids:
+        said.append(f"not in {', '.join(finding.not_in_ids)}")
     if finding.confidence is not None:
         said.append(f"confidence {finding.confidence:.2f}")
     if finding.category:
@@ -2724,9 +2729,19 @@ def evidence_ref_text(evidence_text: str) -> str:
         for found in dict.fromkeys(f.lower() for f in ENTRY_ID_RE.findall(evidence_text))
         if found not in still_there
     ]
-    if not dropped:
-        return kept
-    return f"{kept} {' '.join(f'[{found}]' for found in dropped)}"
+    plain = f"{kept} {' '.join(f'[{found}]' for found in dropped)}" if dropped else kept
+    # What the whole line states of its citations (``analysis.stated_absence``) the
+    # stored one states too: an id cited for an absence stays under its label, one
+    # cited for what is there stays out from under it, wherever the cut fell.
+    stated = stated_absences(evidence_text)
+    if stated is None or stated_absences(plain) == stated:
+        return plain
+    there = [found for found in dropped if found not in stated]
+    missing = [found for found in dropped if found in stated] if stated else [NONE_CITED]
+    line = ids_as_line(there, missing)
+    if not line:
+        return plain
+    return f"{kept}; also {line}" if there else f"{kept}; {line}"
 
 
 def parse_structured_claims(text: str) -> list[ClaimEvidence]:
@@ -2886,7 +2901,16 @@ def read_claim_blocks(text: str, *, require_evidence: bool = False) -> ClaimRead
             # No EVIDENCE line, or one that cleaned to nothing: the ledger ids
             # the claim's own sentence cites in brackets are its citation, the
             # one part of the line the run checks.
+            # A sentence that carries the label states which of them it cites
+            # for an absence.
             evidence_text = ledger_ids_cited(claim_text)
+            absent = stated_absences(claim_text)
+            if absent is not None and evidence_text:
+                cited = [i.lower() for i in ENTRY_ID_RE.findall(evidence_text)]
+                evidence_text = ids_as_line(
+                    [i for i in cited if i not in absent],
+                    [i for i in cited if i in absent] if absent else [NONE_CITED],
+                )
         if require_evidence and not evidence_text:
             without_evidence += 1
             continue
@@ -4052,6 +4076,7 @@ _REVISION_ISR_FRAMING = (
 _REVISION_ISR_FORMAT = (
     "Format your response as structured claims (CLAIM/EVIDENCE/CONFIDENCE/TECHNIQUE)\n"
     "followed by a DISPUTES section listing peer claims you reject.\n"
+    f"{EVIDENCE_LINE_RULE}\n"
     f"{TECHNIQUE_LINE_RULE}\n"
     "Example:\n"
     "CLAIM: ...\nEVIDENCE: ...\nCONFIDENCE: 0.8\nTECHNIQUE: T1071\n---\n"
@@ -4063,6 +4088,7 @@ _REVISION_ISR_FORMAT = (
 _REVISION_ISR_FORMAT_WITHOUT_TECHNIQUES = (
     "Format your response as structured claims (CLAIM/EVIDENCE/CONFIDENCE)\n"
     "followed by a DISPUTES section listing peer claims you reject.\n"
+    f"{EVIDENCE_LINE_RULE}\n"
     "Example:\n"
     "CLAIM: ...\nEVIDENCE: ...\nCONFIDENCE: 0.8\n---\n"
     "DISPUTES:\n- A peer says a setting is absent but the file you read lists it.\n"
@@ -4079,6 +4105,7 @@ _REVISION_ISR_FORMAT_WITHOUT_TECHNIQUES = (
 _FURTHER_TURN_HEADING = "FROM THE PLATFORM:"
 _FURTHER_TURN_FORMAT = (
     "Format your response as structured claims (CLAIM/EVIDENCE/CONFIDENCE/TECHNIQUE).\n"
+    f"{EVIDENCE_LINE_RULE}\n"
     f"{TECHNIQUE_LINE_RULE}\n"
     "Example:\n"
     "CLAIM 2: ...\nEVIDENCE: ...\nCONFIDENCE: 0.8\nTECHNIQUE: T1071\n---\n"
@@ -4086,6 +4113,7 @@ _FURTHER_TURN_FORMAT = (
 )
 _FURTHER_TURN_FORMAT_WITHOUT_TECHNIQUES = (
     "Format your response as structured claims (CLAIM/EVIDENCE/CONFIDENCE).\n"
+    f"{EVIDENCE_LINE_RULE}\n"
     "Example:\n"
     "CLAIM 2: ...\nEVIDENCE: ...\nCONFIDENCE: 0.8\n---\n"
     "WITHDRAW CLAIM 3: ...\n"
@@ -11224,6 +11252,21 @@ class BaseAnalyst(BudgetMeter, ABC):
                 )
                 return found
 
+        def _with_absences(found: list[Violation]) -> list[Violation]:
+            # The claims that leave open what their one run observation is
+            # cited for, put beside a question the turn asks anyway: like the
+            # branches they open no turn and never cost an answer.
+            try:
+                pack = list(getattr(self, "pack_entries", None) or ())
+                return with_absence_questions(found, isr, [*pack, *_code_entries()])
+            except Exception as exc:  # noqa: BLE001
+                self.logger.warning(
+                    "%s: the absence questions were not asked (%s).",
+                    self.name,
+                    describe_exception_for_log(exc),
+                )
+                return found
+
         def _settled(kept: AgentISR) -> AgentISR:
             # The branches the kept answer leaves, on the loop's record once
             # the turn has settled: how many listings were read, how many
@@ -11281,7 +11324,7 @@ class BaseAnalyst(BudgetMeter, ABC):
             joined = _joined(found, inputs)
             exits_state["carried"] = joined != found
             put_with[:] = [inputs]
-            return joined
+            return _with_absences(joined)
 
         if nudged and not only_cut:
             unasked = parse_violations(isr, techniques=techniques)
@@ -11428,9 +11471,12 @@ class BaseAnalyst(BudgetMeter, ABC):
             if no_tools:
                 callees_to_ask = None
                 initial = [v for v in initial if v.code != UNREAD_CALLEES_CODE]
-                # The branches stay only beside a question still asked.
+                # The branches and the absence questions stay only beside a
+                # question still asked.
+                asked_still = _left_out(initial)
                 if exits_state["carried"]:
-                    initial = _joined(_left_out(initial), put_with[-1])
+                    asked_still = _joined(asked_still, put_with[-1])
+                initial = _with_absences(asked_still)
                 BaseAnalyst._state_callees_not_run(  # type: ignore[arg-type]
                     self, NOT_RUN_NO_TOOLS.format(why=no_tools), job
                 )

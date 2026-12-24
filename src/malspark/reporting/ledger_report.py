@@ -37,6 +37,7 @@ from typing import TYPE_CHECKING, Any
 from malspark.agents.output_shortening import BOOKKEEPING_KEY, our_key_in
 from malspark.analysis import behaviour_code
 from malspark.analysis.pcap_summary import conversation_line, summary_text
+from malspark.analysis.stated_absence import absences_of
 from malspark.analysis.technique_ids import (
     says_no_technique,
     sigma_technique_ids,
@@ -2142,6 +2143,15 @@ def listed_by(section: Any) -> list[str]:
 NOT_PUBLISHED_MARKER = "claimed, not published"
 
 
+def _evidence_cited(finding: Any) -> list[str]:
+    """The entries one finding cites, one cited for what is not in it marked so."""
+    absent = absences_of(finding) or frozenset()
+    return [
+        f"not in: {cited}" if str(cited).strip().lower() in absent else str(cited)
+        for cited in getattr(finding, "evidence_ids", None) or []
+    ]
+
+
 def _technique_cell(technique_ids: Any, published: frozenset[str] | None) -> str:
     """The Techniques cell for one finding, marking what is not published.
 
@@ -2194,7 +2204,7 @@ def _findings_section(
                     _text(getattr(finding, "title", "")),
                     _technique_cell(getattr(finding, "technique_ids", []) or [], published),
                     _finding_confidence(getattr(finding, "confidence", None)),
-                    _text(getattr(finding, "evidence_ids", []) or []),
+                    _text(_evidence_cited(finding)),
                 ],
                 sets=(0, 4),
                 counted=acc.merges.finding,

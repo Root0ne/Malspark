@@ -50,7 +50,7 @@ _NOUN_COMPLEMENT_BEFORE_RE = re.compile(
 )
 _NEGATED_VERB_RE = re.compile(
     r"\b(?:does|do|did|could|can|will|would|should)\s+not\b"
-    r"|\b(?:doesn't|don't|didn't|cannot|can't|won't|never)\b",
+    r"|\b(?:(?:does|do|did|ca|wo)n['’]t|cannot|never)\b",
     re.IGNORECASE,
 )
 _NEGATED_OBJECT_RE = re.compile(
@@ -61,7 +61,7 @@ _NEGATED_OBJECT_RE = re.compile(
 )
 _CLAUSE_BREAK_RE = re.compile(r"[.;:!?\n]|\bbut\b|\bhowever\b|\bwhereas\b", re.IGNORECASE)
 _NEGATION_RE = re.compile(
-    r"\b(?:no|not|never|without|lack(?:s|ed|ing)?|absence|none)\b|n't\b|\bfailed to\b"
+    r"\b(?:no|not|never|without|lack(?:s|ed|ing)?|absence|none)\b|n['’]t\b|\bfailed to\b"
     r"|\brather\s+than\b|\binstead\s+of\b"
     r"|\b(?:prevents?|precludes?)\s+(?:any\s+)?(?:confirmation|observation)\s+of\b",
     re.IGNORECASE,
@@ -144,6 +144,9 @@ def old_absent_by_its_own_statement(text: str, start: int, end: int) -> bool:
     if old_subject_is_absent(text, start, end):
         return True
     if old_in_a_negated_object(text, start):
+        return True
+    # Read within a fixed reach of the mention by both, so there is one copy of them.
+    if validation._denied_beside(text, start, end):
         return True
     head = text[:start]
     breaks = list(_CLAUSE_BREAK_RE.finditer(head))
@@ -321,7 +324,8 @@ _WORDS = (
     "C2 command control command-and-control lateral movement keylogging exfiltration "
     "credential credentials discovery notification nothing nobody noencrypt nopersist offer "
     "tox thanks asx thatx andthe isn soon although; x foo bar data sample registry APIs "
-    "explorer.exe settings.ini (persistence) [c2] İ ΣΑΣ ſuch K é 2026 _x"
+    "explorer.exe settings.ini (persistence) [c2] İ ΣΑΣ ſuch K é 2026 _x neither nor "
+    "unable perform performs establish observe find by none It"
 ).split()
 _SEPARATORS = (
     " ",
@@ -410,6 +414,32 @@ _TEMPLATES = (
     "does not import, such as such as then persistence",
     "no evidence of x, such as a such as\nsuch as which c2",
     "never such as such assuch as that persistence",
+    # A sentence written against the one before it, and a stop inside a name.
+    "No packer was found.It performs injection",
+    "No packer found.[ev_0002] persistence follows",
+    "Encryption was not observed.Persistence follows",
+    "no evidence that svchost.exe persists",
+    "found._persistence_ and c2",
+    "does not import ws2_32.dll and persists",
+    "does not touch cmd.exe, injects code",
+    "No packer was found.HTTP exfiltration follows",
+    "found.Command-and-control runs",
+    "Persistence cannot be confirmed from static evidence",
+    "Persistence cannot be established without admin rights",
+    "Unable to observe persistence in this run",
+    "Unable to find the persistence, victims persist",
+    # The other denials, over the term and over something else.
+    "The sample cannot exfiltrate data",
+    "unable to establish persistence",
+    "nor does it persist",
+    "performs neither keylogging nor exfiltration",
+    "Neither keylogging nor persistence was observed",
+    "Neither the firewall nor the host stopped the exfiltration",
+    "Victims cannot detect the exfiltration",
+    "Persistence could not be observed",
+    "Persistence: not observed",
+    "Persistence: not detected by the host",
+    "| persistence | none |",
 )
 _PATTERNS = (
     re.compile(r"\bpersist\w*", re.IGNORECASE),
