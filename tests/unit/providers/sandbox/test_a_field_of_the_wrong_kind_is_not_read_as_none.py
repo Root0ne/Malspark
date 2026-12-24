@@ -170,12 +170,14 @@ class TestOneFieldOfARow:
         assert {row["api"]: row["count"] for row in answer["apis"]} == {"A": 3, "B": 1}
         assert not UNREAD_WORDS & set(answer)
 
-    @pytest.mark.parametrize("stats", [{"85": {"B": 1}}, {"84": 5}, {"84": {"A": "x"}}])
+    @pytest.mark.parametrize("asked", [None, "84"])
+    @pytest.mark.parametrize("stats", [{"85": {"B": 1}}, {"84": 5}, {"84": {"A": "x"}}, {"84": {}}])
     def test_statistics_that_do_not_state_the_process_leave_a_floor(
-        self, stats: dict[str, Any]
+        self, stats: dict[str, Any], asked: str | None
     ) -> None:
         processes = [{"pid": 84, "calls": "x"}, {"pid": 85, "calls": [{"api": "B"}]}]
-        answer = sandbox_api_calls({"behavior": {"processes": processes, "apistats": stats}})
+        report = {"behavior": {"processes": processes, "apistats": stats}}
+        answer = sandbox_api_calls(report, process=asked)
         assert "at least" in answer["counts_statement"]
         assert answer["read_in_part"] == ["calls"]
 

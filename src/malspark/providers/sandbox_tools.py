@@ -1749,7 +1749,8 @@ def _calls_left_uncounted(report: dict[str, Any], process: str | None) -> bool:
     The reader's word for the calls it left out (:data:`CALLS_NOT_COUNTED_KEY`),
     or a process whose ``calls`` is no list. The latter misses nothing where
     the flat list is the one read (:func:`_calls_by_holder`), or where the
-    sandbox's own statistics state every count of that process.
+    sandbox's own statistics hold counts of that process and every one can be
+    read; an entry that holds none states nothing.
     """
     if report.get(CALLS_NOT_COUNTED_KEY):
         return True
@@ -1765,7 +1766,9 @@ def _calls_left_uncounted(report: dict[str, Any], process: str | None) -> bool:
     whole = {
         str(key).lower()
         for key, stats in (apistats.items() if isinstance(apistats, dict) else ())
-        if isinstance(stats, dict) and all((str(key), str(api)) in stated for api in stats)
+        if isinstance(stats, dict)
+        and stats
+        and all((str(key), str(api)) in stated for api in stats)
     }
     wanted = (process or "").strip().lower()
     for proc in lost:
