@@ -1105,7 +1105,7 @@ class TestTheCommandLine:
                 built.append(str(config.llm.provider))
                 raise RuntimeError("stopped before running")
 
-        monkeypatch.setattr(cli, "Settings", lambda: Settings(_env_file=None))
+        monkeypatch.setattr(cli, "Settings", lambda **given: Settings(_env_file=None, **given))
         monkeypatch.setattr(cli, "MalsparkApp", _Stop)
         refused = CliRunner().invoke(cli.app, ["analyze", "abc", "--provider", "bogus"])
         assert refused.exit_code == 2
@@ -1134,10 +1134,13 @@ class TestTheCommandLine:
         monkeypatch.setattr(
             cli,
             "Settings",
-            lambda: Settings(
+            lambda llm=None: Settings(
                 _env_file=None,
                 plugins={"allowed": ["llm:acme_llm"]},
-                llm={"acme_llm": {"expert_model": "acme-xl", "judge_model": "acme-xs"}},
+                llm={
+                    "acme_llm": {"expert_model": "acme-xl", "judge_model": "acme-xs"},
+                    **(llm or {}),
+                },
             ),
         )
         monkeypatch.setattr(cli, "MalsparkApp", _Stop)
