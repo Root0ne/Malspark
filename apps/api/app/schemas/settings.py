@@ -131,6 +131,10 @@ class PatchRequest(BaseModel):
 class PatchResponse(BaseModel):
     applied: list[str]
     applies: dict[str, int]
+    # Per applied key, the ``updated_at`` this save left it with (``null``: no
+    # stored row now), as ``GET`` serves it: what the next save of the key
+    # sends in ``PatchRequest.versions``.
+    versions: dict[str, datetime | None] = Field(default_factory=dict)
     # Advisory, keyed by the same dotted path the 422 errors use. A warning
     # never refuses the write — it is what the console draws on the card the
     # operator was editing, for a configuration that is legal and will not do

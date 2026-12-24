@@ -1,7 +1,7 @@
 "use client";
 
 import { probeDetail } from "@/lib/probeDetail";
-import { useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Server } from "lucide-react";
 import { api } from "@/lib/api";
 import { getErrorMessage } from "@/lib/errors";
@@ -10,6 +10,7 @@ import { unavailableTools } from "@/types/settings";
 import DeclarationFields from "./DeclarationFields";
 import DeclarationProposals from "./DeclarationProposals";
 import { readProposals } from "./declarationProposals";
+import { readEnvBox, unreadBoxNote } from "./boxReading";
 import Dot from "./Dot";
 import { choiceRows, toggleChoice } from "./choiceRows";
 import {
@@ -20,6 +21,7 @@ import {
 } from "./envAllow";
 import { deepEqual, mapKeyError, putEntry, removeEntry } from "./mapEditorHelpers";
 import SecretField, { type SecretStatus } from "./SecretField";
+import { useOptionalSettingsContext } from "./SettingsContext";
 import ToolTable from "./ToolTable";
 import { capabilityCells } from "./toolTableRows";
 
@@ -74,6 +76,8 @@ export const EMPTY_SERVER: McpServerEntry = {
  * all — the operator had to wrap the command in a shell script. The text is
  * local state so a half-typed object is not reformatted under the cursor;
  * only a parsed object of string values is staged, and an empty box is `{}`.
+ * Text that is not one holds Apply, and a discard shows the staged value
+ * again, as in every other JSON box.
  */
 function EnvMapField({
   serverKey,
@@ -84,36 +88,36 @@ function EnvMapField({
   env: Record<string, string>;
   onChange: (env: Record<string, string>) => void;
 }) {
-  const [text, setText] = useState(() =>
-    Object.keys(env).length ? JSON.stringify(env, null, 2) : "",
-  );
-  const [bad, setBad] = useState<string | null>(null);
+  const written = Object.keys(env).length ? JSON.stringify(env, null, 2) : "";
+  const [text, setText] = useState(written);
+  const read = readEnvBox(text);
+  const bad = "error" in read ? read.error : null;
+  const ctx = useOptionalSettingsContext();
+  const note = ctx?.noteUnreadInput;
+  const hold = useId();
+  useEffect(() => {
+    note?.(hold, bad === null ? null : unreadBoxNote(`${serverKey} environment variables`, bad));
+  }, [bad, hold, note, serverKey]);
+  useEffect(() => () => note?.(hold, null), [hold, note]);
+  const generation = ctx?.discardGeneration ?? 0;
+  const [seen, setSeen] = useState({ generation, env });
+  if (generation !== seen.generation || !deepEqual(env, seen.env)) {
+    setSeen({ generation, env });
+    // A save that was answered turns the values it stored into the mask: the
+    // same variables, so text still being typed over them is kept.
+    const names = Object.keys(env);
+    const stored =
+      generation === seen.generation &&
+      names.length === Object.keys(seen.env).length &&
+      names.every((name) => name in seen.env && (env[name] === seen.env[name] || env[name] === TOKEN_MASK));
+    // Otherwise what is staged changed from outside the box, or the edit was discarded.
+    if ("error" in read ? !stored : !deepEqual(read.value, env)) setText(written);
+  }
 
   const stage = (next: string) => {
     setText(next);
-    if (next.trim() === "") {
-      setBad(null);
-      onChange({});
-      return;
-    }
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(next);
-    } catch (err) {
-      setBad((err as Error).message);
-      return;
-    }
-    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-      setBad("expected an object of name to value");
-      return;
-    }
-    const entries = Object.entries(parsed as Record<string, unknown>);
-    if (entries.some(([, v]) => typeof v !== "string")) {
-      setBad("every value must be a string");
-      return;
-    }
-    setBad(null);
-    onChange(Object.fromEntries(entries) as Record<string, string>);
+    const typed = readEnvBox(next);
+    if ("value" in typed) onChange(typed.value);
   };
 
   return (
@@ -135,6 +139,9 @@ function EnvMapField({
     </label>
   );
 }
+
+/** The names typed into a box that holds one per line. */
+const namesIn = (text: string) => text.split("\n").filter((name) => name !== "");
 
 /**
  * The names a stdio child inherits from the worker's own environment.
@@ -162,15 +169,19 @@ function EnvAllowField({
   onChange: (envAllow: string[]) => void;
 }) {
   const required = requiredEnvNames(requiredEnv, serverKey);
-  const [text, setText] = useState(() =>
-    addedEnvNames(requiredEnv, serverKey, envAllow).join("\n")
-  );
+  const written = addedEnvNames(requiredEnv, serverKey, envAllow).join("\n");
+  const [text, setText] = useState(written);
+  const [seen, setSeen] = useState(written);
+  if (written !== seen) {
+    setSeen(written);
+    // Staged by something other than this box: a discard, a reset, a reload.
+    const typed = withRequiredEnvNames(requiredEnv, serverKey, namesIn(text));
+    if (addedEnvNames(requiredEnv, serverKey, typed).join("\n") !== written) setText(written);
+  }
 
   const stage = (next: string) => {
     setText(next);
-    onChange(
-      withRequiredEnvNames(requiredEnv, serverKey, next.split("\n").filter((name) => name !== ""))
-    );
+    onChange(withRequiredEnvNames(requiredEnv, serverKey, namesIn(next)));
   };
 
   return (

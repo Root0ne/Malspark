@@ -110,6 +110,14 @@ export default function StixPanel() {
           {notice ?? "This is the analysis's unpublished draft, not the export."}
         </div>
       )}
+      {report?.stix_note && (
+        <p
+          role="note"
+          className="mx-4 mt-3 text-xs text-text-primary bg-status-orange/10 border border-status-orange/20 rounded px-2 py-1.5"
+        >
+          {report.stix_note}
+        </p>
+      )}
       {fetchError !== null && (
         <div
           role="alert"

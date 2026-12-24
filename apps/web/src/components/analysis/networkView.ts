@@ -10,7 +10,7 @@
  * through a host.
  */
 
-import type { NetworkDomain, NetworkIOCs, NetworkIP, NetworkURL } from "@/types/malware-report";
+import type { NetworkDomain, NetworkIOCs, NetworkIP, NetworkURL, StringIOC } from "@/types/malware-report";
 import { valueKey } from "./networkFacts";
 
 /** How many rows each network table draws before offering more. */
@@ -114,4 +114,35 @@ export function sourceExplanation(source: string): string {
   if (source === "strings") return "Found in the sample's bytes, not observed on the wire";
   if (source === "sandbox") return "Resolved or requested by the sample under the sandbox";
   return "Recorded by an analyst";
+}
+
+/**
+ * What the run's traffic says of an endpoint read out of the sample's strings.
+ *
+ * The network block names both what the sandbox saw and what only the strings
+ * or an analyst name, so its rows are read by their source: only the sandbox's
+ * is an observation. An endpoint no such row names has no traffic recorded,
+ * which a run that captured none says of every endpoint; it is never said not
+ * to have been contacted.
+ */
+export function trafficWords(
+  net: NetworkIOCs | null | undefined,
+  endpoint: Pick<StringIOC, "kind" | "value">,
+): string {
+  const wanted = endpoint.value.trim();
+  const host = valueKey(endpoint.kind === "url" ? urlHost(wanted) : wanted);
+  const urls = net?.urls ?? [];
+  const hosts = [
+    ...(net?.domains ?? []).map((d) => ({ host: valueKey(d.fqdn), source: d.source })),
+    ...(net?.ips ?? []).map((i) => ({ host: valueKey(i.address), source: i.source })),
+    ...urls.map((u) => ({ host: valueKey(urlHost(u.url)), source: u.source })),
+  ].filter((row) => host && row.host === host);
+  if (endpoint.kind === "url" && urls.some((u) => u.source === "sandbox" && u.url.trim() === wanted)) {
+    return "Requested in the sandbox";
+  }
+  if (hosts.some((row) => row.source === "sandbox")) {
+    return endpoint.kind === "url" ? "Its host was seen in the sandbox" : "Seen in the sandbox";
+  }
+  // A row stored without its source may be an observation.
+  return hosts.some((row) => !row.source) ? "Listed above, source not recorded" : "None recorded";
 }

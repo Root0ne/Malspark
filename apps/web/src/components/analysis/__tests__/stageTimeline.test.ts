@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { formatDuration } from "@/lib/report-utils";
 import type { StageRow } from "../pipelineSteps";
 import {
   formatStageDuration,
@@ -153,6 +154,11 @@ describe("a stage's duration", () => {
     expect(formatStageDuration(120)).toBe("120 ms");
     expect(formatStageDuration(4_200)).toBe("4.2 s");
     expect(formatStageDuration(185_000)).toBe("3m 5s");
+    // Rounded before it is split: never sixty seconds.
+    expect(formatStageDuration(119_600)).toBe("2m 0s");
+    expect(formatStageDuration(59_970)).toBe("1m 0s");
+    expect(formatDuration(119.6)).toBe("2m 00s");
+    expect(formatDuration(59.7)).toBe("1m 00s");
   });
 });
 

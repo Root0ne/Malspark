@@ -56,12 +56,36 @@ export function formatDateTime(iso: string | null | undefined): string {
   });
 }
 
+/**
+ * A compile time as the file's header states it: UTC, and said to be, so it
+ * reads the same for every reader and as the exports print it. A text that
+ * names no zone is UTC too; one that is no time is printed as it is.
+ */
+export function formatCompileTime(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const zoned = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(iso) || !iso.includes("T") ? iso : `${iso}Z`;
+  const at = new Date(zoned);
+  if (Number.isNaN(at.getTime())) return iso;
+  const text = at.toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    timeZone: "UTC",
+  });
+  return `${text} UTC`;
+}
+
 /** Canonical elapsed duration: "N/A", "42s", or "3m 07s" (seconds zero-padded). */
 export function formatDuration(seconds: number | null | undefined): string {
   if (!seconds) return "N/A";
-  if (seconds < 60) return `${Math.round(seconds)}s`;
-  const m = Math.floor(seconds / 60);
-  const s = Math.round(seconds % 60);
+  // Rounded before it is split, so the seconds never read 60.
+  const total = Math.round(seconds);
+  if (total < 60) return `${total}s`;
+  const m = Math.floor(total / 60);
+  const s = total % 60;
   return `${m}m ${String(s).padStart(2, "0")}s`;
 }
 

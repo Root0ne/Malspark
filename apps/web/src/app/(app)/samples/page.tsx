@@ -16,6 +16,7 @@ import { isUnread, readProposal } from "./reportFormatProposal";
 import { useAuth } from "@/lib/auth";
 import { getErrorMessage } from "@/lib/errors";
 import { countLabel, formatBytes, formatDateTime } from "@/lib/report-utils";
+import { holdJobTools, jobToolsNotice } from "@/lib/unavailableTools";
 import {
   profileLabel,
   providerLabel,
@@ -61,11 +62,15 @@ function SamplesPageContent() {
   const [uploading, setUploading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [detailSample, setDetailSample] = useState<SampleDTO | null>(null);
+  /** The row's Details button; none for a dialog a link opened. */
+  const [detailTrigger, setDetailTrigger] = useState<HTMLElement | null>(null);
   /* Native alert() replaced by the same in-page
    * banner + toast pattern jobs/page.tsx uses, and the previously silent
    * deep-link failure now reports itself here too. */
   const [actionError, setActionError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  /* What a drop or a choice left out; it stays until the next one. */
+  const [notUploaded, setNotUploaded] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const reportFileRef = useRef<HTMLInputElement>(null);
 
@@ -91,13 +96,27 @@ function SamplesPageContent() {
   const startRef = useRef<HTMLButtonElement>(null);
   const dropZoneRef = useRef<HTMLButtonElement>(null);
   /** What opened the dialog, so closing it can give the focus back. */
-  const submitTriggerRef = useRef<HTMLElement | null>(null);
-  /* M9 (final review): the target sample of the *in-flight* report upload,
-   * updated synchronously (a ref, not state) wherever the dialog's target
-   * sample changes — opened, reopened for a different sample, or closed —
-   * so a response that resolves after the target moved on can tell it is
-   * stale instead of attaching the previous sample's report to this one. */
-  const activeSubmitSampleIdRef = useRef<string | null>(null);
+  const [submitTrigger, setSubmitTrigger] = useState<HTMLElement | null>(null);
+  /* Which opening of the dialog is on screen, moved synchronously (a ref, not
+   * state) by every open and close. What a request started from one opening
+   * answers belongs to that opening alone: the same sample opened again is
+   * another dialog, with nothing attached and nothing under way. Leaving the
+   * page closes it too: a start answered later moves nobody. */
+  const dialogRef = useRef(0);
+  useEffect(
+    () => () => {
+      dialogRef.current += 1;
+    },
+    [],
+  );
+  /* Which sample's details were asked for last; only those open. */
+  const detailAsk = useRef(0);
+  /* Whether any dialog is open, for an upload or a sample's details that
+   * arrive meanwhile: what the reader has open stays the only one. */
+  const dialogOpenRef = useRef(false);
+  useEffect(() => {
+    dialogOpenRef.current = submitFor !== null || detailSample !== null;
+  }, [submitFor, detailSample]);
 
   const resetSubmitDialogFields = useCallback(() => {
     setStaticProvider("");
@@ -106,8 +125,11 @@ function SamplesPageContent() {
     setQuestionsText("");
     setLaunchArguments("");
     setAttachedReport(null);
+    setReportUploading(false);
     setReportError(null);
+    setAccepting(false);
     setAcceptError(null);
+    setSubmitting(false);
     setSubmitError(null);
     setAdvancedOpen(false);
   }, []);
@@ -116,8 +138,8 @@ function SamplesPageContent() {
    *  the focus back where it was taken from rather than on `<body>`. */
   const openSubmitDialog = useCallback(
     (sample: SampleRow, trigger: HTMLElement | null) => {
-      activeSubmitSampleIdRef.current = sample.id;
-      submitTriggerRef.current = trigger;
+      dialogRef.current += 1;
+      setSubmitTrigger(trigger);
       resetSubmitDialogFields();
       setSubmitFor(sample);
     },
@@ -125,31 +147,30 @@ function SamplesPageContent() {
   );
 
   const closeSubmitDialog = useCallback(() => {
-    activeSubmitSampleIdRef.current = null;
+    dialogRef.current += 1;
     setSubmitFor(null);
     resetSubmitDialogFields();
-    submitTriggerRef.current?.focus();
-    submitTriggerRef.current = null;
   }, [resetSubmitDialogFields]);
 
   async function handleReportChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
+    // Cleared, so the same file can be chosen again after a failure.
+    e.target.value = "";
     if (!file || !submitFor) return;
-    const requestSampleId = submitFor.id;
+    const dialog = dialogRef.current;
     setReportUploading(true);
     setReportError(null);
     try {
-      const report = await api.uploadSandboxReport(requestSampleId, file);
-      // The dialog may have closed, or reopened for a different sample,
-      // while this request was in flight — a stale response must not
-      // attach the previous sample's report to whatever is open now.
-      if (activeSubmitSampleIdRef.current !== requestSampleId) return;
+      const report = await api.uploadSandboxReport(submitFor.id, file);
+      // The dialog may have closed, or another one opened, while this request
+      // was in flight: its report belongs to neither.
+      if (dialogRef.current !== dialog) return;
       setAttachedReport(report);
     } catch (err) {
-      if (activeSubmitSampleIdRef.current !== requestSampleId) return;
+      if (dialogRef.current !== dialog) return;
       setReportError(getErrorMessage(err) || "Failed to upload the report.");
     } finally {
-      if (activeSubmitSampleIdRef.current === requestSampleId) setReportUploading(false);
+      if (dialogRef.current === dialog) setReportUploading(false);
     }
   }
 
@@ -158,12 +179,11 @@ function SamplesPageContent() {
   useEffect(() => {
     if (!submitFor || !attachedReport || !isUnread(attachedReport.format)) return;
     if (readProposal(attachedReport.proposal)) return;
-    const requestSampleId = submitFor.id;
-    const reportId = attachedReport.id;
+    const dialog = dialogRef.current;
     api
-      .getSandboxReportProposal(requestSampleId, reportId)
+      .getSandboxReportProposal(submitFor.id, attachedReport.id)
       .then((read) => {
-        if (activeSubmitSampleIdRef.current !== requestSampleId) return;
+        if (dialogRef.current !== dialog) return;
         if (read.proposal) setAttachedReport(read);
       })
       .catch(() => {
@@ -173,28 +193,29 @@ function SamplesPageContent() {
 
   async function acceptProposal(declaration: Record<string, unknown>) {
     if (!submitFor || !attachedReport) return;
-    const requestSampleId = submitFor.id;
+    const dialog = dialogRef.current;
     setAccepting(true);
     setAcceptError(null);
     try {
       const read = await api.acceptSandboxReportFormat(
-        requestSampleId,
+        submitFor.id,
         attachedReport.id,
         declaration
       );
-      if (activeSubmitSampleIdRef.current !== requestSampleId) return;
+      if (dialogRef.current !== dialog) return;
       setAttachedReport(read);
     } catch (err) {
-      if (activeSubmitSampleIdRef.current !== requestSampleId) return;
+      if (dialogRef.current !== dialog) return;
       // The API's own sentence: why the declaration was not saved.
       setAcceptError(getErrorMessage(err) || "The declaration was not accepted.");
     } finally {
-      if (activeSubmitSampleIdRef.current === requestSampleId) setAccepting(false);
+      if (dialogRef.current === dialog) setAccepting(false);
     }
   }
 
-  async function startAnalysis(sampleId: string) {
+  async function startAnalysis(sample: SampleRow) {
     if (!canStartAnalysis({ submitting, reportUploading })) return;
+    const dialog = dialogRef.current;
     setSubmitting(true);
     setSubmitError(null);
     try {
@@ -215,9 +236,15 @@ function SamplesPageContent() {
         config.sandbox_provider = sandboxProvider;
       }
       const job = await api.createJob(
-        sampleId,
+        sample.id,
         Object.keys(config).length > 0 ? config : undefined
       );
+      holdJobTools(job.id, job.unavailable_tools);
+      if (dialogRef.current !== dialog) {
+        // The dialog was closed meanwhile: said here, the page stays put.
+        setToast(`Analysis of ${sample.filename} started. ${jobToolsNotice(job.unavailable_tools)}`.trim());
+        return;
+      }
       // Straight to the conversation, which is where a run is watched. A
       // client-side push rather than a document load: the store, the session
       // and the socket all survive it.
@@ -226,7 +253,12 @@ function SamplesPageContent() {
       // The API's own sentence, shown as it was written: an unknown profile, a
       // disabled analyst, or a model whose probe has not passed — each names
       // what to fix and where, and rewording them here would lose that.
-      setSubmitError(getErrorMessage(err) || "Failed to start analysis.");
+      const message = getErrorMessage(err) || "Failed to start analysis.";
+      if (dialogRef.current !== dialog) {
+        setActionError(`The analysis of ${sample.filename} was not started: ${message}`);
+        return;
+      }
+      setSubmitError(message);
       setSubmitting(false);
     }
   }
@@ -265,12 +297,16 @@ function SamplesPageContent() {
   useEffect(() => {
     if (!sampleParam) return;
     let cancelled = false;
+    detailAsk.current += 1;
+    const asked = detailAsk.current;
     (async () => {
       try {
         const detail = await api.getSample(sampleParam);
-        if (!cancelled) setDetailSample(detail);
+        if (cancelled || detailAsk.current !== asked || dialogOpenRef.current) return;
+        setDetailTrigger(null);
+        setDetailSample(detail);
       } catch (err) {
-        if (!cancelled) {
+        if (!cancelled && detailAsk.current === asked) {
           setActionError(
             `Could not open the linked sample ${sampleParam.slice(0, 12)}: ${getErrorMessage(err)}`,
           );
@@ -285,50 +321,54 @@ function SamplesPageContent() {
   const handleUpload = useCallback(async (file: File) => {
     setUploading(true);
     setActionError(null);
+    let uploaded: SampleRow;
     try {
-      const uploaded = await api.uploadSample(file);
-      const res = await fetchAllPages((page, size) => api.getSamples(page, size));
-      setSamples(res.items.map(mapSample));
-      setToast(`Uploaded ${file.name}.`);
-      // One drop, one dialog: the file just added is the one to analyse.
-      openSubmitDialog(mapSample(uploaded), dropZoneRef.current);
+      uploaded = mapSample(await api.uploadSample(file));
     } catch (err) {
       setActionError(`Upload failed: ${getErrorMessage(err) || "Unknown error"}`);
+      return;
     } finally {
       setUploading(false);
     }
+    // The file is stored whatever the list's own refresh answers.
+    setSamples((rows) => [uploaded, ...rows.filter((row) => row.id !== uploaded.id)]);
+    if (dialogOpenRef.current) {
+      // What the reader has open, and typed into it, stays.
+      setToast(`Uploaded ${file.name}. Choose Analyze on its row to start an analysis.`);
+    } else {
+      setToast(`Uploaded ${file.name}.`);
+      // One drop, one dialog: the file just added is the one to analyse.
+      openSubmitDialog(uploaded, dropZoneRef.current);
+    }
+    try {
+      const res = await fetchAllPages((page, size) => api.getSamples(page, size));
+      setSamples(res.items.map(mapSample));
+    } catch (err) {
+      setActionError(
+        `${file.name} was uploaded, but the list could not be refreshed: ${getErrorMessage(err) || "Unknown error"}`,
+      );
+    }
   }, [openSubmitDialog]);
 
-  /* Escape closes the detail modal (pattern copied from SearchPalette). */
-  useEffect(() => {
-    if (!detailSample) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      setDetailSample(null);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [detailSample]);
-
-  /* Escape closes the submit dialog, and focus lands on its one action. */
-  useEffect(() => {
-    if (!submitFor) return;
-    startRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      closeSubmitDialog();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [submitFor, closeSubmitDialog]);
+  /** Uploads the one file a drop or a choice can carry, and names what it leaves out. */
+  const takeFiles = (files: readonly File[]) => {
+    const [file, ...rest] = files;
+    if (!file) {
+      setNotUploaded("Nothing was uploaded: what was dropped holds no file.");
+      return;
+    }
+    setNotUploaded(
+      rest.length > 0
+        ? `One file is uploaded at a time, and ${file.name} is taken. Not uploaded: ${rest.map((f) => f.name).join(", ")}.`
+        : null,
+    );
+    void handleUpload(file);
+  };
 
   const onDrop = (e: React.DragEvent) => {
     e.preventDefault();
     setDragOver(false);
-    const file = e.dataTransfer.files[0];
-    if (file) handleUpload(file);
+    takeFiles(Array.from(e.dataTransfer.files));
   };
 
   if (loading) {
@@ -364,6 +404,14 @@ function SamplesPageContent() {
           className="mb-4 text-xs text-status-red bg-status-red/10 border border-status-red/20 rounded px-2 py-1.5"
         >
           {actionError}
+        </div>
+      )}
+      {notUploaded && (
+        <div
+          role="status"
+          className="mb-4 text-xs text-status-orange bg-status-orange/10 border border-status-orange/20 rounded px-2 py-1.5 break-words"
+        >
+          {notUploaded}
         </div>
       )}
       {toast && (
@@ -410,8 +458,10 @@ function SamplesPageContent() {
         aria-label="Sample to upload"
         className="sr-only"
         onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (file) handleUpload(file);
+          const files = Array.from(e.target.files ?? []);
+          // Cleared, so the same file can be chosen again after a failure.
+          e.target.value = "";
+          if (files.length > 0) takeFiles(files);
         }}
       />
 
@@ -468,12 +518,18 @@ function SamplesPageContent() {
                     <td className="px-4 py-2.5">
                       <div className="flex gap-1.5">
                         <button
-                          onClick={async () => {
+                          onClick={async (e) => {
+                            const opener = e.currentTarget;
+                            detailAsk.current += 1;
+                            const asked = detailAsk.current;
                             setActionError(null);
                             try {
                               const detail = await api.getSample(s.id);
+                              if (detailAsk.current !== asked || dialogOpenRef.current) return;
+                              setDetailTrigger(opener);
                               setDetailSample(detail);
                             } catch (err) {
+                              if (detailAsk.current !== asked) return;
                               setActionError(getErrorMessage(err) || "Failed to load sample details.");
                             }
                           }}
@@ -505,7 +561,12 @@ function SamplesPageContent() {
 
       {/* Sample Detail Modal */}
       {detailSample && (
-        <DialogPanel titleId="sample-detail-title" title="Sample Details" onClose={() => setDetailSample(null)}>
+        <DialogPanel
+          titleId="sample-detail-title"
+          title="Sample Details"
+          onClose={() => setDetailSample(null)}
+          returnFocusTo={detailTrigger}
+        >
           <div className="space-y-3">
             <div>
               <span className="text-text-muted uppercase tracking-wider">Filename</span>
@@ -547,6 +608,8 @@ function SamplesPageContent() {
           titleId="submit-analysis-title"
           title={`Analyze ${submitFor.filename}`}
           onClose={closeSubmitDialog}
+          initialFocus={startRef}
+          returnFocusTo={submitTrigger}
           footer={
             <>
               <Button variant="secondary" size="sm" onClick={closeSubmitDialog}>
@@ -557,7 +620,7 @@ function SamplesPageContent() {
                 type="button"
                 data-variant="primary"
                 disabled={!canStartAnalysis({ submitting, reportUploading })}
-                onClick={() => startAnalysis(submitFor.id)}
+                onClick={() => startAnalysis(submitFor)}
                 className={buttonClass("primary", "sm")}
               >
                 Start analysis

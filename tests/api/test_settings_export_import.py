@@ -301,6 +301,7 @@ def test_import_round_trip_saves_through_settings_service_and_audits(client):
     assert r.json() == {
         "applied": ["core.llm.provider"],
         "applies": {"next_job": 1},
+        "versions": {},
         "warnings": {},
     }
     save.assert_awaited_once()
@@ -373,7 +374,7 @@ def test_import_audits_nothing_when_no_key_was_applied(client):
             json={"format": "malspark-settings/1", "values": {}},
         )
     assert r.status_code == 200
-    assert r.json() == {"applied": [], "applies": {}, "warnings": {}}
+    assert r.json() == {"applied": [], "applies": {}, "versions": {}, "warnings": {}}
     save.assert_awaited_once()
     audit_record.assert_not_called()
 

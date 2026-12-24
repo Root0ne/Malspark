@@ -7,7 +7,7 @@ import { kpiState } from "@/components/ui/KpiTile";
 import { SeverityPill } from "@/components/ui/Pill";
 import { api } from "@/lib/api";
 import { getErrorMessage } from "@/lib/errors";
-import { countLabel, formatBytes, formatDateTime, truncateMiddle } from "@/lib/report-utils";
+import { countLabel, formatBytes, formatCompileTime, truncateMiddle } from "@/lib/report-utils";
 import { useRun } from "@/lib/useRun";
 import { PRIORITY_STYLES, type DefensiveCategory, type FollowUp, type MalwareReport } from "@/types/malware-report";
 import { useReport } from "./AnalysisContext";
@@ -590,7 +590,7 @@ function FileFacts({ mr }: { mr: MalwareReport }) {
     ["Kind", fileKind(id)],
     ["Size", id.file_size_bytes > 0 ? `${formatBytes(id.file_size_bytes)} (${id.file_size_bytes.toLocaleString("en-US")} bytes)` : ""],
     ["MIME type", id.mime_type ?? ""],
-    ["Compiled", id.compile_timestamp ? formatDateTime(id.compile_timestamp) : ""],
+    ["Compiled", formatCompileTime(id.compile_timestamp)],
     ["Signed", id.signing ? (id.signing.is_signed ? id.signing.signer_subject || "Yes" : "No") : ""],
     ["Export name", id.export_name ?? ""],
     ["Internal name", id.internal_name ?? ""],

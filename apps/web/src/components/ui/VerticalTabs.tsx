@@ -16,6 +16,8 @@ export interface VerticalTabItem<K extends string> {
   key: K;
   label: string;
   count?: number | null;
+  /** The count is of a table that was not read whole. */
+  partial?: boolean;
 }
 
 /** The tab a key press moves to from `index`, or null for a key the tabs ignore. */
@@ -93,7 +95,7 @@ export default function VerticalTabs<K extends string>({
             }`}
           >
             {t.label}
-            {t.count != null && <CountBadge count={t.count} label="items" />}
+            {t.count != null && <CountBadge count={t.count} label="items" partial={t.partial} />}
           </button>
         );
       })}

@@ -8,6 +8,7 @@ import { analysisRows } from "@/lib/analyses";
 import { timeAgo } from "@/lib/report-utils";
 import { statusTone } from "@/lib/status";
 import { verdictLabel, verdictTone } from "@/lib/verdict";
+import { mayLeave } from "@/lib/leaveGuard";
 import { fetchAllPages } from "@/lib/pages";
 import {
   SEARCH_SOURCES,
@@ -102,6 +103,7 @@ export default function SearchPalette({
   // every render rather than relying on TDZ-aware lexical scoping
   // (which the React Compiler explicitly does not honour).
   const handleSelect = (r: ResultItem) => {
+    if (!mayLeave(r.href)) return;
     router.push(r.href);
     onClose();
     onSelect?.();

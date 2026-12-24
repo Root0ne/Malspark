@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { buttonClass } from "@/components/ui/Button";
-import { X } from "lucide-react";
+import DialogPanel from "@/components/ui/DialogPanel";
 import { api } from "@/lib/api";
 import { fetchAllPages } from "@/lib/pages";
 import ShowMoreRows from "@/components/ui/ShowMoreRows";
@@ -26,6 +26,7 @@ export default function SettingsApiKeysPage() {
   const [keyActionError, setKeyActionError] = useState<string | null>(null);
   const [keyToast, setKeyToast] = useState<string | null>(null);
   const [confirmRevoke, setConfirmRevoke] = useState<ApiKeyDTO | null>(null);
+  const keepKeyRef = useRef<HTMLButtonElement>(null);
   const [revoking, setRevoking] = useState(false);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "unavailable">("idle");
 
@@ -34,19 +35,6 @@ export default function SettingsApiKeysPage() {
     const t = setTimeout(() => setKeyToast(null), 4000);
     return () => clearTimeout(t);
   }, [keyToast]);
-
-  /* Escape closes the revoke dialog (pattern copied from SearchPalette). */
-  useEffect(() => {
-    if (!confirmRevoke) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      if (revoking) return;
-      setConfirmRevoke(null);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [confirmRevoke, revoking]);
 
   useEffect(() => {
     if (!copyState || copyState === "idle") return;
@@ -297,40 +285,16 @@ export default function SettingsApiKeysPage() {
 
       {/* Revoke Confirmation Modal */}
       {confirmRevoke && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
-          onClick={closeRevokeModal}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="revoke-key-title"
-            className="bg-bg-surface border border-border rounded w-full max-w-md p-5 shadow-lg"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between mb-4">
-              <h3 id="revoke-key-title" className="text-sm font-semibold text-text-primary">Revoke API Key</h3>
+        <DialogPanel
+          titleId="revoke-key-title"
+          title="Revoke API Key"
+          onClose={closeRevokeModal}
+          busy={revoking}
+          initialFocus={keepKeyRef}
+          footer={
+            <>
               <button
-                type="button"
-                aria-label="Close"
-                onClick={closeRevokeModal}
-                disabled={revoking}
-                className="text-text-muted hover:text-text-primary disabled:text-text-disabled"
-              >
-                <X size={16} aria-hidden="true" />
-              </button>
-            </div>
-            <p className="text-sm text-text-secondary mb-4 leading-relaxed">
-              Revoke &ldquo;{confirmRevoke.name}&rdquo;? Anything still using this key will
-              stop working. Cannot be undone.
-            </p>
-            {keyActionError && (
-              <div role="alert" className="mb-3 text-xs text-status-red bg-status-red/10 border border-status-red/20 rounded px-2 py-1.5">
-                {keyActionError}
-              </div>
-            )}
-            <div className="flex justify-end gap-2">
-              <button
+                ref={keepKeyRef}
                 type="button"
                 onClick={closeRevokeModal}
                 disabled={revoking}
@@ -346,9 +310,19 @@ export default function SettingsApiKeysPage() {
               >
                 {revoking ? "Revoking..." : "Revoke key"}
               </button>
+            </>
+          }
+        >
+          <p className="text-sm text-text-secondary leading-relaxed">
+            Revoke &ldquo;{confirmRevoke.name}&rdquo;? Anything still using this key will
+            stop working. Cannot be undone.
+          </p>
+          {keyActionError && (
+            <div role="alert" className="mt-3 text-xs text-status-red bg-status-red/10 border border-status-red/20 rounded px-2 py-1.5">
+              {keyActionError}
             </div>
-          </div>
-        </div>
+          )}
+        </DialogPanel>
       )}
     </div>
   );

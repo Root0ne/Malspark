@@ -2,7 +2,9 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { usePathname } from "next/navigation";
+import { guardLeaving } from "@/lib/leaveGuard";
 import type { CatalogEntry, SettingValue } from "@/types/settings";
+import { buttonClass } from "@/components/ui/Button";
 import CurrentPasswordDialog from "./CurrentPasswordDialog";
 import { useSettings } from "./useSettings";
 
@@ -100,14 +102,26 @@ export function SettingsProvider({
     });
   }, []);
 
+  /* Staged edits live as long as this provider, which every page outside the
+   * settings unmounts. Text that is not a value yet lives in its own box, so
+   * any other page or step loses it. Held anew per page, because Back
+   * restores the entry the guard was held on. */
+  const staged = Object.keys(s.pending).length > 0;
+  const unread = Object.keys(unreadInputs).length > 0;
   useEffect(() => {
-    const dirty = Object.keys(s.pending).length > 0;
-    const handler = (e: BeforeUnloadEvent) => {
-      if (dirty) e.preventDefault();
-    };
-    window.addEventListener("beforeunload", handler);
-    return () => window.removeEventListener("beforeunload", handler);
-  }, [s.pending]);
+    if (!staged && !unread) return;
+    const here = window.location.pathname + window.location.search;
+    return guardLeaving((to) => {
+      const inSettings =
+        to.origin === window.location.origin &&
+        (to.pathname === "/settings" || to.pathname.startsWith("/settings/"));
+      if (!inSettings) {
+        return "Your changes to the settings have not been applied. Leave this page and lose them?";
+      }
+      if (!unread || to.pathname + to.search === here) return null;
+      return "A box on this page holds text that could not be read, so it is not staged. Leave this page and lose it?";
+    });
+  }, [staged, unread, pathname]);
 
   const effectiveValue = useCallback(
     (key: string) => effectiveValueOf(key, s.values, s.pending),
@@ -200,16 +214,28 @@ export function SettingsProvider({
       </div>,
     );
   }
-  if (gated && s.loadError) {
-    return wrap(
-      <div className="text-sm text-status-red" role="alert">
-        {s.loadError}
-      </div>,
-    );
-  }
-  if (gated && !s.schema) return wrap(null);
+  // A refresh that failed leaves the page as it was, staged edits included:
+  // only a schema that was never read leaves nothing to show.
+  const failed = gated && s.loadError && (
+    <div className="mb-4 flex flex-wrap items-center gap-3 text-sm text-status-red" role="alert">
+      <span>
+        {s.schema
+          ? `The settings could not be read again (${s.loadError}). The values shown may be out of date.`
+          : s.loadError}
+      </span>
+      <button type="button" className={buttonClass("secondary", "sm")} onClick={() => void s.reload()}>
+        Try again
+      </button>
+    </div>
+  );
+  if (gated && !s.schema) return wrap(failed || null);
 
-  return wrap(children);
+  return wrap(
+    <>
+      {failed}
+      {children}
+    </>,
+  );
 }
 
 /** The context where there is one (the console), else null (a guide step that

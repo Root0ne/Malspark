@@ -1,13 +1,18 @@
 "use client";
 
 import { scrollRegion, SCROLL_REGION_FOCUS } from "@/components/ui/scrollRegion";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { api } from "@/lib/api";
 import { getErrorMessage } from "@/lib/errors";
 import { humaniseKey } from "@/lib/humanise";
-import { downloadObject } from "@/lib/report-utils";
+import { countLabel, downloadObject } from "@/lib/report-utils";
+import { ROWS_PER_STEP, visibleRows } from "@/lib/pagedRows";
+import { jobFinished } from "@/lib/runFailure";
+import { useRun } from "@/lib/useRun";
+import ShowMoreRows from "@/components/ui/ShowMoreRows";
 import type { EvidenceEntry, EvidenceObjectRef } from "@/types/evidence";
+import { useReport } from "./AnalysisContext";
 import StructuredValue from "./StructuredValue";
 import {
   EMPTY_OPTIONS,
@@ -15,18 +20,23 @@ import {
   NO_FILTERS,
   argsSummary,
   deepLinkView,
+  emptyLedgerNote,
   emptyOutputNote,
   entryNotes,
   evidenceQuery,
   spilledFileName,
   spilledProblem,
   formatCallDuration,
+  liveCalls,
   mergeOptions,
   outputPreview,
   pageCount,
+  partialOptionsNote,
   structuredOutput,
   withFilter,
   type EvidenceFilters,
+  type FeedRead,
+  type LiveCall,
 } from "./evidenceRows";
 
 /** The heading over each part of an open row: a label, in sentence case. */
@@ -45,8 +55,17 @@ const DETAIL_HEADING = "mb-1 text-xs font-medium text-text-secondary";
  * they actually returned, including the calls that failed and the outputs that
  * were trimmed to an agent's byte budget. A row that says a call failed is as
  * much of a finding as one that says it worked.
+ *
+ * The ledger is stored when the run ends. Until then the calls the live feed
+ * has told of stand in its place, and the stored rows are read again once the
+ * job has finished.
  */
 export default function EvidencePanel({ jobId }: { jobId: string }) {
+  const { job, report } = useReport();
+  const jobStatus = job?.status ?? null;
+  const finished = jobFinished(jobStatus);
+  /* A job that has not been read is not dialled (`AnalysisFrame`). */
+  const { events, backfilled, feedError } = useRun(job ? jobId : null);
   const searchParams = useSearchParams();
   const deepLink = searchParams?.get("evidence") ?? "";
 
@@ -56,6 +75,9 @@ export default function EvidencePanel({ jobId }: { jobId: string }) {
   const [entries, setEntries] = useState<EvidenceEntry[]>([]);
   const [total, setTotal] = useState(0);
   const [options, setOptions] = useState(EMPTY_OPTIONS);
+  /* The records the filters' values were gathered from, and how many there are. */
+  const [read, setRead] = useState<ReadonlySet<string>>(new Set());
+  const [held, setHeld] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<Set<string>>(() => new Set(initial ? [deepLink] : []));
   const [fullOutput, setFullOutput] = useState<Set<string>>(new Set());
@@ -81,7 +103,7 @@ export default function EvidencePanel({ jobId }: { jobId: string }) {
   // Which page, under which filters, the rows on screen belong to. `loading`
   // is derived from it rather than stored, so no state is set on the way into
   // a fetch and a stale page can never read as a fresh one.
-  const wanted = JSON.stringify(evidenceQuery(filters, page));
+  const wanted = JSON.stringify([evidenceQuery(filters, page), finished, report?.id ?? null]);
   const [loaded, setLoaded] = useState<string | null>(null);
   const loading = loaded !== wanted;
 
@@ -94,6 +116,9 @@ export default function EvidencePanel({ jobId }: { jobId: string }) {
         setEntries(response.entries);
         setTotal(response.total);
         setOptions((current) => mergeOptions(current, response.entries));
+        setRead((current) => new Set([...current, ...response.entries.map((entry) => entry.entry_id)]));
+        // A filtered answer counts its matches, never more than the ledger holds.
+        setHeld((current) => Math.max(current, response.total));
         setError(null);
       })
       .catch((err: unknown) => {
@@ -132,7 +157,20 @@ export default function EvidencePanel({ jobId }: { jobId: string }) {
   };
 
   const pages = pageCount(total);
+  const optionsNote = partialOptionsNote(read.size, held);
   const filtered = Boolean(filters.stage || filters.agent || filters.tool);
+  const live = useMemo(() => liveCalls(events), [events]);
+  /* The feed's calls stand in for a ledger that holds none at all. */
+  const standIn = !loading && !error && !filtered && total === 0 && entries.length === 0;
+  const unknown = error !== null || (total === 0 && (loading || (standIn && jobStatus === null)));
+  const feed: FeedRead = feedError !== null ? "partial" : backfilled ? "whole" : "unread";
+  const countShown = unknown
+    ? ""
+    : standIn && !finished
+      ? `${countLabel(live.length, "call")} so far`
+      : standIn && (live.length > 0 || feed !== "whole")
+        ? "0 records stored"
+        : `${countLabel(total, "call")}${filtered ? " matching" : ""}`;
 
   return (
     <div className="space-y-3">
@@ -142,8 +180,7 @@ export default function EvidencePanel({ jobId }: { jobId: string }) {
             Evidence records
           </h2>
           <span className="text-[11px] text-text-muted">
-            {total} {total === 1 ? "call" : "calls"}
-            {filtered ? " matching" : ""}
+            {countShown}
           </span>
           <div className="ml-auto flex flex-wrap items-center gap-2">
             {(["stage", "agent", "tool"] as const).map((field) => (
@@ -179,6 +216,8 @@ export default function EvidencePanel({ jobId }: { jobId: string }) {
           </div>
         </div>
 
+        {optionsNote && <p className="border-b border-border-light px-4 py-2 text-[11px] text-text-muted">{optionsNote}</p>}
+
         {error && (
           <p className="px-4 py-3 text-xs text-status-red" role="alert">
             The evidence could not be read: {error}
@@ -189,7 +228,19 @@ export default function EvidencePanel({ jobId }: { jobId: string }) {
             call stacks (id, tool and result on one line, then stage, agent
             and duration, then the arguments), and an open row takes the
             screen's width, so nothing in it is clipped. */}
-        {!error && (
+        {standIn && (
+          <p className="px-4 py-3 text-xs text-text-secondary">
+            {emptyLedgerNote(jobStatus, filtered, live.length, feed)}
+          </p>
+        )}
+        {standIn && feedError && (
+          <p role="alert" className="px-4 pb-3 text-xs text-status-orange">
+            {feedError}
+          </p>
+        )}
+        {standIn && live.length > 0 && <LiveCalls calls={live} finished={finished} />}
+
+        {!error && !standIn && (
           <div {...scrollRegion("Evidence records")} className={`overflow-x-auto ${SCROLL_REGION_FOCUS}`}>
             <table className="w-full text-xs max-sm:block">
               <thead className="max-sm:hidden">
@@ -384,9 +435,7 @@ export default function EvidencePanel({ jobId }: { jobId: string }) {
                     <td colSpan={7} className="max-sm:block px-3 py-6 text-center text-text-muted">
                       {loading
                         ? "Reading the evidence\u2026"
-                        : filtered
-                        ? "No call on this run matches these filters."
-                        : "This run recorded no tool calls."}
+                        : emptyLedgerNote(jobStatus, filtered, live.length, feed)}
                     </td>
                   </tr>
                 )}
@@ -418,6 +467,49 @@ export default function EvidencePanel({ jobId }: { jobId: string }) {
           <span className="ml-auto">{EVIDENCE_PAGE_SIZE} per page</span>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** The calls of the live feed, laid out as the ledger's rows are. A call
+ *  still open when the run has ended is not running any more. */
+function LiveCalls({ calls, finished }: { calls: LiveCall[]; finished: boolean }) {
+  const [shown, setShown] = useState(ROWS_PER_STEP);
+  return (
+    <div {...scrollRegion("Tool calls so far")} className={`overflow-x-auto ${SCROLL_REGION_FOCUS}`}>
+      <table className="w-full text-xs">
+        <thead>
+          <tr className="text-left text-[10px] text-text-muted border-y border-border">
+            <th scope="col" className="px-3 py-2 font-medium">Stage</th>
+            <th scope="col" className="px-3 py-2 font-medium">Agent</th>
+            <th scope="col" className="px-3 py-2 font-medium">Tool</th>
+            <th scope="col" className="px-3 py-2 font-medium">Arguments</th>
+            <th scope="col" className="px-3 py-2 font-medium text-right">Duration</th>
+            <th scope="col" className="px-3 py-2 font-medium">Result</th>
+          </tr>
+        </thead>
+        <tbody>
+          {visibleRows(calls, shown).visible.map((call) => (
+            <tr key={call.id} className="border-b border-border-light">
+              <td className="px-3 py-2 text-text-secondary">{humaniseKey(call.stage)}</td>
+              <td className="px-3 py-2 text-text-primary">{call.agent}</td>
+              <td className="px-3 py-2 font-mono text-text-primary break-all">{call.tool}</td>
+              <td className="px-3 py-2 font-mono text-text-muted break-all">{call.args || "\u2014"}</td>
+              <td className="px-3 py-2 text-right text-text-secondary tabular-nums">
+                {call.ok === null ? "\u2014" : formatCallDuration(call.durationMs)}
+              </td>
+              <td
+                className={`px-3 py-2 text-[10px] ${
+                  call.ok === null ? (finished ? "text-text-muted" : "text-status-blue") : call.ok ? "text-status-green" : "text-status-red"
+                }`}
+              >
+                {call.ok === null ? (finished ? "not finished" : "running") : call.ok ? "ok" : "error"}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <ShowMoreRows shown={Math.min(shown, calls.length)} total={calls.length} onShow={setShown} />
     </div>
   );
 }

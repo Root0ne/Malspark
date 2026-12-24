@@ -23,7 +23,8 @@ export default function NetworkPage() {
       {(report) => {
         const mr = report.malware_report;
         const counts = mr ? networkCounts(mr) : null;
-        const tls = (mr?.network?.ja3_fingerprints.length ?? 0) + (mr?.network?.ja3s_fingerprints.length ?? 0);
+        const net = mr?.network;
+        const tls = net ? net.ja3_fingerprints.length + net.ja3s_fingerprints.length : null;
         return (
           <>
             <div className="flex flex-wrap items-start justify-between gap-3">
