@@ -71,8 +71,7 @@ from malspark.core.pack_servers import (  # noqa: F401 - re-read by tests as nod
 )
 from malspark.core.spend import SpendCeilingStop
 from malspark.llm.context_window import (
-    NOTHING_BESIDE,
-    Beside,
+    CallAnswer,
     answering_for,
     current_agent,
     tokens_for_chars,
@@ -1807,6 +1806,9 @@ def _reputation_lookup(container: ServiceContainer, sha256: str) -> Any:
             declared_name=tool_name,
             output=output,
             beside=answered.beside,
+            cut=answered.cut,
+            not_shown=answered.not_shown,
+            whole=answered.whole,
             started_at=wall_clock,
             duration_ms=int((time.monotonic() - started) * 1000),
         )
@@ -2138,8 +2140,9 @@ def _server_step_call(container: ServiceContainer, artefacts: Any = None) -> Any
             ok: bool = True,
             made: bool = True,
             files: Any = None,
-            beside: Beside = NOTHING_BESIDE,
+            answered: CallAnswer | None = None,
         ) -> Any:
+            held_back = answered or CallAnswer()
             said = output if made or ok else f"{NOT_RUN_PREFIX} {output}"
             wrote, not_taken = files or ((), ())
             return ServerAnswer(
@@ -2151,7 +2154,10 @@ def _server_step_call(container: ServiceContainer, artefacts: Any = None) -> Any
                 error=None if ok else said,
                 started_at=wall_clock,
                 duration_ms=int((time.monotonic() - started) * 1000),
-                beside=beside,
+                beside=held_back.beside,
+                cut=held_back.cut,
+                not_shown=held_back.not_shown,
+                whole=held_back.whole,
                 wrote=tuple(wrote),
                 not_taken=tuple(not_taken),
             )
@@ -2219,7 +2225,7 @@ def _server_step_call(container: ServiceContainer, artefacts: Any = None) -> Any
         # reputation lookup's answer is.
         return answer(
             output,
-            beside=answered.beside,
+            answered=answered,
             files=artefact_store.take_in_outputs(
                 artefacts, container, server, configured, step.outputs, output, budget
             ),

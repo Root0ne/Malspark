@@ -188,6 +188,7 @@ from malspark.pipeline.sandbox_status import (
     sandbox_status,
 )
 from malspark.providers import sandbox_tools
+from malspark.schemas.answer_completeness import cut_note
 from malspark.schemas.evidence import (
     ENTRY_ID_AFTER_ESCAPE_RE,
     ENTRY_ID_JOIN_RE,
@@ -710,6 +711,12 @@ class ServerAnswer:
     structured_content: dict[str, Any] | None = None
     # What the answer holds beside ``output``, its own text (``agents.answer_blocks``).
     beside: Beside = NOTHING_BESIDE
+    # What the tool-output guardrail did to it (``context_window.CallAnswer``):
+    # the characters it cut, the length of an answer none of which was handed
+    # over, and the answer as the tool gave it.
+    cut: int | None = None
+    not_shown: int | None = None
+    whole: str | None = None
     # The files the call's answer named as written (the step's ``outputs``)
     # that the job's artefact store took in, each as an entry names it
     # (``Artefact.record``), and each it did not, with why.
@@ -1344,6 +1351,9 @@ class _Pack:
             duration_ms=answer.duration_ms,
             structured_content=answer.structured_content,
             beside=answer.beside,
+            cut=answer.cut,
+            not_shown=answer.not_shown,
+            whole=answer.whole,
             declared_name=called,
         )
         # A call that was never made is an absence, as a lookup with no
@@ -4370,8 +4380,10 @@ def _line_of(entry: LedgerEntry) -> str:
     shown, data = _shown(entry)
     render = _RENDERERS.get(shown)
     answer = reputation_of(entry) if lookup else None
+    # Before the answer: a line too long for its room is cut at its end.
+    partial = cut_note(entry)
     if answer is not None:
-        return f"[{entry.id}] {REPUTATION_STEP}: {_reputation_facts(entry, answer)}"
+        return f"[{entry.id}] {REPUTATION_STEP}: {partial}{_reputation_facts(entry, answer)}"
     if getattr(entry, "truncated", False) and not entry.output:
         # apply_budget dropped the result; "recorded" would read as one.
         return f"[{entry.id}] {label}: output dropped (evidence byte budget); call the tool for it"
@@ -4380,9 +4392,9 @@ def _line_of(entry: LedgerEntry) -> str:
         # sample's: on one line, cut, its ids written out, as any sample text.
         declared = _declared_rows(entry)
         said = _sample(" ".join(read_text(entry).split()))
-        return f"[{entry.id}] {label}: {declared or said or 'recorded'}"
+        return f"[{entry.id}] {label}: {partial}{declared or said or 'recorded'}"
     try:
-        return f"[{entry.id}] {label}: {render(_guarded(data))}"
+        return f"[{entry.id}] {label}: {partial}{render(_guarded(data))}"
     except Exception as exc:  # noqa: BLE001 — a renderer must never cost the block
         logger.warning("pack line for %s could not be rendered (%s).", entry.tool, exc)
         # Not "recorded": that reads as an answer with nothing to say.

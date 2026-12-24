@@ -15,3 +15,7 @@
   verdict word written in a list with its confidence, in place of the
   assessment, is that word; a number written there is no word, and the run's
   record says that it was there.
+- **A cut answer in the triage pack says that it was cut.** Where the
+  tool-output limit cut the answer of the reputation lookup or of a tool
+  server's step, or left no room for it, the evidence entry records it and the
+  pack's line says how many characters are missing.

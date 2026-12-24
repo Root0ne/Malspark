@@ -813,8 +813,11 @@ reputation lookup that has no enabled server is an entry saying so rather than
 a silence. A failure that a later equal call of the run made good before the
 verdict is no longer such a reason: it neither marks the run degraded nor tells
 the judge to weigh its confidence, and it stays on the record among the redone
-calls (`run_summary.evidence.redone`). Its facts — `has_signature`,
-`reputation_malicious`, `rule_hits` and `hits["<key>"]` (the rules that matched in every rule-matching answer
+calls (`run_summary.evidence.redone`). An answer of a server step or of the
+reputation lookup that the tool-output guardrail cut is recorded as cut, and
+its line says how much was left out before it states what is there. The pack's
+facts — `has_signature`, `reputation_malicious`, `rule_hits` and
+`hits["<key>"]` (the rules that matched in every rule-matching answer
 recorded so far, by kind, by declared corroboration name and by server; the
 legacy `yara_hits` and `capa_hits` keep the pack's own counts) — are readable
 by every later stage's `when` condition as `triage.<field>`, and `run_summary.triage` records how many
