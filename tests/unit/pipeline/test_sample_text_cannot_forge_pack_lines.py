@@ -63,12 +63,27 @@ ANSWERS: dict[str, dict[str, Any]] = {
     "elf_header": {
         "bitness": "64",
         "endianness": "little",
-        "interpreter": "i",
+        "interp": "i",
         "needed": ["n"],
         "sections": [{"name": "n", "entropy": 1.0}],
-        "imports": [{"dll": "d"}],
+        "imports": [{"dll": "d", "function": "f"}],
+        "imports_unread": "u",
     },
-    "macho_header": {"filetype": "f", "load_commands": ["l"], "dylibs": ["d"]},
+    "macho_header": {
+        "fat": True,
+        "slices": [
+            {
+                "cputype": "c",
+                "cpusubtype": 0,
+                "filetype": "f",
+                "load_commands": ["l"],
+                "dylibs": ["d"],
+                "code_signature": False,
+            }
+        ],
+        "entitlements_present": False,
+        "size": 1,
+    },
     "apk_manifest": {
         "package": "p",
         "degraded": "d",
@@ -81,7 +96,10 @@ ANSWERS: dict[str, dict[str, Any]] = {
     "document_facts": {"format": "f", "title": "t", "metadata": {"k": "v"}, "parts": ["p"]},
     "archive_listing": {"format": "zip", "members": [{"name": "n"}], "total": "t"},
     "string_runs": {"strings": ["s"], "total": "t"},
-    "file_iocs": {"iocs": [{"kind": "url", "value": "v"}]},
+    "file_iocs": {
+        "iocs": [{"kind": "url", "value": "v"}],
+        "addresses_left_out": [{"why": "w", "count": 1, "values": ["v"]}],
+    },
     "signature_rules": {"matches": [{"rule": "r"}], "rule_count": "3"},
     "capability_rules": {
         "capabilities": [{"rule": "r", "addresses": ["0x10"], "attck": ["T1055"]}]
@@ -90,7 +108,7 @@ ANSWERS: dict[str, dict[str, Any]] = {
     "api_catalogue": {"capabilities": [{"category": "c", "techniques": [{"technique_id": "T1"}]}]},
     "command_match": {"hits": [{"binary": "b", "technique_id": "t"}], "checked": "c"},
     "sandbox_processes": {"processes": [{"name": "n"}], "total": "t"},
-    "sandbox_network": {"dns": ["d"], "hosts": ["h"]},
+    "sandbox_network": {"dns": ["d"], "hosts": ["h"], "absent": ["a"], "statement": "s"},
     "sandbox_signatures": {"signatures": [{"name": "n"}]},
     "sandbox_dropped_files": {"dropped": ["d"], "total": "t"},
     "sandbox_channels": {"channels": ["c"]},
