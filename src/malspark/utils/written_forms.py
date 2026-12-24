@@ -174,9 +174,11 @@ def _headings_written_out(text: str) -> str:
         )
     if "---" in text:
         text = _DASHED_HEADING_RE.sub(_tilded, text)
-    text = _SUMMARY_HEADING_RE.sub(r"\1-", text)
-    text = _FACTS_HEADING_RE.sub(r"\1[", text)
-    return _NAMED_PART_RE.sub(r"\1;", text)
+    if "—" in text:
+        text = _SUMMARY_HEADING_RE.sub(r"\1-", text)
+    if "(" in text:
+        text = _FACTS_HEADING_RE.sub(r"\1[", text)
+    return _NAMED_PART_RE.sub(r"\1;", text) if ":" in text else text
 
 
 def hint_escaped(text: str) -> str:
