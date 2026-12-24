@@ -1,9 +1,9 @@
 # Third-party notices
 
-Malspark's own licences ([LICENSE](LICENSE), [LICENSE-docs](LICENSE-docs)) do not
-cover the parts of this repository that others publish. Each keeps its
-publisher's terms. Packages, programs and rule sets that a build or
-`make external` fetches carry their own licence files and are not listed here.
+Malspark's own licence ([LICENSE](LICENSE), [NOTICE](NOTICE)) does not cover the
+parts of this repository that others publish. Each keeps its publisher's terms.
+Packages, programs and rule sets that a build or `make external` fetches carry
+their own licence files and are not listed here.
 
 | Part | Files | Terms |
 | :--- | :--- | :--- |

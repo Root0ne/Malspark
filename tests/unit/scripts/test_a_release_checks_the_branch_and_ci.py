@@ -392,7 +392,7 @@ def test_an_image_is_named_only_after_its_tags_were_checked() -> None:
     assert '[ "$tag" = "${IMAGE}:${VERSION}" ] ||' in kept
 
 
-def test_each_image_states_the_licences_of_this_repository_s_own_files() -> None:
+def test_each_image_states_the_licence_of_this_repository_s_own_files() -> None:
     jobs = _release_jobs()
     files = {row["name"]: row["file"] for row in jobs["images"]["strategy"]["matrix"]["include"]}
     texts = {name: (ROOT / file).read_text("utf-8") for name, file in files.items()}
@@ -416,12 +416,5 @@ def test_each_image_states_the_licences_of_this_repository_s_own_files() -> None
         f"{key}${{{{ matrix.name == 'minio' && '{stated['minio']}' || env.LICENSES }}}}"
     )
 
-    # The images that hold the one program under the GPL say so.
-    program = re.compile(r"(?m)^COPY (?:.* )?(?:services/|oletools-mcp/ole_report\.py)(?: |$)")
-    holding = sorted(name for name, text in texts.items() if program.search(text))
-    ours = "LicenseRef-Malspark-1.0"
     for job in (jobs["images"], jobs["manifests"]):
-        assert job["env"]["LICENSES"] == (
-            f"${{{{ contains(fromJSON('{json.dumps(holding)}'), matrix.name)"
-            f" && '{ours} AND GPL-3.0-or-later' || '{ours}' }}}}"
-        )
+        assert job["env"]["LICENSES"] == "AGPL-3.0-only"

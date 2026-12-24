@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
-import { ClipboardList, FileSearch, LayoutDashboard, ScrollText, Settings } from "lucide-react";
+import { ClipboardList, CodeXml, FileSearch, LayoutDashboard, ScrollText, Settings } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 
@@ -29,6 +29,10 @@ const ADMIN_NAV_ITEM: NavItem = {
   label: "Audit Logs",
   icon: ScrollText,
 };
+
+/* Whoever uses the console over a network can get its source code (AGPL,
+ * section 13). A changed copy links the source code of its own version. */
+const SOURCE_URL = "https://github.com/Root0ne/Malspark";
 
 export default function Sidebar() {
   const pathname = usePathname();
@@ -89,6 +93,18 @@ export default function Sidebar() {
           );
         })}
       </nav>
+
+      <a
+        href={SOURCE_URL}
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label="Source code and licence"
+        title="Source code and licence"
+        className="flex items-center h-10 px-3.5 mx-1 mb-2 rounded text-sm text-text-secondary hover:text-text-primary hover:bg-bg-hover"
+      >
+        <CodeXml size={18} aria-hidden="true" className="flex-shrink-0" />
+        {expanded && <span className="ml-3 truncate">Source code</span>}
+      </a>
     </aside>
   );
 }

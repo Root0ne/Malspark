@@ -7,10 +7,6 @@ whose Python packages are pinned by hash (`requirements.txt`). The shared
 plumbing is `../cli-sidecar`: each report runs as a program of its own, in a
 process group of its own and under `TOOL_TIMEOUT_SECONDS`.
 
-`ole_report.py` alone is under the GNU General Public License, version 3 or
-later (`COPYING`): olevba loads pcodedmp, a library under that licence, into its
-process.
-
 oletools reads the document. No macro runs: olevba decompresses and scans the
 VBA source as text, MacroRaptor matches keywords in it, and the XLM emulator
 olevba would call where it is installed is neither installed nor allowed

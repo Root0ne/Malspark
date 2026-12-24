@@ -44,7 +44,7 @@ RUN python3 -c "import sys, urllib.request; urllib.request.urlretrieve(sys.argv[
 WORKDIR /app
 COPY cli-sidecar/requirements.txt ./
 RUN pip install --no-cache-dir --require-hashes -r requirements.txt
-COPY cli-sidecar/cli_sidecar.py jadx-mcp/server.py ./
+COPY cli-sidecar/LICENSE cli-sidecar/cli_sidecar.py jadx-mcp/server.py ./
 
 ENV PATH=/opt/jre/bin:$PATH \
     PYTHONDONTWRITEBYTECODE=1 \

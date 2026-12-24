@@ -40,8 +40,8 @@ What every such server does the same way:
 token) or, with ``--stdio``, over standard input and output for an operator
 who installs the program on the worker's host instead.
 
-Required Notice: Copyright (c) 2026 Düzgün Küçük (https://github.com/Root0ne/Malspark)
-Malspark Licence 1.0 <https://github.com/Root0ne/Malspark/blob/main/LICENSE>
+Copyright (c) 2026 Düzgün Küçük (https://github.com/Root0ne/Malspark)
+SPDX-License-Identifier: AGPL-3.0-only
 """
 
 from __future__ import annotations

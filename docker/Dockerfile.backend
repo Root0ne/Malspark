@@ -125,7 +125,7 @@ COPY --from=ghcr.io/astral-sh/uv:0.11.28@sha256:0f36cb9361a3346885ca3677e3767016
 # root lockfile resolves them together. README.md rides along because the root
 # [project] declares it as its readme, and hatchling refuses to build a wheel
 # whose declared readme is absent.
-COPY pyproject.toml uv.lock README.md LICENSE LICENSE-docs THIRD-PARTY-NOTICES.md ./
+COPY pyproject.toml uv.lock README.md LICENSE NOTICE THIRD-PARTY-NOTICES.md ./
 COPY apps/api/pyproject.toml apps/api/pyproject.toml
 
 # Install the workspace.
