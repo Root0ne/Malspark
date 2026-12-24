@@ -993,8 +993,14 @@ _ABSENT_CONTINUATION_RE = re.compile(
     re.IGNORECASE,
 )
 _ABSENT_TURN_RE = re.compile(rf"\b(?:{_alternation(ABSENT_ID_TURNS)})\b", re.IGNORECASE)
-# Where a sentence ends, for the contrast or continuation read after the statement.
-_SENTENCE_END_RE = re.compile(r"[.!?](?=\s|$)|\n")
+# Where a sentence ends, for the contrast or continuation read after the statement: at a
+# line break, and at a mark and white space, whatever opens the next sentence (a citation,
+# a list mark, a code name). Two forms go on as often: a run of single letters each with
+# its period ("e.g. GetVersion"), and a mark before a word in small letters or a bare
+# number ("approx. half", "approx. 4").
+_ABSENCE_SENTENCE_END_RE = re.compile(
+    r"(?<=[.!?])(?<![^\W\d_]\.[^\W\d_]\.)\s++(?!(?:\d++|[^\W\d_A-Z]++)\b)|\n"
+)
 
 
 class _IdAbsence(enum.Enum):
@@ -1012,7 +1018,7 @@ class _AbsenceIndex:
 
     def __init__(self, text: str) -> None:
         self.turns = [m.start() for m in _ABSENT_TURN_RE.finditer(text)]
-        self.ends = [m.start() for m in _SENTENCE_END_RE.finditer(text)]
+        self.ends = [m.start() for m in _ABSENCE_SENTENCE_END_RE.finditer(text)]
         # Each id's end mapped to the end of the last id its list joins on.
         self.list_end: dict[int, int] = {}
         later: re.Match[str] | None = None
@@ -2241,7 +2247,7 @@ _NOT_SEEN_RE = re.compile(
 def _said_not_seen(text: str) -> Callable[[int], bool]:
     """For ``text``, whether the sentence a position stands in says the behaviour was
     not seen (``_NOT_SEEN_RE``). Each sentence is searched once."""
-    starts = [0, *(found.end() for found in _SENTENCE_END_RE.finditer(text))]
+    starts = [0, *(found.end() for found in _SENTENCE_BREAK_RE.finditer(text))]
     ends = [*starts[1:], len(text)]
     unseen = [
         _NOT_SEEN_RE.search(text, start, end) is not None
@@ -6230,7 +6236,7 @@ def _sentence_pieces(text: str) -> list[tuple[str, int, int]]:
     """Each sentence piece of ``text`` as the checks cut it, with where it begins and ends."""
     pieces: list[tuple[str, int, int]] = []
     begin = 0
-    for found in _SENTENCE_END_RE.finditer(text):
+    for found in _SENTENCE_BREAK_RE.finditer(text):
         pieces.append((text[begin : found.start()], begin, found.start()))
         begin = found.end()
     pieces.append((text[begin:], begin, len(text)))
@@ -6615,7 +6621,7 @@ _OPERAND_TERM = r"(?:0x[0-9a-f]+|[0-9]+|[a-z_]+)"
 _OPERAND_RE = re.compile(rf"\s*{_OPERAND_TERM}(?:\s*[-+*]\s*{_OPERAND_TERM})*\s*", _OPERAND_FLAGS)
 _OPERAND_HEX_RE = re.compile(r"0x", _OPERAND_FLAGS)
 _OPERAND_SCALE_RE = re.compile(r"[+*]")
-_OPERAND_NAME_RE = re.compile(r"[a-z_]", _OPERAND_FLAGS)
+_OPERAND_LETTER_RE = re.compile(r"[a-z_]", _OPERAND_FLAGS)
 _OPERAND_NUMERAL_RE = re.compile(r"[0-9]")
 _EVIDENCE_PREFIX_RE = re.compile(r"(?<![a-z])_*ev(?:idence)?_*(?![a-z])", _OPERAND_FLAGS)
 # How many ids the sentence names before it says how many more there are.
@@ -6691,7 +6697,7 @@ def _is_operand(group: str) -> bool:
         _OPERAND_HEX_RE.search(group)
         or (
             _OPERAND_SCALE_RE.search(group)
-            and _OPERAND_NAME_RE.search(group)
+            and _OPERAND_LETTER_RE.search(group)
             and _OPERAND_NUMERAL_RE.search(group)
         )
     )
@@ -9917,7 +9923,7 @@ def persistence_not_observed_violations(
         (
             sentence.strip()
             for text in texts
-            for sentence in _SENTENCE_END_RE.split(text)
+            for sentence in _SENTENCE_BREAK_RE.split(text)
             if _states_persistence(sentence)
         ),
         whole,
@@ -10134,7 +10140,7 @@ _QUOTED_SPAN_RE = re.compile(
 )
 # Where one sentence ends and the next begins, for reading which citation a
 # quoted value sits under. A new line always ends one.
-_SENTENCE_END_RE = re.compile(r"(?<=[.!?])\s+(?=[A-Z(`\"“'])|\n+")
+_SENTENCE_BREAK_RE = re.compile(r"(?<=[.!?])\s+(?=[A-Z(`\"“'])|\n+")
 # The fields of a record whose whole value is a value the sample carries, read
 # as written rather than for quotes inside it.
 _VERBATIM_FIELDS = frozenset({"value", "endpoints"})
@@ -12546,7 +12552,7 @@ _INSTRUCTION_OPERANDS_RE = re.compile(
 )
 # An instruction operand that is a name: a register or a symbol, ``%`` marked
 # or not (``eax``, ``%eax``, ``r0``, ``DAT_00401000``).
-_OPERAND_NAME_RE = re.compile(r"%?[A-Za-z_.][\w.$@]*", re.ASCII)
+_INSTRUCTION_NAME_RE = re.compile(r"%?[A-Za-z_.][\w.$@]*", re.ASCII)
 # The words that stand before a mnemonic as part of its instruction.
 _INSTRUCTION_PREFIXES = (
     "lock", "rep", "repe", "repz", "repne", "repnz", "notrack", "bnd", "xacquire", "xrelease",
@@ -12630,7 +12636,7 @@ def _instruction_operand_values(operand: str) -> set[int] | None:
     bare = operand[1:].strip() if marked else operand
     if _OPERAND_INT_RE.fullmatch(bare):
         return _operand_values(bare)
-    if not marked and _OPERAND_NAME_RE.fullmatch(operand):
+    if not marked and _INSTRUCTION_NAME_RE.fullmatch(operand):
         return set()
     return None
 

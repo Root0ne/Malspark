@@ -223,6 +223,11 @@ class TestAnIdTheSentenceStatesAbsent:
         ("T1000 (deprecated) is used by the sample.", "T1000"),
         ("The location (T1000) entry is withdrawn and replaced by T1027.", "T1000"),
         ("The report withdraws its earlier T1000 reading of the GPS call.", "T1000"),
+        # A period that ends no sentence, whatever stands after it.
+        ("T1000 is not asserted (e.g. [ev_0003]), but the code at 0x401000 performs it.", "T1000"),
+        ("T1000 is not asserted (e.g. GPS calls), but the code at 0x401000 does it.", "T1000"),
+        ("T1000 is not asserted (approx. half the rules ran), but the code does it.", "T1000"),
+        ("T1000 is not asserted (approx. 4 rules ran), but the code does it.", "T1000"),
     )
 
     def test_a_sentence_that_does_more_with_the_id_is_asked(self) -> None:
@@ -255,6 +260,12 @@ class TestAnIdTheSentenceStatesAbsent:
         ("No GPS API is imported, so T1000 is not asserted.", []),
         ("T1000 is not asserted because the scanner reads only a string.", []),
         ("T1000 is not asserted. The code at 0x401000 hides a window.", []),
+        # A turn in the next sentence, whatever that one opens with.
+        ("T1000 is not asserted. The code hides a window, but only once.", []),
+        ("T1000 is not asserted. [ev_0003] lists the call, but nothing reaches it.", []),
+        ("T1000 is not asserted. sub_401000 hides a window, but only once.", []),
+        ("T1000 is not asserted. 0x401000 hides a window, but only once.", []),
+        ("T1000 is not asserted. **Note**: a window is hidden, but only once.", []),
         ("T1000 (deprecated); T1027 is used.", []),
         ("T1000 is not asserted (no GPS API).", []),
         # A negation before the statement is the shared reader's to read.
