@@ -55,11 +55,14 @@ def test_the_unavailable_list_travels_from_the_report_into_the_model():
 
 
 def test_a_report_with_only_unavailable_sections_still_has_no_behaviour():
-    """Nothing observed is nothing observed, whatever the sandbox could not watch."""
+    """Nothing observed is nothing observed, whatever the sandbox could not watch.
+
+    The report states no process list either, which the process view answers.
+    """
     behavior = _behavior({"unavailable": ["apistats"]})
     assert behavior is not None
     assert behavior.process_tree == []
-    assert behavior.unavailable == ["apistats"]
+    assert behavior.unavailable == ["apistats", "processes"]
 
 
 def _minimal_report_with_gaps() -> MalwareReport:

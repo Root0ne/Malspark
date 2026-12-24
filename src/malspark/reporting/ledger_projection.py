@@ -36,6 +36,7 @@ from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 from malspark.analysis.detonation_reads import later_detonation_name, own_detonation_read
 from malspark.analysis.directed_text import KIND as DIRECTED_TEXT_KIND
+from malspark.analysis.sandbox_sections import NETWORK_KINDS, SECTION_FIELDS
 from malspark.analysis.technique_ids import (
     api_capability_hits,
     sigma_technique_ids,
@@ -104,6 +105,7 @@ from malspark.schemas.sandbox_report import (
     TRAFFIC_PROCESS_KEY,
     reading_of_run,
     request_user_agent,
+    section_id,
 )
 from malspark.tools.strings import URL_MAY_END_EARLIER
 
@@ -1300,6 +1302,72 @@ def _called_api_categories(
     return counts
 
 
+# The section each list field of a sandbox report belongs to, for the views that
+# name a missing part by its field. A network kind is a part of its own.
+_SECTION_OF_FIELD: dict[str, str] = {
+    path: section
+    for section, paths in SECTION_FIELDS.items()
+    if section != "network"
+    for path in paths
+}
+# The parts in the order they are listed, whatever order a ledger holds them in.
+_PART_ORDER: dict[str, int] = {
+    name: place
+    for place, name in enumerate(
+        [*("dropped_files" if s == "dropped" else s for s in SECTION_FIELDS), *NETWORK_KINDS]
+    )
+}
+# The parts a sandbox view gives by answering at all; the network view names its kinds itself.
+_GIVEN_BY_VIEW: dict[str, tuple[str, ...]] = {
+    "sandbox_processes": ("processes",),
+    "sandbox_network": ("network",),
+    "sandbox_signatures": ("signatures",),
+    "sandbox_dropped_files": ("dropped_files",),
+    "sandbox_registry": ("registry",),
+    "sandbox_api_calls": ("api_calls", "apistats"),
+    "sandbox_mutexes": ("mutexes",),
+    "sandbox_services": ("services",),
+}
+
+
+def _part_name(name: Any) -> str:
+    """A part of a sandbox report as a report's ``unavailable`` list names it.
+
+    The platform's section id (``schemas.sandbox_report.section_id``), a
+    network kind by its own word (``dns``) and the dropped files by their
+    list's (``dropped_files``).
+    """
+    word = section_id(name)
+    word = _SECTION_OF_FIELD.get(word, word.removeprefix("network."))
+    return "dropped_files" if word == "dropped" else word
+
+
+def _parts_not_given(ledger: list[LedgerEntry]) -> list[str]:
+    """The parts the job's own detonation has no report of, by what its entries say.
+
+    The parts a sandbox view answered ``absent``, and the ``no:`` rows of the
+    pack's section index. A part another entry gave, empty or not, is not one
+    of them. In the order of the sections, then of the network kinds.
+    """
+    missing: set[str] = set()
+    given: set[str] = set()
+    for _entry, data in _payloads(ledger, "sandbox_sections"):
+        sections = data.get("sections")
+        for name, row in sections.items() if isinstance(sections, dict) else ():
+            if isinstance(row, dict):
+                (missing if row.get("no") else given).add(_part_name(name))
+    for kind, parts in _GIVEN_BY_VIEW.items():
+        for _entry, data in _payloads(ledger, kind):
+            named = data.get("absent")
+            absent = {_part_name(n) for n in named} if isinstance(named, list) else set()
+            missing |= absent
+            if kind == "sandbox_network":
+                given.update(k for k in NETWORK_KINDS if isinstance(data.get(k), list))
+            if kind == "sandbox_network" or not absent:
+                given.update(p for p in parts if p not in absent)
+    return sorted(missing - given, key=lambda n: (_PART_ORDER.get(n, len(_PART_ORDER)), n))
+
+
 def dynamic_from_ledger(ledger: list[LedgerEntry]) -> DynamicBehavior | None:
     """``DynamicBehavior`` from the sandbox tools the dynamic analyst called."""
     dynamic = DynamicBehavior()
@@ -1443,6 +1511,10 @@ def dynamic_from_ledger(ledger: list[LedgerEntry]) -> DynamicBehavior | None:
         if isinstance(rows, list) and rows:
             seen = True
             dynamic.unavailable = [str(row) for row in rows]
+    # What the ledger holds of it whether or not anybody asked for that list.
+    # It is no observation, so it alone makes no dynamic block.
+    stated = {_part_name(name) for name in dynamic.unavailable}
+    dynamic.unavailable.extend(n for n in _parts_not_given(ledger) if n not in stated)
 
     # An analyst's table of processes is not the process tree: the tree is
     # what the sandbox recorded, and the analyst's list stays in Appendix A.
