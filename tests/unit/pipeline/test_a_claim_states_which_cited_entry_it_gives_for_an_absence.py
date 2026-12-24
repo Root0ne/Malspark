@@ -343,6 +343,30 @@ def test_a_label_after_a_blank_line_goes_on_with_the_evidence() -> None:
     assert "That is all" not in claim.evidence_ref
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        "[ev_0002] [d2/net:4]",
+        "[ev_0002]; NOT IN: [d2/net:4]",
+        "[ev_0002] [ev_0040]",
+        "[ev_0002] [proc:9]",
+    ],
+)
+def test_a_revision_that_cites_one_more_source_is_a_change(line: str) -> None:
+    said = "The sample beacons to c2.example.net."
+    before, after = _isr(said, "[ev_0002]"), _isr(said, line)
+    assert changed_anywhere(before, after)
+    assert not unchanged_in_substance(before, after)
+
+
+def test_a_sandbox_item_is_one_source_however_it_is_written() -> None:
+    said = "The sample beacons to c2.example.net."
+    before = _isr(said, "[ev_0002] [d2/net:4]")
+    assert unchanged_in_substance(before, _isr(said, "[EV_0002], [D2/NET:4]"))
+    # The same item of another detonation is another source.
+    assert not unchanged_in_substance(before, _isr(said, "[ev_0002] [net:4]"))
+
+
 def test_a_revision_that_cites_an_entry_for_an_absence_now_is_a_change() -> None:
     said = "The sample sets a Run key."
     before = _isr(said, "[ev_0002], [ev_0003]")
