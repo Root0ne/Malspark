@@ -23,6 +23,7 @@ from malspark.loaders.binary_chunker import (
     SIZED_BY_ROOM,
     SOURCE_SEPARATOR,
     BinaryChunker,
+    count_line_chars,
     header_chars,
     joined_when_it_fits,
 )
@@ -30,13 +31,22 @@ from tests.linear_cost import assert_ratio
 from tests.unit._chunking_doubles import _chunk, _room
 
 
+def _room_for(content: int, chunks: list[Any]) -> Any:
+    """A room that holds ``content`` characters behind a header and the count of the calls."""
+    count = len(chunks) + sum(chunk.char_count for chunk in chunks)
+    room = content + count_line_chars()
+    # The header states the chunk's size: one of ten times this room is no narrower.
+    return _room(room + header_chars("triage", count, 10 * room))
+
+
 class TestJoining:
     def test_whole_sources_beside_a_split_one_join_where_they_fit(self) -> None:
         head = _chunk("H" * 100)
         pieces = [_chunk("A" * 1_000, 0, 2), _chunk("A" * 400, 1, 2)]
         tail = [_chunk("B" * 300), _chunk("C" * 300)]
+        sources = [head, *pieces, *tail]
 
-        joined = joined_when_it_fits([head, *pieces, *tail], ChunkingConfig(), _room(1_000))
+        joined = joined_when_it_fits(sources, ChunkingConfig(), _room_for(602, sources))
 
         assert [c.content for c in joined] == [
             "H" * 100,
@@ -48,7 +58,7 @@ class TestJoining:
 
     def test_whole_sources_join_while_the_next_still_fits(self) -> None:
         chunks = [_chunk("a" * 400), _chunk("b" * 400), _chunk("c" * 400)]
-        joined = joined_when_it_fits(chunks, ChunkingConfig(), _room(1_200))
+        joined = joined_when_it_fits(chunks, ChunkingConfig(), _room_for(802, chunks))
         assert [c.char_count for c in joined] == [802, 400]
 
     def test_the_head_is_joined_with_the_whole_source_after_it(self) -> None:

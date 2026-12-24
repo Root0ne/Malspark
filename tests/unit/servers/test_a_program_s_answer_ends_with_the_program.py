@@ -48,6 +48,22 @@ def left(tmp_path: Path) -> Iterator[Path]:
             os.kill(int(held.read_text()), signal.SIGKILL)
 
 
+def _apart(left: Path) -> str:
+    """The lines that leave a child running in a session of its own, its pid in ``left``.
+
+    The interpreter starts the session: not every system has a program for it.
+    The script goes on once the child is out of its group.
+    """
+    child = (
+        "import os, sys, time; os.setsid(); "
+        "open(sys.argv[1], 'w').write(str(os.getpid())); time.sleep(60)"
+    )
+    return (
+        f'"{sys.executable}" -c "{child}" "{left}" &\n'
+        f'while [ ! -s "{left}" ]; do sleep 0.05; done\n'
+    )
+
+
 def _run(sidecar: Any, tmp_path: Path, body: str) -> tuple[Any, float]:
     script = tmp_path / "program.sh"
     script.write_text(body, encoding="utf-8")
@@ -72,8 +88,7 @@ def test_a_background_child_is_killed_with_the_answer_kept(
 def test_one_in_a_session_of_its_own_does_not_hold_the_answer_back(
     sidecar: Any, tmp_path: Path, left: Path
 ) -> None:
-    body = f"setsid sleep 60 &\necho $! > {left}\nsleep 0.5\necho answer\n"
-    ran, took = _run(sidecar, tmp_path, body)
+    ran, took = _run(sidecar, tmp_path, f"{_apart(left)}echo answer\n")
     assert (ran.returncode, ran.stdout) == (0, b"answer\n")
     assert took < 20
     assert ran.held_open is True
@@ -84,7 +99,7 @@ def test_the_answer_says_that_its_output_was_still_open(
     sidecar: Any, tmp_path: Path, left: Path, fails: bool
 ) -> None:
     script = tmp_path / "program.sh"
-    script.write_text(f"setsid sleep 60 &\necho $! > {left}\nsleep 0.5\necho a\n", "utf-8")
+    script.write_text(f"{_apart(left)}echo a\n", "utf-8")
     program = sidecar.Program("program", ("/bin/sh", str(script)), "none")
 
     async def work() -> dict[str, Any]:

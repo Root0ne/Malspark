@@ -4946,16 +4946,16 @@ EARLIER_CHUNKS_COMPACT_HEAD = (
 EARLIER_CALLS_NOT_LISTED = (
     "Earlier chunks of this same input made {count} tool call(s), held in ledger entries "
     "{first} to {last}; this prompt has no room to list them. An identical call is "
-    "answered with the result its entry recorded, unless that answer was still pending or "
-    "a call that may change its server's state has run since; then it runs."
+    "answered from its entry, unless that answer was pending or its server may have changed "
+    "since."
 )
 
 # The count with the kind of work done: each tool and how often it was called.
 EARLIER_CALLS_BY_TOOL = (
     "Earlier chunks of this same input made {count} tool call(s) ({tools}), held in "
     "ledger entries {first} to {last}; this prompt has no room to list them. An identical "
-    "call is answered with the result its entry recorded, unless that answer was still "
-    "pending or a call that may change its server's state has run since; then it runs."
+    "call is answered from its entry, unless that answer was pending or its server may have "
+    "changed since."
 )
 
 # What stands for a call's arguments that no list in the prompt could hold.
