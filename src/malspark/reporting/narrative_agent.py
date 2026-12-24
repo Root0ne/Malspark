@@ -429,6 +429,14 @@ NO_SANDBOX_OBSERVATION = "not observed: this run has no sandbox observation"
 _UNREAD: Any = object()
 
 
+def _seen_where(source: str | None) -> str:
+    """What a network row's line says of its value: ``observed`` where a sandbox or a
+    capture recorded it, else where it was read, in the network figure's words."""
+    from malspark.reporting.figures import _source_word
+
+    return "observed" if source == "sandbox" else _source_word(source)
+
+
 def build_prompt_text(
     report: MalwareReport,
     isr_reports: Any = None,
@@ -628,12 +636,12 @@ def findings_lines(
         # A domain and a persistence target are the sample's own text: each
         # is shown quoted and escaped, one value on one line.
         for dom in domains:
-            reason = dom.reason or "observed"
+            reason = dom.reason or _seen_where(dom.source)
             state = _state("domain", str(dom.fqdn))
             lines.append(f"  - domain: {quoted_value(str(dom.fqdn))} ({reason}{state})")
         for ip in report.network.ips:
             note = ip.reputation.get("_heuristic_reason") if ip.reputation else None
-            tag = note or ("suspicious" if ip.is_suspicious else "observed")
+            tag = note or ("suspicious" if ip.is_suspicious else _seen_where(ip.source))
             lines.append(f"  - ip: {ip.address} ({tag}{_state('ip', str(ip.address))})")
     else:
         lines.append("  (no network data)")

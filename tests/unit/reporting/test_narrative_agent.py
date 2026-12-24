@@ -325,6 +325,32 @@ class TestARecommendationIsAskedForWithTheListItActsOn:
         assert f"  - domain: {domain} (observed; a published indicator)" in lines
         assert "  - ip: 198.51.100.7 (observed; not a published indicator)" in lines
 
+    @pytest.mark.parametrize(
+        ("source", "said"),
+        [
+            ("sandbox", "observed"),
+            ("strings", "text only, no network record"),
+            ("analyst", "analyst listing only"),
+            (None, "source not recorded"),
+        ],
+    )
+    def test_only_a_value_a_sandbox_or_a_capture_recorded_is_called_observed(
+        self, source: Any, said: str
+    ) -> None:
+        report = _network_report()
+        assert report.network is not None
+        report.network.domains[0].source = source
+        report.network.ips[0].source = source
+
+        rows = [
+            line
+            for line in build_prompt_text(report).splitlines()
+            if line.startswith(("  - domain: ", "  - ip: "))
+        ]
+
+        assert len(rows) == 2
+        assert all(f"({said}; " in row for row in rows)
+
     def test_the_values_the_run_publishes_are_listed_after_them(self) -> None:
         from malspark.agents.tool_fence import quoted_value
 
