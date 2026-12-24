@@ -1908,14 +1908,33 @@ _RELATIVE_OPENERS = frozenset({"which", "that"})
 _KIND_NOUN_WORDS = frozenset({*_ROUTINE_NOUNS, "callee", "callees", "caller", "callers"})
 
 
-# What makes a "not read" say nothing of whether the code was listed: read as
-# something ("is not read as a debug check") or not watched running ("was not
-# read at runtime").
-_NOT_A_LISTING = re.compile(
-    r"\s+(?:as\b|(?:at|during)\s+(?:run-?\s?time|execution)\b)", re.IGNORECASE
+# A place that is not the run's listings, and a measure: a table or a part of the file, the
+# sandbox, the run of the program, "in full". Read only where it ends the sentence, a
+# citation aside: "not read in the sandbox or in the listings" says more.
+_ELSEWHERE_ENDS = (
+    r"\s++(?:(?:in|on|among|under|during)\s++(?:(?:the|its|an?|any|this|that)\s++)?"
+    r"(?:(?:delay-)?(?:exports?|imports?|resources?|sections?|symbols?|relocations?|strings?)"
+    r"\s++(?:tables?|lists?|headers?)"
+    r"|sandbox(?:\s++run)?|dynamic\s++analysis|detonation|trace|capture|debugger|memory)"
+    r"|(?:at|during)\s++(?:run-?\s?time|execution)|fully|completely|in\s++full)"
+    r"(?:\s*+\[ev_\d++\])*+\s*+(?:[.!?](?=\s|\Z)|\Z)"
 )
-# How far after a statement that reading is looked for.
-_NOT_A_LISTING_REACH = 40
+_ELSEWHERE_ENDS_RE = re.compile(_ELSEWHERE_ENDS, re.IGNORECASE)
+# What makes a "not read" say nothing of whether the code was listed: read as
+# something ("is not read as a debug check"), not watched running ("was not read
+# at runtime"), or said of such a place or measure ("is not listed in the export
+# table.", "was not read in full.").
+_NOT_A_LISTING = re.compile(
+    rf"\s++(?:as\b|(?:at|during)\s++(?:run-?\s?time|execution)\b)|{_ELSEWHERE_ENDS}",
+    re.IGNORECASE,
+)
+# What a routine does not do with a thing it read or opened itself: "does not close the
+# file it opened" denies no reading of the routine.
+_A_THING_IT_READ = re.compile(
+    r"\bdoes\s++not\s++\w++\s++(?:the|its|an?|any)\s++\w++\s++(?:that\s++)?it\s++(?:has\s++)?"
+    r"(?:read|listed|examined|opened)\b",
+    re.IGNORECASE,
+)
 
 
 class _Words:
@@ -2093,8 +2112,10 @@ def _unread_addresses(sentence: str, previous: str) -> tuple[set[int], set[int]]
     """The addresses ``sentence`` says the code of is not read, as :func:`_said_unread`
     reads them, and the one its statement's own clause writes last before it.
 
-    A statement read as something, or about a run ("not read as", "not read at
-    runtime"), says nothing of a listing and is not read. The sentence's words and
+    A statement read as something, about a run or, where that ends the sentence,
+    about a place of its own ("not read as", "not read at runtime", "not listed in
+    the export table.") says nothing of a listing and is not read
+    (:data:`_NOT_A_LISTING`). The sentence's words and
     breaks are read once; each statement is read by bisection over them, so a
     sentence of many statements costs time linear in its length.
     """
@@ -2103,7 +2124,7 @@ def _unread_addresses(sentence: str, previous: str) -> tuple[set[int], set[int]]
     words: _Words | None = None
     before_previous: set[int] | None = None
     for match in _SAID_UNREAD.finditer(sentence):
-        if _NOT_A_LISTING.match(sentence, match.end(), match.end() + _NOT_A_LISTING_REACH):
+        if _NOT_A_LISTING.match(sentence, match.end()):
             continue
         if words is None:
             words = _Words(sentence)
@@ -5457,15 +5478,27 @@ def _closing_ends(passage: Passage, sentence: str) -> str:
     )
 
 
+def _denies_its_code(sentence: str) -> bool:
+    """Whether ``sentence`` denies a reading of code (:func:`denies_reading`) beside what it
+    says of another place at its end (:data:`_ELSEWHERE_ENDS`) and of a thing the routine
+    itself read or opened (:data:`_A_THING_IT_READ`)."""
+    said = _A_THING_IT_READ.sub(" ", sentence)
+    for match in _SAID_UNREAD.finditer(said):
+        if _ELSEWHERE_ENDS_RE.match(said, match.end()):
+            said = said[: match.start()]
+            break
+    return denies_reading(said)
+
+
 def _listing_says_read(
     passage: Passage, sentence: str, by_id: Mapping[str, Passage]
 ) -> list[Passage]:
     """The ``listed.N`` facts that say otherwise of a keep of ``sentence`` of a closing
     ``passage``: about each routine its own clause calls not read (:func:`_decisive_unread`),
-    or, where it names none such, about the address the clause denying a reading of it names;
-    none for any other sentence."""
+    or, where it names none such, about the address the clause denying a reading of it names
+    (:func:`_denies_its_code`); none for any other sentence."""
     listing = [by_id[i] for i in _decisive_unread(passage, sentence) if i in by_id]
-    if not listing and denies_reading(sentence):
+    if not listing and _denies_its_code(sentence):
         # "read only in part" of code an entry lists: the listing says otherwise. Only the
         # address the denying clause names ("the routine at 0x1030 was read" beside it
         # is no denial of 0x1030).

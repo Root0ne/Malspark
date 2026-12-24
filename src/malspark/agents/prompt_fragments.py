@@ -170,7 +170,8 @@ FINDINGS_BLOCK_FRAGMENT = (
     "endpoints. Each has a kind, a label, either a value or columns plus rows, "
     "and evidence_ids naming the tool results you read them from. " + ENDPOINTS_ROW_SHAPE + "\n"
     '"findings" is a list of your conclusions: a title, a detail, optional '
-    "technique_ids, a confidence between 0 and 1, and evidence_ids.\n"
+    "technique_ids, a confidence between 0 and 1, evidence_ids, and optional not_in_ids: "
+    "those of its evidence_ids cited to say that something is not in them.\n"
     '"open_questions" is a list of what you could not establish: a question, why_open '
     "(one of " + ", ".join(OPEN_QUESTION_REASONS) + "), an optional detail, would_answer "
     "naming what would answer it (a kind of tool, another agent, a sandbox run), optional "
@@ -213,6 +214,14 @@ TECHNIQUE_LINE_RULE = (
     "does assert is said in the claim and in its CONFIDENCE."
 )
 
+# How a claim says that an entry is cited for what is not in it
+# (``analysis.stated_absence``), stated wherever the format is given.
+EVIDENCE_LINE_RULE = (
+    "An entry you cite to say that something is not in it goes last on the EVIDENCE line, "
+    "after NOT IN:. One that also shows something you claim stays before NOT IN:, "
+    "for example: string at 0x4010 [ev_0002]; NOT IN: [ev_0007]."
+)
+
 CLAIM_FORMAT_FRAGMENT = (
     "Format each finding as:\n"
     "CLAIM: <claim text>\n"
@@ -221,6 +230,7 @@ CLAIM_FORMAT_FRAGMENT = (
     "CONFIDENCE: <float>\n"
     "TECHNIQUE: <T-ID, several separated by commas, or NONE>\n"
     "---\n"
+    f"{EVIDENCE_LINE_RULE}\n"
     f"{TECHNIQUE_LINE_RULE}\n"
 )
 
@@ -235,6 +245,7 @@ CLAIM_FORMAT_WITHOUT_TECHNIQUE_FRAGMENT = (
     "for example [ev_0002]>\n"
     "CONFIDENCE: <float>\n"
     "---\n"
+    f"{EVIDENCE_LINE_RULE}\n"
 )
 
 

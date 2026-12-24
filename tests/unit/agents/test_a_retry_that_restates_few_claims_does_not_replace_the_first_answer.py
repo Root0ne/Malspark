@@ -399,7 +399,7 @@ class TestTheCountIsTheRetryDropsIdentity:
         question = retry_restated_few_question(drops, restated=0)
 
         assert "F1. FINDING: Mutex runnung" in question
-        assert "    EVIDENCE: ev_0080" in question
+        assert "    EVIDENCE: [ev_0080]" in question
 
 
 class TestTheWholeTurn:

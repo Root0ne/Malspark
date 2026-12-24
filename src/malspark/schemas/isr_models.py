@@ -16,7 +16,7 @@ import re
 from collections.abc import Sequence
 from typing import Any, Literal, get_args
 
-from pydantic import BaseModel, Field, PrivateAttr, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
 
 # What a claim carrying an id the catalogue does not have is labelled with,
 # wherever it is printed. One string so the ISR summary the judge reads, the
@@ -515,9 +515,39 @@ class Finding(BaseModel):
     evidence_ids: list[str] = Field(
         default_factory=list, description="Ledger entry ids supporting this finding."
     )
+    # Which of ``evidence_ids`` are cited to say that something is not in them,
+    # as a claim says with ``NOT IN:`` on its evidence line
+    # (``analysis.stated_absence``). ``["NONE"]`` is an analyst saying that none
+    # is; ``None`` is one who did not say.
+    not_in_ids: list[str] | None = Field(
+        default=None,
+        description="Those of evidence_ids cited to say that something is not in them.",
+        exclude_if=lambda value: value is None,
+    )
     artifacts: list[Artifact] = Field(
         default_factory=list, description="Artifacts established alongside it."
     )
+
+    @field_validator("not_in_ids", mode="before")
+    @classmethod
+    def _read_not_in_ids(cls, value: Any) -> list[str] | None:
+        """The ids it names, or the word ``NONE`` alone; any other shape says nothing.
+
+        An optional statement never costs the finding it stands on.
+        """
+        # Imported here: ``analysis.stated_absence`` reads the ids of the schemas.
+        from malspark.analysis.stated_absence import ids_marked_absent
+
+        return ids_marked_absent(value)
+
+    @model_validator(mode="after")
+    def _cite_what_it_marks(self) -> Finding:
+        """An id marked and not listed is cited all the same: it joins ``evidence_ids``."""
+        listed = {i.strip().lower() for i in self.evidence_ids}
+        self.evidence_ids.extend(
+            i for i in self.not_in_ids or [] if i != "NONE" and i.lower() not in listed
+        )
+        return self
 
 
 # Why a question stays open, in the words an analyst picks from. A fixed set,

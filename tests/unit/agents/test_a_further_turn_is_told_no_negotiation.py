@@ -131,6 +131,9 @@ def test_the_further_turn_prompt_in_full() -> None:
     assert human == (
         f"YOUR ORIGINAL REPORT:\nOWN\n\nFROM THE PLATFORM:\n{PLATFORM}\n\nRAW DATA:\nDATA\n\n"
         "Format your response as structured claims (CLAIM/EVIDENCE/CONFIDENCE/TECHNIQUE).\n"
+        "An entry you cite to say that something is not in it goes last on the EVIDENCE line, "
+        "after NOT IN:. One that also shows something you claim stays before NOT IN:, "
+        "for example: string at 0x4010 [ev_0002]; NOT IN: [ev_0007].\n"
         "Write each claim's technique ids alone, several separated by commas, or NONE when "
         "it claims none. An id the claim does not assert (negated, absent, not supported) is "
         "left off the line, and the claim sentence says so; a doubt about an id the claim "

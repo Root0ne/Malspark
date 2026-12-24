@@ -42,7 +42,21 @@ decide.
    joined by commas and a final "or"/"and" and ending at its head noun ("does
    not contain persistence, lateral movement, or exfiltration mechanisms"), and
    the behaviour as the subject of "is absent", "is not present" or "was not
-   observed" (which the capability check also reads as absence). A later
+   observed" (which the capability check also reads as absence). Both also read
+   these forms, and each only where the sentence, the line or the table cell ends
+   right after it or after one phrase of place in the run ("in the sandbox"): a
+   label whose value says so ("Exfiltration: not observed"); "is ruled out", "could not
+   be confirmed", "cannot be established", where the behaviour opens the sentence,
+   "evidence of" and the like aside; "cannot", "unable to" or
+   "nor does" said of the sample or the run ("the sample cannot exfiltrate data");
+   "neither keylogging nor exfiltration was observed"; and the use of a file or a
+   host whose name holds a stop ("no evidence that calc.exe is used for injection").
+   A sentence that goes on ("cannot persist without admin rights", "Exfiltration:
+   not observed until the second hour") or speaks of somebody else ("victims cannot
+   find the keylogger"), of something beside the behaviour ("the key used for
+   encryption could not be found") or of one kind of it ("accidental exfiltration was
+   ruled out") is in none of them, nor is a table cell beside the behaviour ("| Persistence |
+   none |"): the column's title says what it answers. A later
    mention in the same phrase shares the reading of the first
    ("command and control (C2)"); any other mention is an assertion. An analyst
    that drops the id has removed it. An id kept after the question is
@@ -58,7 +72,10 @@ decide.
    never stands for the same sentence of a claim without the note when chunk
    answers are merged (two chunks' claims are one only when they carry one
    technique and one sentence, spacing and case aside; the one with the higher
-   confidence then cites what both cite). A benign control run had published thirteen techniques from such
+   confidence then cites what both cite, an entry cited for an absence still under
+   `NOT IN:` unless the other cites it for what is there; where one states this
+   and the other denies only in its words, the two are not joined and both
+   stay). A benign control run had published thirteen techniques from such
    claims. **A claim citing only failed calls** is flagged the same way once
    the run's ledger is known (the judge node,
    `validation.mark_claims_citing_only_failed_calls`): every reference its
@@ -701,9 +718,9 @@ CONFIDENCE or TECHNIQUE label that starts a line when one follows it, so words
 inside the evidence ("maps to MITRE technique: T1055") never cut it and every
 id after them stays cited; only when no such line follows does it end at a
 capitalised label later on its own line, and with none at the first blank line
-that prose follows (a list mark, a table row, a bracketed reference or a bare
-ledger or item id goes on with the
-evidence). A CONFIDENCE value is the number that
+that prose follows (a list mark, a table row, a bracketed reference, a bare
+ledger or item id or the `NOT IN:` label with an id, a bracket or NONE after
+it goes on with the evidence). A CONFIDENCE value is the number that
 opens it, from 0 to 1, or a percentage (`85%` is 0.85); what follows the
 number is not part of it, so `0.9.`, `0.9,` and `0.85 (one part lower)` are
 read. A CONFIDENCE label with anything else after it (a word, a bare number

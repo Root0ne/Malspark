@@ -18,6 +18,7 @@ from malspark.agents.base_agent import (
 )
 from malspark.agents.prompt_fragments import (
     CLAIM_FORMAT_FRAGMENT,
+    EVIDENCE_LINE_RULE,
     FINDINGS_BLOCK_FRAGMENT,
     PROVIDER_FAMILY,
     TECHNIQUE_LINE_RULE,
@@ -326,6 +327,7 @@ class DynamicAnalyst(BaseAnalyst):
                     "Format your response as structured claims "
                     "(CLAIM/EVIDENCE/CONFIDENCE/TECHNIQUE)\n"
                     "followed by a DISPUTES section listing peer claims you reject.\n"
+                    f"{EVIDENCE_LINE_RULE}\n"
                     f"{TECHNIQUE_LINE_RULE}\n"
                     "Example:\n"
                     "CLAIM: ...\nEVIDENCE: ...\nCONFIDENCE: 0.8\nTECHNIQUE: T1055\n---\n"

@@ -401,7 +401,13 @@ a qualifier's own literal (`START '…' STOP '…'`) belongs to the qualifier an
 is not credited to the comparison before it. A syntactically routable address
 the judge invented passes this question by design; whether any evidence holds
 it up is `stix.ungrounded_indicator`'s question, and that check is asked of every
-indicator the judge writes.
+indicator the judge writes: a file name by its path or its last component, and
+each alternative of an `OR` or an `IN` list on its own. An alternative the run did
+not see beside one it did is asked about and never drops the object. Where the
+comparisons hold together (`AND`), a hash, a URL, a directory or a `LIKE` text the
+run never saw refuses the whole pattern, whatever is beside it; a plain value or a
+file name beside a seen one is not asked about. A refusal that is no absence, such
+as a documentation host, stands in either.
 
 The same validity questions reach the judge's other kinds. An `email-addr`
 pattern is asked whether it is a mailbox at all and whether its domain part
