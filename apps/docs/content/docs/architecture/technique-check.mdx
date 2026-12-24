@@ -1394,8 +1394,7 @@ the loop's repeat stop, since the model has not been told in this conversation;
 asking again after it counts as any repeat does. A failed earlier call is served
 once more, as any retry after a failure is. A replayed conversation keeps the
 seeds, and a call that may change a server's state drops every seed made on
-that server, a chunk's included (`RepeatGuard.forget_seeds`). A run's second chunk re-ran ten
-decompiles the first had done.
+that server, a chunk's included (`RepeatGuard.forget_seeds`).
 
 A call may be repeated as often as the model likes. From its third time on, an
 identical call (same tool and arguments as the guard's key writes them:
