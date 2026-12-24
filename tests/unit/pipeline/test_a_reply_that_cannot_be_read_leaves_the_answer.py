@@ -224,7 +224,19 @@ def _whole(content: str | None, end: str = "stop", **message: Any) -> Reply:
 
 
 CUT = "the model's reply to it was cut at the token limit with no text written"
+REFUSED = "the model refused to answer it ({})"
 NOTHING: dict[str, tuple[bool, Reply, str]] = {
+    "refused by its filter": (
+        False,
+        _whole("", "content_filter"),
+        REFUSED.format("content_filter"),
+    ),
+    "refused beside the text": (False, _whole(None, refusal=QUOTED), REFUSED.format("refusal")),
+    "a stream its filter ended": (
+        True,
+        _streamed("", "content_filter"),
+        REFUSED.format("content_filter"),
+    ),
     "no choice in the list": (False, _json({**_completion({}), "choices": []}), EMPTY),
     "empty": (False, _whole(""), EMPTY),
     "null": (False, _whole(None), EMPTY),
@@ -277,6 +289,14 @@ def test_a_reply_of_thinking_blocks_alone_is_empty() -> None:
     for content in ([thinking, text], "<think>a</think> {}", "<think>a</think>b<think>c</think>"):
         reply = AIMessage(content=content)
         assert transient.answer_held(reply) is reply
+
+
+def test_a_refusal_with_text_beside_it_is_read_as_its_text() -> None:
+    refused = {"stop_reason": "refusal"}
+    with pytest.raises(transient.EmptyReply, match=r"refused to answer it \(refusal\)"):
+        transient.answer_held(AIMessage(content="", response_metadata=refused))
+    reply = AIMessage(content="{}", response_metadata=refused)
+    assert transient.answer_held(reply) is reply
 
 
 def test_reasoning_with_no_end_is_text_where_no_limit_cut_it() -> None:

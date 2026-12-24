@@ -375,6 +375,12 @@ def refused_repeat(exc: BaseException) -> SpendCeilingStop | None:
     return refusal if isinstance(refusal, SpendCeilingStop) else None
 
 
+def not_repeated(exc: BaseException) -> str:
+    """The clause that names the ceiling's refusal to repeat ``exc``'s request, or ""."""
+    refusal = refused_repeat(exc)
+    return f", {NOT_REPEATED}: {refusal}" if refusal else ""
+
+
 class _FailedCalls(BaseCallbackHandler):
     """Notes each error that left a model's own call, for :func:`answer_lost`.
 
@@ -456,13 +462,16 @@ def _held_no_message(exc: BaseException) -> bool:
 def answer_held(reply: Any) -> Any:
     """``reply``, the answer to a correction; :class:`EmptyReply` where it holds none.
 
-    One that ran out of tokens before its first word says so.
+    One the model refused, or that ran out of tokens before its first word, says so.
     """
-    from malspark.core.truncation_ledger import hit_length_cap
+    from malspark.core.truncation_ledger import hit_length_cap, refusal_of
     from malspark.llm.answer_text import says_nothing
 
     if not says_nothing(reply):
         return reply
+    refused = refusal_of(reply)
+    if refused is not None:
+        raise EmptyReply(f"the model refused to answer it ({refused})")
     raise EmptyReply(
         "the model's reply to it was cut at the token limit with no text written"
         if hit_length_cap(reply)
@@ -546,8 +555,7 @@ def answer_lost(exc: BaseException) -> tuple[str, bool] | None:
     said = _failure_said(exc) if isinstance(exc, Exception) else ""
     if not said:
         return None
-    refusal = refused_repeat(exc)
-    return (f"{said}, {NOT_REPEATED}: {refusal}" if refusal else said), True
+    return f"{said}{not_repeated(exc)}", True
 
 
 def provider_fault(exc: BaseException) -> str:

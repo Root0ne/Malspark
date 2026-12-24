@@ -781,6 +781,50 @@ async def test_a_cost_that_could_not_be_recorded_is_logged_with_its_amount(
     assert f"was not stored, {said}, was not recorded (OSError)" in line
 
 
+class _Silent(_Session):
+    """A database that keeps the connection open and answers nothing."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.asked = asyncio.Event()
+
+    async def rollback(self) -> None:
+        self.asked.set()
+        await asyncio.Event().wait()
+
+
+@pytest.mark.asyncio
+async def test_a_cost_whose_record_is_cancelled_is_logged_with_its_amount(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    prepared: Any = SimpleNamespace(job_id=uuid.uuid4(), follow_up_id=uuid.uuid4())
+    db = _Silent()
+    kept = asyncio.ensure_future(follow_up.keep_usage(db, prepared, [_usage("follow-up", 0.10)], 7))
+    await db.asked.wait()
+    kept.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await kept
+
+    (line,) = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+    assert "was not stored, 0.1 USD, was not recorded (CancelledError)" in line
+
+
+@pytest.mark.asyncio
+async def test_a_database_that_never_answers_ends_the_record_of_the_cost(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(follow_up, "USAGE_WRITE_TIMEOUT", 0.01, raising=False)
+    prepared: Any = SimpleNamespace(job_id=uuid.uuid4(), follow_up_id=uuid.uuid4())
+
+    await asyncio.wait_for(
+        follow_up.keep_usage(_Silent(), prepared, [_usage("follow-up", 0.10)], 7), 5
+    )
+
+    (line,) = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+    assert "was not stored, 0.1 USD, was not recorded (TimeoutError)" in line
+
+
 # ── The connection a question's place is held on ─────────────────────
 
 

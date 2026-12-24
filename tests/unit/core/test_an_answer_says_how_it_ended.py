@@ -108,6 +108,20 @@ class TestARefusalIsCalledOne:
             assert refusal_of(_answer(ended)) is None
         assert refusal_of(object()) is None
 
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            AIMessage(content="", additional_kwargs={"refusal": "I can't help with that."}),
+            AIMessage(content=[{"type": "refusal", "refusal": "I can't help with that."}]),
+        ],
+        ids=["field", "block"],
+    )
+    def test_a_refusal_beside_the_text_is_one_and_its_words_are_not_quoted(
+        self, answer: AIMessage
+    ) -> None:
+        assert refusal_of(answer) == "refusal"
+        assert refusal_of(AIMessage(content="{}", additional_kwargs={"refusal": None})) is None
+
     def test_the_run_summary_states_it(self) -> None:
         ledger = TokenLedger()
         record_response_usage(

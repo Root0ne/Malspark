@@ -5,6 +5,7 @@ import {
   cappedNote,
   countsSentence,
   differenceCount,
+  emptySectionLine,
   fieldLines,
   formatValue,
   groupSections,
@@ -114,9 +115,21 @@ describe("counts in words", () => {
     expect(differenceCount(c)).toBe(3);
   });
 
-  it("says plainly when nothing differs and when nothing was recorded", () => {
+  it("says plainly when nothing differs and when there is no row to compare", () => {
     expect(countsSentence(counts({ unchanged: 4 }))).toBe("No differences in 4 rows");
-    expect(countsSentence(counts({}))).toBe("Nothing recorded");
+    expect(countsSentence(counts({}))).toBe("No rows to compare");
+  });
+
+  it("points to the note of a section without rows, and says neither run has one where there is none", () => {
+    const bare = section("stix", "STIX", []);
+    expect(emptySectionLine(bare)).toBe("Neither run's record holds a row here.");
+    const draft = { ...bare, notes: ["Run A's STIX bundle is the judge's unpublished draft."] };
+    expect(emptySectionLine(draft)).toBe("No rows to compare: the note above says why.");
+  });
+
+  it("says a section whose rows are all hidden has no differences", () => {
+    const same = section("run", "Run", [row("same", "unchanged")]);
+    expect(emptySectionLine(same)).toBe("No differences. Show unchanged rows to list them.");
   });
 });
 

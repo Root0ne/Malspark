@@ -1237,8 +1237,12 @@ def _run_fact_items(run: RunRecord) -> list[_Item]:
         # The meter's own count, at the prices in force; a provider reports its
         # figure for its own calls only, and many report none.
         metered = {"value": spend["spent_usd"]}
-        if spend.get("note"):
-            metered["not_counted"] = spend["note"]
+        left_out = [str(spend["note"])] if spend.get("note") else []
+        unreported = int(spend.get("unreported_calls") or 0)
+        if spend.get("spent_is_at_least") and unreported:
+            left_out.append(f"{unreported} call(s) reported no usage and are not counted")
+        if left_out:
+            metered["not_counted"] = "; ".join(left_out)
         items.append(_Item("spend:spent_usd", "Spent by the job's spend meter (USD)", metered))
     items.append(
         _Item(

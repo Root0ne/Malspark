@@ -21,9 +21,14 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 
+import httpx
+import openai
+
 from malspark.core.config import Settings
+from malspark.core.spend import SpendCeilingStop
+from malspark.llm.transient import note_refused_repeat
 from malspark.pipeline.nodes import citable_ids, make_judge_node, make_stage_agent_node
-from malspark.pipeline.outcome import VERDICT_READ_FALLBACK
+from malspark.pipeline.outcome import VERDICT_READ_FALLBACK, absent_analysis_message
 from malspark.schemas.evidence import EvidenceCounter
 from malspark.schemas.isr_models import AgentISR, ClaimEvidence
 from tests.stages import ANALYSIS_STAGE
@@ -34,10 +39,13 @@ from tests.unit.pipeline.test_evidence_ledger_channel import _container as _anal
 TRIAGE_REASON = "the triage pack could not read the sample's sections"
 
 
-def _failed_judge(stage: Any = None) -> dict[str, Any]:
+def _failed_judge(
+    stage: Any = None, failure: Exception | None = None, sink: Any = None
+) -> dict[str, Any]:
     container = _Container(EvidenceCounter())
+    container.event_sink = sink
     judge = container.get_judge_agent(role="judge")
-    judge.give_verdict = AsyncMock(side_effect=TimeoutError("waited 1800s"))
+    judge.give_verdict = AsyncMock(side_effect=failure or TimeoutError("waited 1800s"))
     state = _state()
     state["triage_facts"] = {"degradation_reasons": [TRIAGE_REASON]}
     state["file_hash"] = "a" * 64
@@ -73,6 +81,27 @@ class TestAFailedJudgeKeepsTheRunsReasons:
         assert record["failure"] is True
         assert record["reason"] == "judge failed (TimeoutError)"
         assert "agent_reasons" not in record
+
+    def test_a_repeat_the_spend_ceiling_refused_is_named_after_the_failure(self) -> None:
+        stage = Settings(_env_file=None).agents.profiles["default"].stage("verdict")
+        lost = openai.APIConnectionError(request=httpx.Request("POST", "http://127.0.0.1/v1"))
+        note_refused_repeat(lost, SpendCeilingStop("nothing is left for it"))
+        events: list[dict[str, Any]] = []
+
+        update = _failed_judge(stage, lost, lambda _type, data: events.append(data))
+
+        why = ", and it was not repeated: nothing is left for it"
+        reason = f"judge failed (APIConnectionError){why}"
+        assert update["degradation_reasons"][-1] == reason
+        assert update["run_summary"]["degradation_reasons"][-1] == reason
+        assert update["stage_results"]["verdict"]["reason"] == reason
+        line = f"[ERROR] Judge failed (openai.APIConnectionError){why}."
+        assert update["judge_report"] == line
+        assert any(str(data.get("text", "")).startswith(line) for data in events)
+        # A run nothing answered in still names the failure's class.
+        assert "(openai.APIConnectionError)" in absent_analysis_message(
+            {"judge_report": update["judge_report"]}
+        )
 
     def test_reasons_survive_a_judge_that_could_not_be_built(self) -> None:
         container = _Container(EvidenceCounter())

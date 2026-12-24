@@ -526,6 +526,9 @@ async def answer(prepared: Prepared, question: str) -> Answered:
 # enrichment's queue read has, since a Redis that cannot answer in this long is
 # not one to hold a paid answer behind.
 COUNTER_TIMEOUT = 5.0
+# How long the record of an unstored answer's cost may take: it is written where
+# no cancellation reaches it, and the question's place is held meanwhile.
+USAGE_WRITE_TIMEOUT = 60.0
 # ``store``'s default: take the usage numbers itself, before the job row is locked.
 RESERVE = object()
 
@@ -732,42 +735,54 @@ async def keep_usage(
     The failed transaction is rolled back first and the calls are written in
     one of their own. ``first`` is :func:`store`'s. Nothing is written for a
     job that is gone, or where the follow-up is stored after all: its commit
-    landed, and its calls with it. Never raises: a cost that could not be
-    recorded is logged with its amount.
+    landed, and its calls with it. It ends after :data:`USAGE_WRITE_TIMEOUT`.
+    A cost that could not be recorded is logged with its amount; only a
+    cancellation is raised, once that is said.
     """
-    from malspark.core.spend import usd_said
     from sqlalchemy import select
 
     from app.models.follow_up import JobFollowUp
     from app.models.job import AnalysisJob
 
     try:
-        await db.rollback()
-        if not usage:
-            return
-        if first is RESERVE:
-            first = await reserve_seqs(prepared.job_id, len(usage))
-        job = await db.execute(
-            select(AnalysisJob.id).where(AnalysisJob.id == prepared.job_id).with_for_update()
-        )
-        if job.scalar_one_or_none() is not None:
-            stored = await db.execute(
-                select(JobFollowUp.id).where(JobFollowUp.id == prepared.follow_up_id)
-            )
-            if stored.scalar_one_or_none() is None:
-                await _usage_events(db, prepared.job_id, usage, first)
-            else:
-                logger.info("follow-up: the answer was stored, with the usage of its calls.")
-        await db.commit()
-    except Exception as exc:  # noqa: BLE001 — the caller's own failure is the one to report
-        charged = _charged_usd(usage)
-        logger.error(
-            "follow-up: the usage of an answer that was not stored, %s, was not recorded (%s).",
-            "at no known price" if charged is None else f"{usd_said(charged)} USD",
-            type(exc).__name__,
-        )
-        with suppress(Exception):
+        async with asyncio.timeout(USAGE_WRITE_TIMEOUT):
             await db.rollback()
+            if not usage:
+                return
+            if first is RESERVE:
+                first = await reserve_seqs(prepared.job_id, len(usage))
+            job = await db.execute(
+                select(AnalysisJob.id).where(AnalysisJob.id == prepared.job_id).with_for_update()
+            )
+            if job.scalar_one_or_none() is not None:
+                stored = await db.execute(
+                    select(JobFollowUp.id).where(JobFollowUp.id == prepared.follow_up_id)
+                )
+                if stored.scalar_one_or_none() is None:
+                    await _usage_events(db, prepared.job_id, usage, first)
+                else:
+                    logger.info("follow-up: the answer was stored, with the usage of its calls.")
+            await db.commit()
+    except asyncio.CancelledError as exc:
+        _usage_lost(usage, exc)
+        raise
+    except Exception as exc:  # noqa: BLE001 — the caller's own failure is the one to report
+        _usage_lost(usage, exc)
+        with suppress(Exception):
+            async with asyncio.timeout(USAGE_WRITE_TIMEOUT):
+                await db.rollback()
+
+
+def _usage_lost(usage: list[dict[str, Any]], exc: BaseException) -> None:
+    """Log what the calls of an unstored answer cost, where ``exc`` kept it from the record."""
+    from malspark.core.spend import usd_said
+
+    charged = _charged_usd(usage)
+    logger.error(
+        "follow-up: the usage of an answer that was not stored, %s, was not recorded (%s).",
+        "at no known price" if charged is None else f"{usd_said(charged)} USD",
+        type(exc).__name__,
+    )
 
 
 async def to_its_end(work: Coroutine[Any, Any, None]) -> None:

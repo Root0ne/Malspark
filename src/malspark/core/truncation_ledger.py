@@ -172,8 +172,21 @@ def ended_at_the_window(response: object) -> bool:
 
 
 def refusal_of(response: object) -> str | None:
-    """The provider's own word for an answer it or its model refused to give, or ``None``."""
-    return next((end for end in _ends_named(response) if end in _REFUSAL_ENDS), None)
+    """The provider's own word for an answer it or its model refused to give, or ``None``.
+
+    OpenAI ends a refusal as any answer and files the model's sentence beside the
+    text, in a field or a block named ``refusal``: that name is the word, and the
+    sentence is not quoted.
+    """
+    named = next((end for end in _ends_named(response) if end in _REFUSAL_ENDS), None)
+    if named is not None:
+        return named
+    extra = getattr(response, "additional_kwargs", None)
+    content = getattr(response, "content", None)
+    beside = [extra, *(content if isinstance(content, list) else [])]
+    if any(isinstance(part, dict) and part.get("refusal") for part in beside):
+        return "refusal"
+    return None
 
 
 def limit_reached(response: object, cap: int) -> int:

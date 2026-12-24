@@ -71,6 +71,7 @@ from malspark.core.pack_servers import (  # noqa: F401 - re-read by tests as nod
 )
 from malspark.core.spend import SpendCeilingStop
 from malspark.llm.context_window import tokens_for_chars
+from malspark.llm.transient import not_repeated
 from malspark.loaders.binary_chunker import (
     SOURCE_SEPARATOR,
     ChunkStrategy,
@@ -8503,7 +8504,10 @@ def make_judge_node(
             # APIConnectionError as well as AnalystError / LLMError. A failed final
             # verdict must degrade to a conservative "Suspicious" result, not abort
             # the run (and, in a batch eval, drop the whole sample).
-            logger.error("Judge verdict %s: %s", type(e).__name__, e or "")
+            # Where the spend ceiling refused to repeat the request that failed,
+            # each line below names it after the failure.
+            _not_repeated = not_repeated(e)
+            logger.error("Judge verdict %s: %s%s", type(e).__name__, e or "", _not_repeated)
             emit_agent_message(
                 container.event_sink,
                 speaker=JUDGE_AGENT_KEY,
@@ -8514,7 +8518,7 @@ def make_judge_node(
                 # goes to every reader of the run, and an exception's text can
                 # carry a path, a host or a credential.
                 text=(
-                    f"[ERROR] Judge failed ({describe_exception(e)}). "
+                    f"[ERROR] Judge failed ({describe_exception(e)}){_not_repeated}. "
                     "Falling back to a conservative Suspicious verdict; the run is "
                     "marked degraded and the report says why."
                 ),
@@ -8532,7 +8536,7 @@ def make_judge_node(
             # run summary is still written: without it the stages, the spend
             # and the coverage of a run whose judge failed were absent without
             # notice.
-            _judge_failed = f"judge failed ({type(e).__name__})"
+            _judge_failed = f"judge failed ({type(e).__name__}){_not_repeated}"
             # The reasons may not have been split yet: the judge can fail
             # before the body assembles them.
             _failed_reasons, _moved = split_operator_choices(_degradation_reasons, _not_configured)
@@ -8546,7 +8550,9 @@ def make_judge_node(
                 {
                     **_failed_record,
                     "final_decision": "Suspicious",
-                    "judge_report": f"[ERROR] Judge failed ({describe_exception(e)}).",
+                    "judge_report": (
+                        f"[ERROR] Judge failed ({describe_exception(e)}){_not_repeated}."
+                    ),
                     "stix_output": {},
                     "verdict_fallback": {
                         "decision": "Suspicious",

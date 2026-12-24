@@ -483,6 +483,27 @@ class TestRunFacts:
         assert reported["status"] == UNCHANGED
         assert reported["label"] == "Cost reported by the provider (USD)"
 
+    def test_a_figure_that_is_a_lower_bound_is_not_the_same_figure(self, stored) -> None:
+        silent = "3 call(s) reported no usage and are not counted"
+        bound = {"spent_usd": 1.0, "unreported_calls": 3, "spent_is_at_least": True}
+        first = copy.deepcopy(stored["document"])
+        first["run_summary"]["spend"] = bound
+        second = copy.deepcopy(first)
+        second["run_summary"]["spend"] = {"spent_usd": 1.0}
+
+        diff = diff_runs(_record(first, None), _record(second, None, rid="2"))
+
+        metered = _row(diff, "run", "spend:spent_usd")
+        assert metered["status"] == CHANGED
+        assert metered["a"] == {"value": 1.0, "not_counted": silent}
+        assert "not_counted" not in metered["b"]
+
+        second["run_summary"]["spend"] = {**bound, "note": "no price for m"}
+        diff = diff_runs(_record(first, None), _record(second, None, rid="2"))
+
+        metered = _row(diff, "run", "spend:spent_usd")
+        assert metered["b"]["not_counted"] == f"no price for m; {silent}"
+
     def test_a_run_that_metered_no_spend_has_no_such_row(self, stored) -> None:
         keys = {row["key"] for row in _section(_pair(stored), "run")["rows"]}
 
