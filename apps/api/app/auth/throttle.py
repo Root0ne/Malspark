@@ -333,7 +333,7 @@ async def _reserve(key: str) -> Attempt:
             str(await runtime_config.get("login_lockout_seconds")),
         )
     except Exception as exc:  # noqa: BLE001
-        logger.debug("password attempt not counted: %s", type(exc).__name__)
+        logger.debug("attempt not counted: %s", type(exc).__name__)
         await _mark_down(exc)
         return _unguarded()
     return Attempt.RESERVED if int(reserved) else Attempt.LOCKED
@@ -351,5 +351,5 @@ async def _clear(key: str) -> None:
     try:
         await r.delete(key)
     except Exception as exc:  # noqa: BLE001
-        logger.debug("password attempts not cleared: %s", type(exc).__name__)
+        logger.debug("attempts not cleared: %s", type(exc).__name__)
         await _mark_down(exc)
