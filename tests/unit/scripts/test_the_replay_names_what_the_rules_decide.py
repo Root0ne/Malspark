@@ -63,7 +63,7 @@ from scripts.replay.stored import (
 )
 
 from malspark.pipeline import validation
-from tests.linear_cost import assert_ratio
+from tests.linear_cost import assert_ratio, assert_scales_grown
 from tests.unit.scripts._replay_tiny import EXPECTED_TOTALS, FIXTURE
 
 # Sentences the analysts wrote in the tiny run: none is printed without the text.
@@ -1179,22 +1179,22 @@ def test_the_replay_s_own_bookkeeping_stays_linear() -> None:
     assert len(diff_records(*pairs[20_000])["codes_gained"]) == 20_000
 
     def _name(n: int) -> None:
-        # A part is named in a fraction of a microsecond: a run names its
-        # parts thirty times over so the small run is measurable.
-        for _ in range(30):
-            run = _Run(stored=StoredRun(name="hostile", root=FIXTURE), show_text=False)
-            for i in range(n):
-                run.name("part", f"why {i}")
-            assert len(run.not_replayed) == n
+        run = _Run(stored=StoredRun(name="hostile", root=FIXTURE), show_text=False)
+        for i in range(n):
+            run.name("part", f"why {i}")
+        assert len(run.not_replayed) == n
 
-    assert_ratio(lambda: _name(2_000), lambda: _name(20_000), 20, what="20,000 named parts")
+    # A part is named in half a microsecond, so the count grows until it can be
+    # timed. The rows of the larger run leave the processor's cache, which costs
+    # up to twice as much a row.
+    assert_scales_grown(lambda n: n, 2_000, _name, factor=10)
 
     stores = {n: _summaries_of(n) for n in (200, 2_000)}
 
     def _read_analysts(n: int) -> None:
-        # Each store is read fifteen times so the small run is measurable
+        # Each store is read thirty times so the small run is measurable
         # without holding hundreds of thousands of messages.
-        for _ in range(15):
+        for _ in range(30):
             _analysts(_Run(stored=stores[n], show_text=False))
 
     assert_ratio(

@@ -2,17 +2,16 @@
 
 A model answer is untrusted and can be arbitrarily long. Each reader below is
 given a line of words with no comma, semicolon or full stop and many
-technique-id tokens of 20 or 40 KB, read as many times as it takes to cost at
-least 10 ms of CPU time, and four times as much of the same; the long one may
+technique-id tokens of 20 or 40 KB, read as many times as it takes to be
+timed, and four times as much of the same; the long one may
 cost less than ``TIME_RATIO_LIMIT`` times the short one, the two timed in turn
-on their best CPU times (``tests.linear_cost.assert_ratio``), so a loaded
+on their best CPU times (``tests.linear_cost.assert_scales_grown``), so a loaded
 machine does not move it.
 Nothing is cut to make it pass.
 """
 
 from __future__ import annotations
 
-import math
 from collections.abc import Callable
 from functools import lru_cache
 from types import SimpleNamespace
@@ -85,7 +84,7 @@ from malspark.schemas.evidence import build_entry
 from tests.linear_cost import (
     TIME_RATIO_LIMIT,
     assert_ratio,
-    cpu_seconds,
+    assert_scales_grown,
     peak_bytes,
     repeated,
 )
@@ -98,7 +97,6 @@ UNIT = "T1234 Native words T1106 more is not read 0x1400 which that 12 hits Web 
 # character up to 160 KB and 11 ns at 640 KB with the cache shared), which a
 # ratio would read as the reader's growth. A shorter line is read more times.
 SMALLEST = 20_000
-LEAST_SECONDS = 0.01
 LARGEST = 40_000
 
 
@@ -204,10 +202,6 @@ def _hostile(size: int) -> str:
 
 
 def _scales_linearly(read: Callable[[str], object]) -> None:
-    def reading(size: int, times: int = 1) -> Callable[[], object]:
-        text = _hostile(size)
-        return lambda: [read(text) for _ in range(times)]
-
     if getattr(read, "bounded", False):
         # Counted, not timed: a reader of a bounded part holds no copy of the
         # longest line, which a timed call building or copying it would.
@@ -216,33 +210,9 @@ def _scales_linearly(read: Callable[[str], object]) -> None:
         held = peak_bytes(lambda: read(longest))
         assert held < len(longest) // 4, f"reading {len(longest)} characters held {held} bytes"
 
-    # The short size is the least that costs LEAST_SECONDS; only the ratio is asserted.
-    size = SMALLEST
-    took = cpu_seconds(reading(size), repeats=5)
-    while took < LEAST_SECONDS and size < LARGEST:
-        size *= 2
-        took = cpu_seconds(reading(size), repeats=5)
-    # A reader that stops early, or reads even the largest line in C under
-    # LEAST_SECONDS, reads it this many times on both sides, so the short run
-    # is long enough to read a ratio from. A count estimated from a reading of
-    # a few clock ticks can fall short, so it is doubled until the short run,
-    # read by the measure's own clock, takes LEAST_SECONDS. A reading of no
-    # tick at all (Windows' thread clock moves in 15.6 ms steps) estimates
-    # nothing, and the doubling starts from two.
-    if took >= LEAST_SECONDS:
-        times = 1
-    elif took > 0:
-        times = math.ceil(1.5 * LEAST_SECONDS / took)
-    else:
-        times = 2
-    while cpu_seconds(reading(size, times), repeats=3) < LEAST_SECONDS:
-        times *= 2
-    assert_ratio(
-        reading(size, times),
-        reading(size * 4, times),
-        TIME_RATIO_LIMIT,
-        what=f"{size * 4} characters",
-    )
+    # A reader that stops early, or reads even the largest line in C faster than
+    # the clock can tell, reads it as often as it takes on both sides.
+    assert_scales_grown(_hostile, SMALLEST, read, most=LARGEST, factor=4, limit=TIME_RATIO_LIMIT)
 
 
 def _built(
@@ -694,8 +664,8 @@ def test_a_megabyte_run_of_spaces_after_a_claim_word_stays_under_the_ratio() -> 
     small, large = ("CLAIM" + " " * size + "x" for size in (1_280_000, 5_120_000))
     assert CLAIM_HEAD_RE.match(small) is None
     assert_ratio(
-        repeated(lambda: CLAIM_HEAD_RE.match(small), 2),
-        repeated(lambda: CLAIM_HEAD_RE.match(large), 2),
+        repeated(lambda: CLAIM_HEAD_RE.match(small), 4),
+        repeated(lambda: CLAIM_HEAD_RE.match(large), 4),
         TIME_RATIO_LIMIT,
         what="5,120,000 spaces against 1,280,000",
     )

@@ -27,7 +27,7 @@ from malspark.reporting.call_bindings import (
     distinctive_user_agent_token,
     reads_as_a_browser_user_agent,
 )
-from tests.linear_cost import assert_scales
+from tests.linear_cost import assert_scales_grown
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -304,13 +304,14 @@ def test_the_vocabulary_is_listed_with_its_source() -> None:
     assert not {"core", "vr"} & tokens.products and "one" not in tokens.words
 
 
-# Each header is sized so its small read takes about ten milliseconds. An
-# unclosed comment is refused by one search for its end, done in C at the
-# speed the memory hands it over, so that header stays small enough for its
-# large side, 256 KB, to sit in a small processor cache, and is read four
-# thousand times instead. At 1 MB against 8 MB a runner whose cache held the
-# small side and not the large one read 10.3 us against 280 us a header, 27
-# times, the search walking 3.4 times slower outside the cache.
+# Each header is sized so its small read takes about ten milliseconds, and
+# grows on a machine that reads it faster. An unclosed comment is refused by
+# one search for its end, done in C at the speed the memory hands it over, so
+# that header does not grow: its large side, 256 KB, sits in a small processor
+# cache, and it is read four thousand times instead, more often on a faster
+# machine. At 1 MB against 8 MB a runner whose cache held the small side and
+# not the large one read 10.3 us against 280 us a header, 27 times, the search
+# walking 3.4 times slower outside the cache.
 @pytest.mark.parametrize(
     ("build", "size", "reads"),
     [
@@ -345,6 +346,9 @@ def test_the_vocabulary_is_listed_with_its_source() -> None:
 def test_reading_a_long_header_stays_linear(
     build: Callable[[int], str], size: int, reads: int
 ) -> None:
-    assert_scales(
-        build, size, lambda header: [distinctive_user_agent_token(header) for _ in range(reads)]
+    assert_scales_grown(
+        build,
+        size,
+        lambda header: [distinctive_user_agent_token(header) for _ in range(reads)],
+        most=size if reads > 1 else None,
     )
