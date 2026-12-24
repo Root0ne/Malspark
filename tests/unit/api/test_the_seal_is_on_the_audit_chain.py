@@ -605,7 +605,7 @@ async def test_the_owner_s_delete_writes_the_deletion_before_the_row_goes(monkey
 
     service = report_service.ReportService(_Db())  # type: ignore[arg-type]
 
-    async def _get_report(report_id: Any, user: Any) -> Any:
+    async def _get_report(report_id: Any, user: Any, **_: Any) -> Any:
         return report
 
     monkeypatch.setattr(report_service, "record_report_deletion", _record)
@@ -719,7 +719,7 @@ async def test_the_owner_s_delete_deletes_nothing_when_its_record_does_not_land(
     service = report_service.ReportService(_Db())  # type: ignore[arg-type]
     report = _Report({"digest": "e" * 64})
 
-    async def _get_report(report_id: Any, user: Any) -> Any:
+    async def _get_report(report_id: Any, user: Any, **_: Any) -> Any:
         return report
 
     monkeypatch.setattr(report_service, "record_report_deletion", _refuse)

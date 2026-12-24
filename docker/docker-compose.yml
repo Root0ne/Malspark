@@ -1216,6 +1216,9 @@ services:
   enrichment-worker:
     <<: *backend-image
     container_name: malspark-enrichment-worker
+    # Its tool servers are its children: an init as process 1 reaps what one
+    # leaves behind.
+    init: true
     restart: unless-stopped
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-malspark}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in docker/.env (see README)}@postgres:5432/${POSTGRES_DB:-malspark}

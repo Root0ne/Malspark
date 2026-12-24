@@ -485,13 +485,15 @@ async def _delete_reports(db: AsyncSession, sample_id: uuid.UUID, user: User) ->
     Through the ORM, whose cascades take the findings and the transcript with
     each report, and after its deletion is written onto the audit chain, as
     ``ReportService.delete_report`` does. One that cannot be written answers
-    503, which rolls the whole delete back.
+    503, which rolls the whole delete back. The rows are locked before the
+    chain is, as everything that writes to both takes them.
     """
     reports = await db.execute(
         select(AnalysisReport)
         .join(AnalysisJob, AnalysisReport.job_id == AnalysisJob.id)
         .where(AnalysisJob.sample_id == sample_id)
         .order_by(AnalysisReport.created_at, AnalysisReport.id)
+        .with_for_update(of=AnalysisReport)
     )
     for report in reports.scalars().all():
         try:
@@ -651,7 +653,7 @@ async def delete_sample(
         for job_id in job_ids:
             prefix = object_store.evidence_prefix(job_id)
             try:
-                await asyncio.to_thread(object_store.remove_prefix, client, prefix)
+                await object_store.in_thread(object_store.remove_prefix, client, prefix)
             except Exception as exc:  # noqa: BLE001 — object cleanup must not fail the delete
                 logger.warning(
                     "Sample %s row deleted but the evidence objects under %s could not be "
@@ -666,7 +668,7 @@ async def delete_sample(
         client = _minio_client()
         for report_path in sandbox_report_paths:
             try:
-                await asyncio.to_thread(object_store.remove, client, report_path)
+                await object_store.in_thread(object_store.remove, client, report_path)
             except Exception as exc:  # noqa: BLE001 — object cleanup must not fail the delete
                 logger.warning(
                     "Sample %s row deleted but sandbox-report object %s could not be removed: %s",
@@ -685,7 +687,7 @@ async def delete_sample(
     if (others.scalar() or 0) == 0:
         try:
             client = _minio_client()
-            await asyncio.to_thread(object_store.remove, client, storage_path)
+            await object_store.in_thread(object_store.remove, client, storage_path)
         except Exception as exc:  # noqa: BLE001 — object cleanup must not fail the delete
             logger.warning(
                 "Sample %s row deleted but MinIO object %s could not be removed: %s",

@@ -8,6 +8,7 @@ session's calls.
 
 from __future__ import annotations
 
+import threading
 import uuid
 from collections.abc import Iterator
 from types import SimpleNamespace
@@ -221,3 +222,35 @@ def test_a_deletion_that_cannot_be_recorded_deletes_nothing(
     assert "nothing was deleted" in answered.json()["detail"]
     assert _count(stored.session, AnalysisReport) == 2
     assert _count(stored.session, AnalysisJob) == 3 and _count(stored.session, Sample) == 1
+
+
+def test_the_objects_are_removed_in_the_store_s_own_threads(
+    stored: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A store that does not answer holds none of the threads the API's other work runs in."""
+    stored.session.add(
+        SandboxReportRow(
+            id=uuid.uuid4(),
+            sample_id=stored.sample,
+            storage_path="sandbox-reports/one",
+            format="cape",
+            size_bytes=1,
+            sha256_of_blob="f" * 64,
+            sample_sha256_match=True,
+            uploaded_by=stored.owner,
+        )
+    )
+    stored.session.commit()
+    stored.session.expunge_all()
+    ran_in: dict[str, str] = {}
+
+    def _removed(store: Any, path: str) -> int:
+        ran_in[path.split("/")[0]] = threading.current_thread().name
+        return 0
+
+    monkeypatch.setattr(object_store, "remove_prefix", _removed)
+    monkeypatch.setattr(object_store, "remove", _removed)
+    assert stored.client.delete(f"/api/v1/samples/{stored.sample}").status_code == 204
+
+    assert set(ran_in) == {"evidence", "sandbox-reports", "samples"}
+    assert [name for name in ran_in.values() if not name.startswith("object-store")] == []

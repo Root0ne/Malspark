@@ -5535,8 +5535,15 @@ async def _supersede_previous_report(db: Any, job_id: Any) -> None:
 
         await db.execute(delete(EvidenceEntry).where(EvidenceEntry.job_id == job_id))
 
+        # Locked before the audit chain is, as everything that writes to both
+        # takes them; a report deleted meanwhile is not there to supersede.
         existing = (
-            await db.execute(select(AnalysisReport).where(AnalysisReport.job_id == job_id))
+            await db.execute(
+                select(AnalysisReport)
+                .where(AnalysisReport.job_id == job_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
         ).scalar_one_or_none()
         if existing is None:
             return
