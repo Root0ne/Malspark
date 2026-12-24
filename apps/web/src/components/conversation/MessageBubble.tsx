@@ -197,6 +197,7 @@ function MessageBubble({
                 {claim.added_by_retry_in_round !== undefined
                   ? ` · ${retryAddedLabel(claim.added_by_retry_in_round)}`
                   : ""}
+                {claim.carried_note ? ` · ${claim.carried_note}` : ""}
               </span>
             </li>
           ))}

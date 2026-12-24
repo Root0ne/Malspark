@@ -211,6 +211,8 @@ VALIDATION_ANSWER_KEYS: tuple[str, ...] = (
     "retry_drops",
     "claims_unread_replaced",
     "retry_withdrawals",
+    "retry_withdrawals_set_aside",
+    "placeholder_claims",
 )
 
 

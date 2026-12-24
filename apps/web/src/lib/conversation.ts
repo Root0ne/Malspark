@@ -32,6 +32,18 @@ export interface TranscriptClaim {
   /** The round whose tool-less validation retry added the claim beside the
    *  answer in force; absent on every other claim. */
   added_by_retry_in_round?: number;
+  /** What the debate noted on a claim no revision wrote again as it is: the
+   *  later wording it stands beside, for one; absent on every other claim. */
+  carried_note?: string;
+}
+
+/** The note a carried claim is listed with, or "": the transcript's payload
+ *  holds it whole, a stored claim only the later wording it stands beside. */
+export function carriedLabel(claim: { carried_note?: unknown; carried_beside?: unknown }): string {
+  if (typeof claim.carried_note === "string" && claim.carried_note) return claim.carried_note;
+  return typeof claim.carried_beside === "string" && claim.carried_beside
+    ? `carried forward: the analyst's later wording is ${claim.carried_beside}`
+    : "";
 }
 
 /** The note a claim a tool-less retry added carries, as the report words it. */
@@ -248,6 +260,7 @@ export function normalizeClaims(value: unknown): TranscriptClaim[] {
         ...(Number.isInteger(c.added_by_retry_in_round)
           ? { added_by_retry_in_round: Number(c.added_by_retry_in_round) }
           : {}),
+        ...(carriedLabel(c) ? { carried_note: carriedLabel(c) } : {}),
       },
     ];
   });

@@ -3,6 +3,7 @@
 import { CONFIDENCE_BAR_COLOR, confidencePercent } from "./agentConfidence";
 import SafeMarkdown from "./SafeMarkdown";
 import { useReport } from "@/components/analysis/AnalysisContext";
+import { carriedLabel } from "@/lib/conversation";
 import { rosterNames } from "@/lib/rosterNames";
 import { statusTone } from "@/lib/status";
 import type { AgentFindingStatus, JobRoster } from "@/types";
@@ -69,8 +70,12 @@ export function claimTexts(claims: unknown[] | null | undefined): string[] {
     if (typeof claim === "string") texts.push(claim);
     else if (typeof claim === "object" && "description" in claim)
       texts.push(String((claim as Record<string, unknown>).description));
-    else if (typeof claim === "object" && "claim" in claim)
-      texts.push(String((claim as Record<string, unknown>).claim));
+    else if (typeof claim === "object" && "claim" in claim) {
+      const stored = claim as Record<string, unknown>;
+      const note = carriedLabel(stored);
+      const said = String(stored.claim);
+      texts.push(note ? `${said} (${note})` : said);
+    }
     else texts.push(typeof claim === "object" ? JSON.stringify(claim) : String(claim));
   }
   return texts;

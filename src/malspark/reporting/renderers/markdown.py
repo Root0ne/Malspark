@@ -6033,7 +6033,7 @@ def _title_heading(title: str) -> str:
 def _claims_not_discussed_lines(report: MalwareReport, ctx: _Context) -> list[str]:
     """The claims in force whose code the body does not name, each whole, with what it lacks."""
     from malspark.reporting.claim_coverage import COVERAGE_RULE, carried_sentence, claim_label
-    from malspark.schemas.isr_models import retry_added_marker
+    from malspark.schemas.isr_models import retry_added_marker, with_beside_note
 
     rows = list(getattr(report, "claims_not_discussed", None) or [])
     if not rows:
@@ -6042,18 +6042,27 @@ def _claims_not_discussed_lines(report: MalwareReport, ctx: _Context) -> list[st
     # A claim a revision carried forward unwritten is counted per analyst,
     # not listed: each is in the run summary and the evidence bundle.
     carried: dict[str, list[int]] = {}
+    earlier: dict[str, int] = {}
     listed = []
     for row in rows:
         since = getattr(row, "carried_since_round", None)
-        if isinstance(since, int) and not isinstance(since, bool):
+        # One a further turn left as it was (round 0) is listed: no revision
+        # passed over it.
+        if isinstance(since, int) and not isinstance(since, bool) and since > 0:
             carried.setdefault(row.agent, []).append(since)
+            earlier[row.agent] = earlier.get(row.agent, 0) + bool(row.carried_beside)
         else:
             listed.append(row)
     for agent, rounds in carried.items():
+        beside = (
+            f", {earlier[agent]} of them an earlier wording of a claim that stands beside it,"
+            if earlier[agent]
+            else ""
+        )
         lines.append(
             _item(
                 f"**{ctx.plain(agent)}**: {len(rounds)} claim{'s' if len(rounds) != 1 else ''} "
-                f"carried forward unwritten by a revision (from round {min(rounds)}) "
+                f"carried forward unwritten by a revision (from round {min(rounds)}){beside} "
                 f"{'is' if len(rounds) == 1 else 'are'} not discussed in the body; each is "
                 "listed in the evidence bundle."
             )
@@ -6062,7 +6071,8 @@ def _claims_not_discussed_lines(report: MalwareReport, ctx: _Context) -> list[st
         stated = (
             f"confidence {row.confidence:.2f}; " if isinstance(row.confidence, int | float) else ""
         )
-        evidence = f" Evidence: {row.evidence_ref}" if row.evidence_ref.strip() else ""
+        ref = with_beside_note(row.evidence_ref, row)
+        evidence = f" Evidence: {ref}" if ref.strip() else ""
         retried = getattr(row, "added_by_retry_in_round", None)
         added = f"{retry_added_marker(retried)}; " if isinstance(retried, int) else ""
         # A claim mapped to several techniques is one claim: its ids together.

@@ -373,18 +373,26 @@ class TestWhatAPastCaseTeaches:
 
 
 class TestTheChunkMerge:
-    def test_a_noted_claim_never_displaces_a_positive_one(self) -> None:
+    def test_a_noted_claim_and_a_positive_one_with_its_technique_both_stay(self) -> None:
         text, tid = PUTTY_ABSENCE_CLAIMS[7]
         positive = _claim(POSITIVE_CLAIMS[2][0], tid, 0.7)
 
         merged = merge_chunk_isrs([_isr(positive), _isr(_kept(text, tid, 0.95))])
 
-        (claim,) = [c for c in merged.claims if c.technique_id == tid]
-        assert claim is positive or claim.claim == positive.claim
+        stated = {c.claim: c.kept_after_absence_question for c in merged.claims}
+        assert stated == {positive.claim: False, text: True}
 
-    def test_between_two_positive_claims_the_higher_number_still_wins(self) -> None:
+    def test_a_noted_claim_never_stands_for_its_own_sentence_without_the_note(self) -> None:
+        text, tid = PUTTY_ABSENCE_CLAIMS[7]
+
+        merged = merge_chunk_isrs([_isr(_claim(text, tid, 0.7)), _isr(_kept(text, tid, 0.95))])
+
+        (claim,) = merged.claims
+        assert claim.kept_after_absence_question is False and claim.confidence == 0.7
+
+    def test_one_sentence_in_two_parts_keeps_the_higher_number(self) -> None:
         low = _claim(POSITIVE_CLAIMS[3][0], "T1055", 0.5)
-        high = _claim(POSITIVE_CLAIMS[1][0], "T1055", 0.8)
+        high = _claim(POSITIVE_CLAIMS[3][0], "T1055", 0.8)
 
         merged = merge_chunk_isrs([_isr(low), _isr(high)])
 

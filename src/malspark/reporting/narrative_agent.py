@@ -397,6 +397,7 @@ def claims_in_force_lines(isr_reports: Any, entries: EntryTexts | None = None) -
     (``validation.absence_holders_note``).
     """
     from malspark.reporting.claim_coverage import claims_in_force
+    from malspark.schemas.isr_models import with_beside_note
 
     claims = claims_in_force(isr_reports)
     if not claims:
@@ -405,7 +406,9 @@ def claims_in_force_lines(isr_reports: Any, entries: EntryTexts | None = None) -
     for claim in claims:
         # Another model's words, which may carry the sample's text: each
         # quoted and escaped, one value on one line.
-        evidence = f" — {quoted_value(claim.evidence_ref)}" if claim.evidence_ref.strip() else ""
+        # The note of an earlier wording of a claim stands with its evidence.
+        ref = with_beside_note(claim.evidence_ref, claim)
+        evidence = f" — {quoted_value(ref)}" if ref.strip() else ""
         held = absence_holders_note(f"{claim.claim} — {claim.evidence_ref}", entries)
         lines.append(f"  - [{claim.label}] {quoted_value(claim.claim)}{evidence}{held}")
     lines.append("")

@@ -17828,18 +17828,19 @@ def retry_drops(
 def rewritten_pairs(first: Any, retried: Any, drops: RetryDrops) -> tuple[tuple[Any, int], ...]:
     """Each claim of ``drops`` one block of ``retried`` writes again and nothing else, with it.
 
-    ``(claim, the block's number from 1)`` where ``revision_merge.rewritten_in``
+    ``(claim, the block's number from 1)`` where ``revision_merge.Rewritings``
     finds the block beyond doubt against the first answer's other claims the
     retry still states; in the order of ``drops``. A claim kept in answer to
     the question then takes that block's place instead of standing beside it.
     """
-    from malspark.pipeline.revision_merge import rewritten_in
+    from malspark.pipeline.revision_merge import Rewritings
 
     dropped = {id(claim) for claim, _missing in drops.claims}
     others = [c for c in getattr(first, "claims", None) or [] if id(c) not in dropped]
+    rewritings = Rewritings(retried, others)
     out: list[tuple[Any, int]] = []
     for claim, _missing in drops.claims:
-        block = rewritten_in(claim, retried, others)
+        block = rewritings.of(claim)
         if block is not None:
             out.append((claim, block))
     return tuple(out)
@@ -18212,6 +18213,45 @@ def retry_withdrawn_row(
     }
 
 
+# An item a retry withdrew and its answer still writes: the item stands and the
+# withdrawal is set aside (``base_agent.withdrawn_yet_stated``).
+RETRY_WITHDRAWAL_SET_ASIDE_RECORD = "retry_withdrawal_set_aside"
+
+
+def retry_withdrawal_set_aside_row(
+    agent: str, revision_round: int, kind: str, text: str, reason: str
+) -> dict[str, str]:
+    """One withdrawal that does not hold, as the run record keeps it, with its sentence."""
+    from malspark.reporting.renderers.markdown import _defanged_text
+
+    row = retry_withdrawn_row(agent, revision_round, kind, text, reason)
+    said = f" ({row['reason']})" if row["reason"] else ", with no reason given"
+    sentence = (
+        f"The {agent} analyst's validation retry withdrew the {kind} "
+        f'"{row["item"]}" of its first answer{said}, and its answer still writes it: '
+        f"the {kind} stands and the withdrawal is set aside."
+    )
+    return {
+        **row,
+        "record": RETRY_WITHDRAWAL_SET_ASIDE_RECORD,
+        "sentence": _defanged_text(sentence),
+    }
+
+
+# A claim that only says there was no data to read, taken out of an answer.
+PLACEHOLDER_CLAIM_RECORD = "placeholder_claim"
+
+
+def placeholder_claim_row(agent: str, revision_round: int, claim: str) -> dict[str, str]:
+    """One placeholder claim taken out of an answer, as the run record keeps it."""
+    return {
+        "record": PLACEHOLDER_CLAIM_RECORD,
+        "agent": str(agent),
+        "round": str(int(revision_round or 0)),
+        "claim": safe_answer_text(claim),
+    }
+
+
 def _retry_drop_sentence(
     agent: str, kind: str, item: str, stated: str, state: str, said: str, *, merged: bool = False
 ) -> str:
@@ -18410,6 +18450,20 @@ def validation_metrics(
     ]
     if withdrawn:
         out["retry_withdrawals"] = withdrawn
+    # The withdrawals that did not hold (``retry_withdrawal_set_aside_row``) and
+    # the claims taken out for saying only that there was no data to read
+    # (``placeholder_claim_row``).
+    for key, record in (
+        ("retry_withdrawals_set_aside", RETRY_WITHDRAWAL_SET_ASIDE_RECORD),
+        ("placeholder_claims", PLACEHOLDER_CLAIM_RECORD),
+    ):
+        kept = [
+            {k: v for k, v in row.items() if k != "record"}
+            for row in rows_kept
+            if row.get("record") == record
+        ]
+        if kept:
+            out[key] = kept
     mode = feedback_mode()
     if mode != FEED_BACK:
         out["feedback"] = mode

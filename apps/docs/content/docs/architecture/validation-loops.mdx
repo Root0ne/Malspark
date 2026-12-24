@@ -63,8 +63,11 @@ Two producers use it:
   the claims changed alone (`ANALYST_FEEDBACK_CLOSING_BY_NUMBER`, below). The retry's text is logged at debug, and its claim
   count beside the first answer's, with which one was kept, goes on the loop's
   budget record (`validation_retry`). A retry's findings block travels on the
-  retry's own ISR: findings and artifacts follow the answer that is kept, and a
-  discarded retry takes its findings with it. Tool-call markup is left out of
+  retry's own ISR: findings follow the answer that is kept, and a
+  discarded retry takes its findings with it. The first answer's artifacts and
+  open questions that a kept retry does not write again are carried onto it; an
+  artifact of the same kind and value, or the same kind and label, is written again.
+  Tool-call markup is left out of
   the replay. With the consistency gate on, the answer is replayed whole and
   the question names the claims the gate set aside (`gate_removed_note`).
   A claim is stored whole, however long: a claim stored at 300 characters was
