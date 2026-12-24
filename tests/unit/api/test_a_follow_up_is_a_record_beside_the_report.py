@@ -700,7 +700,7 @@ def test_the_table_is_created_as_the_model_declares_it_and_dropped_again() -> No
     engine = sa.create_engine("sqlite://")
     with engine.connect() as conn:
         for table in ("analysis_jobs", "analysis_reports", "users"):
-            conn.execute(sa.text(f"CREATE TABLE {table} (id TEXT PRIMARY KEY)"))
+            sa.Table(table, sa.MetaData(), sa.Column("id", sa.Text, primary_key=True)).create(conn)
         with Operations.context(MigrationContext.configure(conn)):
             mod.upgrade()
             cost.upgrade()
