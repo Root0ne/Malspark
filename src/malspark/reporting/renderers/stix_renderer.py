@@ -49,7 +49,7 @@ from malspark.agents._indicator_denylists import (
     whole_value_in,
     whole_value_starts,
 )
-from malspark.agents.answer_blocks import texts_in
+from malspark.agents.answer_blocks import read_apart, texts_in
 from malspark.agents.run_evidence_corpus import read_apart_of_entry
 from malspark.analysis.corroboration import support_sentence
 from malspark.analysis.technique_ids import written_technique_id
@@ -8554,12 +8554,13 @@ def _entry_text(entry: Any, corpus: Any) -> str:
     """What the run saw of one entry, as text a value is found whole in.
 
     The corpus's read of it, which the evidence byte budget never blanks,
-    else its stored answer; what stood beside the answer, read apart from it;
-    and its structured answer. An answer written as
-    JSON is read for its strings (:func:`_written_strings`), so a path the
-    answer escaped (``C:\\\\Temp``) is read as the path it is.
+    else its stored answer; each text that stood beside the answer, by itself;
+    and its structured answer. A text written as JSON is read for its strings
+    (:func:`_written_strings`), so a path it escaped (``C:\\\\Temp``) is read
+    as the path it is.
     """
-    parts = [_written_strings(text) for text in _read_answer(entry, corpus)]
+    answer, beside = _read_answer(entry, corpus)
+    parts = [_written_strings(text) for text in (answer, *read_apart(beside))]
     structured = getattr(entry, "structured", None)
     if structured is not None:
         parts.append("\n".join(_leaves(structured)))

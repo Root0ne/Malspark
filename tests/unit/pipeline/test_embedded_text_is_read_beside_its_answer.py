@@ -391,6 +391,14 @@ class TestWhatWasRead:
             assert value in _entry_text(entry, corpus)
             assert "c:\\own" in _entry_text(entry, corpus).lower().splitlines()
 
+    @pytest.mark.parametrize("lines", ["", IMAGE_LINE], ids=["alone", "beside an image"])
+    def test_an_embedded_document_is_read_for_the_strings_it_states(self, lines: str) -> None:
+        path = "C:\\ProgramData\\V\u00e9ndor\\cache.bin"
+        entry = _entry("one record", f"[embedded text]\n{json.dumps({'path': path})}")
+
+        for corpus in (None, _corpus(entry, lines)):
+            assert path.lower() in _entry_text(entry, corpus).lower().splitlines()
+
     def test_a_later_identical_call_is_answered_with_both(self) -> None:
         entry = _entry("nine rows", NOTE)
 
