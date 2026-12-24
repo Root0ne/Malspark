@@ -1,7 +1,7 @@
 # unblob-mcp
 
 unblob over MCP: the chunks a container or firmware image holds, and every file
-they hold, carved and extracted. Tools around unblob 26.6.4 (MIT), in an image
+they hold, carved and extracted. Tools around unblob 26.11.26 (MIT), in an image
 of its own with the extractors unblob calls (7-Zip, sasquatch, e2fsprogs,
 erofs-utils, lz4, lzip, lzop, partclone, simg2img, unar, upx, zstd) and its
 Python packages pinned by hash (`requirements.txt`). The shared plumbing is
@@ -10,7 +10,15 @@ Python packages pinned by hash (`requirements.txt`). The shared plumbing is
 unblob reads the file, finds each chunk of a format it knows by the chunk's own
 bytes (archives, compressed streams, file systems, firmware containers, a
 payload appended to another file) and unpacks it, recursively. Nothing it
-unpacks is run.
+unpacks is run. An encrypted ZIP or RAR archive is not unpacked: its row of
+`chunks` says it is encrypted and gives unblob's reason in `not_extracted`. An
+ELF program is a row with its byte range, and a file of its own where it is part
+of a larger one; one packed with UPX and a Linux kernel image give what they
+hold instead. A universal Mach-O binary gives each architecture's program as a
+file. unblob would also set apart a Mach-O program of one architecture, a
+picture or a sound without unpacking it; `unblob_plugin.py`, handed to it with
+`--plugins-path`, keeps it from that, so the range is searched like the rest of
+the file it is in.
 
 Shipped as the built-in server block `unblob`, switched off, reached at
 `http://unblob-mcp:8096/mcp` under the compose profile `unblob`.
@@ -56,7 +64,7 @@ extractions until there is room for its bound.
 | tool | arguments | answer |
 | --- | --- | --- |
 | `container_scan` | `path` | `file_type` (`magic`, `mime_type`), `chunks` (`handler`, `start_offset`, `end_offset`, `size`, `encrypted`; an `unknown` range with its `entropy`), `chunk_count`, `problems` |
-| `container_extract` | `path`, `depth=10` | `files` (`path`, `name`, `size`, `sha256`, `also_named`, `magic`, `mime_type`), `file_count`, `bytes_written`, `not_handed_on` (`name`, `reason`), `links` (`name`, `target`), `special` (`name`, `kind`), `chunks` (as above, each with the `file` it was found in), `problems`, `stopped` when cut |
+| `container_extract` | `path`, `depth=10` | `files` (`path`, `name`, `size`, `sha256`, `also_named`, `magic`, `mime_type`), `file_count`, `bytes_written`, `not_handed_on` (`name`, `reason`), `links` (`name`, `target`), `special` (`name`, `kind`), `chunks` (as above, each with the `file` it was found in, and `not_extracted`, the reason, where it was not unpacked), `problems`, `stopped` when cut |
 | `get_artefact` | `path`, `offset=0`, `length` (at most 4 MiB) | `content_b64`, `size` and, with the first chunk, `sha256`: the platform's artefact store reads a written file with it; never an analysis step |
 | `capabilities` | | the capability manifest |
 

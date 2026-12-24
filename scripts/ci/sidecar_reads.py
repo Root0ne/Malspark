@@ -33,6 +33,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import zipfile
 import zlib
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
@@ -64,6 +65,49 @@ def _archive(_work: Path) -> bytes:
         info.size = len(NOTE)
         tar.addfile(info, io.BytesIO(NOTE))
     return held.getvalue()
+
+
+def _encrypted_archive(_work: Path) -> bytes:
+    """A ZIP archive whose one entry is marked encrypted, in both of its headers."""
+    held = io.BytesIO()
+    with zipfile.ZipFile(held, "w") as archive:
+        archive.writestr("lanterns.txt", NOTE)
+    marked = bytearray(held.getvalue())
+    for header, flags in ((b"PK\x03\x04", 6), (b"PK\x01\x02", 8)):
+        marked[marked.index(header) + flags] |= 1
+    return bytes(marked)
+
+
+def _lzfse_stream(_work: Path) -> bytes:
+    """:data:`NOTE` as an LZFSE stream of one stored block and the end block."""
+    return b"bvx-" + struct.pack("<I", len(NOTE)) + NOTE + b"bvx$"
+
+
+X86_64, ARM64 = (0x1000007, 3), (0x100000C, 0)
+
+
+def _program(architecture: tuple[int, int], held: bytes) -> bytes:
+    """A Mach-O program of one architecture whose one segment is the file, ``held`` in it."""
+    size = 128 + len(held)
+    head = struct.pack("<8I", 0xFEEDFACF, *architecture, 2, 1, 72, 0, 0)
+    head += struct.pack("<II16s4Q4I", 0x19, 72, b"__DATA", 0, size, 0, size, 3, 3, 0, 0)
+    return head.ljust(128, b"\0") + held
+
+
+def _program_with_an_archive(work: Path) -> bytes:
+    return _program(ARM64, _archive(work))
+
+
+def _universal_binary(work: Path) -> bytes:
+    """A Mach-O universal binary of two programs, the archive inside the second."""
+    slices = [(X86_64, _program(X86_64, NOTE)), (ARM64, _program(ARM64, _archive(work)))]
+    align = 7
+    heads, held = struct.pack(">II", 0xCAFEBABE, len(slices)), b"".ljust(1 << align, b"\0")
+    for architecture, program in slices:
+        held += bytes(-len(held) % (1 << align))
+        heads += struct.pack(">5I", *architecture, len(held), len(program), align)
+        held += program
+    return heads + held[len(heads) :]
 
 
 def _script(_work: Path) -> bytes:
@@ -324,6 +368,32 @@ READS: dict[str, Sidecar] = {
                 _archive,
                 "container_extract",
                 (("files.*.name", "harbour/lanterns.txt"), ("files.*.sha256", _NOTE_SHA256)),
+            ),
+            Read(
+                _lzfse_stream,
+                "container_extract",
+                (("chunks.*.handler", "lzfse"), ("files.*.sha256", _NOTE_SHA256)),
+            ),
+            Read(
+                _universal_binary,
+                "container_extract",
+                (
+                    ("files.*.name", "arch_x86_64.macho"),
+                    ("files.*.name", "arch_arm64.macho"),
+                    ("files.*.sha256", _NOTE_SHA256),
+                ),
+            ),
+            # Listed only where unblob does not set the whole program apart
+            # (``services/unblob-mcp/unblob_plugin.py``).
+            Read(
+                _program_with_an_archive,
+                "container_extract",
+                (("chunks.*.handler", "tar"), ("files.*.sha256", _NOTE_SHA256)),
+            ),
+            Read(
+                _encrypted_archive,
+                "container_extract",
+                (("chunks.*.encrypted", "True"), ("chunks.*.not_extracted", "Encrypted")),
             ),
         )
     ),

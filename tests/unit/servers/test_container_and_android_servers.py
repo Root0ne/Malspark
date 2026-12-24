@@ -31,6 +31,7 @@ import sys
 import tarfile
 import time
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import pytest
@@ -120,7 +121,13 @@ def _stand_in(bin_dir: Path, name: str, body: str, plan: dict[str, Any]) -> None
         f"HERE = Path({str(bin_dir)!r})\n"
         f"plan = json.loads((HERE / {name + '.plan'!r}).read_text())\n"
         "args = sys.argv[1:]\n"
-        f"(HERE / {name + '.args'!r}).write_text(json.dumps(args))\n"
+        # One file each: a run's file size limit holds for this program too.
+        f"said = HERE / {name + '.args'!r}\n"
+        "said.mkdir(exist_ok=True)\n"
+        "for old in said.iterdir():\n"
+        "    old.unlink()\n"
+        "for number, arg in enumerate(args):\n"
+        "    (said / f'{number:04d}').write_text(arg)\n"
         "def option(flag):\n"
         "    return args[args.index(flag) + 1] if flag in args else None\n" + body,
         encoding="utf-8",
@@ -129,7 +136,8 @@ def _stand_in(bin_dir: Path, name: str, body: str, plan: dict[str, Any]) -> None
 
 
 def _args(bin_dir: Path, name: str) -> list[str]:
-    return json.loads((bin_dir / f"{name}.args").read_text(encoding="utf-8"))
+    said = sorted((bin_dir / f"{name}.args").iterdir())
+    return [path.read_text(encoding="utf-8") for path in said]
 
 
 def _call(coro: Any) -> dict[str, Any]:
@@ -211,7 +219,9 @@ SCAN_REPORT = [
             "start_offset": 40,
             "end_offset": 120,
             "size": 80,
-            "is_encrypted": False,
+            "metadata_reports": [
+                {"__typename__": "EncryptionMetadataReport", "is_encrypted": False}
+            ],
             "extraction_reports": [],
         },
         {
@@ -233,7 +243,7 @@ SCAN_REPORT = [
             "start_offset": 0,
             "end_offset": 9,
             "size": 9,
-            "is_encrypted": False,
+            "metadata_reports": [],
             "extraction_reports": [],
         },
     ),
@@ -254,7 +264,7 @@ EXTRACT_REPORT = [
             "start_offset": 0,
             "end_offset": 160,
             "size": 160,
-            "is_encrypted": False,
+            "metadata_reports": [],
             "extraction_reports": [
                 {
                     "__typename__": "PathTraversalProblem",
@@ -337,6 +347,185 @@ class TestTheScan:
         # The chunks were carved into the call's scratch, which went with it.
         assert not Path(args[args.index("--extract-dir") + 1]).exists()
         assert not carve.exists() or list(carve.iterdir()) == []
+
+    @needs_prlimit
+    def test_a_file_of_a_kind_the_release_skips_is_still_read(
+        self, roots: Path, bin_dir: Path, carve: Path
+    ) -> None:
+        _unblob(bin_dir, report=[_task("@SAMPLE@")])
+        _call(unblob.container_scan(str(roots / "s.bin")))
+        args = _args(bin_dir, "unblob")
+        skipped = [args[i + 1] for i, arg in enumerate(args) if arg == "--skip-magic"]
+        assert "--clear-skip-magics" in args and skipped == list(unblob.SKIP_MAGIC)
+        # A document, a picture or a class file is its own reader's; these
+        # three are read here, so what is appended to one is found.
+        assert {"PDF document", "PNG", "compiled Java class"} <= set(skipped)
+        for media in ("ISO Media", "RIFF (little-endian) data, WAVE audio", "TIFF image data"):
+            assert not any(media.startswith(prefix) for prefix in skipped)
+
+
+THIN = ["CF FA ED FE [24]", "CE FA ED FE [24]", "FE ED FA CF [24]", "FE ED FA CE [24]"]
+UNIVERSAL = "CA FE BA BE 00 00 00 (01|02|03|04|05|06|07|08)"
+MEDIA = {
+    "png": ("PNGHandler",),
+    "jpeg": ("JPEGHandler",),
+    "gif": ("GIFHandler",),
+    "qoi": ("QOIHandler",),
+    "riff": ("WAVHandler", "WEBPHandler"),
+}
+
+
+def _handler(patterns: list[str], extractor: Any = None) -> type:
+    return type("Handler", (), {"PATTERNS": patterns, "EXTRACTOR": extractor})
+
+
+class TestWhatUnblobSetsApart:
+    """The plugin, against modules named as the release names them; no unblob is installed."""
+
+    @pytest.fixture(autouse=True)
+    def _no_unblob(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        for name in ("unblob", "unblob.handlers", "unblob.handlers.executable"):
+            self._module(monkeypatch, name)
+        self._module(monkeypatch, "unblob.handlers.media")
+
+    @staticmethod
+    def _module(monkeypatch: pytest.MonkeyPatch, name: str, **held: Any) -> None:
+        module = ModuleType(name)
+        module.__path__ = []  # type: ignore[attr-defined]
+        for key, value in held.items():
+            setattr(module, key, value)
+        monkeypatch.setitem(sys.modules, name, module)
+
+    def test_a_kind_it_cannot_unpack_is_not_set_apart(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        macho = _handler([*THIN, UNIVERSAL])
+        self._module(monkeypatch, "unblob.handlers.executable.macho", MachOHandler=macho)
+        elf = _handler(["7F 45 4C 46 01"])
+        self._module(monkeypatch, "unblob.handlers.executable.elf", ELF32Handler=elf)
+        media = {name: _handler(["a", "b"]) for names in MEDIA.values() for name in names}
+        for module, names in MEDIA.items():
+            held = {name: media[name] for name in names}
+            self._module(monkeypatch, f"unblob.handlers.media.{module}", **held)
+        _load("unblob_plugin_of_the_release", unblob.PLUGIN)
+        # A universal binary is still taken apart; ELF is as the release has it.
+        assert macho.PATTERNS == [UNIVERSAL] and elf.PATTERNS == ["7F 45 4C 46 01"]
+        assert {name: handler.PATTERNS for name, handler in media.items()} == dict.fromkeys(
+            media, []
+        )
+
+    def test_a_kind_that_gained_an_extractor_is_left_alone(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        png = _handler(["89 50"], extractor=object())
+        self._module(monkeypatch, "unblob.handlers.media.png", PNGHandler=png)
+        _load("unblob_plugin_of_a_later_release", unblob.PLUGIN)
+        assert png.PATTERNS == ["89 50"]
+
+    def test_another_release_is_left_as_it_is(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # No media modules, a class of another name, patterns written otherwise.
+        macho = _handler(["(CF|CE) FA ED FE", UNIVERSAL])
+        self._module(monkeypatch, "unblob.handlers.executable.macho", MachOHandler=macho)
+        self._module(monkeypatch, "unblob.handlers.media.png", PictureHandler=_handler(["x"]))
+        _load("unblob_plugin_of_another_release", unblob.PLUGIN)
+        assert macho.PATTERNS == ["(CF|CE) FA ED FE", UNIVERSAL]
+
+    @needs_prlimit
+    def test_each_run_is_given_the_plugin_the_image_ships(
+        self, roots: Path, bin_dir: Path, carve: Path
+    ) -> None:
+        for tool in (unblob.container_scan, unblob.container_extract):
+            _unblob(bin_dir, report=[_task("@SAMPLE@")])
+            _call(tool(str(roots / "s.bin")))
+            args = _args(bin_dir, "unblob")
+            assert args[args.index("--plugins-path") + 1] == str(unblob.PLUGIN)
+        assert unblob.PLUGIN.is_file()
+        assert f"unblob-mcp/{unblob.PLUGIN.name} " in _dockerfile("unblob")
+
+
+def _chunk(handler: str, start: int, **more: Any) -> dict[str, Any]:
+    return {
+        "__typename__": "ChunkReport",
+        "id": f"{handler}-{start}",
+        "handler_name": handler,
+        "start_offset": start,
+        "end_offset": start + 10,
+        "size": 10,
+        "metadata_reports": [],
+        "extraction_reports": [],
+        **more,
+    }
+
+
+def _skipped(reason: str) -> dict[str, Any]:
+    return {"__typename__": "ExtractionSkippedReport", "reason": reason}
+
+
+class TestAChunkThatIsNotUnpacked:
+    def test_an_encrypted_chunk_is_read_from_the_report_s_metadata(self) -> None:
+        document = [
+            _task(
+                "/s",
+                _chunk(
+                    "zip",
+                    0,
+                    metadata_reports=[
+                        {"__typename__": "OtherMetadataReport", "version_major": 0},
+                        {"__typename__": "EncryptionMetadataReport", "is_encrypted": True},
+                    ],
+                    extraction_reports=[_skipped("Encrypted file is not extracted.")],
+                ),
+                _chunk("tar", 10, metadata_reports=None),
+            )
+        ]
+        rows = unblob._report_rows(document, "/s", None)
+        assert [row["encrypted"] for row in rows["chunks"]] == [True, False]
+        assert rows["chunks"][0]["not_extracted"] == "Encrypted file is not extracted."
+        assert "not_extracted" not in rows["chunks"][1] and rows["problems"] == []
+
+    def test_a_release_that_says_it_on_the_chunk_itself_is_read_too(self) -> None:
+        chunks = [_chunk("zip", 0, is_encrypted=True), _chunk("tar", 10, is_encrypted=False)]
+        for chunk in chunks:
+            del chunk["metadata_reports"]
+        rows = unblob._report_rows([_task("/s", *chunks)], "/s", None)
+        assert [row["encrypted"] for row in rows["chunks"]] == [True, False]
+
+    def test_a_format_without_an_extractor_says_so_on_its_own_chunk(self) -> None:
+        failed = {"__typename__": "ExtractorTimedOut", "severity": "ERROR", "cmd": "7z"}
+        document = [
+            _task(
+                "/s",
+                _chunk("a-format", 0, extraction_reports=[_skipped("No extractor is defined.")]),
+                _chunk("zip", 10, extraction_reports=[failed]),
+                # unblob carves an ELF program out or leaves it whole, and says nothing of either.
+                _chunk("elf64", 20),
+            )
+        ]
+        rows = unblob._report_rows(document, "/s", None)
+        assert [row.get("not_extracted") for row in rows["chunks"]] == [
+            "No extractor is defined.",
+            None,
+            None,
+        ]
+        assert [row["report"] for row in rows["problems"]] == ["ExtractorTimedOut"]
+
+    def test_files_read_together_that_are_not_unpacked_are_a_problem(self) -> None:
+        # Several files read as one have no chunk row to say it on.
+        together = {
+            "__typename__": "MultiFileReport",
+            "handler_name": "multi-sevenzip",
+            "extraction_reports": [_skipped("No extractor is defined.")],
+        }
+        rows = unblob._report_rows([_task("/s", together)], "/s", None)
+        assert rows["chunks"] == []
+        assert rows["problems"] == [
+            {
+                "report": "ExtractionSkippedReport",
+                "file": "",
+                "handler": "multi-sevenzip",
+                "reason": "No extractor is defined.",
+            }
+        ]
 
 
 class TestTheExtraction:

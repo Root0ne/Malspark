@@ -77,7 +77,7 @@ except ModuleNotFoundError:  # A checkout keeps it in a directory of its own.
 
 SERVER = "unblob"
 # The release the image pins (``requirements.txt``); the install hint names it.
-UNBLOB_VERSION = "26.6.4"
+UNBLOB_VERSION = "26.11.26"
 PROGRAM = sidecar.Program(
     name="unblob",
     command=("unblob",),
@@ -112,6 +112,38 @@ IN_USE_SECONDS = 60.0
 WATCH_SECONDS = 0.5
 # unblob's own recursion depth (``unblob.processing.DEFAULT_DEPTH``).
 DEFAULT_DEPTH = 10
+# The kinds unblob recognises and cannot unpack, which it is told not to set apart.
+PLUGIN = Path(__file__).resolve().with_name("unblob_plugin.py")
+# The files unblob does not look into, by the start of libmagic's name for them:
+# documents, pictures, fonts and compiled code with readers of their own. Given
+# in full in place of the release's own list, which also leaves out TIFF files
+# and more audio and video: what is appended to one would go unseen, unsaid.
+SKIP_MAGIC = (
+    "BFLT",
+    "Erlang BEAM file",
+    "GIF",
+    "GNU message catalog",
+    "HP Printer Job Language",
+    "JPEG",
+    "Java module image",
+    "MPEG",
+    "MS Windows icon resource",
+    "Macromedia Flash data",
+    "Microsoft Excel",
+    "Microsoft PowerPoint",
+    "Microsoft Word",
+    "OpenDocument",
+    "PDF document",
+    "PNG",
+    "SQLite",
+    "TrueType Font data",
+    "Web Open Font Format",
+    "Windows Embedded CE binary image",
+    "Xilinx BIT data",
+    "compiled Java class",
+    "magic binary file",
+    "python",
+)
 # The most one ``get_artefact`` call answers: the platform's own chunk
 # (``malspark.pipeline.artefacts.FETCH_CHUNK_BYTES``).
 FETCH_CHUNK_BYTES = 4 * 1024 * 1024
@@ -571,6 +603,29 @@ def _place(raw: Any, sample: str, top: Path | None) -> str:
     return Path(text).name
 
 
+def _encrypted(report: dict[str, Any]) -> bool:
+    """Whether unblob says a chunk is encrypted; it knows it of some formats only.
+
+    It stands in the chunk's metadata; a release that writes no metadata says
+    it on the chunk itself.
+    """
+    return bool(report.get("is_encrypted")) or any(
+        isinstance(held, dict)
+        and held.get("__typename__") == "EncryptionMetadataReport"
+        and bool(held.get("is_encrypted"))
+        for held in report.get("metadata_reports") or ()
+    )
+
+
+def _not_extracted(report: dict[str, Any]) -> str:
+    """Why unblob found a chunk and did not unpack it, in its words; ``""`` when it says none."""
+    return "; ".join(
+        str(held.get("reason") or "")
+        for held in report.get("extraction_reports") or ()
+        if isinstance(held, dict) and held.get("__typename__") == "ExtractionSkippedReport"
+    )
+
+
 def _next(pending: deque[tuple[str, Any]], where: str, report: dict[str, Any]) -> None:
     """Put a report's own reports next in line, in their order, so each is read where it stands."""
     inner = report.get("extraction_reports") or ()
@@ -581,9 +636,10 @@ def _report_rows(document: Any, sample: str, top: Path | None) -> dict[str, Any]
     """The chunks, file types and problems unblob's ``--report`` document holds.
 
     One pass over the document: each task (the sample, then each file it
-    unpacked) with its chunks (each known chunk's handler and byte range, each
-    unknown range with its entropy), the type libmagic gives it, and every
-    report that says something was refused or failed.
+    unpacked) with its chunks (each known chunk's handler and byte range, and
+    why it was not unpacked where unblob says so, each unknown range with its
+    entropy), the type libmagic gives it, and every report that says something
+    was refused or failed.
     """
     if not isinstance(document, list):
         raise sidecar.ToolFailure(sidecar.TOOL_FAILED, "unblob's report is not a list of tasks")
@@ -604,16 +660,17 @@ def _report_rows(document: Any, sample: str, top: Path | None) -> dict[str, Any]
             continue
         kind = str(report.get("__typename__") or "")
         if kind == "ChunkReport":
-            chunks.append(
-                {
-                    "file": where,
-                    "handler": str(report.get("handler_name") or ""),
-                    "start_offset": report.get("start_offset"),
-                    "end_offset": report.get("end_offset"),
-                    "size": report.get("size"),
-                    "encrypted": bool(report.get("is_encrypted")),
-                }
-            )
+            row = {
+                "file": where,
+                "handler": str(report.get("handler_name") or ""),
+                "start_offset": report.get("start_offset"),
+                "end_offset": report.get("end_offset"),
+                "size": report.get("size"),
+                "encrypted": _encrypted(report),
+            }
+            if skipped := _not_extracted(report):
+                row["not_extracted"] = skipped
+            chunks.append(row)
             _next(pending, where, report)
         elif kind == "UnknownChunkReport":
             row = {
@@ -629,6 +686,15 @@ def _report_rows(document: Any, sample: str, top: Path | None) -> dict[str, Any]
                 row["entropy"] = shannon["mean"]
             chunks.append(row)
         elif kind == "MultiFileReport":
+            if skipped := _not_extracted(report):
+                problems.append(
+                    {
+                        "report": "ExtractionSkippedReport",
+                        "file": where,
+                        "handler": str(report.get("handler_name") or ""),
+                        "reason": skipped,
+                    }
+                )
             _next(pending, where, report)
         elif kind == "FileMagicReport":
             types[where] = {
@@ -684,7 +750,12 @@ def _arguments(extract_dir: Path, scratch: Path, depth: int, *, skip_extraction:
         "1",
         "--depth",
         str(depth),
+        "--plugins-path",
+        str(PLUGIN),
+        "--clear-skip-magics",
     ]
+    for prefix in SKIP_MAGIC:
+        arguments += ["--skip-magic", prefix]
     if skip_extraction:
         arguments.append("--skip-extraction")
     return arguments
