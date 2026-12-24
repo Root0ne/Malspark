@@ -284,10 +284,9 @@ recorded with the run's shortened inputs, in one sentence per output limit that
 counts the summaries cut at it.
 
 The shortening runs **before** the summariser, and for a JSON object it is the
-better of the two: the summariser answers in English prose, and prose is what
-leaves the record with no `structured` at all — which is the defect the
-shortening exists to remove. For the decompilation the summariser was written
-for, which arrives as plain text, nothing changed. Deciding what to drop is
+better of the two: the summariser answers in English prose, and prose leaves
+the record with no `structured` at all, where a shortened object keeps it. A
+decompilation, which arrives as plain text, goes to the summariser. Deciding what to drop is
 arithmetic over sizes measured in one walk, it runs on a thread rather than the
 event loop, and a monotonic wall backstops it; a document the shortening cannot
 help (its keys alone over the limit) is recognised by one subtraction and takes

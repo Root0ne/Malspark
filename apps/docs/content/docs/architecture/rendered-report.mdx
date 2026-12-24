@@ -80,9 +80,8 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   `dynamic_from_ledger`, `persistence_from_ledger` take no analyst reports);
   §5.2's import count, §7's import table and capability profile, §8's rule
   matches, the IOC table, the corroboration corpus and the detection drafts
-  read them. One run's analyst listed names it had resolved from hashes as
-  `KERNEL32.dll` imports, and the report counted 23 imports against the
-  tool's 5 and matched rules on them as imports. An analyst's table of
+  read them. Names an analyst resolved from hashes are therefore never counted
+  as imports, and no rule is matched on them as imports. An analyst's table of
   imports, IOCs, processes or persistence stays in Appendix A under its kind,
   with a line naming the analysts who listed it
   (`markdown.analyst_list_note`, from the section's `artifact:` source) and
@@ -437,10 +436,9 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   judged by what it is — until the judge's indicator keeps it. **A model's
   list never overrides what the sandbox says about a value.** An analyst's
   artifact listing the value is named in the reason and publishes nothing
-  (one run's endpoints artifact published every conversation the guest had,
-  the public resolver included), and a claim that mentions the value keeps
-  nothing (one run's analysts named two background addresses in claims calling
-  them noise). The row reads `no: <reason>, and no model kept it as an
+  (such a list may hold every conversation the guest had, the public resolver
+  included), and a claim that mentions the value keeps nothing (a claim may
+  name an address to call it noise). The row reads `no: <reason>, and no model kept it as an
   indicator`, or, when an artifact lists it, `no: <reason>; <artifact> lists
   it, and a listing does not change what the sandbox recorded about it; the
   judge did not keep it as an indicator`, naming any claim that only mentioned
@@ -1362,8 +1360,7 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   something (`evidence_bundles.sandbox_entry_ids`), and a network answer (the
   flow table, the capture) only when the network block holds a sandbox row
   the sandbox attributed to the sample's process tree: without one it holds
-  the guest's traffic, and one run marked a C2 step observed on an
-  unattributed capture. A `sandbox_report_section` answer is classified by
+  the guest's traffic, on which no step can be called observed. A `sandbox_report_section` answer is classified by
   the section it filled: the network, DNS, HTTP, flow, host and capture
   sections are network answers. Process, file and registry answers keep their
   meaning. Any one attributed flow admits every network answer; a check that

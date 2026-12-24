@@ -533,7 +533,7 @@ is assembled from what the run gathered rather than recomputed beside it:
   accepted is dropped and named.
 * The composer keeps the fields a section's schema declares and
   drops the ones it does not, rather than refusing the whole section over an
-  invented key — which is how two runs shipped with no conclusion. What it
+  invented key, which would leave the report without it. What it
   dropped, and any section it lost outright (still off-schema after its retry,
   timed out, or failed), is added to the report's degradation reasons, which
   the header points to under **Notes** on a run that is not otherwise degraded.

@@ -171,14 +171,10 @@ Two producers use it:
   `tool:iocs_from_file`, `tool:floss`), and the rule names of a rule matcher
   (`tool:capa`, `tool:yara_scan`) — a rule's name is its author's word for a
   pattern, not a finding that the sample does it — which count by their
-  section's key. A benign control's "performs keylogging" and "attempts to
-  evade detection and debuggers" had been grounded by capa's "log keystrokes via
-  polling" and "check for time delay via GetTickCount". A
-  benign control report's "likely uses these registry APIs to establish
-  persistence" had been grounded by an id published from "does not contain any
-  obvious persistence mechanisms" and by the catalogue row "CreateMutexA |
-  persistence"; its "credential harvesting" by the sample's settings path
-  `/SSH/Auth/Credentials`. The terms include anti-analysis (with evading
+  section's key. So capa's "log keystrokes via polling" does not ground
+  "performs keylogging", the catalogue row "CreateMutexA | persistence" does not
+  ground "establishes persistence", and a settings path
+  `/SSH/Auth/Credentials` does not ground "credential harvesting". The terms include anti-analysis (with evading
   detection or analysis, and packing) and anti-forensics, and a capability
   question names two of its term's technique ids as examples.
 
@@ -556,8 +552,8 @@ Five rules follow from the statement:
   published row, and keeps the type the judge gave it; on one shape the judge
   is asked about it first: a Benign verdict
   beside an indicator the judge typed `malicious-activity` publishes a value as
-  malicious activity under a verdict that says the opposite — on a recorded run
-  it was the analysed vendor's own project domain. `stix.indicator_type_contradicts_verdict`
+  malicious activity under a verdict that says the opposite, the vendor's own
+  project domain for example. `stix.indicator_type_contradicts_verdict`
   puts that to the judge once, through the same single retry the other verdict
   checks share, naming the indicator, the verdict's own word and the
   vocabulary's `benign` / `anomalous-activity` / `unknown`, and saying the type
