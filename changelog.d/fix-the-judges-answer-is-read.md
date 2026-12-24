@@ -10,3 +10,8 @@
   the judge's retry failed, a part of its assessment could not be read, or its
   verdict was no word the platform knows, the banner says so instead of saying
   that the run had less evidence than a full analysis.
+- **A verdict the judge wrote in an unusual form is read.** A bundle sent as a
+  JSON string is read as the same bundle written plain. In a second answer, a
+  verdict word written in a list with its confidence, in place of the
+  assessment, is that word; a number written there is no word, and the run's
+  record says that it was there.

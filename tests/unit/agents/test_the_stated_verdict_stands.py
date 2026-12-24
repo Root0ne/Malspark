@@ -821,7 +821,17 @@ class TestAWordInPlaceOfTheAssessment:
         ids=["a bundle", "a line"],
     )
     @pytest.mark.parametrize("objects", [[MALWARE], [UNGROUNDED]], ids=["malware", "indicator"])
-    @pytest.mark.parametrize("word", ["Benign", "**benign**.", ["Benign"]])
+    @pytest.mark.parametrize(
+        "word",
+        [
+            "Benign",
+            "**benign**.",
+            ["Benign"],
+            ["Benign", 0.9],
+            [["Benign"]],
+            ["Benign", ["benign"]],
+        ],
+    )
     async def test_a_benign_said_twice_is_benign(
         self, first: Any, confidence: float | None, objects: list[Any], word: Any
     ) -> None:
@@ -837,10 +847,26 @@ class TestAWordInPlaceOfTheAssessment:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("first", ["Verdict: Benign.", _said("Benign", 0.9)])
-    @pytest.mark.parametrize("value", [0.9, 0, 1, True, False, [0.9], [True, 3], [["N/A"]]])
-    async def test_what_holds_no_text_is_no_word(self, first: Any, value: Any) -> None:
+    @pytest.mark.parametrize("value", [0.9, 0, 1, True, False, [0.9], [True, 3]])
+    async def test_a_number_is_no_word_and_is_said_to_be_there(
+        self, first: Any, value: Any
+    ) -> None:
         whole = {**FIRST, "x_malspark_assessment": first}
         verdict = await _verdict(first if isinstance(first, str) else whole, self._bundle(value))
+
+        assert decide_from_bundle(verdict.bundle) == "Benign"
+        code = "verdict.unrecognised" if isinstance(first, str) else VERDICT_RETRY_FAILED_CODE
+        (row,) = [v for v in verdict.violations if v.code == code]
+        said = json.dumps(value, separators=(",", ":"))
+        assert f"writes {said} where x_malspark_assessment takes an object" in row.message
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("first", ["Verdict: Benign.", _said("Benign", 0.9)])
+    @pytest.mark.parametrize("value", [[["N/A"]], [{"confidence": 0.9}]])
+    async def test_what_writes_no_verdict_there_is_nothing(self, first: Any, value: Any) -> None:
+        whole = {**FIRST, "x_malspark_assessment": first}
+        retry = self._bundle(value)
+        verdict = await _verdict(first if isinstance(first, str) else whole, retry)
 
         assert decide_from_bundle(verdict.bundle) == "Benign"
         assert "verdict.unrecognised" not in _codes(verdict)
@@ -848,7 +874,17 @@ class TestAWordInPlaceOfTheAssessment:
             assert SILENT in _failure(verdict)
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("value", [["Malware", 0.9], [{"label": "Malware"}, 0.9], [[1, "bad"]]])
+    @pytest.mark.parametrize(
+        "value",
+        [
+            ["Malware", 0.9],
+            [{"label": "Malware"}, 0.9],
+            [[1, "bad"]],
+            ["Benign", "Malware"],
+            ["Benign", 0.9, "not sure"],
+            [{"was": "Benign"}, 0.9],
+        ],
+    )
     async def test_a_list_that_holds_text_is_one(self, value: Any) -> None:
         first = {**FIRST, "x_malspark_assessment": _said("Benign", 0.9)}
         verdict = await _verdict(first, self._bundle(value))
