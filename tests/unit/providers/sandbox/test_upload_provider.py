@@ -92,6 +92,12 @@ def test_an_unrecognisable_payload_is_refused_even_with_a_misconfigured_allow_li
     assert "Could not recognise" in str(exc.value)
 
 
+def test_a_report_with_a_number_longer_than_the_interpreter_reads_is_refused_in_words():
+    blob = b'{"info": {"id": ' + b"9" * 5_000 + b"}}"
+    with pytest.raises(ProviderError, match="not valid JSON"):
+        _provider().attach_report(blob, filename="report.json")
+
+
 def test_a_triage_upload_is_mapped_instead_of_refused():
     """The old placeholder refusal is gone; a cape2 upload right after still
     succeeds too, so the triage path is not accidentally catching every upload."""

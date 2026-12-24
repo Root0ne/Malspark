@@ -750,7 +750,10 @@ class _Slots(_Recorder):
     clock, so every section that can reach the server has reached it before
     the first call ends, however slow the machine is. ``abandoned`` counts the
     calls that were cancelled while they stood in the queue; with
-    ``hold_until_abandoned`` no call is served before one has been.
+    ``hold_until_abandoned`` no call is served before one has been, and a slot
+    whose caller has left stays taken until then: freed at once, it would go to
+    the next in the queue just before that one's own wait ends, and so on to
+    the last.
     """
 
     def __init__(
@@ -768,6 +771,7 @@ class _Slots(_Recorder):
         self._served: asyncio.Semaphore | None = None
         self.queued = 0
         self.abandoned = 0
+        self.still_taken = 0
 
     async def _serve(self) -> None:
         if self.gave_up is not None and not self.never_gave_up:
@@ -791,11 +795,17 @@ class _Slots(_Recorder):
             self.abandoned += 1
             if self.gave_up is not None:
                 self.gave_up.set()
+                while self.still_taken:
+                    self.still_taken -= 1
+                    self._served.release()
             raise
         try:
             return await super().ainvoke(messages, **kwargs)
         finally:
-            self._served.release()
+            if self.gave_up is None or self.gave_up.is_set() or self.never_gave_up:
+                self._served.release()
+            else:
+                self.still_taken += 1
 
 
 def _compose_on(llm: Any, timeout: float, **kwargs: Any) -> ReportComposer:
@@ -820,11 +830,22 @@ class TestALocalServerIsGivenWhatItServes:
         assert llm.most_in_flight == slots, "the slots are used, and never exceeded"
         assert llm.queued == 0, "nothing waits in the server's queue"
 
-    def test_without_the_slot_count_the_queued_sections_would_time_out(self) -> None:
+    @pytest.mark.parametrize("apart", [0.0, 0.001], ids=["at once", "a millisecond apart"])
+    def test_without_the_slot_count_the_queued_sections_would_time_out(
+        self, apart: float, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         # Told nothing, the composer sends every section at once and the surplus
         # queues in the server. The server serves nothing until a queued call
         # has been given up, so a section's wait ends while it is still queued
-        # however fast or slow the machine is.
+        # however fast or slow the machine is: a slow one builds the prompts one
+        # after another, and each section's wait starts later than the last's.
+        start = ReportComposer._start_the_section_clock
+
+        def _after_its_prompt(composer: ReportComposer, seconds: float) -> None:
+            time.sleep(apart)
+            start(composer, seconds)
+
+        monkeypatch.setattr(ReportComposer, "_start_the_section_clock", _after_its_prompt)
         llm = _Slots(2, hold_until_abandoned=True)
         composer = _compose_on(llm, 0.05)
         assert not llm.never_gave_up, "a queued call was given up before the server's cap"

@@ -1844,8 +1844,9 @@ def _persistence_image_source(mech: PersistenceMechanism, admitted: frozenset[st
     return ""
 
 
-# A program's file name in a path or a command line.
-_IMAGE_RE = re.compile(r"([^\\/]+\.(?:exe|dll|bat|ps1|vbs|js))", re.IGNORECASE)
+# A program's file name in a path or a command line. It starts where a part of
+# the path starts: a part that holds none is read once, not from each character.
+_IMAGE_RE = re.compile(r"(?<![^\\/])([^\\/]+\.(?:exe|dll|bat|ps1|vbs|js))", re.IGNORECASE)
 
 
 def _named_paths(data: str) -> list[str]:

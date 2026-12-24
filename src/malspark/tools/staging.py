@@ -578,7 +578,6 @@ _SE_FILE_OBJECT = 1
 _OWNER_SECURITY_INFORMATION = 0x1
 _READ_CONTROL = 0x20000
 _FILE_SHARE_ALL = 0x7  # read, write and delete
-_OPEN_EXISTING = 3
 _FILE_FLAG_BACKUP_SEMANTICS = 0x02000000  # needed to open a directory
 _FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000  # the link itself, never its target
 _TOKEN_QUERY = 0x8

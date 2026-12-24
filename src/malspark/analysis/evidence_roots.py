@@ -88,7 +88,7 @@ from __future__ import annotations
 
 import bisect
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -260,7 +260,9 @@ _WORD = re.compile(r"[A-Za-z_.$?@][\w.$?@]*")
 # A word of prose: small letters alone. A name a statement writes as an
 # identifier carries a capital, a digit or one of ``_.$?@``.
 _PROSE_WORD = re.compile(r"[a-z]+")
-_QUOTED = re.compile(r"`([^`\n]+)`|\"([^\"\n]+)\"|“([^”\n]+)”|'([^'\n]{2,})'")
+# What opens a quoted value, with what closes it and the fewest characters it holds.
+_QUOTES = {"`": ("`", 1), '"': ('"', 1), "“": ("”", 1), "'": ("'", 2)}
+_QUOTE = re.compile(r"[`\"“']")
 # A capture's packet line and a DNS name line, as the network server writes them.
 _PACKET_LINE = re.compile(
     r"^Packet \d+: (?P<src>\S+) -> (?P<dst>\S+) "
@@ -271,12 +273,36 @@ _HEX_TEXT = re.compile(r"\s*(?:0x)?([0-9a-fA-F]{1,16})\s*")
 # A row of the function index as the analysis server serves it: its address,
 # then the names it holds, each quoted with the pack's escaping.
 _SERVED_ROW = re.compile(r"^- (0x[0-9a-fA-F]{1,16})\b(.*)$")
-_SERVED_NAME = re.compile(r"\"((?:[^\"\\]|\\.)*)\"")
+# The second group is empty where nothing closes the name, which is then none.
+_SERVED_NAME = re.compile(r"\"((?:[^\"\\]++|\\.)*+)(\")?")
 # A process a statement names by its number: written right after ``pid`` or a
 # field a registered reader declares its source names a process under
 # (``PID 1496``, ``<field>: 87``), the report's id or the guest's pid.
 _PID_WORD = "pid"
 _PID_NUMBER = r"\s*[:#=]?\s*(\d{1,10})\b"
+
+
+def _quoted(text: str) -> Iterator[str]:
+    """What ``text`` writes in quotes (``_QUOTES``) on one line, in the order written.
+
+    Each closing mark is looked for once, so a line of marks nothing closes is read once.
+    """
+    ahead: dict[str, int] = {}
+
+    def _next(mark: str, start: int) -> int:
+        if ahead.get(mark, -1) < start:
+            found = text.find(mark, start)
+            ahead[mark] = found if found >= 0 else len(text)
+        return ahead[mark]
+
+    at = 0
+    while opened := _QUOTE.search(text, at):
+        at = opened.end()
+        closing, least = _QUOTES[opened[0]]
+        end = _next(closing, at)
+        if at + least <= end < len(text) and end < _next("\n", at):
+            yield text[at:end]
+            at = end + 1
 
 
 def _pid_written() -> re.Pattern[str]:
@@ -1434,7 +1460,7 @@ def _read_function_index(found: EntryRoots, data: Any) -> None:
         if address is None:
             continue
         # The names as the row quotes them, in the pack's escaping.
-        names = _SERVED_NAME.findall(match.group(2))
+        names = [name for name, closed in _SERVED_NAME.findall(match.group(2)) if closed]
         _place(found, found.layout.rvas_of(address)[0], words=names, values=names)
 
 
@@ -1992,8 +2018,8 @@ class RunRoots:
                 if primary and not other - primary:
                     hits |= primary
         if found.by_value or found.by_word or found.unplaced_values:
-            for match in _QUOTED.finditer(text):
-                said = _fold(next(g for g in match.groups() if g is not None))
+            for quoted in _quoted(text):
+                said = _fold(quoted)
                 held = found.by_value.get(said, set()) | found.by_word.get(said, set())
                 unplaced = found.unplaced_values.get(said)
                 if len(held) == 1 and unplaced is None:

@@ -81,10 +81,11 @@ _NOT_A_COUNT_KEY = re.compile(r"(?:^|_)(?:seconds?|secs?|ms|millis|bytes?|size|k
 # are no part of it, and a search starting at each of them read the run
 # again, which made a long run of spaces quadratic. Read possessively: a
 # reason whose bracket never closes is read once, not once per split of it.
+# The spaces after the mark are read possessively too.
 _REASON = r"(?:[^\[\]]++|\[[^\[\]]*+\])*+"
 _MARK = re.compile(
     r"\[\s*+(?P<kind>not\s+blocking|blocking)\s*(?::(?P<reason>" + _REASON + r"))?\]"
-    r"[*_`]*\s*\.?\s*$",
+    r"[*_`]*+\s*+(?:\.\s*+)?+$",
     re.IGNORECASE,
 )
 # Any mark the line holds, wherever it stands: two of different kinds conflict.
@@ -920,8 +921,9 @@ def with_ledger_facts(directive: str, facts: Sequence[str]) -> str:
     return f"{directive}\n\n{block}" if directive else block
 
 
-# What separates two names in the field.
-_NAME_SEPARATOR = re.compile(r"\s*(?:,|;|&|\band\b)\s*", re.IGNORECASE)
+# What separates two names in the field. The spaces before it are read from the
+# start of their run only, so a long run is read once.
+_NAME_SEPARATOR = re.compile(r"(?:(?<!\s)\s++)?+(?:,|;|&|\band\b)\s*+", re.IGNORECASE)
 # The word a report heading closes a name with.
 _HEADING_WORD = "_analyst"
 # An analyst key, its characters and its length, as the configuration admits one.

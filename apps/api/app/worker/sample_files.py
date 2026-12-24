@@ -49,6 +49,10 @@ logger = get_logger("worker.sample_files")
 
 # The characters a sample file's suffix keeps in the platform's own copy of it.
 _SAFE_SUFFIX = re.compile(r"\.[A-Za-z0-9._-]+")
+# The longest suffix the platform's copies keep, its dot included. A file name
+# holds 255 bytes, and a copy's name holds the SHA-256, the job's id and, on a
+# hold, that id again beside the suffix (``copy_name``, ``_hold_name``).
+_SUFFIX_MAX = 32
 
 
 def safe_suffix(filename: str) -> str:
@@ -59,10 +63,23 @@ def safe_suffix(filename: str) -> str:
     can pick its profile from ``.elf`` or ``.exe``. The suffix is the
     uploader's text: one with a percent sign, a backslash, a control character
     or any other character outside ``[A-Za-z0-9._-]`` is dropped, so every
-    path the platform hands a tool is plain and reads the same everywhere.
+    path the platform hands a tool is plain and reads the same everywhere. So
+    is one longer than ``_SUFFIX_MAX``, dropped whole: no operating system or
+    sandbox profile knows a type by a suffix that long, and its first
+    characters alone could name a type the file does not claim. The log says
+    that a suffix was dropped and why; the upload's own name stays as it is.
     """
     suffix = Path(str(filename or "")).suffix
-    return suffix if _SAFE_SUFFIX.fullmatch(suffix) else ""
+    if not suffix:
+        return ""
+    if len(suffix) > _SUFFIX_MAX:
+        why = f"it has {len(suffix)} characters, over the {_SUFFIX_MAX} a copy's name keeps"
+    elif not _SAFE_SUFFIX.fullmatch(suffix):
+        why = "it holds a character outside [A-Za-z0-9._-]"
+    else:
+        return suffix
+    logger.warning("The copies of a file are named without its own name's suffix: %s.", why)
+    return ""
 
 
 def _private_dir(path: Path) -> Path:
