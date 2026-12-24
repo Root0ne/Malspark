@@ -188,7 +188,7 @@ class TestOnAMachineFasterThanTheOneASizeWasStatedOn:
 
     @pytest.mark.parametrize("allowed", [0.05, 0.1])
     @pytest.mark.parametrize("small", [0.0019, 0.0011, 0.0005])
-    def test_no_allowance_hides_quadratic_work(
+    def test_an_allowance_admits_no_more_under_the_floor(
         self, monkeypatch: pytest.MonkeyPatch, small: float, allowed: float
     ) -> None:
         machine = self._machine(monkeypatch)

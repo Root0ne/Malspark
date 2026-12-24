@@ -71,11 +71,11 @@ is that short passes any limit. Where the best small run is under
 :data:`FLOOR_SECONDS` on the measure's own clock, :func:`assert_ratio` repeats
 both calls alike, which leaves the ratio what it is at the stated size, as
 long as a machine :data:`FASTER_MACHINE` times as fast explains it, and an
-allowance the test adds shrinks with the run. It fails a shorter one, and any
-short one timed by the test's own clock or by the call itself, so a test
-cannot pass by being too small to measure; :func:`assert_scales_grown` grows
-the input instead. A timed call is run many times: one that uses up what it is
-given builds it again.
+allowance the test adds shrinks with the run, so it admits no more there than
+at the floor. It fails a shorter one, and any short one timed by the test's
+own clock or by the call itself, so a test cannot pass by being too small to
+measure; :func:`assert_scales_grown` grows the input instead. A timed call is
+run many times: one that uses up what it is given builds it again.
 """
 
 from __future__ import annotations
