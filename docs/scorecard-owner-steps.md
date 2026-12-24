@@ -82,9 +82,10 @@ is the review the check exists to measure. Until then the expected score is
    project's number).
 
 Scorecard reads the badge by the repository URL: *in progress* scores 2,
-passing 5, silver 7, gold 10. Silver and gold ask for things a
-one-maintainer project cannot show (two-person review, a bus factor of two or
-more), so passing is the honest ceiling for now.
+passing 5, silver 7, gold 10. Every level above *in progress* requires a FLOSS
+licence, and a licence that forbids making money with the software is not one, so
+*in progress* is the ceiling. Scorecard's License check gives such a licence nine of
+its ten points.
 
 ## 4. Code-Review and Contributors
 

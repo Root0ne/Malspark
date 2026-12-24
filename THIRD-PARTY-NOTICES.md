@@ -1,0 +1,122 @@
+# Third-party notices
+
+Malspark's own licences ([LICENSE](LICENSE), [LICENSE-docs](LICENSE-docs)) do not
+cover the parts of this repository that others publish. Each keeps its
+publisher's terms. Packages, programs and rule sets that a build or
+`make external` fetches carry their own licence files and are not listed here.
+
+| Part | Files | Terms |
+| :--- | :--- | :--- |
+| MITRE ATT&CK | `data/attck_techniques.json`, `data/attck_valid_ids.json`, `data/attck_retired_ids.json`, and the technique ids and names quoted elsewhere | [ATT&CK terms](#mitre-attck) |
+| MABEL dataset | `data/attck_case_corpus_v1.json`, `data/family_fingerprints_mabel_v1.json`, both made from it | [MIT](#mabel) |
+| scikit-learn's English stop words | `data/english_stopwords_v1.json` | BSD-3-Clause, printed in the file |
+| Export names from Wine's `.spec` files | `data/windows_export_names_v1.json` | The names only, no code or comment; the `.spec` files are LGPL-2.1-or-later |
+| IANA's list of top-level domains | `data/tlds-alpha-by-domain.txt`, `scripts/benchmark/tlds.txt` | As IANA publishes it |
+| Contributor Covenant 2.1 | `CODE_OF_CONDUCT.md`, adapted from it | [Its publisher's terms](https://www.contributor-covenant.org/version/2/1/code_of_conduct.html) |
+| Inter | `apps/web/src/app/fonts/` | SIL Open Font License 1.1, in `OFL.txt` |
+| ghidra-mcp | `scripts/dev/patches/ghidra-mcp-v5.6.0.patch`, `tests/fixtures/tools/ghidra_mcp_schema.json`, `tests/fixtures/tools/reverser_ghidra_tool_definitions.json` | [Apache-2.0](#ghidra-mcp) |
+| radare2-mcp | `tests/fixtures/tools/r2mcp_tool_definitions.json` | [MIT](#radare2-mcp) |
+| VirusTotal's tool listing | `tests/fixtures/virustotal_listing.json`, `tests/fixtures/golden/mcp_tools/virustotal.json`, the `virustotal` part of `tests/fixtures/mcp_schema_corpus/schemas.json` | VirusTotal's, kept as test data |
+| Qwen3 chat template | `tests/fixtures/qwen3_chat_template.jinja` | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |
+
+## MITRE ATT&CK
+
+```text
+License
+-------
+The MITRE Corporation (MITRE) hereby grants you a non-exclusive, royalty-free license to use ATT&CK® for research,
+development, and commercial purposes. Any copy you make for such purposes is authorized provided that you reproduce
+MITRE's copyright designation and this license in any such copy.
+
+"© 2026 The MITRE Corporation. This work is reproduced and distributed with the permission of The MITRE Corporation."
+
+Disclaimers
+-----------
+MITRE does not claim ATT&CK enumerates all possibilities for the types of actions and behaviors documented as part
+of its adversary model and framework of techniques. Using the information contained within ATT&CK to address or cover
+full categories of techniques will not guarantee full defensive coverage as there may be undisclosed techniques or
+variations on existing techniques not documented by ATT&CK.
+
+ALL DOCUMENTS AND THE INFORMATION CONTAINED THEREIN ARE PROVIDED ON AN "AS IS" BASIS AND THE CONTRIBUTOR, THE
+ORGANIZATION HE/SHE REPRESENTS OR IS SPONSORED BY (IF ANY), THE MITRE CORPORATION, ITS BOARD OF TRUSTEES, OFFICERS,
+AGENTS, AND EMPLOYEES, DISCLAIM ALL WARRANTIES, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTY THAT
+THE USE OF THE INFORMATION THEREIN WILL NOT INFRINGE ANY RIGHTS OR ANY IMPLIED WARRANTIES OF MERCHANTABILITY OR
+FITNESS FOR A PARTICULAR PURPOSE.
+```
+
+## MABEL
+
+MABEL: Malware Analysis Benchmark for Artificial Intelligence and Machine
+Learning, <https://github.com/action-ai-institute/MABEL-dataset>.
+
+```text
+The MIT License
+
+Copyright 2025 National Science Foundation AI Institute for Agent-based Cyber
+Threat Intelligence and Operation (ACTION) AI Institute
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software, dataset, and associated documentation files (the
+“Software”), to deal in the Software without restriction, including without
+limitation the rights to use, copy, modify, merge, publish, distribute,
+sublicense, and/or sell copies of the Software, and to permit persons to whom
+the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## ghidra-mcp
+
+<https://github.com/bethington/ghidra-mcp>, under the
+[Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0). The patch
+changes two of its files and says how. Its notice:
+
+```text
+Ghidra MCP Server
+Copyright 2025-2026 Ben Ethington and Ghidra MCP Server contributors
+
+This product was originally derived from the GhidraMCP project by
+LaurieWired (https://github.com/LaurieWired/GhidraMCP), licensed
+under the Apache License, Version 2.0. The current project has
+since been substantially rewritten and extended; LaurieWired retains
+copyright over any portions of the original work that remain.
+
+Acknowledgments to all listed contributors in README.md.
+```
+
+## radare2-mcp
+
+<https://github.com/radareorg/radare2-mcp>.
+
+```text
+MIT License
+
+Copyright (c) 2024 dnakov
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

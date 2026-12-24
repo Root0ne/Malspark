@@ -39,6 +39,9 @@ What every such server does the same way:
 ``MCP_PORT``, ``MCP_AUTH_TOKEN``; a bind beyond loopback is refused without a
 token) or, with ``--stdio``, over standard input and output for an operator
 who installs the program on the worker's host instead.
+
+Required Notice: Copyright (c) 2026 Düzgün Küçük (https://github.com/Root0ne/Malspark)
+Malspark Licence 1.0 <https://github.com/Root0ne/Malspark/blob/main/LICENSE>
 """
 
 from __future__ import annotations

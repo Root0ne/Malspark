@@ -10,13 +10,13 @@
 [![CodeQL](https://github.com/Root0ne/Malspark/actions/workflows/codeql.yml/badge.svg)](https://github.com/Root0ne/Malspark/actions/workflows/codeql.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Root0ne/Malspark/badge)](https://scorecard.dev/viewer/?uri=github.com/Root0ne/Malspark)
 [![Python](https://img.shields.io/badge/python-3.13-blue)](https://www.python.org/)
-[![Licence](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
+[![Licence](https://img.shields.io/badge/licence-free%20to%20use%2C%20not%20to%20sell-blue)](LICENSE)
 
-Malspark is an open-source, self-hosted platform for malware analysis. You
-upload a sample, and a team of AI agents analyses it with real tools such as a
-decompiler, a disassembler and a sandbox, argues over what it found, and a
-judge decides the verdict. Every claim in the report cites the tool call that
-proves it, so each one can be checked.
+Malspark is a self-hosted platform for malware analysis. You upload a sample, and a
+team of AI agents analyses it with real tools such as a decompiler, a disassembler
+and a sandbox, argues over what it found, and a judge decides the verdict. Every
+claim in the report cites the tool call that proves it, so each one can be checked.
+Anyone may use it free of charge; no one may make money with it ([licence](#licence)).
 
 <p align="center">
   <img src="docs/assets/readme/analysis-overview.webp" alt="The Overview tab of a finished analysis in the Malspark console: the verdict, severity, key findings and recommended actions for a Latrodectus sample" width="900">
@@ -192,6 +192,21 @@ forms. Setup, configuration and operations are covered in the
 
 ## Licence
 
-MIT — see [LICENSE](LICENSE). The third-party rule sets Malspark can use carry
-their own licences and are not redistributed here; `make external` fetches
-them, licence files included.
+Anyone may install, use and change Malspark free of charge: private persons,
+universities, companies, government institutions and every other organisation. No one
+may make money with it: not by selling it or a product that contains it, not by
+offering it or analyses made with it as a paid service, and not by charging for
+installing, supporting or teaching it. The licence texts decide, not this summary.
+
+| Part | Licence |
+| :--- | :--- |
+| The code, and everything not named below | [Malspark Licence 1.0](LICENSE) |
+| `services/oletools-mcp/ole_report.py` | [GPL, version 3 or later](services/oletools-mcp/COPYING) |
+| Documentation and images (`apps/docs/content`, `apps/docs/public`, `docs`), without their code samples and `docs/examples` | [CC BY-NC 4.0](LICENSE-docs) |
+| Third-party parts of this repository | [their publishers' terms](THIRD-PARTY-NOTICES.md) |
+
+The name Malspark and the logo may stay in copies of the software and may be used
+to refer to it; no other use of them is licensed. Versions published under the
+MIT licence keep it. The third-party rule sets Malspark can use carry their own
+licences and are not redistributed here; `make external` fetches them, licence
+files included.
