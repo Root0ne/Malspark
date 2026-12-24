@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from click import unstyle
 from typer.testing import CliRunner, Result
 
 from malspark import cli
@@ -58,7 +59,8 @@ def test_a_file_that_cannot_be_written_is_refused_before_the_run(
 ) -> None:
     result, ran = _analyze(monkeypatch, [option, str(tmp_path / name)])
     assert result.exit_code == 2
-    assert option in result.output
+    # The hint is styled on a terminal, or where the environment asks for one.
+    assert option in unstyle(result.output)
     assert ran == []
 
 
@@ -69,7 +71,7 @@ def test_a_file_written_beside_the_report_is_checked_with_it(
     (tmp_path / name).mkdir()
     result, ran = _analyze(monkeypatch, ["--report", str(tmp_path / "r.md")])
     assert result.exit_code == 2
-    assert "--report" in result.output
+    assert "--report" in unstyle(result.output)
     assert ran == []
 
 
