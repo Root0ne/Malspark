@@ -212,6 +212,8 @@ def test_the_go_toolchain_is_the_newest_release_the_sidecar_says_it_reads(
 def test_the_dex_file_s_sums_and_size_are_its_own(tmp_path: Path) -> None:
     dex = sidecar_reads._dex(tmp_path)
     assert int.from_bytes(dex[8:12], "little") == zlib.adler32(dex[12:])
+    # The DEX format itself names SHA-1 for this field.
+    # nosemgrep: python.lang.security.insecure-hash-algorithms.insecure-hash-algorithm-sha1
     assert dex[12:32] == hashlib.sha1(dex[32:], usedforsecurity=False).digest()
     assert int.from_bytes(dex[32:36], "little") == len(dex)
 
