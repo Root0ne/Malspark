@@ -36,7 +36,7 @@ RUN case "${TARGETARCH:-$(dpkg --print-architecture)}" in \
 WORKDIR /app
 COPY cli-sidecar/requirements.txt ./
 RUN pip install --no-cache-dir --require-hashes -r requirements.txt
-COPY cli-sidecar/cli_sidecar.py yarax-mcp/server.py ./
+COPY cli-sidecar/LICENSE cli-sidecar/cli_sidecar.py yarax-mcp/server.py ./
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

@@ -254,9 +254,8 @@ jobs:
             file: services/yarax-mcp/Dockerfile
     env:
       IMAGE: ghcr.io/root0ne/malspark-${{ matrix.name }}
-      # The licences of this repository's own files in the image. These two hold
-      # services/oletools-mcp/ole_report.py, which is under the GPL.
-      LICENSES: ${{ contains(fromJSON('["backend", "oletools-mcp"]'), matrix.name) && 'LicenseRef-Malspark-1.0 AND GPL-3.0-or-later' || 'LicenseRef-Malspark-1.0' }}
+      # The licence of this repository's own files in the image.
+      LICENSES: AGPL-3.0-only
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -359,9 +358,8 @@ jobs:
           - yarax-mcp
     env:
       IMAGE: ghcr.io/root0ne/malspark-${{ matrix.name }}
-      # The licences of this repository's own files in the image. These two hold
-      # services/oletools-mcp/ole_report.py, which is under the GPL.
-      LICENSES: ${{ contains(fromJSON('["backend", "oletools-mcp"]'), matrix.name) && 'LicenseRef-Malspark-1.0 AND GPL-3.0-or-later' || 'LicenseRef-Malspark-1.0' }}
+      # The licence of this repository's own files in the image.
+      LICENSES: AGPL-3.0-only
     steps:
       # Before the download, which it would clear away.
       - name: Checkout

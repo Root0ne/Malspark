@@ -22,7 +22,7 @@ RUN python3 -c "import sys, urllib.request; urllib.request.urlretrieve(sys.argv[
 WORKDIR /app
 COPY cli-sidecar/requirements.txt ./
 RUN pip install --no-cache-dir --require-hashes -r requirements.txt
-COPY cli-sidecar/cli_sidecar.py die-mcp/server.py ./
+COPY cli-sidecar/LICENSE cli-sidecar/cli_sidecar.py die-mcp/server.py ./
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

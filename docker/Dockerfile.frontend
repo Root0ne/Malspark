@@ -44,7 +44,7 @@ LABEL com.malspark.console.api-url="$NEXT_PUBLIC_API_URL" \
 COPY --from=builder --chown=node:node /app/.next/standalone ./
 COPY --from=builder --chown=node:node /app/.next/static ./.next/static
 COPY --from=builder --chown=node:node /app/public ./public
-COPY LICENSE LICENSE-docs THIRD-PARTY-NOTICES.md apps/web/src/app/fonts/OFL.txt /licenses/
+COPY LICENSE NOTICE THIRD-PARTY-NOTICES.md apps/web/src/app/fonts/OFL.txt /licenses/
 
 USER node
 

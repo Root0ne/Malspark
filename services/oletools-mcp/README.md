@@ -7,16 +7,16 @@ whose Python packages are pinned by hash (`requirements.txt`). The shared
 plumbing is `../cli-sidecar`: each report runs as a program of its own, in a
 process group of its own and under `TOOL_TIMEOUT_SECONDS`.
 
-`ole_report.py` alone is under the GNU General Public License, version 3 or
-later (`COPYING`): olevba loads pcodedmp, a library under that licence, into its
-process.
-
 oletools reads the document. No macro runs: olevba decompresses and scans the
 VBA source as text, MacroRaptor matches keywords in it, and the XLM emulator
 olevba would call where it is installed is neither installed nor allowed
 (Excel 4 macro sheets are read by olevba's own BIFF parser). A document
 encrypted with one of Office's default passwords is decrypted in memory for
 `ole_vba` and `ole_macro_risk`; nothing is written to disk.
+
+olevba loads pcodedmp, a library under the GNU General Public License, version 3,
+into its process. Section 13 of that licence and of Malspark's permits the
+combination.
 
 Shipped as the built-in server block `oletools`, switched off, reached at
 `http://oletools-mcp:8094/mcp` under the compose profile `oletools`.

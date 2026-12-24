@@ -42,6 +42,5 @@ hashes in the tree.
 ## Licence
 
 By contributing you agree that your contribution is licensed under the
-repository's terms ([LICENSE](LICENSE), and [LICENSE-docs](LICENSE-docs) for
-documentation and images), and that the copyright holder may also license it on
-other terms.
+repository's [LICENSE](LICENSE), and that the copyright holder may also license it
+on other terms.

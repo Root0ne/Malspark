@@ -3,8 +3,8 @@ name = "malspark"
 version = "1.0.0"
 description = "Multi-Agent Malware Analysis Pipeline powered by LangGraph"
 readme = "README.md"
-license = "LicenseRef-Malspark-1.0"
-license-files = ["LICENSE", "LICENSE-docs", "THIRD-PARTY-NOTICES.md"]
+license = "AGPL-3.0-only"
+license-files = ["LICENSE", "NOTICE", "THIRD-PARTY-NOTICES.md"]
 requires-python = ">=3.13, <3.14"
 dependencies = [
     "langchain-core>=1.2.25",
