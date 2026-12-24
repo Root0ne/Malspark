@@ -98,6 +98,87 @@ async def test_a_server_that_is_off_or_not_a_reputation_server_is_not_asked(
     assert _Handle.made == []
 
 
+@pytest.mark.parametrize(
+    ("over", "down", "named"),
+    [
+        ({}, True, ["intelsrv"]),
+        ({"enabled": False}, False, None),
+        ({"tool_facts": {}}, False, None),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_server_that_does_not_attach_did_not_answer(
+    over: dict[str, Any], down: bool, named: list[str] | None
+) -> None:
+    from malspark.enrichment.declared import EnrichmentSource, ReadySource
+    from malspark.enrichment.orchestrator import enrich_malware_report
+
+    class _Down(_Handle):
+        async def aopen(self, job_id: str) -> None:
+            raise ConnectionError("refused")
+
+    _Handle.made = []
+    caller = ServerToolCaller(_settings(intelsrv=_server(**over)), job_key="enrich-1")
+    block = {"kinds": ["ip"], "server": "intelsrv"}
+    ready = ReadySource(key="intelsrv", source=EnrichmentSource.model_validate(block))
+    rows = [{"address": a, "asn": "AS1", "geo": "US"} for a in ("8.8.4.4", "8.8.8.8")]
+    with patch("malspark.providers.servers.ServerHandle", _Down if down else _Handle):
+        await enrich_malware_report(
+            {"network": {"domains": [], "ips": rows}}, sources=[ready], tool_caller=caller
+        )
+        await caller.aclose()
+    assert [row.get("reputation_not_answered") for row in rows] == [named, named]
+    assert len(_Handle.made) <= 1, "a server that did not attach is not tried for every row"
+
+
+@pytest.mark.parametrize(("roles", "down"), [(["decompiler"], False), (["reputation"], True)])
+@pytest.mark.asyncio
+async def test_a_source_that_names_its_tool_is_not_asked_of_a_server_without_the_role(
+    roles: list[str], down: bool
+) -> None:
+    from malspark.analysis.disclosure import disclosure_lines, with_enrichment_asked
+    from malspark.enrichment.declared import EnrichmentSource, ReadySource
+    from malspark.enrichment.orchestrator import enrich_malware_report
+
+    class _Down(_Handle):
+        async def aopen(self, job_id: str) -> None:
+            raise ConnectionError("refused")
+
+    caller = ServerToolCaller(_settings(intelsrv=_server(roles=roles)), job_key="enrich-1")
+    block = {
+        "kinds": ["ip"],
+        "server": "intelsrv",
+        "tool": "lookup_address",
+        "arguments": {"ip": "addr"},
+        "record": [{"name": "malicious", "path": "/malicious", "read": "count"}],
+    }
+    ready = ReadySource(key="intel", source=EnrichmentSource.model_validate(block))
+    row = {"address": "8.8.4.4", "asn": "AS1", "geo": "US"}
+    told: list[str] = []
+
+    def on_ask(source: str, *_question: str) -> Any:
+        told.append(source)
+        return lambda *_how: None
+
+    with patch("malspark.providers.servers.ServerHandle", _Down):
+        await enrich_malware_report(
+            {"network": {"domains": [], "ips": [row]}},
+            sources=[ready],
+            tool_caller=caller,
+            on_ask=on_ask,
+        )
+    held = caller.withheld_rows()
+    if down:
+        assert (row.get("reputation_not_answered"), told, held) == (["intel"], ["intel"], [])
+        return
+    assert not {"reputation_not_answered", "reputation_no_record"} & set(row) and told == []
+    record = with_enrichment_asked(
+        {"models": [], "enrichment": {"may_reach": []}}, [], withheld=held
+    )
+    [line] = [line for line in disclosure_lines(record) if "was not asked" in line]
+    assert "lookup_address" in line and "does not hold the reputation role" in line
+
+
 @pytest.mark.asyncio
 async def test_a_withheld_tool_is_recorded_with_its_reason_and_said_in_the_disclosure() -> None:
     from malspark.analysis.disclosure import disclosure_lines, with_enrichment_asked

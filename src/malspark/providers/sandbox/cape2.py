@@ -20,7 +20,7 @@ from malspark.core.settings_overrides import redact_url
 from malspark.providers.base import ProviderProbe, SandboxCapabilities, SandboxProvider
 from malspark.providers.registry import register_sandbox_provider
 from malspark.providers.sandbox.readers import required_reader
-from malspark.providers.submission import mask_submitted, reraise_masked
+from malspark.providers.submission import mask_submitted, reraise_masked, without_token
 
 # The registered report reader (``providers.sandbox.readers``) this provider's
 # reports are read by.
@@ -69,7 +69,7 @@ if TYPE_CHECKING:
     from malspark.schemas.sandbox_report import SandboxRun
 
 
-def _probe_refusal(response: Any) -> str | None:
+def _probe_refusal(response: Any, token: str = "") -> str | None:
     """The reason CAPE's ``{"error": true}`` envelope states for the probe, or ``None``.
 
     The probe asks about task 1, which need not exist: CAPE saying the task
@@ -88,7 +88,9 @@ def _probe_refusal(response: Any) -> str | None:
     if not isinstance(data, dict):
         return None
     try:
-        CAPEv2Client.raise_for_envelope(data, "probe")
+        CAPEv2Client.raise_for_envelope(
+            data, "probe", lambda said: without_token(said, token, "Token")
+        )
     except SandboxError as exc:
         reason = " ".join(redact_url(str(exc)).splitlines())
         return None if "not found" in reason.lower() else reason
@@ -431,7 +433,9 @@ class CAPE2SandboxProvider(SandboxProvider):
     def fetch(self, task_id: str) -> SandboxRun:
         from malspark.schemas.sandbox_report import SandboxRun
 
-        result = self._get_client().fetch_report(task_id)
+        result = self._get_client().fetch_report(
+            task_id, poll_interval_seconds=self._cfg.poll_interval_seconds
+        )
         report = required_reader(_READER).read(
             result.report, provider=self.id, task_id=str(task_id)
         )
@@ -479,7 +483,7 @@ class CAPE2SandboxProvider(SandboxProvider):
             )
         ok = response.status_code < 400
         detail = f"HTTP {response.status_code}"
-        refusal = _probe_refusal(response) if ok else None
+        refusal = _probe_refusal(response, token) if ok else None
         if refusal is not None:
             ok, detail = False, f"{detail}: {refusal}"
         return ProviderProbe(

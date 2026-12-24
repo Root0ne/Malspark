@@ -104,6 +104,29 @@ export function hostReputation(row: HostRow): Record<string, unknown> | null {
   return rep && typeof rep === "object" ? (rep as Record<string, unknown>) : null;
 }
 
+/** The reputation sources asked about a host that did not answer, by their keys. */
+export function hostNotAnswered(row: HostRow): string[] {
+  return sourceKeys((row.kind === "domain" ? row.domain : row.ip).reputation_not_answered);
+}
+
+function sourceKeys(held: unknown): string[] {
+  return Array.isArray(held) ? held.filter((name) => typeof name === "string" && name !== "") : [];
+}
+
+/**
+ * What stands for a host's reputation where no source gave a record: which
+ * hold none and which did not answer. A row that names neither was not looked up.
+ */
+export function hostWithoutReputation(row: HostRow): string {
+  const none = sourceKeys((row.kind === "domain" ? row.domain : row.ip).reputation_no_record);
+  const silent = hostNotAnswered(row);
+  const said = [
+    ...(none.length > 0 ? [`No record: ${none.join(", ")}`] : []),
+    ...(silent.length > 0 ? [`${silent.join(", ")} did not answer`] : []),
+  ];
+  return said.length > 0 ? said.join("; ") : "Not looked up";
+}
+
 /** Where a host came from: the sandbox, an analyst, or the sample's strings. */
 export function hostSource(row: HostRow): string | null {
   return (row.kind === "domain" ? row.domain.source : row.ip.source) ?? null;

@@ -1226,6 +1226,10 @@ def _sandbox_apis(acc: _Sections, entry: LedgerEntry, data: dict[str, Any]) -> N
                 _text(row.get("first_args")),
             ],
         )
+    # Where the counts are a floor, the answer says so and the table repeats it.
+    said = _text(data["counts_statement"]) if data.get("counts_statement") else ""
+    if said and said not in table.text:
+        table.text = f"{table.text}\n\n{said}".strip()
     acc.credit(table, entry)
 
 

@@ -32,7 +32,7 @@ from malspark.core.report_formats import (
     effective_formats,
     format_named,
 )
-from malspark.schemas.sandbox_document import FIXTURE_KEY, SYNTHETIC_KEY
+from malspark.schemas.sandbox_document import CALLS_NOT_COUNTED_KEY, FIXTURE_KEY, SYNTHETIC_KEY
 from malspark.schemas.sandbox_report import (
     CAPE_RENAMES,
     TASK_SIGNATURES_CHANNEL,
@@ -77,7 +77,8 @@ class ReportReader(ABC):
     reads_mapping: ClassVar[bool] = False
     # The platform marks (``schemas.sandbox_document.PLATFORM_MARKS``) the
     # reader sets itself on what it reads. Only a reader of the platform's own
-    # stand-ins and fixtures sets one; a mark any other reader's report holds
+    # stand-ins and fixtures sets one, and the mapping reader, which lays every
+    # block of the sandbox's under a channel; a mark any other reader's report holds
     # came from the sandbox's document and is taken out at intake
     # (``app.MalsparkApp``). Honoured for the built-in readers alone
     # (:func:`earned_marks`): a plug-in that declares marks earns none.
@@ -634,7 +635,27 @@ class TriageReportReader(ReportReader):
             # A disputed lineage row names its sandbox as the matched format declares it.
             marked_by=self.name_for_text(fmt) if fmt is not None else "",
         )
+        self._mark_unread(report, list(context.get("unread") or ()))
         return self._scaled(report, fmt)
+
+    @staticmethod
+    def _mark_unread(report: SandboxReport, unread: list[dict[str, str]]) -> None:
+        """State the task reports that were not read (``ArtefactFetchFailed.record``).
+
+        A list only task reports fill, left empty beside a task that was not
+        read, is unavailable: whether that task saw any is not known.
+        """
+        from malspark.schemas.sandbox_report import (
+            TRIAGE_NORMALISER_FILLS,
+            TRIAGE_OVERVIEW_FILLS,
+            report_fills,
+        )
+
+        report.unread = unread
+        if unread:
+            empty = TRIAGE_NORMALISER_FILLS - TRIAGE_OVERVIEW_FILLS - report_fills(report)
+            named = {name.rsplit(".", 1)[-1] for name in empty} - {"channels"}
+            report.unavailable = [*report.unavailable, *sorted(named)]
 
     def reading(self, read_from: str = "", provider: str = "") -> Reading:
         from malspark.schemas.sandbox_report import (
@@ -738,6 +759,7 @@ class MappedReportReader(ReportReader):
     """Any sandbox's JSON, read through the operator's JSONPath mapping (``sandbox.rest``)."""
 
     id = "generic"
+    platform_marks = frozenset({CALLS_NOT_COUNTED_KEY})
     sniffs = False
     reads_mapping = True
     # The mapping's ``field_names`` declare where a signature states its

@@ -25,8 +25,14 @@ from malspark.core.logger import logger
 
 # The role a server declares to be asked as a reputation source.
 REPUTATION_ROLE = "reputation"
+# Why no tool of a server that is on without that role is asked.
+NO_REPUTATION_ROLE = "its server does not hold the reputation role"
 # How long one tool call of an enrichment source may take.
 CALL_TIMEOUT_SECONDS = 60.0
+
+
+class ServerNotAttachedError(Exception):
+    """An enabled reputation server that did not attach: it did not answer, whatever it declares."""
 
 
 class ServerToolCaller:
@@ -37,6 +43,8 @@ class ServerToolCaller:
         self._job_key = job_key
         self._handles: dict[str, Any] = {}
         self._failed: set[str] = set()
+        # Those of ``_failed`` that are to be asked and did not attach.
+        self._unattached: set[str] = set()
         # The source tools their host withheld, by ``(server, tool)``, with the
         # manifest's reason: the enrichment's disclosure records them
         # (``analysis.disclosure.with_enrichment_asked``), not only the log.
@@ -88,7 +96,9 @@ class ServerToolCaller:
         lifts here. A tool whose listing requires an argument other than the
         indicator's is left out too: it cannot be asked with the indicator
         alone. The server is attached first, so what is read of its listing on
-        a first attach is read here too.
+        a first attach is read here too. One that is off or no reputation server
+        has none; one that did not attach raises :class:`ServerNotAttachedError`,
+        which the asker reads as a source that did not answer.
         """
         from malspark.core.reputation import INDICATOR_LOOKUP_KINDS
         from malspark.core.served_declarations import derived
@@ -96,6 +106,8 @@ class ServerToolCaller:
 
         handle = await self._handle(server)
         if handle is None:
+            if server in self._unattached:
+                raise ServerNotAttachedError(server)
             return []
         held = self._tools_in_force(server)
         if tool:
@@ -145,6 +157,7 @@ class ServerToolCaller:
         except Exception as exc:  # noqa: BLE001 — a server that will not attach is no answer
             logger.warning("enrich: a source's server did not attach (%s).", type(exc).__name__)
             self._failed.add(server)
+            self._unattached.add(server)
             return None
         self._handles[server] = handle
         return handle
@@ -153,12 +166,16 @@ class ServerToolCaller:
         """Why the host withholds ``tool``, recorded for the disclosure; ``None`` when it does not.
 
         Asked before a question is told (``SourceAsker._ask_server``), so a
-        withheld source shows only as withheld, never as asked.
+        withheld source shows only as withheld, never as asked. The tools of a
+        server that is on without the reputation role are withheld here.
         """
         handle = await self._handle(server)
-        if handle is None:
-            return None
-        reason = handle.withheld_reason(tool)
+        cfg = self._config(server)
+        reason: Any = None
+        if handle is not None:
+            reason = handle.withheld_reason(tool)
+        elif cfg is not None and cfg.enabled and REPUTATION_ROLE not in (cfg.roles or []):
+            reason = NO_REPUTATION_ROLE
         if reason:
             self._withheld[(server, tool)] = reason
         return str(reason) if reason else None

@@ -87,8 +87,10 @@ from malspark.core.reputation import (
     HASH_ARGUMENT,
     INDICATOR_ROLE_WORDS,
     NETWORK_INDICATOR_ARGUMENTS,
+    NOT_INDICATOR_TYPES,
     REPUTATION_ROLE,
     SHAPE_READER,
+    names_a_property,
 )
 from malspark.core.tool_declarations import (
     EXECUTES_NO,
@@ -264,11 +266,16 @@ def _plain(value: Any) -> Mapping[str, Any]:
     return {}
 
 
-def _tokens(name: str) -> frozenset[str]:
-    """A name's words: NFKC-normalised (a full-width ``ｐａｔｈ`` is ``path``), split at
-    ``_``, ``-`` and spaces, camelCase split, lowercased."""
+def _words(name: str) -> tuple[str, ...]:
+    """A name's words in order: NFKC-normalised (a full-width ``ｐａｔｈ`` is ``path``), split
+    at ``_``, ``-`` and spaces, camelCase split, lowercased."""
     spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", unicodedata.normalize("NFKC", name))
-    return frozenset(part for part in re.split(r"[_\-\s]+", spaced.lower()) if part)
+    return tuple(part for part in re.split(r"[_\-\s]+", spaced.lower()) if part)
+
+
+def _tokens(name: str) -> frozenset[str]:
+    """The words of :func:`_words`, as a set."""
+    return frozenset(_words(name))
 
 
 def _declares_itself(definition: Any) -> bool:
@@ -811,17 +818,34 @@ def _takes_path(name: str, prop: Mapping[str, Any]) -> bool:
     return bool(tokens & _FILE_WORDS) and tokens <= _FILE_NAME_WORDS
 
 
+def _takes_no_indicator(name: str, prop: Mapping[str, Any]) -> bool:
+    """Whether an argument takes something about an indicator, never the indicator itself.
+
+    Its schema types it a number or a flag, or lists the values it may take;
+    or its name says a property (``hash_type``, ``domain_age_days``).
+    """
+    kinds = prop.get("type")
+    held = {str(kind).lower() for kind in (kinds if isinstance(kinds, list) else [kinds]) if kind}
+    if held and held - {"null"} <= NOT_INDICATOR_TYPES:
+        return True
+    return "enum" in prop or "const" in prop or names_a_property(_words(name))
+
+
 def _roles(input_schema: Any) -> tuple[dict[str, str], tuple[str, ...]]:
     """Each indicator role an argument is read as, ``{role: argument}``, and those required.
 
-    The first argument of each role, a required one before an optional one;
-    an argument is read as one role at most, the hash first.
+    The first argument of each role, a required one before an optional one and
+    one named by the role's word alone before the others; an argument is read
+    as one role at most, the hash first, and one that takes something about an
+    indicator (:func:`_takes_no_indicator`) as none.
     """
     props = _properties(input_schema)
     raw = input_schema.get("required") if isinstance(input_schema, Mapping) else None
     required = tuple(n for n in (raw if isinstance(raw, list) else []) if isinstance(n, str))
     found: dict[str, str] = {}
-    for name in sorted(props, key=lambda n: n not in required):
+    for name in sorted(props, key=lambda n: (n not in required, len(_tokens(n)) != 1)):
+        if _takes_no_indicator(name, props[name]):
+            continue
         if _is_hash(name) and not _takes_path(name, props[name]):
             found.setdefault(HASH_ARGUMENT, name)
             continue

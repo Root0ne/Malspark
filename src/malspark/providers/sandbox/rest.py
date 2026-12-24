@@ -17,6 +17,7 @@ to what remains of the budget, and the interval backs off 1.5x to 60 s.
 
 from __future__ import annotations
 
+import json
 import time
 from contextlib import suppress
 from pathlib import Path
@@ -37,12 +38,15 @@ from malspark.providers.sandbox.triage import (
     _parse_retry_after,
     _safe_path_component,
     fetch_artefact,
+    fetch_report,
     poll_deadline_error,
     poll_failure,
+    status_failure,
     stop_if_cancelled,
+    url_path_segment,
     wait_after_poll_failure,
 )
-from malspark.providers.submission import mask_submitted, reraise_masked
+from malspark.providers.submission import mask_submitted, reraise_masked, without_token
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -207,27 +211,32 @@ class RestSandboxProvider(SandboxProvider):
         that body is truncated and folded into a ``ProviderError`` message
         below, which can reach a log. Never let the secret ride along.
         """
-        redacted = text
-        token = self._cfg.auth.token.get_secret_value()
-        if token:
-            scheme = self._cfg.auth.scheme.strip()
-            header_value = f"{scheme} {token}".strip() if scheme else token
-            # The full header value first (it contains the token), then any
-            # bare occurrence of the token left over, so neither survives.
-            redacted = redacted.replace(header_value, "***").replace(token, "***")
-        return redacted
+        return without_token(
+            text, self._cfg.auth.token.get_secret_value(), self._cfg.auth.scheme.strip()
+        )
 
     def _raise_for_status(
         self, response: httpx.Response, operation: str, arguments: str = ""
     ) -> None:
         if response.status_code >= 400:
-            # The submitted arguments are withheld from the whole body first, so
-            # no part of them survives as the start of a cut one.
-            body = self._redact(mask_submitted(response.text, arguments)[:200])
+            body = self._quoted(response.text, arguments)
             raise ProviderError(f"Sandbox {operation} failed (HTTP {response.status_code}): {body}")
 
-    def _select_one(self, expression: str, payload: Any, what: str) -> str:
-        """One scalar out of a response, or a failure that names the path."""
+    def _quoted(self, text: str, arguments: str = "") -> str:
+        """The head of an answer's text as a failure quotes it.
+
+        The credential and the submitted arguments are withheld from the whole
+        text before it is cut, so no part of either survives as the start of a
+        cut one.
+        """
+        return self._redact(mask_submitted(text, arguments))[:200]
+
+    def _select_one(self, expression: str, payload: Any, what: str, arguments: str = "") -> str:
+        """One scalar out of a response, or a failure that names the path.
+
+        A null or an empty text is no value: the failure quotes the answer,
+        where a sandbox that refused says why.
+        """
         import jsonpath_rfc9535
 
         try:
@@ -237,6 +246,9 @@ class RestSandboxProvider(SandboxProvider):
         if not found:
             raise ProviderError(f"{what}: {expression!r} matched nothing in the response")
         value = found[0]
+        if value is None or (isinstance(value, str) and not value.strip()):
+            said = self._quoted(json.dumps(payload, ensure_ascii=False, default=str), arguments)
+            raise ProviderError(f"{what}: {expression!r} holds no value in the response: {said}")
         if isinstance(value, (dict, list)):
             raise ProviderError(
                 f"{what}: {expression!r} matched a {type(value).__name__}, not a value"
@@ -290,7 +302,9 @@ class RestSandboxProvider(SandboxProvider):
                 self._cfg.submit.method, self._cfg.submit.path, files=files
             )
             self._raise_for_status(response, "submit", arguments)
-            return self._select_one(self._cfg.submit.task_id_path, response.json(), "task id")
+            return self._select_one(
+                self._cfg.submit.task_id_path, response.json(), "task id", arguments
+            )
         except Exception as exc:  # noqa: BLE001 — re-raised, masked where it holds the arguments
             reraise_masked(exc, options)
 
@@ -306,11 +320,10 @@ class RestSandboxProvider(SandboxProvider):
         )
         deadline = self._now() + budget
         http = self._get_http()
-        # The task id came back from the sandbox's own submit response; it is
-        # interpolated into a URL path here exactly as it is into a filename
-        # in ``fetch_pcap``, so it gets the same guard against a server that
-        # hands back a path-traversal payload instead of an opaque id.
-        url = _fill_task_id(self._cfg.status.path, _safe_path_component(str(task_id)))
+        # The task id came back from the sandbox's own submit response and is
+        # sent as that id: encoded as one path segment, so a payload shaped
+        # like a path traversal stays inside it.
+        url = _fill_task_id(self._cfg.status.path, url_path_segment(str(task_id)))
         done = {v.lower() for v in self._cfg.status.done_values}
         failed = {v.lower() for v in self._cfg.status.failed_values}
         what = f"Sandbox task {task_id}"
@@ -398,13 +411,28 @@ class RestSandboxProvider(SandboxProvider):
         # body a sandbox legitimately sends by the hundreds of megabytes, and
         # this is the only place the size of the answer is the remote end's
         # choice alone.
-        with self._get_http().stream(
-            "GET", _fill_task_id(self._cfg.report.path, _safe_path_component(str(task_id)))
-        ) as response:
-            if response.status_code >= 400:
-                response.read()
-                self._raise_for_status(response, "report fetch")
-            body = read_capped(response, what="The sandbox report")
+        http = self._get_http()
+        url = _fill_task_id(self._cfg.report.path, url_path_segment(str(task_id)))
+
+        def once() -> bytes:
+            with http.stream("GET", url) as response:
+                if response.status_code >= 400:
+                    response.read()
+                    failure = status_failure(response)
+                    try:
+                        self._raise_for_status(response, "report fetch")
+                    except ProviderError as exc:
+                        failure.error = exc
+                    raise failure
+                return read_capped(response, what="The sandbox report")
+
+        body: bytes = fetch_report(
+            once,
+            what=f"Sandbox task {task_id}",
+            sleep=self._sleep,
+            interval=float(self._cfg.poll_interval_seconds),
+            client=http,
+        )
         from malspark.core.safe_json import loads
 
         try:
@@ -467,7 +495,7 @@ class RestSandboxProvider(SandboxProvider):
         dest.mkdir(parents=True, exist_ok=True)
         safe = _safe_path_component(str(task_id))
         out = dest / f"rest_{safe}.pcap"
-        url = _fill_task_id(self._cfg.report.pcap_path, safe)
+        url = _fill_task_id(self._cfg.report.pcap_path, url_path_segment(str(task_id)))
         http = self._get_http()
 
         def keep(response: httpx.Response) -> bool:
