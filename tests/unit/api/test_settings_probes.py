@@ -1131,8 +1131,16 @@ async def test_rest_probe_reports_a_connection_error_legibly(monkeypatch):
 @pytest.mark.parametrize(
     ("path", "asked"),
     [
-        ("@elsewhere.example.test/{task_id}", []),
-        (".elsewhere.example.test/{task_id}", []),
+        (
+            "@elsewhere.example.test/{task_id}",
+            ["https://xyz.example/@elsewhere.example.test/probe"],
+        ),
+        (
+            ".elsewhere.example.test/{task_id}",
+            ["https://xyz.example/.elsewhere.example.test/probe"],
+        ),
+        ("https://elsewhere.example.test/{task_id}", []),
+        ("{task_id}://elsewhere.example.test/x", []),
         ("/samples/{task_id}", ["https://xyz.example/samples/probe"]),
     ],
 )

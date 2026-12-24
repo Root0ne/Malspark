@@ -45,14 +45,17 @@ def split_key(key: str) -> tuple[str, str]:
 
 
 def nest(flat: Mapping[str, Any]) -> dict[str, Any]:
+    """Dotted keys -> nested mapping. A key inside a value goes into a copy of that value."""
     out: dict[str, Any] = {}
     for key, value in flat.items():
         cursor = out
         parts = key.split(".")
         for part in parts[:-1]:
-            cursor = cursor.setdefault(part, {})
-            if not isinstance(cursor, dict):
+            inner = cursor.get(part, {})
+            if not isinstance(inner, dict):
                 raise ValueError(f"{key!r} descends into a non-mapping at {part!r}")
+            cursor[part] = dict(inner)
+            cursor = cursor[part]
         cursor[parts[-1]] = value
     return out
 

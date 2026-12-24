@@ -9,6 +9,7 @@
   variable named after a host may well hold a credential.
 * An address two HTTP clients may read differently is refused before anything is sent.
   Only a field a request goes to is held to that, and only such a field is in the row.
+* A test takes the setting keys a save takes; any other is refused before anything starts.
 * A test that sent something leaves a row, whatever the staged entry looks like.
 * What a failed test answers with carries no credential.
 """
@@ -17,6 +18,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Iterator
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -34,6 +36,12 @@ from app.services.settings_probes import ProbeResult
 from app.services.store_text import holds_refused
 from malspark.core.previous_name import PREVIOUS_NAME
 from tests.credential_shapes import lowercase_body, password
+from tests.unit._plugin_doubles import (
+    FakePoint,
+    installed_plugins,
+    llm_with_block,
+    withdraw_every_plugin,
+)
 
 SERVERS = "core.mcp.servers"
 SECRET = lowercase_body(40)
@@ -523,3 +531,80 @@ async def test_a_failed_test_answers_without_the_credential(
     assert answer.ok is False
     assert "RuntimeError" in answer.detail and "tool.example.test" in answer.detail
     assert secret not in answer.detail
+
+
+UNKNOWN = [
+    ("core.mcp.servers.old.command", "/bin/other"),
+    ("core.mcp.servers.x", {"command": "/bin/other"}),
+    ("core.mcp", {"servers": {"old": {"command": "/bin/other"}}}),
+    ("core.static", {"r2": {"binary_path": "/bin/other"}}),
+    ("core.static.r2", {"binary_path": "/bin/other"}),
+    ("core.no_such_setting", 1),
+    ("mcp.servers", {}),
+]
+
+
+@pytest.mark.parametrize(("key", "value"), UNKNOWN)
+@pytest.mark.parametrize("route", ["mcp?server=tool", "agent?name=static", "r2", "llm"])
+def test_a_key_a_save_would_not_know_is_refused_before_anything_starts(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, route: str, key: str, value: Any
+) -> None:
+    from app.services import plugins
+    from app.services.settings_service import SettingsService, SettingsValidationError
+
+    asked, loaded = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(settings_module, "run_agent_probe", asked)
+    monkeypatch.setattr(plugins, "load_in_background", loaded)
+    answer = world.client.post(f"/api/v1/settings/test/{route}", json={"values": {key: value}})
+    assert answer.status_code == 200, answer.text
+    with pytest.raises(SettingsValidationError) as refused:
+        SettingsService(MagicMock()).check_keys({key: value}, STORED)
+    said = answer.json()
+    assert said["ok"] is False and said["detail"] == f"{key}: {refused.value.errors[key]}"
+    assert world.probed == []
+    asked.assert_not_called()
+    loaded.assert_not_called()
+    (row,) = world.rows
+    assert row["ok"] is False and row["staged"] == [key]
+
+
+def test_a_key_that_moved_is_tested_as_the_one_that_holds_it_now() -> None:
+    staged = settings_probes.staged_as_stored(
+        {"core.memory.qdrant_url": "https://elsewhere.example.test"}, {}
+    )
+    assert staged == {"core.memory.qdrant.url": "https://elsewhere.example.test"}
+
+
+@pytest.fixture
+def plugin(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakePoint]:
+    point = FakePoint("acme_llm", llm_with_block("acme_llm"))
+    installed_plugins(monkeypatch)["llm"].append(point)
+    yield point
+    withdraw_every_plugin()
+
+
+@pytest.mark.parametrize("route", ["mcp?server=tool", "agent?name=static", "llm"])
+def test_a_listed_plugin_s_block_is_read_with_its_model_as_a_save_reads_it(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, plugin: FakePoint, route: str
+) -> None:
+    key = "core.llm.acme_llm.expert_model"
+    asked = AsyncMock(return_value=ProbeResult(True, 1, "ok"))
+    monkeypatch.setattr(settings_module, "run_agent_probe", asked)
+
+    def _ask() -> dict[str, Any]:
+        path = f"/api/v1/settings/test/{route}"
+        return world.client.post(path, json={"values": {key: "acme-xl"}}).json()
+
+    said = _ask()
+    assert said["ok"] is False and "belongs to plugin llm:acme_llm" in said["detail"]
+    assert plugin.loads == 0
+    monkeypatch.setattr(
+        settings_module.SettingsService,
+        "load_overrides",
+        AsyncMock(return_value={"core.plugins.allowed": ["llm:acme_llm"]}),
+    )
+    assert _ask()["ok"] is True
+    assert plugin.loads == 1
+    # Clearing a key of an installed plugin's block needs no model.
+    withdraw_every_plugin()
+    assert settings_probes.staged_as_stored({key: None}, {}) == {key: None}

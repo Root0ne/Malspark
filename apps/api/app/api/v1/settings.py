@@ -1080,10 +1080,15 @@ async def import_values(
     )
 
 
-def _staged(
+async def _staged(
     values: dict[str, Any], stored: dict[str, Any], *, server: str | None = None
 ) -> tuple[dict[str, Any], ProbeResponse | None]:
-    """The staged values as the test reads them, or the test's answer where it cannot run."""
+    """The staged values as the test reads them, or the test's answer where it cannot run.
+
+    An allowed plugin whose own block they write is loaded first, to read it with its
+    model as a save does, so the caller ends its read transaction before this.
+    """
+    await load_written_blocks(values, stored.get(ALLOW_LIST_KEY))
     try:
         return staged_as_stored(values, stored, server=server), None
     except SettingsValidationError as exc:
@@ -1214,7 +1219,7 @@ async def test_mcp_server(
     await end_read_transaction(db)
     from malspark.core.served_declarations import snapshot_served
 
-    staged, refused = _staged(body.values, stored, server=server)
+    staged, refused = await _staged(body.values, stored, server=server)
     # What this process held for the server before the test lists it.
     before = snapshot_served(f"mcp:{server}")
     response = refused or await _probe_response(
@@ -1378,10 +1383,10 @@ async def test_agent(
     nothing has ever answered for.
     """
     stored = await SettingsService(db).load_overrides()
-    staged, refused = _staged(body.values, stored)
-    # The definition is resolved; the call to the model is not this
+    # The stored values are read; the call to the model is not this
     # transaction's business and may take the whole probe budget.
     await end_read_transaction(db)
+    staged, refused = await _staged(body.values, stored)
     # The allowed model, static and sandbox plugins this agent runs on run
     # their own code here: those alone, loaded off the event loop, waited for
     # at most a connection test's budget.
@@ -1415,12 +1420,12 @@ async def test_probe(
     db: AsyncSession = Depends(get_db),
 ) -> ProbeResponse:
     stored = await SettingsService(db).load_overrides()
-    staged, refused = _staged(body.values, stored)
-    if not known_probe(probe, with_staged_sources(stored, staged)):
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"unknown probe: {probe}")
     # An LLM probe is allowed five minutes at a third-party endpoint; the read
     # that prepared it ends here rather than waiting for the answer.
     await end_read_transaction(db)
+    staged, refused = await _staged(body.values, stored)
+    if not known_probe(probe, with_staged_sources(stored, staged)):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"unknown probe: {probe}")
     response = refused or await _probe_response(run_probe(probe, staged, stored))
     if probe == "llm":
         await _write_down_what_was_reached(db, (response.details or {}).get("completions") or [])

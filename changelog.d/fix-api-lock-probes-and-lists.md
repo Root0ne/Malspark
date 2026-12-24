@@ -16,16 +16,18 @@
 - **A live feed that lost Redis closes its sockets** (code 1013), so the console
   connects again and is sent what it missed, where it used to stay open and silent.
 - **A connection test runs on the stored values behind the masks**, never sends a
-  mask as a credential, and shows no credential in its error text. Its audit row
-  is written whatever was staged, and names every address and command the test was
-  pointed at that is not the stored one, and every environment variable a server was
-  given another value for: by name, and by its host where the value is one.
+  mask as a credential, and shows no credential in its error text. A key a save would
+  refuse as unknown is refused before anything starts. Its audit row is written whatever
+  was staged, and names every address and command the staged values hold that is not the
+  stored one, and every environment variable a server was given another value for: by
+  name, and by its host where the value is one.
 - **A connection test refuses an address HTTP clients may read differently** (one that
   cannot be parsed, or holds a backslash, white space or a control character) before
   it sends the stored credential.
 - **A path of the REST sandbox no longer changes the host.** A status, report or
-  capture path that would send the credential to another host than the base URL's is
-  refused by the connection test and the job, with the setting's name; so is a submit
-  path, unless it is a whole address of its own. The test now asks the address a job
+  capture path that is a whole address with another scheme, host or port than the base
+  URL's, as written or once the task id is filled in, is refused by the connection test
+  and the job, with the setting's name. A submit path may be a whole address of its own,
+  without the task id in its scheme or host. The test now asks the address a job
   polls where the path has no leading `/`.
 - **The job, sample and report lists read only the columns they show.**

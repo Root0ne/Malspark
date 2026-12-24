@@ -27,6 +27,7 @@ from malspark.core.config import MCPServerConfig, builtin_env_allow
 from malspark.core.logger import logger
 from malspark.core.model_assignments import endpoint_for, endpoint_label
 from malspark.core.plugins import ALLOW_LIST_KEY, PLUGIN_GROUPS
+from malspark.core.settings_annotations import read_as_current
 from malspark.core.settings_catalog import names_a_credential_value
 from malspark.core.settings_overrides import build_settings, redact_url, split_key
 from malspark.core.tool_declarations import SANDBOX_ROLE
@@ -987,13 +988,17 @@ def staged_as_stored(
     with nothing stored behind it is dropped where a save drops it (an ``env``
     value, a server's token, an entry's own key, a secret setting) and refused
     elsewhere (``SettingsValidationError``, naming the field), and so is an address
-    HTTP clients may read differently. ``server`` keeps only that entry of a staged
-    tool-server map: a test of one server is not refused for another's.
+    HTTP clients may read differently. A key is read as a save reads it too: a moved
+    one as the key that holds it now, and one a save does not know is refused in the
+    same words, before anything else is read. ``server`` keeps only that entry of a
+    staged tool-server map: a test of one server is not refused for another's.
     """
     from app.services.server_map import _keep_masked_env
     from app.services.settings_service import NESTED_SECRET_MAPS, unmasked_changes
 
+    values = read_as_current(values)
     index = catalog_index()
+    _refuse_unknown_keys(values, stored, index)
     current = stored
     staged: dict[str, Any] = {}
     for key, value in values.items():
@@ -1025,6 +1030,28 @@ def staged_as_stored(
             }
     _refuse_unreadable_addresses(staged)
     return staged
+
+
+def _refuse_unknown_keys(
+    values: dict[str, Any], stored: dict[str, Any], index: dict[str, Any]
+) -> None:
+    """Refuse the staged keys a save would refuse as unknown (``SettingsService.save``)."""
+    from app.services.settings_service import (
+        SettingsValidationError,
+        cleared_plugin_block_keys,
+        merged_allow_list,
+        unknown_key_reason,
+    )
+
+    known = {*index, *cleared_plugin_block_keys(values, index)}
+    leaves = merged_allow_list(values, stored)
+    refused = {
+        key: unknown_key_reason(key, stored.get(ALLOW_LIST_KEY), leaves=leaves)
+        for key in values
+        if key not in known
+    }
+    if refused:
+        raise SettingsValidationError(refused)
 
 
 def _refuse_unreadable_addresses(staged: dict[str, Any]) -> None:

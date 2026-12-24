@@ -17,7 +17,6 @@ to what remains of the budget, and the interval backs off 1.5x to 60 s.
 
 from __future__ import annotations
 
-import re
 import time
 from contextlib import suppress
 from pathlib import Path
@@ -89,29 +88,29 @@ def _validate_task_id_template(label: str, template: str) -> None:
         )
 
 
-# A path written without its leading ``/`` (``v2/samples``, ``{task_id}``), up to
-# its first ``/``: the client puts one before it, so it stands under the base URL.
-_PLAIN_START = re.compile(r"[\w{%~-][^@:\\]*")
+def _named_host(address: str) -> tuple[str, bytes] | None:
+    """The scheme, and the host with its port, ``address`` names; ``None`` for a path.
+
+    Read as the client reads it: it sends a request elsewhere than under its base
+    URL only for an address with a scheme and a host. A host that is none (``[``)
+    raises ``ValueError``.
+    """
+    url = httpx.URL(address)
+    if not url.is_absolute_url:
+        return None
+    if not urlsplit(address).hostname:
+        raise ValueError("the address names no host")
+    return url.scheme, url.netloc
 
 
-def _whole_address(path: str) -> bool:
-    """Whether the client sends a request for ``path`` to a host ``path`` itself names."""
+def _keeps_the_host(label: str, base_url: str, path: str) -> bool:
+    """Whether ``path`` names no other host than the base URL's, whatever its task id is."""
     try:
-        return httpx.URL(path).is_absolute_url and bool(urlsplit(path).hostname)
-    except (ValueError, httpx.InvalidURL):
-        return False
-
-
-def _keeps_the_host(base_url: str, path: str) -> bool:
-    """Whether ``path`` stays on the base URL's host, read as an address and as its end."""
-    try:
-        base, named = httpx.URL(base_url), httpx.URL(path)
-        if named.is_absolute_url:
-            return (named.scheme, named.netloc) == (base.scheme, base.netloc)
-        if _PLAIN_START.fullmatch(re.split(r"[/?#]", path, maxsplit=1)[0]):
-            return True
-        joined = urlsplit(base_url.rstrip("/") + path)
-        return joined.netloc == urlsplit(base_url).netloc
+        own, named = _named_host(base_url), _named_host(path)
+        # Any letter makes an address of a path whose scheme holds the task id.
+        if _named_host(_fill_task_id(path, "a")) != named:
+            return False
+        return named is None or label == "submit.path" or named == own
     except (ValueError, httpx.InvalidURL):
         return False
 
@@ -122,13 +121,13 @@ def _validate_path_host(label: str, base_url: str, path: str) -> None:
     ``submit.path`` alone may be a whole address: the host the sample goes to
     is then its own, which the run records (``submission_address``).
     """
-    if _keeps_the_host(base_url, path) or (label == "submit.path" and _whole_address(path)):
+    if _keeps_the_host(label, base_url, path):
         return
     from malspark.providers.errors import ProviderConfigurationError
 
     raise ProviderConfigurationError(
-        f"sandbox.rest.{label} leaves the host of sandbox.rest.base_url: write a path "
-        "that starts with /"
+        f"sandbox.rest.{label} names another host than sandbox.rest.base_url, or cannot be "
+        "read as a path: write a path that starts with /"
     )
 
 
