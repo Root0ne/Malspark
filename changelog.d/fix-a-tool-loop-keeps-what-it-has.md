@@ -1,0 +1,11 @@
+### Changed
+
+- **A repeated tool call runs again unless nothing can have changed.** An identical call is pointed to its earlier answer only when that answer was settled, the tool is known to read only, and no call that may change something ran on the same server since. A pending answer is always asked for again: one whose status is neither a word of completion nor a number, whose progress is below 100, or that says in a short text that the work goes on. In doubt an answer is taken as pending; a failure is pending only when it says to wait or to try again. After three unchanged answers in a row the model is told so, as a fact. A loop that only gets the same finished answers from tools known to change nothing ends after eight more of them, counted from the third equal one. Any other tool, or a pending answer, ends it only when one call has given 32 equal answers in a row and at least as long has passed since the first of them as the longest wait set for a sandbox's result, 900 seconds by default. Both are safety limits: the model is told before the last one, and any new answer starts the counts again.
+
+### Fixed
+
+- **A finished answer is kept when a limit is reached.** An answer that arrives as the time, step or spend limit is reached ends its loop as an answer: its cost is recorded and no limit is reported as having stopped the agent. Text beside a tool call is still a preamble, not an answer.
+- **An argument a tool's schema does not name is said.** The model is told which argument was not sent and what the schema names, and the entry keeps the arguments as the model wrote them; the console says so beside the entry. A tool whose schema takes further arguments, names none, or states them in alternatives or by pattern is sent what the model wrote.
+- **The record tells a stopped call from one that never ran.** A call stopped before it answered is filed as a failed call, and an agent's note counts the two apart.
+- **One very large answer no longer costs an agent the earlier ones.** When the closing turn has to fit a budget, a tool call larger than the room is left out by itself and the ones before it are kept where they fit.
+- **A call whose argument is its parameter's own name is asked about once.** The same call made again runs, since a sample may hold that word.

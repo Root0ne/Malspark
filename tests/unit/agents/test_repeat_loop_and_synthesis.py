@@ -26,6 +26,7 @@ from malspark.agents.base_agent import (
     synthesis_budget_chars,
 )
 from malspark.agents.evidence_recorder import RepeatGuard
+from malspark.agents.tool_pinning import READ_ONLY_METADATA_KEY
 from malspark.core.config import Settings
 from malspark.llm.context_window import CHARS_PER_TOKEN, DECLARED, ContextBudget, WindowFact
 
@@ -81,7 +82,12 @@ class TestTheGuardEndsTheLoop:
             return "PE32 executable, 3 sections"
 
         return StructuredTool.from_function(
-            func=_run, name=name, description=name, args_schema=_Args, infer_schema=False
+            func=_run,
+            name=name,
+            description=name,
+            args_schema=_Args,
+            infer_schema=False,
+            metadata={READ_ONLY_METADATA_KEY: True},
         )
 
     def _wrapped(self, guard: RepeatGuard, calls: list[str], *names: str) -> list[Any]:
@@ -174,15 +180,15 @@ class TestTheGuardEndsTheLoop:
         guard = RepeatGuard()
         first = {"path": "/tmp/s.bin", "offset": 0, "limit": 100}
 
-        guard.note("strings", first, "ev_0001")
-        guard.note("strings", dict(reversed(list(first.items()))), "ev_0002")
+        guard.note("strings", first, "ev_0001", text="MZ", settled=True, mark=1)
+        again = dict(reversed(list(first.items())))
+        guard.note("strings", again, "ev_0002", text="MZ", settled=True, mark=1)
 
-        assert guard.answered_by("strings", {"limit": 100, "offset": 0, "path": "/tmp/s.bin"}) == (
-            "ev_0001"
-        )
-        assert guard.answered_by("strings", {**first, "offset": 100}) is None
-        assert guard.answered_by("strings", {**first, "limit": 50}) is None
-        assert guard.answered_by("pe_info", first) is None
+        same = {"limit": 100, "offset": 0, "path": "/tmp/s.bin"}
+        assert guard.answered_by("strings", same, 1) == "ev_0001"
+        assert guard.answered_by("strings", {**first, "offset": 100}, 1) is None
+        assert guard.answered_by("strings", {**first, "limit": 50}, 1) is None
+        assert guard.answered_by("pe_info", first, 1) is None
 
     def test_a_refusal_names_the_ledger_id_and_how_to_page(self) -> None:
         guard = RepeatGuard()
@@ -226,9 +232,9 @@ class TestTheGuardEndsTheLoop:
         tool.invoke(args)
         assert guard.ending_the_loop() is True
 
-    def test_a_repeated_call_that_raises_counts_the_same(self) -> None:
-        """An unreachable server or a path the sidecar will never read throws
-        on the same arguments every time, which is the case the guard is for."""
+    def test_a_repeated_call_that_raises_runs_each_time_and_ends_as_a_stall(self) -> None:
+        """An unreachable server may answer the next time, so the call always
+        runs; one that throws the same on the same arguments is a stall."""
         from langchain_core.tools import StructuredTool
         from pydantic import BaseModel
 
@@ -242,7 +248,12 @@ class TestTheGuardEndsTheLoop:
             raise ConnectionError("sidecar is not listening")
 
         broken = StructuredTool.from_function(
-            func=_run, name="pe_info", description="pe_info", args_schema=_Args, infer_schema=False
+            func=_run,
+            name="pe_info",
+            description="pe_info",
+            args_schema=_Args,
+            infer_schema=False,
+            metadata={READ_ONLY_METADATA_KEY: True},
         )
         guard = RepeatGuard()
         tool = record_tools([broken], EvidenceRecorder("static", counter=EvidenceCounter()), guard)[
@@ -252,12 +263,14 @@ class TestTheGuardEndsTheLoop:
 
         answers = [tool.invoke(args) for _ in range(RepeatGuard.ENDS_AT + 2)]
 
-        assert "tool call failed" in answers[0]
-        assert "A third will not be run" in answers[1]
+        assert all("tool call failed" in answer for answer in answers), "each one ran"
         assert "failed the same way before, in [ev_0001]" in answers[1]
+        assert "will not be run" not in answers[1], "it will be"
         assert "the answer above" not in answers[1], "what is above is a failure"
-        assert "it failed, in [ev_0001]" in answers[2]
-        assert (guard.refused_repeats, guard.ending_the_loop()) == (RepeatGuard.ENDS_AT, True)
+        assert "the same answer 3 times in a row, the first in [ev_0001]" in answers[2]
+        assert "ends this analysis" in answers[-2]
+        assert (guard.refused_repeats, guard.stalled) == (0, RepeatGuard.ENDS_AT)
+        assert guard.ending_the_loop() is True
 
     def test_the_analyst_loop_ends_and_synthesises_on_it(self) -> None:
         """The wiring: the stream is broken and the salvage is the same one a
@@ -562,7 +575,12 @@ class TestTheLoopStopsMidStream:
             return "PE32 executable, 3 sections"
 
         tool = StructuredTool.from_function(
-            func=_run, name="pe_info", description="pe", args_schema=_Args, infer_schema=False
+            func=_run,
+            name="pe_info",
+            description="pe",
+            args_schema=_Args,
+            infer_schema=False,
+            metadata={READ_ONLY_METADATA_KEY: True},
         )
 
         llm = MagicMock()

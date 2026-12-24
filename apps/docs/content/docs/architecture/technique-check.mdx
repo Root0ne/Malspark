@@ -1283,8 +1283,8 @@ A later chunk is told what the earlier chunks already called. Each chunk is a
 new conversation, so its prompt opens with the earlier chunks' tool calls,
 every one, as `tool(args) → ev_id` lines with the headline of what each
 returned, a failed call marked, and its loop's repeat guard is seeded with them
-(`seeded_repeat_guard`): an identical call is not run and is answered with the
-result that entry recorded, stamped with its id and a sentence saying it came
+(`seeded_repeat_guard`): an identical call whose answer was settled is not run and
+is answered with the result that entry recorded, stamped with its id and a sentence saying it came
 from an earlier chunk (`earlier_chunk_answer`); an entry whose result the run
 did not keep whole (the byte budget blanked it) is served once more, as a
 failure is, and the block marks it so ("result not kept; may be made once
@@ -1294,26 +1294,61 @@ calls for 3 new entries and ended at its repeat stop. That first answer is not c
 the loop's repeat stop, since the model has not been told in this conversation;
 asking again after it counts as any repeat does. A failed earlier call is served
 once more, as any retry after a failure is. A replayed conversation keeps the
-seeds. A run's second chunk re-ran ten
+seeds, and a call that may change a server's state drops every seed made on
+that server, a chunk's included (`RepeatGuard.forget_seeds`). A run's second chunk re-ran ten
 decompiles the first had done.
 
+A call may be repeated as often as the model likes. From its third time on, an
+identical call (same tool and arguments as the guard's key writes them:
+arguments in any order, an address in either case of its `0x` spelling) is
+answered with a pointer to its last answer only where running it could tell
+nothing new (`RepeatGuard.answered_by`): the tool is known to be read-only (its
+server's hint or its declaration), its last answer is settled
+(`holds_a_settled_answer`), and no call that may change state, by any agent,
+ran on that server since. A pending answer, a failure, and a call of a tool
+nothing says is read-only run every time. An answer is pending when a status,
+state, phase or stage in it is neither a word of completion nor a number, when
+it gives a progress or a percentage below 100, or when it is a short text in
+words of waiting (`awaits_its_answer`). A percentage inside the items of a list,
+or beside a status that is a word of completion, is a share of something and is
+not read; a progress is read everywhere, but for one of at most 1 beside such a
+status. A status that is only a number leaves an answer unsettled, so its call
+runs again. In doubt an answer is pending, so a finished one that gives a word of
+its own as its status ("Status: malicious") is taken for a pending one: that
+costs another run, while the opposite mistake would leave the agent without its
+result. A failure is pending only when it says to wait or to try again; a status
+or a percentage in it says what went wrong. When a call that ran gives the same
+answer three times in a row, the model is told so as a fact, with the entry
+that holds the first of them (`unchanged_notice`). Each pointer names the
+ledger id that holds the answer and says how to read it again and page through
+it (`read_evidence` with that `evidence_id`, `offset` and `limit`).
+
 The repeat stop is a stall limit, not a cap on tool use
-(`RepeatGuard.ENDS_AT`, 8). Only a refused call counts toward it: one whose tool
-and arguments, as the guard's key writes them (arguments in any order, an
-address in either case of its `0x` spelling), are identical to a call already
-answered. A served second call never counts, and neither does a call that
-differs in any argument, a page (`offset`, `limit`) included. Each refusal
-names the ledger id that holds the answer and says how to read it again and
-page through it (`read_evidence` with that `evidence_id`, `offset` and
-`limit`), and the seventh says the next one ends the loop. Eight is a stall
-limit, not a measured optimum: it leaves room for several refused repeats before a useful distinct call, and ends a loop that keeps sending one
+(`RepeatGuard.ENDS_AT`, 8). Two things count toward it, each on its own: a call
+answered with a pointer, and a run of a tool known to change nothing that gave
+a third or later equal answer that is finished (`RepeatGuard.stalled`). The
+seventh says the next one ends the loop. Every other run, of a tool that may
+change something or that nothing is known of, or with an answer or a failure
+read as pending, may have done something each time or be waiting for its result.
+Such a call (tool and arguments) is counted by itself, and it ends the loop only
+when it gives its 32nd equal answer (`RepeatGuard.LONG_ENDS_AT`) and at least as
+long has passed since the first of them as the platform itself waits for a
+sandbox's result (the longest `timeout_seconds` of the sandbox settings, 900 s
+unless set otherwise). This is a safety limit for a loop nothing else would end:
+until then each call is made, and the loop never ends in the turn that first
+says the next equal answer ends it. Any new answer starts every count and wait
+again, a pending one whose text differs (a percentage that moves) included, and
+a call that differs in any argument, a page (`offset`, `limit`) included, never
+counts.
+Eight is a stall limit, not a measured optimum: it leaves room for several
+repeats before a useful distinct call, and ends a loop that keeps sending one
 identical call. A call outside a tool loop that reads the ledger
 (`ledger_reads`) ends at the same count of refused reads.
 
 Every call the repeat guard answers without running is filed in the ledger as
 a repeat of the entry that holds its answer (`EvidenceRecorder.record_repeat`):
-an earlier chunk's call answered from its entry, and a refused third identical
-call. The entry carries `repeated_of`, the note the model was handed in place
+an earlier chunk's call answered from its entry, and an identical call pointed
+at its last answer. The entry carries `repeated_of`, the note the model was handed in place
 of a result and a duration of 0 ms, and its `tool_call_started` and
 `tool_call_finished` events go out like any call's, the finish naming
 `repeated_of`. The model is never shown the repeat's own id: the answer it
@@ -1339,10 +1374,11 @@ fresh, once, and, for a call not known to be read-only (no read-only server
 hint or declaration), that the call runs again and repeats whatever it does.
 The identical call after it runs the tool and is filed as a call
 that ran, with no `repeated_of` (`RepeatGuard.takes_fresh_run`). It counts as
-a run, so the identical call after it is refused as after any second run and
-the refusals still end the loop; each call gets one fresh run per loop. The
+a run, so the identical call after it is answered as after any second run;
+each call gets one fresh run per loop. The
 rule reads no tool's name and holds for a tool nothing declares. A call no
-layer serves runs twice before its refusal and carries no such sentence.
+layer serves runs at least twice before a pointer answers it and carries no
+such sentence.
 
 A call another guard answers with no tool run (an argument that names its own
 parameter, a call made after the conversation's room ran out) is filed the

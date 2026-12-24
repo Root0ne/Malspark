@@ -350,10 +350,10 @@ export default function EvidencePanel({ jobId }: { jobId: string }) {
                                 {showAllArgs ? "Hide arguments" : "Show all arguments"}
                               </button>
                             )}
-                            {entry.args_repaired && entry.args_raw && (
+                            {entry.args_raw && (
                               <div>
                                 <h3 className={DETAIL_HEADING}>Arguments as the model wrote them</h3>
-                                {/* The literal text, kept raw on purpose: it is what was repaired. */}
+                                {/* The literal text, kept raw on purpose: it is what the call's arguments are read against. */}
                                 <pre className="overflow-x-auto whitespace-pre-wrap break-all rounded border border-border-light bg-bg-surface px-3 py-2 font-mono text-[11px] leading-5 text-text-secondary">
                                   {entry.args_raw}
                                 </pre>

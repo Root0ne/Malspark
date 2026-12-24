@@ -1416,10 +1416,14 @@ every agent's loop does (`loop_limits("judge")`): the `judge` entries of the
 maps, then the deployment's values.
 
 A loop with no limit ends when its model answers, or at one of the stops that
-are not a count: the repeat guard (a stall limit: eight refused calls, each
-identical in tool and arguments to one already answered; a served retry, the
-fresh run an answer served from an earlier entry allows, and a call that
-differs in any argument or page never count), the conversation's room (a tool answer that no longer fits the window),
+are not a count: the repeat guard (a stall limit: eight identical calls
+answered with a pointer to an answer nothing can have changed, eight runs of
+tools known to change nothing that gave a third or later equal, finished
+answer, or, for any other tool and for a pending answer, one call's 32nd equal
+answer once the longest `timeout_seconds` of the sandbox settings, 900 s by
+default, has passed since the first of them, each with no new answer between
+them; the fresh run an answer served from an earlier entry
+allows and a call that differs in any argument or page never count), the conversation's room (a tool answer that no longer fits the window),
 and the job's spend ceiling below. The job timeout below, when you set one, is
 the last resort. A loop with no time limit has no clock of its own. Every model request still has
 a whole-call deadline Malspark enforces itself: the request timeout sized in the
@@ -1498,7 +1502,10 @@ the `call_timeout_seconds` its server's block declares, or, where it declares
 none (every built-in), `core.mcp.breaker.default_call_timeout_seconds`; a timeout or a
 cancellation of such a call is not counted by the breaker; a call the client
 gives up on, or a job that ends, is cancelled at the server, which kills the
-tool's child process with its process group; and a second call of the same
+tool's child process with its process group (over HTTP the server notices the
+closed connection of the call, so a worker that is killed is noticed too; a
+host or a network that vanishes without closing it is not, and only
+`TOOL_TIMEOUT_SECONDS` bounds such a run); and a second call of the same
 run (the same tool, sample and arguments) joins the one already going instead
 of starting another child;
 `ANSWER_SHARE`, the share of the window one tool answer is sized from, stays a

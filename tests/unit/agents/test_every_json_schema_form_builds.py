@@ -656,8 +656,10 @@ class TestAReservedName:
 
 def test_the_ledger_records_cites_and_keys_a_call_by_what_was_sent() -> None:
     from malspark.agents.evidence_recorder import EvidenceRecorder, RepeatGuard, record_tools
+    from malspark.agents.tool_pinning import READ_ONLY_METADATA_KEY
 
     tool, session = _build(_named("class", {"type": "string"}))
+    tool.metadata = {**(tool.metadata or {}), READ_ONLY_METADATA_KEY: True}
     recorder = EvidenceRecorder("static")
     repeats = RepeatGuard()
     (recorded,) = record_tools([tool], recorder, repeats)
@@ -669,8 +671,8 @@ def test_the_ledger_records_cites_and_keys_a_call_by_what_was_sent() -> None:
     assert [entry.repeated_of for entry in recorder.entries] == [None, None, "ev_0001"]
     assert "[ev_0001]" in answers[2]
     # The repeat key is the server's name, never the field that held it.
-    assert repeats.answered_by("probe", arguments) == "ev_0001"
-    assert repeats.answered_by("probe", {"arg_class": "PE", "y": 1}) is None
+    assert repeats.repeat_of("probe", arguments) == "ev_0001"
+    assert repeats.repeat_of("probe", {"arg_class": "PE", "y": 1}) is None
 
 
 def test_the_null_rules_read_an_argument_written_by_its_field_name() -> None:

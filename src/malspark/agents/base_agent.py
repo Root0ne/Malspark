@@ -278,6 +278,39 @@ def is_the_graph_s_step_stop(message: Any) -> bool:
     )
 
 
+def is_a_finished_answer(message: Any) -> bool:
+    """Whether ``message`` is a model's own answer: text it wrote, and no tool asked for.
+
+    A loop whose conversation ends on one is over, and no stop has anything
+    left to stop. Text beside a tool call is a preamble to it, one that did not
+    parse included; an empty turn and the graph's step-limit sentence are no
+    answer.
+    """
+    return (
+        is_model_turn(message)
+        and not getattr(message, "tool_calls", None)
+        and not getattr(message, "invalid_tool_calls", None)
+        and bool(answer_text(getattr(message, "content", "")).strip())
+        and not is_the_graph_s_step_stop(message)
+    )
+
+
+def unrun_calls_note(unrun: int, stopped: int) -> str:
+    """What the record says of a loop's calls that nothing answered.
+
+    ``unrun`` counts them all; ``stopped`` is how many had started and were
+    stopped before they answered, which the ledger holds as failed calls.
+    """
+    stopped = max(0, min(stopped, unrun))
+    never = unrun - stopped
+    said = []
+    if never:
+        said.append(f"{never} tool call(s) of the last turn were not run")
+    if stopped:
+        said.append(f"{stopped} tool call(s) were stopped before they answered")
+    return " and ".join(said)
+
+
 # Bounds for the forced-synthesis salvage (see ``_force_final_synthesis``).
 #
 # Below this many seconds the salvage is skipped rather than attempted: a call
@@ -643,10 +676,12 @@ def _trim_for_synthesis(msgs: list, budget: int) -> list:
     Keeps the leading framing — the system prompt and the first human turn,
     which carry the task and the output format — and then drops whole units
     until the rest fits: assistant prose that called no tool goes before any
-    tool call does, and after that the oldest tool call goes with its results.
-    Late tool calls are the ones the model chose after reading the early ones,
-    so when evidence has to go, the oldest goes first — and a call never
-    outlives its result or the other way round.
+    tool call does, and after that the tool calls are read from the newest to
+    the oldest, each kept with its results where it fits in what is left. Late
+    tool calls are the ones the model chose after reading the early ones, so
+    they are placed first; one that is larger than the room costs itself and
+    not the ones before it. A call never outlives its result or the other way
+    round.
 
     The budget exists because of what long context costs *this* server, not for
     tidiness: on the hybrid recurrent model a ~39k-token conversation drove
@@ -680,13 +715,14 @@ def _trim_for_synthesis(msgs: list, budget: int) -> list:
         used -= _chars_of(unit, passback)
         units[index] = []
 
-    for index, unit in enumerate(units):
-        if used <= budget:
-            break
-        if not unit:
-            continue
-        used -= _chars_of(unit, passback)
-        units[index] = []
+    if used > budget:
+        room = budget - _chars_of(head, passback)
+        for index in range(len(units) - 1, -1, -1):
+            size = _chars_of(units[index], passback)
+            if size <= room:
+                room -= size
+            else:
+                units[index] = []
 
     return [*head, *[m for unit in units for m in unit]]
 
@@ -1151,12 +1187,14 @@ def _stored_answer_of(recorder: Any) -> Callable[[str], str | None]:
     A repeat's id reads the entry that holds its answer (``holder_of``).
     ``None`` for an id this loop did not file.
     """
+    from malspark.agents.tool_answer_clearing import ANSWER_NOT_KEPT
 
     def stored(entry_id: str) -> str | None:
         holder = recorder.holder_of(entry_id)
         for entry in reversed(list(recorder.entries)):
             if str(entry.id).lower() == str(holder).lower():
-                return str(entry.output or "")
+                output = str(entry.output or "")
+                return ANSWER_NOT_KEPT if not output and entry.truncated else output
         return None
 
     return stored
@@ -4873,13 +4911,16 @@ def turn_held_cap(binding: Any, llm: Any) -> int | None:
 # What a later chunk's prompt opens with: the calls the earlier chunks of the
 # same analysis made, each with the entry that holds its answer. Its loop
 # answers an identical call with the result that entry recorded
-# (``seeded_repeat_guard``).
+# (``seeded_repeat_guard``), where that answer is settled
+# (``settled_chunk_entries``) and until a call that may change its server's
+# state runs (``RepeatGuard.forget_seeds``).
 EARLIER_CHUNKS_HEAD = (
     "Earlier chunks of this same input were already analysed. These are the tool calls "
     "made there, each with the ledger entry that holds its result and the opening of "
     "what it returned. Cite those entries instead of making the same call again: an "
-    "identical call is not run again, and is answered with the result its entry "
-    "recorded. A call marked failed, or marked as one whose result was not kept, may be "
+    "identical call is answered with the result its entry recorded, unless that answer "
+    "was still pending or a call that may change its server's state has run since; then "
+    "it runs. A call marked failed, or marked as one whose result was not kept, may be "
     "made once more."
 )
 
@@ -4893,8 +4934,9 @@ EARLIER_CHUNKS_COMPACT_HEAD = (
     "(calls with the same arguments share a line, a range ev_0012\u2013ev_0015 being every "
     "entry from the first to the last); the room in this prompt does not hold what they "
     "returned. Cite those entries instead of making the same call again: an identical "
-    "call is not run again, and is answered with the result its entry recorded. A call "
-    "marked failed, or marked as one whose result was not kept, may be made once more."
+    "call is answered with the result its entry recorded, unless that answer was still "
+    "pending or a call that may change its server's state has run since; then it runs. A "
+    "call marked failed, or marked as one whose result was not kept, may be made once more."
 )
 
 # What a later chunk is told when its prompt has no room for either list: how
@@ -4903,23 +4945,23 @@ EARLIER_CHUNKS_COMPACT_HEAD = (
 # (``_prior_chunk_calls``).
 EARLIER_CALLS_NOT_LISTED = (
     "Earlier chunks of this same input made {count} tool call(s), held in ledger entries "
-    "{first} to {last}; this prompt has no room to list them. Each is answered from the "
-    "ledger: an identical call is not run again, and is answered with the result its "
-    "entry recorded."
+    "{first} to {last}; this prompt has no room to list them. An identical call is "
+    "answered with the result its entry recorded, unless that answer was still pending or "
+    "a call that may change its server's state has run since; then it runs."
 )
 
 # The count with the kind of work done: each tool and how often it was called.
 EARLIER_CALLS_BY_TOOL = (
     "Earlier chunks of this same input made {count} tool call(s) ({tools}), held in "
-    "ledger entries {first} to {last}; this prompt has no room to list them. Each is "
-    "answered from the ledger: an identical call is not run again, and is answered with "
-    "the result its entry recorded."
+    "ledger entries {first} to {last}; this prompt has no room to list them. An identical "
+    "call is answered with the result its entry recorded, unless that answer was still "
+    "pending or a call that may change its server's state has run since; then it runs."
 )
 
 # What stands for a call's arguments that no list in the prompt could hold.
 ARGUMENTS_HELD = (
     "arguments of {chars} characters, as in the call held in {entry}; an identical "
-    "repeat is answered from the ledger"
+    "repeat is answered as any listed call is"
 )
 
 # A ledger id: a prefix and a number, read so that ids in a row are a range.
@@ -6179,10 +6221,10 @@ class BaseAnalyst(BudgetMeter, ABC):
         closes, for the life of the worker.
 
         Cleanup is dispatched to ``_AGENT_LOOP`` because that is the loop the
-        stack was *entered* on; closing it from anywhere else is what makes
-        anyio raise "Attempted to exit cancel scope in a different task". Even
-        so this is best-effort — a cancelled scope can refuse to unwind — which
-        is why the worker also carries a hard memory backstop.
+        connection was opened on, where the task that owns it unwinds it
+        (``agents.connection_owner``). Even so this is best-effort — a child
+        can refuse to end — which is why the worker also carries a hard memory
+        backstop.
 
         **Bounded, and awaited rather than blocked on.** The first cut of this
         used the blocking ``_run_coro_blocking`` from inside the job's
@@ -7391,6 +7433,8 @@ class BaseAnalyst(BudgetMeter, ABC):
         # and whether the budget ran out with nothing gathered.
         final_reserve = 0.0
         budget_ran_out_empty = False
+        # Whether the last pass of the graph ended on the model's own answer.
+        model_answered = False
 
         def _rate_of_the_answering_model() -> float | None:
             rates_of = getattr(getattr(self, "_container", None), "get_generation_rates", None)
@@ -7573,7 +7617,8 @@ class BaseAnalyst(BudgetMeter, ABC):
                 it stood.
                 """
                 nonlocal time_capped, time_detail, final_reserve, spend_capped
-                nonlocal call_deadline_hit, spend_refusal
+                nonlocal call_deadline_hit, spend_refusal, model_answered
+                model_answered = False
                 # What the steps have left after the turns ``start`` already
                 # spent; the first pass has spent none.
                 steps = None if max_steps is None else max(1, max_steps - budget.spent_in(start))
@@ -7589,6 +7634,22 @@ class BaseAnalyst(BudgetMeter, ABC):
                         async for snapshot in snapshots:
                             latest.update(snapshot)
                             self._publish_deltas(snapshot, spoken)
+                            written = list(latest.get("messages") or [])
+                            if written and is_a_finished_answer(written[-1]):
+                                # The model has answered, so there is no tool
+                                # phase left to end: its cost is counted, and
+                                # the graph ends by itself.
+                                if spend_meter is not None:
+                                    spend_meter.note_loop(
+                                        spend_key,
+                                        written[len(messages) :],
+                                        self._model_label() or _model_label(self.llm),
+                                    )
+                                pace.note(snapshot, _model_label(self.llm))
+                                model_answered = True
+                                continue
+                            model_answered = False
+                            repeats.turn_passed()
                             if repeats.ending_the_loop():
                                 self.logger.warning(
                                     "%s ReAct loop ended after %d repeated tool call(s); "
@@ -8054,11 +8115,16 @@ class BaseAnalyst(BudgetMeter, ABC):
         # the first into the second.
         ended_early = repeats.ending_the_loop() or no_room or window_full or time_capped
         ended_early = ended_early or spend_capped or call_deadline_hit
+        # A loop the model ended by answering was ended by nothing else,
+        # whatever its room or its calls stood at by then.
+        ended_early = ended_early and not model_answered
         # Truncation frequency is the stage loops': a question that ended at
         # its share of the steps is asked tools-free and recorded on its own.
         if not asked:
             self._record_react_loop(hit_step_cap=hit_step_cap)
-        if repeats.ending_the_loop():
+        if model_answered:
+            cap, why = None, ""
+        elif repeats.ending_the_loop():
             cap, why = "repeats", f"{repeats.served_repeats} repeated tool call(s)"
         elif no_room:
             cap, why = "no_room", "the conversation had no room left for a tool answer"
@@ -8093,7 +8159,7 @@ class BaseAnalyst(BudgetMeter, ABC):
         if not keeps_turns_as_received(getattr(self, "llm", None)):
             msgs = kept
         if unrun:
-            note = f"{unrun} tool call(s) of the last turn were not run"
+            note = unrun_calls_note(unrun, recorder.stopped_calls)
             why = f"{why}; {note}" if why else note
             self.logger.warning("%s: %s.", self.name, note)
         self._record_budget(budget, msgs, cap, detail=why)
@@ -8712,6 +8778,15 @@ class BaseAnalyst(BudgetMeter, ABC):
         report with less to cite, never an analysis that failed.
         """
         try:
+            # A call still running has no loop to answer to any more.
+            left = recorder.close()
+            if left:
+                self.logger.warning(
+                    "%s: %d tool call(s) were still running when the loop ended and are "
+                    "filed as stopped.",
+                    self.name,
+                    left,
+                )
             entries = list(recorder.entries)
             # Kept for the map whole, before the byte budget blanks an answer.
             self._keep_for_function_map(entries)
@@ -9302,7 +9377,14 @@ class BaseAnalyst(BudgetMeter, ABC):
         conversation it built.
         """
         free = messages if plain is None else plain
+        deadline = getattr(self, "_last_loop_deadline", None)
         if not tools:
+            # The time left is read now, not by the caller: an earlier question
+            # of the same loop may have spent it.
+            if isinstance(deadline, int | float):
+                timeout = BaseAnalyst._question_seconds(  # type: ignore[arg-type]
+                    self, what, timeout, deadline
+                )
             # An agent with tools whose model could not bind them asks without
             # them, and its loop's record says so; one with none asks as it
             # always did.
@@ -9311,7 +9393,6 @@ class BaseAnalyst(BudgetMeter, ABC):
                     self, what, "its model could not bind its tools"
                 )
             return self._invoke_llm_with_timeout(free, timeout, what=what)
-        deadline = getattr(self, "_last_loop_deadline", None)
         timeout = BaseAnalyst._question_seconds(self, what, timeout, deadline)  # type: ignore[arg-type]
         known = bool(getattr(self, "_last_loop_steps_known", False))
         steps: Any = getattr(self, "_last_loop_steps_left", None) if known else _OWN_STEPS

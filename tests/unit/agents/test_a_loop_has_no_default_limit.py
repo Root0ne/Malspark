@@ -34,6 +34,7 @@ from malspark.agents.base_agent import (
     model_turns_left,
     recursion_limit,
 )
+from malspark.agents.tool_pinning import READ_ONLY_METADATA_KEY
 from malspark.core.spend import SpendMeter
 from malspark.core.token_ledger import TokenLedger
 from malspark.llm.generation_rate import model_name_of
@@ -102,7 +103,11 @@ def _lookup() -> StructuredTool:
         return f"answer for {what}"
 
     return StructuredTool.from_function(
-        func=lookup, name="lookup", description="Look it up.", args_schema=_What
+        func=lookup,
+        name="lookup",
+        description="Look it up.",
+        args_schema=_What,
+        metadata={READ_ONLY_METADATA_KEY: True},
     )
 
 

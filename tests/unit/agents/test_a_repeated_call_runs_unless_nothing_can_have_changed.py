@@ -1,0 +1,604 @@
+"""An identical call is pointed at its last answer only where running it could tell nothing new.
+
+That is a call of a tool known to be read-only, whose last answer is settled,
+with no call that may change state on its server since. Everything else runs as
+often as it is asked: a pending answer, a failure, a call of a tool nothing
+says is read-only. The third equal answer in a row is told to the model as a
+fact. A loop that keeps collecting them ends as stalled: soon where the calls
+are known to change nothing and their answers are finished. For any other tool
+and for a pending answer it takes one call's 32nd equal answer and the time the
+platform itself would wait for a sandbox.
+"""
+
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+from langchain_core.tools import StructuredTool
+from pydantic import BaseModel
+
+from malspark.agents.evidence_recorder import (
+    EvidenceRecorder,
+    RepeatGuard,
+    awaits_its_answer,
+    holds_a_settled_answer,
+    record_tools,
+    seeded_repeat_guard,
+)
+from malspark.agents.tool_pinning import READ_ONLY_METADATA_KEY, SERVER_METADATA_KEY
+from malspark.core.config import Settings
+from malspark.schemas.evidence import EvidenceCounter, LedgerEntry, build_entry
+from tests.linear_cost import assert_scales
+
+
+class _Args(BaseModel):
+    item: str = ""
+
+
+def _tool(name: str, answers: Any, calls: list[str], *, server: str, read_only: bool | None) -> Any:
+    left = iter(answers) if isinstance(answers, list) else None
+
+    def _run(item: str = "") -> str:
+        calls.append(name)
+        answer = answers if left is None else next(left)
+        if isinstance(answer, Exception):
+            raise answer
+        return str(answer)
+
+    metadata: dict[str, Any] = {SERVER_METADATA_KEY: server}
+    if read_only is not None:
+        metadata[READ_ONLY_METADATA_KEY] = read_only
+    return StructuredTool.from_function(
+        func=_run,
+        name=name,
+        description=name,
+        args_schema=_Args,
+        infer_schema=False,
+        metadata=metadata,
+    )
+
+
+def _loop(
+    *tools: Any, guard: RepeatGuard | None = None, counter: EvidenceCounter | None = None
+) -> tuple[dict[str, Any], EvidenceRecorder, RepeatGuard]:
+    recorder = EvidenceRecorder("static", counter=counter or EvidenceCounter())
+    guard = guard or RepeatGuard()
+    return {t.name: t for t in record_tools(list(tools), recorder, guard)}, recorder, guard
+
+
+ASK = {"item": "a"}
+WAIT = 900.0
+
+
+class _Clock:
+    """A clock the test moves."""
+
+    now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def _polls(guard: RepeatGuard, clock: _Clock, tool: Any, *, every: float, turns: int) -> list[str]:
+    """What a loop reads that makes one call a turn, ``every`` seconds apart, until it ends."""
+    answers: list[str] = []
+    while not guard.ending_the_loop() and len(answers) < turns:
+        clock.now += every
+        answers.append(tool.invoke(ASK))
+        guard.turn_passed()
+    return answers
+
+
+class TestWhatIsPointedAt:
+    def test_a_settled_read_only_answer_nothing_changed_since(self) -> None:
+        calls: list[str] = []
+        tools, recorder, _guard = _loop(
+            _tool("read", "nine rows", calls, server="s", read_only=True)
+        )
+
+        answers = [tools["read"].invoke(ASK) for _ in range(3)]
+
+        assert calls == ["read"] * 2
+        assert "the result is in [ev_0001]" in answers[2]
+        assert "no call that may change what the tool reads has run since" in answers[2]
+        assert recorder.entries[2].repeated_of == "ev_0001"
+
+    def test_it_runs_again_after_a_call_that_may_change_its_server(self) -> None:
+        calls: list[str] = []
+        tools, _recorder, _guard = _loop(
+            _tool("read", ["old", "old", "new"], calls, server="s", read_only=True),
+            _tool("write", "done", calls, server="s", read_only=None),
+        )
+
+        tools["read"].invoke(ASK)
+        tools["read"].invoke(ASK)
+        tools["write"].invoke(ASK)
+        after = tools["read"].invoke(ASK)
+
+        assert calls == ["read", "read", "write", "read"]
+        assert "new" in after
+
+    def test_a_change_by_another_agent_of_the_job_counts_too(self) -> None:
+        calls: list[str] = []
+        counter = EvidenceCounter()
+        tools, _r, _g = _loop(
+            _tool("read", "rows", calls, server="s", read_only=True), counter=counter
+        )
+        others, _r, _g = _loop(
+            _tool("write", "done", calls, server="s", read_only=False), counter=counter
+        )
+
+        tools["read"].invoke(ASK)
+        tools["read"].invoke(ASK)
+        others["write"].invoke(ASK)
+        tools["read"].invoke(ASK)
+
+        assert calls == ["read", "read", "write", "read"]
+
+    def test_a_change_on_another_server_does_not(self) -> None:
+        calls: list[str] = []
+        tools, _recorder, _guard = _loop(
+            _tool("read", "rows", calls, server="s", read_only=True),
+            _tool("write", "done", calls, server="other", read_only=None),
+        )
+
+        tools["read"].invoke(ASK)
+        tools["read"].invoke(ASK)
+        tools["write"].invoke(ASK)
+        tools["read"].invoke(ASK)
+
+        assert calls == ["read", "read", "write"]
+
+
+PENDING = json.dumps({"task": 4, "status": "running"})
+REPORTED = json.dumps({"task": 4, "status": "reported", "score": 7})
+
+
+class TestWhatRunsHoweverOftenItIsAsked:
+    def test_a_pending_answer_and_the_answer_after_it_arrives(self) -> None:
+        calls: list[str] = []
+        waits = RepeatGuard.LONG_ENDS_AT * 2
+        tools, _recorder, guard = _loop(
+            _tool("poll", [PENDING] * waits + [REPORTED], calls, server="s", read_only=True)
+        )
+
+        answers = [tools["poll"].invoke(ASK) for _ in range(waits + 1)]
+
+        assert len(calls) == waits + 1
+        assert '"score": 7' in answers[-1] and "in a row" not in answers[-1]
+        assert "the same answer 3 times in a row, the first in [ev_0001]" in answers[2]
+        assert "call another tool" not in answers[2], "asking again is how it is fetched"
+        assert (guard.refused_repeats, guard.stalled) == (0, 0)
+        assert guard.ending_the_loop() is False
+
+    def test_a_failure(self) -> None:
+        calls: list[str] = []
+        gone = ConnectionError("not listening")
+        tools, _recorder, _guard = _loop(
+            _tool("read", [gone, gone, gone, "rows"], calls, server="s", read_only=True)
+        )
+
+        answers = [tools["read"].invoke(ASK) for _ in range(4)]
+
+        assert calls == ["read"] * 4
+        assert "rows" in answers[3]
+
+    @pytest.mark.parametrize("read_only", [None, False], ids=["undeclared", "may-change"])
+    def test_a_call_that_may_change_state(self, read_only: bool | None) -> None:
+        calls: list[str] = []
+        tools, recorder, guard = _loop(
+            _tool("step", "stepped", calls, server="s", read_only=read_only)
+        )
+
+        answers = [tools["step"].invoke(ASK) for _ in range(5)]
+
+        assert calls == ["step"] * 5
+        assert all(entry.repeated_of is None for entry in recorder.entries)
+        assert not any("will not be run" in answer for answer in answers)
+        assert guard.refused_repeats == 0
+
+
+class TestAStall:
+    def _failing(self) -> Any:
+        """A read that raises the same each time: it runs however often it is asked."""
+        gone = [ConnectionError("not listening")] * (RepeatGuard.ENDS_AT * 2)
+        return _tool("read", gone, [], server="s", read_only=True)
+
+    def test_the_third_equal_answer_is_said_and_the_loop_ends_on_a_stated_count(self) -> None:
+        tools, _recorder, guard = _loop(self._failing())
+
+        answers = []
+        while not guard.ending_the_loop():
+            answers.append(tools["read"].invoke(ASK))
+
+        assert "in a row" not in answers[1]
+        assert "the same answer 3 times in a row, the first in [ev_0001]" in answers[2]
+        assert "ends this analysis" in answers[-2]
+        # Two answers before the third, then the stated count of them.
+        assert len(answers) == RepeatGuard.ENDS_AT + 2
+
+    @pytest.mark.parametrize(
+        ("answer", "read_only"),
+        [
+            ("stepped", None),
+            ("stepped", False),
+            (PENDING, True),
+            (PENDING, None),
+            ("Status: malicious", True),
+            (ConnectionError("busy, retry later"), True),
+            (ConnectionError("not listening"), None),
+        ],
+        ids=[
+            "undeclared",
+            "may-change",
+            "pending",
+            "pending-undeclared",
+            "read-as-pending",
+            "pending-failure",
+            "undeclared-failure",
+        ],
+    )
+    def test_any_other_call_ends_the_loop_after_its_count_and_the_platform_s_wait(
+        self, answer: Any, read_only: bool | None
+    ) -> None:
+        calls: list[str] = []
+        clock = _Clock()
+        guard = RepeatGuard(wait_seconds=WAIT, clock=clock)
+        tools, _recorder, _guard = _loop(
+            _tool("step", [answer] * 60, calls, server="s", read_only=read_only), guard=guard
+        )
+
+        # The wait is over long before the count is.
+        answers = _polls(guard, clock, tools["step"], every=WAIT, turns=60)
+
+        assert len(calls) == len(answers) == RepeatGuard.LONG_ENDS_AT == 32, "nothing was refused"
+        assert "the same answer 32 times in a row, the first in [ev_0001]" in answers[-1]
+        assert "ends this analysis" in answers[-2]
+        assert not any("ends this analysis" in said for said in answers[:-2])
+        assert guard.stalled == 0
+
+    def test_a_service_slower_than_the_count_is_waited_for(self) -> None:
+        clock = _Clock()
+        guard = RepeatGuard(wait_seconds=WAIT, clock=clock)
+        tools, _recorder, _guard = _loop(
+            _tool("poll", PENDING, [], server="s", read_only=True), guard=guard
+        )
+
+        answers = _polls(guard, clock, tools["poll"], every=WAIT / 50, turns=40)
+        assert len(answers) == 40 and not any("ends this" in said for said in answers)
+
+        answers = _polls(guard, clock, tools["poll"], every=WAIT / 50, turns=40)
+        # The first poll the whole wait lies behind says it, and the next one ends the loop.
+        assert len(answers) == 12
+        assert ["ends this analysis" in said for said in answers] == [False] * 10 + [True] * 2
+
+    def test_a_wait_that_is_over_ends_nothing_before_the_count(self) -> None:
+        clock = _Clock()
+        guard = RepeatGuard(wait_seconds=WAIT, clock=clock)
+        tools, _recorder, _guard = _loop(
+            _tool("poll", PENDING, [], server="s", read_only=True), guard=guard
+        )
+
+        answers = _polls(guard, clock, tools["poll"], every=WAIT, turns=31)
+
+        assert len(answers) == 31 and guard.ending_the_loop() is False
+
+    @pytest.mark.parametrize("every", [WAIT, WAIT / 50], ids=["by-the-count", "by-the-wait"])
+    def test_several_tasks_polled_in_one_turn_are_each_waited_for_and_warned_a_turn_before(
+        self, every: float
+    ) -> None:
+        clock = _Clock()
+        guard = RepeatGuard(wait_seconds=WAIT, clock=clock)
+        tools, _recorder, _guard = _loop(
+            _tool("poll", PENDING, [], server="s", read_only=True), guard=guard
+        )
+
+        turns: list[list[str]] = []
+        while not guard.ending_the_loop() and len(turns) < 100:
+            clock.now += every
+            turns.append([tools["poll"].invoke({"item": item}) for item in "abcd"])
+            guard.turn_passed()
+
+        assert len(turns) >= 32
+        warned = [any("ends this analysis" in said for said in turn) for turn in turns]
+        assert warned == [False] * (len(turns) - 2) + [True] * 2
+
+    def test_one_call_made_many_times_in_one_turn_never_ends_it_there(self) -> None:
+        clock = _Clock()
+        guard = RepeatGuard(wait_seconds=WAIT, clock=clock)
+        tools, _recorder, _guard = _loop(
+            _tool("poll", PENDING, [], server="s", read_only=True), guard=guard
+        )
+
+        for _ in range(40):
+            clock.now += WAIT
+            answer = tools["poll"].invoke(ASK)
+        assert "ends this analysis" in answer and guard.ending_the_loop() is False
+        guard.turn_passed()
+        tools["poll"].invoke(ASK)
+
+        assert guard.ending_the_loop() is True
+
+    def test_a_task_whose_answer_changes_starts_every_count_and_wait_again(self) -> None:
+        clock = _Clock()
+        guard = RepeatGuard(wait_seconds=WAIT, clock=clock)
+        moved = json.dumps({"task": 5, "status": "processing"})
+        tools, _recorder, _guard = _loop(
+            _tool("poll", PENDING, [], server="s", read_only=True),
+            _tool("other", [PENDING] * 30 + [moved] * 40, [], server="s", read_only=True),
+            guard=guard,
+        )
+
+        turns = 0
+        while not guard.ending_the_loop() and turns < 100:
+            turns += 1
+            clock.now += WAIT
+            tools["poll"].invoke(ASK)
+            tools["other"].invoke(ASK)
+            guard.turn_passed()
+
+        assert turns == 30 + 32
+
+    def test_a_percentage_that_moves_is_a_new_answer(self) -> None:
+        clock = _Clock()
+        guard = RepeatGuard(wait_seconds=WAIT, clock=clock)
+        moving = [f"{n / 2}% done" for n in range(50)]
+        tools, _recorder, _guard = _loop(
+            _tool("poll", moving, [], server="s", read_only=True), guard=guard
+        )
+
+        answers = _polls(guard, clock, tools["poll"], every=WAIT, turns=50)
+
+        assert len(answers) == 50 and not any("in a row" in answer for answer in answers)
+
+    def test_the_wait_is_the_longest_the_platform_itself_has_for_a_sandbox(self) -> None:
+        sandbox = Settings(_env_file=None).sandbox
+        blocks = (sandbox.cape2, sandbox.triage, sandbox.rest)
+        assert sandbox.longest_wait_seconds() == max(b.timeout_seconds for b in blocks) == 900
+        sandbox.cape2.timeout_seconds = 1200
+        assert sandbox.longest_wait_seconds() == 1200
+
+        settings = SimpleNamespace(sandbox=sandbox)
+        clock = _Clock()
+        guard = RepeatGuard(clock=clock)
+        tools, _recorder, _guard = _loop(
+            _tool("poll", PENDING, [], server="s", read_only=True), guard=guard
+        )
+        with patch("malspark.core.config.get_settings", lambda: settings):
+            answers = _polls(guard, clock, tools["poll"], every=20, turns=100)
+
+        # The first poll and sixty more are 1200 seconds, and one is the last.
+        assert len(answers) == 62
+
+    def test_the_counts_of_the_two_kinds_are_apart(self) -> None:
+        clock = _Clock()
+        guard = RepeatGuard(wait_seconds=0, clock=clock)
+        tools, _recorder, _guard = _loop(
+            self._failing(), _tool("step", "stepped", [], server="s", read_only=None), guard=guard
+        )
+
+        for _ in range(RepeatGuard.ENDS_AT + 1):
+            tools["read"].invoke(ASK)
+            stepped = tools["step"].invoke(ASK)
+            guard.turn_passed()
+
+        assert guard.stalled == RepeatGuard.ENDS_AT - 1
+        assert "ends this analysis" not in stepped, "one more of these does not end it"
+
+    def test_anything_new_starts_both_counts_again(self) -> None:
+        tools, _recorder, guard = _loop(
+            self._failing(),
+            _tool("rows", "nine rows", [], server="s", read_only=True),
+            _tool("other", ["one", "two"], [], server="s", read_only=True),
+        )
+
+        for _ in range(RepeatGuard.ENDS_AT + 1):
+            tools["read"].invoke(ASK)
+            tools["rows"].invoke(ASK)
+        assert guard.stalled == guard.refused_repeats == RepeatGuard.ENDS_AT - 1
+        answer = tools["other"].invoke(ASK)
+
+        assert "in a row" not in answer
+        assert (guard.stalled, guard.refused_repeats) == (0, 0)
+        refused = tools["rows"].invoke(ASK)
+        assert "in [ev_0002]" in refused and "ends this analysis" not in refused
+        assert guard.ending_the_loop() is False
+
+
+class TestAnEarlierLoopsCalls:
+    def _earlier(self, server: str) -> LedgerEntry:
+        return build_entry(
+            entry_id="ev_0003",
+            seq=3,
+            agent="static",
+            tool="read",
+            args=dict(ASK),
+            server=server,
+            output="earlier rows",
+        )
+
+    def test_a_change_drops_an_earlier_chunk_s_answer_too(self) -> None:
+        calls: list[str] = []
+        tools, _recorder, _guard = _loop(
+            _tool("read", "rows now", calls, server="s", read_only=True),
+            _tool("write", "done", calls, server="s", read_only=None),
+            guard=seeded_repeat_guard([self._earlier("s")]),
+        )
+
+        tools["write"].invoke(ASK)
+        answer = tools["read"].invoke(ASK)
+
+        assert calls == ["write", "read"]
+        assert "rows now" in answer
+
+    def test_it_stands_while_nothing_changed(self) -> None:
+        calls: list[str] = []
+        tools, _recorder, _guard = _loop(
+            _tool("read", "rows now", calls, server="s", read_only=True),
+            guard=seeded_repeat_guard([self._earlier("s")]),
+        )
+
+        assert "earlier rows" in tools["read"].invoke(ASK)
+        assert calls == []
+
+
+class TestWhatAwaitsItsAnswer:
+    @pytest.mark.parametrize(
+        ("output", "waits"),
+        [
+            ('{"status": "running"}', True),
+            ('{"data": {"attributes": {"state": "queued"}}}', True),
+            ('{"done": false}', True),
+            ('{"message": "analysis still running, try again later"}', True),
+            ("The report is not ready yet.", True),
+            ("Status: running", True),
+            ("scan state = Extracting, 3 files", True),
+            ("The current phase is unpacking.", True),
+            ("processing", True),
+            ("Submitted as task 4.", True),
+            ("started", True),
+            ("Waiting for a machine", True),
+            ("Scanning section .text", True),
+            ("40% done", True),
+            ("99.5 percent of the file read", True),
+            ('{"progress": 40}', True),
+            ('{"task": {"scan_percent": "12.5%"}}', True),
+            ('{"message": "Status: running"}', True),
+            ("Status: completed, nine rows", False),
+            ("state is done", False),
+            ("100% done", False),
+            ("A process was running at 0x401000", False),
+            ('{"progress": 100}', False),
+            ('{"progress": "100%"}', False),
+            ('{"progress": null, "in_progress": false}', False),
+            ('{"status": "completed"}', False),
+            ('{"done": true, "rows": []}', False),
+            ('{"rows": [1, 2]}', False),
+            ("nine rows", False),
+            # A status that is only a number is no phase; a step of several is.
+            ("HTTP status: 200", False),
+            ("exit status is 0", False),
+            ("exit status = 0xC0000005.", False),
+            ('{"http_status": "200"}', False),
+            ('{"message": "HTTP status: 200, nine rows"}', False),
+            ("Stage: 2 of 5", True),
+            ("Stage: 2/5", True),
+            # A progress is read wherever it stands, but for the whole one of finished work.
+            ('{"status": "ok", "progress": 40}', True),
+            ('{"status": "success", "id": 4, "progress": "40%"}', True),
+            ('{"status": "ok", "progress_percent": 40}', True),
+            ('{"tasks": [{"id": 4, "progress": 40}]}', True),
+            ('[{"progress": 40}]', True),
+            ('{"status": "completed", "progress": "1.0"}', False),
+            ('{"status": "completed", "progress": "1%"}', True),
+            ('{"status": "running", "progress": 0.5}', True),
+            ('{"progress": 1.0}', True),
+            # A share of something is no progress of the work.
+            ('{"status": "ok", "percent": 12}', False),
+            ('{"status": "completed", "progress": 1.0}', False),
+            ('{"state": "found", "match_percentage": 87}', False),
+            ('{"sections": [{"name": ".text", "percent": 45.2}]}', False),
+            ('{"sections": [{"use": {"percent": 45.2}}]}', False),
+            ('{"status": "ok", "in_progress": true}', True),
+            ('{"status": "running", "progress": 100}', True),
+            ('{"tasks": [{"status": "running", "progress": 40}]}', True),
+            ('{"status": "ok", "task": {"progress": 40}}', True),
+        ],
+    )
+    def test_it_is_read_off_the_answer(self, output: str, waits: bool) -> None:
+        entry = build_entry(
+            entry_id="ev_0001", seq=1, agent="a", tool="t", args={}, server=None, output=output
+        )
+
+        assert awaits_its_answer(entry) is waits
+
+    @pytest.mark.parametrize(
+        ("output", "waits"),
+        [
+            ("GET /x failed, HTTP status: 403", False),
+            ("read stopped at 12% of the file", False),
+            ("Status: malicious", False),
+            ("starting the engine failed", False),
+            ('{"error": "HTTP status: 403"}', False),
+            ('{"error": "stopped at 12% of the file", "progress": 12}', False),
+            ('{"error": "failed", "status": "error"}', False),
+            ("busy, retry later", True),
+            ('{"error": "the report is not ready yet"}', True),
+        ],
+    )
+    def test_a_failure_is_pending_by_its_words_of_waiting_alone(
+        self, output: str, waits: bool
+    ) -> None:
+        entry = build_entry(
+            entry_id="ev_0001",
+            seq=1,
+            agent="a",
+            tool="t",
+            args={},
+            server=None,
+            output=output,
+            ok=False,
+            error=output,
+        )
+
+        assert awaits_its_answer(entry) is waits
+
+    @pytest.mark.parametrize(
+        ("output", "settled"),
+        [
+            ('{"rows": [{"percent": 45.2}]}', True),
+            ('{"status": "completed", "progress": 1.0}', True),
+            ('{"progress": 40}', False),
+            ('{"status": "ok", "progress": 40}', False),
+            # A number as a status says nothing of whether the work is over.
+            ('{"status": "1"}', False),
+            ("Status: 1", False),
+            ("HTTP status: 200, nine rows", False),
+            ("nine rows", True),
+        ],
+    )
+    def test_only_an_answer_of_finished_work_is_handed_back(
+        self, output: str, settled: bool
+    ) -> None:
+        entry = build_entry(
+            entry_id="ev_0001", seq=1, agent="a", tool="t", args={}, server=None, output=output
+        )
+
+        assert holds_a_settled_answer(entry) is settled
+        assert holds_a_settled_answer(entry, deep=True) is settled
+
+    def test_a_code_listing_is_content_and_not_a_message(self) -> None:
+        listing = "int f(void)\n{\n  state = 3;\n  return state;\n}\n"
+        entry = build_entry(
+            entry_id="ev_0001", seq=1, agent="a", tool="t", args={}, server=None, output=listing
+        )
+
+        assert awaits_its_answer(entry) is False
+
+    def test_a_pending_text_is_asked_again_by_every_agent_of_the_job(self) -> None:
+        calls: list[str] = []
+        counter = EvidenceCounter()
+        first, _r, _g = _loop(
+            _tool("poll", "Status: running", calls, server="s", read_only=True), counter=counter
+        )
+        second, _r, _g = _loop(
+            _tool("poll", "Status: completed", calls, server="s", read_only=True), counter=counter
+        )
+
+        first["poll"].invoke(ASK)
+
+        assert "completed" in second["poll"].invoke(ASK)
+        assert calls == ["poll", "poll"]
+
+    def test_reading_it_is_linear(self) -> None:
+        def reading(rows: int) -> Any:
+            entry = LedgerEntry(
+                id="ev_0001", tool="t", structured={"rows": [{"n": n} for n in range(rows)]}
+            )
+            return lambda: awaits_its_answer(entry)
+
+        assert_scales(reading, 2000)

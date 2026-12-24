@@ -799,13 +799,16 @@ class TestTheGuardrailUsesIt:
 
     def test_the_guardrail_is_awaited_off_the_loop(self) -> None:
         import inspect
+        import re
 
         from malspark.agents import mcp_client
         from malspark.providers.static.ghidra import http_client as ghidra_http_client
 
         for module in (mcp_client, ghidra_http_client):
             source = inspect.getsource(module)
-            assert "asyncio.to_thread(self._apply_output_guardrail" in source, module.__name__
+            assert re.search(
+                r"asyncio\.to_thread\(\s*(?:lambda: )?self\._apply_output_guardrail", source
+            ), module.__name__
             assert "return self._apply_output_guardrail(" not in source, module.__name__
 
 
@@ -901,7 +904,7 @@ class TestWhatTheRecordThenHolds:
         assert BOOKKEEPING_KEY in said
         assert "`pattern`" in said
         assert "`limit`" in said and "`offset`" in said
-        assert "identical call returns the identical shortened answer" in said
+        assert "An identical call whose answer is as long is shortened the same way" in said
 
     def test_the_arguments_named_are_the_ones_the_schema_offered(self) -> None:
         """Read off the tool's own schema, never guessed from its name."""

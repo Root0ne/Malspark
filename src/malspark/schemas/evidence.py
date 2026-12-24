@@ -535,7 +535,11 @@ class LedgerEntry(BaseModel):
     )
     args_raw: str | None = Field(
         default=None,
-        description="The arguments as the model wrote them, kept when they were repaired.",
+        description=(
+            "The arguments as the model wrote them, kept when they were repaired or when they "
+            "named an argument that was not sent because the tool's schema does not name it, "
+            "which ``args`` is without."
+        ),
     )
     # Both absent when empty, so an entry written before the fields existed
     # (or a call with no such null) dumps exactly as it did.
@@ -806,7 +810,9 @@ def build_entry(
     closed off before the call ran (``agents.evidence_recorder``), and
     ``args_raw`` keeps them as the model wrote them. Both so a reader can see
     that a call was made on repaired arguments and check the repair against
-    what arrived.
+    what arrived. ``args_raw`` without ``args_repaired`` is a call that named
+    an argument the tool's schema does not name, which was not sent
+    (``agents.null_arguments``).
 
     ``args_nulls_dropped`` and ``args_nulls_withheld`` name, by path segments,
     the fields whose ``null`` the tool boundary dropped or the transport did
@@ -897,7 +903,7 @@ def build_entry(
         repeated_of=repeated_of,
         ran=(True if repeated_of else None) if ran else False,
         args_repaired=bool(args_repaired),
-        args_raw=args_raw if args_repaired else None,
+        args_raw=args_raw or None,
         args_nulls_dropped=[[str(part) for part in path] for path in args_nulls_dropped],
         args_nulls_withheld=[[str(part) for part in path] for path in args_nulls_withheld],
         model=model or None,

@@ -15,6 +15,7 @@ from langchain_core.tools import StructuredTool
 from malspark.agents.base_agent import BaseAnalyst
 from malspark.agents.evidence_recorder import EvidenceRecorder, RepeatGuard, record_tools
 from malspark.agents.tool_fence import fenced
+from malspark.agents.tool_pinning import READ_ONLY_METADATA_KEY
 from malspark.schemas.evidence import EvidenceCounter
 
 
@@ -36,6 +37,9 @@ class _StubAnalyst(BaseAnalyst):
 
 def _agent() -> _StubAnalyst:
     return _StubAnalyst(llm=None, name="static")  # type: ignore[arg-type]
+
+
+READ_ONLY = {READ_ONLY_METADATA_KEY: True}
 
 
 def _tool(func: Any, name: str, metadata: dict | None = None) -> StructuredTool:
@@ -162,7 +166,7 @@ class TestARepeatedCall:
         calls: list[str] = []
         recorder = EvidenceRecorder("static")
         wrapped = record_tools(
-            [_tool(self._counting_tool(calls), "identify_file")], recorder, RepeatGuard()
+            [_tool(self._counting_tool(calls), "identify_file", READ_ONLY)], recorder, RepeatGuard()
         )[0]
 
         for _ in range(4):
@@ -209,7 +213,7 @@ class TestARepeatedCall:
             return {"hits": 0}
 
         recorder = EvidenceRecorder("static")
-        wrapped = record_tools([_tool(scan, "scan")], recorder, RepeatGuard())[0]
+        wrapped = record_tools([_tool(scan, "scan", READ_ONLY)], recorder, RepeatGuard())[0]
 
         wrapped.invoke({"path": "/s.exe", "deep": True})
         wrapped.invoke({"deep": True, "path": "/s.exe"})
@@ -217,11 +221,10 @@ class TestARepeatedCall:
 
         assert len(seen) == 2
 
-    def test_a_call_that_raises_counts_against_the_budget_too(self) -> None:
-        """A tool that throws on the same arguments was re-run without bound:
-        the guard was only told about calls that returned, so an unreachable
-        server or a path the sidecar will never read could spend a whole step
-        budget failing identically."""
+    def test_a_call_that_raises_runs_again_and_is_counted(self) -> None:
+        """What failed once may answer the next time, so no failure is pointed
+        at; the guard is told of each, so the model hears that the same failure
+        came back."""
         calls: list[str] = []
 
         def identify_file(path: str) -> dict[str, str]:
@@ -230,25 +233,20 @@ class TestARepeatedCall:
             raise RuntimeError("no such file")
 
         recorder = EvidenceRecorder("static")
-        wrapped = record_tools([_tool(identify_file, "identify_file")], recorder, RepeatGuard())[0]
+        guard = RepeatGuard()
+        tools = [_tool(identify_file, "identify_file", READ_ONLY)]
+        wrapped = record_tools(tools, recorder, guard)[0]
 
         for _ in range(4):
             answer = wrapped.invoke({"path": "/samples/gone.exe"})
 
-        assert calls == ["/samples/gone.exe"] * 2, "one repeat is served, the rest are not"
-        # And it says what is in the entry it points at, which here is a
-        # failure: the live notice sent a model to [ev_0017] for "the result"
-        # and ev_0017 had raised.
-        assert "You already called identify_file with these arguments and it failed" in answer
-        # The two calls that ran failed, and every refused one is a repeat of
-        # the first failure, which it says.
-        ran = [entry for entry in recorder.entries if entry.repeated_of is None]
-        assert [entry.ok for entry in ran] == [False, False]
-        refused = [entry for entry in recorder.entries if entry.repeated_of is not None]
-        assert refused
-        assert all(entry.repeated_of == "ev_0001" and not entry.ok for entry in refused)
+        assert calls == ["/samples/gone.exe"] * 4
+        assert "has given the same answer 4 times in a row, the first in [ev_0001]" in answer
+        assert [entry.ok for entry in recorder.entries] == [False] * 4
+        assert all(entry.repeated_of is None for entry in recorder.entries)
+        assert (guard.refused_repeats, guard.stalled) == (0, 2)
 
-    def test_a_call_that_starts_failing_still_counts_from_the_first(self) -> None:
+    def test_a_call_that_starts_failing_is_pointed_at_the_answer_it_then_got(self) -> None:
         outcomes = iter([RuntimeError("transient"), None])
 
         def identify_file(path: str) -> dict[str, str]:
@@ -259,15 +257,16 @@ class TestARepeatedCall:
             return {"file_type": "PE"}
 
         recorder = EvidenceRecorder("static")
-        wrapped = record_tools([_tool(identify_file, "identify_file")], recorder, RepeatGuard())[0]
+        tools = [_tool(identify_file, "identify_file", READ_ONLY)]
+        wrapped = record_tools(tools, recorder, RepeatGuard())[0]
 
         for _ in range(3):
             wrapped.invoke({"path": "/samples/evil.exe"})
 
-        # The retry after the transient failure is the repeat the guard serves;
-        # the third call is refused and filed as a repeat of the first entry.
+        # The third call is filed as a repeat of the entry that holds the
+        # answer, never of the failure before it.
         assert [entry.ok for entry in recorder.entries][:2] == [False, True]
-        assert [entry.repeated_of for entry in recorder.entries] == [None, None, "ev_0001"]
+        assert [entry.repeated_of for entry in recorder.entries] == [None, None, "ev_0002"]
 
     def test_without_a_guard_every_call_still_runs(self) -> None:
         calls: list[str] = []
@@ -412,7 +411,7 @@ class TestTheRepeatMessageSteers:
     def _wrapped(self, calls: list[dict[str, Any]]) -> tuple[Any, EvidenceRecorder]:
         recorder = EvidenceRecorder("static")
         wrapped = record_tools(
-            [_tool(self._strings_tool(calls), "strings")], recorder, RepeatGuard()
+            [_tool(self._strings_tool(calls), "strings", READ_ONLY)], recorder, RepeatGuard()
         )[0]
         return wrapped, recorder
 

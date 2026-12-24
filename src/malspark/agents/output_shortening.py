@@ -578,8 +578,8 @@ def shortening_sentence(narrowing: Any = (), *, key: str = BOOKKEEPING_KEY) -> s
     named = ", ".join(f"`{name}`" for name in narrowing_arguments(narrowing))
     head = (
         f"\n\nThis answer did not fit and was shortened; `{key}` says which parts were cut "
-        "and how much of each is missing. An identical call returns the identical "
-        "shortened answer"
+        "and how much of each is missing. An identical call whose answer is as "
+        "long is shortened the same way"
     )
     if not named:
         return f"{head}, and this tool takes no argument that narrows or pages it."

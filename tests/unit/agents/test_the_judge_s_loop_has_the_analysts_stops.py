@@ -10,6 +10,7 @@ label — priced as "" they cost nothing and the ceiling never tripped.
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import Any
 from unittest.mock import patch
 
@@ -19,7 +20,9 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel
 
+from malspark.agents.evidence_recorder import RepeatGuard
 from malspark.agents.judge_agent import JudgeAgent
+from malspark.agents.tool_pinning import READ_ONLY_METADATA_KEY
 from malspark.core.config import Settings
 from malspark.core.spend import SpendMeter
 from malspark.core.token_ledger import TokenLedger
@@ -64,18 +67,26 @@ class _What(BaseModel):
     what: str = ""
 
 
-def _lookup() -> StructuredTool:
+def _lookup(read_only: bool = True) -> StructuredTool:
     def lookup(what: str = "") -> str:
+        if not read_only:
+            time.sleep(0.04)
         return f"{what} is a technique"
 
     return StructuredTool.from_function(
-        func=lookup, name="lookup", description="Look it up.", args_schema=_What
+        func=lookup,
+        name="lookup",
+        description="Look it up.",
+        args_schema=_What,
+        metadata={READ_ONLY_METADATA_KEY: True} if read_only else {},
     )
 
 
-def _run(model: _Judge, ledger: TokenLedger | None = None) -> tuple[JudgeAgent, str]:
+def _run(
+    model: _Judge, ledger: TokenLedger | None = None, *, read_only: bool = True
+) -> tuple[JudgeAgent, str]:
     judge = JudgeAgent(llm=model)
-    judge.tools = [_lookup()]
+    judge.tools = [_lookup(read_only)]
     judge.token_ledger = ledger
     cfg = Settings(_env_file=None)
     with (
@@ -96,6 +107,20 @@ class TestTheJudgesLoopWithNoLimit:
         assert record["cap"] == "repeats"
         assert record["max_steps"] is None
         assert model.turns < 12, "the guard ended it, not the window"
+
+    def test_ends_at_the_repeat_guard_for_a_tool_nothing_is_known_of(self) -> None:
+        model = _Judge(same=True)
+        settings = Settings(_env_file=None)
+        for block in (settings.sandbox.cape2, settings.sandbox.triage, settings.sandbox.rest):
+            block.timeout_seconds = 1
+
+        with patch("malspark.core.config.get_settings", lambda: settings):
+            judge, _answer = _run(model, read_only=False)
+
+        (record,) = judge.drain_budget_records()
+        assert record["cap"] == "repeats"
+        # The count with the wait behind it, and the turn that writes up.
+        assert RepeatGuard.LONG_ENDS_AT < model.turns <= RepeatGuard.LONG_ENDS_AT + 3
 
     def test_its_running_turns_trip_the_spend_ceiling(self) -> None:
         model = _Judge(same=False)

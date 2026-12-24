@@ -174,6 +174,7 @@ class LedgerReads:
         return self._spilled(entry_id, (ANSWER, OUTPUT))
 
     def _stored_answer(self, entry_id: str) -> str | None:
+        from malspark.agents.tool_answer_clearing import ANSWER_NOT_KEPT
         from malspark.schemas.evidence_spill import OUTPUT
 
         holder = self.holder(entry_id)
@@ -185,7 +186,11 @@ class LedgerReads:
         # Blanked by the byte budget after the model read it: the store keeps it whole.
         copy = self._spilled(holder, (OUTPUT,))
         data = copy.read(0, None) if copy is not None else None
-        return bytes(data).decode("utf-8", errors="replace") if data else output
+        if data:
+            return bytes(data).decode("utf-8", errors="replace")
+        # No copy, or none that can be read: said, since "" is what a tool that
+        # found nothing answers.
+        return ANSWER_NOT_KEPT if _field(self._rows[holder], "truncated") else output
 
     def read(self, args: Any, *, again: bool = False) -> str:
         """What one ``read_evidence`` call is answered with. Never raises.

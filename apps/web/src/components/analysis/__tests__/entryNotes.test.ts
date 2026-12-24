@@ -64,6 +64,16 @@ describe("what a row says about how its answer was kept", () => {
     ]);
   });
 
+  it("says an argument the tool's schema does not name was left out, and not that it was repaired", () => {
+    expect(entryNotes(entry({ args_raw: "{\"pth\": 1}" }))).toEqual([
+      "The model named an argument this tool's schema does not name; it was not sent, and the arguments are kept as the model wrote them.",
+    ]);
+    expect(entryNotes(entry({ args_raw: "{", args_repaired: true }))).toEqual([
+      "The model's arguments arrived cut off and were closed before the call ran.",
+    ]);
+    expect(entryNotes(entry({ args_raw: null }))).toEqual([]);
+  });
+
   it("says whether a repeated call ran again, and a call filed with no tool run", () => {
     expect(entryNotes(entry({ repeated_of: "ev_0003", ran: true }))).toEqual([
       "Ran again; the earlier identical call ev_0003 holds the same answer.",

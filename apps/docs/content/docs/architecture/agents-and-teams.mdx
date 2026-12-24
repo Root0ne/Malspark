@@ -246,9 +246,11 @@ run take *its* lock, because all three drive the same buffers and the same call
 chain. The two are different objects, which is what lets an ask made from
 inside an ask still nest. A caller waits for a busy callee only as long as it
 can still read an answer in, and one that does not free up in that time is a
-refusal like the others. An agent asked twice with the same task is served the
-second time and refused from the third on, by the same repeat guard every tool
-has.
+refusal like the others. An agent asked again with the same task is asked again,
+since an ask is no read-only call; the repeat guard tells the caller when the
+same answer has come three times in a row, and ends the caller's loop only at the
+safety limit for calls that may change something
+([32 equal answers and the sandbox wait](/docs/architecture/technique-check/)).
 
 ## The stage graph
 

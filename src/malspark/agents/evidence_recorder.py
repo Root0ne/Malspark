@@ -19,16 +19,22 @@ guard inside, recorder outside.
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import json
 import re
+import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from malspark.agents.mcp_client import structured_content_of
 from malspark.agents.null_arguments import (
     NO_NULLS,
+    CallNulls,
     current_call_nulls,
+    not_sent_notice,
     noting_class,
     nulls_of_call,
     rules_of,
@@ -274,6 +280,14 @@ def result_text(value: Any) -> str:
     return str(value)
 
 
+# What a call that never answered is filed with: the loop that made it was
+# ended (its time, a cancelled job) while the tool was still at work.
+STOPPED_CALL_TEXT = (
+    "The call was stopped before it answered: the loop that made it ended first. "
+    "Nothing it returned was kept."
+)
+
+
 class EvidenceRecorder:
     """One agent's tool calls for one loop, in the order they happened.
 
@@ -344,6 +358,43 @@ class EvidenceRecorder:
         # repeat of that entry, so no second citable id exists. ``None`` reads
         # this loop's entries alone.
         self.outside: Any = None
+        # The calls that are running, each with what files it as stopped. A
+        # call is filed once: by its answer, or by the end of the loop
+        # (:meth:`close`), whichever takes it first.
+        self._open: dict[int, Callable[[], Any]] = {}
+        self._open_lock = threading.Lock()
+        self._last_token = 0
+        # How many calls were filed as stopped before they answered.
+        self.stopped_calls = 0
+
+    def open_call(self, file_as_stopped: Callable[[], Any]) -> int:
+        """Note a call that starts running; the token its answer is filed under (:meth:`take_call`)."""
+        with self._open_lock:
+            self._last_token += 1
+            self._open[self._last_token] = file_as_stopped
+            return self._last_token
+
+    def take_call(self, token: int, *, stopped: bool = False) -> bool:
+        """Whether the call is still to be filed; the caller that is told so files it.
+
+        False once the loop that made it was closed: its entry says it was
+        stopped, the loop's entries are the job's already, and an answer that
+        arrives after that has no conversation to enter.
+        """
+        with self._open_lock:
+            taken = self._open.pop(token, None) is not None
+            if taken and stopped:
+                self.stopped_calls += 1
+            return taken
+
+    def close(self) -> int:
+        """File every call still running as stopped; returns how many there were."""
+        with self._open_lock:
+            left = [self._open.pop(token) for token in sorted(self._open)]
+            self.stopped_calls += len(left)
+        for file_as_stopped in left:
+            file_as_stopped()
+        return len(left)
 
     def note_turn(self, message: Any) -> None:
         """The model that gave ``message`` asked for the calls that follow it. Never raises."""
@@ -491,7 +542,8 @@ class EvidenceRecorder:
         withheld (``agents.null_arguments``) names each such field on
         ``args_nulls_dropped`` or ``args_nulls_withheld``; ``args`` are the
         call's arguments as validated, a withheld field never sent and
-        recorded as its default.
+        recorded as its default. A call that named an argument its tool does
+        not take keeps the arguments as the model wrote them on ``args_raw``.
         """
         if repeated_of:
             repeated_of = self.holder_of(repeated_of)
@@ -517,7 +569,7 @@ class EvidenceRecorder:
             ran=ran,
             remediation=remediation,
             args_repaired=args_repaired,
-            args_raw=args_raw,
+            args_raw=args_raw if args_raw is not None else nulls.written,
             args_nulls_dropped=nulls.dropped,
             args_nulls_withheld=nulls.withheld,
             model=self.model or None,
@@ -904,6 +956,33 @@ def aggregate_members(
     return _roles_key(facts, kwargs), members
 
 
+@dataclass
+class _LastAnswer:
+    """What a call answered when it was last asked, as :class:`RepeatGuard` compares it."""
+
+    # The entry a later identical call is pointed at.
+    entry_id: str
+    digest: str
+    # How many times in a row the call has given this answer, and the entry of
+    # the first of them. An answer served from an entry is not given again.
+    in_a_row: int
+    first_id: str
+    settled: bool
+    # The server's change mark when the call that gave it started, ``None``
+    # for a call that may itself change state.
+    mark: Any
+
+
+@dataclass
+class _LongRun:
+    """The equal answers of one call that may be waited for, since the last new answer of any."""
+
+    since: float
+    answers: int = 0
+    # The turn whose answer said that the next one ends the loop.
+    warned_in: int | None = None
+
+
 class RepeatGuard:
     """How often each ``(tool, arguments)`` pair has been asked for in one loop.
 
@@ -912,10 +991,14 @@ class RepeatGuard:
     times in a row -- ten steps of its budget, ten identical ledger entries,
     and the same bytes back through the context every time.
 
-    One repeat is served: a model re-reading a result it half-remembers is
-    ordinary, and refusing the second call would break a legitimate retry after
-    a transient failure. From the third on the tool is not run and the model is
-    told where the answer already is.
+    One repeat is always run: a model re-reading a result it half-remembers is
+    ordinary, and so is a retry after a transient failure. From the third on
+    the call is answered with the entry that holds its last answer, but only
+    where running it could tell nothing new (:meth:`answered_by`): the tool
+    changes nothing, its last answer is settled, and no call that may change
+    state ran on that server since. A pending answer, a failure and a call
+    that may itself change state are asked again every time. Three equal
+    answers in a row are told to the model as a fact (``unchanged_notice``).
 
     Telling it is not the same as steering it. A live static analyst called
     ``strings`` seventeen times with identical arguments — ten of them
@@ -931,37 +1014,66 @@ class RepeatGuard:
     read-only (:func:`with_fresh_run`); the identical call after it does run
     (:meth:`takes_fresh_run`).
     Once per call per loop: the fresh run counts as a run, so the call after
-    it is refused as before and the refusals still end the loop.
+    it is pointed at its answer as any other is.
     """
 
-    # Identical calls answered before the third is refused.
+    # Identical calls run before one may be pointed at its last answer.
     SERVED = 2
-    # A stall limit, not a policy cap: the number of refused calls — each one
-    # identical to a call already answered, same tool and same arguments as
-    # ``_key`` writes them — after which the loop is taken as stalled and
-    # ended, what was gathered synthesised as a spent step budget would have
-    # it. A served repeat never counts, and neither does a call that differs
-    # in any argument or page. ``WARNS_AT`` is the refusal whose notice says
-    # the next one ends the loop.
+    # The equal answers in a row the model is told of as a fact.
+    UNCHANGED = 3
+    # A stall limit, not a policy cap: the number of calls pointed at their
+    # last answer — each one identical to a call already answered, same tool
+    # and same arguments as ``_key`` writes them — after which the loop is
+    # taken as stalled and ended, what was gathered synthesised as a spent
+    # step budget would have it. So many calls that did run and gave a third
+    # or later equal answer are the same stall (``stalled``), where the tool is
+    # known to change nothing and the answer is finished. Any other such call
+    # may have done something or be waiting for its result, so it is counted
+    # by itself (``_LongRun``) and ends the loop only when it is that call's
+    # ``LONG_ENDS_AT``th equal answer, the platform's own longest wait for a
+    # sandbox has passed since the first of them, and the model was told in an
+    # earlier turn: a safety limit for a loop nothing else would end. A call
+    # that differs in any argument or page never counts, and any new answer
+    # starts every count again. ``WARNS_AT`` and ``LONG_WARNS_AT`` are the
+    # first whose notice says the next ends the loop.
     #
     # Eight is a stall limit, not a measured optimum. No stored run has a
     # single refusal by this guard, so none comes near it; the most calls one
     # loop of a stored run had answered without a run was four, and a useful
     # distinct call still followed the fourth. It still ends both live loops
     # the guard was written from (16 of 19 steps on one ``pe_info``; 11
-    # identical ``strings`` calls, 9 of them refused with ``SERVED`` at 2).
+    # identical ``strings`` calls).
     ENDS_AT = 8
     WARNS_AT = ENDS_AT - 1
+    LONG_ENDS_AT = 4 * ENDS_AT
+    LONG_WARNS_AT = LONG_ENDS_AT - 1
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        wait_seconds: float | None = None,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        # ``None``: read from the settings when a call first needs it.
+        self._wait_seconds = wait_seconds
+        self._clock = clock
+        # The turns of the loop so far (:meth:`turn_passed`).
+        self._turn = 0
+        self._long: dict[str, _LongRun] = {}
+        self._long_over = False
         self._first: dict[str, str] = {}
         self._count: dict[str, int] = {}
         # Every repeat of the loop, served or refused: what a cap's reason
         # reports.
         self.served_repeats = 0
-        # The refused ones alone, across the whole loop: what ends it
-        # (``ENDS_AT``).
+        # The ones that were not run since the last answer that was new: what
+        # ends the loop (``ENDS_AT``).
         self.refused_repeats = 0
+        # The calls of tools known to change nothing that ran and gave a third
+        # or later equal, finished answer since the last answer that was new.
+        self.stalled = 0
+        # What each call last answered, by its key.
+        self._last: dict[str, _LastAnswer] = {}
         # The calls earlier chunks of the same analysis made (``seed``), kept
         # apart so a replayed conversation forgets its own calls and not these.
         self._seeded: dict[str, str] = {}
@@ -988,9 +1100,9 @@ class RepeatGuard:
         # (``EARLIER_ROUND``) or an earlier loop of this round
         # (``EARLIER_TURN``), which is what its answer says.
         self._origins: dict[str, str] = {}
-        # The server each earlier round's or loop's seeded call was made on, by its key:
-        # a call on that server that may change state makes the seed stale
-        # (:meth:`forget_round_seeds`).
+        # The server each seeded call was made on, by its key: a call on that
+        # server that may change state makes the seed stale
+        # (:meth:`forget_seeds`).
         self._seed_servers: dict[str, str] = {}
         # The characters the platform left out of each seeded answer
         # (``platform_cut``), which its replay states as its first showing did.
@@ -1008,9 +1120,8 @@ class RepeatGuard:
         # (:meth:`takes_fresh_run`).
         self._fresh_owed: set[str] = set()
         # The calls that have had their fresh run in this loop. One per call:
-        # the run counts as any run does, so the identical call after it is
-        # refused as before, and serving and running cannot alternate without
-        # end.
+        # the run counts as any run does, so serving and running cannot
+        # alternate without end.
         self._fresh_given: set[str] = set()
 
     def _seeded_count(self, key: str) -> int:
@@ -1049,8 +1160,7 @@ class RepeatGuard:
         key = self._key(tool, kwargs)
         self._seeded.setdefault(key, str(entry_id))
         self._origins.setdefault(str(entry_id), origin or EARLIER_CHUNK)
-        if origin in (EARLIER_ROUND, EARLIER_TURN):
-            self._seed_servers.setdefault(key, str(server or ""))
+        self._seed_servers.setdefault(key, str(server or ""))
         if failed:
             self._seeded_failures.add(str(entry_id))
         elif rerun:
@@ -1170,14 +1280,15 @@ class RepeatGuard:
         """``(entry id, text, its tool)`` of an aggregate's member that answers this read, or ``None``."""
         return self._still_held(server, ("member", str(declared_name), address, roles), mark)
 
-    def forget_round_seeds(self, server: str) -> int:
-        """Drop every earlier round's or loop's seed made on ``server``: a call there may have changed it.
+    def forget_seeds(self, server: str) -> int:
+        """Drop every seed made on ``server``: a call there may have changed it.
 
         Called after a call that is not read-only runs on ``server``. Its
         seeds' recorded answers may no longer be what the server would answer,
-        so an identical call runs again. ``""`` is the server of a call whose
-        server is unknown, and drops only the seeds whose server is unknown
-        too. A chunk's seeds are kept. Returns how many were dropped.
+        so an identical call runs again, whether an earlier chunk, round or
+        loop made it. ``""`` is the server of a call whose server is unknown,
+        and drops only the seeds whose server is unknown too. Returns how many
+        were dropped.
         """
         dropped = 0
         for key, held in list(self._seed_servers.items()):
@@ -1198,10 +1309,6 @@ class RepeatGuard:
     def origin_of(self, entry_id: str) -> str:
         """Where a seeded entry was made: ``EARLIER_CHUNK``, ``EARLIER_ROUND`` or ``EARLIER_TURN``."""
         return self._origins.get(str(entry_id), EARLIER_CHUNK)
-
-    def seeded_failure(self, entry_id: str) -> bool:
-        """Whether a seeded entry recorded a failure."""
-        return str(entry_id) in self._seeded_failures
 
     @staticmethod
     def _key(tool: str, kwargs: dict[str, Any], *, bare: bool = False) -> str:
@@ -1239,44 +1346,74 @@ class RepeatGuard:
             return read
         return key
 
-    def answered_by(self, tool: str, kwargs: dict[str, Any]) -> str | None:
-        """The entry that already answers this call, when it must not run again.
+    def answered_by(self, tool: str, kwargs: dict[str, Any], mark: Any = None) -> str | None:
+        """The entry this call is answered with instead of running, or ``None``: it runs.
+
+        ``mark`` is the server's change mark now, ``None`` for a call that may
+        itself change state or whose server's changes are not counted. A call
+        this loop made is answered with the entry of its last answer from the
+        third ask on, when that answer is settled and the mark has not moved
+        since the call that gave it started. An answered call of an earlier
+        loop is answered with its entry until this loop has run it.
 
         A query and nothing else. What counts a repeat is ``note_repeat``, from
-        the wrapper, so the served branch and the refused branch are counted in
-        one place — counting here, where only the refused branch passes,
-        produced a guard that could reach 1 per call and never its own
-        threshold.
+        the wrapper, so the served branch and the pointed branch are counted in
+        one place — counting here, where only one of them passes, produced a
+        guard that could reach 1 per call and never its own threshold.
         """
         key = self._lookup_key(tool, kwargs)
         if self._count.get(key, 0) < self.SERVED:
             return None
-        return self._first.get(key)
+        last = self._last.get(key)
+        if last is None:
+            return self._first.get(key) if key in self._seeded else None
+        if mark is None or not last.settled or last.mark != mark:
+            return None
+        return last.entry_id
 
     def repeat_of(self, tool: str, kwargs: dict[str, Any]) -> str | None:
-        """The first entry for a call that is being served again, or ``None``.
+        """The entry of the last answer to a call that is about to run again, or ``None``.
 
         Asked before the call runs, so a second identical call sees the count
-        of one the first left behind. This is the turn worth spending a
-        sentence on: the answer still arrives, and the model is told not to ask
-        a third time while it can still do something else with the step.
+        of one the first left behind.
         """
         key = self._lookup_key(tool, kwargs)
-        if not 0 < self._count.get(key, 0) < self.SERVED:
+        if not self._count.get(key, 0):
             return None
-        return self._first.get(key)
+        last = self._last.get(key)
+        return last.entry_id if last is not None else self._first.get(key)
+
+    def equal_answers(self, tool: str, kwargs: dict[str, Any], text: str) -> int:
+        """How many times in a row this call has answered ``text``, this answer included."""
+        last = self._last.get(self._lookup_key(tool, kwargs))
+        return last.in_a_row + 1 if last is not None and last.digest == _digest(text) else 1
+
+    def first_of_the_equal(self, tool: str, kwargs: dict[str, Any]) -> str:
+        """The entry of the first of the equal answers this call last gave in a row, or ``""``."""
+        last = self._last.get(self._lookup_key(tool, kwargs))
+        return last.first_id if last is not None else ""
 
     def note_repeat(self, *, refused: bool = False) -> None:
         """Count one repeated call; ``refused`` when it was not run.
 
-        Every repeat is counted for the reason a cap gives. Only a refused one
-        counts toward the end: a served repeat is a retry the guard allows,
-        and the end is for a loop that keeps asking for what it was told it
-        already has.
+        Every repeat is counted for the reason a cap gives. Only one that was
+        not run counts toward the end here; a run counts there by its answer
+        (:meth:`note`).
         """
         self.served_repeats += 1
         if refused:
             self.refused_repeats += 1
+
+    def new_answer(self) -> None:
+        """Start every count that ends a loop again: the model read an answer it did not have."""
+        self.refused_repeats = 0
+        self.stalled = 0
+        self._long.clear()
+        self._long_over = False
+
+    def turn_passed(self) -> None:
+        """Say that the loop goes on to its next turn: the model reads what it was told in this one."""
+        self._turn += 1
 
     def may_run_fresh(self, tool: str, kwargs: dict[str, Any]) -> bool:
         """Whether an answer served to this call now leaves a fresh run open: once per loop."""
@@ -1293,7 +1430,7 @@ class RepeatGuard:
 
         That call runs the tool whatever the guard and the held answers would
         say, and is recorded as a call that ran. It counts as a run
-        (:meth:`note`), so the identical call after it is refused as it would
+        (:meth:`note`), so the identical call after it is answered as it would
         be after any second run, and no call gets a second fresh run in the
         loop.
         """
@@ -1308,32 +1445,89 @@ class RepeatGuard:
         return True
 
     def ending_the_loop(self) -> bool:
-        """Whether this loop has been refused identical calls often enough to be ended."""
-        return self.refused_repeats >= self.ENDS_AT
+        """Whether this loop has asked for what it already has often enough to be ended."""
+        return (
+            self.refused_repeats >= self.ENDS_AT or self.stalled >= self.ENDS_AT or self._long_over
+        )
 
     def warning_of_the_end(self) -> bool:
-        """Whether the notice being written is the one before the last."""
+        """Whether the next call that is pointed at its last answer ends the loop."""
         return self.refused_repeats >= self.WARNS_AT
 
-    def note(
-        self, tool: str, kwargs: dict[str, Any], entry_id: str, *, fresh: bool = False
-    ) -> None:
-        """Record that the call ran, and which entry first answered it.
+    def warning_of_a_stall(self) -> bool:
+        """Whether the next run of a tool known to change nothing that says nothing new ends it."""
+        return self.stalled >= self.WARNS_AT
 
-        ``fresh`` is a fresh run that answered: its entry answers for the call
-        from here on, and is the one a later refusal names.
+    def warning_of_a_long_stall(self, tool: str, kwargs: dict[str, Any]) -> bool:
+        """Whether the next unchanged answer of this one call ends the loop, once a turn passed."""
+        run = self._long.get(self._lookup_key(tool, kwargs))
+        return run is not None and run.warned_in is not None
+
+    def _note_a_long_run(self, key: str) -> None:
+        """Count one more equal answer that may be waited for, and end or warn where it is time."""
+        run = self._long.setdefault(key, _LongRun(self._clock()))
+        run.answers += 1
+        if run.answers < self.LONG_WARNS_AT:
+            return
+        if self._wait_seconds is None:
+            from malspark.core.config import get_settings
+
+            self._wait_seconds = get_settings().sandbox.longest_wait_seconds()
+        if self._clock() - run.since < self._wait_seconds:
+            return
+        if run.warned_in is None:
+            run.warned_in = self._turn
+        elif run.answers >= self.LONG_ENDS_AT and run.warned_in < self._turn:
+            self._long_over = True
+
+    def note(
+        self,
+        tool: str,
+        kwargs: dict[str, Any],
+        entry_id: str,
+        *,
+        text: str = "",
+        settled: bool = False,
+        pending: bool = False,
+        mark: Any = None,
+        ran: bool = True,
+        fresh: bool = False,
+        reads_only: bool = False,
+    ) -> None:
+        """Record what the call answered, and the entry that holds it.
+
+        ``text`` is the answer, kept as its digest. ``settled`` says that a
+        later identical call may be pointed at it, ``mark`` is its server's
+        change mark when it started (:meth:`answered_by`), and ``pending`` says
+        that the answer is one to wait on. ``ran`` is false for an answer
+        served from an entry. ``reads_only`` says the tool is known to change
+        nothing: its finished equal answers end the loop at ``ENDS_AT``, every
+        other call by its own count and time (``LONG_ENDS_AT``). Any new answer starts the counts again
+        (:meth:`new_answer`). Of a run of equal
+        answers the first entry stays the one named; ``fresh`` is a fresh run
+        that answered, whose own entry is named from here on.
         """
         key = self._lookup_key(tool, kwargs)
+        in_a_row = self.equal_answers(tool, kwargs, text)
+        if in_a_row == 1:
+            self.new_answer()
+        first_id = entry_id
+        last = self._last.get(key)
+        if last is not None and in_a_row > 1:
+            first_id = last.first_id
+            entry_id = entry_id if fresh else last.entry_id
+            in_a_row -= 0 if ran else 1
         self._count[key] = self._count.get(key, 0) + 1
-        if fresh:
-            self._first[key] = entry_id
-        # A retry of an earlier chunk's failure, or of a call whose result the
-        # run did not keep, answers for the call from here on: its entry is
-        # the one a later refusal names.
-        retried = self._seeded_failures | self._seeded_reruns
-        if self._first.get(key) in retried and key in self._seeded:
-            self._first[key] = entry_id
         self._first.setdefault(key, entry_id)
+        self._last[key] = _LastAnswer(entry_id, _digest(text), in_a_row, first_id, settled, mark)
+        if ran and not (reads_only and not pending):
+            self._note_a_long_run(key)
+        elif ran and in_a_row >= self.UNCHANGED:
+            self.stalled += 1
+
+
+def _digest(text: str) -> str:
+    return hashlib.sha256(str(text or "").encode("utf-8", "replace")).hexdigest()
 
 
 # A structured answer's fields that explain an outcome: a reason, an error or
@@ -1354,8 +1548,60 @@ _DEEP_STATUS_KEY_RE = re.compile(r"(?:^|_)(?:status|state)$", re.IGNORECASE)
 _DEEP_SETTLED_STATUS = _SETTLED_STATUS | {"found"}
 
 
+# How far work has come, and the percentage a text says it by.
+_PROGRESS_KEY_RE = re.compile(r"(?:progress|percent|percentage|pct)$", re.IGNORECASE)
+_PERCENTAGE_RE = re.compile(r"\s{0,9}(\d{1,9}(?:\.\d{1,9})?)\s{0,9}%?\s{0,9}")
+
+
+# The names of a share, which may be of anything, where none of them says it is of a progress.
+_SHARE_KEY_RE = re.compile(r"(?:percent|percentage|pct)$", re.IGNORECASE)
+
+
+def _part_way(key: Any, value: Any) -> bool:
+    """Whether one field says work has not come to its end: a progress or percentage below 100."""
+    if not _PROGRESS_KEY_RE.search(str(key)):
+        return False
+    if isinstance(value, str):
+        said = _PERCENTAGE_RE.fullmatch(value)
+        return said is not None and float(said.group(1)) < 100
+    # ``in_progress`` is a yes or a no, and no number.
+    return value is True or (type(value) in (int, float) and value < 100)
+
+
+def _work_part_way(node: Mapping[Any, Any], *, listed: bool) -> bool:
+    """Whether a structure's own fields say its work has not come to its end.
+
+    A percentage is not read inside the items of a list (``listed``) nor
+    beside a status that is a word of completion, where it is a share of
+    something. A progress is read everywhere, but for one of at most 1 beside
+    such a status: that counts from 0 to 1, and the status says it is whole.
+    """
+    completed = any(
+        _PHASE_KEY_RE.search(str(key))
+        and isinstance(value, str)
+        and value.strip().lower() in _DEEP_SETTLED_STATUS
+        for key, value in node.items()
+    )
+    for key, value in node.items():
+        if not _part_way(key, value):
+            continue
+        if _SHARE_KEY_RE.search(str(key)) and "progress" not in str(key).lower():
+            if not listed and not completed:
+                return True
+        elif not completed or not _at_most_one(value):
+            return True
+    return False
+
+
+def _at_most_one(value: Any) -> bool:
+    """Whether a progress is a number from 0 to 1; ``in_progress`` is a yes, and "1%" a percentage."""
+    if isinstance(value, str) and "%" not in value:
+        return float(value) <= 1
+    return type(value) in (int, float) and value <= 1
+
+
 def _unsettling(key: Any, value: Any, status_key: re.Pattern[str], settled: frozenset[str]) -> bool:
-    """Whether one field makes an answer unsettled: an explanation, or a status not settled."""
+    """Whether one field makes an answer unsettled: an explanation or a status."""
     if _EXPLANATION_KEY_RE.search(str(key)) and value:
         return True
     if status_key.search(str(key)) and value is not None:
@@ -1367,10 +1613,11 @@ def holds_a_settled_answer(entry: Any, *, deep: bool = False) -> bool:
     """Whether an entry's answer may be handed back for an identical call later: a settled one.
 
     Not for a call that failed (``ok`` false), an answer that only says the
-    call failed (``undeclared_tools.prose_error``), or a structured answer
-    that carries a reason, an error or a message, or a status that is not a
-    word of completion ("pending", "running"): what it answered then may not
-    be what it answers now. An empty answer is settled when nothing explains
+    call failed (``undeclared_tools.prose_error``), a short text in words of
+    waiting (:func:`awaits_its_answer`) or with a number as its status, or a structured answer that carries a
+    reason, an error or a message, a status that is not a word of completion
+    ("pending", "running"), or a progress below 100: what it answered then may
+    not be what it answers now. An empty answer is settled when nothing explains
     it ("matches": [] alone, or beside a status "ok"). Anything in doubt is
     not.
 
@@ -1388,26 +1635,146 @@ def holds_a_settled_answer(entry: Any, *, deep: bool = False) -> bool:
     if prose_error(getattr(entry, "output", "") or ""):
         return False
     structured = getattr(entry, "structured", None)
+    if not isinstance(structured, Mapping | list | tuple) and (
+        awaits_its_answer(entry) or _a_number_as_status(getattr(entry, "output", "") or "")
+    ):
+        return False
     if not deep:
         if isinstance(structured, Mapping):
+            if _work_part_way(structured, listed=False):
+                return False
             for key, value in structured.items():
                 if _unsettling(key, value, _STATUS_KEY_RE, _SETTLED_STATUS):
                     return False
         return True
-    pending: list[Any] = [structured]
-    while pending:
-        node = pending.pop()
-        if isinstance(node, list | tuple):
-            pending.extend(node)
-            continue
-        if not isinstance(node, Mapping):
-            continue
+    for node, listed in _structures(structured):
+        if _work_part_way(node, listed=listed):
+            return False
         for key, value in node.items():
             if _unsettling(key, value, _DEEP_STATUS_KEY_RE, _DEEP_SETTLED_STATUS):
                 return False
-            if isinstance(value, Mapping | list | tuple):
-                pending.append(value)
     return True
+
+
+def _structures(whole: Any) -> Iterator[tuple[Mapping[Any, Any], bool]]:
+    """Every mapping of a structure, each once, and whether it is inside the items of a list."""
+    left: list[tuple[Any, bool]] = [(whole, False)]
+    while left:
+        node, listed = left.pop()
+        if isinstance(node, list | tuple):
+            left.extend((item, True) for item in node)
+        elif isinstance(node, Mapping):
+            yield node, listed
+            left.extend(
+                (value, listed)
+                for value in node.values()
+                if isinstance(value, Mapping | list | tuple)
+            )
+
+
+# A field that says whether the work is over ("done": false), and the words a
+# short answer uses for work that is not. An answer in prose is read only up
+# to this length: a longer one is content that may hold any of these words.
+_OVER_KEY_RE = re.compile(
+    r"(?:^|_)(?:done|ready|complete|completed|finished|available)$", re.IGNORECASE
+)
+_PHASE_KEY_RE = re.compile(r"(?:^|_)(?:status|state|phase|stage)$", re.IGNORECASE)
+_PENDING_TEXT_RE = re.compile(
+    r"\b(?:pending|queued|in progress|please wait|"
+    r"still (?:running|processing|working|waiting|analy[sz]ing)|"
+    r"not (?:yet )?(?:ready|finished|complete|completed|done|available)|"
+    r"(?:try|check|ask|poll) again (?:later|in|soon|shortly)|retry (?:later|after|in))\b",
+    re.IGNORECASE,
+)
+# The words such an answer opens with, the same field named in a sentence
+# ("Status: running", "the state is queued"), and a percentage below 100.
+_PENDING_OPENING_RE = re.compile(
+    r"\W{0,9}(?:running|processing|submitted|submitting|started|starting|waiting|scanning|"
+    r"analy[sz]ing|working|executing|loading|uploading|uploaded|preparing|initiali[sz]ing|"
+    r"scheduled|accepted|enqueued)\b",
+    re.IGNORECASE,
+)
+_PHASE_TEXT_RE = re.compile(
+    r"(?:\b|_)(?:status|state|phase|stage)\b\W{0,9}?(?:[:=]|\bis\b)\W{0,9}(\w{1,40})",
+    re.IGNORECASE,
+)
+_PART_WAY_TEXT_RE = re.compile(r"(?<![\d.])\d{1,2}(?:\.\d{1,9})?\s?(?:%|percent\b)", re.IGNORECASE)
+# A value that is a number and nothing more: "200", but not "2 of 5".
+_NUMBER_ALONE_RE = re.compile(
+    r"-?(?:0x[0-9a-f]{1,40}|\d{1,40}(?:\.\d{1,40})?)(?!\.\d|[^\S\n]{0,9}[\w/%])", re.IGNORECASE
+)
+_PENDING_PROSE_CHARS = 600
+
+
+def _says_pending(value: Any, *, failed: bool = False) -> bool:
+    """Whether a short text says its work goes on; a failure (``failed``) by words of waiting alone.
+
+    What a failure says of a status, a phase or a percentage is how it failed.
+    """
+    if not isinstance(value, str) or len(value) > _PENDING_PROSE_CHARS:
+        return False
+    if _PENDING_TEXT_RE.search(value):
+        return True
+    if failed:
+        return False
+    if _PENDING_OPENING_RE.match(value) or _PART_WAY_TEXT_RE.search(value):
+        return True
+    return any(
+        said.group(1).lower() not in _DEEP_SETTLED_STATUS
+        and not _NUMBER_ALONE_RE.match(value, said.start(1))
+        for said in _PHASE_TEXT_RE.finditer(value)
+    )
+
+
+def _a_number_as_status(text: str) -> bool:
+    """Whether a short text gives a number as its status, which says nothing of the work's end."""
+    said = text.strip()
+    return (
+        len(said) <= _PENDING_PROSE_CHARS
+        and any(
+            _NUMBER_ALONE_RE.match(said, found.start(1)) for found in _PHASE_TEXT_RE.finditer(said)
+        )
+        and not whole_code(said)
+    )
+
+
+def _a_phase(key: Any, value: Any) -> bool:
+    """Whether one field is a status or a phase that is neither a word of completion nor a number."""
+    if not _PHASE_KEY_RE.search(str(key)) or not isinstance(value, str):
+        return False
+    said = value.strip().lower()
+    return said not in _DEEP_SETTLED_STATUS and not _NUMBER_ALONE_RE.fullmatch(said)
+
+
+def awaits_its_answer(entry: Any) -> bool:
+    """Whether an entry's answer says the work asked for is not over yet.
+
+    A status, a state or a phase that is neither a word of completion nor a
+    number, a progress below 100 (:func:`_work_part_way`), a field that says
+    the work is not done, or a short message in words of waiting, at any depth;
+    for an answer that is not structured, the words alone, in a short one that
+    is no code listing (:func:`whole_code`). In doubt it is: a finished answer
+    taken for a pending one is run once more, and one taken the other way round
+    leaves the agent without its result. A failure is pending only by its words
+    ("retry later"), since the rest says what went wrong. Each part of the
+    structure is read once.
+    """
+    ok = bool(getattr(entry, "ok", True))
+    structured = getattr(entry, "structured", None)
+    if not isinstance(structured, Mapping | list | tuple):
+        said = str(getattr(entry, "output", "") or "").strip()
+        return _says_pending(said, failed=not ok) and not whole_code(said)
+    for node, listed in _structures(structured):
+        if ok and _work_part_way(node, listed=listed):
+            return True
+        for key, value in node.items():
+            if _EXPLANATION_KEY_RE.search(str(key)) and _says_pending(value, failed=not ok):
+                return True
+            if ok and _OVER_KEY_RE.search(str(key)) and value is False:
+                return True
+            if ok and _a_phase(key, value):
+                return True
+    return False
 
 
 def entry_server(entry: Any) -> str:
@@ -1739,6 +2106,16 @@ _ENDING_SENTENCE = (
     " One more call that is not run because it repeats one already answered ends this "
     "analysis and what you have gathered is written up as it stands."
 )
+# The same for a loop whose calls do run and bring nothing new, and for one
+# call whose answer may be waited for.
+_STALL_SENTENCE = (
+    " One more unchanged answer to a repeated call ends this analysis and what you have "
+    "gathered is written up as it stands."
+)
+_LONG_STALL_SENTENCE = (
+    " One more unchanged answer to this call ends this analysis and what you have gathered "
+    "is written up as it stands."
+)
 
 
 def _do_something_else(tool: str, narrowing: Sequence[str]) -> str:
@@ -1765,9 +2142,12 @@ def repeat_notice(
     narrowing: Sequence[str] = (),
     *,
     last_warning: bool = False,
-    failed: bool = False,
 ) -> str:
     """What the model is told instead of the same answer a third time.
+
+    Said only of a settled answer nothing on its server can have changed since
+    (``RepeatGuard.answered_by``), and it says so: that is why the call was
+    not run.
 
     No tool ran, so no id is handed out: the call is filed as a repeat of the
     entry named here (``EvidenceRecorder.record_repeat``), counted apart from
@@ -1776,28 +2156,46 @@ def repeat_notice(
     inflated the report's count of calls made and gave the model a citable
     evidence id whose entry held no evidence.
 
-    ``failed`` says the entry it points at is a failure rather than an answer,
-    which is the difference between "the result is in [ev_0017]" and the truth
-    about a call that raised. ``last_warning`` carries the same sentence the
-    served notice carries, for the same reason: the call before the last one is
-    where saying it can still change what the model does. A loop that repeats
-    one call reaches the end through this branch rather than through the served
-    one.
+    ``last_warning`` carries the same sentence the served notice carries, for
+    the same reason: the call before the last one is where saying it can still
+    change what the model does.
 
-    Every refusal says what the model already has: the ledger id that holds
-    the answer, and how to read it again and page through it where the
-    conversation no longer shows it.
+    It says what the model already has: the ledger id that holds the answer,
+    and how to read it again and page through it where the conversation no
+    longer shows it.
     """
-    where = (
-        f"You already called {tool} with these arguments and it failed, in [{entry_id}]"
-        if failed
-        else f"You already called {tool} with these arguments; the result is in [{entry_id}]"
-    )
     return (
-        f"{where}. Do not call it again with these arguments; "
+        f"You already called {tool} with these arguments; the result is in [{entry_id}]. "
+        "It was not run again: that answer is complete, and no call that may change what the "
+        "tool reads has run since. Do not call it again with these arguments; "
         f"{_do_something_else(tool, narrowing)}{_read_it_again(entry_id)}"
         f"{_ENDING_SENTENCE if last_warning else ''}"
     )
+
+
+def unchanged_notice(
+    tool: str,
+    entry_id: str,
+    times: int,
+    narrowing: Sequence[str] = (),
+    *,
+    pending: bool = False,
+    last_warning: str = "",
+) -> str:
+    """The fact under a third or later equal answer in a row to one call that ran.
+
+    ``times`` counts the answers, the one above included; ``entry_id`` holds
+    the first of them. A ``pending`` one is sent nowhere else: asking again is
+    how its answer is fetched. ``last_warning`` is the sentence of the one
+    before the loop ends as stalled.
+    """
+    said = (
+        f"{tool} with these arguments has given the same answer {times} times in a row, "
+        f"the first in [{entry_id}]."
+    )
+    if pending:
+        return f"{said}{last_warning}"
+    return f"{said} For something new, {_do_something_else(tool, narrowing)}{last_warning}"
 
 
 def _read_it_again(entry_id: str) -> str:
@@ -1819,13 +2217,14 @@ def served_repeat_notice(
     last_warning: bool = False,
     failed: bool = False,
     fresh: bool = False,
+    runs_again: bool = False,
 ) -> str:
     """The steering appended to the second identical call, which is still served.
 
     The answer is above it: this is a note, not a refusal. Said here because a
     model that is going to ask a third time has already decided to by the time
-    the third call is refused, and one turn earlier it still has a step to
-    spend on something else.
+    the third call is made, and one turn earlier it still has a step to spend
+    on something else.
 
     ``last_warning`` is the second such notice in one loop, where the sentence
     stops being advice: the next repeated call ends the loop and the analyst
@@ -1833,8 +2232,10 @@ def served_repeat_notice(
     as the first did, where what is above is a failure and so is the entry it
     points at, and the sentence says so instead of calling it an answer.
     ``fresh`` is a second call answered from the ledger, whose next identical
-    call still runs fresh once (:func:`with_fresh_run`): the refusal comes
-    after that run.
+    call still runs fresh once (:func:`with_fresh_run`): the pointer comes
+    after that run. ``runs_again`` is a call the guard will run however often
+    it is asked (``RepeatGuard.answered_by``), of which no refusal is
+    announced.
     """
     what_happened = (
         f"This call to {tool} failed the same way before, in [{entry_id}]"
@@ -1844,11 +2245,15 @@ def served_repeat_notice(
             f"also in [{entry_id}]"
         )
     )
-    refused = "After that fresh run it will not be run" if fresh else "A third will not be run"
-    return (
-        f"{what_happened}. {refused}: "
-        f"{_do_something_else(tool, narrowing)}{_ENDING_SENTENCE if last_warning else ''}"
+    other = _do_something_else(tool, narrowing)
+    if runs_again:
+        return f"{what_happened}. For something new, {other}"
+    refused = (
+        "After that fresh run it will not be run while nothing changes on its server"
+        if fresh
+        else "A third will not be run while nothing changes on its server"
     )
+    return f"{what_happened}. {refused}: {other}{_ENDING_SENTENCE if last_warning else ''}"
 
 
 # The question a call is answered with when an argument's value is the name of
@@ -1969,7 +2374,9 @@ def _record_tool(
     # What the tool does with a ``null`` (``agents.null_arguments``): when it
     # drops or withholds any, the boundary names each such field of a call.
     null_rules = rules_of(args_schema)
-    notes_nulls = bool(null_rules)
+    # The boundary reads every call of a tool that has an argument model: it
+    # also names the arguments the tool's schema does not name.
+    notes_nulls = bool(null_rules) or bool(accepted) or hasattr(args_schema, "model_fields")
 
     # The arguments of this tool that reach a part its answer left out, read
     # off the same schema the model was offered. Per tool rather than per call:
@@ -1988,9 +2395,10 @@ def _record_tool(
 
     reads_evidence = bool((getattr(tool, "metadata", None) or {}).get(READS_EVIDENCE))
     # Whether the tool changes nothing and answers the same (``answers_again``).
+    # The read-again tool reads the ledger and nothing else.
     from malspark.agents.tool_pinning import answers_again
 
-    reads_only = answers_again(tool)
+    reads_only = reads_evidence or answers_again(tool)
     # What may be answered from the ledger before a call runs, by the tool's
     # declaration alone (``_from_the_ledger``): a call of a tool that reads one
     # whole function, and the tools whose calls an aggregate's answer stands in
@@ -2107,10 +2515,10 @@ def _record_tool(
         )
         return said
 
-    # How often each self-named call has been asked about in this loop. The
-    # first time is a question; asking the same thing again is a repeat, and
-    # counts toward the end the repeat guard gives a loop that only repeats.
-    asked_about: dict[str, int] = {}
+    # The self-named calls the model was asked about in this loop. The question
+    # is put once: the same call after it is the model's answer that it meant
+    # the word, and runs.
+    asked_about: set[str] = set()
 
     def _names_its_own_parameter(kwargs: dict[str, Any]) -> str | None:
         """The question for a call whose argument is its own parameter's name, if it is one.
@@ -2118,15 +2526,16 @@ def _record_tool(
         Not run, and filed as the guard's answer (``record_guard_answer``): no
         tool ran and no earlier entry holds an answer to it, so the entry holds
         no evidence a report could cite. The model is told which argument and
-        why, and the value is left exactly as it wrote it.
+        why, and the value is left exactly as it wrote it. Asked once: a
+        sample may well hold the word, so the same call made again runs.
         """
         found = self_named_arguments(kwargs)
         if not found:
             return None
         key = RepeatGuard._key(name, kwargs)
-        asked_about[key] = asked_about.get(key, 0) + 1
-        if asked_about[key] > 1 and repeats is not None:
-            repeats.note_repeat(refused=True)
+        if key in asked_about:
+            return None
+        asked_about.add(key)
         logger.warning(
             "%s: %s was not run; its argument names its own parameter (%s).",
             recorder.agent,
@@ -2149,11 +2558,23 @@ def _record_tool(
         )
         return notice
 
+    def _mark_now() -> Any:
+        """The server's change mark now, where an identical call may be pointed at its answer.
+
+        ``None`` for a tool that may change state, or that nothing says is
+        read-only: each of its calls may do or answer something else, so it
+        runs. ``None`` too for the read-again tool: it is what brings back an
+        answer the conversation no longer shows.
+        """
+        if changes is None or not reads_only or reads_evidence:
+            return None
+        return changes.mark(held_from)
+
     def _already_answered(kwargs: dict[str, Any]) -> str | None:
-        """The note for a call that has been made twice already, if it has."""
+        """What a call is answered with that already has its answer (``RepeatGuard.answered_by``)."""
         if repeats is None:
             return None
-        first = repeats.answered_by(name, kwargs)
+        first = repeats.answered_by(name, kwargs, _mark_now())
         if first is None:
             return None
         # An earlier chunk's call, asked for the first time in this
@@ -2161,6 +2582,7 @@ def _record_tool(
         # and not a repeat.
         recorded = repeats.recorded_answer(name, kwargs)
         if recorded is not None:
+            repeats.new_answer()
             earlier, _text = recorded
             fresh = repeats.may_run_fresh(name, kwargs)
             recorder.record_repeat(
@@ -2191,14 +2613,7 @@ def _record_tool(
             )
         if not repeats.first_touch_of_seed(name, kwargs):
             repeats.note_repeat(refused=True)
-        failed = recorder.entry_failed(first) or repeats.seeded_failure(first)
-        notice = repeat_notice(
-            name,
-            first,
-            narrowing,
-            last_warning=repeats.warning_of_the_end(),
-            failed=failed,
-        )
+        notice = repeat_notice(name, first, narrowing, last_warning=repeats.warning_of_the_end())
         # Filed as a repeat of the entry that holds the answer, and the model
         # is handed the notice with no id of its own: an id here would be one
         # a report could cite for evidence that does not exist.
@@ -2210,25 +2625,53 @@ def _record_tool(
             declared_name=declared_name,
             first=first,
             said=notice,
-            ok=not failed,
         )
         return notice
 
-    def _note(kwargs: dict[str, Any], entry_id: str, *, fresh: bool = False) -> None:
-        """Count the call against the repeat budget, however it turned out.
+    def _note(
+        kwargs: dict[str, Any],
+        entry_id: str,
+        text: str,
+        *,
+        entry: LedgerEntry | None = None,
+        shown: bool = True,
+        mark: Any = None,
+        fresh: bool = False,
+    ) -> None:
+        """Tell the guard what the call answered, however it turned out.
 
         A call that raised is a call. Counting only the ones that returned left
         a tool that throws on the same arguments — an unreachable server, a
         path the sidecar will never read — free to be re-run for the whole step
-        budget, which is the one case the guard exists for. ``fresh`` is a
-        fresh run that answered (``RepeatGuard.note``).
+        budget with nobody told. ``entry`` is the call's own, ``None`` for an
+        answer served from an earlier one, which is settled or it would not
+        have been served. ``shown`` is false for an answer the conversation had
+        no room for: the model never read it, so it is not pointed at.
+        ``fresh`` is a fresh run that answered (``RepeatGuard.note``).
         """
-        if repeats is not None:
-            repeats.note(name, kwargs, entry_id, fresh=fresh)
-            # A call that may change its server's state makes every earlier
-            # round's answer from that server stale.
-            if not reads_only:
-                repeats.forget_round_seeds(server or source or "")
+        if repeats is None:
+            return
+        # An answer filed as a repeat holds only a note; the listing it
+        # repeats is the settled answer.
+        repeat = entry is not None and entry.repeated_of is not None
+        pending = entry is not None and not repeat and awaits_its_answer(entry)
+        settled = entry is None or repeat or holds_a_settled_answer(entry, deep=True)
+        repeats.note(
+            name,
+            kwargs,
+            entry_id,
+            text=text,
+            settled=shown and settled and not pending,
+            pending=pending,
+            mark=None if reads_evidence else mark,
+            ran=entry is not None,
+            fresh=fresh,
+            reads_only=reads_only,
+        )
+        # A call that may change its server's state makes every earlier
+        # loop's answer from that server stale.
+        if entry is not None and not reads_only:
+            repeats.forget_seeds(server or source or "")
 
     def _from_the_ledger(kwargs: dict[str, Any]) -> str | None:
         """The answer a whole-function read gets from an entry that provably holds it, if one does.
@@ -2290,10 +2733,11 @@ def _record_tool(
             first=holder,
             said=said,
         )
-        _note(kwargs, holder)
+        times = _times_given(kwargs, text)
+        _note(kwargs, holder, text, mark=_mark_now())
         repeats.owe_fresh_run(name, kwargs)
         # Charged whole: this answer went through no guardrail now.
-        return _charged(f"{shown}{_steering(kwargs, repeated, fresh=fresh)}")
+        return _charged(f"{shown}{_steering(kwargs, repeated, times, fresh=fresh)}")
 
     def _from_the_job(kwargs: dict[str, Any]) -> str | None:
         """The answer an identical call of the job already holds, from its entry, if one does.
@@ -2359,10 +2803,11 @@ def _record_tool(
             first=holder,
             said=said,
         )
-        _note(kwargs, holder)
+        times = _times_given(kwargs, text)
+        _note(kwargs, holder, text, mark=_mark_now())
         fresh_runs.owe_fresh_run(name, kwargs)
         # Charged whole: this answer went through no guardrail now.
-        return _charged(f"{shown}{_steering(kwargs, repeated, fresh=fresh)}")
+        return _charged(f"{shown}{_steering(kwargs, repeated, times, fresh=fresh)}")
 
     def _hold(
         kwargs: dict[str, Any],
@@ -2446,22 +2891,23 @@ def _record_tool(
 
         A call that may change state is counted as it starts and again as it
         ends (:func:`_ending`), so a read that ran beside it, by this agent or
-        any other of the job, is never held whole (``_hold``). With no shared
-        count nothing is noted and no read gets a mark.
+        any other of the job, is never held whole (``_hold``) nor pointed at
+        (``RepeatGuard.answered_by``). With no shared count nothing is noted
+        and no read gets a mark.
         """
         if changes is None:
             return None
         if not reads_only:
             changes.bump(held_from)
             return None
-        return changes.mark(held_from) if whole_read or covers or for_the_job else None
+        return changes.mark(held_from)
 
     def _ending() -> None:
         if changes is not None and not reads_only:
             changes.bump(held_from)
 
     def _served_again(kwargs: dict[str, Any]) -> str | None:
-        """The first entry for a call being served a second time, counted as a repeat.
+        """The entry of the last answer to a call that is served again, counted as a repeat.
 
         Asked before the call runs, so it sees the count the previous identical
         call left behind, and before the outcome is known, so a repeat that
@@ -2479,16 +2925,46 @@ def _record_tool(
             repeats.note_repeat()
         return repeated
 
+    def _times_given(kwargs: dict[str, Any], text: str) -> int:
+        """How many times in a row the call has now answered ``text``; asked before :func:`_note`."""
+        return repeats.equal_answers(name, kwargs, text) if repeats is not None else 1
+
     def _steering(
-        kwargs: dict[str, Any], repeated: str | None, *, failed: bool = False, fresh: bool = False
+        kwargs: dict[str, Any],
+        repeated: str | None,
+        times: int,
+        *,
+        failed: bool = False,
+        fresh: bool = False,
+        pending: bool = False,
     ) -> str:
-        """What is appended to a served repeat, and nothing for a first call.
+        """What is appended to an answer given before, and nothing to one that is new.
 
         Appended to what the model reads, not to the ledger: the entry records
-        what the tool said, and the tool did not say this. ``fresh`` is an
-        answer from the ledger whose fresh run is open.
+        what the tool said, and the tool did not say this. Asked after the call
+        was noted. ``times`` is how many times in a row the call has given this
+        answer, ``fresh`` an answer from the ledger whose fresh run is open.
+        A ``pending`` answer is steered nowhere: its call is to be made again,
+        and it is told only of the end its loop comes to.
         """
-        if repeated is None or repeats is None:
+        if repeats is None:
+            return ""
+        if times >= RepeatGuard.UNCHANGED:
+            ends = ""
+            if reads_only and not pending:
+                ends = _STALL_SENTENCE if repeats.warning_of_a_stall() else ""
+            elif repeats.warning_of_a_long_stall(name, kwargs):
+                ends = _LONG_STALL_SENTENCE
+            notice = unchanged_notice(
+                name,
+                repeats.first_of_the_equal(name, kwargs),
+                times,
+                narrowing,
+                pending=pending,
+                last_warning=ends,
+            )
+            return f"\n\n{notice}"
+        if repeated is None or times < RepeatGuard.SERVED or pending:
             return ""
         notice = served_repeat_notice(
             name,
@@ -2497,6 +2973,7 @@ def _record_tool(
             last_warning=repeats.warning_of_the_end(),
             failed=failed,
             fresh=fresh,
+            runs_again=not fresh and repeats.answered_by(name, kwargs, _mark_now()) is None,
         )
         return f"\n\n{notice}"
 
@@ -2544,7 +3021,7 @@ def _record_tool(
             if not holder:
                 return None
             failed = bool(outside.failed(holder))
-        recorder.record(
+        entry = recorder.record(
             tool=name,
             args=kwargs,
             server=server,
@@ -2560,7 +3037,8 @@ def _record_tool(
             ran=False,
             cut=cut,
         )
-        _note(kwargs, holder)
+        times = _times_given(kwargs, text)
+        _note(kwargs, holder, text, entry=entry)
         # A page read past what the entry stored is read by the model and by no
         # corpus entry yet: kept under its own key, so a value on it is found.
         if recorder.corpus is not None and (kwargs.get("offset") or kwargs.get("limit")):
@@ -2604,7 +3082,7 @@ def _record_tool(
             )
         )
         return f"[{holder}]\n{fenced(holder, text)}{shortened}{complete}" + _steering(
-            kwargs, repeated, failed=failed
+            kwargs, repeated, times, failed=failed
         )
 
     def _stamp(
@@ -2644,13 +3122,18 @@ def _record_tool(
             repeats.function_entry(function, text) if repeats is not None and not fresh else None
         )
         holder = recorder.holder_of(holder) if holder else None
+        times = _times_given(kwargs, text)
         same = ""
         if holder:
             same = (
                 served_repeat_notice(
-                    name, holder, narrowing, last_warning=repeats.warning_of_the_end()
+                    name,
+                    holder,
+                    narrowing,
+                    last_warning=repeats.warning_of_the_end(),
+                    runs_again=_mark_now() is None or mark != _mark_now(),
                 )
-                if repeated is not None and repeats is not None
+                if repeated is not None and repeats is not None and times == RepeatGuard.SERVED
                 else same_function_notice(_function_label(text, function), holder)
             )
         noted: list[str] = []
@@ -2682,7 +3165,15 @@ def _record_tool(
         recorder.note_narrowing(entry.id, narrowing)
         # A repeat is noted under the entry that holds its answer, so a later
         # served or refused identical call names that entry, never the repeat.
-        _note(kwargs, entry.repeated_of or entry.id, fresh=fresh and entry.ok)
+        _note(
+            kwargs,
+            entry.repeated_of or entry.id,
+            text,
+            entry=entry,
+            shown=not_shown is None,
+            mark=mark,
+            fresh=fresh and entry.ok,
+        )
         if same:
             # Still handed the answer: the earlier listing may be gone from
             # what the window keeps of this conversation. It is stamped with
@@ -2701,8 +3192,10 @@ def _record_tool(
                 line_room,
             )
             repaired = REPAIRED_NOTICE if raw is not None else ""
+            unchanged = _steering(kwargs, None, times)
             return (
-                f"[{holder}]\n{fenced(str(holder), text)}{repaired}{shortened}{complete}\n\n{same}"
+                f"[{holder}]\n{fenced(str(holder), text)}{repaired}{shortened}{complete}"
+                f"\n\n{same}{unchanged}"
             )
         if repeats is not None and entry.ok and function is not None:
             repeats.note_function(function, entry.id, text)
@@ -2750,7 +3243,10 @@ def _record_tool(
         # ``failed=not entry.ok``: a tool that answers with an error twice is
         # repeating a failure, and the notice that calls it an answer reads as
         # if the model already has what it asked for.
-        return f"[{entry.id}]\n{text}{_steering(kwargs, repeated, failed=not entry.ok)}"
+        said = _steering(
+            kwargs, repeated, times, failed=not entry.ok, pending=awaits_its_answer(entry)
+        )
+        return f"[{entry.id}]\n{text}{said}"
 
     def _stamp_error(
         kwargs: dict[str, Any],
@@ -2786,7 +3282,11 @@ def _record_tool(
             args_repaired=raw is not None,
             args_raw=raw,
         )
-        _note(kwargs, entry.id)
+        times = _times_given(kwargs, message)
+        _note(kwargs, entry.id, message, entry=entry)
+        said_before = _steering(
+            kwargs, repeated, times, failed=True, pending=awaits_its_answer(entry)
+        )
         # The failure's type is the platform's word; a third party's message
         # may repeat what the call was given or what the sample holds, so it
         # is shown as a tool answer is (``agents.tool_fence``), never as a line
@@ -2794,16 +3294,10 @@ def _record_tool(
         # sentence and stays as written (``platform_refusal``).
         outside = _charged(out_of_image_notice(noted))
         if platform_refusal(exc):
-            return (
-                f"[{entry.id}] tool call failed: {message}{outside}"
-                f"{_steering(kwargs, repeated, failed=True)}"
-            )
+            return f"[{entry.id}] tool call failed: {message}{outside}{said_before}"
         said = str(exc)
         shown = f"\n{fenced(entry.id, said)}" if said.strip() else ""
-        return (
-            f"[{entry.id}] tool call failed: {type(exc).__name__}{shown}{outside}"
-            f"{_steering(kwargs, repeated, failed=True)}"
-        )
+        return f"[{entry.id}] tool call failed: {type(exc).__name__}{shown}{outside}{said_before}"
 
     def _stopped(
         kwargs: dict[str, Any],
@@ -2830,6 +3324,47 @@ def _record_tool(
             raise exc
         return stamped
 
+    def _file_as_stopped(
+        kwargs: dict[str, Any], started: float, wall_clock: float, nulls: Any
+    ) -> None:
+        """File a call that was stopped before it answered: the loop it belonged to is over."""
+        with nulls_of_call(recorder, nulls):
+            recorder.record(
+                tool=name,
+                args=kwargs,
+                server=server,
+                source=source,
+                declared_name=declared_name,
+                hints=hints,
+                output=STOPPED_CALL_TEXT,
+                ok=False,
+                error=STOPPED_CALL_TEXT,
+                started_at=wall_clock,
+                duration_ms=int((time.monotonic() - started) * 1000),
+            )
+
+    def _answered_too_late(token: int) -> bool:
+        """Whether the loop closed while the call ran: its entry is filed, its answer has no reader."""
+        if recorder.take_call(token):
+            return False
+        logger.info(
+            "%s: %s answered after its loop had ended; it is filed as stopped.",
+            recorder.agent,
+            name,
+        )
+        return True
+
+    def _with_what_was_not_sent(answer: str, nulls: CallNulls) -> str:
+        """``answer``, and under it the arguments of the call that were not sent.
+
+        On every answer, one served from an entry included: whichever it is, it
+        answers the call without them. Nothing under an empty one, which says
+        that not even a line fits.
+        """
+        if not nulls.unsent or not answer:
+            return answer
+        return f"{answer}{_charged(not_sent_notice(name, nulls.unsent, accepted))}"
+
     def _began(issued: float, answer: CallAnswer | None) -> tuple[float, int]:
         """The moment the call started running, and how long it waited for it.
 
@@ -2853,7 +3388,7 @@ def _record_tool(
             # What is recorded, cited and keyed for a repeat is what is sent.
             kwargs = to_server_names(args_schema, kwargs)
             with nulls_of_call(recorder, nulls):
-                return _recorded_func(kwargs)
+                return _with_what_was_not_sent(_recorded_func(kwargs), nulls)
 
         def _recorded_func(kwargs: dict[str, Any]) -> str:
             # The guards first. A call the repeat guard answers is filed and
@@ -2885,12 +3420,18 @@ def _record_tool(
             repeated = None if fresh else _served_again(kwargs)
             call_answer: CallAnswer | None = None
             mark = _starting()
+            nulls = current_call_nulls(recorder)
+            token = recorder.open_call(lambda: _file_as_stopped(kwargs, started, wall_clock, nulls))
+            taken = False
             try:
                 # Outside the analyst's repeated-claims watch: a model a tool
                 # calls (a summariser, another agent asked) is not the
                 # analyst's answer (``BaseAnalyst._claims_watched``).
                 with answering_for(recorder.agent) as call_answer, watching(None):
                     value = func(**kwargs)
+                taken = True
+                if _answered_too_late(token):
+                    return STOPPED_CALL_TEXT
                 ran, waited = _began(started, call_answer)
                 return _stamp(
                     kwargs,
@@ -2908,9 +3449,13 @@ def _record_tool(
                     fresh=fresh,
                 )
             except SampleNotOpened as exc:
+                if not taken and _answered_too_late(token):
+                    return STOPPED_CALL_TEXT
                 ran, waited = _began(started, call_answer)
                 return _stopped(kwargs, ran, wall_clock, exc, repeated, waited)
             except Exception as exc:  # noqa: BLE001 — a failed call is evidence
+                if not taken and _answered_too_late(token):
+                    return STOPPED_CALL_TEXT
                 ran, waited = _began(started, call_answer)
                 return _stamp_error(kwargs, ran, wall_clock, exc, repeated, waited_ms=waited)
             finally:
@@ -2923,7 +3468,7 @@ def _record_tool(
             # What is recorded, cited and keyed for a repeat is what is sent.
             kwargs = to_server_names(args_schema, kwargs)
             with nulls_of_call(recorder, nulls):
-                return await _recorded_coroutine(kwargs)
+                return _with_what_was_not_sent(await _recorded_coroutine(kwargs), nulls)
 
         async def _recorded_coroutine(kwargs: dict[str, Any]) -> str:
             ended = _the_room_is_gone(kwargs)
@@ -2946,6 +3491,9 @@ def _record_tool(
             repeated = None if fresh else _served_again(kwargs)
             call_answer: CallAnswer | None = None
             mark = _starting()
+            nulls = current_call_nulls(recorder)
+            token = recorder.open_call(lambda: _file_as_stopped(kwargs, started, wall_clock, nulls))
+            taken = False
             try:
                 # Named for the length of the call so the guardrail — two
                 # layers down, behind a toolkit every agent of the job shares —
@@ -2954,6 +3502,9 @@ def _record_tool(
                 # the guardrail to, because that copies the context.
                 with answering_for(recorder.agent) as call_answer, watching(None):
                     value = await coroutine(**kwargs)
+                taken = True
+                if _answered_too_late(token):
+                    return STOPPED_CALL_TEXT
                 ran, waited = _began(started, call_answer)
                 return _stamp(
                     kwargs,
@@ -2970,10 +3521,20 @@ def _record_tool(
                     mark=mark,
                     fresh=fresh,
                 )
+            except asyncio.CancelledError:
+                # The loop is over and the call with it. It was made, so it is
+                # filed, and the cancellation goes on to what asked for it.
+                if recorder.take_call(token, stopped=True):
+                    _file_as_stopped(kwargs, started, wall_clock, nulls)
+                raise
             except SampleNotOpened as exc:
+                if not taken and _answered_too_late(token):
+                    return STOPPED_CALL_TEXT
                 ran, waited = _began(started, call_answer)
                 return _stopped(kwargs, ran, wall_clock, exc, repeated, waited)
             except Exception as exc:  # noqa: BLE001 — a failed call is evidence
+                if not taken and _answered_too_late(token):
+                    return STOPPED_CALL_TEXT
                 ran, waited = _began(started, call_answer)
                 return _stamp_error(kwargs, ran, wall_clock, exc, repeated, waited_ms=waited)
             finally:

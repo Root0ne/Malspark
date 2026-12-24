@@ -31,6 +31,7 @@ from malspark.agents.evidence_recorder import (
     seeded_repeat_guard,
 )
 from malspark.agents.tool_fence import fenced
+from malspark.agents.tool_pinning import READ_ONLY_METADATA_KEY
 from malspark.loaders.binary_chunker import ChunkStrategy, TextChunk
 from malspark.schemas.evidence import EvidenceCounter, LedgerEntry
 
@@ -41,7 +42,7 @@ class _Args(BaseModel):
     path: str = ""
 
 
-def _tool(calls: list[str]) -> StructuredTool:
+def _tool(calls: list[str], *, read_only: bool = False) -> StructuredTool:
     def _run(path: str = "") -> str:
         calls.append(path)
         return f"fresh answer for {path}"
@@ -52,12 +53,13 @@ def _tool(calls: list[str]) -> StructuredTool:
         description="Decompile one function.",
         args_schema=_Args,
         infer_schema=False,
+        metadata={READ_ONLY_METADATA_KEY: True} if read_only else None,
     )
 
 
-def _wrapped(guard: RepeatGuard, calls: list[str]) -> Any:
+def _wrapped(guard: RepeatGuard, calls: list[str], *, read_only: bool = False) -> Any:
     recorder = EvidenceRecorder("reverser", counter=EvidenceCounter())
-    return record_tools([_tool(calls)], recorder, guard)[0]
+    return record_tools([_tool(calls, read_only=read_only)], recorder, guard)[0]
 
 
 def _entry(**fields: Any) -> LedgerEntry:
@@ -97,7 +99,7 @@ class TestTheEarlierResultAnswersTheCall:
     def test_asking_again_in_the_same_chunk_runs_it_fresh_and_then_is_a_repeat(self) -> None:
         guard = seeded_repeat_guard([_entry()])
         calls: list[str] = []
-        tool = _wrapped(guard, calls)
+        tool = _wrapped(guard, calls, read_only=True)
 
         tool.invoke({"path": "0x3c7c"})
         fresh = tool.invoke({"path": "0x3c7c"})
@@ -140,7 +142,7 @@ class TestTheEarlierResultAnswersTheCall:
         """A byte budget that blanked the entry left no text to answer with."""
         guard = seeded_repeat_guard([_entry(output="", truncated=True)])
         calls: list[str] = []
-        tool = _wrapped(guard, calls)
+        tool = _wrapped(guard, calls, read_only=True)
 
         ran = tool.invoke({"path": "0x3c7c"})
         refused = tool.invoke({"path": "0x3c7c"})

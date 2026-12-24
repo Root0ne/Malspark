@@ -1,8 +1,8 @@
 """Every tool call leaves a ledger entry and its events, the repeat guard's included.
 
 A later chunk's calls that an earlier chunk had made are answered from the
-earlier entry without running, and a third identical call is refused with a
-notice. Both used to be told to the model and written nowhere: a reverser's
+earlier entry without running, and a third identical call of a read-only tool
+is pointed at its answer. Both used to be told to the model and written nowhere: a reverser's
 second chunk made nine calls, all answered this way, and the ledger, the event
 feed, the report's limitations section and its evidence index showed none of
 them. Each is now filed as a repeat of the entry that holds its answer.
@@ -23,6 +23,7 @@ from malspark.agents.evidence_recorder import (
     seeded_repeat_guard,
 )
 from malspark.agents.function_map import keeps_for_the_map
+from malspark.agents.tool_pinning import READ_ONLY_METADATA_KEY
 from malspark.pipeline.nodes import evidence_summary
 from malspark.pipeline.validation import decompiled_functions
 from malspark.reporting.models import (
@@ -63,6 +64,7 @@ def _decompiler(calls: list[str]) -> StructuredTool:
         description="Decompile one function.",
         args_schema=_Args,
         infer_schema=False,
+        metadata={READ_ONLY_METADATA_KEY: True},
     )
 
 

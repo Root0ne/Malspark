@@ -6,12 +6,12 @@ earlier round, and an identical call of the job by any agent. Each served
 answer ends with one platform sentence saying that asking again with the same
 arguments runs the call fresh, and the identical call after it runs the tool
 and is recorded as a call that ran. Once per call per loop: the fresh run
-counts as a run, so the call after it is refused as after any second run, and
-the refusals end the loop as before. The rule reads no tool's name and holds
-for a tool nothing declares. The sentence tells what the fresh run does: a call
-the layers know to be read-only is read again; any other call runs again and
-repeats whatever it does. A call no layer serves keeps the guard's two runs
-before its refusal, and its answers carry no such sentence.
+counts as a run, so the call after it is pointed at its answer as after any
+second run, and those pointers end the loop. The rule reads no tool's name and
+holds for a tool nothing declares. The sentence tells what the fresh run does:
+a call the layers know to be read-only is read again; any other call runs again
+and repeats whatever it does. A call no layer serves carries no such sentence,
+and one nothing says is read-only runs every time.
 """
 
 from __future__ import annotations
@@ -231,9 +231,10 @@ class TestTheBound:
         guard.owe_fresh_run("domain_report", args)
         assert not guard.takes_fresh_run("domain_report", args)
 
-    def test_a_call_no_layer_serves_keeps_two_runs_before_its_refusal(self) -> None:
+    def test_a_read_only_call_no_layer_serves_runs_twice_before_it_is_pointed_at(self) -> None:
         calls: list[str] = []
-        tool, recorder, _ = _loop("network", EvidenceCounter(), _undeclared(calls, hints=None))
+        read_only = _undeclared(calls, hints={"readOnlyHint": True})
+        tool, recorder, _ = _loop("network", EvidenceCounter(), read_only)
 
         answers = [tool.invoke({"domain": "example.test"}) for _ in range(3)]
 
@@ -241,7 +242,21 @@ class TestTheBound:
         assert [_ran(entry) for entry in recorder.entries] == [True, True, False]
         assert not any(FRESH_RUN_SENTENCE in answer for answer in answers)
 
-    def test_a_fresh_run_that_fails_is_a_failure_and_the_next_ask_is_refused(self) -> None:
+    def test_a_call_nothing_says_is_read_only_runs_every_time(self) -> None:
+        calls: list[str] = []
+        tool, recorder, guard = _loop("network", EvidenceCounter(), _undeclared(calls, hints=None))
+
+        answers = [tool.invoke({"domain": "example.test"}) for _ in range(4)]
+
+        assert calls == ["domain_report"] * 4
+        assert all(_ran(entry) for entry in recorder.entries)
+        assert "the same answer 3 times in a row, the first in [ev_0001]" in answers[2]
+        assert "the same answer 4 times in a row, the first in [ev_0001]" in answers[3]
+        assert guard.refused_repeats == 0
+
+    def test_a_fresh_run_that_fails_is_a_failure_and_the_next_ask_gets_the_held_answer(
+        self,
+    ) -> None:
         counter, calls = EvidenceCounter(), []
         triage, held, _ = _loop("triage", counter, _undeclared(calls))
         network, recorder, guard = _loop("network", counter, _failing_once(calls))
@@ -249,7 +264,8 @@ class TestTheBound:
         triage.invoke({"domain": "example.test"})
         network.invoke({"domain": "example.test"})
         failed = network.invoke({"domain": "example.test"})
-        answers = [network.invoke({"domain": "example.test"}) for _ in range(RepeatGuard.ENDS_AT)]
+        asks = RepeatGuard.ENDS_AT + 1
+        answers = [network.invoke({"domain": "example.test"}) for _ in range(asks)]
 
         _repeat, ran, *refusals = recorder.entries
         assert calls == ["domain_report"] * 2, "the failed fresh run is the only second run"
@@ -257,6 +273,8 @@ class TestTheBound:
         assert "server gone" in failed and FRESH_RUN_SENTENCE not in failed
         assert not any(_ran(entry) for entry in refusals), "the next asks run nothing"
         assert {entry.repeated_of for entry in refusals} == {held.entries[0].id}
+        assert REPORT in answers[0], "a failure is no answer to point at"
+        assert not any(REPORT in answer for answer in answers[1:])
         assert not any(FRESH_RUN_SENTENCE in answer for answer in answers)
         assert guard.refused_repeats == RepeatGuard.ENDS_AT
         assert guard.ending_the_loop()

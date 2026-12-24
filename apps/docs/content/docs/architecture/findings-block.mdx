@@ -54,10 +54,11 @@ report it was answered from and goes onto the audit chain as a keyed
 `report.follow_up` row. The sandbox report is not read back, so a sandbox item
 stands only as an id the stored report cites: issued, never an answered entry.
 
-A repeated tool call is a message to the model and nothing else. The third
-identical `(tool, arguments)` call in one loop is not run; the model is told
-which entry already holds the answer, and whether that entry was an answer or a
-failure. Nothing is written to the ledger for it and nothing is drawn in the
-console: no tool ran, and recording it as a successful call — which it was —
-inflated the ledger, the report's tool-call count, and gave the model an
-evidence id it could cite for evidence that did not exist.
+A repeated tool call runs again unless running it could tell nothing new: its
+last answer is settled, the tool is known to read only, and no call that may
+change something has run on the server since. From the third time on such a call
+is not run: the model is told which entry already holds the answer. The call is
+filed in the ledger as a repeat of that entry (`repeated_of`), with the note the
+model was handed and a duration of 0 ms, its events go out like any call's, and
+the console says which entry it was answered from. The model is never shown the
+repeat's own id, and a cited repeat is read as the entry that holds the answer.

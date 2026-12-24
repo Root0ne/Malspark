@@ -23,6 +23,7 @@ from pydantic import BaseModel
 from malspark.agents.base_agent import BaseAnalyst
 from malspark.agents.evidence_recorder import same_function_notice
 from malspark.agents.function_map import FUNCTION_MAP_HEAD, function_artefacts
+from malspark.agents.tool_pinning import READ_ONLY_METADATA_KEY
 from malspark.schemas.evidence import LedgerEntry
 
 LISTING = "void FUN_1400050ac(void)\n{\n  lookup(0x1);\n}\n"
@@ -48,7 +49,7 @@ def _decompiler(calls: list[dict[str, Any]]) -> StructuredTool:
         description="Decompile one function.",
         args_schema=_Args,
         infer_schema=False,
-        metadata={"malspark_server": "ghidra"},
+        metadata={"malspark_server": "ghidra", READ_ONLY_METADATA_KEY: True},
     )
 
 
