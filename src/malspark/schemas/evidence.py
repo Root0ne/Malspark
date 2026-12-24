@@ -459,17 +459,18 @@ def parse_structured(output: str) -> dict[str, Any] | list[Any] | None:
     return parsed if isinstance(parsed, dict | list) else None
 
 
-def json_answer(entry: Any) -> dict[str, Any] | list[Any] | None:
-    """The JSON document an entry's answer is, or ``None`` where its own text is none.
+# What the line that names an embedded text begins with, after its bracket.
+EMBEDDED_TEXT = "embedded text"
 
-    Its output parsed, or, where embedded text stands after the document there
-    (``build_entry``, ``documents``), the structure read from the answer's own
-    text when it was filed.
+
+def read_text(entry: Any) -> str:
+    """What a model read of an entry (or its dump): the answer's own text, then the embedded text.
+
+    For a reader that searches what was read or shows it to somebody. One that
+    asks what the answer is reads ``output`` alone.
     """
-    parsed = parse_structured(str(_get(entry, "output") or ""))
-    if parsed is None and _get(entry, "output") and not _get(entry, "structured_from_server"):
-        parsed = _get(entry, "structured")
-    return parsed if isinstance(parsed, dict | list) else None
+    texts = (str(_get(entry, name) or "") for name in ("output", "embedded_text"))
+    return "\n".join(text for text in texts if text)
 
 
 class LedgerEntry(BaseModel):
@@ -498,9 +499,17 @@ class LedgerEntry(BaseModel):
         default=None,
         description="What would make the call succeed, when the tool said; only with an error.",
     )
-    output: str = Field(
+    output: str = Field(default="", description="Result text, trimmed.")
+    embedded_text: str = Field(
         default="",
-        description="Result text, trimmed; any embedded text stands after the answer's own.",
+        # Absent when empty, so an entry with none dumps as it always did.
+        exclude_if=lambda value: not value,
+        description=(
+            "The text of the resources embedded beside the answer's own text, each under the "
+            "line that names it, as the model was shown it (agents.answer_blocks). It says "
+            "nothing of what the answer is: output, structured, ok and error are the answer's "
+            "own. Empty where nothing stood beside it."
+        ),
     )
     structured: dict[str, Any] | list[Any] | None = Field(
         default=None, description="Parsed result when the tool returned JSON."
@@ -732,6 +741,7 @@ class LedgerEntry(BaseModel):
             args=dict(self.args),
             symbol=self.symbol,
             output=self.output,
+            embedded_text=self.embedded_text,
             seq=max(0, self.seq - 1),
             source=self.source,
             facts=self.facts,
@@ -754,6 +764,7 @@ class LedgerEntry(BaseModel):
             symbol=captured.symbol,
             ok=captured.ok,
             output=captured.output,
+            embedded_text=captured.embedded_text,
             structured=parse_structured(captured.output),
             seq=seq,
             source=captured.source,
@@ -870,14 +881,17 @@ def build_entry(
     ``documents`` is the text of the embedded resources the model was shown
     beside the answer's own (``agents.answer_blocks``), and
     ``documents_dropped`` how much of it was left out. It is filed in
-    ``output`` after the answer's own text, and all else the entry says is
-    read from that text alone: whether the call failed, its structure and its
-    reputation record.
+    ``embedded_text``, inside the room ``output`` leaves of ``max_chars``, and
+    all else the entry says is read from the answer's own text: whether the
+    call failed, its structure and its reputation record.
     """
     safe_args = dict(args) if isinstance(args, dict) else {}
     full = str(output or "")
-    filed = f"{full}\n{documents}" if documents else full
-    text = trim_output(filed, max_chars) if int(max_chars) > 0 else filed
+    text = trim_output(full, max_chars) if int(max_chars) > 0 else full
+    embedded = str(documents or "")
+    if int(max_chars) > 0:
+        room = int(max_chars) - len(text)
+        embedded = trim_output(embedded, room) if room > 0 else ""
     if ok and error is None and not repeated_of:
         from malspark.tools.errors import error_parts
 
@@ -898,7 +912,7 @@ def build_entry(
     # The platform cut or replaced the answer: the conversation had no room for
     # it, or the guardrail or a ceiling left a prefix. No reputation record is
     # read from such an output (``_reputation_at_write``).
-    cut = bool(not_shown) or len(text) < len(filed) or int(chars_dropped) > 0
+    cut = bool(not_shown) or len(text) < len(full) or int(chars_dropped) > 0
     # A failure message is held to the same result budget as the output, and
     # the cut is stated the same way (the closing "…", the entry ``truncated``):
     # a server that answers a failure with a traceback would otherwise carry it
@@ -926,7 +940,8 @@ def build_entry(
         error=error,
         remediation=remediation if error else None,
         output=text,
-        truncated=cut or int(documents_dropped) > 0,
+        embedded_text=embedded,
+        truncated=cut or len(embedded) < len(documents or "") or int(documents_dropped) > 0,
         chars_dropped=max(0, int(chars_dropped)) + max(0, int(documents_dropped)),
         structured=structured,
         repeated_of=repeated_of,
@@ -1032,7 +1047,8 @@ def _structured_beside(content: Any, text: str, parsed: Any) -> dict[str, Any] |
 
 
 def stored_bytes(entry: LedgerEntry) -> int:
-    """What the entry's answer costs: the full parsed result when there is one, else the text.
+    """What the entry's answer costs: the full parsed result when there is one, else the text,
+    and the embedded text beside it.
 
     The row persists both columns, so what is written is their sum; what the
     budget charges is the larger of the two, because the text is a prefix of
@@ -1042,13 +1058,14 @@ def stored_bytes(entry: LedgerEntry) -> int:
     its own (:func:`beside_bytes`), after every text.
     """
     text = len(entry.output.encode("utf-8", errors="ignore"))
+    embedded = len(entry.embedded_text.encode("utf-8", errors="ignore"))
     if entry.structured is None or getattr(entry, "structured_from_server", False):
-        return text
+        return text + embedded
     try:
         parsed = len(json.dumps(entry.structured, ensure_ascii=False).encode("utf-8"))
     except (TypeError, ValueError):
-        return text
-    return max(text, parsed)
+        return text + embedded
+    return max(text, parsed) + embedded
 
 
 def beside_bytes(entry: LedgerEntry) -> int:
@@ -1084,14 +1101,15 @@ def _text_cost(entry: Any) -> int:
     if isinstance(entry, LedgerEntry):
         return stored_bytes(entry)
     text = len(str(_get(entry, "output") or "").encode("utf-8", errors="ignore"))
+    embedded = len(str(_get(entry, "embedded_text") or "").encode("utf-8", errors="ignore"))
     structured = _get(entry, "structured")
     if structured is None or _get(entry, "structured_from_server"):
-        return text
+        return text + embedded
     try:
         parsed = len(json.dumps(structured, ensure_ascii=False).encode("utf-8"))
     except (TypeError, ValueError):
-        return text
-    return max(text, parsed)
+        return text + embedded
+    return max(text, parsed) + embedded
 
 
 def _beside_cost(entry: Any) -> int:
@@ -1205,11 +1223,13 @@ def apply_budget(
             continue
         # What the budget takes is kept whole first, where the job has a store.
         # A structure parsed from the output is that output read again; only
-        # one the server returned beside it is a part of its own.
-        _spill_before_loss(entry, "output", entry.output)
+        # one the server returned beside it is a part of its own. The embedded
+        # text is kept with the output, as the one text the model read.
+        _spill_before_loss(entry, "output", read_text(entry))
         if entry.structured_from_server:
             _spill_before_loss(entry, "structured", entry.structured)
         entry.output = ""
+        entry.embedded_text = ""
         entry.structured = None
         entry.structured_from_server = False
         entry.truncated = True

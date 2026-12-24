@@ -44,6 +44,10 @@ export interface EvidenceEntry {
    *  where nothing named it, including every row written before the column. */
   model?: string | null;
   output: string;
+  /** The text of the resources embedded beside the answer's own text, each
+   *  under a line that names it. Absent where there was none and on rows older
+   *  than the column. */
+  embedded_text?: string | null;
   structured: unknown | null;
   /** True when the output was dropped to keep the agent inside its byte
    *  budget. Absent on rows written before the column existed, where the

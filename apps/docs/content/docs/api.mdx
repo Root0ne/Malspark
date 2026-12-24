@@ -69,7 +69,9 @@ declaration said about the answer (`facts`), the reputation record
 present only when true), and the calling agent's declared role and console
 tab (`agent_role`, `agent_tab`). Each of these seven is left out where the
 entry carried none, and on a stored entry that does not carry them: absent,
-never false or empty. `stage`, `agent` and `tool` narrow it — the three grains the
+never false or empty. The text of a resource the tool server embedded beside
+its own text is `embedded_text`, left out the same way; the result text
+(`output`) is the server's own. `stage`, `agent` and `tool` narrow it — the three grains the
 console groups by — and `page` and `page_size` (up to 200) page it. Ordering is
 by the sequence the ids were issued in across the whole run, so paging walks
 the analysis rather than one agent at a time, and the page an id is on is
@@ -78,7 +80,7 @@ page size.
 
 Ownership is the job's own — the same rule the job's report endpoint applies —
 and an entry whose output was dropped to the per-agent byte budget comes back
-with an empty `output` and the rest of its record intact.
+with an empty `output`, no `embedded_text` and the rest of its record intact.
 
 An entry the run took a part of its answer from also carries `spilled`: one
 reference per part kept whole in object storage — `answer` (the tool's answer

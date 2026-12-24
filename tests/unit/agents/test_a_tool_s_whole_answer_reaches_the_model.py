@@ -47,7 +47,7 @@ from malspark.agents.run_evidence_corpus import RunEvidenceCorpus
 from malspark.agents.tool_fence import WIDEST_ID, view_room
 from malspark.llm import context_window as cw
 from malspark.pipeline.validation import EntryTexts
-from malspark.schemas.evidence import EvidenceCounter, LedgerEntry, json_answer
+from malspark.schemas.evidence import EvidenceCounter, LedgerEntry, apply_budget, read_text
 from malspark.schemas.evidence_spill import EvidenceSpill
 from tests.linear_cost import assert_scales
 
@@ -190,13 +190,13 @@ class TestWhatStandsBesideAnAnswer:
 
     @pytest.mark.parametrize("structured", [None, {}, {"rows": 3}], ids=["none", "empty", "same"])
     @pytest.mark.parametrize("own", ['{"rows": 3}', "[1, 2]"], ids=["object", "list"])
-    def test_embedded_text_is_filed_after_an_answer_that_keeps_its_structure(
+    def test_embedded_text_is_filed_apart_from_an_answer_that_keeps_its_structure(
         self, own: str, structured: Any
     ) -> None:
         read, entry = _recorded([_note(), _text(own)], structured)
 
-        assert entry.structured == json.loads(own) == json_answer(entry)
-        assert entry.output == f"{own}\n{NOTE_LINE}\nembedded words"
+        assert (entry.output, entry.structured) == (own, json.loads(own))
+        assert entry.embedded_text == f"{NOTE_LINE}\nembedded words"
         assert not entry.truncated and "embedded words" in read
 
     @pytest.mark.parametrize("block", [IMAGE, _note(), _note(PAGE)], ids=["image", "text", "page"])
@@ -232,7 +232,7 @@ class TestTheRoomItTakes:
         assert entry.structured == {"rows": 3} and entry.truncated
         assert "line 1 of the page" in read and IMAGE_LINE in read
         assert f"{entry.chars_dropped:,} more characters of embedded text" in read
-        shown = entry.output.split("\n", 2)[2]
+        shown = entry.embedded_text.split("\n", 1)[1]
         assert shown.endswith(TRUNCATION_MARKER)
         assert PAGE.startswith(shown.removesuffix(TRUNCATION_MARKER))
         assert len(shown) - len(TRUNCATION_MARKER) + entry.chars_dropped == len(PAGE)
@@ -303,7 +303,37 @@ class TestWhatTheRunKeeps:
         (reference,) = entry.spilled
         whole = f"nine rows\n{NOTE_LINE}\n{PAGE}\n{IMAGE_LINE}"
         assert kept[reference["key"]].decode() == whole
-        assert whole.startswith(entry.output.removesuffix(TRUNCATION_MARKER))
+        assert whole.startswith(read_text(entry).removesuffix(TRUNCATION_MARKER))
+
+    def test_the_store_holds_a_block_left_out_unnamed(self) -> None:
+        kept: dict[str, bytes] = {}
+
+        def put(sha256: str, blob: bytes, content_type: str) -> str:
+            kept[sha256] = blob
+            return sha256
+
+        read, entry = _recorded([_text("x" * 3_700), LINK], limit=4_000, spill=EvidenceSpill(put))
+
+        assert "1 more block no text can show" in read and "rows.csv" not in read
+        (reference,) = entry.spilled
+        assert "file:///r/rows.csv" in kept[reference["key"]].decode()
+
+    def test_the_byte_budget_counts_it_and_the_store_keeps_both_as_one_text(self) -> None:
+        kept: dict[str, bytes] = {}
+
+        def put(sha256: str, blob: bytes, content_type: str) -> str:
+            kept[sha256] = blob
+            return sha256
+
+        _read, entry = _recorded([_text("nine rows"), _note()], spill=EvidenceSpill(put))
+        both = read_text(entry)
+        cost = len("nine rows") + len(entry.embedded_text)
+
+        assert apply_budget([entry], cost) == (0, cost)
+        assert apply_budget([entry], cost - 1) == (1, 0)
+        assert (entry.output, entry.embedded_text, entry.truncated) == ("", "", True)
+        assert [ref["part"] for ref in entry.spilled] == ["output"]
+        assert kept[entry.spilled[0]["key"]].decode() == both
 
     def test_a_code_listing_beside_an_image_is_read_as_one(self) -> None:
         corpus = RunEvidenceCorpus(100_000)
@@ -347,7 +377,7 @@ class TestTheSameFunctionAgain:
 
     def test_other_embedded_text_is_an_answer_of_its_own(self) -> None:
         _first, second = self._read_twice([_note()], [_note("other words")])
-        assert second.repeated_of is None and "other words" in second.output
+        assert second.repeated_of is None and "other words" in second.embedded_text
 
 
 class TestACallTheAgentsDoNotMake:

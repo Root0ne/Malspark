@@ -709,10 +709,10 @@ def launch_echoed(entry: Any, values: Iterable[str], held: Any, corpus: Any = No
     """Each of ``values`` a read of a further detonation holds whole only where it states its
     launch text, by the second-source route's own test ``held`` (asked of a value and a text).
 
-    The read's texts (its answer, the corpus's copy where kept, and its
-    structured answer) each as a pair written the same way, whole and without
-    the launch echo (``validation._without_call_echoes`` with the launch);
-    the shared predicate (``validation.held_only_in_its_echo``) decides,
+    The read's texts (its answer and what stood beside it, the corpus's copy
+    where kept, and its structured answer) each as a pair written the same way,
+    whole and without the launch echo (``validation._without_call_echoes`` with
+    the launch); the shared predicate (``validation.held_only_in_its_echo``) decides,
     its decoded-run exception included. ``[]`` for an entry that reads no
     further detonation.
     """
@@ -731,13 +731,15 @@ def launch_echoed(entry: Any, values: Iterable[str], held: Any, corpus: Any = No
     written: list[str] = []
     if corpus is not None:
         try:
-            from malspark.agents.run_evidence_corpus import read_of_entry
+            from malspark.agents.run_evidence_corpus import read_apart_of_entry
 
-            written.append(read_of_entry(corpus, str(entry.id)) or "")
+            read, beside = read_apart_of_entry(corpus, str(entry.id))
+            written = ["\n".join(read), *([beside] if beside else [])]
         except Exception:  # noqa: BLE001 — the stored answer is read instead
             written = []
     if not any(written):
-        written = [str(getattr(entry, "output", "") or "")]
+        embedded = str(getattr(entry, "embedded_text", "") or "")
+        written = [str(getattr(entry, "output", "") or ""), *([embedded] if embedded else [])]
     if data:
         written.append(json.dumps(data, default=str))
     pairs: list[tuple[str, str | None]] = []

@@ -122,6 +122,7 @@ from malspark.reporting.ledger_report import (
     listed_by,
     rule_table_tools,
     section_key_of_kind,
+    split_embedded,
 )
 from malspark.reporting.models import (
     CapabilityCell,
@@ -8000,6 +8001,8 @@ def _evidence_body(
     keeps its fence, and so does the text of a section opened by such an
     output that a later call of the same tool answered with records: the
     section keeps the kind of its first answer, and its rows follow the fence.
+    A text embedded beside an answer is no sentence of this system either: it
+    is fenced under the rows.
 
     Code the section holds is drawn whole, each function as a listing under
     the table (:func:`_evidence_rows`); ``declared_code`` is whether an entry
@@ -8015,15 +8018,18 @@ def _evidence_body(
         return rows
     if section.kind == "text":
         return [*_fenced(write(section.text)), "", *rows]
+    said, embedded = split_embedded(str(section.text))
+    under = ["", *_fenced(write(embedded))] if embedded else []
+    if not said:
+        return [*rows, *under]
     # The text is the platform's sentence about a tool's answer, carrying a
     # tool's keys and names: each of its lines by the inline rule, every
     # backtick escaped so no value in it pairs into a span, then the
     # block-start rule.
     text = "\n".join(
-        _paragraph_line(_inline_safe(line, pipes=False, plain=write))
-        for line in str(section.text).split("\n")
+        _paragraph_line(_inline_safe(line, pipes=False, plain=write)) for line in said.split("\n")
     )
-    return [text, ""] + rows
+    return [text, "", *rows, *under]
 
 
 # How much of one table cell, and of one list item, Appendix A prints; the

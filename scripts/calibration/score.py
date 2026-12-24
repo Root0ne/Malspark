@@ -58,6 +58,7 @@ from scripts.calibration.cases import covers
 from scripts.replay.stored import check_unchanged, digests, read_run
 
 from malspark.pipeline.claim_drops import _refanged
+from malspark.schemas.evidence import read_text
 
 # Fields of report.json that index what the run's tools saw or how the run
 # went: neither a tool row nor free text.
@@ -278,7 +279,7 @@ def read_surfaces(root: Path) -> Surfaces:
     ]
     entry_texts = {
         str(item.get("entry_id")): _fold(
-            "\n".join([str(item.get("output") or ""), *_strings(item.get("structured"))])
+            "\n".join([read_text(item), *_strings(item.get("structured"))])
         )
         for item in run.evidence
     }
@@ -314,7 +315,7 @@ def read_surfaces(root: Path) -> Surfaces:
     }
     evidence_parts: list[str] = []
     for item in run.evidence:
-        evidence_parts.append(str(item.get("output") or ""))
+        evidence_parts.append(read_text(item))
         evidence_parts.extend(_strings(item.get("structured")))
     techniques, indicators, withheld_t, withheld_i = _stored_publications(
         document, claims, not_read

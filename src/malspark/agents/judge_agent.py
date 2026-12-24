@@ -1644,13 +1644,13 @@ def technique_question_head(reports_text: str, verdict: str, carried: Sequence[s
 def question_evidence(ledger: Iterable[Any], corpus: Any = None) -> dict[str, QuestionEvidence]:
     """Each ledger entry as the technique question shows it, keyed by its lower-cased id.
 
-    The output as stored, in its own case; where the byte budget blanked it,
+    The answer as stored, in its own case; where the byte budget blanked it,
     the run's search copy, which is lower-cased and says so. An entry the
     ledger records as trimmed is marked incomplete. A repeat is shown as the
     entry that holds its answer (``repeated_of``, followed to its end), never
     as the guard's note. Never raises.
     """
-    from malspark.schemas.evidence import repeat_holders
+    from malspark.schemas.evidence import read_text, repeat_holders
 
     ledger = list(ledger or ())
     shown: dict[str, QuestionEvidence] = {}
@@ -1658,7 +1658,7 @@ def question_evidence(ledger: Iterable[Any], corpus: Any = None) -> dict[str, Qu
         written = str(getattr(entry, "id", "") or "").strip()
         if not written:
             continue
-        text = str(getattr(entry, "output", "") or "")
+        text = read_text(entry)
         lowered = False
         if not text and corpus is not None:
             try:

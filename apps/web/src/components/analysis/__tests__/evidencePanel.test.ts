@@ -91,6 +91,36 @@ describe("the evidence records", () => {
     expect(mount.textContent).toContain("ev_0001");
   });
 
+  it("shows the text embedded beside an answer under the output, a page at a time", async () => {
+    const entry = { id: "1", entry_id: "ev_0001", stage: "analysis", agent: "static", server: "kit", tool: "look", ok: true, duration_ms: 5, seq: 1, args: null, output: '{"rows": 3}', structured: { rows: 3 }, created_at: null };
+    const embedded = `[embedded text, file:///r/notes.txt]\n${"w".repeat(3_000)}LAST`;
+    const read = vi.spyOn(api, "getJobEvidence");
+    const open = async () => {
+      await draw("completed");
+      await act(async () => (mount.querySelector("tbody button") as HTMLButtonElement).click());
+    };
+    read.mockResolvedValue({ entries: [{ ...entry, embedded_text: embedded }], total: 1 } as never);
+    await open();
+    const said = mount.textContent ?? "";
+    expect(said.indexOf("Embedded text")).toBeGreaterThan(said.indexOf("Output"));
+    expect(said).toContain("[embedded text, file:///r/notes.txt]");
+    expect(said).not.toContain("LAST");
+    const more = [...mount.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Show more ("));
+    await act(async () => more?.click());
+    expect(mount.textContent).toContain("LAST");
+  });
+
+  it("shows no embedded text where an answer has none", async () => {
+    vi.spyOn(api, "getJobEvidence").mockResolvedValue({
+      entries: [{ id: "1", entry_id: "ev_0001", stage: "analysis", agent: "static", server: null, tool: "look", ok: true, duration_ms: 5, seq: 1, args: null, output: "x", structured: null, created_at: null }],
+      total: 1,
+    } as never);
+    await draw("completed");
+    await act(async () => (mount.querySelector("tbody button") as HTMLButtonElement).click());
+    expect(mount.textContent).toContain("Output");
+    expect(mount.textContent).not.toContain("Embedded text");
+  });
+
   it("says a finished run made no calls only when it made none", async () => {
     vi.spyOn(api, "getJobEvidence").mockResolvedValue({ entries: [], total: 0 } as never);
     await draw("completed");

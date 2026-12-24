@@ -227,6 +227,7 @@ from malspark.schemas.evidence import (
     beside_bytes,
     is_guard_answer,
     issued_by,
+    read_text,
 )
 from malspark.schemas.isr_models import AgentISR, Artifact, ClaimEvidence, Finding, OpenQuestion
 from malspark.schemas.tool_evidence import CapturedToolOutput
@@ -1182,7 +1183,7 @@ class OfferReadAgainFirst(Exception):  # noqa: N818 — a signal, not a failure
 
 
 def _stored_answer_of(recorder: Any) -> Callable[[str], str | None]:
-    """What the read-again tool reads: an entry's stored output in this loop's ledger.
+    """What the read-again tool reads: what this loop's ledger holds of an entry's answer.
 
     A repeat's id reads the entry that holds its answer (``holder_of``).
     ``None`` for an id this loop did not file.
@@ -1193,7 +1194,7 @@ def _stored_answer_of(recorder: Any) -> Callable[[str], str | None]:
         holder = recorder.holder_of(entry_id)
         for entry in reversed(list(recorder.entries)):
             if str(entry.id).lower() == str(holder).lower():
-                output = str(entry.output or "")
+                output = read_text(entry)
                 return ANSWER_NOT_KEPT if not output and entry.truncated else output
         return None
 
@@ -9847,7 +9848,7 @@ class BaseAnalyst(BudgetMeter, ABC):
         text = self.execute_tool_loop([("system", self._system_prompt("")), ("human", task)])
         # A guard's answer is what the model was told, not what a tool said.
         gathered = "\n".join(
-            str(getattr(entry, "output", "") or "")
+            read_text(entry)
             for entry in self._evidence_entries[before:]
             if not is_guard_answer(entry)
         )

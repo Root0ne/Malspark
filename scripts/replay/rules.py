@@ -1667,7 +1667,7 @@ def _run_corpus(run: _Run) -> Any:
     """
     if run.corpus is not None:
         return run.corpus
-    from malspark.agents.run_evidence_corpus import RunEvidenceCorpus
+    from malspark.agents.run_evidence_corpus import RunEvidenceCorpus, beside_key
     from malspark.core.config import get_settings
 
     ceiling = int(getattr(get_settings().reporting, "evidence_corpus_bytes", 0) or 0)
@@ -1676,6 +1676,7 @@ def _run_corpus(run: _Run) -> Any:
     for entry in run.ledger:
         if entry.output:
             corpus.remember(str(entry.id), str(entry.tool or ""), str(entry.output))
+            corpus.remember(beside_key(entry.id), str(entry.tool or ""), entry.embedded_text)
         elif entry.truncated:
             blanked += 1
             corpus.count_missing(str(entry.tool or ""))

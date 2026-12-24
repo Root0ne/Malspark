@@ -1889,11 +1889,11 @@ def current_agent() -> str:
 class Beside(NamedTuple):
     """What an answer holds beside its text (``agents.answer_blocks``), as it was shown.
 
-    ``documents`` is the embedded text, which the call's entry files after the
-    answer's own, and ``lines`` name the blocks no text can show. ``whole`` is
-    all of both, for comparing two answers and for the job's store.
-    ``dropped`` is how many characters of the embedded text were left out, and
-    ``unnamed`` how many of the other blocks no line names.
+    ``documents`` is the embedded text, which the call's entry files in a field
+    of its own (``embedded_text``), and ``lines`` name the blocks no text can
+    show. ``whole`` is all of both, for comparing two answers and for the job's
+    store. ``dropped`` is how many characters of the embedded text were left
+    out, and ``unnamed`` how many of the other blocks no line names.
     """
 
     documents: str = ""

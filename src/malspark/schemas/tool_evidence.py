@@ -51,6 +51,15 @@ class CapturedToolOutput(BaseModel):
         description="Function name / address / file the call targeted, parsed from args.",
     )
     output: str = Field("", description="Tool result text (already guardrail-capped, re-trimmed).")
+    embedded_text: str = Field(
+        "",
+        # Left out of the dump when empty, so a capture without one dumps as it did.
+        exclude_if=lambda value: not value,
+        description=(
+            "The text embedded beside the answer's own (LedgerEntry.embedded_text), which a "
+            "reader that shows or searches what was read takes after ``output``."
+        ),
+    )
     seq: int = Field(0, description="Call order within the agent's loop (0-based).")
     source: str | None = Field(
         None,

@@ -73,7 +73,7 @@ from malspark.schemas.entry_reading import (
     SHORTENED,
     entry_reading,
 )
-from malspark.schemas.evidence import answer_not_shown
+from malspark.schemas.evidence import EMBEDDED_TEXT, answer_not_shown
 from malspark.schemas.isr_models import would_answer_text
 from malspark.schemas.sandbox_document import DNS_NAME_KEYS, dns_name_key, signature_pids
 from malspark.utils.marked_cut import marked_cut
@@ -112,6 +112,10 @@ TEXT_CUT_HELD = (
 )
 STORED_WHOLE = "; the store holds the answer whole"
 STORED_OUTPUT = "; the store holds the entry's output"
+# The embedded texts one section has no room for (``_Sections._write_embedded``).
+EMBEDDED_LEFT_OUT = (
+    "More embedded text is not shown here; the evidence endpoint carries it under {ids}."
+)
 # The capture summary's room. Each conversation line names both ends and what
 # each sent, so it is longer than the line that gave the peer's share alone. A
 # capture is printed whole when it fits ``CAPTURE_TEXT_CHARS``, or when the
@@ -176,6 +180,19 @@ def _cut_text(text: str, entry: Any) -> str:
     return f"{shown}\n\n{TEXT_CUT_HELD.format(**said, stored=stored)}"
 
 
+def split_embedded(text: str) -> tuple[str, str]:
+    """A section's text as what stands above its embedded texts, and those texts.
+
+    They stand last (:meth:`_Sections._write_embedded`), and the first begins
+    with the line that names it (``agents.answer_blocks``).
+    """
+    lead = f"[{EMBEDDED_TEXT}"
+    if text.startswith(lead):
+        return "", text
+    said, found, rest = text.partition(f"\n\n{lead}")
+    return (said, f"{lead}{rest}") if found else (text, "")
+
+
 class _Sections:
     """The sections being built, keyed so repeated calls merge rather than repeat.
 
@@ -212,6 +229,9 @@ class _Sections:
         # The sections holding count rows of an entry that recorded no source
         # (:meth:`add_counts`).
         self._plain_counts: set[str] = set()
+        # The entries whose embedded text each section prints, in order
+        # (:meth:`show_embedded`).
+        self._embedded: dict[str, list[LedgerEntry]] = {}
 
     def _full(self, section: EvidenceSection, size: int) -> bool:
         if size < MAX_ROWS:
@@ -274,6 +294,52 @@ class _Sections:
             section.source = f"tool:{entry.tool}"
         self.cite(section, entry.id)
         note_if_shortened(section, entry)
+
+    def show_embedded(self, entry: LedgerEntry) -> None:
+        """Print the text embedded beside ``entry``'s answer in the section that prints the answer.
+
+        That is the tool's own block where the answer is in it, else the first
+        section citing the entry, the identity table last: many tools fill a
+        row of that one. "Functions examined" prints no answer, and neither
+        does a block that holds an earlier call's text in the place of this
+        one's. Nothing where no section prints the answer.
+        """
+        if not entry.embedded_text.strip():
+            return
+        drawn = [key for key in self._order if entry.id in self._cited.get(key, ())]
+        drawn = [key for key in drawn if key != "functions_examined"]
+        if not drawn:
+            return
+        own = _answer_key(entry)
+        key = own if own in drawn else min(drawn, key=lambda held: held == "identity")
+        if entry.structured is None:
+            if _cut_text(entry.output, entry) not in self._by_key[key].text:
+                return
+        self._embedded.setdefault(key, []).append(entry)
+
+    def _write_embedded(self) -> None:
+        """Put each section's embedded texts last in its text, within ``MAX_TEXT_CHARS`` together.
+
+        The first is cut to it as any text is; the entries of those that do
+        not fit after it are named.
+        """
+        for key, entries in self._embedded.items():
+            shown: list[str] = []
+            left: list[str] = []
+            room = MAX_TEXT_CHARS
+            for entry in entries:
+                text = entry.embedded_text
+                if text in shown:
+                    continue
+                if shown and len(text) > room:
+                    left.append(entry.id)
+                    continue
+                shown.append(_cut_text(text, entry))
+                room -= len(text)
+            said = [EMBEDDED_LEFT_OUT.format(ids=", ".join(left))] if left else []
+            section = self._by_key[key]
+            section.text = "\n\n".join(filter(None, [section.text, *said, *shown]))
+        self._embedded = {}
 
     def add_column(self, section: EvidenceSection, name: str, fill: str = "-") -> None:
         """Give a table one more column, each row it holds already ``fill`` under it."""
@@ -398,6 +464,7 @@ class _Sections:
             if said not in (section.text or ""):
                 section.text = f"{section.text}\n\n{said}".strip() if section.text else said
         self._left_out = {}
+        self._write_embedded()
         # A row wider than its table's columns has every cell headed, by
         # position where nothing names it, so no surface draws a cell headless.
         for section in self._by_key.values():
@@ -2342,10 +2409,12 @@ def _build_sections(
             # source, or from a built-in source, is drawn as it always was.
             if tool_kinds.from_an_operator_source(entry) and not acc.credited(entry):
                 _fallback(acc, entry)
+            acc.show_embedded(entry)
             continue
         _fallback(acc, entry)
         if not tool_kinds.kind_of(entry):
             _shaped_rule_table(acc, entry)
+        acc.show_embedded(entry)
 
     _function_map_coverage(acc, ledger or [])
     _artifact_sections(acc, isrs or {})

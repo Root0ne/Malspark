@@ -92,9 +92,12 @@ DIGESTED: tuple[str, ...] = (
     "args_nulls_withheld",
     "ran_on",
     "ran",
+    "embedded_text",
 )
 # Columns the canonical form carries only when they hold something.
-_SEALED_WHEN_SET = frozenset({"waited_ms", "args_nulls_dropped", "args_nulls_withheld", "ran_on"})
+_SEALED_WHEN_SET = frozenset(
+    {"waited_ms", "args_nulls_dropped", "args_nulls_withheld", "ran_on", "embedded_text"}
+)
 # Columns whose false is a statement: sealed whenever they hold anything but NULL.
 _SEALED_WHEN_STATED = frozenset({"ran"})
 # The JSON columns: their values are read back through the driver's ``json``.

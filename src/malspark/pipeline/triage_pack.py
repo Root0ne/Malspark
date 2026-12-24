@@ -189,6 +189,7 @@ from malspark.schemas.evidence import (
     ENTRY_ID_RE,
     LedgerEntry,
     apply_budget,
+    read_text,
 )
 from malspark.schemas.sandbox_document import LINEAGE_KEY
 from malspark.schemas.sandbox_document import place as report_place
@@ -4163,7 +4164,7 @@ def _largest_detail_needed(entries: list[LedgerEntry]) -> int:
     """A level past which no line of the pack shows anything more."""
     largest = 1
     for entry in entries:
-        text = str(entry.output or entry.error or "")
+        text = read_text(entry) or str(entry.error or "")
         largest = max(largest, len(text) // CHARS_PER_LEVEL + 1)
         data = entry.structured if isinstance(entry.structured, dict) else {}
         largest = max(largest, _longest_list(data))
@@ -4331,7 +4332,7 @@ def _line_of(entry: LedgerEntry) -> str:
         # An answer no renderer reads is the tool's own text, which can be the
         # sample's: on one line, cut, its ids written out, as any sample text.
         declared = _declared_rows(entry)
-        said = _sample(" ".join(str(entry.output or "").split()))
+        said = _sample(" ".join(read_text(entry).split()))
         return f"[{entry.id}] {label}: {declared or said or 'recorded'}"
     try:
         return f"[{entry.id}] {label}: {render(_guarded(data))}"

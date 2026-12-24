@@ -74,6 +74,11 @@ class EvidenceEntry(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     # model was handed, or empty with ``truncated`` once the agent's byte
     # budget was spent (schemas.evidence).
     output: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # The text of the resources embedded beside the answer's own text, as the
+    # model was shown it (``LedgerEntry.embedded_text``). NULL where there was
+    # none and on every row older than the column; the chain digest seals it
+    # only when set.
+    embedded_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     structured: Mapped[Any | None] = mapped_column(JSONB, nullable=True)
     # The function index's exception-directory ranges, by function start,
     # kept beside its answer for evidence roots (``malspark.analysis.evidence_roots``);

@@ -99,7 +99,6 @@ from malspark.schemas.evidence import (
     answer_not_shown,
     entry_ids_in,
     format_entry_id,
-    json_answer,
     unissued_ids,
 )
 from malspark.schemas.judgement import BENIGN_VERDICT, SEVERITY_RATINGS, VERDICT_VALUES
@@ -10043,6 +10042,13 @@ def _answer_failed(entry: Any) -> bool:
     return error_parts(output) is not None or prose_error(output) is not None
 
 
+def _answer_in(parts: tuple[str, ...], beside: str) -> str:
+    """The texts one entry was read in, joined, without what stood ``beside`` its answer."""
+    from malspark.agents.run_evidence_corpus import without_beside
+
+    return "\n".join(without_beside(parts, beside))
+
+
 @dataclass(frozen=True)
 class EntryTexts:
     """Each ledger entry's text as this run holds it, lower-cased, and the tool behind it.
@@ -10071,6 +10077,9 @@ class EntryTexts:
     # joins them. A reader that reads a text's notation reads it part by part,
     # never on the join.
     parts: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    # The one of an entry's ``parts`` that stood beside its answer, where one
+    # did: it says nothing of what the answer is (:meth:`answer_of`).
+    beside: Mapping[str, str] = field(default_factory=dict)
     # The entries whose answer is a code listing stored as JSON: their tool
     # declares a code-listing kind (a repeat's, the entry that holds its
     # answer) and what they were read in, but for what stood beside the
@@ -10127,7 +10136,7 @@ class EntryTexts:
 
     @classmethod
     def from_ledger(cls, ledger: Iterable[Any], corpus: Any = None) -> EntryTexts:
-        """One text per entry: the corpus's copy first, the stored output after it.
+        """One text per entry: the corpus's copy first, the stored one after it.
 
         A repeat reads as the entry that holds its answer (``repeated_of``,
         followed to its end): citing it is citing that entry, whose text is the
@@ -10143,7 +10152,6 @@ class EntryTexts:
         partial: set[str] = set()
         failed: set[str] = set()
         parts: dict[str, tuple[str, ...]] = {}
-        # What stood beside each entry's answer, which says nothing of what the answer is.
         beside: dict[str, str] = {}
         for entry in ledger:
             written = str(getattr(entry, "id", "") or "").strip()
@@ -10151,35 +10159,36 @@ class EntryTexts:
             if not entry_id:
                 continue
             entries.setdefault(entry_id, entry)
-            text = ""
             read: tuple[str, ...] = ()
+            stood = ""
             if corpus is not None:
                 try:
-                    from malspark.agents.run_evidence_corpus import (
-                        read_beside_entry,
-                        read_of_entry,
-                        read_parts_of_entry,
-                    )
+                    from malspark.agents.run_evidence_corpus import read_apart_of_entry
 
-                    text = read_of_entry(corpus, written)
-                    read = read_parts_of_entry(corpus, written) if text else ()
-                    beside[entry_id] = read_beside_entry(corpus, written)
+                    read, stood = read_apart_of_entry(corpus, written)
                 except Exception:  # noqa: BLE001 — a missing copy falls back to the stored one
-                    text, read = "", ()
-            text = text or str(getattr(entry, "output", "") or "").lower()
+                    read, stood = (), ""
+            stored = str(getattr(entry, "output", "") or "").lower()
+            read = read or ((stored,) if stored else ())
+            stood = stood or str(getattr(entry, "embedded_text", "") or "").lower()
+            if stood:
+                beside[entry_id] = stood
+                read = (*read[:1], stood, *read[1:])
+            text = "\n".join(read)
             if getattr(entry, "truncated", False):
                 partial.add(entry_id)
             if _answer_failed(entry):
                 failed.add(entry_id)
             if text:
                 texts[entry_id] = text
-                parts[entry_id] = read or (text,)
+                parts[entry_id] = read
                 tools[entry_id] = str(getattr(entry, "tool", "") or "")
                 words[entry_id] = entry_words(entry)
         holders = repeat_holders(ledger)
         for repeat in holders:
             texts.pop(repeat, None)
             parts.pop(repeat, None)
+            beside.pop(repeat, None)
             tools.pop(repeat, None)
             words.pop(repeat, None)
             partial.discard(repeat)
@@ -10188,6 +10197,8 @@ class EntryTexts:
             if holder and holder in texts:
                 texts[repeat] = texts[holder]
                 parts[repeat] = parts[holder]
+                if holder in beside:
+                    beside[repeat] = beside[holder]
                 tools[repeat] = tools[holder]
                 words[repeat] = words[holder]
             if holder in partial:
@@ -10199,13 +10210,7 @@ class EntryTexts:
             for entry_id in texts
             if entry_id not in failed
             and _declares_a_code_listing(entries.get(holders.get(entry_id, entry_id)))
-            and _a_json_document(
-                "\n".join(
-                    part
-                    for part in parts[entry_id]
-                    if part != beside.get(holders.get(entry_id, entry_id))
-                )
-            )
+            and _a_json_document(_answer_in(parts[entry_id], beside.get(entry_id, "")))
         )
         return cls(
             texts=texts,
@@ -10215,9 +10220,15 @@ class EntryTexts:
             partial=frozenset(partial),
             failed=frozenset(failed),
             parts=parts,
+            beside=beside,
             code_listings=code_listings,
             holder_of=holders,
         )
+
+    def answer_of(self, entry_id: str) -> str:
+        """An entry's answer and the pages read of it, without what stood beside the answer."""
+        stood = self.beside.get(entry_id, "")
+        return _answer_in(self.parts[entry_id], stood) if stood else self.texts.get(entry_id, "")
 
     def words_of(self, entry_id: str) -> frozenset[str]:
         """The words a statement may name one entry by."""
@@ -13578,13 +13589,14 @@ def _run_of(
     entries: EntryTexts, ref: str, literal: str, text: str, start: int, end: int
 ) -> tuple[str, bool] | None:
     """The run, and whether it is shown in lower case: the corpus keeps the texts it was read
-    in lower-cased, and the case is taken back from the entry's stored output where that holds
-    the same text."""
+    in lower-cased, and the case is taken back from the entry's stored output, or its embedded
+    text, where that holds the same text."""
     from malspark.agents._indicator_denylists import run_around
 
     json_notation = _a_json_document(text)
     first, last = run_around(text, start, end, json_notation=json_notation)
-    stored = str(getattr(entries.entries.get(ref), "output", "") or "")
+    entry = entries.entries.get(ref)
+    stored, embedded = (str(getattr(entry, name, "") or "") for name in ("output", "embedded_text"))
     begin, finish = first, last
     if finish - begin > FINDING_VALUE_LIMIT:
         # Room on each side for the run and the mark of its cut.
@@ -13594,10 +13606,12 @@ def _run_of(
         run, lowered = stored[begin:finish], False
     else:
         run, lowered = text[begin:finish], True
-        folded = stored.lower()
-        at = folded.find(run) if len(folded) == len(stored) else -1
-        if at != -1:
-            run, lowered = stored[at : at + len(run)], False
+        for cased in (stored, embedded):
+            folded = cased.lower()
+            at = folded.find(run) if len(folded) == len(cased) else -1
+            if at != -1:
+                run, lowered = cased[at : at + len(run)], False
+                break
     lowered = lowered and run != run.upper()
     if json_notation:
         try:
@@ -13675,6 +13689,21 @@ def _held_values(text: str, echoes: Iterable[str] = ()) -> int:
         return len(lines)
 
     return _count(parsed)
+
+
+def _values_in_entry(entries: EntryTexts, entry_id: str) -> int:
+    """How many values an entry holds: its answer's and its pages', and each embedded text's.
+
+    The lines the platform wrote to name a block hold none
+    (``agents.answer_blocks.texts_in``).
+    """
+    from malspark.agents.answer_blocks import texts_in
+
+    echoes = _call_echoes(entries, entry_id)
+    holder = entries.entries.get(entries.holder_of.get(entry_id, entry_id))
+    embedded = str(getattr(holder, "embedded_text", "") or "")
+    read = (*texts_in(entries.answer_of(entry_id)), *texts_in(embedded))
+    return sum(_held_values(text, echoes) for text in read)
 
 
 def _call_echoes(entries: EntryTexts, entry_id: str) -> frozenset[str]:
@@ -13840,7 +13869,7 @@ def misstated_entry_contents(
                 for entry_id in _statement_subject(entries, sentence, match.start(), known):
                     if entry_id in entries.partial:
                         continue
-                    held = _held_values(entries.texts[entry_id], _call_echoes(entries, entry_id))
+                    held = _values_in_entry(entries, entry_id)
                     if held > most:
                         found.append((entry_id, said, held, sentence.strip(), (read, begin, end)))
                 break
@@ -14055,10 +14084,13 @@ class _NameIndex(_AddressIndex):
         for key, entry in entries.entries.items():
             if key not in answered:
                 continue
-            document = json_answer(entry)
-            if document is None:
+            output = str(getattr(entry, "output", "") or "")
+            if not output.lstrip().startswith(("{", "[")):
                 continue
-            stack: list[Any] = [document]
+            try:
+                stack: list[Any] = [json.loads(output)]
+            except (ValueError, TypeError):
+                continue
             while stack:
                 node = stack.pop()
                 if isinstance(node, list):

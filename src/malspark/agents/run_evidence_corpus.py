@@ -271,12 +271,6 @@ def read_of_entry(corpus: object, entry_id: str) -> str:
     return str(reader(entry_id) or "")
 
 
-def read_beside_entry(corpus: object, entry_id: str) -> str:
-    """What the model read beside one entry's answer per ``corpus``, or ``""`` for nothing."""
-    reader = getattr(corpus, "text_for", None)
-    return str(reader(beside_key(entry_id)) or "") if reader is not None else ""
-
-
 def read_parts_of_entry(corpus: object, entry_id: str) -> tuple[str, ...]:
     """What the model read of one entry per ``corpus``, as the texts it was handed.
 
@@ -287,6 +281,22 @@ def read_parts_of_entry(corpus: object, entry_id: str) -> tuple[str, ...]:
         return tuple(str(part) for part in reader(entry_id) if part)
     whole = read_of_entry(corpus, entry_id)
     return (whole,) if whole else ()
+
+
+def read_apart_of_entry(corpus: object, entry_id: str) -> tuple[tuple[str, ...], str]:
+    """What the model read of one entry per ``corpus``: its answer and each page, and apart from
+    them what stood beside the answer (``""`` for nothing), which says nothing of what it is."""
+    reader = getattr(corpus, "text_for", None)
+    beside = str(reader(beside_key(entry_id)) or "") if reader is not None else ""
+    return without_beside(read_parts_of_entry(corpus, entry_id), beside), beside
+
+
+def without_beside(parts: tuple[str, ...], beside: str) -> tuple[str, ...]:
+    """``parts`` of an entry without the one that is what stood ``beside`` its answer."""
+    if not beside or beside not in parts:
+        return parts
+    at = parts.index(beside)
+    return parts[:at] + parts[at + 1 :]
 
 
 def state_of(corpus: object | None) -> CorpusState:

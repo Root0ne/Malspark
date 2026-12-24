@@ -655,7 +655,7 @@ class TestTheServerStepCall:
 
         entry = result.entries[-1]
         assert entry.ok and entry.structured == INVENTORY_ANSWER
-        assert entry.output.startswith(said.text) and entry.output.endswith("embedded words")
+        assert entry.output == said.text and entry.embedded_text.endswith("embedded words")
         assert _line(result, entry) == (
             f"[{entry.id}] Inventory: 2 rows of kind section_table (.text @ 0x1000, .data)"
         )

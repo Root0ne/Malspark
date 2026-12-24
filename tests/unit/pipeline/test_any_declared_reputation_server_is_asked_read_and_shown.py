@@ -218,7 +218,7 @@ class TestThePackAsksIt:
         result, _ = _ask(installed(_settings(hashrep=INVENTED)), tmp_path, json.dumps(ANSWER))
 
         (entry,) = [e for e in result.entries if e.server == "hashrep"]
-        assert entry.output == f"{json.dumps(ANSWER)}\nembedded words"
+        assert (entry.output, entry.embedded_text) == (json.dumps(ANSWER), "embedded words")
         assert entry.structured == ANSWER and result.facts.reputation_malicious == 9
 
     def test_its_failure_reads_as_a_reputation_failure(

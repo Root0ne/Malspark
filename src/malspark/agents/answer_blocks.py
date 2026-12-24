@@ -22,6 +22,7 @@ from typing import Any, NamedTuple
 
 from malspark.agents.tool_fence import cut_length, escapes, fenced, view_room
 from malspark.llm.context_window import Beside
+from malspark.schemas.evidence import EMBEDDED_TEXT
 from malspark.utils.written_forms import controls_written_out
 
 # How much of a value the server wrote about a block its line holds.
@@ -30,6 +31,10 @@ _SAID_CHARS = 200
 _NAMED = 20
 # What stands above the parts of an answer shown under its text.
 _LEAD = "\n\nThe answer also holds:\n"
+# How the lines the platform writes for a block begin and end.
+_EMBEDDED = f"[{EMBEDDED_TEXT}"
+_UNSHOWN_END = "; not shown as text]"
+_MORE_END = " more such blocks]"
 # Embedded text cut shorter than this is left out whole.
 _LEAST_SHOWN = 200
 
@@ -69,13 +74,40 @@ def _line_of(block: Any) -> str:
     kind = _said(getattr(block, "type", None)) or "unnamed"
     mime, where = _written_about(block)
     said = f"[{kind} content, {mime or 'no MIME type stated'}, {_size_of(block)}"
-    return f"{said}, at {where}; not shown as text]" if where else f"{said}; not shown as text]"
+    return f"{said}, at {where}{_UNSHOWN_END}" if where else f"{said}{_UNSHOWN_END}"
 
 
 def _under_its_line(block: Any, text: str) -> str:
     """An embedded resource's text under the line that names it."""
-    named = ", ".join(part for part in ("embedded text", *_written_about(block)) if part)
+    named = ", ".join(part for part in (EMBEDDED_TEXT, *_written_about(block)) if part)
     return f"[{named}]\n{text}"
+
+
+def texts_in(text: str) -> list[str]:
+    """The texts in ``text`` without the lines the platform wrote for its blocks.
+
+    Each embedded text, where the first line names one; none, where every line
+    stands for a block no text can show; else ``text`` itself. ``text`` is an
+    entry's answer or its embedded text, in any case.
+    """
+    lines = [line for line in text.split("\n") if line.strip()]
+    if not lines:
+        return []
+    if all(line.startswith("[") and line.endswith((_UNSHOWN_END, _MORE_END)) for line in lines):
+        return []
+    if not _names_a_text(lines[0]):
+        return [text]
+    texts: list[list[str]] = []
+    for line in lines:
+        if _names_a_text(line):
+            texts.append([])
+        else:
+            texts[-1].append(line)
+    return ["\n".join(held) for held in texts]
+
+
+def _names_a_text(line: str) -> bool:
+    return line.startswith(_EMBEDDED) and line.endswith("]")
 
 
 class AnswerParts(NamedTuple):
@@ -135,7 +167,7 @@ def answer_parts(blocks: Sequence[Any] | None, structured: Any = None) -> Answer
     """
     answer, embedded, unshown = _read(blocks)
     left = len(unshown) - _NAMED
-    more = [f"[{left:,} more such blocks]"] if left > 0 else []
+    more = [f"[{left:,}{_MORE_END}"] if left > 0 else []
     lines = (*map(_line_of, unshown[:_NAMED]), *more)
     documents = tuple(_under_its_line(block, text) for block, text in embedded)
     if not answer.strip() and embedded:

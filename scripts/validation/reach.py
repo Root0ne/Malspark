@@ -44,6 +44,8 @@ from scripts.rehearsal.checklist import RunRecord
 from scripts.rehearsal.inprocess import ANSWER_ROLES
 from scripts.rehearsal.roles import composer_section
 
+from malspark.schemas.evidence import read_text
+
 _EVIDENCE_ID = re.compile(r"\bev_\d{4,}\b")
 # How a stored answer reads when its tool failed in words: checked on entries
 # filed ``ok`` only, to be read by a person, never to excuse anything.
@@ -96,7 +98,7 @@ def answers_of(record: RunRecord) -> dict[str, str]:
         for item in outputs or []:
             seq = item.get("seq") if isinstance(item, dict) else None
             if isinstance(seq, int):
-                out.setdefault(f"ev_{seq + 1:04d}", str(item.get("output") or ""))
+                out.setdefault(f"ev_{seq + 1:04d}", read_text(item))
     for event in record.events:
         if event.get("type") == "tool_call_finished" and event.get("evidence_id"):
             out.setdefault(str(event["evidence_id"]), str(event.get("summary") or ""))

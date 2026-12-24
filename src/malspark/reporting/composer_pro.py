@@ -60,7 +60,7 @@ from malspark.reporting.evidence_bundles import (
     OTHER_QUESTIONS_FACT,
 )
 from malspark.reporting.models import CapabilityBullet, MalwareReport, TechniqueProcedure
-from malspark.schemas.evidence import json_answer
+from malspark.schemas.evidence import read_text
 
 # ---------------------------------------------------------------------------
 # The four sections and the objects they answer with
@@ -812,7 +812,14 @@ class _Beside:
 
     def _json(self, entry_id: str) -> Any:
         if entry_id not in self._parsed:
-            self._parsed[entry_id] = json_answer(self.entries.entries.get(entry_id))
+            output = str(getattr(self.entries.entries.get(entry_id), "output", "") or "")
+            parsed: Any = None
+            if output.lstrip().startswith(("{", "[")):
+                try:
+                    parsed = json.loads(output)
+                except (TypeError, ValueError):
+                    parsed = None
+            self._parsed[entry_id] = parsed
         return self._parsed[entry_id]
 
     def held(self, value: str) -> tuple[set[int], list[str], list[str]]:
@@ -1054,7 +1061,7 @@ def sample_text(report: MalwareReport) -> str:
     for rows in (report.technical_evidence or {}).values():
         for row in rows or []:
             if isinstance(row, Mapping):
-                parts.append(str(row.get("output") or ""))
+                parts.append(read_text(row))
     for section in report.sections:
         parts.extend(" ".join(str(cell) for cell in row) for row in section.rows)
     record = report.emulated_strings
@@ -1149,7 +1156,7 @@ def evidence_text(bundle: Mapping[str, Any]) -> str:
     What the style check exempts a phrasing by (a sample's or a tool's term):
     never the headings, the instructions, the facts, the run state or a claim.
     """
-    parts = [str(t.get("output") or "") for t in bundle.get("tool_outputs") or []]
+    parts = [read_text(t) for t in bundle.get("tool_outputs") or []]
     parts.extend(str(row.get("output") or "") for row in bundle.get("function_code") or [])
     return "\n".join(parts)
 

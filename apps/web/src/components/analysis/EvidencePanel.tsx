@@ -13,6 +13,7 @@ import { useRun } from "@/lib/useRun";
 import ShowMoreRows from "@/components/ui/ShowMoreRows";
 import type { EvidenceEntry, EvidenceObjectRef } from "@/types/evidence";
 import { useReport } from "./AnalysisContext";
+import OutputText from "./OutputText";
 import StructuredValue from "./StructuredValue";
 import {
   EMPTY_OPTIONS,
@@ -415,6 +416,12 @@ export default function EvidencePanel({ jobId }: { jobId: string }) {
                                 </p>
                               )}
                             </div>
+                            {entry.embedded_text && (
+                              <div>
+                                <h3 className={DETAIL_HEADING}>Embedded text</h3>
+                                <OutputText text={entry.embedded_text} />
+                              </div>
+                            )}
                             {entry.structured != null && (
                               <div>
                                 <h3 className={DETAIL_HEADING}>Structured</h3>

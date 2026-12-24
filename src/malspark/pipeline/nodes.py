@@ -243,6 +243,7 @@ from malspark.schemas.evidence import (
     apply_budget,
     fit_structures_to_budget,
     is_guard_answer,
+    read_text,
 )
 from malspark.schemas.isr_models import (
     ABSENCE_TECHNIQUE_MARKER,
@@ -850,7 +851,8 @@ def _what_the_run_saw(container: Any, ledger: Any) -> tuple[list[str], CorpusSta
         missing_answers=len(blanked),
         missing_tools=tuple(sorted({str(getattr(e, "tool", "") or "") for e in blanked} - {""})),
     )
-    return [e.output for e in entries if e.output], both_searched(corpus_state, stored)
+    texts = [text for e in entries for text in (e.output, getattr(e, "embedded_text", "")) if text]
+    return texts, both_searched(corpus_state, stored)
 
 
 # Why a grounding corpus is partial where a step of building it failed, and the
@@ -6238,9 +6240,8 @@ def _round_convergence(
             entry_id = str(
                 (row.get("id") if isinstance(row, Mapping) else getattr(row, "id", "")) or ""
             ).lower()
-            output = row.get("output") if isinstance(row, Mapping) else getattr(row, "output", "")
             if entry_id:
-                texts[entry_id] = str(output or "")
+                texts[entry_id] = read_text(row)
         calls: dict[str, int] = {}
         for row in round_ledger:
             agent = str(row.get("agent") or "")

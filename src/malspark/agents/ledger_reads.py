@@ -175,12 +175,13 @@ class LedgerReads:
 
     def _stored_answer(self, entry_id: str) -> str | None:
         from malspark.agents.tool_answer_clearing import ANSWER_NOT_KEPT
+        from malspark.schemas.evidence import read_text
         from malspark.schemas.evidence_spill import OUTPUT
 
         holder = self.holder(entry_id)
         if not holder:
             return None
-        output = str(_field(self._rows[holder], "output") or "")
+        output = read_text(self._rows[holder])
         if output:
             return output
         # Blanked by the byte budget after the model read it: the store keeps it whole.

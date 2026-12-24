@@ -66,6 +66,7 @@ from malspark.schemas.evidence import (
     build_entry,
     holds_its_answer,
     not_shown_record,
+    read_text,
 )
 
 if TYPE_CHECKING:
@@ -544,10 +545,10 @@ class EvidenceRecorder:
 
         ``beside`` is what the answer holds beside ``output``, its own text
         (``agents.answer_blocks``), as the model was shown it. The embedded
-        text is filed after the answer's own, which alone says whether the call
-        failed and what it is as a structure. The lines naming the blocks no
-        text can show are no part of the entry. The run's corpus holds both
-        apart from the answer's own text.
+        text is filed in the entry's ``embedded_text``: the answer's own alone
+        says whether the call failed and what it is as a structure. The lines
+        naming the blocks no text can show are no part of the entry. The run's
+        corpus holds both apart from the answer's own text.
 
         A call with a ``null`` the tool boundary dropped or the transport
         withheld (``agents.null_arguments``) names each such field on
@@ -607,7 +608,7 @@ class EvidenceRecorder:
                 whole,
                 whole_structure,
                 beside.whole,
-                lost=not_shown is not None or bool(cut or beside.dropped),
+                lost=not_shown is not None or bool(cut or beside.dropped or beside.unnamed),
             )
         self.entries.append(entry)
         self._by_id[entry.id] = entry
@@ -652,9 +653,7 @@ class EvidenceRecorder:
             # A failure travels as the remediation the tool offered and not as
             # its error text, which is the half that names hosts and paths.
             summary=summarize_result(
-                output if beside.documents else entry.output,
-                ok=entry.ok,
-                remediation=entry.remediation or "",
+                entry.output, ok=entry.ok, remediation=entry.remediation or ""
             ),
             repeated_of=entry.repeated_of or "",
         )
@@ -673,7 +672,7 @@ class EvidenceRecorder:
         """Keep the parts of the answer ``entry`` does not hold whole in the job's store.
 
         ``whole`` is the answer's own text where the guardrail cut it, and
-        ``beside`` all that stood beside it, kept after it as the entry files it.
+        ``beside`` all that stood beside it, kept after it.
         """
         from malspark.schemas.evidence import _structured_beside, parse_structured
         from malspark.schemas.evidence_spill import ANSWER, STRUCTURED_CONTENT, spill_into
@@ -1865,10 +1864,8 @@ def _with_its_whole_answer(
 ) -> LedgerEntry:
     """``entry`` with the answer as the tool gave it, for what is judged of the answer and not shown.
 
-    ``whole`` is the answer's own text where the entry holds less of it, or
-    holds an embedded text after it, which says nothing of the call.
-    ``entry`` itself where it holds that text and no other: ``whole`` is
-    ``None`` and its server returned no ``structure`` it lacks, one too large
+    ``entry`` itself where it holds all of it: nothing was cut (``whole`` is
+    ``None``) and its server returned no ``structure`` it lacks, one too large
     to be carried among them. Also where it is a repeat, whose answer another
     entry holds. The structure is the one an entry that holds everything would
     have: the text's own, else the server's.
@@ -1948,13 +1945,13 @@ def seeded_repeat_guard(
             tool,
             args,
             entry_id,
-            recorded=output,
+            recorded=read_text(entry),
             origin=origin,
             server=server,
             cut=platform_cut(entry),
         )
         if entry_decompiles(entry):
-            guard.note_function(listed_function(output), entry_id, output)
+            guard.note_function(listed_function(output), entry_id, read_text(entry))
     return guard
 
 
@@ -3335,8 +3332,7 @@ def _record_tool(
         # Whether the answer is pending or finished is read from all of it: the
         # entry holds what the cut left, which may lack the row that says so.
         # Read once, for the guard and for the notice.
-        own = text if whole is None and beside.documents else whole
-        judged = _with_its_whole_answer(entry, own, whole_structure)
+        judged = _with_its_whole_answer(entry, whole, whole_structure)
         # A repeat holds only a note, which says nothing of the work.
         pending = not entry.repeated_of and awaits_its_answer(judged)
         waited_for = not entry.repeated_of and may_be_waited_for(judged, pending=pending)

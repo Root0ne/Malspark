@@ -18,6 +18,7 @@ import Link from "next/link";
 import { memo, useEffect, useId, useState } from "react";
 import { ChevronRight, CircleCheck, CircleX, Loader, Wrench } from "lucide-react";
 
+import OutputText from "@/components/analysis/OutputText";
 import StructuredValue from "@/components/analysis/StructuredValue";
 import {
   emptyOutputNote,
@@ -297,6 +298,12 @@ function EntryResult({ entry }: { entry: EvidenceEntry }) {
           </div>
         )}
       </div>
+      {entry.embedded_text && (
+        <div>
+          <h4 className={HEADING}>Embedded text</h4>
+          <OutputText text={entry.embedded_text} />
+        </div>
+      )}
       {notes.map((note) => (
         <p key={note} className="text-text-muted">
           {note}
