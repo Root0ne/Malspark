@@ -127,7 +127,7 @@ on no source or a quote a check refused, is left out after the retry, and
 recorded (a section 5 keep a check refuses stands, as before); but one whose
 quote the checks refused only on the words of what it denies something of, the
 whole quote standing in one sentence of a section 5 passage the round leaves as
-it is, stands as written, recorded (``KEPT_ON_ITS_QUOTE_CODE``), and every
+it is, stands as written, recorded (``KEPT_ON_ITS_QUOTE_CODE``, T-736), and every
 report printing it prints the platform's mark beside it, drawn from that record
 when the report is rendered (``KEPT_ON_ITS_QUOTE_MARK``: kept as the report
 model wrote it, the check did not agree to it, its quote, from the technical
