@@ -22,6 +22,8 @@ import json
 from collections.abc import Callable
 from typing import Any
 
+import pytest
+
 from malspark.agents.output_shortening import (
     BOOKKEEPING_KEY,
     SHORTENING_BUDGET_SECONDS,
@@ -801,15 +803,47 @@ class TestTheGuardrailUsesIt:
         import inspect
         import re
 
-        from malspark.agents import mcp_client
         from malspark.providers.static.ghidra import http_client as ghidra_http_client
 
-        for module in (mcp_client, ghidra_http_client):
-            source = inspect.getsource(module)
-            assert re.search(
-                r"asyncio\.to_thread\(\s*(?:lambda: )?self\._apply_output_guardrail", source
-            ), module.__name__
-            assert "return self._apply_output_guardrail(" not in source, module.__name__
+        source = inspect.getsource(ghidra_http_client)
+        assert re.search(
+            r"asyncio\.to_thread\(\s*(?:lambda: )?self\._apply_output_guardrail", source
+        )
+        assert "return self._apply_output_guardrail(" not in source
+
+    @pytest.mark.parametrize("beside", [False, True])
+    def test_an_mcp_answer_is_held_off_the_loop(self, beside: bool) -> None:
+        import asyncio
+        import threading
+        from types import SimpleNamespace
+
+        from mcp import types
+
+        from malspark.agents.mcp_client import MCPLangChainToolkit
+
+        content: list[Any] = [types.TextContent(type="text", text="nine rows")]
+        if beside:
+            content.append(types.ImageContent(type="image", data="AAAA", mimeType="image/png"))
+
+        async def call_tool(_name: str, arguments: Any, **_: Any) -> Any:
+            return types.CallToolResult(content=content)
+
+        kit = MCPLangChainToolkit(None, max_output_chars=4_000)
+        kit.session = SimpleNamespace(call_tool=call_tool)  # type: ignore[assignment]
+        held_on: list[int] = []
+        guardrail = kit._apply_output_guardrail
+
+        def noted(*args: Any, **kwargs: Any) -> Any:
+            held_on.append(threading.get_ident())
+            return guardrail(*args, **kwargs)
+
+        kit._apply_output_guardrail = noted  # type: ignore[method-assign]
+        tool = kit._create_langchain_tool(
+            types.Tool(name="look", description="look", inputSchema={"type": "object"})
+        )
+
+        assert "nine rows" in str(asyncio.run(tool.ainvoke({})))
+        assert held_on and threading.get_ident() not in held_on
 
 
 class TestWhatTheRecordThenHolds:
