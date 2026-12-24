@@ -31,3 +31,9 @@
   without the task id in its scheme or host. The test now asks the address a job
   polls where the path has no leading `/`.
 - **The job, sample and report lists read only the columns they show.**
+
+### Upgrading
+
+- **A REST sandbox whose status, report or capture path is an address on another host than
+  `sandbox.rest.base_url` is refused.** Put both behind one host before upgrading;
+  `submit.path` may still name its own.

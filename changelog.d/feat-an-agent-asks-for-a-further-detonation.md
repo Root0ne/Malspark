@@ -9,3 +9,7 @@
 ### Fixed
 
 - **The report says what the sandbox judged when it names a family in a run started through the launcher.**
+
+### Upgrading
+
+- **On a sandbox that can pass launch arguments, a job may now submit its sample up to four times.** Set `sandbox.max_detonations_per_job` to 1 to keep one.

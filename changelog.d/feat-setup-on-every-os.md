@@ -6,10 +6,12 @@
   POSIX shell. It uses the standard library only, so installing the stack syncs none of the
   project's dependencies on the host. The make targets of the same names call it.
 - **`env init` writes `docker/.env` and `bootstrap.env`.** Each secret the examples leave empty
-  is generated, both files carry the same database password, settings key and JWT secret, and
-  `DATABASE_URL` names the port the stack publishes Postgres on. An existing file is left as it
-  is, except that a new `docker/.env` secret is carried into `bootstrap.env`; `--force`
-  rewrites both and keeps every value they set, filling only an empty secret. No secret is
+  is generated where neither file holds one, both files carry the same database password,
+  settings key and JWT secret, and `DATABASE_URL` names the port the stack publishes Postgres
+  on. An existing file is left as it is, except that a new `docker/.env` secret is carried into
+  `bootstrap.env`. `--force` rewrites both from the examples and keeps every value already set.
+  It fills an empty secret, and replaces a `bootstrap.env` value only when it is empty, carries
+  a secret that was just filled, or belongs to a login that is still the example's. No secret is
   printed.
 - **`doctor` says what the host lacks for the stack.** Docker in Linux-containers mode, the
   Compose plugin, free ports, the fetched trees and corpora, the machine's architecture, and a

@@ -16,3 +16,8 @@
 - **A credential assigned inside a command-line argument is masked** in the
   console, the export and the run's settings snapshot
   (`sh -c "export API_KEY=...; run"`).
+
+### Upgrading
+
+- **A scheduled `POST /api/v1/system/ltm/purge` that sends an API key is refused (403).**
+  Sign in as an admin and send the access token instead.

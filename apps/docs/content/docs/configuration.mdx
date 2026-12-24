@@ -3768,7 +3768,8 @@ Both the base and the job directory are created with mode 0o700 and refused if
 what is already at that path is a symlink or belongs to another user — the
 default name is predictable and the system temp directory is shared. Each file
 is created with `O_CREAT|O_EXCL|O_NOFOLLOW` at 0o600 rather than written and
-then chmodded, and every `put_sample*` call prunes past the TTL: the files of a
+then chmodded, and every call that stages something or ends a job prunes past the
+TTL, at most once every ten minutes where it sends no sample: the files of a
 job directory still in use, the whole directory of one whose newest file is
 past the cutoff, and flat files left in the base. So a
 long-lived server accumulates neither samples nor job directories, and an

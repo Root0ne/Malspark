@@ -17,4 +17,4 @@
 
 ### Upgrading
 
-- The API's database gains a nullable column, `job_follow_ups.spent_usd` (revision `20261223000000`): run the migrations as usual. Follow-ups answered before it state no cost; their spend is read from the job's usage events while those are kept.
+- The API's database gains two nullable columns, `job_follow_ups.spent_usd` (revision `20261223000000`) and `evidence_entries.ran` (revision `20261112000000`): run the migrations as usual. Follow-ups answered before it state no cost; their spend is read from the job's usage events while those are kept.

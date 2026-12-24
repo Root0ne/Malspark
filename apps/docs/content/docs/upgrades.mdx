@@ -48,6 +48,12 @@ docker compose -f docker/docker-compose.yml stop backend-worker enrichment-worke
 
 ```bash
 git pull
+```
+
+Read the **Upgrading** entries of every release you pass in `CHANGELOG.md`, and
+make the changes they name in `docker/.env` or in the settings before you go on.
+
+```bash
 make external          # the pinned third-party trees and rule corpora
 make docker-build
 ```
