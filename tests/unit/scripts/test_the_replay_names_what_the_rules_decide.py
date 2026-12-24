@@ -1184,10 +1184,10 @@ def test_the_replay_s_own_bookkeeping_stays_linear() -> None:
             run.name("part", f"why {i}")
         assert len(run.not_replayed) == n
 
-    # A part is named in half a microsecond, so the count grows until it can be
-    # timed. The rows of the larger run leave the processor's cache, which costs
-    # up to twice as much a row.
-    assert_scales_grown(lambda n: n, 2_000, _name, factor=10)
+    # A part is named in half a microsecond, so both runs name their parts as
+    # often as it takes to time them; more parts would leave the processor's
+    # cache.
+    assert_scales_grown(lambda n: n, 2_000, _name, most=2_000, factor=10, limit=20)
 
     stores = {n: _summaries_of(n) for n in (200, 2_000)}
 
