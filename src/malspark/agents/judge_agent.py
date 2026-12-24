@@ -105,7 +105,7 @@ from malspark.llm.context_window import (
     window_full_error,
 )
 from malspark.llm.generation_rate import GenerationRates, ModelCallDeadline, model_name_of
-from malspark.llm.transient import as_call, refused_repeat
+from malspark.llm.transient import NOT_REPEATED, answer_lost, as_call, refused_repeat
 from malspark.memory.attck_loader import technique_label
 from malspark.memory.long_term_memory import (
     StoredCase,
@@ -513,19 +513,28 @@ VERDICT_RETRY_UNSENT_REASON = (
 )
 # How a retry a spend ceiling refused reads in the row, before the ceiling's sentence.
 _RETRY_NOT_MADE = "it was not made"
+# The same, where the ceiling met a later turn of a retry that had been sent.
+_RETRY_NOT_ANSWERED = "it was asked and no answer came"
 
 
 def retry_failed_reason(violations: Iterable[Violation]) -> str:
     """The degradation reason of the round's failed or unsent retry, or ``""``.
 
     The row's own opening sentence; the whole row where a spend ceiling refused
-    the retry, so the run states the ceiling.
+    the retry, a later turn of it or its repeat, so the run states the ceiling.
     """
     for violation in violations:
         if violation.code != VERDICT_RETRY_FAILED_CODE:
             continue
         said = str(violation.message)
-        if f": {_RETRY_NOT_MADE}: " in said:
+        if any(
+            how in said
+            for how in (
+                f": {_RETRY_NOT_MADE}: ",
+                f": {_RETRY_NOT_ANSWERED}: ",
+                f", {NOT_REPEATED}: ",
+            )
+        ):
             return said
         for reason in (
             VERDICT_RETRY_FAILED_TEXT_REASON,
@@ -5009,7 +5018,9 @@ class JudgeAgent(BudgetMeter):
         # stands in for the answer: none, read the way a timeout is.
         ceiling_said = ""
         ceiling_answer = AGENT_CEILING_ANSWER
-        # The class of the error the retry ended on: no answer either.
+        # Whether the refused call had been sent: a later turn of it was refused.
+        ceiling_sent = False
+        # What the error the retry ended on is, for a reader: no answer either.
         call_failed = ""
 
         # ``read_evidence`` over the run's ledger from the first turn, where
@@ -5064,7 +5075,7 @@ class JudgeAgent(BudgetMeter):
         calls = 0
 
         async def _run(turns: list[Any]) -> Any:
-            nonlocal timed_out, calls, ceiling_said, ceiling_answer, call_failed
+            nonlocal timed_out, calls, ceiling_said, ceiling_sent, ceiling_answer, call_failed
             timed_out = False
             calls += 1
             wait = timeout
@@ -5100,6 +5111,7 @@ class JudgeAgent(BudgetMeter):
                 self.logger.error("JudgeAgent verdict not made: %s.", stop)
                 timed_out = True
                 ceiling_said = str(stop)
+                ceiling_sent = stop.sent
                 ceiling_answer = (
                     AGENT_CEILING_ANSWER
                     if isinstance(stop, AgentCeilingStop)
@@ -5108,13 +5120,16 @@ class JudgeAgent(BudgetMeter):
                 return ceiling_answer
             except Exception as exc:  # noqa: BLE001 — a failed retry leaves the first answer
                 # The first call's error is the caller's. The second's is a
-                # retry that said nothing, by its class alone; a cancel of the
-                # job is no ``Exception`` and goes on up.
+                # retry that said nothing, told as the report's rounds tell
+                # theirs (``answer_lost``), a repeat the spend ceiling refused
+                # included, else by its class alone; a cancel of the job is no
+                # ``Exception`` and goes on up.
                 if calls == 1:
                     raise
                 self.logger.error("JudgeAgent verdict retry failed (%s).", type(exc).__name__)
                 timed_out = True
-                call_failed = type(exc).__name__
+                lost = answer_lost(exc)
+                call_failed = lost[0] if lost else f"the call failed ({type(exc).__name__})"
                 return ""
 
         # Whether the answer being validated was a JSON bundle at all, and how
@@ -5169,6 +5184,7 @@ class JudgeAgent(BudgetMeter):
                     "timed_out": timed_out,
                     "not_json": not_json,
                     "cut_at": cut_at,
+                    "cut_limit": cut_limit,
                     "cut_text": cut_text,
                     "shape": list(shape),
                     "where": list(where),
@@ -5201,7 +5217,7 @@ class JudgeAgent(BudgetMeter):
             other. The first parse's state is restored with a kept first answer,
             so it is validated, dropped from and published as it was.
             """
-            nonlocal timed_out, not_json, cut_at, cut_text, said, retry_failure
+            nonlocal timed_out, not_json, cut_at, cut_limit, cut_text, said, retry_failure
             state = first_state
             if state is None or state["timed_out"]:
                 return last
@@ -5251,9 +5267,10 @@ class JudgeAgent(BudgetMeter):
                     )
                 return last
             if call_failed:
-                failure = f"the call failed ({call_failed})"
+                failure = call_failed
             elif ceiling_said and timed_out:
-                failure = f"{_RETRY_NOT_MADE}: {ceiling_said}"
+                how = _RETRY_NOT_ANSWERED if ceiling_sent else _RETRY_NOT_MADE
+                failure = f"{how}: {ceiling_said}"
             elif timed_out:
                 failure = "it did not answer within its budget"
             elif after.unreadable:
@@ -5271,6 +5288,7 @@ class JudgeAgent(BudgetMeter):
             timed_out = state["timed_out"]
             not_json = state["not_json"]
             cut_at = state["cut_at"]
+            cut_limit = state["cut_limit"]
             cut_text = state["cut_text"]
             said = before
             shape[:] = state["shape"]

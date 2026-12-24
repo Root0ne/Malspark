@@ -410,6 +410,10 @@ _FAILED_CALLS: contextvars.ContextVar[_FailedCalls | None] = contextvars.Context
 register_configure_hook(_FAILED_CALLS, inheritable=False)
 
 
+# How :func:`answer_lost` opens the ceiling's sentence after a failure it did not repeat.
+NOT_REPEATED = "and it was not repeated"
+
+
 class NoTimeLeft(TimeoutError):
     """A request that was not sent, because too little of its round's time was left for it."""
 
@@ -543,7 +547,7 @@ def answer_lost(exc: BaseException) -> tuple[str, bool] | None:
     if not said:
         return None
     refusal = refused_repeat(exc)
-    return (f"{said}, and it was not repeated: {refusal}" if refusal else said), True
+    return (f"{said}, {NOT_REPEATED}: {refusal}" if refusal else said), True
 
 
 def provider_fault(exc: BaseException) -> str:
