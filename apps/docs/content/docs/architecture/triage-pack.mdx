@@ -814,8 +814,9 @@ A failure that a later equal call to the same server made good before the
 verdict, with an answer that is not empty, is no longer such a reason: it
 neither marks the run degraded nor tells the judge to weigh its confidence, and
 it stays on the record among the redone calls (`run_summary.evidence.redone`).
-An answer of a server step that the tool-output guardrail cut is recorded as
-cut, and its line says how much was left out before it states what is there.
+An answer of a server step, a reputation lookup's aside, that the tool-output
+guardrail cut is recorded as cut, and its line says how much was left out
+before it states what is there.
 The pack's facts — `has_signature`, `reputation_malicious`, `rule_hits` and
 `hits["<key>"]` (the rules that matched in every rule-matching answer recorded
 so far, by kind, by declared corroboration name and by server; the legacy

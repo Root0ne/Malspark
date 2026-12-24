@@ -128,6 +128,11 @@ class TestTheSentence:
         assert _LESS not in header and "Zebra" not in header
         assert "the verdict above is tentative" in header
 
+    def test_a_failed_retry_over_a_text_says_that_the_verdict_was_kept(self) -> None:
+        header = _header([VERDICT_RETRY_FAILED_TEXT_REASON])
+        assert "retry failed and the verdict its first answer stated was kept;" in header
+        assert "what its first answer stated" not in header
+
     def test_what_else_the_run_recorded_is_said_to_be_there(self) -> None:
         header = _header([VERDICT_RETRY_FAILED_REASON, "mcp server 'analysis' unavailable"])
         assert VERDICT_RETRY_FAILED_REASON[1:] in header

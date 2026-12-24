@@ -21,6 +21,7 @@ from malspark.agents.evidence_recorder import EvidenceRecorder
 from malspark.core import declared_reading
 from malspark.core.config import Settings, ToolRef, get_settings, install_settings
 from malspark.core.container import ServiceContainer
+from malspark.core.pack_steps import PackStep
 from malspark.core.reputation import (
     ReputationRecord,
     is_lookup_entry,
@@ -34,6 +35,7 @@ from malspark.llm.context_window import (
     note_answer_cut,
     note_answer_whole,
 )
+from malspark.pipeline import triage_pack
 from malspark.pipeline.nodes import _reputation_asked, _reputation_lookup
 from malspark.pipeline.run_state import render_run_state
 from malspark.pipeline.triage_pack import PIPELINE, reason_sentence, render_pack, run_pack
@@ -247,6 +249,39 @@ class TestThePackAsksIt:
         monkeypatch.setattr(_Tool, "ainvoke", cut)
         assert _read() == whole
         assert whole[0] == 9 and "9" in whole[3]
+
+    @pytest.mark.parametrize("held_back", [{"cut": 1234}, {"not_shown": 9_000}])
+    def test_so_does_one_a_server_step_of_the_pack_asked(
+        self, installed: Any, tmp_path: Path, held_back: dict[str, int]
+    ) -> None:
+        installed(_settings(hashrep=INVENTED))
+        step = PackStep(id="rep", tool="lookup_digest", server="hashrep")
+        inputs = _inputs(_write(tmp_path, "s.exe", _pe()), "pe", sha256=SHA, steps=(step,))
+
+        def _read(**more: Any) -> tuple[Any, ...]:
+            said = triage_pack.ServerAnswer(
+                tool="lookup_digest",
+                args={"digest": SHA},
+                server="hashrep",
+                output=json.dumps(ANSWER),
+                **more,
+            )
+            recorder = EvidenceRecorder(PIPELINE, counter=EvidenceCounter(), stage="triage_pack")
+            pack = triage_pack._Pack(
+                recorder,
+                inputs,
+                reputation=None,
+                function_matches=None,
+                server_step=lambda *_a: said,
+            )
+            pack._server(step)
+            (entry,) = recorder.entries
+            row = _reputation_row(MarkdownRenderer().render(_report([entry])))
+            return entry.reputation, entry.truncated, render_pack([entry], 0), row
+
+        whole = _read()
+        assert _read(**held_back, whole=json.dumps(ANSWER) + " and more") == whole
+        assert whole[0]["malicious"] == 9 and "9" in whole[3]
 
     def test_its_failure_reads_as_a_reputation_failure(
         self, installed: Any, tmp_path: Path

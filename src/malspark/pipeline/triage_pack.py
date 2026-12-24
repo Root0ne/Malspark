@@ -175,6 +175,7 @@ from malspark.core.pack_steps import (
 from malspark.core.reputation import (
     ReputationRecord,
     counts_line,
+    is_lookup,
     is_lookup_entry,
     reputation_of,
 )
@@ -1355,6 +1356,9 @@ class _Pack:
         values: Mapping[str, str] | None = None,
     ) -> None:
         """One server call's entry, with the files it read and wrote kept for its stamp."""
+        # A reputation lookup's entry holds the counts it read, whichever step
+        # asked it, and is filed without what the guardrail cut around them.
+        lookup = step is not None and is_lookup(_server_facts(step))
         entry = self.recorder.record(
             tool=answer.tool,
             args=answer.args,
@@ -1367,9 +1371,9 @@ class _Pack:
             duration_ms=answer.duration_ms,
             structured_content=answer.structured_content,
             beside=answer.beside,
-            cut=answer.cut,
-            not_shown=answer.not_shown,
-            whole=answer.whole,
+            cut=None if lookup else answer.cut,
+            not_shown=None if lookup else answer.not_shown,
+            whole=None if lookup else answer.whole,
             declared_name=called,
         )
         # A call that was never made is an absence, as a lookup with no
@@ -2632,11 +2636,11 @@ def _pack_facts(step: PackStep) -> ToolFacts | None:
 
 
 def _server_facts(step: PackStep) -> ToolFacts | None:
-    """What a server step's tool declares now (its server's block): read for scheduling alone.
+    """What a server step's tool declares now (its server's block), as its call is made.
 
-    A live declaration, read where nothing persisted depends on it beyond the
-    schedule this run states (``core.declared_reading``); ``None`` when it
-    cannot be read.
+    A live declaration, read for the schedule this run states and for whether
+    the step is a reputation lookup (``core.declared_reading``); ``None`` when
+    it cannot be read.
     """
     from malspark.core.declared_reading import declarations
 

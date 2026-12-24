@@ -454,9 +454,11 @@ def answer_fault_clause(reason: str) -> str:
         return "the judge's answer could not be read as the bundle it was asked for"
     if said.startswith(VERDICT_RETRY_UNSENT_REASON):
         return "the judge was not asked again about its first answer"
+    if said.startswith(VERDICT_RETRY_FAILED_TEXT_REASON):
+        # The verdict alone: what else that answer stated may not be published.
+        return "the judge's retry failed and the verdict its first answer stated was kept"
     for own in (
         VERDICT_RETRY_FAILED_REASON,
-        VERDICT_RETRY_FAILED_TEXT_REASON,
         VERDICT_RETRY_FAILED_NOTHING_REASON,
         VERDICT_TIMEOUT_REASON,
         ASSESSMENT_UNREADABLE_REASON,
