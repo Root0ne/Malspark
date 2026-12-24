@@ -3359,8 +3359,9 @@ async def _store_the_completion(
         if completion_missed(completion):
             # The row moved on while the report was being built: an
             # operator's cancel, most likely. Its status stands, and the
-            # report the run finished is stored under it saying so.
-            row_status = await job_status_in(db, job_uuid)
+            # report the run finished is stored under it saying so. The row
+            # is held here, before an earlier report and the audit chain are.
+            row_status = await job_status_in(db, job_uuid, hold=True)
             if row_status == "completed" and run.attempts:
                 # Only this run completes its job: an attempt taken for lost
                 # was committed after it was looked for.

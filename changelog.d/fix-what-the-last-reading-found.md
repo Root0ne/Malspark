@@ -18,6 +18,8 @@
   archive does not open, in the report, the triage pack and the console. A stage
   condition on `triage.has_signature` then holds neither for "signed" nor for "not
   signed".
+- **Deleting a sample or a report while an enrichment or a follow-up question of it
+  is stored waits for it.** The database could end one of the two with an error.
 
 ### Upgrading
 

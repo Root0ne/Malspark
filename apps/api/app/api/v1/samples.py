@@ -485,9 +485,15 @@ async def _delete_reports(db: AsyncSession, sample_id: uuid.UUID, user: User) ->
     Through the ORM, whose cascades take the findings and the transcript with
     each report, and after its deletion is written onto the audit chain, as
     ``ReportService.delete_report`` does. One that cannot be written answers
-    503, which rolls the whole delete back. The rows are locked before the
-    chain is, as everything that writes to both takes them.
+    503, which rolls the whole delete back. The jobs' rows are locked first, the
+    reports' next and the chain last, as everything that writes to them takes them.
     """
+    await db.execute(
+        select(AnalysisJob.id)
+        .where(AnalysisJob.sample_id == sample_id)
+        .order_by(AnalysisJob.id)
+        .with_for_update()
+    )
     reports = await db.execute(
         select(AnalysisReport)
         .join(AnalysisJob, AnalysisReport.job_id == AnalysisJob.id)
