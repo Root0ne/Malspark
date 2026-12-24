@@ -38,7 +38,9 @@ async def client_address(request: Request | None) -> str | None:
     Behind a trusted proxy it is the client the proxy names, read as the rate
     limiter reads it (``request_client_ip``), so a row says who acted and not
     which proxy passed it on. The column holds an address and nothing else: a
-    proxy that names its client any other way leaves the peer's.
+    proxy that names its client any other way leaves the peer's. Never raises: an
+    address that cannot be resolved is logged and None, since the peer may be the
+    proxy, and what the caller does is recorded without one.
     """
     # Lazily: the middleware reads the settings, whose service writes audit rows.
     from app.auth.address import parsed_address
@@ -47,8 +49,15 @@ async def client_address(request: Request | None) -> str | None:
     peer = getattr(getattr(request, "client", None), "host", "") or None
     if request is None or peer is None:
         return None
-    # Without the port some proxies write behind the address.
-    named = parsed_address(await request_client_ip(request))
+    try:
+        # Without the port some proxies write behind the address.
+        named = parsed_address(await request_client_ip(request))
+    except Exception as exc:  # noqa: BLE001 - a row is never lost for its address
+        logger.warning(
+            "The client's address could not be resolved; the audit row has none: %s",
+            type(exc).__name__,
+        )
+        return None
     return peer if named is None else str(named)
 
 

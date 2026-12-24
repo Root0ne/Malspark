@@ -20,6 +20,8 @@ That bound is the route's, never one of this module's: a route declares the
 reader of its operator setting with :func:`upload_bound`. A body on such a
 route that is not multipart is refused with 415 unread: an upload route takes
 one file, and a urlencoded form would otherwise be parsed whole into memory.
+A request that brings no body has nothing to refuse and goes on to the route,
+whose credential check answers it.
 The middleware sits inside logging, the rate limiter and CORS, so its refusals
 carry their headers and the bound's settings read comes after the limiter;
 none of those layers reads a body. The body may run a little past
@@ -113,6 +115,14 @@ def _content_length(scope: Scope) -> int | None:
     return None
 
 
+def _brings_a_body(scope: Scope) -> bool:
+    """Whether the request's headers announce a body: a length that is not zero, or a coding."""
+    return any(
+        name == b"transfer-encoding" or (name == b"content-length" and bytes(value).strip() != b"0")
+        for name, value in scope.get("headers") or ()
+    )
+
+
 # The routes of the routers an app includes are held behind the include, not in
 # the app's own list; a FastAPI that lists them flat has no reader for it.
 _every_route = getattr(fastapi_routing, "iter_route_contexts", iter)
@@ -183,8 +193,12 @@ class UploadBoundMiddleware:
             # An upload route takes one multipart file. Any other body (a
             # urlencoded form is parsed whole into memory, before the route's
             # dependencies run) is refused unread, so no body passes the bound
-            # by arriving in another shape.
-            await _refuse_shape(send)
+            # by arriving in another shape. One that announces none goes on, and
+            # what it sends all the same is held to the bound of any other body.
+            if _brings_a_body(scope):
+                await _refuse_shape(send)
+            else:
+                await self._bounded_body(scope, receive, send, endpoint)
             return
         try:
             bound = int(await reader())
