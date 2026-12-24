@@ -16,7 +16,6 @@ read as raw blocks alone until a declaration that recognises it is accepted.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -221,7 +220,8 @@ class UploadSandboxProvider(SandboxProvider):
         try:
             # Read at any nesting depth (``core.safe_json``).
             payload = loads(blob.decode("utf-8-sig"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        except ValueError as exc:
+            # Not text, not JSON, or a number longer than the interpreter reads.
             raise ProviderError("The attached sandbox report is not valid JSON.") from exc
         if not isinstance(payload, dict):
             raise ProviderError("The attached sandbox report is not a JSON object.")
