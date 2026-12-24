@@ -28,6 +28,11 @@ services:
       WATCHFILES_FORCE_POLLING: "true"
       WATCHFILES_POLL_DELAY_MS: "1000"
 
+  enrichment-worker:
+    environment:
+      WATCHFILES_FORCE_POLLING: "true"
+      WATCHFILES_POLL_DELAY_MS: "1000"
+
   # MALSPARK_WATCH_POLL_MS is read by apps/web/next.config.ts as
   # watchOptions.pollIntervalMs. `next dev`'s own watcher of its pages and
   # configuration (Watchpack) reads WATCHPACK_POLLING: a number is its

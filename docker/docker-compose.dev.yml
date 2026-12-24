@@ -68,3 +68,15 @@ services:
       # A reload mid-analysis kills the run, so keep the probe verbose here —
       # it is the only trace of what the process was doing when it went.
       MALSPARK_MEMPROBE: ${MALSPARK_MEMPROBE:-basic}
+
+  # Reloaded as the worker is: it runs the same source.
+  enrichment-worker:
+    command: >
+      uv run watchfiles
+      "arq app.worker.enrich_worker.EnrichmentWorkerSettings"
+      /app/src /app/apps/api
+    volumes:
+      - ../src:/app/src
+      - ../apps:/app/apps
+      - ../tests:/app/tests
+      - ../services:/app/services

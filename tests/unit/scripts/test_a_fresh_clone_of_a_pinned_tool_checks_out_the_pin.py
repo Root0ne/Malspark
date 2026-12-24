@@ -119,3 +119,64 @@ class TestAFreshCloneEndsAtThePin:
             status, tree = _fetch(tmp_path / str(number), upstream.as_uri(), ref)
             assert status == 0
             assert _git(tree / "external" / "tool", "rev-parse", "HEAD") == sha
+
+
+def _move_tag(upstream: Path) -> str:
+    """``v1`` named another commit; the commit it was pinned at is returned."""
+    pinned = _git(upstream, "rev-parse", "v1^{commit}")
+    _git(upstream, "tag", "--force", "v1", "main")
+    return pinned
+
+
+def _tree(tmp_path: Path) -> Path:
+    tree = tmp_path / "tree"
+    for corpus in ("sigma_rules", "capa-rules", "capa-signatures"):
+        (tree / "data" / corpus).mkdir(parents=True)
+    return tree
+
+
+class TestATagIsHeldToTheCommitItWasPinnedAt:
+    def _fetch(self, tree: Path, upstream: Path, commit: str) -> int:
+        target = dev.Target("tool", upstream.as_uri(), "v1", commit=commit)
+        return int(dev.fetch_external([], dev.Layout.of(tree, {}), (target,)))
+
+    def test_a_moved_tag_is_not_checked_out(
+        self, tmp_path: Path, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        upstream, tree = _upstream(tmp_path), _tree(tmp_path)
+        pinned = _move_tag(upstream)
+        assert self._fetch(tree, upstream, pinned) == 1
+        assert pinned in capfd.readouterr().err
+        assert [p.name for p in (tree / "external" / "tool").iterdir()] == [".git"]
+        # Run again, the tree that stands there is refused the same way.
+        assert self._fetch(tree, upstream, pinned) == 1
+
+    def test_the_tag_at_its_commit_is_checked_out_and_then_in_place(
+        self, tmp_path: Path, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        upstream, tree = _upstream(tmp_path), _tree(tmp_path)
+        pinned = _git(upstream, "rev-parse", "v1^{commit}")
+        assert self._fetch(tree, upstream, pinned) == 0
+        assert _git(tree / "external" / "tool", "rev-parse", "HEAD") == pinned
+        capfd.readouterr()
+        # A tree at the pin needs nothing from upstream, moved tag or not.
+        _move_tag(upstream)
+        assert self._fetch(tree, upstream, pinned) == 0
+        assert "ok       tool" in capfd.readouterr().out
+
+    def test_the_rules_of_a_moved_tag_do_not_stay(
+        self, tmp_path: Path, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        upstream, dest = _upstream(tmp_path), tmp_path / "sigma"
+        pinned = _move_tag(upstream)
+        for _ in range(2):
+            with pytest.raises(dev.Stop):
+                dev.fetch_sigma(dest, upstream.as_uri(), "v1", pinned)
+            assert pinned in capfd.readouterr().err
+            assert [p.name for p in dest.iterdir()] == [".git"]
+
+    def test_every_shipped_tag_records_its_commit(self) -> None:
+        pins = [(t.ref, t.commit) for t in dev.TARGETS] + [(dev.SIGMA_REF, dev.SIGMA_COMMIT)]
+        for ref, commit in pins:
+            is_a_commit = len(ref) >= 7 and all(c in "0123456789abcdef" for c in ref)
+            assert is_a_commit or len(commit) == 40, ref

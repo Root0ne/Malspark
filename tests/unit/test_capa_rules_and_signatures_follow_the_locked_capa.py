@@ -117,10 +117,12 @@ def test_a_run_without_names_fetches_the_sigma_rules_and_capa_s_data(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ran: list[str] = []
-    monkeypatch.setattr(dev, "fetch_sigma", lambda dest, url, ref: ran.append(f"sigma {ref}"))
+    monkeypatch.setattr(
+        dev, "fetch_sigma", lambda dest, url, ref, commit: ran.append(f"sigma {ref} {commit}")
+    )
     monkeypatch.setattr(dev, "fetch_capa", lambda layout, capa: ran.append("capa"))
     assert dev.fetch_external([], dev.Layout(tmp_path, tmp_path / "external"), targets=()) == 0
-    assert ran == [f"sigma {dev.SIGMA_REF}", "capa"]
+    assert ran == [f"sigma {dev.SIGMA_REF} {dev.SIGMA_COMMIT}", "capa"]
 
 
 # The Sigma corpus rides the same way (T-556): the image's ``sigma-data``

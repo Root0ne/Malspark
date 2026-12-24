@@ -41,9 +41,10 @@ def test_the_api_reloads_as_in_development_but_watches_the_source_trees_only() -
 
 def test_each_watcher_polls_once_a_second_and_nothing_else_changes() -> None:
     polling = _services(POLLING)
-    assert set(polling) == {"backend-api", "backend-worker", "frontend"}
+    assert set(polling) == {"backend-api", "backend-worker", "enrichment-worker", "frontend"}
     assert polling["backend-api"]["environment"] == WATCHFILES
     assert polling["backend-worker"] == {"environment": WATCHFILES}
+    assert polling["enrichment-worker"] == {"environment": WATCHFILES}
     # next.config.ts's watchOptions, and Watchpack's own (a number is its interval).
     assert polling["frontend"] == {
         "environment": {"MALSPARK_WATCH_POLL_MS": "1000", "WATCHPACK_POLLING": "1000"}

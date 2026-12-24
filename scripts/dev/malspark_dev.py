@@ -420,11 +420,45 @@ class Context:
         return compose_ids(environ, docker_env, self.getuid, self.getgid)
 
 
+# bootstrap.env's addresses that compose hands to the containers. bootstrap.env
+# is written for a process on the host, and there a loopback address is this
+# machine; in a container it is the container itself.
+CONTAINER_ADDRESSES = ("AUDIT_ANCHOR_DATABASE_URL",)
+_LOOPBACK_HOST = re.compile(r"(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])(?=[:/?]|$)", re.IGNORECASE)
+
+
+def _names_loopback(url: str) -> bool:
+    """Whether a URL's host is this machine's loopback, whatever its password holds."""
+    host = url.partition("://")[2].rpartition("@")[2]
+    return _LOOPBACK_HOST.match(host) is not None
+
+
+def host_only(values: Mapping[str, str]) -> list[str]:
+    """The names in ``values`` that hold an address only a process on the host can use."""
+    return [name for name in CONTAINER_ADDRESSES if _names_loopback(values.get(name, ""))]
+
+
+def warn_host_only_addresses(ctx: Context) -> None:
+    """An address bootstrap.env gives that the containers are not handed, with its remedy."""
+    elsewhere = {**read_env(ctx.root / "docker" / ".env"), **ctx.environ}
+    for name in host_only(ctx.bootstrap()):
+        if not elsewhere.get(name):
+            print(
+                f"warning: {name} in bootstrap.env names this machine's loopback, which a"
+                " container cannot reach, so the containers run without it; set it in"
+                " docker/.env with the database's address there (host postgres, port 5432,"
+                " for the stack's own)",
+                file=sys.stderr,
+            )
+
+
 def _with(ctx: Context, *, bootstrap: bool = False, ids: bool = False) -> dict[str, str]:
-    """The variables a command is given beyond the environment it starts from."""
+    """The variables a compose command is given beyond the environment it starts from."""
     added: dict[str, str] = {}
     if bootstrap:
-        added.update(ctx.bootstrap())
+        given = ctx.bootstrap()
+        kept_back = host_only(given)
+        added.update({name: value for name, value in given.items() if name not in kept_back})
     if ids:
         added.update(ctx.ids({**ctx.environ, **added}))
     return added
@@ -450,7 +484,7 @@ def stack_plan(command: str, ctx: Context, email: str | None = None) -> list[Ste
             Step(
                 ("uv", "run", "--directory", "apps/api", "alembic", "upgrade", "head"),
                 root,
-                _with(ctx, bootstrap=True),
+                ctx.bootstrap(),
             )
         ],
         # exec reaches the service by the compose project's name, whichever
@@ -561,12 +595,20 @@ class Target:
     name: str
     url: str
     ref: str
+    # The commit a tag names. A tag can be moved to other code; a tree whose tag
+    # names another commit is not checked out. Empty where the ref is a commit.
+    commit: str = ""
     # Fetched by a run that names no tree; otherwise only when named.
     default: bool = True
 
 
 TARGETS: tuple[Target, ...] = (
-    Target("ghidra-mcp", "https://github.com/bethington/ghidra-mcp.git", "v5.6.0"),
+    Target(
+        "ghidra-mcp",
+        "https://github.com/bethington/ghidra-mcp.git",
+        "v5.6.0",
+        commit="0c0299d1588f17bdb457ff8591c98c0b5eae0a68",
+    ),
     # The commit the paper pins as the inference engine. Only a host that builds
     # the local model server needs it, so it is fetched when named.
     Target("ik_llama.cpp", "https://github.com/ikawrakow/ik_llama.cpp", "eb570eb9", default=False),
@@ -580,6 +622,8 @@ TARGETS: tuple[Target, ...] = (
 # License. Fetching beats vendoring for the same reason it does above.
 SIGMA_URL = "https://github.com/SigmaHQ/sigma.git"
 SIGMA_REF = "r2026-07-01"
+# The commit that tag names, held as a Target's is.
+SIGMA_COMMIT = "552f3fee420ef232a8e5790c4fae591847e32347"
 
 # capa's rules and its library-identification signatures, for the flare-capa
 # version uv.lock pins; the flare-capa wheel carries neither. They land where
@@ -717,6 +761,16 @@ def _commit(dest: Path, ref: str) -> str:
     return done.stdout.strip() if done.returncode == 0 else ""
 
 
+def _hold_to_commit(dest: Path, name: str, ref: str, commit: str) -> None:
+    """Stop where ``ref`` names another commit in ``dest`` than the one it was pinned at."""
+    at = _commit(dest, ref)
+    if commit and at != commit:
+        raise _fail(
+            f"  FAIL     {name}: {ref} is {at or 'not there'}, not the pinned {commit}; the tag"
+            f" was moved, so it is not checked out (see git -C {dest} log {ref})"
+        )
+
+
 def _head(dest: Path, *flags: str) -> str:
     done = _git(dest, "rev-parse", *flags, "HEAD", quiet=True)
     if done.returncode != 0:
@@ -764,13 +818,14 @@ def _fetch_tree(layout: Layout, target: Target) -> None:
         have = _head(dest, "--short")
         # The pin is an exact ref: a tree merely ahead of it was not built or
         # measured against it, so only HEAD == ref counts as in place.
-        want = _commit(dest, ref)
+        want = target.commit or _commit(dest, ref)
         if (want and _head(dest) == want) or have == ref[: len(have)]:
             _say(f"  ok       {name} at {have}")
         else:
             _say(f"  checkout {name} -> {ref}")
             _unpatch(layout, target, dest)
             _git_ok(dest, "fetch", "--quiet", "--tags", "origin")
+            _hold_to_commit(dest, name, ref, target.commit)
             if _runs(*GIT, "-C", str(dest), "checkout", "--quiet", ref) != 0:
                 raise _fail(
                     f"  FAIL     {name}: cannot check out {ref}; local changes in {dest} are"
@@ -786,6 +841,7 @@ def _fetch_tree(layout: Layout, target: Target) -> None:
         status = _runs(*GIT, "clone", "--quiet", "--no-checkout", target.url, str(dest))
         if status != 0:
             raise Stop(status)
+        _hold_to_commit(dest, name, ref, target.commit)
         _git_ok(dest, "checkout", "--quiet", ref)
 
     # The tag's own files differ in line endings by checkout (CRLF as released,
@@ -807,14 +863,14 @@ def _fetch_tree(layout: Layout, target: Target) -> None:
             raise Stop(1)
 
 
-def fetch_sigma(dest: Path, url: str = SIGMA_URL, ref: str = SIGMA_REF) -> None:
-    """The Sigma corpus at its exact pin.
+def fetch_sigma(dest: Path, url: str = SIGMA_URL, ref: str = SIGMA_REF, commit: str = "") -> None:
+    """The Sigma corpus at its exact pin, and at ``commit`` where one is recorded for the tag.
 
     A tree ahead of (or behind) the ref is not the corpus measured, and a ref
     that is not there never falls back to the default branch.
     """
     if _is_dir(dest / ".git"):
-        want = _commit(dest, ref)
+        want = commit or _commit(dest, ref)
         if want and _head(dest) == want:
             _say(f"  ok       sigma rules at {_head(dest, '--short')}")
             return
@@ -826,6 +882,7 @@ def fetch_sigma(dest: Path, url: str = SIGMA_URL, ref: str = SIGMA_REF) -> None:
             and _runs(*git, "fetch", "--quiet", "--tags", "origin") != 0
         ):
             raise _fail(f"  FAIL     cannot fetch sigma rules {ref}")
+        _hold_to_commit(dest, "sigma rules", ref, commit)
         if _runs(*git, "checkout", "--quiet", ref) != 0:
             raise _fail(f"  FAIL     sigma rules {ref} not available")
     elif _present(dest):
@@ -834,6 +891,12 @@ def fetch_sigma(dest: Path, url: str = SIGMA_URL, ref: str = SIGMA_REF) -> None:
         _say(f"  clone    sigma rules {ref}")
         if _runs(*GIT, "clone", "--quiet", "--depth", "1", "--branch", ref, url, str(dest)):
             raise _fail(f"  FAIL     cannot clone sigma rules at {ref}")
+        try:
+            _hold_to_commit(dest, "sigma rules", ref, commit)
+        except Stop:
+            # The clone wrote the tag's files; none stays where the scans read them.
+            _git_ok(dest, "rm", "-r", "--force", "--quiet", "--ignore-unmatch", ".")
+            raise
 
 
 def _download_checked(url: str, sha256: str, out: Path) -> None:
@@ -959,7 +1022,7 @@ def fetch_external(
     names: Sequence[str],
     layout: Layout,
     targets: Sequence[Target] = TARGETS,
-    sigma: tuple[str, str] = (SIGMA_URL, SIGMA_REF),
+    sigma: tuple[str, ...] = (SIGMA_URL, SIGMA_REF, SIGMA_COMMIT),
     capa: Capa | None = None,
 ) -> int:
     """Every default tree, the Sigma rules and capa's data; or only the named trees."""
@@ -2052,6 +2115,8 @@ def _main(argv: Sequence[str] | None, root: Path) -> int:
     warn_data_volumes_value(environ)
     if args.command == "docker-up":
         warn_missing_corpora(root)
+    if args.command == "up":
+        warn_host_only_addresses(ctx)
     starts_named_data = args.command in ("up", "docker-up") and bool(
         host_overlays(root, ctx.system, ctx.environ)
     )
