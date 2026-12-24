@@ -54,7 +54,12 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any
 
-from malspark.agents.claim_headings import CLAIM_HEAD_RE, LINE_PREFIX, heading_sentence
+from malspark.agents.claim_headings import (
+    CLAIM_HEAD_RE,
+    LINE_PREFIX,
+    WITHDRAW_LINE_RE,
+    heading_sentence,
+)
 from malspark.pipeline.claim_drops import claim_values, dropped_claims
 from malspark.schemas.isr_models import ROUND_NOTE_PATTERN
 
@@ -81,9 +86,6 @@ _WITHDRAW_FINDING_RE = re.compile(
     r"|:(?P<title>.*))$",
     re.IGNORECASE,
 )
-# Any line that begins with the word: one the two forms above do not read
-# exactly is a doubt, never a line passed over.
-_WITHDRAW_LINE_RE = re.compile(r"^" + LINE_PREFIX + r"withdraw\b", re.IGNORECASE)
 # A withdrawal of a claim written in other words anywhere on a line ("I
 # withdraw claim 2", "Claim 5 is withdrawn", "Retract claim 2", "Drop claim
 # 2"): a line that holds both a claim number and a withdrawing word, in either
@@ -758,12 +760,16 @@ class Withdrawals:
 
 
 def read_withdrawals(text: str) -> Withdrawals:
-    """The ``WITHDRAW`` lines of ``text``, in order, each read once from its start."""
+    """The ``WITHDRAW`` lines of ``text``, in order, each read once from its start.
+
+    Any line that begins with the word (``claim_headings.WITHDRAW_LINE_RE``): one
+    the two forms do not read exactly is a doubt, never a line passed over.
+    """
     claims: list[tuple[str, str, str]] = []
     findings: list[tuple[str, str, str]] = []
     unread = 0
     for line in str(text or "").splitlines():
-        if _WITHDRAW_LINE_RE.match(line) is None:
+        if WITHDRAW_LINE_RE.match(line) is None:
             heading = CLAIM_HEAD_RE.match(line)
             sentences = [line]
             if heading is not None:

@@ -13,6 +13,7 @@ import asyncio
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+import pytest
 from langchain_core.messages import AIMessage
 
 from malspark.agents.base_agent import BaseAnalyst, read_claim_blocks
@@ -212,9 +213,13 @@ class TestAnAnswerThatOnlyWithdraws:
         analyst._last_answer_cut = (4096, self.WITHDRAWS)
         assert not analyst._only_withdraws(self.WITHDRAWS)
 
-    def test_a_claim_begun_under_words_that_are_no_heading_is_asked_about_and_kept(self) -> None:
+    @pytest.mark.parametrize("left_out", ["", "EVIDENCE: [ev_0001]\n", "CONFIDENCE: 0.8\n"])
+    def test_a_claim_begun_under_words_that_are_no_heading_is_asked_about_and_kept(
+        self, left_out: str
+    ) -> None:
         later = HOST.replace("one.", "nine.")
         begun = _block(later, 2).replace("CLAIM 2:", "**Corrected finding:**")
+        begun = begun.replace(left_out, "")
         analyst = _Analyst("WITHDRAW CLAIM 2: wrong host.\n\n" + begun, [_block(later, 2)])
         in_force = _isr(_block(KEY, 1) + _block(HOST, 2))
 
@@ -224,6 +229,21 @@ class TestAnAnswerThatOnlyWithdraws:
 
         assert len(analyst.questions) == 1
         assert _claims(update) == [KEY, later]
+
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            WITHDRAWS,
+            WITHDRAWS + "\nWITHDRAW CLAIM 2: wrong host.\n",
+            WITHDRAWS + "\n| Claim | Status |\n| --- | --- |\n| 1 | withdrawn, no evidence |\n",
+            WITHDRAWS + "Confidence: unchanged\n",
+            WITHDRAWS + "\n---\nConfidence: unchanged\nTechnique: unchanged\n",
+            WITHDRAWS + "The rest of my answer stands.\n",
+            WITHDRAWS + "DISPUTES:\n- The overlay is no payload.\nEvidence: [ev_0001]\n",
+        ],
+    )
+    def test_an_answer_that_begins_no_claim_is_asked_nothing(self, answer: str) -> None:
+        assert self._analyst()._only_withdraws(answer)
 
     def test_a_withdrawal_not_read_exactly_is_still_asked_about(self) -> None:
         analyst = _Analyst("WITHDRAW the first claim, it was misread.", [_block(HOST, 2)])

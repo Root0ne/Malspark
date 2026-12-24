@@ -784,7 +784,12 @@ technique id), or a third of them with the claim's technique id. A technique id
 alone identifies no claim: one that states no other such value is restated by
 its words, or by a block that names the id and a value the claim is about; a
 block that writes the id and half of its words is named beside it as its later
-wording, and replaces it only under its own number. Placed by what it states, the block must also leave none of the claim's addresses (`0x…` of at
+wording, and replaces it only under its own number. A block under its number that
+writes the id and fewer of its words cancels no number of the revision where
+another block restates the claim its own number names: the others are placed by
+number, and this claim stands beside the block, marked, and is not withdrawn by
+rule. Such a claim written again in other words without its number, in under half
+of its own, stands beside the new version with no such mark. Placed by what it states, the block must also leave none of the claim's addresses (`0x…` of at
 least `0x100`, or in a decompiler's name) stated by no block of the revision: an
 address is stated by a `0x…` or a decompiler's name of at least `0x100`, never a
 decimal, equal to it or differing from it by a multiple of 64 KiB either way, so
@@ -823,7 +828,8 @@ without a number that restates the claim and names all of these replaces it. A
 path (never a registry key) is named by its file name alone too, where no other
 path of the claim, of the block or of another claim the block may write ends in
 that name (`revision_merge._by_file_name`); the directory is recorded as
-dropped. One that names all but one and exactly one other of the same kind in its place (a
+dropped. A quoted command line that holds a second path has no such name: it is
+stated only whole. One that names all but one and exactly one other of the same kind in its place (a
 host, address or URL; a path or file name; a quoted name; a hash) corrects it: it
 replaces the claim, and `revision_replacements` states the old value and the
 new, wherever else the old one still stands (`RevisionMerge.corrected`). That
@@ -841,13 +847,16 @@ old number still stands in another claim, the change is stated as a correction
 only when the two sentences are the same but for their values. Any other value
 a replaced claim named that its new wording states in no spelling, and that
 still stands elsewhere, is stated as one the claim no longer names
-(`RevisionMerge.unnamed`). Where no
+(`RevisionMerge.unnamed`), in one sentence per revision that gives the claims'
+numbers and the values. A part of a number written with thousands separators
+(`2,504`) is no such value, and no old or new value of a correction. Where no
 claim can be read in a revision, the answer in force stands but for the claims
 an exactly read `WITHDRAW` line takes out, with its findings, artifacts, open
 questions and disputes also where the last claim goes, and the merge says that no
 claim was read. A revision that only withdraws is whole as it is: the validation
 turn asks it nothing (`base_agent._only_withdraws`), unless it begins a claim
-under words that are no heading. A withdrawal of a claim the
+under words that are no heading: a claim's field line after a line that is
+neither a field nor a `WITHDRAW` line begins one, whichever field is missing. A withdrawal of a claim the
 same answer writes again is stated as set aside (`RevisionMerge.set_aside`), and
 one of a number the answer in force does not hold is stated as taking nothing out
 (`RevisionMerge.not_in_force`). A revision that

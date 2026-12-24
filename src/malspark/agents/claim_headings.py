@@ -446,14 +446,37 @@ def count_claims_begun_unread(text: str) -> int:
     return len(_begun_unread(lines)) + _field_groups_unread(lines)
 
 
+def _fields_under_words(lines: list[str]) -> bool:
+    """Whether a claim's field line follows a line that is neither a field nor a ``WITHDRAW`` line.
+
+    Blank lines and ``---`` lines between the two are passed over. Each line
+    is read once.
+    """
+    worded = False
+    for line in lines:
+        if not line.strip() or _SEPARATOR_RE.match(line):
+            continue
+        if _FIELD_LINE_RE.match(line):
+            if worded:
+                return True
+        else:
+            worded = WITHDRAW_LINE_RE.match(line) is None
+    return False
+
+
 def begins_a_claim(text: str) -> bool:
     """Whether ``text`` begins a claim before its DISPUTES section, whatever stands over it.
 
-    A heading, read or not (:func:`count_claims_begun`), or one whole field
-    group under any words, also where no heading comes before it.
+    A heading, read or not (:func:`count_claims_begun`), one whole field
+    group under any words, also where no heading comes before it, or a single
+    field line under words that withdraw nothing (:func:`_fields_under_words`).
     """
     lines = before_disputes(text).splitlines()
-    return count_claims_begun(text) > 0 or _field_groups_unread(lines, headed=True) > 0
+    return (
+        count_claims_begun(text) > 0
+        or _field_groups_unread(lines, headed=True) > 0
+        or _fields_under_words(lines)
+    )
 
 
 def claim_numbers_written(text: str) -> set[str]:
@@ -484,6 +507,9 @@ def count_claims_begun(text: str) -> int:
     return _headings_in(lines) + len(_begun_unread(lines)) + _field_groups_unread(lines)
 
 
+# A line that begins with the word that takes a claim or a finding out of an answer
+# (``retry_merge.read_withdrawals`` reads what it names).
+WITHDRAW_LINE_RE = re.compile(r"^" + LINE_PREFIX + r"withdraw\b", re.IGNORECASE)
 # A line that ends a claim's block: a ``---`` separator.
 _SEPARATOR_RE = re.compile(r"^[ \t]*-{3,}[ \t]*$")
 # The field lines a claim block writes under its heading.

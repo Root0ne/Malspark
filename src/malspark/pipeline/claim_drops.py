@@ -134,6 +134,8 @@ _REFERENCE_NUMBER = re.compile(
     r"(?:\s*(?:/|,|&|\+|and|to|-|–)\s*#?\d+)*"
 )
 _LIST_NUMBER = re.compile(r"(?m)^\s*\(?\d+[.)](?=\s)")
+# A number written in groups of three digits ("2,504", "1'048'576").
+_GROUPED_NUMBER = re.compile(r"(?<!\d)(?<!\d[,'’])\d{1,3}(?:[,'’]\d{3})++(?!\d)")
 
 
 def _without_hex_and_ids(text: str) -> str:
@@ -147,6 +149,19 @@ def _stated_decimals(text: str) -> set[str]:
     """The decimal numbers a claim states as values, references and list numbers aside."""
     plain = _LIST_NUMBER.sub(" ", _REFERENCE_NUMBER.sub(" ", _without_hex_and_ids(text)))
     return {str(int(n)) for n in _DECIMAL.findall(plain)}
+
+
+def grouped_parts(text: str) -> frozenset[str]:
+    """The decimals ``text`` holds only as a part of a number written with thousands separators.
+
+    The reader of decimals reads "2,504" as 2 and 504: neither is a value the
+    text names, unless it also stands by itself.
+    """
+    plain = _refanged(text)
+    if _GROUPED_NUMBER.search(plain) is None:
+        return frozenset()
+    apart = _stated_decimals(_GROUPED_NUMBER.sub(" x ", plain))
+    return frozenset(_stated_decimals(plain) - apart)
 
 
 @dataclass(frozen=True)
@@ -322,11 +337,21 @@ def subject_kinds(text: str) -> dict[str, str]:
     return kinds
 
 
+def _holds_a_second_path(value: str) -> bool:
+    """Whether a path starts inside ``value``, past its own start: a command line's argument."""
+    return any(
+        match.start() > 0
+        for pattern in (_WINDOWS_PATH, _UNIX_PATH)
+        for match in pattern.finditer(value)
+    )
+
+
 def file_names(text: str) -> dict[str, str]:
     """``{path: its last component}`` of each path ``text`` names that ends in a file's name.
 
-    A registry key ends in the name of a key or a value, no file's, and a path
-    written with a closing separator in a folder's: neither is one of them.
+    A registry key ends in the name of a key or a value, no file's, a path
+    written with a closing separator in a folder's, and a quoted command line
+    that holds a second path in its argument's: none is one of them.
     Values as :func:`subject_values` gives them.
     """
     found: dict[str, str] = {}
@@ -335,7 +360,7 @@ def file_names(text: str) -> dict[str, str]:
         root = path.partition("\\")[0]
         name = re.split(r"[\\/]", path)[-1]
         registry = root in _REGISTRY_ROOTS.values() or root.startswith("hkey_")
-        if name and name != path and not registry:
+        if name and name != path and not registry and not _holds_a_second_path(value):
             found[value] = name
     return found
 

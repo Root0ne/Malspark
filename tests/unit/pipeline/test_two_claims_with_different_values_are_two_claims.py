@@ -22,6 +22,7 @@ from malspark.pipeline.claim_drops import (
     claim_values,
     dropped_claims,
     dropped_values,
+    grouped_parts,
     measured_values,
     subject_values,
 )
@@ -460,6 +461,22 @@ class TestAPathWrittenByItsFileName:
 
         assert claims == [first, second, new] and len(merge.beside) == 2
 
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "C:\\Windows\\System32\\rundll32.exe C:\\Tools\\host.dll",
+            "%WINDIR%\\rundll32.exe %TEMP%\\host.dll",
+            "C:\\Windows\\regsvr32.exe /s \\\\srv\\share\\host.dll",
+            "C:\\Tools\\sh.exe /opt/tools/host.dll",
+            "C:\\Windows\\regsvr32.exe /i:C:\\Tools\\host.dll",
+        ],
+    )
+    def test_a_command_line_is_not_told_by_its_last_argument(self, command: str) -> None:
+        merge, claims, old, new = self._pair(f"`{command}`", "host.dll")
+
+        assert old in claims and new in claims
+        assert [left for *_claim, left in merge.beside] == [(command,)]
+
     def test_a_registry_key_is_not_told_by_its_last_component(self) -> None:
         for key in ("HKCU\\Software\\Run\\host.exe", "HKEY_USERS\\Run\\host.exe"):
             merge, claims, old, new = self._pair(key, "host.exe")
@@ -540,10 +557,67 @@ class TestAValueTheClaimNoLongerNames:
         )
 
         assert claims == [self.ANEW, self.OPENS] and merge.corrected == ()
-        assert merge.unnamed == ((1, self.LISTENS, 1, ("8080",)),)
-        (said,) = [s for s in merge.sentences("static", 1) if "no longer names" in s]
-        assert said.startswith("Claim 1 of the static analyst's answer in force")
-        assert said.endswith("no longer names 8080.")
+        assert merge.unnamed == ((1, ("8080",)),)
+        (said,) = [s for s in merge.sentences("static", 1) if "no longer name" in s]
+        assert said.startswith("Claims of the static analyst's answer in force")
+        assert said.endswith("no longer name: claim 1 (8080).")
+
+    def test_one_row_states_every_claim_of_the_revision_without_its_sentence(self) -> None:
+        waits = "The updater waits 7300 seconds between two requests for its settings."
+        waits_anew = (
+            "The updater actually waits some seconds between two requests for its settings."
+        )
+        both = self.OPENS + " It retries after 7300 seconds."
+        merge, claims = _merged(
+            _block(self.LISTENS) + _block(waits) + _block(both),
+            _block(self.ANEW) + _block(waits_anew) + _block(both),
+        )
+
+        assert claims == [self.ANEW, waits_anew, both]
+        (said,) = [s for s in merge.sentences("static", 1) if "no longer name" in s]
+        assert said.endswith("no longer name: claim 1 (8080), claim 2 (7300).")
+        assert self.LISTENS not in said and waits not in said
+
+    GROUPED = "The sample listens on port 8080 and reads 731,440 bytes of operator commands."
+
+    @pytest.mark.parametrize(
+        "elsewhere", ["It stops after 440 tries.", "It stops after 731 tries."]
+    )
+    def test_a_part_of_a_number_with_separators_is_no_value_it_named(self, elsewhere: str) -> None:
+        anew = "The sample listens on port 8080 and reads all bytes of operator commands."
+        merge, claims = _merged(
+            _block(self.GROUPED) + _block(elsewhere), _block(anew) + _block(elsewhere)
+        )
+
+        assert claims == [anew, elsewhere]
+        assert merge.unnamed == () and merge.corrected == ()
+
+    def test_nor_is_it_the_old_or_the_new_value_of_a_correction(self) -> None:
+        elsewhere = "It stops after 440 tries, 300 seconds apart."
+        for old, new in (
+            (self.GROUPED, self.GROUPED.replace("731,440", "731,552")),
+            (
+                self.GROUPED.replace("731,440", "300").replace("8080", "731"),
+                self.GROUPED.replace("8080", "731"),
+            ),
+        ):
+            merge, claims = _merged(
+                _block(old) + _block(elsewhere), _block(new) + _block(elsewhere)
+            )
+
+            assert claims == [new, elsewhere] and merge.corrected == ()
+
+    def test_a_number_that_also_stands_by_itself_is_one(self) -> None:
+        old = self.GROUPED.replace("8080", "440")
+        anew = "The sample listens on a port and reads 731,552 bytes of operator commands."
+        elsewhere = "It stops after 440 tries."
+        merge, _claims = _merged(_block(old) + _block(elsewhere), _block(anew) + _block(elsewhere))
+
+        assert merge.unnamed == ((1, ("440",)),)
+
+    def test_separated_numbers_are_read_in_linear_time(self) -> None:
+        for shape in ("111,222,", "1,234 ", "1,"):
+            assert_scales(lambda n, shape=shape: shape * n + "4444", 100_000, grouped_parts)
 
     def test_a_correction_and_a_value_left_out_of_the_answer_are_no_such_row(self) -> None:
         corrected = self.LISTENS.replace("8080", "9090")
@@ -654,6 +728,59 @@ class TestARevisionByNumber:
         _merge, claims = _merged(_block(ONE, 1) + _block(TWO, 2), _block(TWO, 1))
 
         assert ONE in claims and TWO in claims
+
+    LOCKS = (
+        "The sample carries ransomware impact capability and no encryption routine was run "
+        "or emulated."
+    )
+    LOCKS_ANEW = (
+        "File encryption is supported by the renamed files, although no row shows one file changed."
+    )
+    HOSTS = (
+        "The sample contacts one.example.net and two.example.net on port 8080 for operator "
+        "commands."
+    )
+    HOSTS_NOW = HOSTS.replace("one.", "seven.").replace("two.", "nine.")
+
+    def _pair(self, third: str = "", named: Any = None) -> tuple[Any, list[Any]]:
+        in_force = _block(self.LOCKS, 1, "T1486") + _block(self.HOSTS, 2, "T1071")
+        answer = _block(self.LOCKS_ANEW, 1, "T1486") + _block(self.HOSTS_NOW, 2, "T1071") + third
+        merge = merge_revision(_isr(in_force), _isr(answer), answer, 1, named)
+        return merge, merge.merged.claims
+
+    def test_a_reworded_technique_claim_leaves_the_other_numbers_read(self) -> None:
+        merge, claims = self._pair()
+
+        assert [c.claim for c in claims] == [self.LOCKS, self.HOSTS_NOW, self.LOCKS_ANEW]
+        assert merge.placed_by == "number" and merge.replaced == (2,)
+        assert merge.beside == ((1, self.LOCKS, 3, ()),)
+        assert claims[0].carried_beside.startswith("claim 3 of the answer")
+        # The text's own claim 1 is the block, not the claim it stands beside.
+        assert dict(merge.numbering) == {1: 3, 2: 2}
+
+    def test_a_blocking_line_on_it_withdraws_nothing_by_rule(self) -> None:
+        merge, claims = self._pair(named={1: [(1, True)]})
+
+        assert merge.withdrawn_by_rule == () and merge.replaced == (2,)
+        assert claims[0].claim == self.LOCKS and claims[0].carried_beside
+        assert claims[0].carried_contested_by == ["L1 (round 1)"]
+
+    def test_a_block_without_a_number_beside_them_changes_nothing_of_it(self) -> None:
+        merge, claims = self._pair(_block(OTHER))
+
+        assert [c.claim for c in claims] == [self.LOCKS, self.HOSTS_NOW, self.LOCKS_ANEW, OTHER]
+        assert merge.placed_by == "statement" and merge.replaced == (2,)
+        assert merge.beside == ((1, self.LOCKS, 3, ()),)
+
+    def test_no_other_confirmed_number_leaves_the_revision_placed_by_statement(self) -> None:
+        for second in ("", _block(OTHER, 3), "CLAIM 2: Withdrawn, wrong host.\n"):
+            answer = _block(self.LOCKS_ANEW, 1, "T1486") + second
+            merge, claims = _merged(
+                _block(self.LOCKS, 1, "T1486") + _block(self.HOSTS, 2, "T1071"), answer
+            )
+
+            assert merge.placed_by == "statement" and merge.beside == ()
+            assert self.LOCKS in claims and self.LOCKS_ANEW in claims
 
 
 class TestARetryByNumber:
