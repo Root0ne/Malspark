@@ -103,6 +103,51 @@ class TestJudgeAgentMediate:
         assert argument.agent_name == "Mediator"
         assert isinstance(is_consensus, bool)
 
+    @pytest.mark.parametrize(
+        ("block", "agreement", "listed", "number"),
+        [
+            ("CONTRADICTIONS:\n- A against B\n", "agreement_confidence: 0.4", ["A against B"], 0.4),
+            ("CONTRADICTIONS: NONE\n", "agreement_confidence: 40%", [], 0.4),
+            ("CONTRADICTIONS: NONE\n", "agreement_confidence: 1", [], 1.0),
+            ("CONTRADICTIONS: NONE\n", "", [], 0.0),
+            ("", "agreement_confidence: 0.4", ["the extraction's line"], 0.4),
+        ],
+        ids=["a block", "a percentage", "the bound", "no number", "no block"],
+    )
+    def test_the_verdict_is_built_of_the_mediators_words_and_the_extraction_keeps_its_own(
+        self,
+        mock_llm: MagicMock,
+        sample_reports: dict,
+        sample_history: list,
+        block: str,
+        agreement: str,
+        listed: list[str],
+        number: float,
+    ) -> None:
+        extracted = MediatorVerdict(
+            contradictions=["the extraction's line"],
+            resolution_summary="The extraction's summary.",
+            confidence=0.9,
+        )
+        held = extracted.model_dump()
+        # A field the schema gains has to be named where the verdict is built.
+        assert set(held) == {"contradictions", "resolution_summary", "confidence"}
+        judge = JudgeAgent(llm=mock_llm)
+        said = f"Compared.\n{block}{agreement}"
+
+        with (
+            patch.object(judge, "_initialize_mcp_client"),
+            patch.object(judge, "execute_tool_loop", return_value=said),
+            patch.object(judge, "_ask_for_contradictions_block", return_value=said),
+            patch.object(judge, "_extract_mediator_verdict", return_value=extracted),
+        ):
+            argument, _ = asyncio.run(judge.mediate(sample_reports, sample_history))
+
+        assert argument.contradictions == listed
+        assert argument.confidence_score == number
+        assert argument.finding.startswith("The extraction's summary.\n\n")
+        assert extracted.model_dump() == held
+
     def test_consensus_above_threshold(
         self, mock_llm: MagicMock, sample_reports: dict, sample_history: list
     ) -> None:

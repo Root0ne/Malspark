@@ -42,6 +42,8 @@ from malspark.pipeline.outcome import (
     verdict_reading,
 )
 from malspark.schemas.isr_models import AgentISR, ClaimEvidence
+from malspark.schemas.judgement import JudgeAssessment, SeverityVerdict, read_assessment
+from malspark.schemas.stix_models import Bundle
 from tests.linear_cost import assert_scales
 
 MALWARE = {
@@ -1040,6 +1042,73 @@ class TestAVerdictInTheTextAroundTheBundle:
         verdict = await _verdict(f"Verdict: Benign.\n{json.dumps(FIRST)}", FIRST)
 
         assert decide_from_bundle(verdict.bundle) == "Malware"
+
+
+LOOSE_SEVERITY = SeverityVerdict.model_construct(rating=5, rationale=None)
+FAMILY = {"name": "Qakbot", "confidence": 0.4, "evidence_ids": ["ev_0001"]}
+
+
+class TestTheAssessmentAVerdictIsPutInto:
+    """A fresh object of the parts, each as it was: nothing is refused, folded or lost."""
+
+    @pytest.mark.parametrize("word", ["Malware", " malware.", "Not malware", ["Malware"], 1, True])
+    @pytest.mark.parametrize(
+        ("own", "stood_in"),
+        [
+            pytest.param(None, None, id="no assessment at all"),
+            pytest.param({"verdict": "Malicious", "confidence": 0.9}, None, id="its own number"),
+            pytest.param({}, _said("Malware", 0.0), id="a confidence of zero"),
+            pytest.param({}, _said("Malware", 85), id="a confidence nobody can read"),
+            pytest.param({"severity": {"rating": "Catastrophic"}}, {}, id="an unknown rating"),
+            pytest.param({}, {"severity": LOOSE_SEVERITY}, id="a severity never validated"),
+            pytest.param({"family": FAMILY}, {"malware_category": "loader"}, id="a part of each"),
+            pytest.param({"family": FAMILY}, {"family": {"name": "x"}}, id="a family in both"),
+            pytest.param({"malware_category": ""}, {"malware_category": ""}, id="empty text"),
+            pytest.param({"note": "a"}, {"other": "b"}, id="a key the schema has no field for"),
+        ],
+    )
+    def test_is_what_a_copy_with_the_parts_put_over_it_would_be(
+        self, own: dict[str, Any] | None, stood_in: dict[str, Any] | None, word: Any
+    ) -> None:
+        def _read(written: dict[str, Any] | None) -> JudgeAssessment | None:
+            if written is None or "severity" not in written:
+                return None if written is None else read_assessment(written)[0]
+            return JudgeAssessment(**written)
+
+        before, giver = _read(own), _read(stood_in)
+        bundle = Bundle(objects=[], x_malspark_assessment=before)
+        held = None if before is None else before.model_dump(warnings=False)
+        given = {k: v for k, v in dict(giver or {}).items() if v is not None}
+        copied = (before or JudgeAssessment()).model_copy(
+            update={"confidence": None, **given, "verdict": word}
+        )
+
+        row = JudgeAgent._put_verdict(bundle, word, "elsewhere", giver)
+
+        put = bundle.x_malspark_assessment
+        assert type(put) is JudgeAssessment and put is not before
+        # The parts themselves, not equal ones: nothing was read again.
+        assert all(value is getattr(copied, name) for name, value in put)
+        assert put.model_dump(warnings=False) == copied.model_dump(warnings=False)
+        assert before is None or before.model_dump(warnings=False) == held
+        assert row.code == "verdict.assessment_relocated"
+
+    def test_names_every_field_of_the_schema(self) -> None:
+        full = JudgeAssessment(
+            verdict="Suspicious",
+            severity={"rating": "High"},
+            malware_category="loader",
+            family=FAMILY,
+            confidence=0.5,
+        )
+        assert set(JudgeAssessment.model_fields) == full.model_fields_set
+        bundle = Bundle(objects=[])
+
+        JudgeAgent._put_verdict(bundle, "Malware", "elsewhere", full)
+
+        put = bundle.x_malspark_assessment
+        assert put is not None
+        assert put.model_dump() == {**full.model_dump(), "verdict": "Malware"}
 
 
 class TestAVerdictStatedBesideTheAssessment:

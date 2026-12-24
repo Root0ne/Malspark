@@ -318,14 +318,43 @@ class TestARoundOfWordingOnly:
             ),
             ("The loader reads from a.dat", "The loader reads a.dat"),
             ("writes 3 files and reads 5 keys", "writes 5 files and reads 3 keys"),
-            # Another order of the same statement costs a round: which orders
-            # mean the same is not for a word list to say.
+            ("sends a.dat to b.dat", "sends b.dat to a.dat"),
+            ("copies the code for a.exe to b.exe", "copies the code for b.exe to a.exe"),
+            ("loads code in a.exe for b.exe", "loads code for a.exe in b.exe"),
+            (
+                "Connects to a.example on port 80 and to b.example on port 443",
+                "Connects to a.example on port 443 and to b.example on port 80",
+            ),
+            ("Runs at start, never on exit", "Runs on exit, never at start"),
+            ("Runs at start and doesn't on exit", "Runs on exit and doesn't at start"),
+            ("Sleeps 450 to 599 seconds at start", "Sleeps 599 to 450 seconds at start"),
+            ("Reads entry at level 3 in section", "Reads entry in section 3 at level"),
+            ("Reads at level 3 keys in section", "Reads in section 3 keys at level"),
+            ("Loads a.dll in b.exe at start", "Loads b.exe in a.dll at start"),
+            # The action itself moved behind its phrase: a claim's first words
+            # are held in their place, so this costs a round.
             ("Decodes the blobs with the key", "With the key decodes the blobs"),
         ],
     )
     def test_another_word_order_or_direction_is_a_change(self, before: str, after: str) -> None:
         assert not unchanged_in_substance(_isr(_claim(before)), _isr(_claim(after)))
         assert changed_anywhere(_isr(_claim(before)), _isr(_claim(after)))
+
+    @pytest.mark.parametrize(
+        ("before", "after"),
+        [
+            (
+                "The loop at 0x5750 sleeps 450 to 599 seconds between requests.",
+                "The loop at 0x5750 sleeps between requests 450 to 599 seconds.",
+            ),
+            ("Copies a.dll from b.exe to c.exe", "Copies a.dll to c.exe from b.exe"),
+            ("Connects to a.example on port 80", "Connects on port 80 to a.example"),
+            ("Sleeps 450-599 seconds between calls", "Sleeps between calls 450-599 seconds"),
+        ],
+    )
+    def test_a_whole_phrase_in_another_place_is_wording(self, before: str, after: str) -> None:
+        assert unchanged_in_substance(_isr(_claim(before)), _isr(_claim(after)))
+        assert not changed_anywhere(_isr(_claim(before)), _isr(_claim(after)))
 
     def test_a_tense_of_be_have_or_do_is_wording(self) -> None:
         assert unchanged_in_substance(

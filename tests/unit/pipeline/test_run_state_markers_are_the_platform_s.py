@@ -266,7 +266,7 @@ class TestAPlatformHeadingInAReportIsWrittenOut:
     @pytest.mark.parametrize("part", ["--- a", "--- a---", "=== isr summaries", "\n---   ", "x "])
     def test_it_is_read_in_linear_time(self, part: str) -> None:
         def writing(n: int) -> Any:
-            text = part * n
+            text = part * (n // len(part))
             return lambda: markers_written_out(text)
 
-        assert_scales(writing, 60_000)
+        assert_scales(writing, 1_000_000)

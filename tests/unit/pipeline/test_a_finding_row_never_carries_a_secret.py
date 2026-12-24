@@ -399,6 +399,10 @@ CODE_OWNED: dict[tuple[str, str], frozenset[str]] = {
     # membership test against a fixed table is what makes it safe, and any
     # change that drops the test takes the reason with it.
     ("pipeline/validation.py", "assessment_conflict_violations"): frozenset({"verdict", "rating"}),
+    # Where the verdict was read: each caller's own literal ("at the top level of
+    # the bundle", "in the judge's first answer, ..."). The verdict's word beside
+    # it is the judge's and is wrapped.
+    ("agents/judge_agent.py", "JudgeAgent._put_verdict"): frozenset({"where_from"}),
     # A position in a list this function is walking.
     ("agents/judge_postprocess.py", "lift_misplaced_extensions"): frozenset({"index"}),
     # The corpus's own tally of what it could not hold: a count it incremented

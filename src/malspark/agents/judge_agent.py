@@ -4500,7 +4500,7 @@ class JudgeAgent(BudgetMeter):
         # negotiation loop can keep running. A loop that wrote no reasoning has
         # nothing for a model to extract from: it is read as no agreement,
         # which is what the text fallback makes of an empty log.
-        verdict = (
+        extracted = (
             await self._extract_mediator_verdict(extract_prompt, reasoning_text)
             if reasoning_text.strip()
             else self._fallback_mediate(reasoning_text)
@@ -4509,28 +4509,32 @@ class JudgeAgent(BudgetMeter):
         # structured extraction is a second model's transcription of it, and
         # where the two differ the block is what is read.
         stated = stated_block
-        if stated is not None and list(verdict.contradictions) != stated:
+        if stated is not None and list(extracted.contradictions) != stated:
             self.logger.info(
                 "Mediator: the extraction listed %d contradiction(s) and the mediator's final "
                 "block %d; the block is read.",
-                len(verdict.contradictions),
+                len(extracted.contradictions),
                 len(stated),
             )
-            verdict = verdict.model_copy(update={"contradictions": stated})
 
         # So is its agreement number: read from its own text for every provider,
         # and a text with no readable line states none, whatever number a
         # transcription had to fill in.
         written = self._extract_confidence_from_text(reasoning_text)
         agreement = _UNREADABLE_AGREEMENT if written is None else written
-        if verdict.confidence != agreement:
+        if extracted.confidence != agreement:
             self.logger.warning(
                 "Mediator: the extraction gave the agreement %.2f and the mediator's own text %s; "
                 "the text is read.",
-                verdict.confidence,
+                extracted.confidence,
                 "states none, which is no consensus" if written is None else f"{written:.2f}",
             )
-            verdict = verdict.model_copy(update={"confidence": agreement})
+
+        verdict = MediatorVerdict(
+            contradictions=extracted.contradictions if stated is None else stated,
+            resolution_summary=extracted.resolution_summary,
+            confidence=agreement,
+        )
 
         # The mediator's own mark on each line decides whether it stands: a
         # line it marked [not blocking: <reason>] does not, and an unmarked
@@ -5195,8 +5199,14 @@ class JudgeAgent(BudgetMeter):
                     if after.unreadable:
                         # The word this bundle writes itself is not lost under the
                         # verdict put over it.
-                        own = f"The judge's second answer {after.said_unreadably()}"
-                        row = replace(row, message=f"{row.message} {own}.")
+                        own = safe_finding_value(
+                            f"The judge's second answer {after.said_unreadably()}", whole=True
+                        )
+                        row = Violation(
+                            code=ASSESSMENT_RELOCATED_CODE,
+                            message=f"{safe_finding_value(row.message, whole=True)} {own}.",
+                            path=row.path,
+                        )
                         shape.append(
                             Violation(
                                 code=UNRECOGNISED_VERDICT_CODE,
@@ -6231,22 +6241,29 @@ class JudgeAgent(BudgetMeter):
     def _put_verdict(
         bundle: Bundle, word: str, where_from: str, stood_in: Any | None = None
     ) -> Violation:
-        """Write a verdict stated outside ``bundle``'s assessment into it, unchanged; its row.
+        """Give ``bundle`` an assessment that states a verdict written outside its own; the row.
 
-        ``stood_in`` is the assessment the verdict was stated in, whose other
-        fields go with it. What the bundle's own assessment holds stays, but
-        for its confidence: that number was given with another word or with
-        none (``outcome.stated_confidence``).
+        The word goes in unchanged. ``stood_in`` is the assessment the verdict
+        was stated in, whose other fields go with it. What the bundle's own
+        assessment holds stays, but for its confidence: that number was given
+        with another word or with none (``outcome.stated_confidence``).
         """
         from malspark.pipeline.events import safe_finding_value
         from malspark.schemas.judgement import JudgeAssessment
         from malspark.schemas.stix_models import ASSESSMENT_PROPERTY
 
-        given = {name: getattr(stood_in, name, None) for name in JudgeAssessment.model_fields}
-        fields = {name: value for name, value in given.items() if value is not None}
-        own = bundle.x_malspark_assessment or JudgeAssessment.model_validate({})
-        bundle.x_malspark_assessment = own.model_copy(
-            update={"confidence": None, **fields, "verdict": word}
+        own = bundle.x_malspark_assessment
+
+        def _stated(name: str) -> Any:
+            given = getattr(stood_in, name, None)
+            return getattr(own, name, None) if given is None else given
+
+        bundle.x_malspark_assessment = JudgeAssessment(
+            verdict=word,
+            severity=_stated("severity"),
+            malware_category=_stated("malware_category"),
+            family=_stated("family"),
+            confidence=getattr(stood_in, "confidence", None),
         )
         return Violation(
             code=ASSESSMENT_RELOCATED_CODE,
