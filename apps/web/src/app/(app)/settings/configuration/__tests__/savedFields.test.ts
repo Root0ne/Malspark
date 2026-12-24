@@ -49,6 +49,7 @@ const schema = {
         entry(ARMS, null),
         entry(FACTS, "tool_facts"),
         entry("core.n", null, { type: "int", default: 4 }),
+        entry("core.key", null, { type: "secret", secret: true, default: null }),
       ],
     },
   ],
@@ -132,6 +133,7 @@ beforeEach(async () => {
     [ARMS]: setting({ big: { model: "m", api_key: null } }),
     [FACTS]: setting({}, { source: "default", updated_at: null }),
     "core.n": setting(7),
+    "core.key": setting(null, { is_set: true, hint: "last" }),
   };
   vi.spyOn(api, "getSettingsSchema").mockResolvedValue(schema);
   vi.spyOn(api, "getSettingsValues").mockImplementation(async () => ({ values: { ...stored } }));
@@ -452,6 +454,31 @@ describe("the version of the next edit", () => {
     await stage("core.n", 9);
     await save.apply();
     expect(save.patch.mock.calls[1][1]).toEqual({ "core.n": version });
+  });
+});
+
+describe("a reset that could not be read back", () => {
+  it.each<[string, () => Promise<unknown>]>([
+    ["one setting", () => ctx.reset("core.n")],
+    ["its group", () => ctx.resetGroup("agents")],
+  ])("shows the default, and the next edit is over no stored value, for %s", async (_what, reset) => {
+    vi.spyOn(api, "resetSetting").mockResolvedValue(undefined as never);
+    vi.spyOn(api, "resetSettingsGroup").mockResolvedValue(undefined as never);
+    vi.mocked(api.getSettingsValues).mockRejectedValueOnce(new Error("no answer"));
+    await act(async () => void (await reset()));
+    expect(ctx.values["core.n"]).toMatchObject({ value: 4, source: "default", updated_at: null });
+
+    const save = holding();
+    await stage("core.n", 9);
+    await save.apply();
+    expect(save.patch.mock.calls[0].slice(0, 2)).toEqual([{ "core.n": 9 }, { "core.n": null }]);
+  });
+
+  it("shows a stored secret as not set", async () => {
+    vi.spyOn(api, "resetSetting").mockResolvedValue(undefined as never);
+    vi.mocked(api.getSettingsValues).mockRejectedValueOnce(new Error("no answer"));
+    await act(async () => void (await ctx.reset("core.key")));
+    expect(ctx.values["core.key"]).toMatchObject({ value: null, is_set: false, hint: null, source: "default" });
   });
 });
 

@@ -213,6 +213,32 @@ def test_the_versions_are_read_before_the_commit() -> None:
     _on_sqlite(walk)
 
 
+def test_a_cleared_key_is_answered_with_no_version_whatever_another_writer_stored(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A clear of a key with no row locks nothing, so another first save may land beside it."""
+
+    async def walk(client: httpx.AsyncClient, session: Session) -> None:
+        read = svc.SettingsService._versions
+
+        async def after_somebody_else(self: Any, *args: Any) -> Any:
+            session.add(RuntimeSetting(key=PLAIN, value=512, is_secret=False, updated_at=OLD))
+            session.flush()
+            return await read(self, *args)
+
+        monkeypatch.setattr(svc.SettingsService, "_versions", after_somebody_else)
+        cleared = await _patch(client, {PLAIN: None}, {PLAIN: None})
+        monkeypatch.setattr(svc.SettingsService, "_versions", read)
+        assert cleared.status_code == 200, cleared.text
+        assert cleared.json()["versions"] == {PLAIN: None}
+
+        over = await _patch(client, {PLAIN: 1024}, cleared.json()["versions"])
+        assert over.status_code == 409, over.text
+        assert list(over.json()["errors"]) == [PLAIN]
+
+    _on_sqlite(walk)
+
+
 def test_the_rows_read_after_a_write_hold_the_time_the_database_gave_them() -> None:
     """An ``AsyncSession`` cannot load a column on access, so the read must bring it."""
 

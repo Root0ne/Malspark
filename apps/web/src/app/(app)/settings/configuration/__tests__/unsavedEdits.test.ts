@@ -179,6 +179,22 @@ describe("an edit made while a save runs", () => {
     expect(ctx.pending).toEqual({});
   });
 
+  it("leaves no version behind when the save fails and it was put back", async () => {
+    const { patch, refuse } = saving();
+    await act(async () => ctx.stage("core.a", 5));
+    await act(async () => void ctx.apply());
+    await act(async () => ctx.stage("core.a", 3));
+    await refuse();
+    expect(ctx.pending).toEqual({});
+
+    // The next edit is over what the page shows by then.
+    stored["core.a"] = value(8, "v5");
+    await act(async () => void (await ctx.reload()));
+    await act(async () => ctx.stage("core.a", 6));
+    await act(async () => void ctx.apply());
+    expect(patch.mock.calls[1][1]).toEqual({ "core.a": "v5" });
+  });
+
   it("is an edit over the saved value before the page has read it back", async () => {
     const { answer } = saving();
     await act(async () => ctx.stage("core.a", 5));

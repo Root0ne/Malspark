@@ -127,3 +127,14 @@ export function savedSetting(
     source: sent === null ? "default" : "ui",
   };
 }
+
+/** `held` once its stored row was deleted, as the API serves a key without one. */
+export function resetSetting(entry: CatalogEntry | undefined, held: SettingValue): SettingValue {
+  return {
+    ...savedSetting(entry, null, held),
+    ...(entry?.secret ? { value: null, is_set: false, hint: null } : {}),
+    updated_at: null,
+    updated_by: null,
+    unreadable: null,
+  };
+}

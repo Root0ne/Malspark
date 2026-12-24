@@ -12,7 +12,7 @@ import {
   missingCategoryErrors,
 } from "./agentStaging";
 import { keysNeedingPassword, passwordRefusal } from "./signInPolicy";
-import { editOverSaved, savedSetting } from "./storedForm";
+import { editOverSaved, resetSetting, savedSetting } from "./storedForm";
 import type {
   CatalogEntry,
   PatchResult,
@@ -299,6 +299,18 @@ export function useSettings() {
     setErrors((e) => withoutErrorsFor(e, key));
   }, []);
 
+  /** Shows `keys` at their defaults once their rows were deleted, so the next
+   *  edit is over no stored value even when the read after it fails. */
+  const showReset = useCallback(
+    (keys: string[]) =>
+      setValues((now) => {
+        const next = { ...now };
+        for (const key of keys) if (key in now) next[key] = resetSetting(entriesByKey[key], now[key]);
+        return next;
+      }),
+    [entriesByKey]
+  );
+
   const [passwordAsk, setPasswordAsk] = useState<PasswordAsk | null>(null);
   /** Asks for the current password (`CurrentPasswordDialog`); `null` when cancelled. */
   const askPassword = useCallback(
@@ -398,15 +410,16 @@ export function useSettings() {
     } catch (e) {
       sending.current = null;
       // An edit back to the stored value was one only over the refused save.
+      const putBack = ([key, value]: [string, unknown]) =>
+        value !== pending[key] &&
+        key in values &&
+        deepEqual(value, sentForm(key, values[key].value));
+      baseVersions.current = withoutBaseVersions(
+        baseVersions.current,
+        Object.entries(staged.current).filter(putBack).map(([key]) => key)
+      );
       setPending((now) =>
-        Object.fromEntries(
-          Object.entries(now).filter(
-            ([key, value]) =>
-              value === pending[key] ||
-              !(key in values) ||
-              !deepEqual(value, sentForm(key, values[key].value))
-          )
-        )
+        Object.fromEntries(Object.entries(now).filter((edit) => !putBack(edit)))
       );
       if (e instanceof SettingsConflictError) {
         // Saved over, the change would drop what another writer stored since
@@ -483,6 +496,7 @@ export function useSettings() {
       try {
         await api.resetSetting(key, password);
         unstage(key);
+        showReset([key]);
         await reload();
         return "done";
       } catch (e) {
@@ -493,7 +507,7 @@ export function useSettings() {
         return "failed";
       }
     },
-    [reload, unstage, storedPolicyKeys, askPassword]
+    [reload, unstage, showReset, storedPolicyKeys, askPassword]
   );
 
   const resetGroup = useCallback(
@@ -525,6 +539,7 @@ export function useSettings() {
           for (const k of keys) delete n[k];
           return n;
         });
+        showReset(keys);
         await reload();
       } catch (e) {
         const refusal =
@@ -532,7 +547,7 @@ export function useSettings() {
         setActionError(refusal ?? getErrorMessage(e));
       }
     },
-    [reload, schema, storedPolicyKeys, askPassword]
+    [reload, schema, showReset, storedPolicyKeys, askPassword]
   );
 
   const probe = useCallback(

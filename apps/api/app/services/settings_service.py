@@ -1588,7 +1588,8 @@ class SettingsService:
             await self._save_runtime_secrets(
                 secrets, kept, prefix=f"{spec.key}.", suffix=spec.suffix, key_of=spec.row_key
             )
-        result.versions = await self._versions(result.applied)
+        written = {key for key, value in changes.items() if value is not None}
+        result.versions = await self._versions(result.applied, written)
         await self.db.commit()
         await self._remember_stored_values()
         details = {
@@ -1601,14 +1602,15 @@ class SettingsService:
             _say_the_allow_list_changed(user_id, before.get(ALLOW_LIST_KEY), after[ALLOW_LIST_KEY])
         return result
 
-    async def _versions(self, keys: list[str]) -> dict[str, datetime | None]:
+    async def _versions(self, keys: list[str], written: set[str]) -> dict[str, datetime | None]:
         """The ``updated_at`` of each key's row as this transaction leaves it, ``None`` for no row.
 
         Read before the commit, so another writer's save is never named as
         this one's. The read flushes what was written, and brings the time the
-        database gave each row it wrote.
+        database gave each row it wrote. A key not in ``written`` was cleared:
+        a row found for it is another writer's, and is not named.
         """
-        held = {row.key: row.updated_at for row in await self._rows()}
+        held = {row.key: row.updated_at for row in await self._rows() if row.key in written}
         return {key: held.get(key) for key in keys}
 
     async def _remember_stored_values(self) -> None:
