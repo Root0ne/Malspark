@@ -8923,7 +8923,8 @@ def network_values_in(text: str, *, packages: bool = False) -> list[tuple[str, s
 
     A URL is read as its host. An address is any dotted quad that parses as
     one; a host is what the string sweep's own reader takes for one
-    (``tools.strings.iocs_from_text``), so a file name is not a host.
+    (``tools.strings.iter_string_iocs``), so a file name whose ending is no
+    top-level domain is not a host.
 
     A long name opening with a reverse-DNS root (``package_shaped``) is read
     only with ``packages``: a caller that can ask whether the run's network
@@ -8936,7 +8937,7 @@ def network_values_in(text: str, *, packages: bool = False) -> list[tuple[str, s
 
 def _read_network_values(text: str, *, packages: bool) -> tuple[list[tuple[str, str]], set[str]]:
     """:func:`network_values_in`, and the names it read only because ``packages`` was asked."""
-    from malspark.tools.strings import iocs_from_text
+    from malspark.tools.strings import iter_string_iocs
 
     plain = _refanged(text)
     found: list[tuple[str, str]] = []
@@ -8980,9 +8981,10 @@ def _read_network_values(text: str, *, packages: bool) -> tuple[list[tuple[str, 
             found.append(("domain", value))
     reversed_onions.sort()
     # A sentence's full stop is not part of the host it ends on.
-    for row in (
-        iocs_from_text(_TRAILING_PUNCTUATION_RE.sub(" ", plain), ["domain"]).get("iocs") or []
-    ):
+    swept = _TRAILING_PUNCTUATION_RE.sub(" ", plain).encode("utf-8", errors="ignore")
+    for row in iter_string_iocs(swept):
+        if row["kind"] != "domain":
+            continue
         value = str(row.get("value") or "").strip().lower().rstrip(".")
         # The sweep's onion reader takes the last two labels of a longer
         # ``.onion`` name; the name read whole above is the value.

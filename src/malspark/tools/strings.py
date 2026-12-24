@@ -305,13 +305,14 @@ def iter_string_iocs(
     ``left_out`` is filled with each address the scan read and did not list,
     and why (:func:`address_reading`); one listed elsewhere in the blob is not
     in it. ``file_names`` is filled with each name that may be a file's and what
-    is said of it: one that stands only as a file in a path, which is not
+    is said of it: one that stands only as a file in a path, which is then not
     listed, and one listed as a domain that no place in the blob writes as a
-    host (:func:`_stands_as`).
+    host (:func:`_stands_as`). It is for an answer that hands those names over
+    beside the rows; without it every name of a domain's shape is listed.
     """
     iocs: list[dict[str, Any]] = []
     rows: dict[tuple[str, str], dict[str, Any]] = {}
-    stood: dict[str, tuple[str, set[str]]] = {}
+    stood: dict[str, tuple[str, set[str]]] | None = None if file_names is None else {}
 
     def _add(
         kind: str, decoded: str, notes: str | None = None, *, floor: int = 0, cut: str = ""
@@ -377,7 +378,7 @@ def iter_string_iocs(
     if left_out:
         for ip in [ip for ip in left_out if ("ip", ip) in rows]:
             del left_out[ip]
-    if file_names is not None:
+    if file_names is not None and stood is not None:
         for key, (name, places) in stood.items():
             if ("domain", key) not in rows:
                 if places == {_AS_A_FILE}:
@@ -503,16 +504,19 @@ def _domains_in(text: str, stood: dict[str, tuple[str, set[str]]] | None = None)
 
     ``stood`` is filled with how each name stands in the run
     (:func:`_stands_as`), under its lower-case spelling with the first one
-    written, a name that stands as a file included.
+    written; only then is a name that stands as a file left out of the answer.
     """
     found: list[tuple[int, int, str]] = []
     for match in _DOMAIN_RE.finditer(text.encode("ascii", errors="ignore")):
         candidate = match.group().decode("ascii", errors="ignore")
-        if stood is not None and _shaped_as_domain(text, match.start(), match.end()):
+        if not _reads_as_domain(text, match.start(), match.end()):
+            continue
+        if stood is not None:
             place = _stands_as(text, match.start(), match.end())
             stood.setdefault(candidate.lower(), (candidate, set()))[1].add(place)
-        if _reads_as_domain(text, match.start(), match.end()):
-            found.append((match.start(), match.end(), candidate))
+            if place == _AS_A_FILE:
+                continue
+        found.append((match.start(), match.end(), candidate))
     # Spans that do not overlap, as ``finditer`` yields them, nest nowhere:
     # checked in one pass, so a run of many names is not compared pairwise.
     if all(found[index][1] <= found[index + 1][0] for index in range(len(found) - 1)):
@@ -997,10 +1001,12 @@ def _stands_as(text: str, start: int, end: int) -> str:
     and no list says which one a name wears, so the text around it is read. It
     is a file's name as the last part of a path; a path whose first part is a
     host's name (``cdn.example/main.rs``) or that a scheme opens is a URL, which
-    decides nothing. It is a host behind a scheme, ``Host:`` or the two separators that
-    open a network path, and before a port or a path. Two labels with none of
-    these stand alone. Every other ending, and a longer name outside a path, is
-    read by its shape as before: a host.
+    decides nothing. It is a host behind a scheme, ``Host:`` or the two
+    separators that open a network path, and, outside a path, before a port or
+    a path of its own; a number after the last part of a path is read as a line
+    of that file (``src/main.rs:120``), though it may be a port. Two labels with
+    none of these stand alone. Every other ending, and a longer name outside a
+    path, is read by its shape as before: a host.
     """
     name = text[start:end]
     if len(name.rsplit(".", 1)[1]) != 2:
@@ -1023,15 +1029,6 @@ def _stands_as(text: str, start: int, end: int) -> str:
 
 def _reads_as_domain(text: str, start: int, end: int) -> bool:
     """Whether the match of ``_DOMAIN_RE`` at ``start`` is listed as a domain.
-
-    One of a domain's shape (:func:`_shaped_as_domain`) that does not stand as
-    a file at the end of a path (:func:`_stands_as`).
-    """
-    return _shaped_as_domain(text, start, end) and _stands_as(text, start, end) != _AS_A_FILE
-
-
-def _shaped_as_domain(text: str, start: int, end: int) -> bool:
-    """Whether the match of ``_DOMAIN_RE`` at ``start`` has a domain's shape.
 
     One of up to four labels by its own shape (:func:`_looks_like_domain`).
     Five labels are a deep host's shape and as often a code name's

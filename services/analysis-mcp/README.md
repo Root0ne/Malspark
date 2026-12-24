@@ -106,8 +106,10 @@ list is never the only thing said:
   name's, before a port or a path. A name with a two-letter ending, which is a
   country's and may be a file's extension, is read by what stands around it: one
   that stands only at the end of a file path is not in `iocs`, and
-  `file_names_left_out` gives it; one that stands alone is listed as a domain,
-  and `may_be_file_names` says that it may be a file's name, and why.
+  `file_names_left_out` gives it, also where a number follows it, which is read
+  as a line of the file though it may be a port; one that stands alone is listed
+  as a domain, and `may_be_file_names` says that it may be a file's name, and
+  why.
 - `elf_info`: a file whose section headers do not lead to its dynamic table is
   read through its program headers (`dynamic_read_from`), and `imports_unread`
   says why its imported functions could not be listed. An interpreter path over

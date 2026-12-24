@@ -3037,14 +3037,14 @@ def _no_call_listed(name: str, names: Any, said: Sequence[str]) -> tuple[str, st
     """What is stated of an API no routine is listed calling, and the clause printed of it.
 
     Both speak for what the index lists: of an index read in part, the routines it lists;
-    with no index read, no call is said to be absent, only that none was read."""
+    with no index read, only that is said: a listing may still show the call."""
     also = f"; {'; '.join(said)}" if said else ""
     if not names.index_entry:
         return (
-            f"{quoted_value(name)}: no function index was read, so whether a routine calls it "
-            f"is not stated{also}",
-            f"no function index was read, so whether a routine calls {_sample_text(name)} is "
-            "not stated",
+            f"{quoted_value(name)}: no function index was read, so none lists whether a routine "
+            f"calls it{also}",
+            "no function index was read, so none lists whether a routine calls "
+            f"{_sample_text(name)}",
         )
     part = "" if names.index_whole else " among the routines it lists"
     return (

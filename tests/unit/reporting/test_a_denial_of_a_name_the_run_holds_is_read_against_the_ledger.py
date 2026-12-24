@@ -1827,7 +1827,7 @@ def test_no_absence_is_stated_where_no_function_index_was_read() -> None:
         id="ev_0104", tool="file_header", structured={"imports": [{"function": CALLED}]}
     )
     fact = _ledger_fact([*_ledger()[:3], imports, _ledger()[4]], CALLED)
-    said = f"no function index was read, so whether a routine calls {CALLED} is not stated"
+    said = f"no function index was read, so none lists whether a routine calls {CALLED}"
     assert fact.qualifier == said
     assert "lists no call" not in fact.text
     assert "ev_0104 list it imported" in fact.text
