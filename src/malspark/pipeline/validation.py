@@ -1005,18 +1005,19 @@ _ABSENCE_SENTENCE_END_RE = re.compile(
 )
 # What shows behind a mark's white space that the sentence goes on: a bare number, a word
 # in small letters ("by approx. half") or another mark (". . .").
-_ABSENCE_GOES_ON = r"(?:\d++|[^\W\d_A-Z]++)\b|[.!?…]"
-# A mark and the signs right behind it, where no sentence goes on after them. Brackets
-# among those signs close a sentence, if each of the signs may close (:func:`_may_close`).
+_ABSENCE_GOES_ON_RE = re.compile(r"\s++(?:(?P<word>[^\W\d_]++)\b|\d++\b|[.!?…])")
+# A mark, any citations behind it ("old. [ev_0003]") and the signs right behind them.
+# Brackets among those signs close a sentence, if each of the signs may close
+# (:func:`_may_close`) and the sentence does not go on after them.
 _ABSENCE_CLOSED_SENTENCE_RE = re.compile(
-    rf"(?<![.!?…])[.!?…]++(?P<signs>(?:[^\w\s.!?…]|_)++)(?=$|\n|\s++(?!{_ABSENCE_GOES_ON}))"
+    r"(?<![.!?…])[.!?…]++(?:\s++\[[^\[\]\n]*+\])*+(?P<signs>(?:[^\w\s.!?…]|_)++)(?!\S)"
 )
 _ROUND_BRACKET_RE = re.compile(r"[()\n]")
-# The end right behind the statement: one mark and white space, whatever opens the next
-# sentence (a citation, a list mark, a code name) that does not show it goes on. It counts
-# only where no sign between the mark and the contrast word closes what was opened before
+# The end right behind the statement: one mark and white space, and nothing behind them that
+# shows the sentence goes on; a citation, a dash or a code name does not. It counts only
+# where no sign between the mark and the first contrast word closes what was opened before
 # the mark, or nowhere (:func:`_closings_left_over`).
-_ABSENCE_ENDS_HERE_RE = re.compile(rf"[)\]\"'’”]*+(?P<mark>[.!?])\s++(?!{_ABSENCE_GOES_ON})")
+_ABSENCE_ENDS_HERE_RE = re.compile(r"[)\]\"'’”]*+(?P<mark>[.!?])(?=\s)")
 # A run of one character that is no letter, digit or white space.
 _SIGN_RUN_RE = re.compile(r"(?P<sign>[^\w\s])(?P=sign)*+|_++")
 # The signs outside Unicode's bracket and quote categories that open and close alike.
@@ -1033,6 +1034,12 @@ _QUOTE_CLOSINGS = {
     "”": "”",
     "’": "’",
 }
+
+
+def _goes_on_behind(text: str, pos: int) -> bool:
+    """Whether what stands behind the white space at ``pos`` shows that a sentence goes on."""
+    found = _ABSENCE_GOES_ON_RE.match(text, pos)
+    return found is not None and (found["word"] is None or found["word"].islower())
 
 
 def _may_close(sign: str) -> bool:
@@ -1076,7 +1083,8 @@ def _closings_left_over(text: str) -> tuple[list[int], list[int]]:
     whose opening one does not stand between, the text's length for none.
 
     Read in one pass from the right, over all lines. A run of quotes or emphasis marks is
-    one sign that closes as many as it holds; brackets are read one by one.
+    one sign that closes as many as it holds; brackets are read one by one. A closing sign
+    belongs to the nearest opening one of its kind before it, also to one opened by mistake.
     """
     starts: list[int] = []
     nearest: list[int] = []
@@ -1109,7 +1117,10 @@ def _brackets_the_sentence_leaves(text: str) -> list[tuple[int, int]]:
     """The round brackets closed on their line after which the sentence goes on."""
     closing_a_sentence: set[int] = set()
     for found in _ABSENCE_CLOSED_SENTENCE_RE.finditer(text):
-        if all(_may_close(sign) for sign in found.group("signs")):
+        # A line break behind the signs ends the sentence, whatever opens the next line.
+        if not text.startswith("\n", found.end()) and _goes_on_behind(text, found.end()):
+            continue
+        if all(_may_close(sign) for sign in found["signs"]):
             closing_a_sentence.update(range(*found.span("signs")))
     left: list[tuple[int, int]] = []
     opened: list[int] = []
@@ -1223,8 +1234,9 @@ def _stated_absent(
     Two ends of a sentence are read with care. One inside round brackets closed
     on its line does not count for a contrast word behind the brackets where the
     sentence goes on after them ("(T1430 is not asserted. See X), but"). A mark
-    right behind the statement or its reason in brackets ends the sentence
-    whatever opens the next, unless a sign between it and the contrast word closes
+    right behind the statement or its reason in brackets ends the sentence, also
+    before a citation or a code name, unless a number, a word in small letters or
+    another mark follows, or a sign between it and the first contrast word closes
     what was opened before the mark, or nowhere.
 
     The reading is lexical. It does not see an assertion hidden in a reason
@@ -1281,6 +1293,7 @@ def _after_the_statement(
     ended = _ABSENCE_ENDS_HERE_RE.match(text, reason_end)
     if (
         ended
+        and not _goes_on_behind(text, ended.end())
         and not index.closes_before_the_turn(ended.start("mark"))
         and not index.turns_between(pos, ended.end())
     ):

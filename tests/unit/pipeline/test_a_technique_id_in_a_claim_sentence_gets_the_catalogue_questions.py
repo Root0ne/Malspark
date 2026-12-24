@@ -250,6 +250,9 @@ class TestAnIdTheSentenceStatesAbsent:
             "T1999",
         ),
         ("(T1999 is not asserted. See X), but the code performs it.", "T1999"),
+        ("(T1999 is not asserted. See X. [ev_0003]) but the code performs it.", "T1999"),
+        ("(T1999 is not asserted. See X. [ev_0003]) \u00fcber code performs it, but.", "T1999"),
+        ("T1999 is not asserted. \u00fcber the code, but it performs it.", "T1999"),
         ("(see (1) T1999 is not asserted. [ev_0003]), but the code performs it.", "T1999"),
         ("The label [T1999 is not asserted. [ev_0003]], but the code performs it.", "T1999"),
         ('The rule says "T1999 is not asserted. [ev_0003]", but the code performs it.', "T1999"),
@@ -379,6 +382,12 @@ class TestAnIdTheSentenceStatesAbsent:
             [],
         ),
         ("(So (T1999 is not asserted. The tag is old.)) The loader runs, but once.", []),
+        ("(T1999 is not asserted. The tag is old. [ev_0003]) The loader runs, but once.", []),
+        ("(T1999 is not asserted. Old. [ev_0003] [ev_0004]) The loader runs, but once.", []),
+        # A capital outside ASCII opens a sentence too.
+        ("(T1999 is not asserted. The tag is old.) \u00dcber runs, but only once.", []),
+        ("(T1999 is not asserted. The tag is old.) \u042d\u0442\u043e runs, but once.", []),
+        ("T1999 is not asserted. \u00dcber runs, but only once.", []),
         ("T1000 (deprecated); T1027 is used.", []),
         ("T1000 is not asserted (no GPS API).", []),
         # A negation before the statement is the shared reader's to read.
