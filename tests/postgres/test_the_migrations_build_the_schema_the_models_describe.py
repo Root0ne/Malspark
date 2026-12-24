@@ -21,8 +21,11 @@ from sqlalchemy.sql.elements import TextClause
 from tests.postgres_database import API, alembic
 from tests.stored_text_settings import (
     JSON_TEXTS,
+    PARALLEL_VALUES,
     PUT_BACK,
+    STAGES_REVISION,
     TIMEOUT_TEXTS,
+    a_team_and_the_analyst_mode,
     run,
     with_a_renamed_team,
 )
@@ -299,3 +302,22 @@ async def test_the_work_directory_goes_back_under_the_earlier_release_s_folder(
         await connection.run_sync(run, "20261026000000_r2_mirror_dir_is_its_work_dir", "downgrade")
         after = await _stored(connection)
     assert after["core.static.r2.mirror_dir"] == f"data/samples/{text}"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("parallel", "mode"), PARALLEL_VALUES)
+async def test_a_team_gets_its_stages_whatever_form_the_analyst_mode_is_stored_in(
+    engine: AsyncEngine, parallel: Any, mode: str
+) -> None:
+    rows = a_team_and_the_analyst_mode(parallel)
+    async with engine.begin() as connection:
+        await connection.execute(sa.text("DELETE FROM runtime_settings"))
+        await _store(connection, rows)
+        await connection.run_sync(run, STAGES_REVISION, "upgrade")
+        after = await _stored(connection)
+        await connection.run_sync(run, STAGES_REVISION, "downgrade")
+        assert await _stored(connection) == rows
+    team = after["core.agents.profiles"]["night_shift"]
+    assert team["derived_from_analysts"] is True
+    assert team["stages"][0]["mode"] == mode
+    assert after.get("core.llm.parallel_analysts") == parallel

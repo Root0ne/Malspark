@@ -72,6 +72,24 @@ TIMEOUT_TEXTS = [
     ("nine hundred", None),
 ]
 
+STAGES_REVISION = "20260916000000_migrate_profiles_to_stages"
+# The global key as the revision that gives a team its stages may find it, and the mode its
+# analysis stage gets: a boolean, or the text a later release stored before a downgrade.
+PARALLEL_VALUES = [
+    (None, "sequential"),
+    (True, "parallel"),
+    (False, "sequential"),
+    ("true", "parallel"),
+    ("false", "sequential"),
+    ("auto", "sequential"),
+]
+
+
+def a_team_and_the_analyst_mode(parallel: Any) -> dict[str, Any]:
+    """The rows that revision reads: a team that lists its analysts alone, and the global key."""
+    team = {"core.agents.profiles": {"night_shift": {"analysts": ["static", "network"]}}}
+    return team if parallel is None else {**team, "core.llm.parallel_analysts": parallel}
+
 
 def run(conn: sa.engine.Connection, revision: str, direction: str) -> None:
     """One revision's ``upgrade`` or ``downgrade`` on ``conn``."""
