@@ -8,7 +8,8 @@ on:
   # Changes to the images' files, the backend's dependency set and the compose
   # file build them, and so does a weekly run; other pull requests do not,
   # since the backend takes minutes. Each architecture builds on a runner of
-  # its own, not emulated.
+  # its own, not emulated. Each sidecar image is then started as it ships and
+  # reads a file.
   pull_request:
     branches: ["main", "dev"]
     paths:
@@ -23,7 +24,9 @@ on:
       - "apps/web/package.json"
       - "apps/web/package-lock.json"
       - "scripts/floss/**"
+      - "scripts/ci/sidecar_reads.py"
       - "services/cli-sidecar/**"
+      - "services/die-mcp/**"
       - "services/goresym-mcp/**"
       - "services/ilspy-mcp/**"
       - "services/jadx-mcp/**"
@@ -46,7 +49,9 @@ on:
       - "apps/web/package.json"
       - "apps/web/package-lock.json"
       - "scripts/floss/**"
+      - "scripts/ci/sidecar_reads.py"
       - "services/cli-sidecar/**"
+      - "services/die-mcp/**"
       - "services/goresym-mcp/**"
       - "services/ilspy-mcp/**"
       - "services/jadx-mcp/**"
@@ -142,6 +147,17 @@ jobs:
             context: services
             file: services/yarax-mcp/Dockerfile
             smoke: yr --version
+        # Detect It Easy publishes no arm64 build, so its image is amd64 alone
+        # (docker-compose.yml says the same).
+        include:
+          - arch:
+              platform: linux/amd64
+              runner: ubuntu-24.04
+            image:
+              name: die-mcp
+              context: services
+              file: services/die-mcp/Dockerfile
+              smoke: diec --version
     env:
       IMAGE: malspark-${{ matrix.image.name }}:native-ci
     steps:
@@ -179,6 +195,25 @@ jobs:
           SMOKE: ${{ matrix.image.smoke }}
         # Through sh whatever the image's entrypoint (MinIO's is the server).
         run: docker run --rm --entrypoint sh "$IMAGE" -c "$SMOKE"
+
+      - name: Set up Python for the sidecar's client
+        if: endsWith(matrix.image.name, '-mcp')
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      # The image's own command, held to what the compose file holds it to,
+      # reads a file made here and is asked over MCP what is in it. The table
+      # in the script names each image's file, tool and answer; an image it
+      # does not name fails.
+      - name: The sidecar reads a file
+        if: endsWith(matrix.image.name, '-mcp')
+        timeout-minutes: 15
+        env:
+          SIDECAR: ${{ matrix.image.name }}
+        run: |
+          python -m pip install --quiet --require-hashes -r services/cli-sidecar/requirements.txt
+          python scripts/ci/sidecar_reads.py --sidecar "$SIDECAR" --image "$IMAGE"
 
       # The named-data overlay (docker/docker-compose.named-data.yml) on the
       # backend image just built, as MALSPARK_DATA_VOLUMES=1 runs it. A fresh
