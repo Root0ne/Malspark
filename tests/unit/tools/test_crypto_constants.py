@@ -167,6 +167,8 @@ class TestTheSetsComputeTheAlgorithms:
 
     def test_sha224(self) -> None:
         digest = _sha2(self.MESSAGE, _set("sha256_k").values, _set("sha224_init").values, 32)
+        # The algorithm under test, not a security use.
+        # nosemgrep: python.lang.security.audit.sha224-hash.sha224-hash
         assert digest[:28] == hashlib.sha224(self.MESSAGE).digest()
 
     def test_sha512_and_sha384(self) -> None:
