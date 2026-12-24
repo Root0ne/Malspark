@@ -3359,8 +3359,9 @@ async def _store_the_completion(
         if completion_missed(completion):
             # The row moved on while the report was being built: an
             # operator's cancel, most likely. Its status stands, and the
-            # report the run finished is stored under it saying so.
-            row_status = await job_status_in(db, job_uuid)
+            # report the run finished is stored under it saying so. The row
+            # is held here, before an earlier report and the audit chain are.
+            row_status = await job_status_in(db, job_uuid, hold=True)
             if row_status == "completed" and run.attempts:
                 # Only this run completes its job: an attempt taken for lost
                 # was committed after it was looked for.
@@ -5535,8 +5536,15 @@ async def _supersede_previous_report(db: Any, job_id: Any) -> None:
 
         await db.execute(delete(EvidenceEntry).where(EvidenceEntry.job_id == job_id))
 
+        # Locked before the audit chain is, as everything that writes to both
+        # takes them; a report deleted meanwhile is not there to supersede.
         existing = (
-            await db.execute(select(AnalysisReport).where(AnalysisReport.job_id == job_id))
+            await db.execute(
+                select(AnalysisReport)
+                .where(AnalysisReport.job_id == job_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
         ).scalar_one_or_none()
         if existing is None:
             return

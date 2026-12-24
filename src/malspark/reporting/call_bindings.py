@@ -455,7 +455,7 @@ def _bindings_of_reference(
             continue
         try:
             position = int(call.get("argument") or 0)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             continue
         role = (roles.get(api[0]) or {}).get(position)
         if role is None or role.text != encoding or not _holds(role, call):

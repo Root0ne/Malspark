@@ -979,9 +979,17 @@ def certificate_table(blob: bytes) -> tuple[int, int] | None:
 
 
 def _extract_signing(blob: bytes | None) -> SignatureInfo:
-    """Best-effort PE Authenticode probe — no verification, just metadata."""
+    """Best-effort PE Authenticode probe — no verification, just metadata.
+
+    A file whose header was not read is not an unsigned one: ``not_checked``
+    says why, and ``is_signed`` is then no answer.
+    """
     info = SignatureInfo()
-    if blob is None or len(blob) < 1024 or blob[:2] != b"MZ":
+    if blob is None or blob[:2] != b"MZ":
+        info.not_checked = "no PE header at the file's start"
+        return info
+    if len(blob) < 1024:
+        info.not_checked = "a PE under 1024 bytes is not read for one"
         return info
     try:
         import pefile  # type: ignore[import-not-found]
@@ -990,14 +998,18 @@ def _extract_signing(blob: bytes | None) -> SignatureInfo:
         pe.parse_data_directories(
             directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_SECURITY"]]
         )
-        security_dir = pe.OPTIONAL_HEADER.DATA_DIRECTORY[
-            pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_SECURITY"]
-        ]
-        if _is_certificate_table(blob, security_dir.VirtualAddress, security_dir.Size):
+        directories = pe.OPTIONAL_HEADER.DATA_DIRECTORY
+        listed = pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_SECURITY"]
+        # A header that lists fewer directories states no certificate table.
+        security_dir = directories[listed] if listed < len(directories) else None
+        if security_dir is not None and _is_certificate_table(
+            blob, security_dir.VirtualAddress, security_dir.Size
+        ):
             info.is_signed = True
             _name_the_signer(info, blob, security_dir.VirtualAddress, security_dir.Size)
     except Exception:  # noqa: BLE001
-        pass
+        if not info.is_signed:
+            info.not_checked = "the PE header could not be read"
     return info
 
 

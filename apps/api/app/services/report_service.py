@@ -587,9 +587,15 @@ class ReportService:
         self,
         report_id: uuid.UUID,
         user: User,
+        *,
+        for_delete: bool = False,
     ) -> AnalysisReport | None:
-        """Get a report by ID, scoped to the requesting user's jobs."""
-        result = await self.db.execute(
+        """Get a report by ID, scoped to the requesting user's jobs.
+
+        ``for_delete`` locks the row for the caller's transaction and reads it
+        as it stands once the lock is held; one deleted meanwhile is ``None``.
+        """
+        query = (
             select(AnalysisReport)
             .options(
                 selectinload(AnalysisReport.agent_findings),
@@ -601,6 +607,11 @@ class ReportService:
                 AnalysisJob.created_by == user.id,
             )
         )
+        if for_delete:
+            query = query.with_for_update(of=AnalysisReport).execution_options(
+                populate_existing=True
+            )
+        result = await self.db.execute(query)
         return result.scalar_one_or_none()
 
     async def get_report_for_diff(
@@ -667,8 +678,10 @@ class ReportService:
         the stored conversation go with it. The deletion is first written onto
         the audit chain in this transaction; when that append does not land,
         ``audit_chain.DeletionNotChained`` propagates and nothing is deleted.
+        The row is locked before the chain is, as everything that writes to
+        both takes them.
         """
-        report = await self.get_report(report_id, user)
+        report = await self.get_report(report_id, user, for_delete=True)
         if report is None:
             return False
         await record_report_deletion(self.db, report, user_id=user.id)

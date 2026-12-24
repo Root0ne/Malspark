@@ -18,7 +18,7 @@
   standing there stops the start with a `FAIL` line naming it. `doctor` says the same whenever
   the volumes are used.
 - **The development stack reloads on macOS and Windows.** There `up` also adds
-  `docker/docker-compose.dev-polling.yml`: the API's and the worker's watchers and `next dev`
+  `docker/docker-compose.dev-polling.yml`: the API's and both workers' watchers and `next dev`
   (through `MALSPARK_WATCH_POLL_MS` in `next.config.ts` and `WATCHPACK_POLLING`) look for
   changed files once a second, and the API's reload watches `src/` and `apps/api/` only.
   `MALSPARK_WATCH_POLL_MS` sets `next dev`'s polling interval in milliseconds.

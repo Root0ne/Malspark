@@ -943,6 +943,7 @@ NOT_PRINTED = frozenset(
         "detection_signatures[].standing",
         "detection_signatures[].values_left_out[].value",
         "detection_signatures[].values_left_out[].why",
+        "dynamic.given[]",
         "dynamic.process_tree[].guest_pid",
         "dynamic.process_tree[].task",
         "dynamic.registry_mods[].new_value",

@@ -1,6 +1,7 @@
 import gc
 import os
-from collections.abc import Iterator
+import sys
+from collections.abc import Generator, Iterator
 from functools import cache
 from unittest.mock import MagicMock
 
@@ -22,6 +23,11 @@ def _uuid_as_text_on_sqlite(element, compiler, **kw):  # noqa: ANN001, ANN202
     return "CHAR(32)"
 
 
+def _tracing_variables() -> dict[str, str]:
+    """The variables of the environment the tracing library reads."""
+    return {n: v for n, v in os.environ.items() if n.startswith(("LANGCHAIN_", "LANGSMITH_"))}
+
+
 def pytest_configure(config: pytest.Config) -> None:
     """The test process pins its character classes at its start, as the platform's do.
 
@@ -31,6 +37,9 @@ def pytest_configure(config: pytest.Config) -> None:
     changes the locale itself does so in a subprocess.
     """
     pin_character_classification()
+    # No test's model call is sent to a tracing service the shell is set up for.
+    for name in _tracing_variables():
+        del os.environ[name]
     config.addinivalue_line(
         "markers",
         "no_kept_reputation_service: the test starts where a fresh deployment is, nothing "
@@ -41,6 +50,28 @@ def pytest_configure(config: pytest.Config) -> None:
         "posix: the test needs what only POSIX has (a shell, symbolic links, mode bits, "
         "process groups, a FIFO, user ids); skipped on Windows",
     )
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_teardown() -> Generator[None, object, object]:
+    """No test leaves tracing on: each later one would send its model calls to the service.
+
+    Read once the test's own fixtures have put back what they changed. The
+    library keeps what it has read, the project too, so that is dropped as the
+    platform drops it.
+    """
+    from malspark.core import tracing
+
+    try:
+        return (yield)
+    finally:
+        left = sorted(_tracing_variables())
+        for name in left:
+            del os.environ[name]
+        if "langsmith.utils" in sys.modules:
+            tracing._forget_the_library_reading()
+        if left:
+            pytest.fail(f"the test left {', '.join(left)} set in the environment")
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:

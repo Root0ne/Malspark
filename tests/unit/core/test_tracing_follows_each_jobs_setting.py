@@ -10,6 +10,7 @@ about, and read as tracing by the run's disclosure block.
 from __future__ import annotations
 
 import logging
+import os
 import sys
 import threading
 from collections.abc import Iterator
@@ -132,7 +133,10 @@ def library(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
         *tracing.ADDRESS_NAMES,
         "LANGSMITH_PROJECT",
     ):
-        monkeypatch.delenv(name, raising=False)
+        # Set before it is unset: what was absent is then taken away again after the
+        # test, whatever the platform wrote there in between.
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name)
     monkeypatch.setenv("LANGSMITH_ENDPOINT", "http://127.0.0.1:9")
     monkeypatch.setattr(run_trees, "_CLIENT", None)
     # The thread that asks the service what it takes, and sends to it, never starts its work.
@@ -275,3 +279,21 @@ def test_the_container_switches_tracing_through_the_one_place(
     ServiceContainer._configure_langsmith(off)  # type: ignore[arg-type]
 
     assert calls == [(True, {"project": "p", "api_key": ""}), (False, {})]
+
+
+def test_a_test_that_leaves_tracing_on_fails_and_the_next_one_is_not_traced() -> None:
+    from langsmith import utils
+    from tests.conftest import pytest_runtest_teardown
+
+    ending = pytest_runtest_teardown()
+    next(ending)
+    os.environ.update({"LANGCHAIN_TRACING_V2": "true", "LANGCHAIN_PROJECT": "left"})
+    for reading in (utils.get_env_var, utils.get_tracer_project):
+        reading.cache_clear()
+    assert (utils.tracing_is_enabled(), utils.get_tracer_project()) == (True, "left")
+
+    with pytest.raises(pytest.fail.Exception, match="LANGCHAIN_PROJECT, LANGCHAIN_TRACING_V2"):
+        ending.send(None)
+
+    assert not tracing_in_environment()
+    assert (utils.tracing_is_enabled(), utils.get_tracer_project()) == (False, "default")

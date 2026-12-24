@@ -31,8 +31,8 @@ jobs:
   test-macos-shard:
     name: Tests (macOS arm64, shard ${{ matrix.shard }}/4)
     runs-on: macos-15
-    # The suites' own run took about 50 minutes on this runner, a shard's
-    # share is 12-15; a bound near that would stop a shard that is only slow.
+    # The suites take about 90 minutes on this runner, a shard's share is 15-28;
+    # a bound near that would stop a shard that is only slow.
     # A test that hangs is named well before it: see faulthandler_timeout below.
     timeout-minutes: 45
     env:

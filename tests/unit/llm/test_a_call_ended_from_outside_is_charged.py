@@ -45,9 +45,10 @@ class _Spend:
 
 
 class _Hanging(BaseChatModel):
-    """Streams nine pieces, then waits until it is cancelled."""
+    """Streams nine pieces, says so on ``waiting``, then waits until it is cancelled."""
 
     model_name: str = "hanging"
+    waiting: Any = None
 
     @property
     def _llm_type(self) -> str:
@@ -58,6 +59,7 @@ class _Hanging(BaseChatModel):
 
     async def _agenerate(self, *_a: Any, **_k: Any) -> ChatResult:
         try:
+            self.waiting.set()
             await asyncio.Event().wait()
         except asyncio.CancelledError as exc:
             # What the generation-rate wrapper puts on the error it sees.
@@ -100,10 +102,11 @@ class _Quick(BaseChatModel):
 async def test_a_call_cancelled_after_pieces_streamed_is_charged() -> None:
     spend = _Spend()
     ledger = TokenLedger(spend=spend)
-    llm = attach_retry_recorder(with_transient_retries(_Hanging)(), ledger, "static")
+    waiting = asyncio.Event()
+    llm = attach_retry_recorder(with_transient_retries(_Hanging)(waiting=waiting), ledger, "static")
 
     task = asyncio.create_task(llm.ainvoke("x" * 400))
-    await asyncio.sleep(0.05)
+    await asyncio.wait_for(waiting.wait(), 30)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task

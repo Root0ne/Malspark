@@ -1050,6 +1050,14 @@ def test_each_sample_reader_is_held_as_the_sidecars_are(
 
 @pytest.mark.skipif(shutil.which("docker") is None, reason="docker not installed")
 def test_every_service_that_starts_programs_has_an_init_to_reap_them(tmp_path):
+    """The analysis server starts programs of its own, and a service that runs the app starts
+    stdio tool servers: it mounts the app's code and the servers' beside it."""
     services = _render(tmp_path, "analysis", env={**REQUIRED_ENV, **OPTIONAL_ENV})["services"]
-    for name in ("analysis-mcp", "backend-api", "backend-worker"):
-        assert services[name]["init"] is True, name
+    starting = {
+        name
+        for name, service in services.items()
+        if {"/app/apps", "/app/services"} <= {v["target"] for v in service.get("volumes") or []}
+    }
+    assert starting >= {"backend-api", "backend-worker", "enrichment-worker"}
+    for name in ("analysis-mcp", *sorted(starting)):
+        assert services[name].get("init") is True, name

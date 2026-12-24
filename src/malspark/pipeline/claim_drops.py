@@ -49,6 +49,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from malspark.analysis.sandbox_sections import item_ids_in
 from malspark.analysis.stated_absence import stated_absences
 from malspark.analysis.technique_ids import TECHNIQUE_WORD_RE, is_technique_id
 from malspark.schemas.isr_models import revision_name
@@ -651,8 +652,8 @@ _WORD = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9_.\-']*[A-Za-z0-9])?")
 # Confidence is compared in steps of this size: two values in one step are the
 # same confidence, any other two a change.
 CONFIDENCE_STEP = 0.05
-# The key of one claim: values, entry ids, those of them cited for an absence, technique,
-# negators, confidence step, technical terms, and the content words in the order of
+# The key of one claim: values, entry and sandbox item ids, those of them cited for an absence,
+# technique, negators, confidence step, technical terms, and the content words in the order of
 # :func:`words_as_said`.
 ClaimKey = tuple[
     frozenset[str],
@@ -788,7 +789,8 @@ def claim_substance(isr: Any, *, absences: bool = True) -> Counter[ClaimKey]:
 
     A claim's key holds everything that changes what it claims:
     :func:`claim_values` (numbers, hex addresses, technique ids, quoted
-    values), the entry ids its evidence line cites, those of them it cites for
+    values), the ids of the entries and of the sandbox items its evidence line
+    cites, those of them it cites for
     what is not in them (``stated_absence``; left out of every key with
     ``absences`` false), its technique, the
     negators it writes ("not", "no", "never", "without", a word ending
@@ -815,7 +817,9 @@ def claim_substance(isr: Any, *, absences: bool = True) -> Counter[ClaimKey]:
         keys[
             (
                 claim_values(text, technique),
-                frozenset(i.lower() for i in _EVIDENCE_ID.findall(evidence)),
+                frozenset(
+                    [*(i.lower() for i in _EVIDENCE_ID.findall(evidence)), *item_ids_in(evidence)]
+                ),
                 (stated_absences(evidence) if absences else None) or frozenset(),
                 technique,
                 _negators(text),

@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 import re
 from collections import deque
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any, cast
@@ -2988,6 +2988,40 @@ TRIAGE_NORMALISER_FILLS: frozenset[str] = frozenset(
 )
 
 
+# The parts of a task report this reader takes rows from, each with the kind of
+# value it is and the list fields only it fills.
+_TRIAGE_FLOW_FILLS: tuple[str, ...] = ("network.tcp", "network.udp", "network.hosts")
+_TRIAGE_REQUEST_FILLS: tuple[str, ...] = ("network.dns", "network.domains", "network.http")
+_TRIAGE_TASK_PARTS: tuple[tuple[str, type, tuple[str, ...]], ...] = (
+    ("processes", list, ("processes",)),
+    ("dumped", list, ("dropped_files",)),
+    ("network", dict, (*_TRIAGE_FLOW_FILLS, *_TRIAGE_REQUEST_FILLS)),
+    ("network.flows", list, _TRIAGE_FLOW_FILLS),
+    ("network.requests", list, _TRIAGE_REQUEST_FILLS),
+)
+
+
+def _triage_unread_parts(task: dict[str, Any]) -> Iterator[tuple[str, tuple[str, ...]]]:
+    """Each part of a task report that holds another kind of value than its own, and what it
+    would have filled. A part that is missing, or holds nothing, is none."""
+    for path, kind, fields in _TRIAGE_TASK_PARTS:
+        *above, name = path.split(".")
+        block = task.get(above[0]) if above else task
+        value = block.get(name) if isinstance(block, dict) else None
+        if value is not None and not isinstance(value, kind):
+            yield name, fields
+
+
+def name_unavailable(report: SandboxReport, fields: Iterable[str]) -> None:
+    """Name each of the list ``fields`` that ``report`` holds no row of unavailable, once.
+
+    What would have filled it was not read, so whether there was any is not known.
+    """
+    names = sorted({name.rsplit(".", 1)[-1] for name in frozenset(fields) - report_fills(report)})
+    new = [name for name in names if name not in report.unavailable]
+    report.unavailable = [*report.unavailable, *new]
+
+
 def triage_overview_to_sandbox_report(
     overview: dict[str, Any],
     *,
@@ -3036,7 +3070,7 @@ def triage_overview_to_sandbox_report(
     modules have finished loading regardless of which one a caller reached
     first.
     """
-    from malspark.providers.sandbox.triage import TriageSandboxProvider
+    from malspark.providers.sandbox.triage import TriageSandboxProvider, task_report_name
 
     marker = marked_by or reader_display_name(source_format)
     sample_field, analysis_field = overview.get("sample"), overview.get("analysis")
@@ -3051,10 +3085,23 @@ def triage_overview_to_sandbox_report(
     tasks_read = 0
     extracted = _rows(overview.get("extracted"))
     channels: dict[str, Any] = {}
+    unread_parts: list[dict[str, str]] = []
+    unread_fields: set[str] = set()
     for task_name, task in (task_reports or {}).items():
         if not isinstance(task, dict):
             continue
         tasks_read += 1
+        for part, fields in _triage_unread_parts(task):
+            artefact = f"{part} of {task_report_name(str(task_name))}"
+            said = "not read: the report holds another kind of value in its place"
+            unread_parts.append(
+                {
+                    "artefact": artefact,
+                    "reason": f"{artefact} {said}",
+                    "statement": f"{artefact} {said}",
+                }
+            )
+            unread_fields.update(fields)
         # The task report's blocks with no place of their own (its signatures
         # with their per-process indicators, the task, the errors, ...), kept
         # whole as ``task.<block>`` channels, each row naming its task; what
@@ -3259,7 +3306,7 @@ def triage_overview_to_sandbox_report(
         _keep_task_block(channels, TRIAGE_UNREAD_URLS_CHANNEL, str(task_name), unread_urls)
     network.hosts = list(hosts_by_ip.values())
 
-    return SandboxReport(
+    report = SandboxReport(
         provider=provider,
         source_format=source_format,
         task_id=str(task_id or sample.get("id") or ""),
@@ -3305,7 +3352,10 @@ def triage_overview_to_sandbox_report(
         run_limit_seconds=_triage_run_limit(overview),
         read_from=READ_FROM_TASKS if tasks_read else READ_FROM_OVERVIEW,
         raw=overview,
+        unread=unread_parts,
     )
+    name_unavailable(report, unread_fields)
+    return report
 
 
 def _triage_indicator_pids(indicators: Any) -> list[str]:

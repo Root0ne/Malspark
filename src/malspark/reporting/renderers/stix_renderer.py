@@ -5915,7 +5915,7 @@ def _whole_listing(structured: Any, rows: list[Any]) -> bool:
     matched = structured.get("total_matched", structured.get("total"))
     try:
         return int(matched if matched is not None else len(rows)) <= len(rows)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return False
 
 

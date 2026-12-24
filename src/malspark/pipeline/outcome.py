@@ -225,7 +225,7 @@ def stated_confidence(bundle: Any) -> float | None:
         return None
     try:
         return float(declared)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
 
 

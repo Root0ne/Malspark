@@ -178,6 +178,9 @@ def signing_info(path: str, file_type: str | None = None) -> dict[str, Any]:
     APK v2 block or a Mach-O signature each needs a trust store this process
     does not have, and a tool that reported "signed" when it means "carries a
     signature blob" would be reporting a verdict it never checked.
+
+    ``present`` is ``None``, with a ``reason``, where the file could not be
+    read for one: that is neither "signed" nor "unsigned".
     """
     target = Path(path)
     if not target.is_file():
@@ -187,12 +190,15 @@ def signing_info(path: str, file_type: str | None = None) -> dict[str, Any]:
     out: dict[str, Any] = {"format": routed}
     if scheme == "authenticode":
         info = _extract_signing(blob)
-        out["authenticode"] = {
-            "present": bool(info.is_signed),
-            "subject": info.signer_subject,
-            "issuer": info.signer_issuer,
-            "thumbprint": info.signer_thumbprint,
-        }
+        if info.not_checked:
+            out["authenticode"] = {"present": None, "reason": info.not_checked}
+        else:
+            out["authenticode"] = {
+                "present": bool(info.is_signed),
+                "subject": info.signer_subject,
+                "issuer": info.signer_issuer,
+                "thumbprint": info.signer_thumbprint,
+            }
     elif scheme == "apk":
         out["apk"] = _apk_signing(target, blob)
     elif scheme == "macho":
@@ -203,14 +209,19 @@ def signing_info(path: str, file_type: str | None = None) -> dict[str, Any]:
 
 
 def _apk_signing(target: Path, blob: bytes) -> dict[str, Any]:
-    """v1 cert files from the zip directory, v2/v3 from the signing block."""
+    """v1 cert files from the zip directory, v2/v3 from the signing block.
+
+    An archive that does not open can still hold a signing block; without one
+    its v1 files were not looked for, so ``present`` is ``None``.
+    """
     schemes: list[str] = []
     certs: list[str] = []
     try:
         with zipfile.ZipFile(target) as archive:
             names = archive.namelist()
+        opened = True
     except Exception:  # noqa: BLE001 — a broken zip is a fact, not a failure
-        names = []
+        names, opened = [], False
     for name in names:
         lowered = name.lower()
         if lowered.startswith("meta-inf/") and lowered.endswith((".rsa", ".dsa", ".ec")):
@@ -218,6 +229,8 @@ def _apk_signing(target: Path, blob: bytes) -> dict[str, Any]:
     if certs:
         schemes.append("v1")
     schemes.extend(_apk_block_schemes(blob))
+    if not schemes and not opened:
+        return {"present": None, "reason": "the archive could not be opened"}
     return {"present": bool(schemes), "schemes": schemes, "cert_files": sorted(certs)}
 
 

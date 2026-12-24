@@ -36,6 +36,7 @@ from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 from malspark.analysis.detonation_reads import later_detonation_name, own_detonation_read
 from malspark.analysis.directed_text import KIND as DIRECTED_TEXT_KIND
+from malspark.analysis.sandbox_sections import NETWORK_KINDS, SECTION_FIELDS
 from malspark.analysis.technique_ids import (
     api_capability_hits,
     sigma_technique_ids,
@@ -104,6 +105,7 @@ from malspark.schemas.sandbox_report import (
     TRAFFIC_PROCESS_KEY,
     reading_of_run,
     request_user_agent,
+    section_id,
 )
 from malspark.tools.strings import URL_MAY_END_EARLIER
 
@@ -655,6 +657,10 @@ def _header_facts(ledger: list[LedgerEntry]) -> dict[str, Any]:
     return out
 
 
+# The room a signing check's reason takes: one line of a table cell.
+_REASON_CHARS = 200
+
+
 def _signing_from_ledger(ledger: list[LedgerEntry]) -> SignatureInfo:
     """The signature facts as the pack's ``signing_info`` entry states them.
 
@@ -666,13 +672,17 @@ def _signing_from_ledger(ledger: list[LedgerEntry]) -> SignatureInfo:
     "present" as "valid". The entry id travels with the facts. An answer in
     which no signature block was read (a format without a signing scheme, a
     header that could not be walked) says neither "signed" nor "unsigned" and
-    is passed over.
+    is passed over; the reason it gives is kept where no other entry answers.
     """
+    unread = ""
     for entry, data in _payloads(ledger, "signing"):
         auth = _dict_of(data.get("authenticode"))
         apk = _dict_of(data.get("apk"))
         macho = _dict_of(data.get("macho"))
         if all(block.get("present") is None for block in (auth, apk, macho)):
+            reasons = (str(block.get("reason") or "") for block in (auth, apk, macho))
+            said = " ".join(next((reason for reason in reasons if reason), "").split())
+            unread = unread or said[:_REASON_CHARS]
             continue
         valid = auth.get("valid")
         return SignatureInfo(
@@ -683,7 +693,7 @@ def _signing_from_ledger(ledger: list[LedgerEntry]) -> SignatureInfo:
             signature_valid=valid if isinstance(valid, bool) else None,
             evidence_id=entry.id,
         )
-    return SignatureInfo()
+    return SignatureInfo(not_checked=unread or None)
 
 
 def _dict_of(value: Any) -> dict[str, Any]:
@@ -1212,7 +1222,7 @@ def _string_kind(value: Any) -> str:
 def _hex(value: Any) -> str:
     try:
         return hex(int(value))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return str(value or "")
 
 
@@ -1222,14 +1232,14 @@ def _optional_int(value: Any) -> int | None:
         return None
     try:
         return int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
 def _int(value: Any) -> int:
     try:
         return int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0
 
 
@@ -1298,6 +1308,89 @@ def _called_api_categories(
     for category in category_of.values():
         counts[category] = counts.get(category, 0) + 1
     return counts
+
+
+# The section each list field of a sandbox report belongs to, for the views that
+# name a missing part by its field. A network kind is a part of its own.
+_SECTION_OF_FIELD: dict[str, str] = {
+    path: section
+    for section, paths in SECTION_FIELDS.items()
+    if section != "network"
+    for path in paths
+}
+# The parts in the order they are listed, whatever order a ledger holds them in.
+_PART_ORDER: dict[str, int] = {
+    name: place
+    for place, name in enumerate(
+        [*("dropped_files" if s == "dropped" else s for s in SECTION_FIELDS), *NETWORK_KINDS]
+    )
+}
+# The parts a sandbox view gives by answering at all; the network view names its kinds itself.
+_GIVEN_BY_VIEW: dict[str, tuple[str, ...]] = {
+    "sandbox_processes": ("processes",),
+    "sandbox_network": ("network",),
+    "sandbox_signatures": ("signatures",),
+    "sandbox_dropped_files": ("dropped_files",),
+    "sandbox_registry": ("registry",),
+    "sandbox_api_calls": ("api_calls", "apistats"),
+    "sandbox_mutexes": ("mutexes",),
+    "sandbox_services": ("services",),
+}
+
+
+def _part_name(name: Any) -> str:
+    """A part of a sandbox report as a report's ``unavailable`` list names it.
+
+    The platform's section id (``schemas.sandbox_report.section_id``), a
+    network kind by its own word (``dns``) and the dropped files by their
+    list's (``dropped_files``).
+    """
+    word = section_id(name)
+    word = _SECTION_OF_FIELD.get(word, word.removeprefix("network."))
+    return "dropped_files" if word == "dropped" else word
+
+
+def _parts_of_the_detonation(ledger: list[LedgerEntry]) -> tuple[list[str], list[str]]:
+    """The parts the job's own detonation has no report of, and those it gave.
+
+    Not given: the parts a sandbox view answered ``absent``, and the ``no:``
+    rows of the pack's section index. Given, empty or not: the index's other
+    rows, and the part of a view that answered without naming it absent. A
+    part given anywhere is not missing. One that any of them read in part
+    (``read_in_part``) is not given, and not missing where a view that read it
+    so has rows. Each in the order of the sections, then of the network kinds.
+    """
+    missing: set[str] = set()
+    given: set[str] = set()
+    in_part: set[str] = set()
+    # Those of ``in_part`` whose view has rows.
+    listed: set[str] = set()
+    for _entry, data in _payloads(ledger, "sandbox_sections"):
+        sections = data.get("sections")
+        for name, row in sections.items() if isinstance(sections, dict) else ():
+            if isinstance(row, dict):
+                read = in_part if row.get("read_in_part") else given
+                (missing if row.get("no") else read).add(_part_name(name))
+    for kind, parts in _GIVEN_BY_VIEW.items():
+        for _entry, data in _payloads(ledger, kind):
+            absent, partial = (
+                {_part_name(n) for n in named} if isinstance(named, list) else set()
+                for named in (data.get("absent"), data.get("read_in_part"))
+            )
+            missing |= absent
+            in_part |= partial
+            if kind == "sandbox_network":
+                given.update(k for k in NETWORK_KINDS if isinstance(data.get(k), list))
+            if kind == "sandbox_network" or not absent:
+                given.update(p for p in parts if p not in absent)
+            if data.get("total"):
+                listed |= partial
+    given -= in_part
+
+    def ordered(names: set[str]) -> list[str]:
+        return sorted(names, key=lambda n: (_PART_ORDER.get(n, len(_PART_ORDER)), n))
+
+    return ordered(missing - given - listed), ordered(given)
 
 
 def dynamic_from_ledger(ledger: list[LedgerEntry]) -> DynamicBehavior | None:
@@ -1443,6 +1536,11 @@ def dynamic_from_ledger(ledger: list[LedgerEntry]) -> DynamicBehavior | None:
         if isinstance(rows, list) and rows:
             seen = True
             dynamic.unavailable = [str(row) for row in rows]
+    # What the ledger holds of it whether or not anybody asked for that list.
+    # It is no observation, so it alone makes no dynamic block.
+    stated = {_part_name(name) for name in dynamic.unavailable}
+    missing, dynamic.given = _parts_of_the_detonation(ledger)
+    dynamic.unavailable.extend(n for n in missing if n not in stated)
 
     # An analyst's table of processes is not the process tree: the tree is
     # what the sandbox recorded, and the analyst's list stays in Appendix A.

@@ -623,7 +623,7 @@ def retry_after(exc: BaseException, default: int) -> int:
         return default
     try:
         seconds = int(float(raw))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         seconds = _seconds_until(raw)
     if _fits(seconds):
         return seconds

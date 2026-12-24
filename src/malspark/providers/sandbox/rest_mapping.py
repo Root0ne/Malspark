@@ -51,7 +51,12 @@ from typing import TYPE_CHECKING, Any
 
 from malspark.core.logger import logger
 from malspark.providers.errors import ProviderConfigurationError
-from malspark.schemas.sandbox_document import CALLS_NOT_COUNTED_KEY, pid_of, signature_pids
+from malspark.schemas.sandbox_document import (
+    CALLS_NOT_COUNTED_KEY,
+    CHANNELS_READ_IN_PART_KEY,
+    pid_of,
+    signature_pids,
+)
 from malspark.schemas.sandbox_report import TRAFFIC_PROCESS_KEY, section_id
 from malspark.schemas.signature_indicators import SIGNATURE_INDICATORS_KEY
 
@@ -661,6 +666,11 @@ def _place_calls(
     return apistats, unplaced
 
 
+def _read_in_part(stat: ChannelStats) -> bool:
+    """Whether a channel gave rows and others of its rows could not be read."""
+    return bool(stat.kept and stat.refused)
+
+
 def _unread_records(stats: dict[str, ChannelStats], unplaced: int) -> list[dict[str, str]]:
     """What the mapping matched and could not read, as the run's degradations state it."""
     records: list[dict[str, str]] = []
@@ -679,6 +689,11 @@ def _unread_records(stats: dict[str, ChannelStats], unplaced: int) -> list[dict[
                 f"sandbox channel {channel} not read: its mapping path matched {stat.refused} "
                 f"{'row' if stat.refused == 1 else 'rows'} and none holds the fields the "
                 "channel needs"
+            )
+        elif _read_in_part(stat):
+            said = (
+                f"sandbox channel {channel} read in part: {stat.refused} of {stat.matched} rows "
+                "were not read, as they do not hold the fields the channel needs"
             )
         else:
             continue
@@ -828,7 +843,10 @@ def apply_mapping(
         ids_alerts=open_places.get("ids_alerts", []),
         unread=_unread_records(stats, unplaced),
     )
-    if unplaced or stats["calls"].truncated:
+    if unplaced or stats["calls"].truncated or stats["calls"].refused:
         # A count of the calls read is then a floor, and says so where it is shown.
         report.extras[CALLS_NOT_COUNTED_KEY] = True
+    in_part = {c: [stats[c].refused, stats[c].matched] for c in CHANNELS if _read_in_part(stats[c])}
+    if in_part:
+        report.extras[CHANNELS_READ_IN_PART_KEY] = in_part
     return MappingResult(report=report, stats=stats)

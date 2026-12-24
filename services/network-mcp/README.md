@@ -29,8 +29,9 @@ With `--http` it listens over streamable HTTP behind its token instead, as the
 compose file's `network-mcp` service under the `network` profile runs it, held
 as the analysis server's container is (`services/analysis-mcp/README.md`).
 Its built-in block pointed at it (transport `streamable-http`, url
-`http://network-mcp:8099/mcp`, the token, `sample_mount` `/data/samples`), the
-triage pack's reading of the job's capture runs here over `run_reader`, a
+`http://network-mcp:8099/mcp`, the token, `sample_mount` `/data/samples`,
+`trusts_served_declaration` on), the triage pack's reading of the job's capture
+runs here over `run_reader`, a
 delivery primitive no model is shown, the capture handed over through the
 job's artefact store, and the worker does not run that reading itself. The
 network analyst's own input slice still summarises the capture in the worker,

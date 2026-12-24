@@ -741,7 +741,8 @@ class _Pack:
             logger.info("triage pack: %s is off: %s.", step_id, why)
         self.started = time.monotonic()
         self.steps_run = 0
-        self.has_signature = False
+        # Not known until the signing check has answered.
+        self.has_signature: bool | None = None
         self.reputation_malicious: int | None = None
         # What the earlier steps established that a later one reads.
         self.identity: dict[str, Any] | None = None
@@ -3048,20 +3049,23 @@ def run_pack(
 # ---------------------------------------------------------------------------
 
 
-def _carries_signature(signing: dict[str, Any] | None) -> bool:
+def _carries_signature(signing: dict[str, Any] | None) -> bool | None:
     """Whether the signature block for the routed format reports one present.
+
+    ``None`` where that is not known: the check gave no answer, or its answer
+    says the file could not be read for one.
 
     Still written as a sweep over the three names: ``signing_info`` answers
     under one of them, and a report recorded before it did answers under all
     three.
     """
     if not signing:
-        return False
-    for key in ("authenticode", "apk", "macho"):
-        block = signing.get(key)
-        if isinstance(block, dict) and block.get("present"):
-            return True
-    return False
+        return None
+    blocks = [signing.get(key) for key in _SIGNING_SCHEMES]
+    states = [block.get("present") for block in blocks if isinstance(block, dict)]
+    if any(states):
+        return True
+    return None if states and all(state is None for state in states) else False
 
 
 def _resolved_not_imported(
@@ -4546,7 +4550,7 @@ def _escaped_sample(escaped: str) -> str:
 def _n(value: Any) -> str:
     try:
         return f"{int(value):,}"
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return str(value)
 
 
@@ -4582,6 +4586,10 @@ def _hashes(data: dict[str, Any]) -> str:
     return ", ".join(parts) or "none computed"
 
 
+# The blocks ``signing_info`` answers under, one per code-signing scheme.
+_SIGNING_SCHEMES = ("authenticode", "apk", "macho")
+
+
 def _signature(data: dict[str, Any]) -> str:
     if data.get("applicable") is False:
         return "no code-signing scheme for this format"
@@ -4596,9 +4604,10 @@ def _signature(data: dict[str, Any]) -> str:
     macho = data.get("macho") or {}
     if isinstance(macho, dict) and macho.get("present"):
         present.append("mach-o code signature present")
-    if not present and isinstance(macho, dict) and "present" in macho and macho["present"] is None:
-        # A header the tool could not walk whole is not an unsigned one.
-        reason = str(macho.get("reason") or "not checked")
+    if not present and _carries_signature(data) is None:
+        # A file the tool could not read for one is not an unsigned one.
+        blocks = (block for block in (auth, apk, macho) if isinstance(block, dict))
+        reason = next((str(b["reason"]) for b in blocks if b.get("reason")), "not checked")
         lead = f"{identify.NOT_A_FAT_HEADER}: "
         if reason.startswith(lead):
             detail = _sample_text(reason[len(lead) :], None)
@@ -5147,7 +5156,10 @@ SECTIONS_SERVED_BY = "each item is served by the sandbox_items tool"
 
 
 def _sandbox_sections(data: dict[str, Any]) -> str:
-    """Each section's count and id form, or its ``no:``; the process ids as the detail allows."""
+    """Each section's count and id form, or its ``no:``; the process ids as the detail allows.
+
+    A section the report holds more of than was read says so after its count.
+    """
     sections = data.get("sections")
     if not isinstance(sections, dict):
         return "recorded"
@@ -5171,6 +5183,8 @@ def _sandbox_sections(data: dict[str, Any]) -> str:
             parts.append(f"{named} 1 ({prefix}:1)")
         else:
             parts.append(f"{named} {count} ({prefix}:1 to {prefix}:{count})")
+        if row.get("read_in_part"):
+            parts[-1] += ", read in part"
     return "; ".join(parts) + f"; {SECTIONS_SERVED_BY}"
 
 

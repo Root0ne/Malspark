@@ -676,8 +676,8 @@ worker's own image and source, read-only, no capability, a read-only root with
 a sized `/tmp` tmpfs, the samples read-only at `/data/samples`, an internal
 network of its own and no platform credential. Its built-in block pointed at
 it (transport `streamable-http`, url `http://analysis-mcp:8098/mcp`, the token,
-`sample_mount` `/data/samples`), the triage pack runs each of its own readings
-of the sample here (`malspark.tools.readers`: the format readers, YARA, capa,
+`sample_mount` `/data/samples`, `trusts_served_declaration` on), the triage pack
+runs each of its own readings of the sample here (`malspark.tools.readers`: the format readers, YARA, capa,
 FLOSS, the byte readings, the UPX unpacker and the directed-text scan of a
 file) and the worker reads only the answers. Only a reading that stands in for
 a tool this server offers is run; its file arguments are held to the sample

@@ -137,7 +137,7 @@ class TestSigningInfo:
         assert result == {"format": "elf", "applicable": False}
 
     def test_a_pe_is_asked_about_authenticode_and_nothing_else(self, tmp_path: Path) -> None:
-        result = identify.signing_info(_write(tmp_path, "s.exe", PE_STUB), file_type="pe")
+        result = identify.signing_info(_write(tmp_path, "s.exe", _unsigned_pe()), file_type="pe")
         assert result["format"] == "pe"
         assert result["authenticode"]["present"] is False
         assert "apk" not in result
@@ -327,6 +327,15 @@ def _a_timestamp_chain() -> tuple[Any, ...]:
     return root, signer
 
 
+def _unsigned_pe(directories: int = 16) -> bytes:
+    """A PE32 that ``pefile`` walks whole and whose security directory is empty."""
+    blob = bytearray(_signed_pe(b""))
+    listed = blob.index(struct.pack("<II", 0x400, 8))
+    blob[listed : listed + 8] = bytes(8)
+    struct.pack_into("<I", blob, listed - 4 * 8 - 4, directories)
+    return bytes(blob)
+
+
 def _signed_pe(pkcs7_der: bytes) -> bytes:
     """A PE32 whose security directory points at ``pkcs7_der``.
 
@@ -411,13 +420,57 @@ class TestWhoSignedIt:
         assert result["authenticode"].get("valid") is None
 
     def test_an_unsigned_pe_names_nobody(self, tmp_path: Path) -> None:
-        result = identify.signing_info(_write(tmp_path, "s.exe", PE_STUB), file_type="pe")
+        result = identify.signing_info(_write(tmp_path, "s.exe", _unsigned_pe()), file_type="pe")
         assert result["authenticode"] == {
             "present": False,
             "subject": None,
             "issuer": None,
             "thumbprint": None,
         }
+
+
+class TestAFileThatCannotBeReadIsNotReportedUnsigned:
+    """``present`` is ``None`` with a reason where nothing was read, never ``False``."""
+
+    def test_a_pe_whose_header_does_not_parse(self, tmp_path: Path) -> None:
+        blob = b"MZ" + b"\xff" * 2046
+        result = identify.signing_info(_write(tmp_path, "s.exe", blob), file_type="pe")
+        assert result["authenticode"] == {
+            "present": None,
+            "reason": "the PE header could not be read",
+        }
+
+    def test_a_pe_too_short_to_be_read(self, tmp_path: Path) -> None:
+        result = identify.signing_info(_write(tmp_path, "s.exe", PE_STUB), file_type="pe")
+        assert result["authenticode"]["present"] is None
+        assert "1024 bytes" in result["authenticode"]["reason"]
+
+    def test_a_file_routed_as_a_pe_that_is_none(self, tmp_path: Path) -> None:
+        result = identify.signing_info(_write(tmp_path, "s.exe", b"\0" * 2048), file_type="pe")
+        assert result["authenticode"]["present"] is None
+        assert result["authenticode"]["reason"]
+
+    def test_a_pe_header_with_no_room_for_a_certificate_entry_is_unsigned(
+        self, tmp_path: Path
+    ) -> None:
+        """The header was read; it lists fewer directories than a signature needs."""
+        pytest.importorskip("pefile")
+        blob = _unsigned_pe(directories=2)
+        result = identify.signing_info(_write(tmp_path, "s.exe", blob), file_type="pe")
+        assert result["authenticode"]["present"] is False
+
+    def test_an_apk_whose_archive_does_not_open(self, tmp_path: Path) -> None:
+        target = _write(tmp_path, "s.apk", b"PK\x03\x04" + b"\0" * 2048)
+        result = identify.signing_info(target, file_type="apk")
+        assert result["apk"] == {"present": None, "reason": "the archive could not be opened"}
+
+    def test_a_signing_block_is_still_found_where_the_archive_does_not_open(
+        self, tmp_path: Path
+    ) -> None:
+        blob = b"PK\x03\x04" + bytes(64) + _signing_block([APK_SCHEME_V2]) + bytes(64)
+        result = identify.signing_info(_write(tmp_path, "s.apk", blob), file_type="apk")
+        assert result["apk"]["present"] is True
+        assert result["apk"]["schemes"] == ["v2"]
 
 
 class TestTheTimestampAuthorityIsNeverThePublisher:

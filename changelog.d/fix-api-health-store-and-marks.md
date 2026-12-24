@@ -17,3 +17,9 @@
   override or a zero-width or blank character in a file name shows as `\x202e` in
   the Markdown, the HTML and the PDF. Persian and Hindi words, the variant characters
   of a Japanese name, joined emoji and regional flags stay as they are written.
+
+### Upgrading
+
+- **Point liveness probes at `/healthz`.** `GET /health?deep=true` is for readiness: it now
+  answers 503 while Postgres or Redis is unreachable, and a liveness probe on it would
+  restart the API for that.

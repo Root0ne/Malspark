@@ -27,8 +27,10 @@ X-API-Key: <key>
 A request carrying `X-API-Key` is judged on that key, except that changing the
 password, minting or revoking API keys, reading or exporting the settings, and
 every settings write (a save, a reset, an import, a server credential's
-bootstrap, a connection test, accepting a sandbox report format) take a bearer
-session and refuse a key with 403. A save, import or reset that changes the
+bootstrap, a connection test, accepting a sandbox report format) and the
+long-term memory's purges and adoption (`/system/ltm/purge`,
+`/system/ltm/purge-owners`, `/system/ltm/adopt`) take a bearer session and refuse
+a key with 403. A save, import or reset that changes the
 sign-in policy (the rate limiter, the login lockout, the trusted proxies, the
 token lifetimes)
 also needs `current_password`. The refresh token is an HttpOnly cookie scoped to `/api/v1/auth`

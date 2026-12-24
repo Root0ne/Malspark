@@ -41,6 +41,7 @@ from malspark.providers.call_arguments import pick_argument
 from malspark.providers.detonation import selected
 from malspark.schemas.sandbox_document import (
     CALLS_NOT_COUNTED_KEY,
+    CHANNELS_READ_IN_PART_KEY,
     MEMBER_FACT_KEY,
     PROCESS_ID_KEYS,
     pid_of,
@@ -105,7 +106,7 @@ def _page(rows: Sequence[Any], offset: Any = 0, limit: Any = 0) -> tuple[list[An
 def _count(value: Any) -> int:
     try:
         return int(value or 0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0
 
 
@@ -170,6 +171,72 @@ _ABSENT_STATEMENT = (
 def _absent(*parts: str) -> dict[str, Any]:
     """The answer for parts the report does not hold: named absent, with no empty list."""
     return {"absent": list(parts), "statement": _ABSENT_STATEMENT}
+
+
+# What a view says where some rows of its channel, or some processes' calls it
+# is read out of, could not be read.
+_ROWS_NOT_READ = (
+    "{unread} of {total} `{channel}` rows of the report were not read, as they do not hold "
+    "the fields the channel needs."
+)
+_CALLS_NOT_READ = (
+    "The calls of {unread} of {total} processes were not read, as the report holds no list "
+    "of them there: what those processes did is not known, and this is not the same as none."
+)
+_CALLS_LEFT_OUT = (
+    "API calls of the report are left out of this answer, as they could not be read or placed "
+    "under one process: what they did is not known, and this is not the same as none."
+)
+
+
+def _rows_not_read(report: dict[str, Any], *parts: str) -> dict[str, Any]:
+    """What an answer adds where channels its ``parts`` are read from were read in part.
+
+    How many rows of each were not read, and the parts themselves under
+    ``read_in_part``; nothing where every one was read whole.
+    """
+    marked = report.get(CHANNELS_READ_IN_PART_KEY)
+    in_part = marked if isinstance(marked, dict) else {}
+    channels = {part: part.rsplit(".", 1)[-1] for part in parts}
+    found = {part: name for part, name in channels.items() if name in in_part}
+    if not found:
+        return {}
+    said = [
+        _ROWS_NOT_READ.format(unread=in_part[name][0], total=in_part[name][1], channel=name)
+        for name in found.values()
+    ]
+    return {"rows_statement": " ".join(said), "read_in_part": list(found)}
+
+
+def _calls_not_read(
+    report: dict[str, Any], *own: str, normalised_by: Sequence[str] | None = None
+) -> dict[str, Any]:
+    """What a view read out of the calls adds where some of them were not read.
+
+    The rows of its ``own`` parts and of the calls that were not read
+    (:func:`_rows_not_read`), the calls the reader left out of the processes'
+    own (:data:`CALLS_NOT_COUNTED_KEY`), and the processes whose ``calls`` is
+    no list, where the views read the processes' own lists. Where calls are
+    missing, the view's ``own`` parts are named under ``read_in_part`` unless
+    the report holds one of them: what the calls would have added is missing.
+    """
+    out = _rows_not_read(report, *own, "calls")
+    in_part = [part for part in out.pop("read_in_part", ()) if part != "calls"]
+    said: list[str] = []
+    if report.get(CALLS_NOT_COUNTED_KEY):
+        said.append(_CALLS_LEFT_OUT)
+    rows = [proc for proc in _list_at(report, "processes") or [] if isinstance(proc, dict)]
+    unread = sum(_not_a_list(proc.get("calls")) for proc in rows)
+    if unread and not _list_at(report, "calls"):
+        said.append(_CALLS_NOT_READ.format(unread=unread, total=len(rows)))
+    if said:
+        out["calls_statement"] = " ".join(said)
+        unavailable, fills = _unavailable(report), _fills(normalised_by)
+        if not any(_held(report, part, unavailable, fills) for part in own):
+            in_part = list(own)
+    if in_part:
+        out["read_in_part"] = in_part
+    return out
 
 
 def _unavailable(report: dict[str, Any]) -> frozenset[str]:
@@ -341,7 +408,12 @@ def sandbox_processes(
         if id(row) in staged:
             row[STAGED_KEY] = True
         rows.append(row)
-    answer: dict[str, Any] = {"processes": rows, "total": len(processes), **meta}
+    answer: dict[str, Any] = {
+        "processes": rows,
+        "total": len(processes),
+        **meta,
+        **_rows_not_read(report, "processes"),
+    }
     count = sum(STAGED_KEY in row for row in rows)
     if count:
         answer = {STAGED_NOTE_KEY: staged_note(count), **answer}
@@ -406,6 +478,17 @@ def _submitted(report: dict[str, Any]) -> tuple[str, str]:
     return name, sha256
 
 
+def _calls_of(proc: Mapping[str, Any]) -> list[Any]:
+    """A process's own calls; none where the report holds something else in their place."""
+    calls = proc.get("calls")
+    return calls if isinstance(calls, list) else []
+
+
+def _not_a_list(value: Any) -> bool:
+    """Whether a field that holds a list holds something else: what it says is not known."""
+    return value is not None and not isinstance(value, list)
+
+
 def _process_row(proc: dict[str, Any], launched: bool) -> dict[str, Any]:
     """One process's row of the view; ``launched``: a generated launcher's run."""
     row = {
@@ -414,8 +497,12 @@ def _process_row(proc: dict[str, Any], launched: bool) -> dict[str, Any]:
         "name": proc.get("process_name") or proc.get("name") or "",
         "command_line": proc.get("command_line") or proc.get("cmd") or "",
         "first_seen": proc.get("first_seen"),
-        "call_count": len(proc.get("calls") or []),
+        "call_count": len(_calls_of(proc)),
     }
+    if _not_a_list(proc.get("calls")):
+        # No count: a zero would say the process made none.
+        del row["call_count"]
+        row["absent"] = ["calls"]
     # The sandbox's own mark that the process is the sample's, where the
     # record carries one: one of the two lineage facts. Where the run
     # submitted a generated launcher, the lineage the launch record gives
@@ -520,6 +607,7 @@ def sandbox_network(
                     out[f"{key}_next_offset"] = meta["next_offset"]
     if absent:
         out.update(_absent(*absent))
+    out.update(_rows_not_read(report, *(f"network.{kind}" for kind in NETWORK_VIEW_KINDS)))
     return out
 
 
@@ -1164,8 +1252,12 @@ def sandbox_signatures(
                 "description": sig.get("description") or "",
                 "severity": sig.get("severity"),
                 "confidence": sig.get("confidence"),
-                "references": list(sig.get("references") or [])[:5],
             }
+            references = sig.get("references")
+            if _not_a_list(references):
+                row["absent"] = ["references"]
+            else:
+                row["references"] = list(references or [])[:5]
             # The technique ids the sandbox itself tags the signature with, as
             # its report declares them, under the key the tool's declaration
             # reads technique ids from (``technique_ids``). Left out where the
@@ -1189,7 +1281,12 @@ def sandbox_signatures(
             if indicators is not None and indicators.stated(_signature_name(sig)):
                 named[_signature_name(sig)] = None
             rows.append(row)
-    answer: dict[str, Any] = {"signatures": rows, "total": len(signatures), **meta}
+    answer: dict[str, Any] = {
+        "signatures": rows,
+        "total": len(signatures),
+        **meta,
+        **_rows_not_read(report, "signatures"),
+    }
     if indicators is not None and "next_offset" not in meta:
         # A signature only a task report lists has no row: on the page that
         # ends the rows it is announced after them, as the room allows.
@@ -1269,7 +1366,12 @@ def sandbox_dropped_files(
             if isinstance(entry.get(MEMBER_FACT_KEY), dict):
                 row[MEMBER_FACT_KEY] = entry[MEMBER_FACT_KEY]
             rows.append(row)
-    answer: dict[str, Any] = {"dropped": rows, "total": len(dropped), **meta}
+    answer: dict[str, Any] = {
+        "dropped": rows,
+        "total": len(dropped),
+        **_rows_not_read(report, "dropped_files"),
+        **meta,
+    }
     if platform:
         answer["platform_files"] = [
             {
@@ -1413,7 +1515,7 @@ def _calls(report: dict[str, Any]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for proc in _list_at(report, "processes") or []:
         if isinstance(proc, dict):
-            out.extend(row for row in (proc.get("calls") or []) if isinstance(row, dict))
+            out.extend(row for row in _calls_of(proc) if isinstance(row, dict))
     return out
 
 
@@ -1558,7 +1660,12 @@ def sandbox_registry_ops(
             made_by = pids.get((key, named, row["operation"]))
             ordered.append({**row, "pids": sorted(made_by)} if made_by else row)
     page, meta = _page(ordered, offset, limit)
-    return {"registry": page, "total": len(ordered), **meta}
+    return {
+        "registry": page,
+        "total": len(ordered),
+        **meta,
+        **_calls_not_read(report, "registry", normalised_by=normalised_by),
+    }
 
 
 # How many of an API's calling processes one row names, in name order.
@@ -1580,7 +1687,7 @@ def _calls_by_process(report: dict[str, Any]) -> list[tuple[str, dict[str, Any]]
     for proc in _list_at(report, "processes") or []:
         if isinstance(proc, dict):
             pid = str(proc.get("pid") or "")
-            out.extend((pid, row) for row in (proc.get("calls") or []) if isinstance(row, dict))
+            out.extend((pid, row) for row in _calls_of(proc) if isinstance(row, dict))
     return out
 
 
@@ -1602,7 +1709,7 @@ def _calls_by_holder(report: dict[str, Any]) -> list[tuple[str, str | None, dict
         (_pid_text(proc), str(proc.get("process_name") or proc.get("name") or ""), row)
         for proc in _list_at(report, "processes") or []
         if isinstance(proc, dict)
-        for row in proc.get("calls") or []
+        for row in _calls_of(proc)
         if isinstance(row, dict)
     ]
     if nested:
@@ -1631,9 +1738,46 @@ def _stated_counts(report: dict[str, Any]) -> dict[tuple[str, str], int]:
         for api, count in stats.items() if isinstance(stats, dict) else ():
             try:
                 stated[(str(pid), str(api))] = int(count)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 continue
     return stated
+
+
+def _calls_left_uncounted(report: dict[str, Any], process: str | None) -> bool:
+    """Whether calls of ``process`` (of any where none is asked) are missing from its counts.
+
+    The reader's word for the calls it left out (:data:`CALLS_NOT_COUNTED_KEY`),
+    or a process whose ``calls`` is no list. The latter misses nothing where
+    the flat list is the one read (:func:`_calls_by_holder`), or where the
+    sandbox's own statistics hold counts of that process and every one can be
+    read; an entry that holds none states nothing.
+    """
+    if report.get(CALLS_NOT_COUNTED_KEY):
+        return True
+    rows = [proc for proc in _list_at(report, "processes") or [] if isinstance(proc, dict)]
+    lost = [proc for proc in rows if _not_a_list(proc.get("calls"))]
+    if not lost:
+        return False
+    nested = any(isinstance(row, dict) for proc in rows for row in _calls_of(proc))
+    if _list_at(report, "calls") and not nested:
+        return False
+    stated = _stated_counts(report)
+    apistats = place(report, "apistats")
+    whole = {
+        str(key).lower()
+        for key, stats in (apistats.items() if isinstance(apistats, dict) else ())
+        if isinstance(stats, dict)
+        and stats
+        and all((str(key), str(api)) in stated for api in stats)
+    }
+    wanted = (process or "").strip().lower()
+    for proc in lost:
+        called = str(proc.get("process_name") or proc.get("name") or "")
+        known = {_pid_text(proc).lower(), called.lower()}
+        # The neutral report writes a pid the sandbox did not state as 0.
+        if (not wanted or wanted in known) and not (known - {"", "0"}) & whole:
+            return True
+    return False
 
 
 def _api_counts(
@@ -1670,7 +1814,7 @@ def _api_counts(
                 pids.setdefault(called.lower(), set()).add(own_pid.lower())
                 spelt.setdefault(called.lower(), called)
             if called and own_pid in no_pid:
-                rows = [row for row in proc.get("calls") or [] if isinstance(row, dict)]
+                rows = [row for row in _calls_of(proc) if isinstance(row, dict)]
                 nameless.update({str(row.get("api") or "") for row in rows})
 
     def label(pid: str) -> str:
@@ -1819,8 +1963,12 @@ def sandbox_api_calls(
         answer["left_out_without_pid"] = left_out
     if shared:
         answer["left_out_shared_pids"] = shared
-    if report.get(CALLS_NOT_COUNTED_KEY):
+    if _calls_left_uncounted(report, process):
         answer["counts_statement"] = _COUNTS_ARE_A_FLOOR
+        answer.update(_rows_not_read(report, "calls"))
+        # A reader that left calls out counted the statistics from the others.
+        counted = ["apistats"] if report.get(CALLS_NOT_COUNTED_KEY) else []
+        answer["read_in_part"] = ["calls", *counted]
     return answer
 
 
@@ -1875,7 +2023,12 @@ def sandbox_mutexes(
         if name and pid and _created_the_mutex(call):
             pids.setdefault(name, set()).add(pid)
     page, meta = _page(names, offset, limit)
-    answer: dict[str, Any] = {"mutexes": page, "total": len(names), **meta}
+    answer: dict[str, Any] = {
+        "mutexes": page,
+        "total": len(names),
+        **meta,
+        **_calls_not_read(report, "summary.mutexes", normalised_by=normalised_by),
+    }
     # The processes whose calls named each mutex, where the report kept the
     # pid; a name only the summary lists has none.
     by_name = {name: sorted(pids[name]) for name in page if name in pids}
@@ -1930,6 +2083,8 @@ def sandbox_services_and_tasks(
             out[f"{key}_total"] = len(rows)
             if "next_offset" in meta:
                 out[f"{key}_next_offset"] = meta["next_offset"]
+    own = ("summary.created_services", "summary.started_services")
+    out.update(_calls_not_read(report, *own, normalised_by=normalised_by))
     return out
 
 
@@ -2019,6 +2174,8 @@ def sandbox_items(
         ids=asked,
     )
     answer: dict[str, Any] = {"section": name, "matched": len(kept.items), "items": kept.items}
+    if held.in_part:
+        answer["read_in_part"] = True
     if kept.missing:
         answer["not_in_section"] = kept.missing
     if kept.missing_more:

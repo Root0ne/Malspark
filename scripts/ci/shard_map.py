@@ -43,31 +43,31 @@ LOOSE_FILES = "test_*.py"
 # pytest's default ``python_files``; pyproject.toml does not change it.
 TEST_FILE_PATTERNS = ("test_*.py", "*_test.py")
 
-# Seconds per unit on ubuntu-latest, from the serial run of the suite on dev at
-# 1f1f7c3c (CI run 42397638675). The macOS shards are balanced on the same
-# table: that runner's times per unit keep about the same proportions.
+# Seconds per unit on ubuntu-latest, summed from the shards' reports of CI run
+# 51591404707. The macOS shards are balanced on the same table: that runner's
+# times per unit differ, and its longest shard stays within its time limit.
 WEIGHTS: dict[str, float] = {
-    "tests/integration": 905,
-    "tests/unit/pipeline": 883,
-    "tests/unit/agents": 438,
-    "tests/unit/api": 415,
-    "tests/unit/test_*.py": 380,
-    "tests/unit/reporting": 373,
-    "tests/unit/core": 352,
-    "tests/unit/providers": 284,
-    "tests/unit/tools": 276,
-    "tests/unit/servers": 167,
-    "tests/unit/llm": 152,
-    "tests/unit/scripts": 150,
-    "tests/unit/analysis": 136,
-    "tests/api": 80,
-    "tests/unit/memory": 34,
-    "tests/unit/extractors": 32,
+    "tests/integration": 1062,
+    "tests/unit/test_*.py": 1010,
+    "tests/unit/pipeline": 897,
+    "tests/unit/reporting": 893,
+    "tests/unit/agents": 650,
+    "tests/unit/scripts": 611,
+    "tests/unit/api": 381,
+    "tests/unit/tools": 338,
+    "tests/unit/providers": 306,
+    "tests/unit/core": 251,
+    "tests/unit/servers": 207,
+    "tests/unit/analysis": 170,
+    "tests/unit/llm": 161,
+    "tests/api": 133,
+    "tests/unit/extractors": 36,
+    "tests/unit/memory": 27,
+    "tests/unit/schemas": 10,
     "tests/unit/enrichment": 4,
     # Skipped in the shards, which have no PostgreSQL; ci.yml's test-postgres runs it.
     "tests/postgres": 1,
-    "tests/unit/loaders": 2,
-    "tests/unit/schemas": 2,
+    "tests/unit/loaders": 1,
     "tests/unit/parsers": 1,
     "tests/unit/utils": 1,
 }
