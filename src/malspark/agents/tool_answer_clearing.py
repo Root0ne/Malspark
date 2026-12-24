@@ -661,20 +661,31 @@ def paged_answer(
         want = max(4, int(len(data) * 0.8))
 
 
-# The line a page opens with (:func:`paged_answer`), up to where the page ends.
+# The line a page opens with (:func:`paged_answer`): where it starts and ends, and in what.
 _PAGE = re.compile(
-    rf"\[{re.escape(READ_EVIDENCE_TOOL)}: bytes (\d{{1,18}})-\d{{1,18}} of (\d{{1,18}} of [^;\]]{{1,80}})"
+    rf"\[{re.escape(READ_EVIDENCE_TOOL)}: bytes (\d{{1,18}})-(\d{{1,18}}) of (\d{{1,18}} of [^;\]]{{1,80}})"
 )
 
 
-def same_page(text: str) -> str:
-    """What two answers to one page call are compared by: where the page starts, and in what.
+def same_page(text: str, shown: str) -> tuple[str, int]:
+    """What two answers to one page call are compared by: where the page starts and in what, and its end.
 
-    Where it ends is the room the conversation had then. Any other answer is
-    compared as it is.
+    Where it ends is the room the conversation had then, so an earlier end
+    makes no other answer, and only an end past every one shown before does
+    (``RepeatGuard.equal_answers``). ``shown`` is what the model read of the
+    page: the bytes a cut left out of it are not counted, and one that is no
+    longer the page's text has no end (0). Any other answer is compared as it
+    is, with no end either.
     """
+    from malspark.agents.mcp_client import TRUNCATION_MARKER
+
     page = _PAGE.match(text)
-    return f"{page.group(1)} of {page.group(2)}" if page is not None else text
+    if page is None:
+        return text, 0
+    kept = shown.removesuffix(TRUNCATION_MARKER) if shown != text else text
+    left_out = len(text[len(kept) :].encode("utf-8", "replace"))
+    end = max(0, int(page.group(2)) - left_out) if text.startswith(kept) else 0
+    return f"{page.group(1)} of {page.group(3)}", end
 
 
 def read_evidence_narrowing() -> tuple[str, ...]:

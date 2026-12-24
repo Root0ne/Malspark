@@ -464,6 +464,8 @@ class _Room:
 
 LONG_TEXT = "".join(f"row {n} of the answer\n" for n in range(6_000))
 LONG_PENDING = json.dumps({"status": "running", "log": [f"{n} " * 40 for n in range(1_000)]})
+DONE_ROWS = [{"row": n, "status": "completed", "note": "x" * 60} for n in range(1_200)]
+RUNNING_ROW = {"row": 1_200, "status": "running", "note": "x" * 60}
 
 
 class TestAnAnswerCutToItsRoom:
@@ -527,6 +529,50 @@ class TestAnAnswerCutToItsRoom:
         assert "that answer is complete" not in answers[2], "what the ledger shows was cut"
         assert "that answer was finished, though it was cut to fit" in answers[2]
 
+    @pytest.mark.parametrize(
+        ("answer", "tokens"),
+        [
+            ({"rows": [*DONE_ROWS, RUNNING_ROW]}, 128_000),
+            ([*DONE_ROWS, RUNNING_ROW], 128_000),
+            ([RUNNING_ROW, *DONE_ROWS], 128_000),
+            ({"rows": [*DONE_ROWS, RUNNING_ROW]}, 1_000_000),
+        ],
+        ids=["object-last-row", "list-last-row", "list-first-row", "it-fits"],
+    )
+    def test_a_pending_one_is_asked_again_wherever_it_says_so(
+        self, answer: Any, tokens: int
+    ) -> None:
+        calls: list[str] = []
+        room = _Room(tokens)
+        given = [json.dumps(answer)] * 3 + ['{"status": "completed", "score": 7}']
+        tool, recorder, _guard = room.loop(room.tool(given, calls, read_only=True))
+
+        answers = [room.ask(tool) for _ in range(4)]
+
+        assert not [a for a in answers if "It was not run again" in a]
+        assert len(calls) == 4 and '"score": 7' in answers[3]
+        assert {entry.truncated for entry in recorder.entries[:3]} == {tokens < 1_000_000}
+        assert "the same answer 3 times in a row" in answers[2]
+        assert "For something new" not in answers[2], "a pending answer is steered nowhere"
+
+    def test_one_whose_server_says_beside_its_text_that_it_runs_is_pending(self) -> None:
+        calls: list[str] = []
+        room = _Room(128_000)
+        tool = room.tool(LONG_TEXT, calls, read_only=True)
+        cut = tool.func
+
+        def _with_its_structure(item: str = "") -> str:
+            cw.note_answer_structure({"status": "running"})
+            return str(cut(item))
+
+        tool.func = _with_its_structure
+        recorded, _recorder, _guard = room.loop(tool)
+
+        answers = [room.ask(recorded) for _ in range(3)]
+
+        assert len(calls) == 3
+        assert "It was not run again" not in answers[2]
+
     @pytest.mark.parametrize("nothing", [False, True], ids=["less", "nothing"])
     def test_one_shown_longer_than_before_is_the_one_named_from_then_on(
         self, nothing: bool
@@ -588,6 +634,33 @@ class TestAnAnswerCutToItsRoom:
         assert len(answers[0]) > len(answers[1]) > len(answers[2])
         assert "the same answer 3 times in a row" in answers[2]
         assert len(answers) == RepeatGuard.ENDS_AT + 2
+
+    def test_a_page_that_reaches_further_than_any_before_it_is_a_new_answer(self) -> None:
+        room = _Room(200_000)
+        full = room.budget.tool_budget_chars()
+        tool, recorder, guard = room.loop(read_evidence_tool(lambda _id: LONG_TEXT, room.kit))
+        recorder.record(tool="ask", args={}, server="s", output=LONG_TEXT)
+
+        def _page(left: int) -> str:
+            room.weighs(full - left)
+            return room.ask(tool, {"evidence_id": "ev_0001", "offset": 100})
+
+        # The first is a page cut below the end it names, the second that page whole.
+        growing = [_page(left) for left in (3_000, 5_000, 30_000, 40_000)]
+        assert recorder.entries[1].truncated and "bytes 100-1700 of" in growing[0]
+        assert not recorder.entries[2].truncated and "bytes 100-1700 of" in growing[1]
+        assert not [page for page in growing if "in a row" in page or "second call" in page]
+        assert guard.stalled == 0
+
+        # Up to the furthest end shown it is the same page, also after a shorter one.
+        after = [_page(left) for left in (30_000, 20_000, 40_000)]
+        assert "the second call to read_evidence" in after[0]
+        assert "the same answer 3 times in a row" in after[1]
+        assert "the same answer 4 times in a row" in after[2]
+        assert guard.stalled == 2
+
+        assert "in a row" not in _page(50_000)
+        assert guard.stalled == 0
 
     def test_two_pages_are_two_answers(self) -> None:
         room = _Room(200_000)

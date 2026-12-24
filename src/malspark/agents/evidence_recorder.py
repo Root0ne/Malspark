@@ -966,6 +966,9 @@ class _LastAnswer:
     entry_id: str
     held: float
     digest: str
+    # The furthest end of the pages these equal answers showed, 0 for an answer
+    # that is no page.
+    end: int
     # How many times in a row the call has given this answer, and the entry of
     # the first of them. An answer served from an entry is not given again.
     in_a_row: int
@@ -1387,14 +1390,18 @@ class RepeatGuard:
         last = self._last.get(key)
         return last.entry_id if last is not None else self._first.get(key)
 
-    def equal_answers(self, tool: str, kwargs: dict[str, Any], text: str) -> int:
+    def equal_answers(self, tool: str, kwargs: dict[str, Any], text: str, end: int = 0) -> int:
         """How many times in a row this call has answered ``text``, this answer included.
 
         ``text`` is the answer as the tool gave it: what the conversation has
-        room for differs from turn to turn.
+        room for differs from turn to turn. ``end`` is where a page of a stored
+        answer ends (``tool_answer_clearing.same_page``): one that ends further
+        than those before it shows something new.
         """
         last = self._last.get(self._lookup_key(tool, kwargs))
-        return last.in_a_row + 1 if last is not None and last.digest == _digest(text) else 1
+        if last is None or last.digest != _digest(text) or end > last.end:
+            return 1
+        return last.in_a_row + 1
 
     def first_of_the_equal(self, tool: str, kwargs: dict[str, Any]) -> str:
         """The entry of the first of the equal answers this call last gave in a row, or ``""``."""
@@ -1495,6 +1502,7 @@ class RepeatGuard:
         entry_id: str,
         *,
         text: str = "",
+        end: int = 0,
         held: float = math.inf,
         settled: bool = False,
         waited_for: bool = False,
@@ -1505,7 +1513,8 @@ class RepeatGuard:
     ) -> None:
         """Record what the call answered, and the entry that holds it.
 
-        ``text`` is the answer as the tool gave it, kept as its digest, and
+        ``text`` is the answer as the tool gave it, kept as its digest, ``end``
+        where a page of a stored answer ends (:meth:`equal_answers`), and
         ``held`` how many characters of it the entry holds, ``math.inf`` where
         it holds all. ``settled`` says that a later identical call may be
         pointed at it, ``mark`` is its server's change mark when it started
@@ -1521,20 +1530,20 @@ class RepeatGuard:
         it holds less.
         """
         key = self._lookup_key(tool, kwargs)
-        in_a_row = self.equal_answers(tool, kwargs, text)
+        in_a_row = self.equal_answers(tool, kwargs, text, end)
         if in_a_row == 1:
             self.new_answer()
         first_id = entry_id
         last = self._last.get(key)
         if last is not None and in_a_row > 1:
-            first_id = last.first_id
+            first_id, end = last.first_id, last.end
             if held < last.held or (held == last.held and not fresh):
                 entry_id, held = last.entry_id, last.held
             in_a_row -= 0 if ran else 1
         self._count[key] = self._count.get(key, 0) + 1
         self._first.setdefault(key, entry_id)
         self._last[key] = _LastAnswer(
-            entry_id, held, _digest(text), in_a_row, first_id, settled, mark
+            entry_id, held, _digest(text), end, in_a_row, first_id, settled, mark
         )
         if ran and (waited_for or not reads_only):
             self._note_a_long_run(key)
@@ -1821,6 +1830,26 @@ def _a_number(value: Any) -> bool:
     if isinstance(value, str):
         return _NUMBER_ALONE_RE.fullmatch(value.strip()) is not None
     return type(value) in (int, float)
+
+
+def _with_its_whole_answer(
+    entry: LedgerEntry, whole: str | None, structure: dict[str, Any] | None
+) -> LedgerEntry:
+    """``entry`` with the answer as the tool gave it, for what is judged of the answer and not shown.
+
+    ``entry`` itself where nothing was cut (``whole`` is ``None``), or where it
+    is a repeat, whose answer another entry holds. The structure is the one an
+    uncut entry would hold: the text's own, else what its server returned
+    beside it (``structure``).
+    """
+    if whole is None or entry.repeated_of:
+        return entry
+    from malspark.schemas.evidence import _structured_beside, parse_structured
+
+    parsed = parse_structured(whole)
+    if parsed is None:
+        parsed = _structured_beside(structure, whole, parsed)
+    return entry.model_copy(update={"output": whole, "structured": parsed})
 
 
 def entry_server(entry: Any) -> str:
@@ -2695,6 +2724,7 @@ def _record_tool(
         text: str,
         *,
         entry: LedgerEntry | None = None,
+        end: int = 0,
         held: float = math.inf,
         mark: Any = None,
         fresh: bool = False,
@@ -2704,12 +2734,14 @@ def _record_tool(
         A call that raised is a call. Counting only the ones that returned left
         a tool that throws on the same arguments — an unreachable server, a
         path the sidecar will never read — free to be re-run for the whole step
-        budget with nobody told. ``entry`` is the call's own, ``None`` for an
+        budget with nobody told. ``entry`` is the call's own, with its answer
+        as the tool gave it (:func:`_with_its_whole_answer`), ``None`` for an
         answer served from an earlier one, which is settled or it would not
         have been served. ``text`` is the answer as the tool gave it
-        (:func:`_as_given`) and ``held`` how much of it was shown and is in the
-        entry: nothing of one the conversation had no room for, which the
-        model never read, so it is not pointed at.
+        (:func:`_as_given`), ``end`` where a page of it ends and ``held`` how
+        much of it was shown and is in the entry: nothing of one the
+        conversation had no room for, which the model never read, so it is not
+        pointed at.
         ``fresh`` is a fresh run that answered (``RepeatGuard.note``).
         """
         if repeats is None:
@@ -2724,6 +2756,7 @@ def _record_tool(
             kwargs,
             entry_id,
             text=text,
+            end=end,
             held=held,
             settled=held > 0 and settled and not pending,
             waited_for=entry is not None and not repeat and may_be_waited_for(entry),
@@ -2989,9 +3022,9 @@ def _record_tool(
             repeats.note_repeat()
         return repeated
 
-    def _times_given(kwargs: dict[str, Any], text: str) -> int:
+    def _times_given(kwargs: dict[str, Any], text: str, end: int = 0) -> int:
         """How many times in a row the call has now answered ``text``; asked before :func:`_note`."""
-        return repeats.equal_answers(name, kwargs, text) if repeats is not None else 1
+        return repeats.equal_answers(name, kwargs, text, end) if repeats is not None else 1
 
     def _as_given(text: str, whole: str | None) -> str:
         """The answer as the tool gave it, which is what two answers are compared by.
@@ -3121,9 +3154,11 @@ def _record_tool(
             cut=cut,
         )
         paged = bool(kwargs.get("offset") or kwargs.get("limit"))
-        given = same_page(text) if paged else _as_given(text, whole)
-        times = _times_given(kwargs, given)
-        _note(kwargs, holder, given, entry=entry, held=_held(text, cut))
+        given, end = _as_given(text, whole), 0
+        if paged:
+            given, end = same_page(given, text)
+        times = _times_given(kwargs, given, end)
+        _note(kwargs, holder, given, entry=entry, end=end, held=_held(text, cut))
         # A page read past what the entry stored is read by the model and by no
         # corpus entry yet: kept under its own key, so a value on it is found.
         if recorder.corpus is not None and paged:
@@ -3248,13 +3283,16 @@ def _record_tool(
         # Kept by the entry's id, so a read-again answer of it names this
         # tool's paging arguments, not its own.
         recorder.note_narrowing(entry.id, narrowing)
+        # Whether the answer is pending or finished is read from all of it: the
+        # entry holds what the cut left, which may lack the row that says so.
+        judged = _with_its_whole_answer(entry, whole, whole_structure)
         # A repeat is noted under the entry that holds its answer, so a later
         # served or refused identical call names that entry, never the repeat.
         _note(
             kwargs,
             entry.repeated_of or entry.id,
             given,
-            entry=entry,
+            entry=judged,
             held=_held(text, cut, not_shown),
             mark=mark,
             fresh=fresh and entry.ok,
@@ -3336,8 +3374,8 @@ def _record_tool(
             repeated,
             times,
             failed=not entry.ok,
-            pending=awaits_its_answer(entry),
-            waited_for=may_be_waited_for(entry),
+            pending=awaits_its_answer(judged),
+            waited_for=may_be_waited_for(judged),
         )
         return f"[{entry.id}]\n{text}{said}"
 

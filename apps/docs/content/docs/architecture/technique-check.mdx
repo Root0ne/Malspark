@@ -1322,8 +1322,11 @@ answer three times in a row, the model is told so as a fact, with the entry
 that holds the first of them (`unchanged_notice`). Answers are compared as the
 tool gave them, not as they were shown: the room of the conversation shrinks
 with every turn, so one long answer is cut shorter each time and is still the
-same answer, while two that differ only past the cut are two. A page of an entry
-read again is compared by where it starts, for the same reason. Of equal answers
+same answer, while two that differ only past the cut are two. Whether an
+answer is pending or finished is read from all of it too, so a row that says
+"running" counts also where the cut left it out. A page of an entry read again is compared by where it starts, for the same reason: one that ends at
+or before the furthest end shown for the same call is the same answer, and one
+that ends further is a new one. Of equal answers
 the entry named is the one that holds most. Each pointer names the
 ledger id that holds the answer and says how to read it again and page through
 it (`read_evidence` with that `evidence_id`, `offset` and `limit`).
