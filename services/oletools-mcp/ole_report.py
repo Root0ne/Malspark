@@ -1,3 +1,9 @@
+# Copyright (c) 2026 Düzgün Küçük (https://github.com/Root0ne/Malspark)
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# This file alone is under the GNU General Public License (COPYING): olevba loads
+# pcodedmp, a library under that licence, into this process. server.py runs it as
+# a program of its own and reads its output.
 """oletools over one document, as one JSON document on standard output.
 
 Run by ``server.py`` as a program of its own (``python3 -I ole_report.py

@@ -390,3 +390,38 @@ def test_an_image_is_named_only_after_its_tags_were_checked() -> None:
     kept = create["run"].split('if [ -n "${PUBLISHED}" ]; then', 1)[1].split("\nfi\n", 1)[0]
     assert kept.rstrip().endswith("exit 0")
     assert '[ "$tag" = "${IMAGE}:${VERSION}" ] ||' in kept
+
+
+def test_each_image_states_the_licences_of_this_repository_s_own_files() -> None:
+    jobs = _release_jobs()
+    files = {row["name"]: row["file"] for row in jobs["images"]["strategy"]["matrix"]["include"]}
+    texts = {name: (ROOT / file).read_text("utf-8") for name, file in files.items()}
+    (build,) = [step for step in jobs["images"]["steps"] if step.get("id") == "build"]
+    (labels,) = [step for step in jobs["images"]["steps"] if step.get("id") == "meta"]
+    (lists,) = [step for step in jobs["manifests"]["steps"] if step.get("id") == "meta"]
+    key = "org.opencontainers.image.licenses="
+
+    # Another project's program keeps the labels its own Dockerfile states.
+    stated = {
+        name: found.group(1)
+        for name, text in texts.items()
+        if (found := re.search(r'image\.licenses="([^"]+)"', text))
+    }
+    assert stated == {"minio": "AGPL-3.0-or-later"}
+    assert build["with"]["labels"] == (
+        "${{ matrix.name != 'minio' && steps.meta.outputs.labels || '' }}"
+    )
+    assert labels["with"]["labels"].strip() == f"{key}${{{{ env.LICENSES }}}}"
+    assert lists["with"]["annotations"].strip() == (
+        f"{key}${{{{ matrix.name == 'minio' && '{stated['minio']}' || env.LICENSES }}}}"
+    )
+
+    # The images that hold the one program under the GPL say so.
+    program = re.compile(r"(?m)^COPY (?:.* )?(?:services/|oletools-mcp/ole_report\.py)(?: |$)")
+    holding = sorted(name for name, text in texts.items() if program.search(text))
+    ours = "LicenseRef-Malspark-1.0"
+    for job in (jobs["images"], jobs["manifests"]):
+        assert job["env"]["LICENSES"] == (
+            f"${{{{ contains(fromJSON('{json.dumps(holding)}'), matrix.name)"
+            f" && '{ours} AND GPL-3.0-or-later' || '{ours}' }}}}"
+        )

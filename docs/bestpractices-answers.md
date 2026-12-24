@@ -3,8 +3,7 @@
 A copy-paste sheet for the passing form at <https://www.bestpractices.dev/>.
 Each criterion has the answer that is true of the repository today, the
 justification to paste, and the evidence URL. Where the answer is not *Met*,
-it says what would make it so; nothing here claims a practice the repository
-does not follow.
+it says why; nothing here claims a practice the repository does not follow.
 
 - Project name: Malspark
 - Description: multi-agent malware analysis platform: LLM analyst agents drive
@@ -12,7 +11,7 @@ does not follow.
   report.
 - Project URL: <https://malspark.com>
 - Repository URL: <https://github.com/Root0ne/Malspark>
-- Licence: MIT
+- Licence: Malspark Licence 1.0 (code), CC BY-NC 4.0 (documentation)
 
 The evidence URLs point at `main`. Files added on `dev` (`RELEASING.md`,
 `fuzz/`, `.clusterfuzzlite/`, the release and fuzzing workflows) resolve once
@@ -39,12 +38,13 @@ CONTRIBUTING.md states the coding and commit conventions and the checks a pull
 request must pass; the pull request template lists them.
 Evidence: https://github.com/Root0ne/Malspark/blob/main/.github/pull_request_template.md
 
-### `floss_license` — Met
-The project is released under the MIT licence.
+### `floss_license` — Unmet
+The project's licence lets anyone use the software and forbids making money with it,
+so it is not a FLOSS licence. The passing badge requires one.
 Evidence: https://github.com/Root0ne/Malspark/blob/main/LICENSE
 
-### `floss_license_osi` — Met
-MIT is an OSI-approved licence.
+### `floss_license_osi` — Unmet
+The Open Source Initiative approves no licence that forbids selling the software.
 Evidence: https://github.com/Root0ne/Malspark/blob/main/LICENSE
 
 ### `license_location` — Met
