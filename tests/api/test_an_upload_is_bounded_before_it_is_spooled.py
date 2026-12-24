@@ -441,6 +441,7 @@ def test_a_delete_takes_the_lock_again_before_it_counts_the_rows_left(
 
     monkeypatch.setattr(module, "lock_sample_bytes", lock)
     monkeypatch.setattr(module, "_minio_client", lambda: MagicMock())
+    monkeypatch.setattr(module, "refuse_while_a_worker_holds", AsyncMock())
     db = MagicMock(execute=execute, commit=commit, delete=AsyncMock(), flush=AsyncMock())
     app = FastAPI()
     app.include_router(module.router, prefix="/api/v1")

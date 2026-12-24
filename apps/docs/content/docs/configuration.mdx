@@ -1833,10 +1833,11 @@ clock, the same one the stop note's "N s into the run" is read from. The
 worker checks it on the same 15-second poll it reads the cancel flag on, which
 runs while the pipeline runs, so a job is stopped within one poll of its limit
 (at the pipeline's first poll if setup alone took longer). Storing a finished
-run's report after the pipeline returns is not interrupted.
+run's report after the pipeline returns is not interrupted, and a worker
+shutdown waits up to 10 s for it.
 
-A job that is stopped — by the job timeout, by your cancel, or by its worker
-shutting down — keeps what it produced:
+A job that is stopped — by the job timeout, by your cancel, by its worker
+shutting down, or by an error in the pipeline — keeps what it produced:
 
 - **The run summary**, as of the stop: the judge's when the judge ran,
   otherwise one built from the run's state, with the token usage per agent and
@@ -1852,7 +1853,8 @@ shutting down — keeps what it produced:
   placeholder. The report's `incomplete_reason` and its degradation reasons
   say why the run stopped, how far into it and where.
 - **The job status**: `failed` for the job timeout and a worker shutdown,
-  `cancelled` for your cancel, with `error_message` giving the same reason.
+  `cancelled` for your cancel, with `error_message` giving the same reason. For
+  an error, `failed` with the error's class and id.
 
 On a worker shutdown, keeping the stopped run is held to a 10 s grace (it
 measured about 0.1 s of work on a 342-entry ledger and a 2.1 MB report, plus
@@ -1864,6 +1866,9 @@ that runs the worker some other way should give it the same grace.
 
 What a node that was still running had gathered is not in the state yet and is
 not in the partial report; its tool calls and messages are in the run's feed.
+
+While PostgreSQL cannot be reached, storing a report is tried again for about
+five minutes, on a worker shutdown for no longer than its grace.
 
 The orphan sweep never marks a live job failed, however long it runs: it reads
 the per-job owner heartbeat (refreshed every 30 s, 90 s life), never the job's

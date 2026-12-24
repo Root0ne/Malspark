@@ -1220,6 +1220,11 @@ services:
         condition: service_healthy
     command: >
       uv run arq app.worker.enrich_worker.EnrichmentWorkerSettings
+    # What SIGTERM can take (``enrichment_shutdown_budget_seconds`` in
+    # enrich_worker.py, held to this value by a test): storing the answers the
+    # lookups in flight had received, then closing their tool servers, the Redis
+    # connection, the audit anchor's writes and the engine: 10 + 4 × 10.
+    stop_grace_period: 50s
 
   # -────────────────────────────────────────────
   # Frontend — Next.js UI application

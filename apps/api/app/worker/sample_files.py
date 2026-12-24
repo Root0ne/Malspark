@@ -515,6 +515,63 @@ def release_copy(path: Path | str | None, *, job_id: str) -> bool:
         os.close(dir_fd)
 
 
+def _held_name(name: str) -> tuple[str, str] | None:
+    """The copy and the job a hold or a staging file names; ``None`` for any other file."""
+    for infix in (_HOLD_INFIX, _STAGING_INFIX):
+        copy, found, job_id = name.rpartition(infix)
+        if found and _is_sample_copy(copy) and _HOLD_TAG.fullmatch(job_id):
+            return copy, job_id
+    return None
+
+
+def holding_jobs(older_than_s: float, *, subdirs: Iterable[str] | None = None) -> set[str]:
+    """Every job with a hold, or a copy it is still writing, untouched for ``older_than_s``."""
+    cutoff = time.time() - older_than_s
+    jobs: set[str] = set()
+
+    def _read(_path: Path, fd: int, _upload: bool) -> list[Path]:
+        with os.scandir(fd) as entries:
+            for entry in entries:
+                held = _held_name(entry.name)
+                if held is None:
+                    continue
+                with contextlib.suppress(OSError):
+                    if entry.stat(follow_symlinks=False).st_mtime < cutoff:
+                        jobs.add(held[1])
+        return []
+
+    _each_directory(subdirs, _read)
+    return jobs
+
+
+def release_all(job_ids: Iterable[str], *, subdirs: Iterable[str] | None = None) -> list[Path]:
+    """Drop every hold of ``job_ids``, and each copy no other job holds then; what was removed.
+
+    For the jobs of a worker that is gone, whose own :func:`release_copy` will
+    never run. A copy a live job shares stays with that job's hold.
+    """
+    gone = set(job_ids)
+
+    def _release(path: Path, fd: int, _upload: bool) -> list[Path]:
+        removed: list[Path] = []
+        with _locked(fd):
+            copies: set[str] = set()
+            for name in os.listdir(fd):
+                held = _held_name(name)
+                if held is None or held[1] not in gone or not _is_regular(fd, name):
+                    continue
+                copies.add(held[0])
+                os.unlink(name, dir_fd=fd)
+                removed.append(path / name)
+            for copy in copies:
+                if not _holders(fd, copy) and _is_regular(fd, copy):
+                    os.unlink(copy, dir_fd=fd)
+                    removed.append(path / copy)
+        return removed
+
+    return _each_directory(subdirs, _release)
+
+
 def _is_regular(dir_fd: int, name: str) -> bool:
     try:
         return stat.S_ISREG(os.stat(name, dir_fd=dir_fd, follow_symlinks=False).st_mode)

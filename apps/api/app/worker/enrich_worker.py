@@ -27,11 +27,14 @@ one — duplicate work is impossible.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import uuid
+from contextlib import suppress
 from typing import TYPE_CHECKING, Any
 
 import redis.asyncio as aioredis
+from malspark.agents.base_agent import CANCEL_DELIVERY_GRACE
 from malspark.core.settings_overrides import redact_url
 
 from app.config import settings
@@ -39,6 +42,11 @@ from app.logging_config import get_logger
 from app.logsafe import log_safe
 from app.models.report import AnalysisReport
 from app.runtime_config import runtime_config
+from app.worker.lasting_store import (
+    StoreWait,
+    store_through_an_outage,
+    through_a_shutdown,
+)
 from app.worker.queues import ANALYSIS_QUEUE, ENRICHMENT_QUEUE, build_redis_settings
 
 if TYPE_CHECKING:
@@ -70,6 +78,24 @@ ENRICHMENT_DEFER_CAP_SECONDS = 1800
 # head of every enrichment, and a Redis that cannot answer it in this long is
 # not one to hold an enrichment behind.
 QUEUE_READ_TIMEOUT = 5.0
+
+
+# What a shutdown waits for: the answers an enrichment received being stored,
+# and each thing it closes after that. The grace the analysis worker's own
+# shutdown gives each of its steps.
+ENRICH_STORE_GRACE = CANCEL_DELIVERY_GRACE
+ENRICH_CLOSE_GRACE = CANCEL_DELIVERY_GRACE
+
+
+def enrichment_shutdown_budget_seconds() -> float:
+    """The longest SIGTERM takes to end the enrichment worker with jobs in flight.
+
+    Storing what the jobs received, their tool servers, and the worker's Redis
+    connection, anchor writes and engine: 10 s + 4 × 10 s as shipped. The jobs
+    end side by side. The compose file's ``stop_grace_period`` for the worker
+    is this sum.
+    """
+    return ENRICH_STORE_GRACE + 4 * ENRICH_CLOSE_GRACE
 
 
 def enrichment_health_key() -> str:
@@ -253,16 +279,14 @@ async def _forget_finished_enrichment(pool: Any, job_id: str) -> None:
         )
 
 
-# Process-wide singleton cache for the configured LTM store. Two flags so we
-# can distinguish "never attempted" (build it now) from "built but unavailable"
-# (skip silently). Cannot use a ``None`` sentinel for the cache itself
-# because ``None`` is a legitimate cached value (the store could not be built).
-_memory_store_built: bool = False
-_memory_store: MemoryStore | None = None
+# The store the last enrichment read, and what it was built from
+# (``store_factory.store_key``). Only a store that was built is kept: one that
+# could not be is tried again by the next enrichment.
+_memory_store: tuple[str, MemoryStore] | None = None
 
 
 async def _get_memory_store() -> MemoryStore | None:
-    """Lazily build the configured LTM store. Cached process-wide, never raises.
+    """The configured LTM store, kept while the memory settings stand. Never raises.
 
     Built by ``malspark.memory.store_factory.build_memory_store`` from
     ``core.memory`` — the backend and the settings the analysis path reads, so
@@ -270,13 +294,10 @@ async def _get_memory_store() -> MemoryStore | None:
     cannot be built, so the enrichment task degrades to reputation-only
     behaviour without aborting.
     """
-    global _memory_store_built, _memory_store
-    if _memory_store_built:
-        return _memory_store
-
+    global _memory_store
     try:
         from malspark.core.plugins import ALLOW_LIST_KEY, load_allowed, registry_changes
-        from malspark.memory.store_factory import build_memory_store, configured_backend
+        from malspark.memory.store_factory import build_memory_store, configured_backend, store_key
 
         from app.services.settings_service import core_settings_cache
 
@@ -287,21 +308,27 @@ async def _get_memory_store() -> MemoryStore | None:
         await asyncio.to_thread(load_allowed, allowed, ("memory",))
         if registry_changes() != before:
             core_settings_cache.invalidate()
+            _memory_store = None
         core = await runtime_config.core()
-        _memory_store = build_memory_store(core)
+        key = store_key(core)
+        if _memory_store is not None and _memory_store[0] == key:
+            return _memory_store[1]
+        # Off the loop: a store out of reach is dialled again by each
+        # enrichment, and may take its whole timeout to say so.
+        store = await asyncio.to_thread(build_memory_store, core)
+        _memory_store = (key, store)
         logger.info(
             "enrich: LTM available (backend=%s, %s).",
             configured_backend(core),
-            type(_memory_store).__name__,
+            type(store).__name__,
         )
+        return store
     except Exception as exc:  # noqa: BLE001
         logger.warning(
             "enrich: LTM unavailable (%s) — similar_samples will be empty.",
             redact_url(str(exc)),
         )
-        _memory_store = None
-    _memory_store_built = True
-    return _memory_store
+        return None
 
 
 async def _job_owner(db: Any, job_id: Any) -> str | None:
@@ -472,33 +499,42 @@ async def enrich_threat_intel(
         logger.error("enrich: orchestrator failed (%s)", exc, exc_info=True)
         return {"status": "error", "error": str(exc)[:200]}
     finally:
-        if tools is not None:
-            await tools.aclose()
-        if state == ENRICHMENT_STOPPED and asks.asked_any:
-            # Failed, timed out or cancelled after it began asking: what it
-            # asked until then is recorded, each question not finished marked.
-            stopped = asks.rows(_servers())
-            withheld = tools.withheld_rows() if tools is not None else []
-            try:
-                await write_under_lock(
+        try:
+            if state == ENRICHMENT_STOPPED and asks.asked_any:
+                # Failed, timed out or cancelled after it began asking: the
+                # answers it received are kept, and what it asked until then is
+                # recorded, each question not finished marked.
+                await _keep_the_stopped(
                     db_session_factory,
                     report_uuid,
-                    lambda stored, column: disclosed_enrichment(
-                        stored, column, stopped, state=ENRICHMENT_STOPPED, withheld=withheld
-                    ),
-                    kind="enrichment_stopped",
+                    answered=payload,
+                    asked=asks.rows(_servers()),
+                    withheld=tools.withheld_rows() if tools is not None else [],
                 )
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("enrich: what the stopped job asked was not recorded (%s).", exc)
+        finally:
+            if tools is not None:
+                try:
+                    await asyncio.wait_for(tools.aclose(), timeout=ENRICH_CLOSE_GRACE)
+                except TimeoutError:
+                    logger.warning("enrich: closing the tool servers took too long; left open.")
 
     asked = asks.rows(_servers())
     withheld = tools.withheld_rows() if tools is not None else []
-    written = await write_under_lock(
-        db_session_factory,
-        report_uuid,
-        lambda stored, column: disclosed_enrichment(
-            enrichment_laid_over(stored, updated), column, asked, withheld=withheld
+    # The answers are paid for: a shutdown waits for them to be stored, and a
+    # database that cannot be reached is waited for.
+    waiting = StoreWait()
+    written = await through_a_shutdown(
+        write_under_lock(
+            db_session_factory,
+            report_uuid,
+            lambda stored, column: disclosed_enrichment(
+                enrichment_laid_over(stored, updated), column, asked, withheld=withheld
+            ),
+            waiting=waiting,
         ),
+        grace=ENRICH_STORE_GRACE,
+        waiting=waiting,
+        what=f"Storing the enrichment of report {report_uuid}",
     )
     if not written:
         # Superseded by a re-run while the lookups were in flight. The
@@ -568,14 +604,86 @@ async def enrich_threat_intel(
     return {"status": "ok", **delta}
 
 
+async def _keep_the_stopped(
+    db_session_factory: Any,
+    report_uuid: uuid.UUID,
+    *,
+    answered: dict[str, Any],
+    asked: list[dict[str, Any]],
+    withheld: list[dict[str, str]],
+) -> None:
+    """Store what an enrichment that stopped part-way had received, and what it asked.
+
+    ``answered`` is the payload the lookups write into as they answer. Raises
+    only the cancellation of a shutdown that would not wait any longer.
+    """
+    from malspark.analysis.disclosure import ENRICHMENT_STOPPED
+
+    waiting = StoreWait()
+    try:
+        await through_a_shutdown(
+            write_under_lock(
+                db_session_factory,
+                report_uuid,
+                lambda stored, column: disclosed_enrichment(
+                    enrichment_laid_over(stored, answered),
+                    column,
+                    asked,
+                    state=ENRICHMENT_STOPPED,
+                    withheld=withheld,
+                ),
+                kind="enrichment_stopped",
+                waiting=waiting,
+            ),
+            grace=ENRICH_STORE_GRACE,
+            waiting=waiting,
+            what=f"Storing the stopped enrichment of report {report_uuid}",
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("enrich: what the stopped job received was not stored (%s).", exc)
+
+
 async def write_under_lock(
     db_session_factory: Any,
     report_uuid: uuid.UUID,
     change: Any,
     *,
     kind: str = "enrichment",
+    waiting: StoreWait | None = None,
 ) -> bool:
     """Re-read the report row under a row lock, apply ``change``, write it. ``False`` if gone.
+
+    With ``waiting`` a database that cannot be reached is waited for and the
+    whole of it done again on a new session, unless the attempt whose answer
+    was lost is what the row now holds (``store_through_an_outage``).
+    """
+    written: list[Any] = []
+
+    async def _landed() -> bool | None:
+        if not written:
+            return None
+        async with db_session_factory() as db:
+            report = await db.get(AnalysisReport, report_uuid)
+            await db.commit()
+        return True if report is not None and report.malware_report == written[-1] else None
+
+    return await store_through_an_outage(
+        lambda: _write_once(db_session_factory, report_uuid, change, kind=kind, written=written),
+        _landed,
+        what=f"Storing the {kind.replace('_', ' ')} of report {report_uuid}",
+        waiting=StoreWait(0.0) if waiting is None else waiting,
+    )
+
+
+async def _write_once(
+    db_session_factory: Any,
+    report_uuid: uuid.UUID,
+    change: Any,
+    *,
+    kind: str,
+    written: list[Any],
+) -> bool:
+    """One attempt of :func:`write_under_lock`; the payload is added to ``written`` first.
 
     ``change(stored_payload, run_summary)`` answers the payload and the run
     summary to write (``None`` leaves the summary as it is). Read and written
@@ -662,6 +770,8 @@ async def write_under_lock(
                 details={"report_id": str(report_uuid), "amendment": record},
                 key=key,
             )
+        # As the column hands it back: what a lost commit is looked for by.
+        written.append(json.loads(json.dumps(payload, default=str)))
         await db.commit()
     return True
 
@@ -931,7 +1041,14 @@ async def enrich_startup(ctx: dict) -> None:
         logger.critical(str(exc))
         raise
 
-    engine = create_async_engine(settings.database_url, pool_size=5, max_overflow=10)
+    engine = create_async_engine(
+        settings.database_url,
+        pool_size=5,
+        max_overflow=10,
+        # A connection the server closed while it sat in the pool is replaced
+        # before a statement is sent on it.
+        pool_pre_ping=True,
+    )
     ctx["db_session"] = async_sessionmaker(engine, expire_on_commit=False)
     ctx["redis"] = aioredis.from_url(settings.redis_url)
     # Which queue this process reads. The task asks, because the same task runs
@@ -945,10 +1062,11 @@ async def enrich_startup(ctx: dict) -> None:
 
 
 async def enrich_shutdown(ctx: dict) -> None:
-    """Called when the enrichment worker shuts down."""
+    """Called when the enrichment worker shuts down; each step bounded, as compose's grace is."""
     redis_conn: aioredis.Redis | None = ctx.get("redis")
     if redis_conn:
-        await redis_conn.aclose()
+        with suppress(TimeoutError):
+            await asyncio.wait_for(redis_conn.aclose(), timeout=ENRICH_CLOSE_GRACE)
 
     # An amendment's anchor write finishes, bounded, before its engine goes.
     from app.services import audit_anchor
@@ -959,7 +1077,8 @@ async def enrich_shutdown(ctx: dict) -> None:
     if db_session:
         engine = db_session.kw.get("bind")
         if engine:
-            await engine.dispose()
+            with suppress(TimeoutError):
+                await asyncio.wait_for(engine.dispose(), timeout=ENRICH_CLOSE_GRACE)
 
     logger.info(
         "Enrichment worker shutdown complete",

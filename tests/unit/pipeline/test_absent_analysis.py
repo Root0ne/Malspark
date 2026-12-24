@@ -203,12 +203,15 @@ class TestTheWorkerFailsSuchAJob:
 
         from app.worker import analysis_worker
 
-        source = inspect.getsource(analysis_worker.run_analysis)
+        source = inspect.getsource(analysis_worker._store_the_finished_run)
         raised = source.index("raise AbsentAnalysisError")
 
-        assert raised < source.index("await _store_the_report("), "no report is stored first"
+        # The transaction that stores the report and completes the job.
+        assert raised < source.index("_store_the_completion,"), "no report is stored first"
         assert raised < source.index('"phase_change", {"phase": "reporting"}')
-        assert raised < source.index('status="completed"')
+        stored = inspect.getsource(analysis_worker._store_the_completion)
+        assert "await _store_the_report(" in stored and 'status="completed"' in stored
+        assert "_store_the_completion" not in inspect.getsource(analysis_worker.run_analysis)
 
     def test_the_failure_path_writes_the_reason_to_the_job_row(self) -> None:
         """Through a session of its own, and as a reason rather than a message.
@@ -224,13 +227,13 @@ class TestTheWorkerFailsSuchAJob:
         from app.worker import analysis_worker
 
         source = inspect.getsource(analysis_worker.run_analysis)
-        handler = source[source.index("\n    except Exception as exc:") :]
+        caught = source[source.index("\n    except Exception as exc:") :].split("finally:")[0]
+        assert "_end_the_failed_run(run, exc)" in caught
+        handler = inspect.getsource(analysis_worker._end_the_failed_run)
 
         assert "failure_reason(" in handler, "the row carries a reason, not a message"
         assert "mark_job_failed(" in handler, "and it is written on a session of its own"
-        assert "db." not in handler.split("finally:")[0], (
-            "the failure path must not reach for the run's own session"
-        )
+        assert "db." not in handler, "the failure path must not reach for the run's own session"
 
     def test_the_reason_carries_the_class_and_the_id_and_nothing_else(self) -> None:
         from app.worker.analysis_worker import AbsentAnalysisError, failure_reason

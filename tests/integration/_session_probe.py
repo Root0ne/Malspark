@@ -20,6 +20,14 @@ from typing import Any
 from unittest.mock import MagicMock
 
 
+class ReachableStore:
+    """The object store's client for a run whose sample is there: it writes the bytes asked for."""
+
+    def fget_object(self, bucket: str, object_name: str, file_path: str) -> None:
+        with open(file_path, "wb") as out:
+            out.write(b"MZfakebinary")
+
+
 class Recorded:
     """What one tracked session did, in the order it did it."""
 

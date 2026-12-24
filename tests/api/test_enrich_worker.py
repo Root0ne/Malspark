@@ -314,9 +314,10 @@ class TestEnrichWorkerSessionLifetime:
 
         assert result["status"] == "ok"
         assert open_during_lookups == [0]
-        # Three short ones: the payload read, the enriched write, and the row
-        # the completion event is stored as. None of them spans the lookups.
-        assert len(sessions) == 3
+        # Four short ones: the payload read, the enriched write, the highest
+        # number the job's feed holds, and the row the completion event is
+        # stored as. None of them spans the lookups.
+        assert len(sessions) == 4
         assert open_sessions == []
 
 
@@ -567,7 +568,6 @@ class TestTheMemoryStoreReadsOneSetOfSettings:
             def __init__(self, **kwargs: Any) -> None:
                 built.update(kwargs)
 
-        enrich_worker._memory_store_built = False
         enrich_worker._memory_store = None
         with (
             patch(
@@ -577,7 +577,6 @@ class TestTheMemoryStoreReadsOneSetOfSettings:
             patch("malspark.memory.qdrant_store.QdrantStore", _Store),
         ):
             asyncio.run(enrich_worker._get_memory_store())
-        enrich_worker._memory_store_built = False
         enrich_worker._memory_store = None
         return built
 
@@ -628,6 +627,7 @@ class TestTheNumberingContinuesFromTheTable:
         redis.exists = AsyncMock(side_effect=_exists)
         redis.set = AsyncMock(side_effect=_set)
         redis.incr = AsyncMock(side_effect=_incr)
+        redis.get = AsyncMock(side_effect=lambda key: counter.get(key))
         return redis
 
     @staticmethod
@@ -732,19 +732,19 @@ class TestTheNumberingContinuesFromTheTable:
 
     @pytest.mark.asyncio
     async def test_a_live_run_keeps_its_own_counter(self) -> None:
-        """The seeding is ``NX`` and only when Redis holds nothing at all."""
+        """A counter ahead of the table is a live run's and is left as it is."""
         from app.worker.analysis_worker import _seq_key, seed_seq_from_the_table
 
         job_id = str(uuid.uuid4())
-        counter = {_seq_key(job_id): 12}
+        counter = {_seq_key(job_id): 70}
         redis = self._redis(counter)
         added: list[Any] = []
 
-        seeded = await seed_seq_from_the_table(redis, self._sessions(70, added), job_id)
+        highest = await seed_seq_from_the_table(redis, self._sessions(12, added), job_id)
 
-        assert seeded is None, "a run in flight is not renumbered"
-        assert counter[_seq_key(job_id)] == 12
-        redis.set.assert_not_awaited()
+        assert highest == 12, "what the table holds, which the publisher keeps as its floor"
+        assert counter[_seq_key(job_id)] == 70, "a run in flight is not renumbered"
+        redis.incrby.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_a_job_with_no_stored_events_is_left_at_the_start(self) -> None:

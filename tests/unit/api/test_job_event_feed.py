@@ -237,11 +237,11 @@ class TestALatePublisherContinuesTheNumbering:
         assert len(session.statements) == 1, "the highest stored number is asked for once"
 
     def test_a_run_in_flight_is_never_renumbered(self) -> None:
-        """The seed is ``NX`` and only for a counter Redis does not hold."""
-        session = _Session(highest_seq=70)
+        """A counter ahead of the table is a live run's, and is counted on from."""
+        session = _Session(highest_seq=4)
         redis_conn = _FakeRedis()
         job_id = str(uuid.uuid4())
-        redis_conn.counters[f"analysis:{job_id}:seq"] = 4
+        redis_conn.counters[f"analysis:{job_id}:seq"] = 70
 
         async def run() -> None:
             _start_event_feed(job_id, _factory(session))
@@ -249,7 +249,7 @@ class TestALatePublisherContinuesTheNumbering:
             await stop_feed(job_id)
 
         asyncio.run(run())
-        assert [row.seq for row in session.added] == [5]
+        assert [row.seq for row in session.added] == [71]
 
     def test_a_publish_with_no_feed_asks_the_table_nothing(self) -> None:
         """Without a row being written there is nothing to collide with."""
@@ -424,6 +424,53 @@ class TestIncrementalPersistence:
             await buffer.flush()
 
         asyncio.run(run())
+
+    def test_a_database_that_does_not_answer_holds_up_one_event_and_not_the_next(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from app.worker import lasting_store
+
+        monkeypatch.setattr(lasting_store, "STORE_ATTEMPT_SECONDS", 0.6)
+        asked: list[int] = []
+
+        class _Silent(_Session):
+            async def commit(self) -> None:
+                asked.append(1)
+                await asyncio.sleep(3600)
+
+        buffer = _JobEventBuffer(str(uuid.uuid4()), _factory(_Silent()))
+        # A real cut-off outlasts the interval between two writes.
+        monkeypatch.setattr(buffer, "SECONDS", 0.5)
+        buffer._last_flush -= buffer.SECONDS
+
+        async def run() -> None:
+            for seq in (1, 2, 3):
+                await buffer.add(seq, "agent_message", {}, "2026-09-25T00:00:00+00:00")
+
+        asyncio.run(asyncio.wait_for(run(), 30))
+        assert len(asked) == 1
+
+    def test_the_last_write_is_held_to_the_grace_of_a_shutdown(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from app.worker import analysis_worker
+
+        monkeypatch.setattr(analysis_worker, "STOP_KEEP_GRACE", 0.05)
+
+        class _Silent(_Session):
+            async def commit(self) -> None:
+                await asyncio.sleep(3600)
+
+        job_id = str(uuid.uuid4())
+        _start_event_feed(job_id, _factory(_Silent()))
+
+        async def run() -> None:
+            await analysis_worker._EVENT_BUFFERS[job_id].add(
+                1, "completed", {}, "2026-09-25T00:00:00+00:00"
+            )
+            await stop_feed(job_id)
+
+        asyncio.run(asyncio.wait_for(run(), 20))
 
     def test_a_run_with_no_feed_registered_still_publishes(self) -> None:
         redis_conn = _FakeRedis()

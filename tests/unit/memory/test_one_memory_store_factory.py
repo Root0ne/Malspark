@@ -322,7 +322,6 @@ class TestTheEnrichWorkerReadsTheConfiguredBackend:
     def _built(settings: Any) -> Any:
         from app.worker import enrich_worker
 
-        enrich_worker._memory_store_built = False
         enrich_worker._memory_store = None
         try:
             with patch(
@@ -331,7 +330,6 @@ class TestTheEnrichWorkerReadsTheConfiguredBackend:
             ):
                 return asyncio.run(enrich_worker._get_memory_store())
         finally:
-            enrich_worker._memory_store_built = False
             enrich_worker._memory_store = None
 
     def test_the_in_process_backend_never_dials_qdrant(self) -> None:

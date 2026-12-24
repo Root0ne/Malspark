@@ -252,7 +252,9 @@ async def test_a_clean_database_writes_nothing() -> None:
 
 
 @pytest.mark.asyncio
-async def test_the_first_pass_waits_and_then_the_loop_runs_on_a_clock() -> None:
+async def test_the_first_pass_waits_and_then_the_loop_runs_on_a_clock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Not at the instant of startup, and not only once.
 
     The delays are the loop's arguments here so the test can watch it turn;
@@ -265,6 +267,8 @@ async def test_the_first_pass_waits_and_then_the_loop_runs_on_a_clock() -> None:
 
     from app.worker import analysis_worker as worker_module
 
+    # The copies' sweep reads the disk in the same pass: the clock is what this times.
+    monkeypatch.setattr(worker_module, "_sweep_dead_copies", AsyncMock())
     original = worker_module._sweep_orphan_jobs
     worker_module._sweep_orphan_jobs = _sweep  # type: ignore[assignment]
     try:

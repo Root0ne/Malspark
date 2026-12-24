@@ -19,7 +19,7 @@ import pytest
 import pytest_asyncio
 
 from app.worker.analysis_worker import WorkerSettings, run_analysis
-from tests.integration._session_probe import updates_in
+from tests.integration._session_probe import ReachableStore, updates_in
 
 
 def _dsn(scheme: str, userinfo: str, rest: str) -> str:
@@ -56,18 +56,18 @@ def _isolated_runtime_settings(monkeypatch: pytest.MonkeyPatch):
 
 
 @pytest.fixture(autouse=True)
-def _no_object_store(monkeypatch: pytest.MonkeyPatch):
-    """The object store is out of reach here unless a test brings its own.
+def _object_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """An object store that has the sample, and private directories of this test's own.
 
     These tests are about the job's lifecycle, not its bytes. Left to the
-    host, the download succeeds on a developer machine and fails in CI, which
-    makes every run take a different path through the worker and writes sample
-    copies into whatever ``UPLOAD_TEMP_DIR`` points at. Refusing the
-    connection is the shape CI exercises, and the two tests that need the
-    bytes patch ``minio.Minio`` themselves, which wins while their block is
-    open.
+    host, the download succeeds on a developer machine and fails the job in
+    CI, and writes sample copies into whatever ``UPLOAD_TEMP_DIR`` points at.
+    A test with a store or directories of its own patches them itself, which
+    wins while its block is open.
     """
-    with patch("minio.Minio", side_effect=ConnectionError("no object store here")):
+    monkeypatch.setenv("UPLOAD_TEMP_DIR", str(tmp_path / "tmp"))
+    monkeypatch.setenv("SAMPLES_DIR", str(tmp_path / "samples"))
+    with patch("minio.Minio", return_value=ReachableStore()):
         yield
 
 
@@ -1298,7 +1298,7 @@ def test_worker_settings_sanity() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_upload_temp_dir_resolves_to_absolute_path() -> None:
+def test_upload_temp_dir_resolves_to_absolute_path(monkeypatch: pytest.MonkeyPatch) -> None:
     """Regression: the original Wave 9 ERGO-06 commit set
     ``APISettings.upload_temp_dir = "data/uploads/.tmp"`` (relative) and
     consumers (API startup, sample upload endpoint, worker MinIO download)
@@ -1318,6 +1318,7 @@ def test_upload_temp_dir_resolves_to_absolute_path() -> None:
 
     # Default settings value is "data/uploads/.tmp" — explicitly relative
     # for repo-portability across operator machines.
+    monkeypatch.delenv("UPLOAD_TEMP_DIR")
     settings = APISettings()
     assert not Path(settings.upload_temp_dir).is_absolute()
 

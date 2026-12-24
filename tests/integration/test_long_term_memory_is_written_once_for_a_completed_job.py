@@ -26,7 +26,7 @@ from tests.integration.test_worker_job_lifecycle import (  # noqa: F401 — fixt
     _isolated_runtime_settings,
     _make_job,
     _make_sample,
-    _no_object_store,
+    _object_store,
     mock_ctx,
     mock_db_session,
 )
