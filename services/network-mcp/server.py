@@ -259,9 +259,12 @@ def read_pcap_summary(pcap_path: str, packet_limit: int | None = None, offset: i
         start = max(0, int(offset or 0))
         output: list[str] = []
         index = 0
+        unread = 0
 
         def _visit(pkt: Packet) -> None:
-            nonlocal index
+            nonlocal index, unread
+            if index >= start and pkt.ip_dst is None and not pkt.no_ip:
+                unread += 1
             if index >= start and pkt.ip_dst is not None:
                 proto = "Unknown"
                 if pkt.tcp is not None:
@@ -283,7 +286,11 @@ def read_pcap_summary(pcap_path: str, packet_limit: int | None = None, offset: i
             # The count above is of what could be read; the statement says what could not.
             head += f" ({read.statement()})"
         head += "."
-        return "\n".join([head, *output]) if output else f"{head} No IP packets in them."
+        if unread:
+            head += f" {unread} of them gave no IP address that could be read."
+        if output or unread:
+            return "\n".join([head, *output])
+        return f"{head} No IP packets in them."
     except Exception as e:  # noqa: BLE001 - a tool server answers, it does not raise
         return _text_error(code_for_exception(e), f"{type(e).__name__}: {e}", "read_pcap_summary")
 

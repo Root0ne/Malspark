@@ -17,6 +17,9 @@ from pathlib import Path
 from typing import Any
 
 from malspark.extractors.sample_identity import (
+    MACHO_FAT64_MAGIC,
+    MACHO_FAT_MAGICS,
+    MACHO_THIN_MAGICS,
     _extract_signing,
     _guess_mime,
     _safe_imphash,
@@ -40,14 +43,6 @@ _APK_SCHEME_IDS: dict[int, str] = {
     0x1B93AD61: "v3.1",
 }
 
-_MACHO_THIN_MAGICS = (
-    b"\xfe\xed\xfa\xce",
-    b"\xce\xfa\xed\xfe",
-    b"\xfe\xed\xfa\xcf",
-    b"\xcf\xfa\xed\xfe",
-)
-_MACHO_FAT_MAGIC = b"\xca\xfe\xba\xbe"
-_MACHO_FAT64_MAGIC = b"\xca\xfe\xba\xbf"
 # LC_CODE_SIGNATURE. The presence of the load command is the fact this tool
 # reports; validating the blob is a different job and needs the whole chain.
 _LC_CODE_SIGNATURE = 0x1D
@@ -150,7 +145,7 @@ def _routed_scheme(file_type: str | None, target: Path, blob: bytes) -> tuple[st
         return routed, _SIGNING_SCHEMES.get(routed)
     if blob[:2] == b"MZ":
         return "pe", "authenticode"
-    if blob[:4] in (*_MACHO_THIN_MAGICS, _MACHO_FAT_MAGIC, _MACHO_FAT64_MAGIC):
+    if blob[:4] in MACHO_THIN_MAGICS or blob[:4] in MACHO_FAT_MAGICS:
         return "mach-o", "macho"
     if _looks_like_an_apk(target):
         return "apk", "apk"
@@ -285,7 +280,7 @@ def _macho_signing(blob: bytes) -> dict[str, Any]:
     header could not be walked whole: a header this tool did not read is not
     reported unsigned. A fat binary also lists each slice's answer.
     """
-    if blob[:4] in (_MACHO_FAT_MAGIC, _MACHO_FAT64_MAGIC):
+    if blob[:4] in MACHO_FAT_MAGICS:
         return _fat_macho_signing(blob)
     return _thin_macho_signing(blob, 0, len(blob))
 
@@ -299,7 +294,7 @@ def _fat_macho_signing(blob: bytes) -> dict[str, Any]:
     held inside its own slice (``_thin_macho_signing``), so the bytes walked
     over all slices are at most the file's size.
     """
-    wide = blob[:4] == _MACHO_FAT64_MAGIC
+    wide = blob[:4] == MACHO_FAT64_MAGIC
     entry, layout = (32, ">iiQQI") if wide else (20, ">iiIII")
     if len(blob) < 8:
         return _not_a_fat_header("the header is cut short")
@@ -361,7 +356,7 @@ def _thin_macho_signing(blob: bytes, start: int, end: int) -> dict[str, Any]:
     stops it, and that is stated with ``present: None``.
     """
     magic = blob[start : start + 4]
-    if magic not in _MACHO_THIN_MAGICS:
+    if magic not in MACHO_THIN_MAGICS:
         return {"present": None, "reason": "no thin Mach-O header at this offset"}
     little = magic in (b"\xce\xfa\xed\xfe", b"\xcf\xfa\xed\xfe")
     sixty_four = magic in (b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe")

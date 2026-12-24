@@ -1466,7 +1466,7 @@ def _inside(found: Found, extents: Sequence[tuple[int, int]]) -> Found:
 
 @dataclass(frozen=True)
 class Region:
-    """A named range of a file: a format's header, one of its sections, or its overlay."""
+    """A named range of a file: its header, a section, its certificate table or its overlay."""
 
     name: str
     start: int
@@ -1477,7 +1477,8 @@ def file_regions(header: Mapping[str, Any] | None) -> tuple[list[Region], int]:
     """The ranges a format answer places in the file, and how many sections it could not place.
 
     Read from the answer's ``sections`` (each ``name``, ``raw_offset`` and
-    ``raw_size``) and its ``overlay`` (``present`` and ``offset``). A section's
+    ``raw_size``), its ``certificate_table`` (``offset`` and ``size``) and its
+    ``overlay`` (``present`` and ``offset``). A section's
     name is the file's own bytes, so it is held escaped and quoted. A section
     with no stated file offset (an ELF answer's rows) is not a section this
     reads; one whose offset or size cannot be read is counted.
@@ -1503,6 +1504,13 @@ def file_regions(header: Mapping[str, Any] | None) -> tuple[list[Region], int]:
         regions.append(Region(f'section "{name}"', start, start + size))
     if starts:
         regions.insert(0, Region("header", 0, min(starts)))
+    table = header.get("certificate_table")
+    if isinstance(table, Mapping):
+        try:
+            start = int(table.get("offset") or 0)
+            regions.append(Region("certificate table", start, start + int(table.get("size") or 0)))
+        except (TypeError, ValueError):
+            unplaced += 1
     overlay = header.get("overlay")
     if isinstance(overlay, Mapping) and overlay.get("present"):
         try:

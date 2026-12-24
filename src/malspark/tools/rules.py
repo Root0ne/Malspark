@@ -48,6 +48,11 @@ DEFAULT_CAPA_SIGNATURES = "data/capa-signatures"
 # tool's answer.
 _MAX_MATCH_BYTES = 64
 
+# How many places a rule's row lists one of its strings at. A short string can
+# stand in a file a hundred thousand times; the first places say where to look,
+# and ``strings_cut`` says how many there are.
+MATCHES_PER_STRING = 64
+
 _CACHE_LOCK = threading.Lock()
 
 
@@ -363,8 +368,12 @@ def _yara_native_matches(layer: Any, hits: Any) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for hit in hits:
         strings: list[dict[str, Any]] = []
+        cut: list[dict[str, Any]] = []
         for string_match in hit.strings:
-            for instance in getattr(string_match, "instances", []) or []:
+            instances = getattr(string_match, "instances", []) or []
+            if len(instances) > MATCHES_PER_STRING:
+                cut.append(_places_cut(str(string_match.identifier), len(instances)))
+            for instance in instances[:MATCHES_PER_STRING]:
                 blob = bytes(getattr(instance, "matched_data", b"") or b"")
                 strings.append(
                     {
@@ -383,9 +392,15 @@ def _yara_native_matches(layer: Any, hits: Any) -> list[dict[str, Any]]:
                 "tags": [str(t) for t in (getattr(hit, "tags", []) or [])],
                 "meta": {str(k): v for k, v in (getattr(hit, "meta", {}) or {}).items()},
                 "strings": strings,
+                **({"strings_cut": cut} if cut else {}),
             }
         )
     return rows
+
+
+def _places_cut(identifier: str, total: int) -> dict[str, Any]:
+    """What a rule's row says of a string found in more places than it lists."""
+    return {"identifier": identifier, "listed": MATCHES_PER_STRING, "total": total}
 
 
 def _identifier_for(rule: Any, pattern: str) -> str:
@@ -408,6 +423,8 @@ def _yara_regex_matches(layer: Any, data: bytes) -> list[dict[str, Any]]:
     the bytes exactly. A replacement character used to stand for one or more
     bytes, and the offsets were character indices that drifted from the file.
     """
+    from malspark.analysis.yara_layer import literal_expression
+
     decoded = data.decode("utf-8", errors="surrogateescape")
     rows: list[dict[str, Any]] = []
     for rule in getattr(layer, "_rules", []) or []:
@@ -418,23 +435,31 @@ def _yara_regex_matches(layer: Any, data: bytes) -> list[dict[str, Any]]:
         # function adds is where each of them was found.
         fired = layer.literal_matches(rule, decoded)
         strings: list[dict[str, Any]] = []
+        cut: list[dict[str, Any]] = []
         for pattern in fired:
+            identifier = f"${_identifier_for(rule, pattern)}"
+            found = 0
             # The byte offset is carried from match to match, so each match
             # encodes only the text since the one before it.
             chars = 0
             at = 0
-            for match in re.finditer(re.escape(pattern), decoded, re.IGNORECASE):
+            for match in re.finditer(literal_expression(pattern), decoded, re.IGNORECASE):
+                found += 1
+                if found > MATCHES_PER_STRING:
+                    continue
                 at += len(decoded[chars : match.start()].encode("utf-8", "surrogateescape"))
                 chars = match.start()
                 raw = match.group().encode("utf-8", "surrogateescape")
                 strings.append(
                     {
                         "offset": at,
-                        "identifier": f"${_identifier_for(rule, pattern)}",
+                        "identifier": identifier,
                         "data_hex": raw[:_MAX_MATCH_BYTES].hex(),
                         "length": len(raw),
                     }
                 )
+            if found > MATCHES_PER_STRING:
+                cut.append(_places_cut(identifier, found))
         if not strings:
             continue
         rows.append(
@@ -447,6 +472,7 @@ def _yara_regex_matches(layer: Any, data: bytes) -> list[dict[str, Any]]:
                     "description": getattr(rule, "description", ""),
                 },
                 "strings": strings,
+                **({"strings_cut": cut} if cut else {}),
             }
         )
     return rows
@@ -511,8 +537,12 @@ def _sigma_result(layer: Any, scan: Any) -> dict[str, Any]:
 
     A rule the corpus carries that raises while being evaluated (a value whose
     regex does not compile, a condition pySigma cannot parse) is skipped and
-    counted, and the scan continues with the rest of the corpus.
+    counted, and the scan continues with the rest of the corpus. It and every
+    other rule left undecided by something the engine does not evaluate are
+    named under ``not_evaluated`` (:func:`_not_evaluated`).
     """
+    from malspark.analysis.sigma_layer import NOT_EVALUATED
+
     rows: list[dict[str, Any]] = []
     for _position, rule, matched in scan.hits:
         logsource = rule.logsource
@@ -541,7 +571,38 @@ def _sigma_result(layer: Any, scan: Any) -> dict[str, Any]:
         "rule_count": int(getattr(layer, "rule_count", 0)),
         "rule_errors": scan.rule_errors,
     }
+    if scan.not_evaluated:
+        result["not_evaluated"] = {
+            "note": NOT_EVALUATED,
+            "rules": len(scan.not_evaluated),
+            "rows": _not_evaluated(scan.not_evaluated),
+        }
+    unread = getattr(layer, "files_not_loaded", None)
+    if unread:
+        result["files_not_loaded"] = list(unread)
     return result
+
+
+# How many titles one row of ``not_evaluated`` names; the rest are counted.
+_TITLES_NAMED = 20
+
+
+def _not_evaluated(left: list[tuple[Any, tuple[str, ...]]]) -> list[dict[str, Any]]:
+    """The rules a scan could not evaluate, by why: how many, and their titles."""
+    by_why: dict[str, list[str]] = {}
+    for rule, why in left:
+        by_why.setdefault("; ".join(why), []).append(str(getattr(rule, "title", "") or "untitled"))
+    rows: list[dict[str, Any]] = []
+    for why_said, titles in sorted(by_why.items(), key=lambda item: (-len(item[1]), item[0])):
+        row: dict[str, Any] = {
+            "why": why_said,
+            "rules": len(titles),
+            "titles": titles[:_TITLES_NAMED],
+        }
+        if len(titles) > _TITLES_NAMED:
+            row["titles_left_out"] = len(titles) - _TITLES_NAMED
+        rows.append(row)
+    return rows
 
 
 def sandbox_events(report: dict[str, Any] | None) -> list[dict[str, str]]:
@@ -581,7 +642,8 @@ def sigma_match_sandbox(report: dict[str, Any] | None, ruleset: str = "default")
     rules that did not fire ended unknown on each and the fields that made
     them so (a field not collected, or ``"<field> path"`` where the image has
     no path); ``no_events_of`` counts, per logsource the report holds no
-    events of, the rules not run.
+    events of, the rules not run; ``not_evaluated`` names the rules this engine
+    could not evaluate at all, by why.
     """
     from malspark.analysis.sigma_layer import NOT_EVALUABLE, read_sandbox_events
 

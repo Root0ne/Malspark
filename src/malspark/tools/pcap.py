@@ -21,7 +21,9 @@ def pcap_summary(path: str, packet_limit: Any = None) -> dict[str, Any]:
     answer says how many packets were read and how many the capture holds —
     a head of a capture read as the whole of it is how a beacon disappears.
     The facts (``protocols``, ``conversations``, ``sni``, ``beacons``) are
-    what the triage pack renders its line from.
+    what the triage pack renders its line from. An answer with no packet says
+    under ``unread`` why none was read, unless the capture was read whole and
+    holds none.
     """
     target = Path(path)
     if not target.is_file():
@@ -36,13 +38,16 @@ def pcap_summary(path: str, packet_limit: Any = None) -> dict[str, Any]:
             "tool": "pcap_summary",
         }
     if not facts or not facts.get("packets_read"):
-        from malspark.analysis.pcap_summary import asked_limit
+        from malspark.analysis.pcap_summary import CaptureRead, asked_limit
 
+        read = CaptureRead.from_fields(facts) if facts else None
+        why = "the file could not be read as a capture" if read is None else read.statement()
         return {
             "summary": "",
             "empty": True,
             "packets_read": 0,
             "packets_in_capture": int((facts or {}).get("packets_in_capture") or 0),
             "packet_limit": asked_limit(packet_limit),
+            **({} if read is not None and read.whole else {"unread": why}),
         }
     return {"summary": summary_text(facts), "empty": False, **facts}

@@ -203,10 +203,15 @@ def test_the_container_reason_and_the_pack_route_to_the_same_tool() -> None:
     container reason and the pack's shipped format steps (``core.pack_steps``,
     each with the routed formats it reads) say which tool the pack actually
     calls. A format added to one and forgotten in the other makes the report
-    state something about the run that did not happen.
+    state something about the run that did not happen. The formats no shipped
+    reader opens have no step: the first table alone names them, for the reader
+    an operator may add.
     """
     from malspark.core.pack_steps import default_steps
-    from malspark.extractors.sample_identity import _FORMAT_TOOL_FOR
+    from malspark.extractors.sample_identity import (
+        _FORMAT_TOOL_FOR,
+        UNLISTED_ARCHIVE_FILE_TYPES,
+    )
     from malspark.pipeline.triage_pack import _FORMAT_CALLS
 
     routed = {
@@ -215,4 +220,6 @@ def test_the_container_reason_and_the_pack_route_to_the_same_tool() -> None:
         if step.id in _FORMAT_CALLS
         for file_type in step.formats
     }
-    assert _FORMAT_TOOL_FOR == routed
+    unread = {"dex": "apk_info", **dict.fromkeys(UNLISTED_ARCHIVE_FILE_TYPES, "archive_list")}
+    assert not unread.keys() & routed.keys()
+    assert _FORMAT_TOOL_FOR == {**routed, **unread}

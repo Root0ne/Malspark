@@ -114,15 +114,17 @@ _MAGIC_PREFIXES: tuple[tuple[bytes, str], ...] = (
 )
 
 # Mach-O thin headers: 32/64-bit, big- and little-endian.
-_MACHO_THIN_MAGICS: frozenset[bytes] = frozenset(
+MACHO_THIN_MAGICS: frozenset[bytes] = frozenset(
     {b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe", b"\xcf\xfa\xed\xfe"}
 )
 
 # A Mach-O fat binary and a Java class file share the 0xCAFEBABE magic. The
 # next four bytes tell them apart: a fat header counts its architectures (a
 # handful), a class file carries its minor/major version, which as a 32-bit
-# big-endian integer is at least 45.
-_MACHO_FAT_MAGIC = b"\xca\xfe\xba\xbe"
+# big-endian integer is at least 45. The form with 64-bit slice offsets has a
+# magic of its own.
+MACHO_FAT64_MAGIC = b"\xca\xfe\xba\xbf"
+MACHO_FAT_MAGICS: frozenset[bytes] = frozenset({b"\xca\xfe\xba\xbe", MACHO_FAT64_MAGIC})
 _MACHO_FAT_MAX_ARCHS = 16
 
 # A Windows shortcut: the 76-byte header length followed by the LNK class id.
@@ -211,6 +213,8 @@ _ZIP_SIGNATURE_ENTRIES: tuple[tuple[str, str], ...] = (
 
 # Every container format, grouped under the one word an operator routes on.
 ARCHIVE_FILE_TYPES: frozenset[str] = frozenset({"zip", "7z", "rar", "gz", "bz2", "xz", "iso"})
+# The archives of that group ``archive_list`` has no reader for.
+UNLISTED_ARCHIVE_FILE_TYPES: frozenset[str] = frozenset({"rar", "iso"})
 DOCUMENT_FILE_TYPES: frozenset[str] = frozenset({"ole2", "ooxml", "pdf"})
 # Formats routed by name that no shipped reader opens, each carrying files of
 # its own (a disk image, a virtual disk, a compiled help file) or a document
@@ -422,9 +426,9 @@ def _detect_file_type(path: Path, blob: bytes) -> str:
     """
     if len(blob) >= 4:
         head4 = blob[:4]
-        if head4 in _MACHO_THIN_MAGICS:
+        if head4 in MACHO_THIN_MAGICS:
             return "mach-o"
-        if head4 == _MACHO_FAT_MAGIC and len(blob) >= 8:
+        if head4 in MACHO_FAT_MAGICS and len(blob) >= 8:
             nfat = int.from_bytes(blob[4:8], "big")
             if 1 <= nfat <= _MACHO_FAT_MAX_ARCHS:
                 return "mach-o"
@@ -569,7 +573,9 @@ _UNPARSED_CONTAINER_TYPES: dict[str, str] = {
 # under. An APK, a JAR and a macro document are all zips, so more than one of
 # these can be called on the same file — but only the routed type's own tool
 # answers the question this module asks. Listing an Android package's zip
-# members is not reading its manifest, its permissions or its components.
+# members is not reading its manifest, its permissions or its components. A
+# format no shipped reader opens (a bare dex, a RAR, a disc image) stands here
+# with the tool whose kind an operator's reader of it declares.
 _FORMAT_TOOL_FOR: dict[str, str] = {
     "pe": "pe_info",
     "elf": "elf_info",
@@ -735,7 +741,7 @@ def _detect_language_or_compiler(blob: bytes | None) -> str | None:
     # Scored signature table. Replaces the six literal checks below, which
     # covered four languages and answered "Rust" to any binary containing the
     # string "rustc" — including, for instance, a scanner carrying Rust
-    # signatures. Scoring makes a single suggestive marker insufficient.
+    # signatures. One marker, however strong, names nothing by itself.
     catalog_available, scored = _score_language_signatures(blob)
     if scored:
         return scored
@@ -750,9 +756,8 @@ def _detect_language_or_compiler(blob: bytes | None) -> str | None:
 
     # Legacy literal fallbacks — only when there is no catalog to have an
     # opinion. "The catalog scored nothing" is a decision, not a gap, and
-    # falling through to a one-substring check would quietly undo the scoring:
-    # `rustc` alone scores 1 against a minimum of 3, and then the literal below
-    # would call it Rust anyway.
+    # falling through to a one-substring check would quietly undo it: `rustc`
+    # alone names nothing there, and the literal below would call it Rust anyway.
     if catalog_available:
         return None
 
@@ -781,8 +786,20 @@ def _score_language_signatures(blob: bytes) -> tuple[bool, str | None]:
     cruder literal checks.
 
     Strong markers are worth three, weak ones one, and a language must clear its
-    own ``min_score`` to be named. That threshold is the difference between
-    "this binary mentions Rust" and "this binary is Rust".
+    own ``min_score`` with at least two markers to be named: one string is found
+    in whatever quotes it, a runtime that loads another one on demand included.
+    That is the difference between "this binary mentions Rust" and "this binary
+    is Rust". A marker inside another one found is the same string, not a second.
+
+    ``alone`` names a marker that is a format's own stamp and not a text a
+    program quotes (a build id with the quote that opens it): one is enough.
+    Every marker is searched in its UTF-16LE form too, where a Windows program
+    keeps its text, but for a row that states a ``pe_directory``: a C runtime
+    linked into a native program holds the .NET runtime's names in that form.
+
+    A row that states a ``pe_directory`` names the data directory a PE of that
+    language always has, and a PE that has it is that language whatever strings
+    it holds.
 
     Scans a bounded prefix rather than the whole file: toolchain markers live in
     the runtime stub and the metadata, both near the front, and scanning a
@@ -816,20 +833,63 @@ def _score_language_signatures(blob: bytes) -> tuple[bool, str | None]:
         name = row.get("name")
         if not isinstance(name, str) or not name:
             continue
+        directory = row.get("pe_directory")
+        if isinstance(directory, int) and _has_pe_directory(blob, directory):
+            return True, name
         strong = [s for s in (row.get("strong") or []) if isinstance(s, str)]
         weak = [s for s in (row.get("weak") or []) if isinstance(s, str)]
-        score = 3 * sum(1 for s in strong if s.encode("utf-8", errors="ignore") in window)
-        score += sum(1 for s in weak if s.encode("utf-8", errors="ignore") in window)
+        forms = ("utf-8",) if "pe_directory" in row else ("utf-8", "utf-16-le")
+        found = {s for s in (*strong, *weak) if _holds_text(window, s, forms)}
+        apart = {s for s in found if not any(s != other and s in other for other in found)}
+        stamped = any(
+            isinstance(s, str) and s and _holds_text(window, s, forms)
+            for s in row.get("alone") or []
+        )
+        score = 3 * sum(1 for s in strong if s in found) + sum(1 for s in weak if s in found)
         try:
             minimum = int(row.get("min_score", 3))
         except (TypeError, ValueError):
             minimum = 3
+        if stamped:
+            score = max(score, minimum)
         # Strictly greater: ties go to the earlier entry, which is why the
         # catalog is ordered most-specific first.
-        if score >= minimum and score > best_score:
+        if score >= minimum and (stamped or len(apart) >= 2) and score > best_score:
             best_score = score
             best_name = name
     return True, best_name
+
+
+def _holds_text(window: bytes, text: str, forms: tuple[str, ...]) -> bool:
+    """Whether ``window`` holds ``text`` in one of the encodings ``forms``."""
+    return any(text.encode(form, errors="ignore") in window for form in forms)
+
+
+# The data directory that places a PE's certificate table.
+_SECURITY_DIRECTORY = 4
+
+
+def _has_pe_directory(blob: bytes, index: int) -> bool:
+    """Whether the PE's data directory ``index`` states an address and a size."""
+    return all(_pe_directory(blob, index))
+
+
+def _pe_directory(blob: bytes, index: int) -> tuple[int, int]:
+    """The address and the size the PE's data directory ``index`` states, 0 for one it lacks."""
+    if blob[:2] != b"MZ" or len(blob) < 0x40 or index < 0:
+        return 0, 0
+    header = int.from_bytes(blob[0x3C:0x40], "little")
+    if blob[header : header + 4] != b"PE\x00\x00":
+        return 0, 0
+    optional = header + 24
+    wide = blob[optional : optional + 2] == b"\x0b\x02"
+    count_at = optional + (108 if wide else 92)
+    count = int.from_bytes(blob[count_at : count_at + 4], "little")
+    at = count_at + 4 + 8 * index
+    if index >= count:
+        return 0, 0
+    address, size = blob[at : at + 4], blob[at + 4 : at + 8]
+    return int.from_bytes(address, "little"), int.from_bytes(size, "little")
 
 
 def _pe_compiler_fingerprint(blob: bytes) -> str | None:
@@ -884,14 +944,38 @@ def _is_certificate_table(blob: bytes, at: int, size: int) -> bool:
     and its header is coherent: a length that covers the header and fits the
     directory, a known revision and a known certificate type.
     """
-    if not size or not at or at + 8 > len(blob):
-        return False
+    return bool(size and at and _certificate_length(blob, at, size))
+
+
+def _certificate_length(blob: bytes, at: int, room: int) -> int:
+    """The stated length of the WIN_CERTIFICATE at ``at``, or 0 where none stands there.
+
+    One stands where the length covers more than the header and fits ``room``,
+    and the revision and the certificate type are known ones.
+    """
+    if at + 8 > len(blob):
+        return 0
     declared = int.from_bytes(blob[at : at + 4], "little")
     revision = int.from_bytes(blob[at + 4 : at + 6], "little")
     kind = int.from_bytes(blob[at + 6 : at + 8], "little")
-    return (
-        8 < declared <= size and revision in (0x0100, 0x0200) and kind in (0x0001, 0x0002, 0x0004)
-    )
+    known = revision in (0x0100, 0x0200) and kind in (0x0001, 0x0002, 0x0004)
+    return declared if known and 8 < declared <= room else 0
+
+
+def certificate_table(blob: bytes) -> tuple[int, int] | None:
+    """The file range the certificate entries of a PE fill, or ``None`` where none reads.
+
+    The security directory is the one directory stated as a file offset. Its
+    range is walked entry by entry (:func:`_certificate_length`, the next entry
+    on an eight-byte boundary) and ends where the entries do: bytes the
+    directory covers past its last entry are no certificate.
+    """
+    start, size = _pe_directory(blob, _SECURITY_DIRECTORY)
+    end = min(len(blob), start + size)
+    at = start
+    while start and (length := _certificate_length(blob, at, end - at)):
+        at = min(end, (at + length + 7) & ~7)
+    return (start, at) if at > start else None
 
 
 def _extract_signing(blob: bytes | None) -> SignatureInfo:
