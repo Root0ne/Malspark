@@ -54,8 +54,10 @@ def parse_requirements(text: str) -> dict[str, str]:
 
 
 def export(extra_args: list[str]) -> str:
-    cmd = ["uv", "export", "--frozen", "--no-hashes", "--no-emit-project", "--all-packages"]
-    cmd.extend(extra_args)
+    # Every extra: the backend image installs them, and an advisory on a package
+    # the snapshot leaves out raises no alert.
+    cmd = ["uv", "export", "--frozen", "--no-hashes", "--no-emit-project"]
+    cmd.extend(["--all-packages", "--all-extras", *extra_args])
     return subprocess.run(cmd, check=True, capture_output=True, text=True).stdout
 
 

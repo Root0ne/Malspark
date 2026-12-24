@@ -59,6 +59,7 @@ from tests.integration._session_probe import (
     fake_sample,
     rows_for,
 )
+from tests.postgres_database import dsn, throwaway_database
 
 KEY = ledger_chain.derive_key("nul-store-test-material")
 NUL = "\x00"
@@ -827,34 +828,15 @@ async def test_the_feed_s_replacements_are_counted_in_the_run_summary(monkeypatc
     assert report.ledger_seal["report_sha256"] == ledger_chain.report_digest(report)
 
 
-# ── against a real PostgreSQL, when one is reachable ───────────────
-
-# How long the real-database check waits for a connection before it skips.
-PG_CONNECT_SECONDS = 3
-
-
-async def _postgres() -> Any:
-    """A connection to the configured database, or a skip that says why not."""
-    import asyncio
-
-    asyncpg = pytest.importorskip("asyncpg")
-    from app.config import get_settings
-
-    dsn = get_settings().database_url.replace("postgresql+asyncpg://", "postgresql://", 1)
-    try:
-        return await asyncio.wait_for(asyncpg.connect(dsn), timeout=PG_CONNECT_SECONDS)
-    except Exception as exc:  # noqa: BLE001 — any failure to reach it is a skip
-        pytest.skip(
-            f"no PostgreSQL reachable at the configured DATABASE_URL ({type(exc).__name__})"
-        )
+# ── against a real PostgreSQL ──────────────────────────────────────
 
 
 @pytest.mark.asyncio
 async def test_postgres_refuses_the_raw_values_and_stores_the_written_out_ones() -> None:
     import asyncpg
 
-    conn = await _postgres()
-    try:
+    async with throwaway_database() as url:
+        conn = await asyncpg.connect(dsn(url))
         await conn.execute(
             "CREATE TEMP TABLE f4_store_probe (agent varchar(100), output text, structured jsonb)"
         )
@@ -887,30 +869,18 @@ async def test_postgres_refuses_the_raw_values_and_stores_the_written_out_ones()
         assert back["agent"] == row.agent and len(back["agent"]) == 100
         assert back["output"] == row.output
         assert json.loads(back["structured"]) == row.structured
-    finally:
         await conn.close()
 
 
 @pytest.mark.asyncio
 async def test_postgres_stores_the_written_out_values_through_the_orm_serialiser() -> None:
     """F4-L2: the same values, written by SQLAlchemy's own column types and JSON serialiser."""
-    import asyncio
-
-    pytest.importorskip("asyncpg")
     from sqlalchemy import Column, MetaData, Table, select
     from sqlalchemy.ext.asyncio import create_async_engine
 
-    from app.config import get_settings
-
-    engine = create_async_engine(get_settings().database_url)
-    try:
-        try:
-            conn = await asyncio.wait_for(engine.connect(), timeout=PG_CONNECT_SECONDS)
-        except Exception as exc:  # noqa: BLE001 — any failure to reach it is a skip
-            pytest.skip(
-                f"no PostgreSQL reachable at the configured DATABASE_URL ({type(exc).__name__})"
-            )
-        try:
+    async with throwaway_database() as url:
+        engine = create_async_engine(url)
+        async with engine.connect() as conn:
             columns = EvidenceEntry.__table__.c
             probe = Table(
                 "f4_orm_probe",
@@ -938,9 +908,6 @@ async def test_postgres_stores_the_written_out_values_through_the_orm_serialiser
             assert back.agent == row.agent and len(back.agent) == 100
             assert back.output == row.output
             assert back.structured == row.structured
-        finally:
-            await conn.close()
-    finally:
         await engine.dispose()
 
 

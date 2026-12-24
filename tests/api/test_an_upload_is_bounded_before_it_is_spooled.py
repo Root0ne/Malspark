@@ -427,7 +427,7 @@ def test_a_delete_takes_the_lock_again_before_it_counts_the_rows_left(
     jobs.scalars.return_value.all.return_value = [uuid.uuid4()]
     shared = MagicMock()
     shared.scalar.return_value = 1
-    answers = iter([found, idle, none_listed, jobs, None, shared])
+    answers = iter([found, idle, none_listed, jobs, none_listed, None, shared])
 
     async def execute(statement: Any, *args: Any) -> Any:
         order.append("count" if "count" in str(statement).lower() else "query")

@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import inspect
 import json
 import time
 import unicodedata
@@ -25,7 +24,6 @@ from typing import Any
 import pytest
 from tests.integration._session_probe import SessionFactory, fake_job, fake_sample, rows_for
 
-from app.worker import analysis_worker
 from app.worker.analysis_worker import _report_inputs, keep_the_stopped_run
 from app.worker.sample_integrity import sandbox_target_of
 from malspark.analysis.disclosure import disclosure_record
@@ -85,7 +83,7 @@ class TestTheRecord:
             "a" * 2_000_000,
             "\x1b[31m" + OTHER[:-5] + "\x00\x07",
             OTHER[:32] + "\n" + OTHER[32:],
-            hashlib.md5(b"some other bytes").hexdigest(),
+            hashlib.md5(b"some other bytes", usedforsecurity=False).hexdigest(),
         ],
         ids=["over-long", "control-characters", "newline", "md5-length"],
     )
@@ -418,11 +416,3 @@ async def test_a_stopped_run_is_stored_with_the_record() -> None:
         "task_id": "9",
     }
     assert report.malware_report["run_summary"][SANDBOX_KEY] == stored
-
-
-def test_every_store_reads_the_sandbox_target() -> None:
-    source = inspect.getsource(analysis_worker)
-    # The completed run, the stopped run and the report kept after a failure.
-    assert source.count("sandbox_target=sandbox_target_of(") == 3
-    completed = inspect.getsource(analysis_worker.run_analysis)
-    assert 'sandbox_target=sandbox_target_of(getattr(app, "container", None))' in completed

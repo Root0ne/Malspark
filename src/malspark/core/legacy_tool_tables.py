@@ -15,6 +15,7 @@ module and no other.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 
 # ``analysis.evidence_roots``: the tools whose fact is about the file as a whole.
@@ -111,13 +112,19 @@ def former_call_floor(values: Mapping[str, object]) -> float:
     """The floor a document written before the move gave every such server.
 
     The longer of :data:`FORMER_CALL_FLOOR_SOURCES` as ``values`` holds them,
-    each one it does not hold (or holds as no number) at its shipped default.
+    each one it does not hold (or holds as no finite number) at its shipped
+    default. A text that is written as a number counts as that number.
     """
     floors = []
     for key, default in FORMER_CALL_FLOOR_SOURCES.items():
         value = values.get(key)
-        held = isinstance(value, int | float) and not isinstance(value, bool)
-        floors.append(float(value) if held else default)  # type: ignore[arg-type]
+        number = math.nan
+        if isinstance(value, int | float | str) and not isinstance(value, bool):
+            try:
+                number = float(value)
+            except (ValueError, OverflowError):
+                pass
+        floors.append(number if math.isfinite(number) else default)
     return max(floors)
 
 

@@ -1,0 +1,69 @@
+name: Dependency audit
+
+# Known advisories in what dev resolves, asked every day: an advisory is
+# published whenever it is found, and the checks of a pull request say nothing
+# about a branch nobody pushes to. Not a required check. A schedule runs, and a
+# dispatch can be started, only for a workflow file on the default branch: the
+# audit first runs after the promotion that brings this file there.
+on:
+  schedule:
+    - cron: "29 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # Every package of uv.lock, every extra and the dev group included. It fails
+  # on any advisory osv-scanner.toml does not name: one with a fix is upgraded,
+  # one without goes there with the reason it does not apply.
+  uv-lock:
+    name: Audit uv.lock
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # Moved by hand, the two together.
+      OSV_SCANNER_VERSION: 2.8.1
+      OSV_SCANNER_SHA256: 57f5f728d1d2e5fe74c38e9e900d3ce707316b206360cfc3a798eb997d183b1f
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'schedule' && 'dev' || '' }}
+          persist-credentials: false
+
+      - name: Fetch osv-scanner
+        run: |
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/osv-scanner" \
+            "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
+          echo "${OSV_SCANNER_SHA256}  $RUNNER_TEMP/osv-scanner" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/osv-scanner"
+
+      # It reads the osv-scanner.toml beside the lockfile.
+      - name: Audit
+        run: '"$RUNNER_TEMP/osv-scanner" scan source --lockfile uv.lock'
+
+  # The npm audit job of ci.yml, with its threshold.
+  console:
+    name: Audit the console's lockfile
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'schedule' && 'dev' || '' }}
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+
+      - name: Audit the console (high and above fail)
+        working-directory: apps/web
+        run: |
+          npm audit --audit-level=high --omit=dev || {
+            sleep 20
+            npm audit --audit-level=high --omit=dev
+          }

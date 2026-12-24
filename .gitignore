@@ -28,15 +28,16 @@ apps/web/test-results/
 apps/web/playwright-report/
 
 # ── Secrets ────────────────────────────────────────────────────────────
-# Every real .env and any *.local override, at any depth. The example and
-# template files are the tracked ones, at any depth, and win over the rules
-# above them.
+# Every real .env, any *.local override and any copy kept beside one, at any
+# depth. The example and template files are the tracked ones, at any depth, and
+# win over the rules above them.
 .env
-.env.local
-.env.*.local
+.env.*
 bootstrap.env
+bootstrap.env.*
 !**/.env.example
 !**/.env.template
+!bootstrap.env.example
 
 # ── Real malware ───────────────────────────────────────────────────────
 # Any directory named samples/, which is the worker's mirror of MinIO-downloaded

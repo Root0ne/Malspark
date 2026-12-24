@@ -106,8 +106,9 @@ class ValueDTO(BaseModel):
     source: str
     updated_at: datetime | None = None
     updated_by: uuid.UUID | None = None
-    # Why a stored row is not served (``value`` is then ``None``): the answer
-    # could not be written with it in (``api.v1.settings.unwritable_reason``).
+    # Why a stored row is not served (``value`` is then ``None``: the answer
+    # could not be written with it in, ``api.v1.settings.unwritable_reason``),
+    # or what of it is not in ``value`` because no key here opens it.
     unreadable: str | None = None
 
 

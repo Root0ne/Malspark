@@ -31,6 +31,7 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.pool import StaticPool
 from tests.credential_shapes import password
+from tests.postgres_database import throwaway_database
 
 from app import observability
 from app.bootstrap import validate_bootstrap
@@ -1282,33 +1283,10 @@ def test_an_anchor_role_that_owns_the_table_and_an_app_role_that_inserts_are_wea
 
 @pytest.mark.asyncio
 async def test_on_postgresql_the_anchor_table_refuses_every_change() -> None:
-    asyncpg = pytest.importorskip("asyncpg")
-    from sqlalchemy.engine import make_url
     from sqlalchemy.ext.asyncio import create_async_engine
 
-    from app.config import get_settings
-
-    url = make_url(get_settings().database_url)
-    if not url.drivername.startswith("postgresql"):
-        pytest.skip("the configured database is not PostgreSQL")
-    dsn = url.set(drivername="postgresql", database="postgres").render_as_string(
-        hide_password=False
-    )
-    try:
-        admin = await asyncio.wait_for(asyncpg.connect(dsn), timeout=3)
-    except Exception as exc:  # noqa: BLE001 — any failure to reach it is a skip
-        pytest.skip(
-            f"no PostgreSQL reachable at the configured DATABASE_URL ({type(exc).__name__})"
-        )
-    # A throwaway database of its own, never the platform's.
-    name = f"malspark_anchor_test_{uuid.uuid4().hex[:12]}"
-    try:
-        await admin.execute(f'CREATE DATABASE "{name}"')
-    except asyncpg.PostgresError as exc:
-        await admin.close()
-        pytest.skip(f"no right to create a throwaway database ({type(exc).__name__})")
-    engine = create_async_engine(url.set(database=name))
-    try:
+    async with throwaway_database() as url:
+        engine = create_async_engine(url)
         mod = _load()
 
         def _run(sync: Any, step: Any) -> None:
@@ -1348,10 +1326,7 @@ async def test_on_postgresql_the_anchor_table_refuses_every_change() -> None:
         with pytest.raises(RuntimeError, match="holds anchored heads"):
             async with engine.begin() as conn:
                 await conn.run_sync(_run, mod.downgrade)
-    finally:
         await engine.dispose()
-        await admin.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
-        await admin.close()
 
 
 @pytest.mark.asyncio

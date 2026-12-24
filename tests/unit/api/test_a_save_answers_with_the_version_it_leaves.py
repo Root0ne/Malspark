@@ -4,7 +4,7 @@ The console sends that version with the next edit of the key, so the edit is
 refused (409) exactly when somebody else has written the key since. Through
 the real router, against an in-memory SQLite database (no async SQLite driver
 is a dependency here, so the session's calls are awaited as an
-``AsyncSession``'s are) and against PostgreSQL when one is reachable.
+``AsyncSession``'s are); ``tests/postgres`` holds the same walk on PostgreSQL.
 """
 
 from __future__ import annotations
@@ -34,9 +34,6 @@ OTHER = "core.static.capa.timeout_seconds"
 SOURCES = "api.enrichment_sources"
 ARMS = "core.llm.frontier.arms"
 OLD = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
-
-# How long the real-database check waits for a connection before it skips.
-PG_CONNECT_SECONDS = 3
 
 
 @compiles(postgresql.JSONB, "sqlite")
@@ -245,39 +242,3 @@ def test_an_import_answers_with_the_versions_too() -> None:
         assert answer.json()["versions"] == {PLAIN: served[PLAIN]["updated_at"]}
 
     _on_sqlite(walk)
-
-
-@pytest.mark.asyncio
-async def test_postgres_takes_an_answered_version_back() -> None:
-    """The same walk over a temporary table, which hides the stored one for this connection."""
-    pytest.importorskip("asyncpg")
-    from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
-
-    from app.config import get_settings
-
-    engine = create_async_engine(get_settings().database_url)
-    try:
-        try:
-            conn = await asyncio.wait_for(engine.connect(), timeout=PG_CONNECT_SECONDS)
-        except Exception as exc:  # noqa: BLE001 — any failure to reach it is a skip
-            pytest.skip(
-                f"no PostgreSQL reachable at the configured DATABASE_URL ({type(exc).__name__})"
-            )
-        try:
-            await conn.execute(
-                text(
-                    "CREATE TEMPORARY TABLE runtime_settings (key varchar(255) PRIMARY KEY, "
-                    "value jsonb NOT NULL, is_secret boolean NOT NULL, updated_by uuid, "
-                    "updated_at timestamptz NOT NULL DEFAULT now())"
-                )
-            )
-            await conn.commit()
-            async with (
-                AsyncSession(bind=conn, expire_on_commit=False) as session,
-                _client(session) as client,
-            ):
-                await _versions_walk(client)
-        finally:
-            await conn.close()
-    finally:
-        await engine.dispose()

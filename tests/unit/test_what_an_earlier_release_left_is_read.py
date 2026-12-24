@@ -470,7 +470,10 @@ STUB_DOCKER = """#!/bin/sh
 echo "docker $*" >> "$STUB_LOG"
 case "$1 $2" in
   "volume ls") printf '%s_minio_data\\nother\\n' "$OLD" ;;
-  "volume inspect") exit 1 ;;
+  "volume create")
+    for arg in "$@"; do case "$arg" in *.copy=*) echo "${arg#*=}" > "$STUB_LOG.id" ;; esac; done ;;
+  "volume inspect") cat "$STUB_LOG.id" 2>/dev/null || exit 1 ;;
+  "run --rm") case "$*" in *sha256sum*) echo "3 9 same" ;; esac ;;
   "ps -q") : ;;
 esac
 exit 0

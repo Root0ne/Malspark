@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 import sqlalchemy as sa
+from tests.stored_text_settings import TIMEOUT_TEXTS
 
 MIGRATION = (
     Path(__file__).resolve().parents[3]
@@ -156,6 +157,14 @@ def test_a_secret_or_a_value_that_is_no_number_is_read_as_not_stored() -> None:
     _insert(conn, YARA, 1200, is_secret=True)
     _run(conn, "upgrade")
     assert _table(conn) == {CAPA: "nine hundred", YARA: 1200}
+
+
+@pytest.mark.parametrize(("text", "floor"), TIMEOUT_TEXTS)
+def test_a_text_written_as_a_number_is_that_number(text: str, floor: Any) -> None:
+    conn = _connect()
+    _insert(conn, CAPA, text)
+    _run(conn, "upgrade")
+    assert _table(conn) == {CAPA: text} | ({} if floor is None else {BUDGET: floor})
 
 
 def test_running_it_again_writes_nothing_more() -> None:

@@ -867,7 +867,7 @@ parse limit, so two workers sharing the volume never remove each other's.
 
 ### The top-level-domain list
 
-`data/tlds-alpha-by-domain.txt` is IANA's root-zone list as published, with its
+`data/tlds-alpha-by-domain.list` is IANA's root-zone list as published, with its
 `# Version` line, and the string sweep reads hosts against it
 (`tools.strings.read_tld_list`, loaded at import). Refresh it with
 `uv run python scripts/knowledge/refresh_iana_tlds.py`, which downloads the
@@ -5632,3 +5632,12 @@ stored credential: it shows a mask and a short hint.
 opened: the service logs a warning per row and the setting falls back to its
 default, while the console still reports the secret as set. Re-enter each
 secret after a key change, or restore the previous key.
+
+A tool server's `env` map is one such row. While it cannot be opened, the
+settings answer marks the server `env_unreadable` and says so in the server
+map's `unreadable`, and an export lists the server's `env` under
+`secrets_omitted`. A save that leaves that `env` alone keeps the row, so
+restoring the key brings the values back. A save that would replace it is
+refused, naming the server. To give the old values up, send `"env": null` for
+the server, then enter the new ones; removing the server or resetting the whole
+map deletes its row as well.

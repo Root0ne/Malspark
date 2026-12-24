@@ -10,9 +10,11 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request makes its older run moot. Every other run is in
+# a group of its own, so each commit on dev and main keeps its verdict.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   quality:
@@ -117,8 +119,16 @@ jobs:
         with:
           enable-cache: true
 
+      # The extras docker/Dockerfile.backend installs, so the suite runs over
+      # the libraries that ship. The macOS and Windows jobs install none of
+      # them and run the paths a missing library takes.
       - name: Install dependencies
-        run: uv sync --frozen --all-packages
+        run: uv sync --frozen --all-packages --extra yara --extra tools --extra capa
+
+      # A test of an optional library skips itself where the library does not
+      # import, so a broken one would only show as a skip.
+      - name: The libraries the image ships import
+        run: uv run python -c "import androguard.core.apk, capa.main, macholib.MachO, olefile, py7zr, yara"
 
       # The JUnit report carries each test's seconds, which rebalance the map.
       - name: Run test shard
@@ -163,8 +173,9 @@ jobs:
         with:
           enable-cache: true
 
+      # As the shards install it: a missing library changes what is collected.
       - name: Install dependencies
-        run: uv sync --frozen --all-packages
+        run: uv sync --frozen --all-packages --extra yara --extra tools --extra capa
 
       - name: Every test is in exactly one shard
         run: |
@@ -238,6 +249,62 @@ jobs:
         env:
           QDRANT_URL: http://localhost:6333
         run: uv run pytest tests/unit/test_qdrant_store.py -v
+
+  # What only a real PostgreSQL shows: the migrations' own branches, the
+  # statements SQLite does not have, the anchor table's trigger. The service
+  # lives for this job on the runner's loopback and trusts every connection,
+  # so there is no password to state.
+  test-postgres:
+    name: PostgreSQL Live Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: quality
+
+    services:
+      postgres:
+        image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+        env:
+          POSTGRES_USER: malspark
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 127.0.0.1:5432:5432
+        # The job's steps start once the check passes.
+        options: >-
+          --health-cmd "pg_isready -U malspark -h 127.0.0.1"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --frozen --all-packages
+
+      # MALSPARK_REQUIRE_POSTGRES turns a database these tests cannot reach
+      # into a failure; without it they skip, as they do in the shards.
+      - name: Run PostgreSQL live tests
+        env:
+          MALSPARK_TEST_POSTGRES_URL: postgresql+asyncpg://malspark@127.0.0.1:5432/malspark
+          MALSPARK_REQUIRE_POSTGRES: "1"
+        run: >-
+          uv run pytest tests/postgres
+          tests/integration/test_a_finished_report_survives_the_store.py
+          tests/unit/api/test_the_audit_head_is_anchored_outside_the_database.py
+          -q
 
   frontend:
     name: Frontend (tsc, eslint, next build)

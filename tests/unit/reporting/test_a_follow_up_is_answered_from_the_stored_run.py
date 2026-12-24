@@ -14,7 +14,6 @@ Every question, entry and answer here is made up for the test.
 from __future__ import annotations
 
 import json
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -48,11 +47,7 @@ from malspark.reporting.question_round import (
 )
 from malspark.schemas.evidence import LedgerEntry
 from malspark.schemas.isr_models import AgentISR, OpenQuestion
-
-BENCHMARK = Path(
-    "/home/user/Belgeler/kingston/Projects/Malspark/.superpowers/sdd/mandate-2026-09-17"
-)
-STORED_RUN = BENCHMARK / "benchmark" / "deepseek" / "run7"
+from tests.unit.reporting._report_inventory import stored_runs
 
 OPEN = OpenQuestion(
     question="Whether the Run key is written after a reboot",
@@ -204,10 +199,12 @@ class TestTheStoredRun:
         with pytest.raises(ValueError, match="does not read as a report"):
             stored_run({"verdict": "nonsense"}, _rows())
 
-    @pytest.mark.skipif(not STORED_RUN.is_dir(), reason="the benchmark's stored run is absent")
     def test_a_real_stored_run_reads_back_whole(self) -> None:
-        byjob = json.loads((STORED_RUN / "report-byjob.json").read_text())
-        evidence = json.loads((STORED_RUN / "evidence.json").read_text())
+        root = stored_runs()
+        if root is None or not (root / "run7").is_dir():
+            pytest.skip("the stored benchmark run run7 is not on this machine")
+        byjob = json.loads((root / "run7" / "report-byjob.json").read_text())
+        evidence = json.loads((root / "run7" / "evidence.json").read_text())
 
         run = stored_run(
             byjob["malware_report"],

@@ -23,6 +23,7 @@ from typing import Any
 import pytest
 from fastapi import HTTPException
 from scripts.ledger import verify as cli
+from tests.unit.reporting._report_inventory import stored_runs
 
 from app.models.follow_up import JobFollowUp
 from app.models.report import AnalysisReport
@@ -516,20 +517,9 @@ def test_a_null_run_summary_reads_the_same_from_an_export_as_from_the_database(
     assert database["status"] == exported["status"] == "verified", (database, exported)
 
 
-def _benchmark() -> Path | None:
-    main = Path(
-        "/home/user/Belgeler/kingston/Projects/Malspark/.superpowers/sdd/mandate-2026-09-17"
-    )
-    for parent in (*Path(__file__).resolve().parents, main.parents[2]):
-        candidate = parent / ".superpowers/sdd/mandate-2026-09-17/benchmark/deepseek"
-        if candidate.is_dir():
-            return candidate
-    return None
-
-
 @pytest.mark.parametrize("run", ["run7", "run5", "run4", "local8", "haiku4"])
 def test_a_stored_run_from_before_sealing_reads_as_not_sealed(run: str, capsys):
-    root = _benchmark()
+    root = stored_runs()
     if root is None or not (root / run).is_dir():
         pytest.skip("the stored runs are not on this machine")
     assert cli.main(["--run", str(root / run)]) == 3

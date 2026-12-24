@@ -1,6 +1,6 @@
 """The string sweep's top-level domains are the root zone's own list, vendored with its version.
 
-The list is ``data/tlds-alpha-by-domain.txt`` as the registry publishes it,
+The list is ``data/tlds-alpha-by-domain.list`` as the registry publishes it,
 refreshed by ``scripts/knowledge/refresh_iana_tlds.py``; nothing here reads the
 network. The list only adds hosts: everything the sweep extracted with the
 shorter curated list (``tests/fixtures/strings/dev_extraction.json``, written
@@ -19,7 +19,7 @@ from tests.linear_cost import assert_scales
 
 
 def test_the_data_file_parses_with_its_version_line() -> None:
-    text = resolve_data("data/tlds-alpha-by-domain.txt").read_text(encoding="ascii")
+    text = resolve_data("data/tlds-alpha-by-domain.list").read_text(encoding="ascii")
     version, tlds = read_tld_list(text)
 
     assert version.startswith("# Version ")

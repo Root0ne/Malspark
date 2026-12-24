@@ -61,11 +61,13 @@ from app.services.server_map import (
     SERVER_MAP_KEY,
     TOKEN_MASK,
     ServerMapError,
+    env_masks_with_nothing_stored,
     env_of_row,
     env_under_current_names,
     merge_server_secrets,
     server_env_key,
     server_token_key,
+    settle_unreadable_env,
     shown_trust_of,
     split_server_env,
     split_server_secrets,
@@ -592,6 +594,8 @@ class ValueInfo:
     source: str
     updated_at: datetime | None = None
     updated_by: uuid.UUID | None = None
+    # What of the stored value is not in ``value`` because it cannot be opened.
+    unreadable: str | None = None
 
 
 @dataclass
@@ -601,6 +605,8 @@ class SaveResult:
     # Per applied key, the ``updated_at`` this save leaves its stored row with,
     # ``None`` where it leaves none: what ``changed_since`` compares.
     versions: dict[str, datetime | None] = field(default_factory=dict)
+    # What the save left out of the values it was given, by dotted path.
+    warnings: dict[str, str] = field(default_factory=dict)
 
 
 # The composite catalog leaves whose nested credential is stored as its own
@@ -679,7 +685,8 @@ def unmasked_changes(
     for. A mask left with nothing stored behind it is refused, named: it would
     otherwise be saved as the literal characters of the mask. A server's
     ``auth_token`` keeps its own rule (``split_server_secrets``), and so does
-    an ``env`` value, which is dropped when nothing is stored behind it.
+    an ``env`` value, which is dropped, with a warning naming the variable,
+    when nothing is stored behind it.
     """
     out: dict[str, Any] = {}
     errors: dict[str, str] = {}
@@ -727,26 +734,47 @@ def _merge_nested(overrides: dict[str, Any]) -> dict[str, Any]:
     return overrides
 
 
+def _opened_env(row: Any) -> dict[str, Any] | None:
+    """The env map a server's encrypted row holds, or ``None`` when it cannot be opened."""
+    try:
+        return env_of_row(box.decrypt(str(row.value)))
+    except box.SecretsUnavailable:
+        return None
+
+
+def _unreadable_env_note(shown: dict[str, Any]) -> str | None:
+    """Which shown servers' ``env`` is stored and unreadable, or ``None`` for none."""
+    names = sorted(name for name, entry in shown.items() if entry.get("env_unreadable"))
+    if not names:
+        return None
+    return (
+        f"the environment variables of {', '.join(names)} are stored but cannot be opened "
+        "with this SETTINGS_ENCRYPTION_KEY; they are kept as stored, and the key they were "
+        "stored under brings them back"
+    )
+
+
 def _with_env_names(stored_map: dict[str, Any], rows: dict[str, Any]) -> dict[str, Any]:
     """The stored map with each server's encrypted ``env`` names folded back in.
 
     Only the names are needed: the editor shows every env value as the mask
-    (``masked_server``), and a mask sent back keeps the stored value. A row
-    that cannot be decrypted shows nothing rather than failing the read.
+    (``masked_server``), and a mask sent back keeps the stored value. A server
+    whose row cannot be opened is shown without an ``env`` and marked
+    ``env_unreadable``: neither the values nor their names are known.
     """
     out = dict(stored_map)
     for name, entry in stored_map.items():
         row = rows.get(server_env_key(name))
         if row is None or not isinstance(entry, dict):
             continue
-        try:
-            env = env_of_row(box.decrypt(str(row.value)))
-        except box.SecretsUnavailable:
-            continue
+        env = _opened_env(row)
         if env is not None:
             # Shown under the current names, as the run reads them
             # (``server_map.env_under_current_names``).
             out[name] = {**entry, "env": env_under_current_names(env)}
+        else:
+            out[name] = {k: v for k, v in entry.items() if k != "env" or v}
+            out[name]["env_unreadable"] = True
     return out
 
 
@@ -850,6 +878,9 @@ async def refused_secrets_a_job_uses(
 class SettingsService:
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
+        # The servers whose encrypted ``env`` row the last ``load_overrides``
+        # found and could not open; a save leaves those rows alone.
+        self._unreadable_env: set[str] = set()
 
     # ---- reading -------------------------------------------------------
     async def _rows(self) -> list[RuntimeSetting]:
@@ -874,11 +905,16 @@ class SettingsService:
         out: dict[str, Any] = {}
         undecryptable: dict[str, str] = {}
         decrypted: list[str] = []
+        self._unreadable_env = set()
         for row in await self._rows():
             if row.key.startswith(MARKER_PREFIX):
                 # A record a start-up repair keeps of itself, never a setting.
                 continue
             if row.is_secret:
+                if _is_server_env_row(row.key) and _opened_env(row) is None:
+                    self._unreadable_env.add(
+                        row.key[len(_SERVER_SECRET_PREFIX) : -len(SERVER_ENV_SUFFIX)]
+                    )
                 try:
                     out[row.key] = box.decrypt(str(row.value))
                     if not _is_server_env_row(row.key):
@@ -957,6 +993,7 @@ class SettingsService:
                     src,
                     row.updated_at if row is not None else None,
                     row.updated_by if row is not None else None,
+                    unreadable=_unreadable_env_note(shown),
                 )
                 continue
             nested = _NESTED_BY_KEY.get(entry.key)
@@ -1330,6 +1367,7 @@ class SettingsService:
         tokens: dict[str, str | None] = {}
         server_envs: dict[str, str | None] = {}
         server_map_kept: set[str] | None = None
+        left_out: dict[str, str] = {}
         if SERVER_MAP_KEY in changes:
             if changes[SERVER_MAP_KEY] is None:
                 # An explicit null drops the override like every other key
@@ -1343,10 +1381,25 @@ class SettingsService:
                 # A malformed map is reported here, before the generic pydantic
                 # validation below, with one message per offending key.
                 stored_map = current.get(SERVER_MAP_KEY)
+                stored_map = stored_map if isinstance(stored_map, dict) else None
                 try:
+                    # A row no key opens is never written over or deleted here
+                    # unless the save clears it by name.
+                    changes[SERVER_MAP_KEY], sealed = settle_unreadable_env(
+                        changes[SERVER_MAP_KEY], self._unreadable_env
+                    )
+                    left_out = {
+                        f"{SERVER_MAP_KEY}.{name}.env": (
+                            f"{', '.join(names)}: sent as the mask with no value stored here, "
+                            "so not set; enter the value"
+                        )
+                        for name, names in env_masks_with_nothing_stored(
+                            changes[SERVER_MAP_KEY], stored_map
+                        ).items()
+                    }
                     changes[SERVER_MAP_KEY], tokens = split_server_secrets(
                         changes[SERVER_MAP_KEY],
-                        stored=stored_map if isinstance(stored_map, dict) else None,
+                        stored=stored_map,
                         stored_settings=definitions_after_save(current, changes),
                     )
                 except ServerMapError as exc:
@@ -1356,6 +1409,12 @@ class SettingsService:
                 # Each server's ``env`` map is where its own credentials live:
                 # out of the clear row as the token is, one encrypted row each.
                 changes[SERVER_MAP_KEY], server_envs = split_server_env(changes[SERVER_MAP_KEY])
+                for name in sealed & set(server_envs):
+                    # The row stays, so the map does not say the server has no env.
+                    del server_envs[name]
+                    changes[SERVER_MAP_KEY][name] = {
+                        k: v for k, v in changes[SERVER_MAP_KEY][name].items() if k != "env"
+                    }
                 unstorable = [
                     server_token_key(name)
                     for name, token in tokens.items()
@@ -1471,7 +1530,7 @@ class SettingsService:
         rows = {r.key: r for r in await self._rows()}
         before: dict[str, Any] = {}
         after: dict[str, Any] = {}
-        result = SaveResult()
+        result = SaveResult(warnings=left_out)
         for key, value in changes.items():
             entry = index[key]
             existing = rows.get(key)

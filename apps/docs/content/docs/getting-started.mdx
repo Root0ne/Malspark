@@ -79,14 +79,31 @@ while one is missing.
 environment, for anything you run outside Compose, such as `make migrate`.
 `env init` writes it with the same secrets and a `DATABASE_URL` on the port
 the stack publishes Postgres on (5432, or your `POSTGRES_PORT`). `dev-up`
-reads it too, and an empty value there would override `docker/.env`.
+passes every name it sets to Compose, where it goes before `docker/.env`, an
+empty value too: `env init` and `doctor` warn about a login or secret of
+`docker/.env` that it sets to another value.
 
 Neither file is overwritten once it exists, with one exception: when
-`docker/.env` gets a new secret, the `bootstrap.env` values that carry it are
-derived again, so the two never disagree. `env init --force` rewrites both
-from the examples and keeps every value already set, empty ones included; it
-fills only an empty secret, and replaces a `bootstrap.env` value only when it
-is empty or still the example's placeholder. No secret is printed.
+`docker/.env` gets a secret it did not have, the `bootstrap.env` values that
+carry it are derived again, so the two never disagree. `env init --force`
+rewrites both from the examples and keeps every value already set, empty ones
+included; it fills only an empty secret, and replaces a `bootstrap.env` value
+only when it is empty or belongs to a login that is still the example's.
+
+A secret is generated only where neither file holds one: if `bootstrap.env`
+has it, on its own or inside a URL, `docker/.env` takes it from there. The
+database user, password and database are one login, and so are the MinIO user
+and password: what the two files give of a login is joined where they do not
+contradict each other. A key's value is its last line's, a `DATABASE_URL`
+without a database means the one named like its user, and the example's own
+names count for nothing while `bootstrap.env` gives no others. Where two places
+give different values, a value stands only on an earlier line of its key, or
+`docker/.env` cannot hold it, the command writes nothing and names the keys.
+Setting every name of that login in `docker/.env` settles it. A file that would
+lose a value or a comment is first copied beside itself, as
+`docker/.env.before-env-init-<time>` or `bootstrap.env.before-env-init-<time>`,
+readable by its owner only and ignored by git; the command names the copy.
+Delete it once the stack runs on the new files. No secret is printed.
 
 These two files are the whole environment surface. Every other setting lives
 in the settings store and is edited in the console. See

@@ -1,7 +1,7 @@
 # Dependabot keeps the dependency surfaces current: the uv workspace, the web
 # console and the docs site, the sidecars' pinned packages, the GitHub Actions
-# the workflows run, the base images the compose stack builds from and the
-# images it pulls. Security updates are enabled in the repository settings and
+# the workflows run, the base images the compose stack, its sidecars and the
+# fuzz build are built from and the images compose pulls. Security updates are enabled in the repository settings and
 # do not depend on this schedule.
 version: 2
 updates:
@@ -125,19 +125,42 @@ updates:
         patterns:
           - "github/codeql-action*"
 
+  # Every Dockerfile's base images. What a Dockerfile pins in an ARG (a JRE,
+  # Node, a tool's release) is not read here and moves by hand, with its hash.
+  # Two bumps need a hand before they build:
+  # - golang in services/goresym-mcp: the arm64 binary its goresym-arm64 stage
+  #   compiles is held to GORESYM_ARM64_BINARY_SHA256, and another Go gives
+  #   another binary. Build the stage with the new image, take /out/GoReSym's
+  #   sha256 and set it in the same pull request.
+  # - the fuzz base image in .clusterfuzzlite has a digest and no tag, so a
+  #   bump is whatever its latest tag names; the pull request's own fuzzing job
+  #   says whether the harnesses still build on it.
   - package-ecosystem: "docker"
-    directory: "/docker"
+    directories:
+      - "/docker"
+      - "/services/*"
+      - "/.clusterfuzzlite"
     schedule:
       interval: "weekly"
       day: "monday"
     target-branch: "dev"
     labels: ["dependencies", "docker"]
+    # An image several directories build from moves in all of them in one pull
+    # request. golang is left out: its bump needs a hash moved in one of its two.
+    groups:
+      python-base:
+        patterns: ["python"]
+      uv-binary:
+        patterns: ["astral-sh/uv"]
+    open-pull-requests-limit: 10
     ignore:
       # A runtime major is a deliberate migration with its own testing, not a
-      # weekly bump: the interpreter and the Node line move by hand.
+      # weekly bump: the interpreter, the Node line and .NET move by hand.
       - dependency-name: "python"
         update-types: ["version-update:semver-major"]
       - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "dotnet/runtime"
         update-types: ["version-update:semver-major"]
       # Dockerfile.minio compiles the pinned MinIO release with a supported
       # Go; a Go 2 would be a migration of its own. Minor, patch and digest
@@ -147,7 +170,8 @@ updates:
 
   # The images compose pulls (postgres, redis, qdrant), each pinned by
   # tag and digest; the entry above reads the Dockerfiles only. A digest bump
-  # here keeps its tag, and a tag bump moves both.
+  # here keeps its tag, and a tag bump moves both. The images built here are in
+  # no registry, and looking one up fails the whole run.
   - package-ecosystem: "docker-compose"
     directory: "/docker"
     schedule:
@@ -156,6 +180,8 @@ updates:
     target-branch: "dev"
     labels: ["dependencies", "docker"]
     ignore:
+      - dependency-name: "malspark-*"
+      - dependency-name: "ghidra-mcp-headless"
       # A database or queue major is a data migration, not a weekly bump.
       - dependency-name: "postgres"
         update-types: ["version-update:semver-major"]

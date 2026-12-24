@@ -909,6 +909,7 @@ class TestOneMapOfMovedKeys:
         from app.api.v1 import settings as settings_module
         from app.database import get_db
         from app.deps import require_admin
+        from app.services.settings_service import SaveResult
 
         app = FastAPI()
         app.include_router(settings_module.router, prefix="/api/v1")
@@ -918,7 +919,7 @@ class TestOneMapOfMovedKeys:
 
         async def _save(self: Any, changes: dict[str, Any], **_kw: Any) -> Any:
             saved.update(changes)
-            return SimpleNamespace(applied=sorted(changes), applies={}, versions={})
+            return SaveResult(applied=sorted(changes))
 
         with (
             patch.object(settings_module, "_unprobed_models_in", AsyncMock(return_value=[])),

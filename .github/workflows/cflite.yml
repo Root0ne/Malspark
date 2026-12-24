@@ -1,7 +1,10 @@
 name: ClusterFuzzLite
 
 # The atheris harnesses under fuzz/, built from .clusterfuzzlite/: a short run
-# on every pull request that touches what they read, a long batch run nightly.
+# on every pull request that touches what they read, and nightly a long batch
+# run on main and one on dev. A schedule runs only on the default branch, so
+# the nightly run on main starts dev's by dispatch; a change to this file
+# reaches the schedule with the promotion that brings it to main.
 on:
   pull_request:
     branches: ["main", "dev"]
@@ -55,8 +58,9 @@ jobs:
     timeout-minutes: 140
     permissions:
       contents: read
+    # A branch's run waits for its last one, never for the other branch's.
     concurrency:
-      group: ${{ github.workflow }}-batch
+      group: ${{ github.workflow }}-batch-${{ github.ref }}
       cancel-in-progress: false
     steps:
       - name: Build fuzzers
@@ -74,3 +78,18 @@ jobs:
           mode: batch
           fuzz-seconds: 3600
           github-token: ${{ secrets.GITHUB_TOKEN }}
+
+  # Its only permission is to start a workflow; it checks nothing out.
+  batch-on-dev:
+    name: Start the batch on dev
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch this workflow on dev
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: gh workflow run cflite.yml --repo "${REPO}" --ref dev

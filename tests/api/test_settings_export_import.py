@@ -209,6 +209,18 @@ def test_export_masks_every_server_env_value(client):
     assert "s3cr3t" not in r.text
 
 
+def test_export_names_an_env_that_is_stored_and_cannot_be_opened(client):
+    """Neither its values nor its names are in the document, so it says there is one."""
+    shown = {"custom": {"command": "my-mcp", "env_unreadable": True}}
+    fake = {"core.mcp.servers": ValueInfo(shown, None, None, "ui", unreadable="why")}
+    with patch("app.api.v1.settings.SettingsService.values", AsyncMock(return_value=fake)):
+        body = client.get("/api/v1/settings/export").json()
+        served = client.get("/api/v1/settings").json()["values"]["core.mcp.servers"]
+    assert body["values"]["core.mcp.servers"] == {"custom": {"command": "my-mcp"}}
+    assert body["secrets_omitted"] == ["core.mcp.servers.custom.env"]
+    assert served["unreadable"] == "why" and served["value"] == shown
+
+
 def test_export_is_admin_only():
     r = TestClient(_app(UserRole.ANALYST)).get("/api/v1/settings/export")
     assert r.status_code == 403
@@ -298,6 +310,20 @@ def test_import_round_trip_saves_through_settings_service_and_audits(client):
     _, kwargs = audit_record.call_args
     assert audit_record.call_args.args[0] == "settings.import"
     assert kwargs["details"] == {"keys": ["core.llm.provider"], "count": 1}
+
+
+def test_import_answers_with_what_the_save_left_out(client):
+    left = {"core.mcp.servers.custom.env": "MODE: not set"}
+    result = SaveResult(["core.mcp.servers"], {"next_job": 1}, warnings=left)
+    with (
+        patch("app.api.v1.settings.SettingsService.save", AsyncMock(return_value=result)),
+        patch("app.api.v1.settings.audit_record", AsyncMock()),
+    ):
+        r = client.post(
+            "/api/v1/settings/import",
+            json={"format": "malspark-settings/3", "values": {"core.mcp.servers": {}}},
+        )
+    assert r.status_code == 200 and r.json()["warnings"] == left
 
 
 def test_import_validation_error_from_save_is_422_field_map(client):

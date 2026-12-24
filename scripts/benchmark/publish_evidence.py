@@ -22,7 +22,7 @@ the published copies from it, and does nothing else to them:
   of a host name or an IPv4 address become ``[.]``, in URLs and in plain text,
   so the docs site never serves a live malicious address. A host name is any
   dotted name whose last label is a top-level domain in IANA's list
-  (``tlds.txt`` beside this file) and not a common file extension; every
+  (``tlds.list`` beside this file) and not a common file extension; every
   domain, address and URL of the run's ``iocs.json`` and of its sandbox and
   capture records is defanged as well, whatever its ending. A hex run whose
   decoded bytes hold an indicator is replaced by the hex of the defanged text.
@@ -89,7 +89,7 @@ REFERENCE_HOSTS = (
 # anything else (a CSS class, a rule keyword, a detection label) is not a host.
 TLDS = frozenset(
     line.strip().lower()
-    for line in (Path(__file__).with_name("tlds.txt")).read_text(encoding="ascii").splitlines()
+    for line in (Path(__file__).with_name("tlds.list")).read_text(encoding="ascii").splitlines()
     if line.strip() and not line.startswith("#")
 )
 

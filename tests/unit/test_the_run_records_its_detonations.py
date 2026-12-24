@@ -48,6 +48,7 @@ from malspark.providers.detonation import (
 from malspark.tools.capabilities import NOT_REPORTED
 from malspark.utils.marked_cut import CUT_MARK
 from tests.credential_shapes import lowercase_body, password, prefixed_key
+from tests.linear_cost import assert_under
 
 FIX = Path(__file__).resolve().parents[1] / "fixtures" / "sandbox"
 NR = NOT_REPORTED
@@ -391,8 +392,6 @@ class TestAProviderTextIsCutBeforeAnyOtherWork:
     """A long text from a provider costs no more than a short one: it is cut first."""
 
     def test_a_megabyte_value_and_a_mapping_of_long_values_are_recorded_at_once(self) -> None:
-        import time
-
         big = "A" * 1_000_000
         spaced = "/x " * 333_334
         guest = {
@@ -408,11 +407,10 @@ class TestAProviderTextIsCutBeforeAnyOtherWork:
             ended=big,
         )
         record = _record(sandbox_facts=facts, failure=big, provider=big)
-        began = time.perf_counter()
-        (row,) = detonations_record(_held(record)) or []
-        took = time.perf_counter() - began
-        # The text read whole took minutes; cut first, it takes milliseconds.
-        assert took < 2.0, f"{took:.2f}s"
+        held = _held(record)
+        # The text read whole takes minutes; cut first, it takes milliseconds.
+        assert_under(lambda: detonations_record(held), 2.0)
+        (row,) = detonations_record(held) or []
         for key in ("sandbox_version", "started", "ended", "failure", "provider"):
             assert row[key].endswith(CUT_MARK), key
             assert len(row[key]) <= STATED_TEXT_CHARS, key

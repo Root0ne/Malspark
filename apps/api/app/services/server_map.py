@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Collection
 from typing import Any
 
 from malspark.core.config import (
@@ -409,6 +410,17 @@ def split_server_secrets(
     return cleaned, tokens
 
 
+def _stored_env(stored: dict[str, Any] | None, name: Any) -> dict[str, Any]:
+    """A server's stored ``env`` map under the current names, empty when there is none.
+
+    A row stored before the rename names its variables by the previous
+    prefix; the editor showed (and sends back) the current names.
+    """
+    entry = (stored or {}).get(name)
+    env = entry.get("env") if isinstance(entry, dict) else None
+    return env_under_current_names(env) if isinstance(env, dict) else {}
+
+
 def _keep_masked_env(value: Any, stored: dict[str, Any] | None) -> Any:
     """An ``env`` value that arrives as the mask keeps whatever is stored.
 
@@ -416,7 +428,7 @@ def _keep_masked_env(value: Any, stored: dict[str, Any] | None) -> Any:
     server's own credential lives), so importing the document back must not
     write ten asterisks into the variable. A mask with nothing stored behind
     it is dropped rather than stored -- it names a value this deployment never
-    had.
+    had -- and the save says so (:func:`env_masks_with_nothing_stored`).
     """
     if not isinstance(value, dict):
         return value
@@ -426,11 +438,7 @@ def _keep_masked_env(value: Any, stored: dict[str, Any] | None) -> Any:
         if not isinstance(env, dict) or TOKEN_MASK not in env.values():
             out[name] = entry
             continue
-        stored_entry = (stored or {}).get(name)
-        stored_env = stored_entry.get("env") if isinstance(stored_entry, dict) else {}
-        # A row stored before the rename names its variables by the previous
-        # prefix; the editor showed (and sends back) the current names.
-        stored_env = env_under_current_names(stored_env) if isinstance(stored_env, dict) else {}
+        stored_env = _stored_env(stored, name)
         # An export written before the rename sends the previous names back.
         env = env_under_current_names(env)
         kept = {
@@ -440,6 +448,66 @@ def _keep_masked_env(value: Any, stored: dict[str, Any] | None) -> Any:
         }
         out[name] = {**entry, "env": kept}
     return out
+
+
+def env_masks_with_nothing_stored(
+    value: Any, stored: dict[str, Any] | None
+) -> dict[str, list[str]]:
+    """Each server's ``env`` names whose mask :func:`_keep_masked_env` drops, by server."""
+    out: dict[str, list[str]] = {}
+    for name, entry in value.items() if isinstance(value, dict) else ():
+        env = entry.get("env") if isinstance(entry, dict) else None
+        if not isinstance(env, dict):
+            continue
+        held = _stored_env(stored, name)
+        dropped = sorted(
+            str(var)
+            for var, item in env_under_current_names(env).items()
+            if item == TOKEN_MASK and var not in held
+        )
+        if dropped:
+            out[str(name)] = dropped
+    return out
+
+
+def settle_unreadable_env(value: Any, unreadable: Collection[str]) -> tuple[Any, set[str]]:
+    """The incoming map, and the servers whose ``env`` row stays although no key opens it.
+
+    ``unreadable`` names the servers whose encrypted row cannot be opened. A
+    save that says nothing about such a server's ``env`` (no field, or only
+    masks sent back, or a built-in left out) keeps the row. One that would
+    write another map over it, an empty one included, is refused: the names
+    it holds are not known here, so nobody can have meant to replace them.
+    ``null`` clears any server's ``env``, as it clears an ``auth_token``.
+    """
+    if not isinstance(value, dict):
+        return value, set()
+    out: dict[str, Any] = dict(value)
+    kept: set[str] = {name for name in unreadable if name not in value}
+    errors: dict[str, str] = {}
+    for name, entry in value.items():
+        if not isinstance(entry, dict):
+            continue
+        env = entry.get("env")
+        if "env" in entry and env is None:
+            out[name] = {**entry, "env": {}}
+        elif name not in unreadable:
+            continue
+        elif "env" not in entry or (
+            isinstance(env, dict) and env and all(item == TOKEN_MASK for item in env.values())
+        ):
+            out[name] = {k: v for k, v in entry.items() if k != "env"}
+            kept.add(name)
+        else:
+            errors[f"{name}.env"] = (
+                f"the stored environment variables of {name} cannot be opened with this "
+                "SETTINGS_ENCRYPTION_KEY, so they were not replaced and nothing was saved: "
+                "restore the key they were stored under, or clear them first by sending "
+                f'"env": null for {name}, and then enter them again'
+            )
+    if errors:
+        raise ServerMapError(errors)
+    return out, kept
 
 
 def merge_server_secrets(overrides: dict[str, Any]) -> dict[str, Any]:

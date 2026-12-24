@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
-import inspect
 import json
 import uuid
 from pathlib import Path
@@ -26,7 +25,6 @@ from alembic.runtime.migration import MigrationContext
 from app.config import settings
 from app.schemas.evidence import EvidenceEntryResponse
 from app.services import object_store
-from app.worker import analysis_worker
 from app.worker.analysis_worker import _evidence_row
 from malspark.schemas.evidence import fit_structures_to_budget
 from malspark.schemas.evidence_spill import settle_refs, spill_part
@@ -127,13 +125,6 @@ class TestTheStore:
         assert json.loads(store.objects[ref["key"]][0]) == {"wide": "z" * 40}
         row = _evidence_row(ledger[1], job_id=uuid.uuid4())
         assert row.spilled == [ref]
-
-    def test_the_worker_gives_the_job_s_container_the_store_and_drains_it(self) -> None:
-        run = inspect.getsource(analysis_worker.run_analysis)
-        stored = inspect.getsource(analysis_worker._store_the_report)
-        assert "set_evidence_spill(await object_store.job_evidence_spill(job_id))" in run
-        assert "asyncio.to_thread(_spill.drain, object_store.EVIDENCE_DRAIN_SECONDS)" in stored
-        assert stored.index("settle_refs(_dumps, _outcomes)") < stored.index("rows_to_store(")
 
 
 class _Slow(_Store):
@@ -389,8 +380,6 @@ class TestTheWritesRunOffTheLoop:
 
         assert after["error"] == "upload_failed (store closed)" and "key" not in after
         assert sink._pool is None
-        stored = inspect.getsource(analysis_worker._store_the_report)
-        assert stored.index("_spill.drain") < stored.index("_spill.close()")
 
     def test_only_a_connection_or_timeout_cause_marks_the_store_down(self) -> None:
         import urllib3

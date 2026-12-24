@@ -220,11 +220,21 @@ class TestThePostgresStatement:
 
         assert json.loads(params["v"]) == "enc:v1:abc"
 
-    def test_a_value_that_arrives_as_json_text_is_not_double_encoded(self) -> None:
-        """SQLite hands back the document; reading and re-dumping is a no-op."""
+    def test_a_text_that_reads_as_json_is_written_as_the_text_it_is(self) -> None:
+        """PostgreSQL decoded it already, so its quotes are the text's own."""
         params = self._written('"http://localhost:6333"')
 
-        assert json.loads(params["v"]) == "http://localhost:6333"
+        assert json.loads(params["v"]) == '"http://localhost:6333"'
+
+    def test_a_value_that_arrives_as_json_text_is_not_double_encoded(self) -> None:
+        """SQLite hands back the document; reading and re-dumping is a no-op."""
+        mod = _module()
+        conn = self._Connection()
+        conn.dialect.name = "sqlite"
+
+        mod._write(conn, "core.memory.qdrant_url", '"http://localhost:6333"', False)
+
+        assert json.loads(conn.params[0]["v"]) == "http://localhost:6333"
 
     def test_the_secret_flag_is_carried_on_the_statement(self) -> None:
         mod = _module()
