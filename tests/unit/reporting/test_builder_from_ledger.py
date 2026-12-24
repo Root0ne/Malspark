@@ -10,10 +10,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from malspark.reporting.builder import MalwareReportBuilder
+from malspark.reporting.builder import MalwareReportBuilder, _ioc_count, build_consolidated_iocs
+from malspark.reporting.evidence_bundles import _technical_facts, binary_facts
 from malspark.reporting.models import MalwareReport
 from malspark.schemas.evidence import EvidenceCounter
 from malspark.schemas.isr_models import AgentISR, Artifact
+from malspark.tools.strings import URL_MAY_END_EARLIER, iocs_from_text
 from tests.unit._ledger_helpers import entry, ledger_from_sandbox
 
 _SHA = "275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f"
@@ -347,9 +349,10 @@ class TestSigningFromThePack:
         assert signing.signer_subject == "Simon Tatham"
         assert signing.signer_issuer == "Sectigo Public Code Signing"
         assert signing.signature_valid is None  # the tool reports no chain verdict
+        assert binary_facts(report)["signature_valid"] == "not verified"
         assert signing.evidence_id == signed.id
         md = MarkdownRenderer().render(report)
-        assert f"| Signed | yes ({signed.id}) |" in md
+        assert f"| Signed | present, not verified ({signed.id}) |" in md
         assert "| Signer | Simon Tatham |" in md
         assert "| Signer issuer | Sectigo Public Code Signing |" in md
 
@@ -360,11 +363,14 @@ class TestSigningFromThePack:
         assert report.identity.signing.is_signed is False
         assert report.identity.signing.signer_subject is None
         assert report.identity.signing.evidence_id == unsigned.id
+        assert "signature_valid" not in binary_facts(report)
 
     def test_a_chain_verdict_is_carried_only_when_the_tool_reports_one(self) -> None:
         counter = EvidenceCounter()
         verified = self._signing_entry(counter, {"present": True, "subject": "x", "valid": True})
-        assert _build([verified]).identity.signing.signature_valid is True
+        report = _build([verified])
+        assert report.identity.signing.signature_valid is True
+        assert binary_facts(report)["signature_valid"] is True
 
     def test_no_entry_means_no_claim_and_no_id(self) -> None:
         report = _build([])
@@ -449,3 +455,29 @@ class TestTheHeaderFactsAreStatedAsTheToolReadThem:
             None,
         )
         assert ident.compile_timestamp is None
+
+
+class TestAUrlOfTwoReadings:
+    """The longer reading stands only where its note stands beside it."""
+
+    def _report(self) -> MalwareReport:
+        answer = iocs_from_text("http://c2.badhost.org/a,b/c")
+        return _build([entry("iocs_from_text", answer, EvidenceCounter())])
+
+    def test_the_network_block_holds_the_shorter_alone(self) -> None:
+        network = self._report().network
+        assert network is not None
+        assert [row.url for row in network.urls] == ["http://c2.badhost.org/a"]
+
+    def test_the_indicator_table_prints_the_note_of_the_longer(self) -> None:
+        rows = {row.value: row for row in build_consolidated_iocs(self._report())}
+        assert rows["http://c2.badhost.org/a,b/c"].context == URL_MAY_END_EARLIER
+        assert URL_MAY_END_EARLIER not in str(rows["http://c2.badhost.org/a"].context)
+
+    def test_a_count_holds_one_url(self) -> None:
+        report = self._report()
+        assert report.static is not None and report.network is not None
+        # One URL and its host, each in the network block and among the strings.
+        assert _ioc_count(report) == 4
+        facts = _technical_facts("string_resolution", report)
+        assert facts["strings_typed_as_indicators_count"] == 2

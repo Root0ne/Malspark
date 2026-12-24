@@ -152,7 +152,7 @@ from malspark.schemas.stix_pattern import (
     unknown_object_types,
 )
 from malspark.tools.call_sites import passed_to_words
-from malspark.tools.strings import CUT_QUOTED
+from malspark.tools.strings import CUT_QUOTED, URL_MAY_END_EARLIER
 
 _SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 
@@ -5310,7 +5310,9 @@ def decoded_indicators(text: Any) -> list[str]:
     name) and the network indicators the string sweep's own scan finds inside
     it (``tools.strings.iter_string_iocs``), so ``host:port``, a ``Host:``
     line or a URL inside a sentence yields its value. Anything else — a
-    format string, a user agent, a path — holds none and is no candidate.
+    format string, a user agent, a path — holds none and is no candidate. A
+    URL in a longer text that may end earlier is its shorter reading alone: a
+    value here carries no note. A string that is a URL as a whole is one value.
     """
     from malspark.reporting.ledger_projection import cell_network_values
     from malspark.tools.strings import iter_string_iocs
@@ -5322,7 +5324,7 @@ def decoded_indicators(text: Any) -> list[str]:
     found.extend(
         str(row.get("value") or "")
         for row in iter_string_iocs(whole.encode("utf-8", errors="ignore"))
-        if row.get("kind") in ("domain", "ip", "url")
+        if row.get("kind") in ("domain", "ip", "url") and row.get("notes") != URL_MAY_END_EARLIER
     )
     return [value for value in dict.fromkeys(found) if value]
 

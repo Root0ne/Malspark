@@ -96,6 +96,7 @@ from malspark.schemas.sandbox_report import (
     reading_of_run,
     request_user_agent,
 )
+from malspark.tools.strings import URL_MAY_END_EARLIER
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Sequence
@@ -1947,7 +1948,9 @@ def network_from_ledger(
 
     for _entry, data in _payloads(ledger, "file_iocs", "text_iocs"):
         for row in data.get("iocs") or []:
-            if isinstance(row, dict):
+            # A row of this block carries no note, so a URL that may end earlier
+            # is its shorter reading here.
+            if isinstance(row, dict) and row.get("notes") != URL_MAY_END_EARLIER:
                 _add(str(row.get("kind") or ""), str(row.get("value") or ""), "strings")
 
     # What a recovering tool decoded out of the file — FLOSS, the static

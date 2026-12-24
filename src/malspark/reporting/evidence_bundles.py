@@ -29,6 +29,7 @@ from malspark.reporting import tool_kinds
 from malspark.reporting.dedupe import distinct_processes
 from malspark.reporting.models import MalwareReport, is_open_question_section
 from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY, section_id
+from malspark.tools.strings import URL_MAY_END_EARLIER
 
 # Section keys the Composer authors. Kept as plain strings (not an enum) so the
 # Composer can iterate a config-driven subset per malware type.
@@ -824,6 +825,10 @@ def binary_facts(report: MalwareReport) -> dict[str, Any]:
         "language_or_compiler": identity.language_or_compiler,
         "is_signed": identity.signing.is_signed,
     }
+    if identity.signing.is_signed:
+        # A signature that is there is not one that was verified.
+        valid = identity.signing.signature_valid
+        facts["signature_valid"] = "not verified" if valid is None else valid
     if identity.signing.signer_subject:
         facts["signer"] = identity.signing.signer_subject
     if static is not None and static.pdb_path:
@@ -1973,8 +1978,11 @@ def _technical_facts(section: str, report: MalwareReport) -> dict[str, Any]:
         resolution: dict[str, Any] = {
             "static_import_count": len(static.imports),
             # The strings an indicator reading typed (url, ip, path, registry
-            # key, ...), not every string the file holds.
-            "strings_typed_as_indicators_count": len(static.interesting_strings),
+            # key, ...), not every string the file holds; a URL given in two
+            # readings is one.
+            "strings_typed_as_indicators_count": sum(
+                row.notes != URL_MAY_END_EARLIER for row in static.interesting_strings
+            ),
             IMPORT_TABLE_PROFILE_FACT: dict(sorted(caps.items(), key=lambda kv: -kv[1])),
         }
         if static.api_capabilities_resolved:

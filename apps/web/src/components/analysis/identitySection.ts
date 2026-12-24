@@ -203,14 +203,26 @@ export interface SigningBadge {
  * check looked at and found unsigned, and both were drawn UNSIGNED. The check
  * stamps its ledger entry on the facts (`evidence_id`), so "unsigned" is said
  * only where an entry says it; without one the signature was not checked and
- * the badge says that. A signed sample is signed whichever way it was read.
+ * the badge says that. A signature that is there and that nothing verified is
+ * said to be just that.
  */
 export function signingBadge(signing: SignatureInfo | null | undefined): SigningBadge {
   if (signing?.is_signed) {
-    return signing.signature_valid === false
-      ? { label: "SIGNED (INVALID)", tone: "invalid" }
-      : { label: "SIGNED", tone: "signed" };
+    if (signing.signature_valid === false) return { label: "SIGNED (INVALID)", tone: "invalid" };
+    return { label: signing.signature_valid ? "SIGNED" : "PRESENT, NOT VERIFIED", tone: "signed" };
   }
   if (signing?.evidence_id) return { label: "UNSIGNED", tone: "unsigned" };
   return { label: "SIGNATURE NOT CHECKED", tone: "unchecked" };
+}
+
+/**
+ * The overview's "Signed" fact, in the words the report's own row uses: a
+ * signature that is there is not one that was verified. The signer, where the
+ * certificate names one, stands in front of them.
+ */
+export function signedWords(signing: SignatureInfo): string {
+  if (!signing.is_signed) return "No";
+  if (signing.signature_valid) return signing.signer_subject || "Yes";
+  const state = signing.signature_valid === false ? "does not verify" : "not verified";
+  return signing.signer_subject ? `${signing.signer_subject} (present, ${state})` : `Present, ${state}`;
 }

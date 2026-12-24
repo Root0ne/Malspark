@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { SignatureInfo } from "@/types/malware-report";
-import { signingBadge } from "../identitySection";
+import { signedWords, signingBadge } from "../identitySection";
 
 function signing(over: Partial<SignatureInfo> = {}): SignatureInfo {
   return {
@@ -31,5 +31,28 @@ describe("the signature badge", () => {
     expect(signingBadge(signing({ is_signed: true, signature_valid: false })).tone).toBe("invalid");
     // An unverified chain is not an invalid one.
     expect(signingBadge(signing({ is_signed: true, signature_valid: null })).tone).toBe("signed");
+  });
+
+  it("calls a signature verified only where it was", () => {
+    expect(signingBadge(signing({ is_signed: true })).label).toBe("PRESENT, NOT VERIFIED");
+    expect(signingBadge(signing({ is_signed: true, signature_valid: true })).label).toBe("SIGNED");
+    // A report stored before the field was kept has no such key.
+    const older = signing({ is_signed: true });
+    delete (older as Partial<SignatureInfo>).signature_valid;
+    expect(signingBadge(older).label).toBe("PRESENT, NOT VERIFIED");
+    expect(signedWords(older)).toBe("Present, not verified");
+  });
+});
+
+describe("the overview's Signed fact", () => {
+  it.each([
+    [{}, "No"],
+    [{ is_signed: true }, "Present, not verified"],
+    [{ is_signed: true, signer_subject: "Acme Ltd" }, "Acme Ltd (present, not verified)"],
+    [{ is_signed: true, signature_valid: false }, "Present, does not verify"],
+    [{ is_signed: true, signature_valid: true }, "Yes"],
+    [{ is_signed: true, signature_valid: true, signer_subject: "Acme Ltd" }, "Acme Ltd"],
+  ])("says of %o: %s", (over, said) => {
+    expect(signedWords(signing(over as Partial<SignatureInfo>))).toBe(said);
   });
 });

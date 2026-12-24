@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { endpointCounts } from "@/components/analysis/networkFacts";
+import { URL_MAY_END_EARLIER, endpointCounts } from "@/components/analysis/networkFacts";
 
 describe("endpoint counts (WA-L13)", () => {
   it("counts a value seen in both the capture and the strings once", () => {
@@ -17,6 +17,13 @@ describe("endpoint counts (WA-L13)", () => {
       ] as never,
     );
     expect(counts).toEqual({ domains: 2, ips: 1, urls: 1 });
+  });
+  it("counts a URL that may end earlier once", () => {
+    const strings = [
+      { kind: "url", value: "http://x/a", notes: null },
+      { kind: "url", value: "http://x/a,b/c", notes: URL_MAY_END_EARLIER },
+    ];
+    expect(endpointCounts(null, strings)).toEqual({ domains: 0, ips: 0, urls: 1 });
   });
   it("counts the strings alone when there is no network block", () => {
     expect(endpointCounts(null, [{ kind: "domain", value: "a.test" }, { kind: "domain", value: "A.test" }] as never)).toEqual({
