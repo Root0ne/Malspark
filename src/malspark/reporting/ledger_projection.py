@@ -1356,19 +1356,21 @@ def _parts_of_the_detonation(ledger: list[LedgerEntry]) -> tuple[list[str], list
     Not given: the parts a sandbox view answered ``absent``, and the ``no:``
     rows of the pack's section index. Given, empty or not: the index's other
     rows, and the part of a view that answered without naming it absent. A
-    part given anywhere is not missing. One a view read in part
-    (``read_in_part``) is not given by that view, and not missing where the
-    view has rows. Each in the order of the sections, then of the network
-    kinds.
+    part given anywhere is not missing. One that any of them read in part
+    (``read_in_part``) is not given, and not missing where a view that read it
+    so has rows. Each in the order of the sections, then of the network kinds.
     """
     missing: set[str] = set()
     given: set[str] = set()
     in_part: set[str] = set()
+    # Those of ``in_part`` whose view has rows.
+    listed: set[str] = set()
     for _entry, data in _payloads(ledger, "sandbox_sections"):
         sections = data.get("sections")
         for name, row in sections.items() if isinstance(sections, dict) else ():
             if isinstance(row, dict):
-                (missing if row.get("no") else given).add(_part_name(name))
+                read = in_part if row.get("read_in_part") else given
+                (missing if row.get("no") else read).add(_part_name(name))
     for kind, parts in _GIVEN_BY_VIEW.items():
         for _entry, data in _payloads(ledger, kind):
             absent, partial = (
@@ -1376,17 +1378,19 @@ def _parts_of_the_detonation(ledger: list[LedgerEntry]) -> tuple[list[str], list
                 for named in (data.get("absent"), data.get("read_in_part"))
             )
             missing |= absent
+            in_part |= partial
             if kind == "sandbox_network":
                 given.update(k for k in NETWORK_KINDS if isinstance(data.get(k), list))
             if kind == "sandbox_network" or not absent:
-                given.update(p for p in parts if p not in absent | partial)
+                given.update(p for p in parts if p not in absent)
             if data.get("total"):
-                in_part |= partial
+                listed |= partial
+    given -= in_part
 
     def ordered(names: set[str]) -> list[str]:
         return sorted(names, key=lambda n: (_PART_ORDER.get(n, len(_PART_ORDER)), n))
 
-    return ordered(missing - given - in_part), ordered(given)
+    return ordered(missing - given - listed), ordered(given)
 
 
 def dynamic_from_ledger(ledger: list[LedgerEntry]) -> DynamicBehavior | None:

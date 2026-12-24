@@ -2,7 +2,8 @@
 
 - **The report names every part its sandbox did not give**, whether or not an
   analyst asked for that list, and says "no persistence observed" only where the
-  run was given both the registry and the files, not where nothing asked for them.
+  run was given both the registry and the files, not where nothing asked for them
+  or one was read only in part.
 - **A revision that cites another item of a sandbox report is a changed claim**, so
   the debate goes on to weigh it.
 - **A number too large for any machine costs no other value.** Where a tool, a
@@ -12,7 +13,8 @@
   not read**, not counted as none, and the parts beside it are read. Where the
   calls of some processes cannot be read, the API counts are "at least" and the
   registry, mutex and service views say so; a channel of a mapped report read only
-  in part says in its own view how many of its rows were not read.
+  in part says in its own view how many of its rows were not read, and the section
+  index marks it.
 - **A file whose signature could not be looked for is "not checked", with the
   reason**, not "not signed": a PE whose header does not parse and an APK whose
   archive does not open, in the report, the triage pack and the console. A stage

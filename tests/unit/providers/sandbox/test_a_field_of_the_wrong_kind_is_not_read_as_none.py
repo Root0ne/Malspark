@@ -27,6 +27,8 @@ from malspark.schemas.sandbox_document import sandbox_document
 from malspark.schemas.sandbox_report import SandboxReport
 
 WRONG = [5, True, "x", {"a": 1}, json.loads("1e999")]
+# What a view adds where calls of the report were not read.
+UNREAD_WORDS = {"counts_statement", "calls_statement", "rows_statement", "read_in_part"}
 TASK = {
     "processes": [{"procid": 1, "pid": 84, "image": "a.exe"}],
     "dumped": [{"name": "b.bin"}],
@@ -145,12 +147,49 @@ class TestOneFieldOfARow:
     def test_calls_that_were_all_read_need_no_word(self, view: Any) -> None:
         processes = [{"pid": 84, "calls": []}, {"pid": 85}, {"pid": 86, "calls": None}]
         answer = view({"behavior": {"processes": processes}})
-        assert not {"counts_statement", "calls_statement", "read_in_part"} & set(answer)
+        assert not UNREAD_WORDS & set(answer)
 
-    def test_a_flat_list_the_views_read_instead_leaves_nothing_unread(self) -> None:
+    @pytest.mark.parametrize(
+        "view",
+        [sandbox_api_calls, sandbox_registry_ops, sandbox_mutexes, sandbox_services_and_tasks],
+    )
+    def test_a_flat_list_the_views_read_instead_leaves_nothing_unread(self, view: Any) -> None:
         flat = [{"pid": 84, "api": "NtCreateMutant", "arguments": {"MutexName": "m"}}]
         document = {"behavior": {"processes": [{"pid": 84, "calls": "x"}], "calls": flat}}
-        assert "calls_statement" not in sandbox_mutexes(document)
+        assert not UNREAD_WORDS & set(view(document))
+
+    @pytest.mark.parametrize("stated_under", ["84", "A.exe"])
+    def test_counts_the_sandbox_states_itself_are_no_floor(self, stated_under: str) -> None:
+        made = {"api": "B", "arguments": {}}
+        processes = [
+            {"pid": 84, "name": "a.exe", "calls": "x"},
+            {"pid": 85, "name": "b.exe", "calls": [made]},
+        ]
+        stats = {stated_under: {"A": 3}, "85": {"B": 1}}
+        answer = sandbox_api_calls({"behavior": {"processes": processes, "apistats": stats}})
+        assert {row["api"]: row["count"] for row in answer["apis"]} == {"A": 3, "B": 1}
+        assert not UNREAD_WORDS & set(answer)
+
+    @pytest.mark.parametrize("stats", [{"85": {"B": 1}}, {"84": 5}, {"84": {"A": "x"}}])
+    def test_statistics_that_do_not_state_the_process_leave_a_floor(
+        self, stats: dict[str, Any]
+    ) -> None:
+        processes = [{"pid": 84, "calls": "x"}, {"pid": 85, "calls": [{"api": "B"}]}]
+        answer = sandbox_api_calls({"behavior": {"processes": processes, "apistats": stats}})
+        assert "at least" in answer["counts_statement"]
+        assert answer["read_in_part"] == ["calls"]
+
+    @pytest.mark.parametrize(
+        ("asked", "in_part"),
+        [("85", False), ("b.exe", False), ("84", True), ("A.EXE", True), (None, True)],
+    )
+    def test_only_the_asked_process_s_calls_count(self, asked: str | None, in_part: bool) -> None:
+        processes = [
+            {"pid": 84, "name": "a.exe", "calls": "x"},
+            {"pid": 85, "name": "b.exe", "calls": [{"api": "B"}]},
+        ]
+        answer = sandbox_api_calls({"behavior": {"processes": processes}}, process=asked)
+        assert bool(UNREAD_WORDS & set(answer)) is in_part
 
     @pytest.mark.parametrize("value", WRONG)
     def test_a_signature_s_references(self, value: Any) -> None:

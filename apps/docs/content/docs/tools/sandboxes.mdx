@@ -40,16 +40,19 @@ For a REST sandbox read through a mapping, a call is placed under its process
 by the id as written. A call whose id is missing, unreadable or shared by two
 processes is counted and stated, not guessed. A channel whose rows all lack
 what its fields name is unavailable, with the number of rows. A channel read
-in part says so in its own view too (`rows_statement`). Where a report holds no
-list of calls for some of its processes, the views read out of the calls
-(registry, mutexes, services) say how many (`calls_statement`).
+in part says in its own view how many rows were not read (`rows_statement`).
+Where calls were left out, or a process holds no list of its calls, the views
+read out of the calls (registry, mutexes, services) say so (`calls_statement`).
+A view names the parts it does not wholly give under `read_in_part`; the
+section index and `sandbox_items` mark such a section with the same key.
 
 The API view (`sandbox_api_calls`) counts by the sandbox's own statistics
 where they state a process and an API, else by the calls the report lists.
 Statistics kept under a process's name, in any case, are that process's; asked
 by process id, they are used where that id alone holds the name.
-Where not every call was read its counts are at least that many, and the
-answer and the report's table say so (`counts_statement`). Asked for a process
+Where a call it should count was not read and no statistics state it, its
+counts are at least that many, and the answer and the report's table say so
+(`counts_statement`). Asked for a process
 whose id another process held too, it names that id (`left_out_shared_pids`)
 where the statistics state more calls than the report lists.
 

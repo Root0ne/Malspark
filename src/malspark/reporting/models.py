@@ -510,8 +510,8 @@ class DynamicBehavior(BaseModel):
     # prints "Not provided by this sandbox" for these, and no detection layer
     # treats them as negative evidence.
     unavailable: list[str] = Field(default_factory=list)
-    # The parts the job's own detonation was seen to give, empty or not, under
-    # the names ``unavailable`` uses: "none observed" is said of these alone.
+    # The parts the job's own detonation was seen to give whole, empty or not,
+    # under the names ``unavailable`` uses: "none observed" is said of these alone.
     # ``None``, and left out of the dump, on a report stored before it was kept.
     given: list[str] | None = Field(default=None, exclude_if=lambda value: value is None)
 

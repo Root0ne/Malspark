@@ -12,10 +12,12 @@ from typing import Any
 
 import pytest
 
+from malspark.analysis.sandbox_sections import section_index
 from malspark.core.config import RestMappingConfig
 from malspark.pipeline.nodes import artefact_fetch_reasons
 from malspark.providers.sandbox.rest_mapping import MappingResult, apply_mapping, compile_mapping
 from malspark.providers.sandbox_tools import (
+    read_view,
     sandbox_api_calls,
     sandbox_dropped_files,
     sandbox_mutexes,
@@ -27,6 +29,9 @@ from malspark.providers.sandbox_tools import (
 )
 from malspark.schemas.sandbox_document import CALLS_NOT_COUNTED_KEY, sandbox_document
 from tests.linear_cost import assert_scales
+
+# The reader of a mapped report, as the run hands it to every view.
+READER = ("rest", "generic")
 
 
 def _mapped(payload: dict[str, Any], **paths: Any) -> MappingResult:
@@ -156,10 +161,30 @@ class TestAChannelReadInPartIsSaidInItsOwnView:
         document = sandbox_document(
             _mapped({"r": [good, 5, 6]}, **{channel: "$.r[*]"}).report,
         )
-        said = view(document)["rows_statement"]
+        answer = view(document)
+        said = answer["rows_statement"]
         assert f"2 of 3 `{channel}` rows" in said and "not read" in said
+        assert [part.removeprefix("network.") for part in answer["read_in_part"]] == [channel]
         whole = sandbox_document(_mapped({"r": [good]}, **{channel: "$.r[*]"}).report)
-        assert "rows_statement" not in view(whole)
+        assert not {"rows_statement", "read_in_part"} & set(view(whole))
+        assert _sections_in_part(whole) == []
+
+    @pytest.mark.parametrize(
+        ("channel", "good", "sections"),
+        [
+            ("processes", {"pid": 4, "name": "a.exe"}, ["processes"]),
+            ("signatures", {"name": "s"}, ["signatures"]),
+            ("dns", {"request": "a.example.test"}, ["network"]),
+            ("domains", "a.example.test", ["network"]),
+            ("dropped_files", {"name": "a.txt"}, ["dropped"]),
+            ("registry", "HKCU\\Software\\K", ["registry"]),
+        ],
+    )
+    def test_the_section_index_says_it_too(
+        self, channel: str, good: Any, sections: list[str]
+    ) -> None:
+        report = _mapped({"r": [good, 5]}, **{channel: "$.r[*]"}).report
+        assert _sections_in_part(sandbox_document(report)) == sections
 
     @pytest.mark.parametrize(
         "view",
@@ -173,4 +198,49 @@ class TestAChannelReadInPartIsSaidInItsOwnView:
     def test_a_view_of_another_channel_says_nothing_of_it(self) -> None:
         payload = {"p": [{"pid": 4, "name": "a.exe"}], "d": [{"request": "a.example.test"}, 5]}
         document = sandbox_document(_mapped(payload, processes="$.p[*]", dns="$.d[*]").report)
-        assert "rows_statement" not in sandbox_processes(document)
+        assert not {"rows_statement", "read_in_part"} & set(sandbox_processes(document))
+
+
+# Calls of which one could not be read, and of which one names no process.
+@pytest.mark.parametrize("lost", [5, {"pid": 99, "api": "CreateMutexA"}])
+class TestCallsLeftOutOfTheProcesses:
+    def _document(self, lost: Any, **more: Any) -> dict[str, Any]:
+        calls = [{"pid": 4, "api": "X"}, lost]
+        payload = {"p": [{"pid": 4, "name": "a.exe"}], "c": calls, "r": more.pop("r", [])}
+        return sandbox_document(_mapped(payload, processes="$.p[*]", calls="$.c[*]", **more).report)
+
+    @pytest.mark.parametrize(
+        ("view", "parts"),
+        [
+            ("sandbox_registry_ops", ["registry"]),
+            ("sandbox_mutexes", ["summary.mutexes"]),
+            (
+                "sandbox_services_and_tasks",
+                ["summary.created_services", "summary.started_services"],
+            ),
+        ],
+    )
+    def test_a_view_read_out_of_the_calls_says_so(
+        self, view: str, parts: list[str], lost: Any
+    ) -> None:
+        answer = read_view(view, self._document(lost), READER)
+        assert "not the same as none" in answer["calls_statement"]
+        assert answer["read_in_part"] == parts
+
+    def test_the_api_view_and_the_index_say_so(self, lost: Any) -> None:
+        document = self._document(lost)
+        answer = sandbox_api_calls(document)
+        assert "at least" in answer["counts_statement"]
+        assert answer["read_in_part"] == ["calls", "apistats"]
+        assert _sections_in_part(document) == ["api_calls", "apistats"]
+
+    def test_a_list_the_report_gives_by_itself_is_read_whole(self, lost: Any) -> None:
+        document = self._document(lost, r=["HKCU\\Software\\K"], registry="$.r[*]")
+        answer = read_view("sandbox_registry_ops", document, READER)
+        assert answer["total"] == 1 and "calls_statement" in answer
+        assert "read_in_part" not in answer
+
+
+def _sections_in_part(document: dict[str, Any]) -> list[str]:
+    sections = section_index(document, READER)["sections"]
+    return [name for name, row in sections.items() if row.get("read_in_part")]

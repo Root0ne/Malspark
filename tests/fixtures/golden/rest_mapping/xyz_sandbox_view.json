@@ -25,6 +25,10 @@
       }
     ],
     "counts_statement": "Each count is at least that many: the report holds API calls that could not be counted under a process.",
+    "read_in_part": [
+      "calls",
+      "apistats"
+    ],
     "rows_statement": "1 of 3 `calls` rows of the report were not read, as they do not hold the fields the channel needs.",
     "total": 2
   },
@@ -41,6 +45,7 @@
     "total": 1
   },
   "sandbox_mutexes": {
+    "calls_statement": "API calls of the report are left out of this answer, as they could not be read or placed under one process: what they did is not known, and this is not the same as none.",
     "mutexes": [],
     "rows_statement": "1 of 3 `calls` rows of the report were not read, as they do not hold the fields the channel needs.",
     "total": 0
@@ -93,6 +98,7 @@
     "total": 2
   },
   "sandbox_registry_ops": {
+    "calls_statement": "API calls of the report are left out of this answer, as they could not be read or placed under one process: what they did is not known, and this is not the same as none.",
     "registry": [
       {
         "key": "HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\svc",
@@ -104,6 +110,7 @@
     "total": 1
   },
   "sandbox_services_and_tasks": {
+    "calls_statement": "API calls of the report are left out of this answer, as they could not be read or placed under one process: what they did is not known, and this is not the same as none.",
     "commands": [],
     "rows_statement": "1 of 3 `calls` rows of the report were not read, as they do not hold the fields the channel needs.",
     "services": [],
@@ -111,6 +118,9 @@
     "total": 0
   },
   "sandbox_signatures": {
+    "read_in_part": [
+      "signatures"
+    ],
     "rows_statement": "1 of 2 `signatures` rows of the report were not read, as they do not hold the fields the channel needs.",
     "signatures": [
       {

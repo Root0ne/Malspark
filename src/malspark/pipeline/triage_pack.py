@@ -5156,7 +5156,10 @@ SECTIONS_SERVED_BY = "each item is served by the sandbox_items tool"
 
 
 def _sandbox_sections(data: dict[str, Any]) -> str:
-    """Each section's count and id form, or its ``no:``; the process ids as the detail allows."""
+    """Each section's count and id form, or its ``no:``; the process ids as the detail allows.
+
+    A section the report holds more of than was read says so after its count.
+    """
     sections = data.get("sections")
     if not isinstance(sections, dict):
         return "recorded"
@@ -5180,6 +5183,8 @@ def _sandbox_sections(data: dict[str, Any]) -> str:
             parts.append(f"{named} 1 ({prefix}:1)")
         else:
             parts.append(f"{named} {count} ({prefix}:1 to {prefix}:{count})")
+        if row.get("read_in_part"):
+            parts[-1] += ", read in part"
     return "; ".join(parts) + f"; {SECTIONS_SERVED_BY}"
 
 

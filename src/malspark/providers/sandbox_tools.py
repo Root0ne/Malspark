@@ -183,19 +183,29 @@ _CALLS_NOT_READ = (
     "The calls of {unread} of {total} processes were not read, as the report holds no list "
     "of them there: what those processes did is not known, and this is not the same as none."
 )
+_CALLS_LEFT_OUT = (
+    "API calls of the report are left out of this answer, as they could not be read or placed "
+    "under one process: what they did is not known, and this is not the same as none."
+)
 
 
-def _rows_not_read(report: dict[str, Any], *channels: str) -> dict[str, Any]:
-    """What an answer adds where its ``channels`` were read in part; nothing where whole."""
-    in_part = report.get(CHANNELS_READ_IN_PART_KEY)
-    if not isinstance(in_part, dict):
+def _rows_not_read(report: dict[str, Any], *parts: str) -> dict[str, Any]:
+    """What an answer adds where channels its ``parts`` are read from were read in part.
+
+    How many rows of each were not read, and the parts themselves under
+    ``read_in_part``; nothing where every one was read whole.
+    """
+    marked = report.get(CHANNELS_READ_IN_PART_KEY)
+    in_part = marked if isinstance(marked, dict) else {}
+    channels = {part: part.rsplit(".", 1)[-1] for part in parts}
+    found = {part: name for part, name in channels.items() if name in in_part}
+    if not found:
         return {}
     said = [
         _ROWS_NOT_READ.format(unread=in_part[name][0], total=in_part[name][1], channel=name)
-        for name in channels
-        if name in in_part
+        for name in found.values()
     ]
-    return {"rows_statement": " ".join(said)} if said else {}
+    return {"rows_statement": " ".join(said), "read_in_part": list(found)}
 
 
 def _calls_not_read(
@@ -203,28 +213,30 @@ def _calls_not_read(
 ) -> dict[str, Any]:
     """What a view read out of the calls adds where some of them were not read.
 
-    The channel's own rows (:func:`_rows_not_read`), and the processes whose
-    ``calls`` is no list, where the views read the processes' own lists. The
-    view's ``own`` lists are then named under ``read_in_part`` unless the
-    report holds one of them: what the calls would have added is missing.
+    The rows of its ``own`` parts and of the calls that were not read
+    (:func:`_rows_not_read`), the calls the reader left out of the processes'
+    own (:data:`CALLS_NOT_COUNTED_KEY`), and the processes whose ``calls`` is
+    no list, where the views read the processes' own lists. Where calls are
+    missing, the view's ``own`` parts are named under ``read_in_part`` unless
+    the report holds one of them: what the calls would have added is missing.
     """
     out = _rows_not_read(report, *own, "calls")
-    if _list_at(report, "calls"):
-        return out
-    unread, total = _processes_with_no_call_list(report)
-    if not unread:
-        return out
-    out["calls_statement"] = _CALLS_NOT_READ.format(unread=unread, total=total)
-    unavailable, fills = _unavailable(report), _fills(normalised_by)
-    if not any(_held(report, part, unavailable, fills) for part in own):
-        out["read_in_part"] = list(own)
-    return out
-
-
-def _processes_with_no_call_list(report: dict[str, Any]) -> tuple[int, int]:
-    """How many processes hold no list for their calls, and how many are listed."""
+    in_part = [part for part in out.pop("read_in_part", ()) if part != "calls"]
+    said: list[str] = []
+    if report.get(CALLS_NOT_COUNTED_KEY):
+        said.append(_CALLS_LEFT_OUT)
     rows = [proc for proc in _list_at(report, "processes") or [] if isinstance(proc, dict)]
-    return sum(_not_a_list(proc.get("calls")) for proc in rows), len(rows)
+    unread = sum(_not_a_list(proc.get("calls")) for proc in rows)
+    if unread and not _list_at(report, "calls"):
+        said.append(_CALLS_NOT_READ.format(unread=unread, total=len(rows)))
+    if said:
+        out["calls_statement"] = " ".join(said)
+        unavailable, fills = _unavailable(report), _fills(normalised_by)
+        if not any(_held(report, part, unavailable, fills) for part in own):
+            in_part = list(own)
+    if in_part:
+        out["read_in_part"] = in_part
+    return out
 
 
 def _unavailable(report: dict[str, Any]) -> frozenset[str]:
@@ -595,7 +607,7 @@ def sandbox_network(
                     out[f"{key}_next_offset"] = meta["next_offset"]
     if absent:
         out.update(_absent(*absent))
-    out.update(_rows_not_read(report, *NETWORK_VIEW_KINDS))
+    out.update(_rows_not_read(report, *(f"network.{kind}" for kind in NETWORK_VIEW_KINDS)))
     return out
 
 
@@ -1731,6 +1743,40 @@ def _stated_counts(report: dict[str, Any]) -> dict[tuple[str, str], int]:
     return stated
 
 
+def _calls_left_uncounted(report: dict[str, Any], process: str | None) -> bool:
+    """Whether calls of ``process`` (of any where none is asked) are missing from its counts.
+
+    The reader's word for the calls it left out (:data:`CALLS_NOT_COUNTED_KEY`),
+    or a process whose ``calls`` is no list. The latter misses nothing where
+    the flat list is the one read (:func:`_calls_by_holder`), or where the
+    sandbox's own statistics state every count of that process.
+    """
+    if report.get(CALLS_NOT_COUNTED_KEY):
+        return True
+    rows = [proc for proc in _list_at(report, "processes") or [] if isinstance(proc, dict)]
+    lost = [proc for proc in rows if _not_a_list(proc.get("calls"))]
+    if not lost:
+        return False
+    nested = any(isinstance(row, dict) for proc in rows for row in _calls_of(proc))
+    if _list_at(report, "calls") and not nested:
+        return False
+    stated = _stated_counts(report)
+    apistats = place(report, "apistats")
+    whole = {
+        str(key).lower()
+        for key, stats in (apistats.items() if isinstance(apistats, dict) else ())
+        if isinstance(stats, dict) and all((str(key), str(api)) in stated for api in stats)
+    }
+    wanted = (process or "").strip().lower()
+    for proc in lost:
+        called = str(proc.get("process_name") or proc.get("name") or "")
+        known = {_pid_text(proc).lower(), called.lower()}
+        # The neutral report writes a pid the sandbox did not state as 0.
+        if (not wanted or wanted in known) and not (known - {"", "0"}) & whole:
+            return True
+    return False
+
+
 def _api_counts(
     report: dict[str, Any], process: str | None
 ) -> tuple[dict[str, int], dict[str, set[str]], dict[str, dict[str, Any]], int, list[str]]:
@@ -1914,12 +1960,12 @@ def sandbox_api_calls(
         answer["left_out_without_pid"] = left_out
     if shared:
         answer["left_out_shared_pids"] = shared
-    unread, _total = _processes_with_no_call_list(report)
-    if report.get(CALLS_NOT_COUNTED_KEY) or unread:
+    if _calls_left_uncounted(report, process):
         answer["counts_statement"] = _COUNTS_ARE_A_FLOOR
-    if unread:
-        answer["read_in_part"] = ["calls"]
-    answer.update(_rows_not_read(report, "calls"))
+        answer.update(_rows_not_read(report, "calls"))
+        # A reader that left calls out counted the statistics from the others.
+        counted = ["apistats"] if report.get(CALLS_NOT_COUNTED_KEY) else []
+        answer["read_in_part"] = ["calls", *counted]
     return answer
 
 
@@ -2125,6 +2171,8 @@ def sandbox_items(
         ids=asked,
     )
     answer: dict[str, Any] = {"section": name, "matched": len(kept.items), "items": kept.items}
+    if held.in_part:
+        answer["read_in_part"] = True
     if kept.missing:
         answer["not_in_section"] = kept.missing
     if kept.missing_more:

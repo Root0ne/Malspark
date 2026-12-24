@@ -61,6 +61,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from malspark.schemas.sandbox_document import (
+    CALLS_NOT_COUNTED_KEY,
+    CHANNELS_READ_IN_PART_KEY,
     PROCESS_ID_KEYS,
     PROCESS_PARENT_KEYS,
     channel_rows,
@@ -322,6 +324,8 @@ class Section:
     name: str
     parts: list[_Part] = field(default_factory=list)
     no: str = ""
+    # The report holds more of the section than was read.
+    in_part: bool = False
     # Process sections only: each row's id, in row order.
     ids: list[str] = field(default_factory=list)
 
@@ -416,7 +420,20 @@ class Sections:
             self._read_summary(section)
         if not section.no:
             self._leave_out_unread(section)
+            section.in_part = section.in_part or self._read_in_part(name)
         return section
+
+    def _read_in_part(self, name: str) -> bool:
+        """Whether the report's reader says it left out rows of the section's lists.
+
+        A channel is marked under its list's own name (``dns``, ``dropped_files``);
+        calls it placed under no process are missing from the counts it took too.
+        """
+        marked = self.report.get(CHANNELS_READ_IN_PART_KEY)
+        lists = {path.rsplit(".", 1)[-1] for path in SECTION_FIELDS[name]}
+        if isinstance(marked, Mapping) and lists.intersection(marked):
+            return True
+        return name in ("api_calls", "apistats") and bool(self.report.get(CALLS_NOT_COUNTED_KEY))
 
     def _leave_out_unread(self, section: Section) -> None:
         """Take out each empty list the report names unavailable: it says nothing either way.
@@ -532,7 +549,9 @@ class Sections:
         """Each process's own calls, under its id; the flat list only where no process has any.
 
         A report rendered from the normalised model carries both, and only the
-        per-process lists say which process made a call.
+        per-process lists say which process made a call. A process whose
+        ``calls`` is no list leaves the section read in part, unless the flat
+        list is the one read.
         """
         flat = self._part("calls")
         processes = self.sections.get("processes")
@@ -540,13 +559,17 @@ class Sections:
         nested = rows is not None and any(
             isinstance(row, Mapping) and self._list(row.get("calls")) for row in rows
         )
+        section.in_part = (nested or not flat) and any(
+            isinstance(row, Mapping) and not isinstance(row.get("calls"), list | None)
+            for row in rows or ()
+        )
         if not nested or rows is None or processes is None or not processes.ids:
             if flat is not None:
                 section.parts.append(_Part("calls", place_path("calls"), flat))
             elif rows is None:
                 paths = _listed([place_path("calls"), place_path("processes")])
                 section.no = NO_LISTS.format(paths=paths)
-            elif not any(
+            elif rows and not any(
                 isinstance(row, Mapping) and isinstance(row.get("calls"), list) for row in rows
             ):
                 # An empty list says a process made no call; no list says nothing.
@@ -956,6 +979,7 @@ def section_index(
 ) -> dict[str, Any]:
     """The index the pack records: each section's count, or its ``no:``, and the process ids.
 
+    ``read_in_part`` is said of a section the report holds more of than was read.
     A later detonation's index names it (``detonation``), and its items' ids
     are qualified by that name; the job's first's index is as it always was.
     """
@@ -966,6 +990,8 @@ def section_index(
             sections[name] = {"no": section.no}
             continue
         row: dict[str, Any] = {"items": section.count, "prefix": section.prefix}
+        if section.in_part:
+            row["read_in_part"] = True
         if name == "processes":
             row.update(_compact_process_ids(section.ids))
         sections[name] = row

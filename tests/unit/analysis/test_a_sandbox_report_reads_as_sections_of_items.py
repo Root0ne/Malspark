@@ -38,7 +38,11 @@ from malspark.reporting.models import (
 from malspark.schemas.evidence import LedgerEntry
 from malspark.schemas.isr_models import AgentISR, ClaimEvidence
 from malspark.schemas.sandbox_document import sandbox_document
-from malspark.schemas.sandbox_report import reader_of, triage_overview_to_sandbox_report
+from malspark.schemas.sandbox_report import (
+    cape_report_to_sandbox_report,
+    reader_of,
+    triage_overview_to_sandbox_report,
+)
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "sandbox"
 IDENTITY = SampleIdentity(hashes=FileHashes(sha256="a" * 64))
@@ -1112,3 +1116,50 @@ def test_an_empty_call_list_is_a_list_of_no_calls() -> None:
     rows = [{"pid": 84, "name": "a.exe"}, {"pid": 85, "name": "b.exe", "calls": []}]
     row = ss.section_index({"behavior": {"processes": rows}})["sections"]["api_calls"]
     assert row["items"] == 0 and "no" not in row
+
+
+def test_no_process_at_all_made_no_call() -> None:
+    report = {"behavior": {"processes": [], "apistats": {}}}
+    whole = cape_report_to_sandbox_report(report, provider="cape2", source_format="cape2")
+    for document in (report, sandbox_document(whole)):
+        row = ss.section_index(document)["sections"]["api_calls"]
+        assert row == {"items": 0, "prefix": "call"}
+
+
+CALL = {"pid": 85, "api": "NtCreateFile"}
+
+
+@pytest.mark.parametrize(
+    ("behavior", "items"),
+    [
+        ({"processes": [{"pid": 84, "calls": "x"}, {"pid": 85, "calls": [CALL]}]}, 1),
+        ({"processes": [{"pid": 84, "calls": "x"}, {"pid": 85, "calls": []}]}, 0),
+        ({"processes": [{"pid": 84, "calls": "x"}], "calls": []}, 0),
+    ],
+)
+def test_the_index_says_which_section_was_read_in_part(
+    behavior: dict[str, Any], items: int
+) -> None:
+    index = ss.section_index({"behavior": behavior})
+    row = index["sections"]["api_calls"]
+    assert (row["items"], row["read_in_part"]) == (items, True)
+    assert "read_in_part" not in index["sections"]["processes"]
+    entry = LedgerEntry(id="ev_0040", tool=ss.SECTIONS_TOOL, agent="pipeline", structured=index)
+    said = f"`api_calls` {items}{' (call:1)' if items else ''}, read in part;"
+    assert said in triage_pack.render_pack([entry], 0)
+    answer = sandbox_tools.sandbox_items({"behavior": behavior}, "api_calls")
+    assert (answer["matched"], answer["read_in_part"]) == (items, True)
+
+
+@pytest.mark.parametrize(
+    "behavior",
+    [
+        {"processes": [{"pid": 84, "calls": "x"}], "calls": [CALL]},
+        {"processes": [{"pid": 84}, {"pid": 86, "calls": None}, {"pid": 85, "calls": [CALL]}]},
+    ],
+)
+def test_a_section_read_whole_needs_no_word(behavior: dict[str, Any]) -> None:
+    for row in ss.section_index({"behavior": behavior})["sections"].values():
+        assert "read_in_part" not in row
+    answer = sandbox_tools.sandbox_items({"behavior": behavior}, "api_calls")
+    assert answer["matched"] == 1 and "read_in_part" not in answer
