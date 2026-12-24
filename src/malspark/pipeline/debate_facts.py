@@ -23,8 +23,8 @@ things:
   count itself (two numbers for one noun: "three matches" against "0 hits"),
   every count of which (a number before a plural noun: "0 hits", "31 rules") the cited
   entries state, in keys naming its nouns, as one record that agrees with
-  itself, and whose facts an earlier mediation of the debate told the
-  analysts, is stated and told (``ledger_stated``). The line stays a blocking
+  itself, and whose facts every analyst it names was told in an earlier
+  round, is stated and told (``ledger_stated``). The line stays a blocking
   line, and the next mediation is shown it was told, so the mediator decides
   whether it still blocks. When every blocking line of a mediation is stated
   and told, the debate ends on its own reason (``routing.LEDGER_STATED``),
@@ -57,6 +57,7 @@ from typing import Any, NamedTuple
 
 from malspark.core.config import AGENT_KEY_PATTERN
 from malspark.core.text_case import case_key
+from malspark.schemas.answer_completeness import read_answer
 
 # A ledger id as the evidence ledger writes it.
 _ENTRY_ID = re.compile(r"\bev_\d+\b")
@@ -172,7 +173,11 @@ def _claims_named(line: str, agent_names: Iterable[str]) -> list[tuple[str, list
 
 
 def _claim_numbers_named(line: str, agent_names: Iterable[str]) -> list[tuple[str, re.Match[str]]]:
-    """``(agent, the claim numbers' match)`` for each analyst the line names with claim numbers."""
+    """``(agent, the claim numbers' match)`` for each analyst the line names with claim numbers.
+
+    Not a name another reference uses ("claim 5 of the dynamic analyst"), nor
+    the last of several names before one reference (:func:`_joined_to_a_name`).
+    """
     # Longest first, names of one length by the name itself: the order the
     # facts list a line's entries and places in, read from the names alone.
     names = sorted({str(n) for n in agent_names if str(n).strip()}, key=lambda n: (-len(n), n))
@@ -181,6 +186,7 @@ def _claim_numbers_named(line: str, agent_names: Iterable[str]) -> list[tuple[st
     # each name looks at each character at most once.
     taken = bytearray(len(line))
     found: list[tuple[str, re.Match[str]]] = []
+    used = _claims_of_names(line, names).spans
     for name in names:
         for match in _name_pattern(name).finditer(line):
             start, end = match.span()
@@ -188,7 +194,12 @@ def _claim_numbers_named(line: str, agent_names: Iterable[str]) -> list[tuple[st
                 continue
             taken[start:end] = b"\x01" * (end - start)
             numbers = _CLAIM_NUMBERS.match(line, match.end())
-            if numbers is not None:
+            if numbers is None:
+                continue
+            floor = _used_before(used, end)
+            if start >= floor and not _joined_to_a_name(
+                line, start, numbers.start(1), names, floor
+            ):
                 found.append((name, numbers))
     return found
 
@@ -240,21 +251,56 @@ def _entry_fields(entry: Any) -> tuple[str, str, Any]:
     )
 
 
+# What a list's length is stated as where the answer holds a part of its rows.
+_ON_THIS_PAGE = " on this page"
+
+
+def _holds_a_page(structured: Mapping[Any, Any]) -> bool:
+    """Whether a structured answer's lists may hold a part of their rows.
+
+    The answer says so (``answer_completeness.read_answer``: a flag, a next
+    field, a bound total, a page number, a start after the first row), or it
+    holds one list and a count that names no noun ("total") with another
+    value than the list's length.
+    """
+    reading = read_answer(structured)
+    markers = [*reading.flags, *reading.nexts, *reading.counts, *reading.pages, *reading.starts]
+    if reading.page_unknown is not None:
+        markers.append(reading.page_unknown)
+    # A marker of a row or of a nested record says nothing of these lists; a
+    # start of 0 is the first row.
+    if reading.shortened or any(marker[-1] and marker[0] != 0 for marker in markers):
+        return True
+    lengths = [len(value) for value in structured.values() if isinstance(value, list)]
+    return len(lengths) == 1 and any(
+        int(value) != lengths[0]
+        for key, value in structured.items()
+        if isinstance(value, int)
+        and not isinstance(value, bool)
+        and _COUNT_KEY.search(str(key))
+        and not _NOT_A_COUNT_KEY.search(str(key))
+        and not _key_noun(str(key))
+    )
+
+
 def _counts_of(structured: Any) -> list[tuple[str, int, str, bool]]:
     """The counts at the top of a tool's structured answer: ``(key, count, as stated, listed)``.
 
     An integer field whose name says count or total, and the length of a list
     field (a match list, a hit list), which is how many items the answer holds
-    (``listed``).
+    (``listed``). The length of a list that may be one page
+    (:func:`_holds_a_page`) is stated as the page's and answers no count
+    (:func:`_answers`).
     """
     if not isinstance(structured, Mapping):
         return []
+    page = _ON_THIS_PAGE if _holds_a_page(structured) else ""
     found: list[tuple[str, int, str, bool]] = []
     for key, value in structured.items():
         if _NOT_A_COUNT_KEY.search(str(key)):
             continue
         if isinstance(value, list):
-            found.append((str(key), len(value), f"{len(value)} items", True))
+            found.append((str(key), len(value), f"{len(value)} items{page}", True))
         elif _COUNT_KEY.search(str(key)) and isinstance(value, int) and not isinstance(value, bool):
             found.append((str(key), int(value), str(int(value)), False))
     return found
@@ -529,7 +575,8 @@ def _answers(
     line's own. The entries must agree (every cited field of a counted noun
     holds one value) and be one record: an entry that states one of the
     line's nouns states all of them (0 connections in one entry against 2
-    domains in another is no record).
+    domains in another is no record). The length of a page states no count of
+    its noun: how many there are is what the page does not say.
     """
     written: dict[str, set[int]] = {}
     by_side: dict[str, dict[int, set[int]]] = {}
@@ -551,7 +598,11 @@ def _answers(
     values: dict[str, set[int]] = {}
     facts: list[tuple[str, str, int, str]] = []
     for entry_id, counts in by_entry:
-        held = {(_key_noun(key), value, f"{key} = {shown}") for key, value, shown, _l in counts}
+        held = {
+            (_key_noun(key), value, f"{key} = {shown}")
+            for key, value, shown, listed in counts
+            if not (listed and shown.endswith(_ON_THIS_PAGE))
+        }
         named = {noun for noun, _value, _shown in held if noun in nouns}
         if named and named != nouns:
             return False, frozenset()
@@ -680,14 +731,18 @@ def ledger_stated(
     isr_reports: Mapping[str, Any],
     ledger: Iterable[Any],
     agent_names: Iterable[str],
-    told: Iterable[str],
+    told: Iterable[str] | Mapping[str, Iterable[str]],
 ) -> list[tuple[str, tuple[str, ...]]]:
-    """``(line, facts)`` for each blocking line the ledger states and the analysts were told.
+    """``(line, facts)`` for each blocking line the ledger states and its analysts were told.
 
     A line is stated when the cited entries state every count it states
     (``_answers``: a key naming the counted noun, entries that agree, one
     record). It is told when, besides, every fact stating one of its counts
-    was stated by an earlier mediation of the debate (``told``). The line is
+    was given to every analyst its field names (every analyst, for a line
+    whose names were not read) in an earlier round: ``told`` is, per analyst,
+    the facts its revisions were given, or the facts earlier mediations
+    stated, each then given to the analysts it names (``facts_naming``). An
+    analyst that never heard a count is still to be asked. The line is
     never taken away: it stays among the mediation's blocking lines, and the
     next mediation is shown that it was told. When every blocking line of a
     mediation is stated and told, another round would argue counts the
@@ -697,13 +752,19 @@ def ledger_stated(
     """
     names = list(agent_names) or [str(k) for k in isr_reports]
     entries = _ledger_counts_by_id(ledger)
-    heard = fact_atoms(told)
+    if isinstance(told, Mapping):
+        heard = {name: fact_atoms(told.get(name) or ()) for name in names}
+    else:
+        facts = [str(fact) for fact in told]
+        heard = {name: fact_atoms(facts_naming(name, facts)) for name in names}
     found: list[tuple[str, tuple[str, ...]]] = []
-    if not heard:
+    if not any(heard.values()):
         return found
     for text in dict.fromkeys(str(line) for line in lines):
         counts = _line_counts(text, names, entries, isr_reports)
-        if counts.answered and counts.atoms <= heard:
+        if not counts.answered:
+            continue
+        if all(counts.atoms <= heard[name] for name in _named_in(text, names) or names):
             found.append((text, counts.said))
     return found
 
@@ -1566,8 +1627,10 @@ def line_round_facts(
     ``changed(name, entry ids, places)`` reads as moved (the revision node
     asks whether any claim of its answer changed, ``claim_drops
     .changed_anywhere``). An analyst that filed entries in the round (``filed``)
-    read something new and is counted as changed; its claims citing those
-    entries are read with the line's. ``entries`` and ``places`` keep what
+    read something new and is counted as moved in ``changed``, which the
+    router reads; its claims citing those entries are read with the line's.
+    ``claims_changed`` is the ones whose claims changed, which is what the
+    next mediation is told. ``entries`` and ``places`` keep what
     the line is about, for the carried mark to be read against.
 
     Given ``cited``, ``cited_new`` is the analysts named on the line that
@@ -1589,20 +1652,17 @@ def line_round_facts(
         mine = place_facts_for_line(text, facts)
         ids = line_entry_ids([text], mine)
         places = line_places(text, mine)
+        moved = [
+            n for n in named if n in stood and changed(n, [*ids, *own_filed.get(n, [])], places)
+        ]
         out.append(
             {
                 "line": text,
                 "named": named,
                 "revised": [n for n in named if n in stood],
                 "shown": {n: [i for i in shown.get(n, ()) if i in ids] for n in named},
-                "changed": [
-                    n
-                    for n in named
-                    if n in stood
-                    and (
-                        bool(own_filed.get(n)) or changed(n, [*ids, *own_filed.get(n, [])], places)
-                    )
-                ],
+                "changed": [n for n in named if n in moved or (n in stood and own_filed.get(n))],
+                "claims_changed": moved,
                 "entries": ids,
                 "places": [_hex_text(p) for p in sorted(places)],
             }
@@ -1692,9 +1752,9 @@ def round_facts_text(record: Mapping[str, Any] | None) -> str:
 
     One line per blocking line of the mediation the round answered, numbered:
     who it named, who revised, the entries of the line each was shown, and
-    who changed a claim of its answer; then the
-    entries the round filed, by agent, and the question for the
-    carried-or-new mark. Linear in the record.
+    who changed a claim of its answer (``claims_changed``; a record without
+    it says who moved); then the entries the round filed, by agent, and the
+    question for the carried-or-new mark. Linear in the record.
     """
     lines = record.get("lines") if isinstance(record, Mapping) else None
     if not isinstance(lines, list) or not lines:
@@ -1710,7 +1770,7 @@ def round_facts_text(record: Mapping[str, Any] | None) -> str:
             f'- L{number} "{fact.get("line", "")}": named {_names(named)}; revised '
             f"{_names([str(n) for n in fact.get('revised') or []])}; entries of the line shown "
             f"({seen or 'none'}); changed a claim of its answer in the round: "
-            f"{_names([str(n) for n in fact.get('changed') or []])}."
+            f"{_names([str(n) for n in fact.get('claims_changed', fact.get('changed')) or []])}."
         )
     filed = (record or {}).get("filed") or {}
     by_agent = "; ".join(f"{a}: {', '.join(map(str, ids))}" for a, ids in filed.items() if ids)
@@ -1850,6 +1910,50 @@ _FILLER_WORDS = frozenset(
 _SHORT_WORD_LENGTH = 3
 
 
+def _fitting(chosen: Sequence[str], parts: Mapping[str, Sequence[str]]) -> tuple[str, bool] | None:
+    """``(participant, whether the words are its whole name)`` for the one ``chosen`` fits."""
+    whole = [name for name, pieces in parts.items() if pieces == chosen]
+    if len(whole) == 1:
+        return whole[0], True
+    fits = [
+        name
+        for name, pieces in parts.items()
+        if all(
+            w in pieces
+            or (len(w) >= _SHORT_WORD_LENGTH and any(piece.startswith(w) for piece in pieces))
+            for w in chosen
+        )
+    ]
+    return (fits[0], False) if len(fits) == 1 else None
+
+
+def _name_parts(participants: Sequence[str]) -> dict[str, list[str]]:
+    """Each participant's name in its parts, lower-cased."""
+    return {name: [p for p in re.split(r"[_\-\s]+", name.lower()) if p] for name in participants}
+
+
+def _short_named_at(
+    text: str, start: int, participants: Sequence[str], floor: int = 0
+) -> tuple[str, int] | None:
+    """What :func:`_short_named` reads from ``floor`` on, and where the name it reads starts."""
+    opens = min(start, max(0, start - 80, floor))
+    tail = re.split(r"[^A-Za-z0-9'\s]", text[opens:start])[-1]
+    opens = start - len(tail)
+    words = [
+        (m.group(0).lower(), opens + m.start())
+        for m in _WORD_BEFORE.finditer(tail)
+        if m.group(0).lower() not in _FILLER_WORDS
+    ]
+    parts = _name_parts(participants)
+    for size in (3, 2, 1):
+        if len(words) < size:
+            continue
+        found = _fitting([word for word, _at in words[-size:]], parts)
+        if found is not None:
+            return found[0], words[-size][1]
+    return None
+
+
 def _short_named(text: str, start: int, participants: Sequence[str]) -> str | None:
     """The one participant the words just before ``start`` name in a short form, or ``None``.
 
@@ -1862,29 +1966,200 @@ def _short_named(text: str, start: int, participants: Sequence[str]) -> str | No
     participants fits it. The caller keeps it only for an analyst the line's
     field names.
     """
-    before = text[max(0, start - 80) : start]
-    tail = re.split(r"[^A-Za-z0-9'\s]", before)[-1]
-    words = [w.lower() for w in _WORD_BEFORE.findall(tail) if w.lower() not in _FILLER_WORDS]
-    parts = {name: [p for p in re.split(r"[_\-\s]+", name.lower()) if p] for name in participants}
-    for size in (3, 2, 1):
-        if len(words) < size:
+    found = _short_named_at(text, start, participants)
+    return found[0] if found is not None else None
+
+
+# "of the" or "from" right after a reference's numbers: the name after it is
+# whose claims they are.
+_OF_AFTER = re.compile(r"\s++(?:of|from)\s++(?:the\s++)?", re.IGNORECASE)
+# A joiner between two things a line writes beside each other.
+_JOINER = r"(?:\b(?:and|or|versus|vs\.?)(?=\s)|[&/+])"
+_JOINER_AFTER = re.compile(r"\s*+(?:,\s*+)?" + _JOINER + r"\s*+(?:the\s++)?", re.IGNORECASE)
+_JOINER_BEFORE = re.compile(r"(?:,\s*+)?" + _JOINER + r"\s*+(?:the\s++)?$", re.IGNORECASE)
+_COMMA_BEFORE = re.compile(r",\s*+(?:the\s++)?$")
+# "claims" and not "claim" right before a reference's numbers.
+_PLURAL_BEFORE = re.compile(r"\bclaims\s*+#?\s*+$", re.IGNORECASE)
+# How far before a name or a "claim(s)" its joiner is looked for. A bound, so a
+# line of many references costs its length.
+_JOINER_WINDOW = 24
+# What may stand after an analyst's name as a part of naming it, and what else
+# says the name stands for the analyst and not for a word of the sentence
+# ("claim 5 of dynamic imports", "claim 3 from dynamic analysis of the loader").
+_NAME_TAIL = re.compile(r"(?:\s++analysts?\b)?(?:['’]s\b)?", re.IGNORECASE)
+_NAMES_THE_ANALYST = re.compile(
+    r"\s*+(?:$|[.,;:!?)\]&/+]|(?:and|or|versus|vs|while|but|whereas|report|answer|"
+    r"revision|findings|summary)\b)",
+    re.IGNORECASE,
+)
+_NAME_TAIL_BEFORE = re.compile(r"(?:\s++analysts?)?(?:['’]s)?\s*+$", re.IGNORECASE)
+_ROUND_AFTER = re.compile(r"(?:\s++in)?\s++round[-\s]*+\d", re.IGNORECASE)
+_CLAIM_NEXT = re.compile(r"\s++claims?\s*+#?\s*+\d", re.IGNORECASE)
+_NAME_WORD = re.compile(r"[A-Za-z0-9]++")
+_NAME_GAP = re.compile(r"[\s_\-]++")
+# How many characters a name written in full may take, its separators included.
+_NAME_WINDOW = 120
+
+
+def _name_after(text: str, at: int, names: Sequence[str]) -> tuple[str, int, bool] | None:
+    """``(participant, where its name ends, whether it surely stands for the analyst)`` at ``at``.
+
+    The longest run of words from ``at`` on that is a participant's whole name,
+    else one to three words that are a short form of exactly one
+    (:func:`_short_named`). A short form is read only where what follows says
+    it stands for the analyst ("analyst", "'s", "report", the end of the
+    phrase). The end is the name's, its "analyst" and "'s" included.
+    """
+    parts = _name_parts(names)
+    longest = max((len(pieces) for pieces in parts.values()), default=0)
+    words: list[tuple[str, int]] = []
+    here = at
+    while len(words) < max(longest, 3) and (word := _NAME_WORD.match(text, here)) is not None:
+        words.append((word.group(0).lower(), word.end()))
+        gap = _NAME_GAP.match(text, word.end())
+        if gap is None:
+            break
+        here = gap.end()
+    for size in range(len(words), 0, -1):
+        found = _fitting([word for word, _end in words[:size]], parts)
+        if found is None or not (found[1] or size <= 3):
             continue
-        chosen = words[-size:]
-        whole = [name for name, pieces in parts.items() if pieces == chosen]
-        if len(whole) == 1:
-            return whole[0]
-        fits = [
-            name
-            for name, pieces in parts.items()
-            if all(
-                w in pieces
-                or (len(w) >= _SHORT_WORD_LENGTH and any(piece.startswith(w) for piece in pieces))
-                for w in chosen
-            )
-        ]
-        if len(fits) == 1:
-            return fits[0]
+        name_ends = words[size - 1][1]
+        tail = _NAME_TAIL.match(text, name_ends)
+        end = tail.end() if tail is not None else name_ends
+        sure = end > name_ends or _NAMES_THE_ANALYST.match(text, end) is not None
+        if found[1] or sure:
+            return found[0], end, sure
     return None
+
+
+def _name_before(text: str, end: int, names: Sequence[str], floor: int) -> int | None:
+    """Where the participant's name, whole or short, right before ``end`` starts, or ``None``."""
+    opens = min(end, max(0, end - _NAME_WINDOW, floor))
+    window = text[opens:end]
+    tail = _NAME_TAIL_BEFORE.search(window)
+    body = window[: tail.start()] if tail is not None else window
+    words = list(_NAME_WORD.finditer(body.replace("_", " ")))
+    if not words or not body[-1:].isalnum():
+        return None
+    parts = _name_parts(names)
+    longest = max((len(pieces) for pieces in parts.values()), default=0)
+    for size in range(min(len(words), max(longest, 3)), 0, -1):
+        chosen = [m.group(0).lower() for m in words[-size:]]
+        found = _fitting(chosen, parts) if chosen[0][0].isalpha() else None
+        if found is not None and (found[1] or size <= 3):
+            return opens + words[-size].start()
+    return None
+
+
+def _joined_to_a_name(
+    text: str, name_at: int, numbers_at: int, names: Sequence[str], floor: int
+) -> bool:
+    """Whether the name at ``name_at`` is the last of several before one "claims N and M".
+
+    "Static and dynamic claims 3 and 5" says of neither analyst which claims
+    are its own, so the numbers are read for nobody, never for the nearest.
+    Only "claims" or several numbers can be several analysts': one "claim N"
+    is the analyst's whose name stands right before it, whatever stands before
+    that ("no network, and dynamic claim 5", where "network" is a word). A
+    name before ``floor`` is another reference's ("claim 3 of static and
+    dynamic claim 5") and none of them. A comma alone joins names only before
+    "claims". A comma before the joiner joins a list of names ("static,
+    network, and dynamic claims 3 and 5"), never one name and the next ("no
+    network, and dynamic claims 5 and 6").
+    """
+    plural = _PLURAL_BEFORE.search(text[max(0, numbers_at - _JOINER_WINDOW) : numbers_at])
+    if plural is None:
+        numbers = read_claim_numbers(text, numbers_at, names)
+        if numbers is None or not (len(numbers.numbers) > 1 or numbers.unplaced):
+            return False
+    opens = max(0, floor, name_at - _JOINER_WINDOW)
+    window = text[opens:name_at]
+    joiner = _JOINER_BEFORE.search(window)
+    in_a_list = joiner is not None and joiner.group(0).startswith(",")
+    if joiner is None and plural is not None:
+        joiner = _COMMA_BEFORE.search(window)
+    if joiner is None:
+        return False
+    other_at = _name_before(text, opens + joiner.start(), names, floor)
+    if other_at is None or not in_a_list:
+        return other_at is not None
+    opens = max(0, floor, other_at - _JOINER_WINDOW)
+    comma = _COMMA_BEFORE.search(text[opens:other_at])
+    return comma is not None and (
+        _name_before(text, opens + comma.start(), names, floor) is not None
+    )
+
+
+@dataclass(frozen=True)
+class _ClaimsOfNames:
+    """The "claim N of X" references of a line (:func:`_claims_of_names`).
+
+    ``named`` is, by where a reference's numbers start, the analyst it is of
+    and whether the name surely stands for the analyst; ``nobody`` the ones
+    that could be read two ways; ``earlier`` the ones of an earlier round's
+    answer; ``spans`` the names these references use, in order.
+    """
+
+    named: dict[int, tuple[str, bool]]
+    nobody: frozenset[int]
+    earlier: frozenset[int]
+    spans: tuple[tuple[int, int], ...]
+
+
+def _used_before(spans: Sequence[tuple[int, int]], at: int) -> int:
+    """Where the last name another reference uses ends, of those starting before ``at``."""
+    after = bisect.bisect_left(spans, (at, 0))
+    return spans[after - 1][1] if after else 0
+
+
+@functools.lru_cache(maxsize=64)
+def _claims_of_names_in(text: str, names: tuple[str, ...]) -> _ClaimsOfNames:
+    named: dict[int, tuple[str, bool]] = {}
+    nobody: set[int] = set()
+    earlier: set[int] = set()
+    spans: list[tuple[int, int]] = []
+    read_to = 0
+    for reference in _CLAIM_REFERENCE.finditer(text):
+        at = reference.start(1)
+        if at < read_to:
+            continue
+        numbers = read_claim_numbers(text, at, names)
+        if numbers is None:
+            continue
+        read_to = numbers.end
+        of = _OF_AFTER.match(text, numbers.end)
+        found = _name_after(text, of.end(), names) if of is not None else None
+        if of is None or found is None:
+            continue
+        name, end, sure = found
+        if _ROUND_AFTER.match(text, end):
+            earlier.add(at)
+        elif _CLAIM_NEXT.match(text, end):
+            # "claim 5 of dynamic claim 3": the name is of either.
+            nobody.add(at)
+        else:
+            joined = _JOINER_AFTER.match(text, end)
+            other = _name_after(text, joined.end(), names) if joined is not None else None
+            if other is not None and not _CLAIM_NEXT.match(text, other[1]):
+                # "claims 3 and 5 of the static and dynamic analysts".
+                nobody.add(at)
+                end = other[1]
+            else:
+                named[at] = (name, sure)
+        spans.append((of.end(), end))
+    return _ClaimsOfNames(named, frozenset(nobody), frozenset(earlier), tuple(spans))
+
+
+def _claims_of_names(text: str, names: Sequence[str]) -> _ClaimsOfNames:
+    """The references of ``text`` written "claim N of [the] X [analyst]" or "claim N from X".
+
+    Each is X's claim, and the name is used by it alone: no later reference is
+    read for it. One whose name another "claim N" follows, or that gives
+    several names, could be read two ways and is nobody's. Linear in the line:
+    each reference looks at a bounded window.
+    """
+    return _claims_of_names_in(text, tuple(names))
 
 
 # The most claims a range ("claims 67 to 82") is read as, claim by claim. Of a
@@ -2358,6 +2633,43 @@ def _own_references(
     return out
 
 
+# "and claim 3", "versus claim 3": the claim is one more thing beside the name
+# before the joiner, not that name's.
+_JOINER_TO_CLAIM = re.compile(r"\b(?:and|versus)\s*+$", re.IGNORECASE)
+
+
+def _joined_to_the_claim(text: str, start: int) -> bool:
+    """Whether a joiner stands right before the "claim(s)" at ``start``."""
+    return _JOINER_TO_CLAIM.search(text[max(0, start - _JOINER_WINDOW) : start]) is not None
+
+
+def _with_the_claims_of_names(
+    found: Sequence[tuple[str, int, bool]], of_names: _ClaimsOfNames, by_place: set[int]
+) -> list[tuple[str, int, bool]]:
+    """The references read by the names before them, set right by the names after them.
+
+    A reference written "claim N of X" is X's; one a name before it and a
+    different one after it both claim is nobody's, and so is one that could
+    be read two ways (:func:`_claims_of_names`). A number given to the field's
+    analyst by its place alone (``by_place``) is X's. X counts against
+    another reading only where it surely stands for the analyst. Read as the
+    newer reading reads a reference: a blocking line withdraws such a claim by
+    rule only where the two share a ledger id or an address.
+    """
+    kept: list[tuple[str, int, bool]] = []
+    settled = set(of_names.nobody | of_names.earlier)
+    for name, at, old in found:
+        after = of_names.named.get(at)
+        if after is not None and after[1] and after[0] != name:
+            if at not in by_place:
+                settled.add(at)
+        elif at not in settled:
+            kept.append((name, at, old))
+    read = {at for _name, at, _old in kept} | settled
+    kept.extend((name, at, False) for at, (name, _s) in of_names.named.items() if at not in read)
+    return [row for row in kept if row[1] not in settled]
+
+
 class ClaimReference(NamedTuple):
     """One claim reference a line writes for a participant (:func:`claim_references_of`)."""
 
@@ -2385,8 +2697,12 @@ def claim_references_of(
     for the field's one analyst where "claim(s) N" follows the field
     directly or after the mediator's marks written after it, for an
     analyst a short form of whose name stands before "claim(s) N"
-    (``_short_named``), and for the field's one analyst where "its" stands
+    (``_short_named``), for the analyst named after it in "claim N of [the] X"
+    (``_claims_of_names``), and for the field's one analyst where "its" stands
     before it and no other participant is named before (``_own_references``).
+    A name one reference uses never serves the next, and a reference that
+    could be read for two analysts is read for none: several names before one
+    "claims 3 and 5", or one name before it and another after it.
     Its numbers are read whole (:func:`read_claim_numbers`).
 
     ``read_before`` says whether the earlier reading read the reference,
@@ -2400,9 +2716,8 @@ def claim_references_of(
     """
     in_marks = _covered((m.span() for m in _MARK_ANYWHERE.finditer(text)), len(text))
     # (analyst, where its numbers start, whether the earlier reading read it).
-    found: list[tuple[str, int, bool]] = [
-        (name, match.start(1), True) for name, match in _claim_numbers_named(text, names)
-    ]
+    named_before = [(name, match.start(1)) for name, match in _claim_numbers_named(text, names)]
+    found: list[tuple[str, int, bool]] = [(name, at, True) for name, at in named_before]
     if field_names is not None and len(field_names) == 1:
         opened = _ANALYSTS_FIELD.search(text)
         if opened is not None:
@@ -2414,12 +2729,22 @@ def claim_references_of(
                 bare = _BARE_CLAIMS.match(text, after.end())
                 if bare is not None:
                     found.append((field_names[0], bare.start(1), False))
+    # A bare number after the field is the field's analyst's by its place alone.
+    by_place = {at for _name, at, _old in found} - {at for _name, at in named_before}
     # A short form of a participant's name before "claim(s) N"; the earlier
     # reading read it on a line whose field names analysts only.
+    of_names = _claims_of_names(text, names)
     for reference in _CLAIM_REFERENCE.finditer(text):
-        short = _short_named(text, reference.start(), names)
-        if short is not None:
-            found.append((short, reference.start(1), bool(field_names)))
+        at = reference.start(1)
+        floor = _used_before(of_names.spans, reference.start())
+        short = _short_named_at(text, reference.start(), names, floor)
+        if (
+            short is not None
+            and not _joined_to_the_claim(text, reference.start())
+            and not _joined_to_a_name(text, short[1], at, names, floor)
+        ):
+            found.append((short[0], at, bool(field_names)))
+    found = _with_the_claims_of_names(found, of_names, by_place)
     found.extend(_own_references(text, names, field_names, {at for _n, at, _o in found}))
     out: list[ClaimReference] = []
     for name, at, old in found:
@@ -2452,6 +2777,7 @@ def unattributed_references(
     """
     in_marks = _covered((m.span() for m in _MARK_ANYWHERE.finditer(text)), len(text))
     read = _covered(((r.numbers_start, r.numbers.end) for r in references), len(text))
+    earlier = _claims_of_names(text, names).earlier
     out: list[tuple[int, ClaimNumbers]] = []
     for reference in _CLAIM_REFERENCE.finditer(text):
         at = reference.start(1)
@@ -2464,7 +2790,7 @@ def unattributed_references(
         head = reference.group(0)[: at - reference.start()].lower()
         if head.startswith("claims") and len(numbers.numbers) == 1 and not numbers.unplaced:
             continue
-        if _earlier_round(text, reference.start(), names):
+        if _earlier_round(text, reference.start(), names) or at in earlier:
             continue
         out.append((reference.start(), numbers))
     return out

@@ -34,10 +34,9 @@ from malspark.agents.judge_agent import (
     VERDICT_AGENT_CEILING_CODE,
     VERDICT_FALLBACK_CODE,
     VERDICT_FALLBACK_REASON,
-    VERDICT_RETRY_FAILED_CODE,
-    VERDICT_RETRY_FAILED_REASON,
     VERDICT_TIMEOUT_CODE,
     VERDICT_TIMEOUT_REASON,
+    retry_failed_reason,
 )
 from malspark.agents.judge_postprocess import (
     ASSESSMENT_UNREADABLE_CODE,
@@ -169,6 +168,7 @@ from malspark.pipeline.outcome import (
     decide_from_bundle,
     normalise_verdict,
     unrecognised_verdict_reason,
+    unstated_verdict_reason,
     verdict_for_run,
     verdict_reading,
 )
@@ -181,6 +181,7 @@ from malspark.pipeline.revision_merge import (
     with_numbering_key,
 )
 from malspark.pipeline.routing import (
+    debate_view,
     revised_in,
     revision_round_before,
     rounds_held_before,
@@ -5466,6 +5467,15 @@ _NOT_MEDIATED: dict[str, Any] = {
 }
 
 
+def _agreement_was_measured(state: AnalysisState, stage: str | None) -> bool:
+    """Whether debate ``stage`` held a mediation that measured an agreement."""
+    return (
+        rounds_held_before(state, stage) >= 1
+        and state.get("consensus_applicable") is not False
+        and bool(debate_view(state, stage).get("confidence_history"))
+    )
+
+
 def _ledger_counts(state: AnalysisState, agent_names: Sequence[str], argument: Any) -> list[str]:
     """The ledger counts for the lines a mediation listed, blocking or not. Never raises."""
     lines = [
@@ -5486,20 +5496,44 @@ def _ledger_counts(state: AnalysisState, agent_names: Sequence[str], argument: A
         return []
 
 
+def _facts_given(state: AnalysisState, agent_names: Sequence[str]) -> dict[str, list[str]]:
+    """Per analyst, the ledger counts its revisions were given in this run's rounds.
+
+    A mediation's counts reach an analyst only in the round held after it,
+    only where that round revised the analyst, and only the counts whose line
+    names it (``facts_naming``). A mediation no round followed gave nobody any.
+    """
+    revised = {
+        int(row.get("round") or 0): revised_in(row)
+        for row in state.get("revision_rounds") or []
+        if isinstance(row, dict)
+    }
+    mediations = [
+        earlier
+        for earlier in state.get("discussion_history") or []
+        if getattr(earlier, "agent_name", "") == MEDIATOR_AGENT_NAME
+    ]
+    given: dict[str, list[str]] = {}
+    for number, mediation in enumerate(mediations, start=1):
+        facts = getattr(mediation, "ledger_facts", None) or []
+        if not facts or number not in revised:
+            continue
+        asked = revised[number]
+        for name in agent_names:
+            if asked is None or name in asked:
+                given.setdefault(name, []).extend(facts_naming(name, facts))
+    return {name: facts for name, facts in given.items() if facts}
+
+
 def _ledger_stated_lines(
     state: AnalysisState, agent_names: Sequence[str], argument: Any
 ) -> list[tuple[str, tuple[str, ...]]]:
     """The blocking lines the ledger states, with facts told before. Never raises."""
     lines = list(getattr(argument, "contradictions", None) or [])
-    told = [
-        str(fact)
-        for earlier in state.get("discussion_history") or []
-        if getattr(earlier, "agent_name", "") == MEDIATOR_AGENT_NAME
-        for fact in getattr(earlier, "ledger_facts", None) or []
-    ]
-    if not lines or not told:
-        return []
     try:
+        told = _facts_given(state, agent_names)
+        if not lines or not told:
+            return []
         return ledger_stated(
             lines,
             dict(state.get("isr_reports") or {}),
@@ -5597,6 +5631,10 @@ def make_negotiation_node(
             logger.warning(
                 "negotiation: the job's spend ceiling is reached; no further round is held."
             )
+            if _agreement_was_measured(state, getattr(stage, "key", None)):
+                # What the rounds held measured stands as they measured it; the
+                # ceiling is only why no further one is held.
+                return {"debate_ended_at_ceiling": True}
             return {
                 "is_consensus": None,
                 "consensus_applicable": False,
@@ -5892,7 +5930,7 @@ def make_negotiation_node(
             # Who the mediation asks to revise: the analysts its blocking lines
             # name in their [analysts: ...] field, read and never guessed.
             if measured and argument.status == "complete":
-                if argument.note == CONTRADICTIONS_BLOCK_MISSING_NOTE:
+                if CONTRADICTIONS_BLOCK_MISSING_NOTE in str(argument.note or ""):
                     argument.revise, argument.revise_note = None, BLOCK_NOT_READ_NOTE
                 else:
                     argument.revise, argument.revise_note = analysts_to_revise(
@@ -6966,7 +7004,7 @@ def make_revision_node(container: ServiceContainer, *, stage: Any = None) -> Any
         # What this round did, for the router: how many revisions stood, and
         # whether each is the answer in force again after whitespace; and the
         # revisions that moved towards a peer beyond the sources both cite,
-        # with no citation added and no tool call (the next mediation is told).
+        # with no citation of its own added and no tool call (the next mediation is told).
         out["revision_rounds"] = [
             {
                 "round": int(iteration),
@@ -7244,6 +7282,23 @@ def _agent_ceiling_reasons(container: Any) -> list[str]:
         return [str(reason) for reason in meter.agent_reasons()] if meter is not None else []
     except Exception:  # noqa: BLE001 — telemetry never breaks a verdict
         return []
+
+
+def _verdict_ceiling_reasons(
+    container: Any, violations: Iterable[Violation], *, job_said: bool
+) -> list[str]:
+    """The degradation reasons of a verdict call a spend ceiling refused.
+
+    The stopped agents' and, unless ``job_said`` (the run states it already),
+    the job's own; the refusal's sentence where the meter gives neither.
+    """
+    reasons = _agent_ceiling_reasons(container)
+    job = _spend_ceiling_reason(container)
+    if job and not job_said:
+        reasons.append(job)
+    if reasons or job:
+        return reasons
+    return [str(v.message) for v in violations if v.code == VERDICT_AGENT_CEILING_CODE]
 
 
 def run_coverage(
@@ -7894,20 +7949,22 @@ def make_judge_node(
             if VERDICT_TIMEOUT_CODE in _verdict_codes:
                 _degradation_reasons.append(VERDICT_TIMEOUT_REASON)
                 _degraded_mode = True
-            # The judge's own ceiling refused the verdict call: its reason,
-            # naming the agent and the ceiling, is the meter's, reached after
-            # the reasons above were gathered.
+            # A spend ceiling refused the verdict call: its reason is the
+            # meter's, reached after the reasons above were gathered.
             if VERDICT_AGENT_CEILING_CODE in _verdict_codes:
                 _degradation_reasons.extend(
                     reason
-                    for reason in _agent_ceiling_reasons(container)
+                    for reason in _verdict_ceiling_reasons(
+                        container, verdict.violations, job_said=bool(_spend_reason)
+                    )
                     if reason not in _degradation_reasons
                 )
                 _degraded_mode = True
-            # The verdict is the judge's first bundle, with what its failed
+            # The verdict is the judge's first answer, with what its failed
             # retry was asked to correct still standing; the reader is told.
-            if VERDICT_RETRY_FAILED_CODE in _verdict_codes:
-                _degradation_reasons.append(VERDICT_RETRY_FAILED_REASON)
+            _retry_failed = retry_failed_reason(verdict.violations)
+            if _retry_failed:
+                _degradation_reasons.append(_retry_failed)
                 _degraded_mode = True
             # A leaf of the judge's assessment that could not be read is
             # published absent; the reader is told which.
@@ -8000,17 +8057,22 @@ def make_judge_node(
             # published as the inconclusive one, and the judge's own word goes
             # with it: the header prints the degradation reasons directly under
             # the verdict, so the two are read together.
-            _unreadable = unrecognised_verdict_reason(bundle) if isinstance(bundle, Bundle) else ""
+            # One the judge never stated says what decided it instead.
+            _unreadable = (
+                unrecognised_verdict_reason(bundle) or unstated_verdict_reason(bundle)
+                if isinstance(bundle, Bundle)
+                else ""
+            )
             if _unreadable:
                 _degradation_reasons.append(_unreadable)
                 _degraded_mode = True
             # An empty bundle over an empty run is not a clean sample. The
             # judge emitted no malware object because there was nothing to
-            # emit one from -- no tool call was recorded and no analyst
+            # emit one from -- no agent's call was answered and no analyst
             # claimed anything -- and reporting that as Benign is a false
             # negative with a confidence number attached.
             decision, _inconclusive = verdict_for_run(
-                decision, evidence_entries=_ledger, isr_reports=isr_reports
+                decision, evidence_entries=_ledger, isr_reports=isr_reports, bundle=bundle
             )
             if _inconclusive:
                 _degradation_reasons.append(_inconclusive)
@@ -8082,6 +8144,7 @@ def make_judge_node(
                     "iteration_count": state.get("iteration_count", 0),
                     "is_consensus": state.get("is_consensus", False),
                     "consensus_applicable": state.get("consensus_applicable", True),
+                    "debate_ended_at_ceiling": state.get("debate_ended_at_ceiling", False),
                     "sycophancy_detected": state.get("sycophancy_detected", False),
                     "discussion_history": state.get("discussion_history") or [],
                     "revision_rounds": state.get("revision_rounds") or [],

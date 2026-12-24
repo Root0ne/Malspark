@@ -34,6 +34,7 @@ from __future__ import annotations
 import pytest
 
 from malspark.agents.judge_agent import JudgeAgent
+from tests.linear_cost import assert_scales
 
 _extract = JudgeAgent._extract_confidence_from_text
 
@@ -64,6 +65,18 @@ class TestTheScoreIsReadWhenItIsThere:
         """Later lines are the model's final answer, earlier ones are drafts."""
         text = "agreement_confidence: 0.40\n...on reflection...\nagreement_confidence: 0.90"
         assert _extract(text) == pytest.approx(0.90)
+
+    def test_a_last_score_that_cannot_be_read_is_not_replaced_by_a_draft(self) -> None:
+        text = "agreement_confidence: 0.90\n...on reflection...\nagreement_confidence: 0,40"
+        assert _extract(text) is None
+
+    def test_a_long_run_of_digits_is_read_in_linear_time(self) -> None:
+        def _read(size: int) -> object:
+            text = "agreement_confidence: " + "1" * size + "x"
+            return lambda: _extract(text)
+
+        # Large enough that the small run is well over the clock's floor.
+        assert_scales(_read, 3_000_000)
 
 
 class TestAnUnrelatedNumberIsNeverMistakenForTheScore:

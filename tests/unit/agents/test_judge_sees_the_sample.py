@@ -20,7 +20,9 @@ from malspark.agents.judge_agent import (
     JudgeAgent,
     sample_identity_block,
 )
+from malspark.pipeline.outcome import INCONCLUSIVE_VERDICT, decide_from_bundle
 from malspark.pipeline.validation import (
+    UNSTATED_VERDICT_CODE,
     UNSUPPORTED_BENIGN_CODE,
     sample_identity_values,
     unsupported_benign_violations,
@@ -453,7 +455,7 @@ class TestTheSampleSOwnIdentityIsGrounded:
 
 
 class TestABenignVerdictWithNoAnalysisBehindIt:
-    def _benign(self, note: str = "") -> Bundle:
+    def _benign(self, note: str = "", verdict: str | None = "Benign") -> Bundle:
         objects: list[Any] = []
         if note:
             objects.append(
@@ -466,7 +468,8 @@ class TestABenignVerdictWithNoAnalysisBehindIt:
         return Bundle(
             objects=objects,
             x_malspark_assessment=JudgeAssessment(
-                severity=SeverityVerdict(rating="Informational", rationale="nothing was found")
+                verdict=verdict,
+                severity=SeverityVerdict(rating="Informational", rationale="nothing was found"),
             ),
         )
 
@@ -478,6 +481,13 @@ class TestABenignVerdictWithNoAnalysisBehindIt:
         assert [v.code for v in violations] == [UNSUPPORTED_BENIGN_CODE]
         assert "signing_info" in violations[0].message
         assert "ev_0001" in violations[0].message
+
+    def test_a_bundle_that_states_no_verdict_is_no_benign(self) -> None:
+        """Silence is inconclusive, so there is no Benign to ask evidence for."""
+        silent = self._benign(verdict=None)
+
+        assert decide_from_bundle(silent) == INCONCLUSIVE_VERDICT
+        assert unsupported_benign_violations(silent, analyst_claims=0, ledger_ids=["ev_0001"]) == []
 
     def test_a_cited_signing_entry_clears_it(self) -> None:
         """A signed PuTTY still ends Benign, by pointing at the signature."""
@@ -547,8 +557,10 @@ class TestABenignVerdictWithNoAnalysisBehindIt:
 
         assert unsupported_benign_violations(bundle, analyst_claims=0, ledger_ids=["ev_0001"]) == []
 
-    def test_the_judge_is_asked_once_and_the_survivor_is_recorded(self) -> None:
-        answers = ['{"type": "bundle", "objects": []}', '{"type": "bundle", "objects": []}']
+    @staticmethod
+    def _judged(answer: str) -> Any:
+        """The judge's verdict on a run with no claims, both its answers being ``answer``."""
+        answers = [answer, answer]
         judge = JudgeAgent.__new__(JudgeAgent)
         judge.logger = MagicMock()
         judge.token_ledger = None
@@ -560,7 +572,7 @@ class TestABenignVerdictWithNoAnalysisBehindIt:
 
         judge.llm = _LLM()
 
-        verdict = asyncio.run(
+        return asyncio.run(
             judge.give_verdict(
                 reports={"static": "[ERROR] no claims"},
                 history=[],
@@ -569,7 +581,23 @@ class TestABenignVerdictWithNoAnalysisBehindIt:
             )
         )
 
+    def test_the_judge_is_asked_once_and_the_survivor_is_recorded(self) -> None:
+        verdict = self._judged(
+            '{"type": "bundle", "objects": [], "x_malspark_assessment": {"verdict": "Benign"}}'
+        )
+
         assert verdict.retries == 1
         assert verdict.fed_back.get(UNSUPPORTED_BENIGN_CODE) == 1
         assert UNSUPPORTED_BENIGN_CODE in {v.code for v in verdict.violations}
         assert verdict.bundle.objects == [], "the verdict is recorded, never rewritten"
+        assert decide_from_bundle(verdict.bundle) == "Benign"
+
+    def test_a_judge_that_states_no_verdict_is_asked_for_one(self) -> None:
+        verdict = self._judged('{"type": "bundle", "objects": []}')
+
+        assert verdict.retries == 1
+        assert verdict.fed_back.get(UNSTATED_VERDICT_CODE) == 1
+        assert UNSUPPORTED_BENIGN_CODE not in verdict.fed_back
+        assert UNSTATED_VERDICT_CODE in {v.code for v in verdict.violations}
+        assert UNSUPPORTED_BENIGN_CODE not in {v.code for v in verdict.violations}
+        assert decide_from_bundle(verdict.bundle) == INCONCLUSIVE_VERDICT

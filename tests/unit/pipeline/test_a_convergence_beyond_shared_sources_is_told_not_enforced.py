@@ -16,7 +16,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -102,6 +102,23 @@ class TestTheFlag:
         assert "a moved towards b (similarity 0.40 to 0.95)" in said
         assert "it decides nothing" in said
         assert convergence_sentence([]) == ""
+
+    def test_a_rise_its_sentence_cannot_show_is_not_flagged(self) -> None:
+        # Measured similarities one hair apart: "0.92 to 0.92" is no move.
+        before = {"a": _isr("a", OWN), "b": _isr("b", PEER)}
+        after = {"a": _isr("a", PEER), "b": _isr("b", PEER)}
+        with patch("malspark.pipeline.sycophancy_detector._similarity", side_effect=[0.921, 0.924]):
+            assert convergence_flags(before, after, ["a"], {}, TEXTS) == []
+
+    def test_the_sentence_speaks_of_the_revision_s_own_citations(self) -> None:
+        # A citation of an entry the revision was shown was added, and flags all the same.
+        before = {"a": _isr("a", OWN), "b": _isr("b", PEER)}
+        after = {"a": _isr("a", PEER, "[ev_0001] [ev_0002]"), "b": _isr("b", PEER)}
+
+        flags = convergence_flags(before, after, ["a"], {}, TEXTS, shown={"a": ["ev_0002"]})
+
+        assert flags
+        assert "with no citation of its own added" in convergence_sentence(flags)
 
     def test_many_peers_are_read_in_linear_time(self) -> None:
         def flagging(n: int) -> Callable[[], Any]:

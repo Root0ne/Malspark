@@ -99,6 +99,7 @@ The code watches each revision but never rewrites it:
 | `contested_points_unchanged` | A round left every contested point as it was. | No |
 | `carried_without_new_evidence` | A point went through two rounds with nothing new to read. | No |
 | `hard_limit` | The round limit was reached (`negotiation.max_iterations`, 5 by default) with blocking lines left. | No |
+| `spend_ceiling` | The job's spend ceiling was reached before the next round; the agreement stays as last measured. | No |
 | `not_applicable` | Fewer than two analysts filed claims, so there was nothing to compare. | No |
 | `mediation_failed` | The mediator's call failed or timed out. | No |
 
@@ -119,8 +120,13 @@ force, the debate record and the evidence, and states:
 - the **family**, with its own confidence;
 - the **ATT&CK techniques** it publishes.
 
-The verdict is the judge's own words. The code never derives it from the shape
-of the STIX bundle or from a score.
+The verdict is the judge's own words, and the code never derives one from a
+score. When the judge states no verdict it is asked once more. If it still
+states none, the objects of its bundle decide: a malware object reads as
+Malware, and indicators or techniques alone as Suspicious. When they decide
+nothing, the inconclusive verdict, Suspicious, is published, never Benign.
+Either way the run is marked degraded with the reason, and no confidence is
+published.
 
 Each technique is checked before it is published. The id must exist in the
 ATT&CK catalogue for the sample's platform, and a claim behind it must

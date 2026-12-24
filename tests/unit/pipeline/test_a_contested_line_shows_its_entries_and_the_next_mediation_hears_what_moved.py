@@ -254,10 +254,10 @@ class TestWhatARevisionChanged:
         assert not changed_anywhere(self.BEFORE, after)
         assert not changed_anywhere(self.BEFORE, self.BEFORE)
 
-    def test_stopwords_and_order_are_no_move_and_another_word_is_one_by_design(self) -> None:
+    def test_stopwords_are_no_move_and_another_word_is_one_by_design(self) -> None:
         stopwords = _isr(
             "static",
-            _claim("From 0x5750 no key was recovered.", "[ev_0011]", 0.6),
+            _claim("No key was recovered from the 0x5750.", "[ev_0011]", 0.6),
             _claim("The file is a DLL.", "[ev_0001]", 0.9),
         )
         another_word = _isr(

@@ -116,8 +116,69 @@ _RUN_STATE_MARKER_RE = re.compile(
 )
 
 
+# How much of a dashed line's end its last words are looked for in.
+_HEADING_TAIL = 64
+
+
 def _dashed(match: re.Match[str]) -> str:
     return "-" * len(match.group(1)) + match.group(2) + "-" * len(match.group(3))
+
+
+# The headings the platform writes over the parts of a judge's or mediator's
+# prompt, each alone on its line: a rule of equals signs around a block's name
+# (``=== ISR SUMMARIES ===``), a rule of dashes around an analyst's name or a
+# history entry's number (``--- STATIC ANALYST ---``, ``--- Mediator (entry 1
+# of 2) ---``), and the name of a part with its colon. Exact shapes only: a
+# certificate's rule or a table's is no heading of the platform's.
+_RULED_HEADING_RE = re.compile(
+    r"^([^\S\n]*+)(={3,}+)([^\S\n]*+(?:end[^\S\n]++)?(?:isr[^\S\n]++summaries|"
+    r"structured[^\S\n]++claims|evidence[^\S\n]++summary|sample[^\S\n]++identity|"
+    r"long-term[^\S\n]++memory|(?:an[^\S\n]++)?earlier[^\S\n]++run)\b[^=\n]*+)(=*+)",
+    re.IGNORECASE | re.MULTILINE,
+)
+_DASHED_HEADING_RE = re.compile(
+    r"^([^\S\n]*+)(-{3,}+)([^\S\n]++[^\n]*[^\n-])(-{3,}+)([^\S\n]*+)$", re.MULTILINE
+)
+_DASHED_HEADING_WORDS_RE = re.compile(
+    r"\banalyst[^\S\n]*+$|\bentry[^\S\n]++\d++[^\S\n]++of[^\S\n]++\d++[^\S\n]*+\)?[^\S\n]*+$",
+    re.IGNORECASE,
+)
+_NAMED_PART_RE = re.compile(
+    r"^([^\S\n]*+(?:expert[^\S\n]++reports|negotiation[^\S\n]++history|"
+    r"previous[^\S\n]++discussion)[^\S\n]*+):(?=[^\S\n]*+$)",
+    re.IGNORECASE | re.MULTILINE,
+)
+# The first words of the evidence summary's and the established facts'
+# headings, each with the character that sets it off from the rest.
+_SUMMARY_HEADING_RE = re.compile(r"^([^\S\n]*+evidence[^\S\n]++summary[^\S\n]++)—", re.I | re.M)
+_FACTS_HEADING_RE = re.compile(
+    r"^([^\S\n]*+facts[^\S\n]++established[^\S\n]++before[^\S\n]++analysis[^\S\n]++)\(",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def _tilded(match: re.Match[str]) -> str:
+    """A dashed heading with ``~`` for its rule's dashes, or the line as it was."""
+    indent, opened, words, closed, after = match.groups()
+    # The heading's last words stand at the end of its line: a short tail is read.
+    if _DASHED_HEADING_WORDS_RE.search(words, max(0, len(words) - _HEADING_TAIL)) is None:
+        return match.group(0)
+    return f"{indent}{'~' * len(opened)}{words}{'~' * len(closed)}{after}"
+
+
+def _headings_written_out(text: str) -> str:
+    """``text`` with the platform's own prompt headings in it written so none reads as one."""
+    if "===" in text:
+        text = _RULED_HEADING_RE.sub(
+            lambda m: m[1] + "-" * len(m[2]) + m[3] + "-" * len(m[4]), text
+        )
+    if "---" in text:
+        text = _DASHED_HEADING_RE.sub(_tilded, text)
+    if "—" in text:
+        text = _SUMMARY_HEADING_RE.sub(r"\1-", text)
+    if "(" in text:
+        text = _FACTS_HEADING_RE.sub(r"\1[", text)
+    return _NAMED_PART_RE.sub(r"\1;", text) if ":" in text else text
 
 
 def hint_escaped(text: str) -> str:
@@ -137,18 +198,22 @@ def template_tokens_written_out(text: str) -> str:
 
 
 def markers_written_out(text: str) -> str:
-    """``text`` with every run-state marker in it written with dashes for its equals signs.
+    """``text`` with every run-state marker and platform heading in it written out.
 
     The platform's block is recognised by its markers; a sample or a tool that
     writes one would otherwise open a block the model reads as derived from
-    the ledger, or end a text on one the platform takes back off. Each ``=``
-    of the rule becomes ``-``, one character for one, so a text's length and
-    every offset in it are unchanged; text with no marker comes back as it
-    was. Idempotent.
+    the ledger, or end a text on one the platform takes back off. The headings
+    it writes over a prompt's parts (another analyst's report, the negotiation
+    history) are written out the same way: a string an analyst quotes from a
+    sample never reads as another analyst's section. A rule's ``=`` becomes
+    ``-``, a dashed heading's ``-`` becomes ``~``, a part name's colon ``;``,
+    the summary's dash ``-`` and the facts' bracket ``[``, one character for
+    one, so a text's length and every offset in it are unchanged; text with
+    none of them comes back as it was. Idempotent.
     """
-    if "=" not in text:
-        return text
-    return _RUN_STATE_MARKER_RE.sub(_dashed, text)
+    if "=" in text:
+        text = _RUN_STATE_MARKER_RE.sub(_dashed, text)
+    return _headings_written_out(text)
 
 
 def sample_written_out(text: str) -> str:

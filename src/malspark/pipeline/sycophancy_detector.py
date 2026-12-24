@@ -1,8 +1,8 @@
 """Sycophancy detector for the multi-agent negotiation loop.
 
 ``convergence_flags`` is what the debate reads: a revision that moved towards
-a peer's answer beyond the sources both cite, with no citation added and no
-tool call made, is flagged. Two answers alike because they restate the same
+a peer's answer beyond the sources both cite, with no citation of its own added
+and no tool call made, is flagged. Two answers alike because they restate the same
 ledger rows are not sycophancy: the words of every entry or item both cite
 are left out of both before they are compared, and only a rise across the
 round (the analyst's answer before it against after it, each against the
@@ -195,6 +195,10 @@ def _similarity(a: list[str], b: list[str]) -> float:
     return _cosine_similarity(_bag_of_words_vector(a, vocab), _bag_of_words_vector(b, vocab))
 
 
+# The digits a similarity is shown with: a rise smaller than they show is none.
+_SHOWN_DIGITS = 2
+
+
 def convergence_flags(
     before: Mapping[str, AgentISR],
     after: Mapping[str, AgentISR],
@@ -213,8 +217,9 @@ def convergence_flags(
     out of both, and the similarity of the analyst's answer before the round
     and of its revision to the peer's is measured on what remains. A
     revision whose similarity is above ``threshold`` and above the one before
-    the round is flagged ``{agent, towards, before, after}``. Linear in the
-    pairs and their words.
+    the round, by a rise the sentence can show (:data:`_SHOWN_DIGITS`), is
+    flagged ``{agent, towards, before, after}``. Linear in the pairs and their
+    words.
 
     ``shown`` is, per analyst, the entries the platform showed its revision
     (a peer's tool results among them): citing one of those is no citation
@@ -253,10 +258,11 @@ def convergence_flags(
                 was,
                 now,
             )
-            if now > threshold and now > was:
+            if now > threshold and round(now, _SHOWN_DIGITS) > round(was, _SHOWN_DIGITS):
                 logger.warning(
                     "Convergence flagged: %s's revision moved towards %s's answer beyond the "
-                    "sources both cite (%.3f -> %.3f), with no citation added and no tool call.",
+                    "sources both cite (%.3f -> %.3f), with no citation of its own added and no "
+                    "tool call.",
                     name,
                     peer,
                     was,
@@ -279,11 +285,13 @@ def convergence_sentence(flags: Sequence[Mapping[str, Any]]) -> str:
         return ""
     said = "; ".join(
         f"{flag.get('agent')} moved towards {flag.get('towards')} "
-        f"(similarity {float(flag.get('before') or 0):.2f} to {float(flag.get('after') or 0):.2f})"
+        f"(similarity {float(flag.get('before') or 0):.{_SHOWN_DIGITS}f} to "
+        f"{float(flag.get('after') or 0):.{_SHOWN_DIGITS}f})"
         for flag in flags
     )
     return (
         "The platform's reading of the last revision round: beyond the ledger entries and "
-        f"sandbox items both answers cite, {said}, with no citation added and no tool call made. "
+        f"sandbox items both answers cite, {said}, with no citation of its own added and no "
+        "tool call made. "
         "A fact for your reading; it decides nothing."
     )

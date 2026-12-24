@@ -26,6 +26,7 @@ from malspark.providers.sandbox.readers import required_reader
 from malspark.providers.submission import LaunchArgumentsAnswer, SubmissionOptions
 from malspark.schemas.sandbox_document import PLATFORM_MARKS
 from malspark.schemas.sandbox_report import SandboxRun
+from tests.stated_bundle import stated_bundle
 from tests.unit.pipeline.test_a_sandbox_naming_another_target_is_told import _app, _flat, _pack
 from tests.unit.pipeline.test_triage_pack import SANDBOX_REPORT
 
@@ -513,7 +514,6 @@ class TestTheJudgeNode:
     def _update(self, record: dict[str, Any] | None) -> dict[str, Any]:
         from tests.unit.pipeline.test_degraded_mode_at_the_judge_node import (
             AsyncMock,
-            Bundle,
             EvidenceCounter,
             JudgeVerdict,
             _Container,
@@ -525,9 +525,7 @@ class TestTheJudgeNode:
         container.launch_record = record
         judge = container.get_judge_agent(role="judge")
         judge.give_verdict = AsyncMock(
-            return_value=JudgeVerdict(
-                bundle=Bundle(objects=[]), violations=[], retries=0, fed_back={}
-            )
+            return_value=JudgeVerdict(bundle=stated_bundle(), violations=[], retries=0, fed_back={})
         )
         # The state's report carries no mark: the run's record alone carries the request.
         return asyncio.run(make_judge_node(container)(_state([])))

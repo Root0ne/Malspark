@@ -94,7 +94,7 @@ class AgentArgument(BaseModel):
         repr=False,
         description=(
             "For the mediator: the revisions of the round before it that moved towards a peer "
-            "beyond the sources both cite, with no citation added and no tool call "
+            "beyond the sources both cite, with no citation of its own added and no tool call "
             "(``sycophancy_detector.convergence_flags``), as it was told them."
         ),
     )
@@ -359,6 +359,10 @@ class AnalysisState(TypedDict):
     # claims, or did not run: no agreement value is recorded. Absent means an
     # agreement was measured, the reading of every state written before it.
     consensus_applicable: bool
+    # ``True`` when the job's spend ceiling kept a debate that had measured an
+    # agreement from holding its next round: the router goes to the judge and
+    # the agreement stays as measured.
+    debate_ended_at_ceiling: bool
 
     # Final output
     final_decision: Literal["Malware", "Benign", "Suspicious"] | None

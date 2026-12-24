@@ -1378,14 +1378,19 @@ def _decided_by_the_verdict() -> Callable[[str], bool]:
     """Whether a stored degradation reason is one the verdict decides, which is decided again.
 
     The fallback's sentence and the inconclusive ones are the platform's
-    constants. The unreadable verdict's sentence quotes the judge's word, so it
-    is told by its opening, which is read off the platform's own function
+    constants, and an unstated verdict's opens with one. The unreadable
+    verdict's sentence quotes the judge's word, so it is told by its opening,
+    which is read off the platform's own function
     (``unrecognised_verdict_reason``) for a word nobody writes.
     """
     from types import SimpleNamespace
 
     from malspark.agents.judge_agent import VERDICT_FALLBACK_REASON
-    from malspark.pipeline.outcome import INCONCLUSIVE_REASONS, unrecognised_verdict_reason
+    from malspark.pipeline.outcome import (
+        INCONCLUSIVE_REASONS,
+        UNSTATED_VERDICT_OPENING,
+        unrecognised_verdict_reason,
+    )
 
     fixed = {VERDICT_FALLBACK_REASON, *INCONCLUSIVE_REASONS}
     word = "replay sentinel verdict"
@@ -1398,7 +1403,8 @@ def _decided_by_the_verdict() -> Callable[[str], bool]:
         opening = said[:at].rstrip("'\"") if at > 0 else ""
     except Exception:  # noqa: BLE001 — then only the constants are told apart
         opening = ""
-    return lambda reason: reason in fixed or bool(opening) and reason.startswith(opening)
+    openings = tuple(said for said in (UNSTATED_VERDICT_OPENING, opening) if said)
+    return lambda reason: reason in fixed or reason.startswith(openings)
 
 
 def _decided_by_the_corpus() -> Callable[[str], bool]:
@@ -1537,6 +1543,7 @@ def _build(run: _Run, judged: _Judged, built: _Built) -> dict[str, Any]:
     from malspark.pipeline.outcome import (
         decide_from_bundle,
         unrecognised_verdict_reason,
+        unstated_verdict_reason,
         verdict_for_run,
     )
     from malspark.pipeline.validation import corroboration
@@ -1550,9 +1557,13 @@ def _build(run: _Run, judged: _Judged, built: _Built) -> dict[str, Any]:
     stix_output = bundle.model_dump() if bundle is not None else {}
     assessment = getattr(bundle, "x_malspark_assessment", None) if bundle is not None else None
     decision = decide_from_bundle(bundle) if bundle is not None else "Suspicious"
-    unreadable = unrecognised_verdict_reason(bundle) if bundle is not None else ""
+    unreadable = (
+        unrecognised_verdict_reason(bundle) or unstated_verdict_reason(bundle)
+        if bundle is not None
+        else ""
+    )
     decision, inconclusive = verdict_for_run(
-        decision, evidence_entries=run.ledger, isr_reports=run.isrs
+        decision, evidence_entries=run.ledger, isr_reports=run.isrs, bundle=bundle
     )
     fallback = _verdict_fallback(bundle, decision, run.judge_codes)
 

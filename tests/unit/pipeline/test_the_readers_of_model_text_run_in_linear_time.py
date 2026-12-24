@@ -26,7 +26,7 @@ from malspark.agents.base_agent import (
 )
 from malspark.agents.claim_headings import CLAIM_HEAD_RE, claim_blocks
 from malspark.agents.repeat_watch import ClaimRepeatReader
-from malspark.pipeline.claim_drops import claim_substance
+from malspark.pipeline.claim_drops import claim_substance, words_as_said
 from malspark.pipeline.debate_facts import (
     claim_references_of,
     fact_atoms,
@@ -390,12 +390,13 @@ EXITS = exit_branches(
             id="ledger counts",
         ),
         pytest.param(
-            lambda t: ledger_stated(
-                ["[analysts: A] ev_0001 " + t],
-                {},
-                LEDGER,
-                ["a"],
-                ["entry ev_0001 states total = 12."],
+            # The analyst was told a count, by name: with none told the line is
+            # not read, and building it would be the whole cost.
+            _built(
+                lambda t: "[analysts: A] ev_0001 " + t,
+                lambda line: ledger_stated(
+                    [line], {}, LEDGER, ["a"], {"a": ["entry ev_0001 states total = 12."]}
+                ),
             ),
             id="stated lines",
         ),
@@ -433,6 +434,12 @@ EXITS = exit_branches(
                 SimpleNamespace(claims=[SimpleNamespace(claim=t + "a" + "." * len(t))])
             ),
             id="claim substance",
+        ),
+        pytest.param(
+            _built(
+                lambda t: "sleeps between calls 5 to 9 " + "calls " * (len(t) // 6), words_as_said
+            ),
+            id="a claim's phrases",
         ),
         pytest.param(
             lambda t: ledger_absence_contradictions(

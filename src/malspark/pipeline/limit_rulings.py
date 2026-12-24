@@ -22,7 +22,8 @@ judge's summary, the transcript and the report
 itself stands as its analyst wrote it: a ruling never removes a value, and a
 line that names no claim, or a reference that names none, is stated with the
 reason. Every ruling, every line the answer did not rule on and every
-question not made is a sentence in the run summary.
+question not made is a sentence in the run summary; what the answer wrote on
+a line in no form of a ruling is quoted as not read.
 
 The reader of the answer is linear in its length (one anchored pattern per
 line, possessive quantifiers).
@@ -52,6 +53,8 @@ _RULING = re.compile(
     r"(NOT[\s_]++UPHELD|UPHELD)\b[\s*_`]*+[:.\-–—]?+[\s*_`]*+(.*+)$",
     re.IGNORECASE,
 )
+# A line of the answer that opens on a line number, whatever follows it.
+_ON_A_LINE = re.compile(r"^[\s*_`#>\-]*+L(\d{1,3}+)\b", re.IGNORECASE)
 # Characters a quoted reason never carries into a note: they would read as a
 # citation bracket, a table cell or markup.
 _NOT_IN_A_REASON = str.maketrans({"[": "(", "]": ")", "|": "/", "<": " ", ">": " ", "`": "'"})
@@ -99,13 +102,24 @@ def numbered_blocking(lines: Sequence[str] | Sequence[NumberedLine]) -> list[Num
 
 
 class RulingsRead(dict[int, Ruling]):
-    """``{line number: Ruling}`` as read, with a sentence for each ruling not read (``stated``)."""
+    """``{line number: Ruling}`` as read, with a sentence for each ruling not read (``stated``).
+
+    ``twice`` is the lines given two different rulings, which ``stated``
+    already says; ``unread`` is, per line with no ruling read, what the answer
+    wrote on it, quoted.
+    """
 
     def __init__(
-        self, rows: Mapping[int, Ruling] | None = None, stated: Sequence[str] = ()
+        self,
+        rows: Mapping[int, Ruling] | None = None,
+        stated: Sequence[str] = (),
+        twice: Iterable[int] = (),
+        unread: Mapping[int, str] | None = None,
     ) -> None:
         super().__init__(rows or {})
         self.stated: list[str] = list(stated)
+        self.twice: frozenset[int] = frozenset(twice)
+        self.unread: dict[int, str] = dict(unread or {})
 
 
 def read_rulings(text: str, numbers: int | Iterable[int]) -> RulingsRead:
@@ -114,15 +128,21 @@ def read_rulings(text: str, numbers: int | Iterable[int]) -> RulingsRead:
     ``numbers`` is the block's line numbers (an ``int`` reads 1 to it). A line
     ruled twice the same way is read once; a line given two different
     rulings has none, and that is stated; a number that is no line of the
-    block is no ruling, and is stated. Linear in the answer.
+    block is no ruling, and is stated. What the answer wrote on a line in
+    another form is kept as unread (:class:`RulingsRead`), never taken for a
+    line it did not speak of. Linear in the answer.
     """
     wanted = set(range(1, numbers + 1)) if isinstance(numbers, int) else set(numbers)
     found: dict[int, Ruling] = {}
     twice: set[int] = set()
     outside: dict[int, None] = {}
+    unread: dict[int, str] = {}
     for raw in str(text or "").splitlines():
         match = _RULING.match(raw)
         if match is None:
+            on = _ON_A_LINE.match(raw)
+            if on is not None and int(on.group(1)) in wanted:
+                unread.setdefault(int(on.group(1)), clean_quote(raw, REASON_LIMIT))
             continue
         number = int(match.group(1))
         if number not in wanted:
@@ -145,7 +165,12 @@ def read_rulings(text: str, numbers: int | Iterable[int]) -> RulingsRead:
         "that ruling is not read."
         for number in outside
     ]
-    return RulingsRead({n: r for n, r in found.items() if n not in twice}, stated)
+    return RulingsRead(
+        {n: r for n, r in found.items() if n not in twice},
+        stated,
+        twice,
+        {n: quoted for n, quoted in unread.items() if n not in found},
+    )
 
 
 def lines_text(lines: Sequence[str] | Sequence[NumberedLine]) -> str:
@@ -250,6 +275,8 @@ def mark_claims(
     """
     r = int(mediation_round)
     out = LimitRulings(sentences=list(getattr(rulings, "stated", ()) or ()))
+    twice: frozenset[int] = getattr(rulings, "twice", frozenset())
+    unread: dict[int, str] = getattr(rulings, "unread", {})
     blocking = numbered_blocking(lines)
     by_number = dict(blocking)
     # A ruling on a number that is no blocking line (one marked not blocking,
@@ -263,13 +290,21 @@ def mark_claims(
     rulings = {n: ruling for n, ruling in rulings.items() if n in by_number}
     for number, line_text in blocking:
         ruling = rulings.get(number)
+        if ruling is None and number in twice:
+            # Two different rulings: already said, once.
+            continue
         if ruling is None:
             quoted = _quoted_line(line_text)
+            said = (
+                f"the mediator's answer wrote on it what the platform could not read as a "
+                f'ruling ("{unread[number]}")'
+                if number in unread
+                else f'the mediator\'s answer gave no ruling on it ("{quoted}")'
+            )
             out.sentences.append(
                 defanged(
                     f"Blocking line L{number} of the round-{r} mediation stood at the round limit, "
-                    f'and the mediator\'s answer gave no ruling on it ("{quoted}"); '
-                    "the claims it names stand as written, with no ruling."
+                    f"and {said}; the claims it names stand as written, with no ruling."
                 )
             )
             continue
