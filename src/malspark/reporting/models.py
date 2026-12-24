@@ -98,7 +98,8 @@ class SignatureInfo(BaseModel):
     # issuer above were read from.
     signer_thumbprint: str | None = None
     signature_valid: bool | None = None
-    # The pack's ``signing_info`` entry these facts were read from.
+    # The pack's ``signing_info`` entry these facts were read from; without one
+    # ``is_signed=False`` says only that no check looked.
     evidence_id: str | None = None
 
 

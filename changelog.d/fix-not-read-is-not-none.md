@@ -31,7 +31,8 @@
 - **A signature that is present is called "present, not verified"** until a
   check verified it, in the report and in the console, and a PE's certificate
   table is no longer its overlay: the triage line gives its size by itself, and
-  a file carved out of it says that it came from there.
+  a file carved out of it says that it came from there. "Not signed" is said
+  only where a signing check looked; elsewhere the signature is "not checked".
 - **A constant several algorithms share is printed as "one of" them**, and one
   loose string no longer names a compiler; a format's own stamp still does.
 - **A failed Ghidra call graph or function hash page is an unavailable step**,

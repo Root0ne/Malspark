@@ -8765,9 +8765,13 @@ def _truncate_escaped(text: str, length: int) -> str:
 
 
 def signed_words(signing: SignatureInfo) -> str:
-    """What the "Signed" row says: a signature that is there is not one that was verified."""
+    """What the "Signed" row says: a signature that is there is not one that was verified.
+
+    "no" is said only where the signing check's entry says it; without one
+    (``evidence_id``) nothing looked for a signature.
+    """
     if not signing.is_signed:
-        return "no"
+        return "no" if signing.evidence_id else "not checked"
     if signing.signature_valid is None:
         return "present, not verified"
     return "yes" if signing.signature_valid else "present, does not verify"

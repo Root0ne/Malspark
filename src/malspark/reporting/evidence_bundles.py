@@ -819,18 +819,20 @@ def binary_facts(report: MalwareReport) -> dict[str, Any]:
                 seen.add(name)
                 dlls.append(name)
 
+    signing = identity.signing
     facts: dict[str, Any] = {
         "file_type": identity.file_type,
         "platform": identity.platform,
         "language_or_compiler": identity.language_or_compiler,
-        "is_signed": identity.signing.is_signed,
+        # Unsigned is a fact only where a signing check looked.
+        "is_signed": signing.is_signed or (False if signing.evidence_id else "not checked"),
     }
-    if identity.signing.is_signed:
+    if signing.is_signed:
         # A signature that is there is not one that was verified.
-        valid = identity.signing.signature_valid
+        valid = signing.signature_valid
         facts["signature_valid"] = "not verified" if valid is None else valid
-    if identity.signing.signer_subject:
-        facts["signer"] = identity.signing.signer_subject
+    if signing.signer_subject:
+        facts["signer"] = signing.signer_subject
     if static is not None and static.pdb_path:
         # The linker's own build path. On the observed failure this named
         # BdUserHost — a native product — while the prose claimed .NET.

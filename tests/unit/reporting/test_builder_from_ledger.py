@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from malspark.reporting.builder import MalwareReportBuilder, _ioc_count, build_consolidated_iocs
 from malspark.reporting.evidence_bundles import _technical_facts, binary_facts
 from malspark.reporting.models import MalwareReport
@@ -357,6 +359,8 @@ class TestSigningFromThePack:
         assert "| Signer issuer | Sectigo Public Code Signing |" in md
 
     def test_an_unsigned_sample_reads_unsigned_and_still_cites_the_entry(self) -> None:
+        from malspark.reporting.renderers.markdown import MarkdownRenderer
+
         counter = EvidenceCounter()
         unsigned = self._signing_entry(counter, {"present": False})
         report = _build([unsigned])
@@ -364,6 +368,8 @@ class TestSigningFromThePack:
         assert report.identity.signing.signer_subject is None
         assert report.identity.signing.evidence_id == unsigned.id
         assert "signature_valid" not in binary_facts(report)
+        assert binary_facts(report)["is_signed"] is False
+        assert f"| Signed | no ({unsigned.id}) |" in MarkdownRenderer().render(report)
 
     def test_a_chain_verdict_is_carried_only_when_the_tool_reports_one(self) -> None:
         counter = EvidenceCounter()
@@ -373,9 +379,37 @@ class TestSigningFromThePack:
         assert binary_facts(report)["signature_valid"] is True
 
     def test_no_entry_means_no_claim_and_no_id(self) -> None:
+        from malspark.reporting.renderers.markdown import MarkdownRenderer
+
         report = _build([])
         assert report.identity.signing.is_signed is False
         assert report.identity.signing.evidence_id is None
+        assert binary_facts(report)["is_signed"] == "not checked"
+        assert "| Signed | not checked |" in MarkdownRenderer().render(report)
+
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            {"format": "elf", "applicable": False},
+            {"format": "mach-o", "macho": {"present": None, "reason": "header cut short"}},
+        ],
+    )
+    def test_an_answer_that_read_no_signature_block_is_no_check(
+        self, answer: dict[str, Any]
+    ) -> None:
+        report = _build([entry("signing_info", answer, EvidenceCounter())])
+        assert report.identity.signing.evidence_id is None
+        assert binary_facts(report)["is_signed"] == "not checked"
+
+    def test_a_signature_without_an_entry_is_still_present(self) -> None:
+        from malspark.reporting.models import SignatureInfo
+        from malspark.reporting.renderers.markdown import signed_words
+
+        assert signed_words(SignatureInfo(is_signed=True)) == "present, not verified"
+        assert signed_words(SignatureInfo(is_signed=True, signature_valid=True)) == "yes"
+        report = _build([])
+        report.identity.signing = SignatureInfo(is_signed=True)
+        assert binary_facts(report)["is_signed"] is True
 
 
 class TestTheHeaderFactsAreStatedAsTheToolReadThem:

@@ -604,12 +604,17 @@ def _signing_from_ledger(ledger: list[LedgerEntry]) -> SignatureInfo:
     when that is the one present. ``signature_valid`` is set only when the
     tool reports a chain verdict (``authenticode.valid``); the extractor
     does not verify chains today, so it stays ``None`` rather than reading
-    "present" as "valid". The entry id travels with the facts.
+    "present" as "valid". The entry id travels with the facts. An answer in
+    which no signature block was read (a format without a signing scheme, a
+    header that could not be walked) says neither "signed" nor "unsigned" and
+    is passed over.
     """
     for entry, data in _payloads(ledger, "signing"):
         auth = _dict_of(data.get("authenticode"))
         apk = _dict_of(data.get("apk"))
         macho = _dict_of(data.get("macho"))
+        if all(block.get("present") is None for block in (auth, apk, macho)):
+            continue
         valid = auth.get("valid")
         return SignatureInfo(
             is_signed=bool(auth.get("present") or apk.get("present") or macho.get("present")),

@@ -46,7 +46,8 @@ describe("the signature badge", () => {
 
 describe("the overview's Signed fact", () => {
   it.each([
-    [{}, "No"],
+    [{}, "Not checked"],
+    [{ evidence_id: "ev_0004" }, "No"],
     [{ is_signed: true }, "Present, not verified"],
     [{ is_signed: true, signer_subject: "Acme Ltd" }, "Acme Ltd (present, not verified)"],
     [{ is_signed: true, signature_valid: false }, "Present, does not verify"],
