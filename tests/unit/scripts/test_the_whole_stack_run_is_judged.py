@@ -7,6 +7,7 @@ workflow starts the stack the documented way and closes it afterwards.
 
 from __future__ import annotations
 
+import base64
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,6 +24,11 @@ ROOT = Path(__file__).resolve().parents[3]
 WORKFLOW = ROOT / ".github" / "workflows" / "whole-stack.yml"
 
 
+def _summary(**over: Any) -> dict[str, Any]:
+    stage = {"key": "analysis", "kind": "analysis", "ran": True, "failure": False}
+    return {"stages": [stage], "failed_analysts": [], "verdict_reading": "stated", **over}
+
+
 def _record(**over: Any) -> RunRecord:
     held: dict[str, Any] = {
         "scenario": "normal",
@@ -31,6 +37,10 @@ def _record(**over: Any) -> RunRecord:
         "malware_report": {"title": "x"},
         "markdown": "# x",
         "stub_log": [{"status": 200, "refused": ""}],
+        "required_stages": {"analysis": ["static"]},
+        "run_summary": _summary(),
+        "events": [{"type": f"stage_{at}", "stage": "analysis"} for at in ("started", "finished")],
+        "claims_in_force": {"static": ["a claim"]},
     }
     return RunRecord(**{**held, **over})
 
@@ -48,6 +58,15 @@ def test_a_finished_run_has_no_problem() -> None:
         ({"markdown": ""}, "Markdown"),
         ({"stub_log": []}, "no request reached the model"),
         ({"stub_log": [{"status": 400, "refused": "max_tokens: too large"}]}, "too large"),
+        (
+            {"run_summary": _summary(stages=[{"key": "analysis", "ran": True, "failure": True}])},
+            "every stage of the profile ran: analysis: failed",
+        ),
+        (
+            {"run_summary": _summary(failed_analysts=["static"])},
+            "every analyst answered: static: failed",
+        ),
+        ({"run_summary": _summary(verdict_reading="")}, "verdict stated by the judge"),
     ],
 )
 def test_what_a_run_lacks_is_said(over: dict[str, Any], said: str) -> None:
@@ -158,6 +177,25 @@ def test_the_logs_carry_no_secret(
     out = capsys.readouterr().out
     assert plain in out and out.count("[secret]") == 4 and "[signed token]" in out
     assert "w" * 12 not in out and jwt not in out
+
+
+@pytest.mark.parametrize("before", ["", "u:", "ab:", "abc:"])
+@pytest.mark.parametrize("encode", [base64.b64encode, base64.urlsafe_b64encode])
+def test_a_secret_in_base64_is_taken_out(before: str, encode: Any) -> None:
+    word = "w?~" * 8
+    text = encode(f"{before}{word}, and more".encode()).decode()
+    left = whole_stack.masked(f"said {text} here", [word])
+    assert left.startswith("said ") and left.endswith(" here") and "[secret]" in left
+    # At most the characters the value shares with its neighbours are left of it.
+    assert len(left) < len("said [secret] here") + len(text) - len(word)
+    assert not any(part in left for part in (text[8:16], text[16:24]))
+
+
+def test_a_basic_credential_is_taken_out_whoever_s_it_is() -> None:
+    said = base64.b64encode(b"someone:else").decode()
+    assert whole_stack.masked(f"authorization: Basic {said}\n", []) == (
+        "authorization: Basic [secret]\n"
+    )
 
 
 # -------------------------------------------------------------- the workflow
