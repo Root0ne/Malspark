@@ -144,8 +144,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         if path in whitelist:
             return await call_next(request)
 
-        max_requests = await runtime_config.get("rate_limit_requests")
-        window_seconds = await runtime_config.get("rate_limit_window_seconds")
+        max_requests = int(await runtime_config.get("rate_limit_requests"))
+        window_seconds = int(await runtime_config.get("rate_limit_window_seconds"))
         client_ip = await self._extract_client_ip(request)
         key = f"ratelimit:{coarse_address(client_ip)}:{path}"
 
