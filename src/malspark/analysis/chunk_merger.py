@@ -14,7 +14,8 @@ Design:
      ledger ids the other cites join its evidence. Two different sentences
      under one technique are two findings and both stay. Both also stay where
      one states which entries it cites for an absence (``NOT IN:``) and the
-     other says it only in its words (``with_evidence_of``).
+     other says it only in its words, and where neither states it and the
+     words of an evidence line deny (``with_evidence_of``).
 
   2. Order: claims with a technique_id come first, then the others, each group
      by confidence.
@@ -43,7 +44,12 @@ from collections.abc import Iterable
 from pydantic import BaseModel
 
 from malspark.analysis.sandbox_sections import ITEM_ID_RE
-from malspark.analysis.stated_absence import holds_label, ids_as_line, stated_absences
+from malspark.analysis.stated_absence import (
+    holds_label,
+    ids_as_line,
+    stated_absences,
+    without_labels,
+)
 from malspark.core.logger import logger
 from malspark.schemas.evidence import ENTRY_ID_RE
 from malspark.schemas.isr_models import AgentISR, ClaimEvidence
@@ -67,6 +73,13 @@ def _ids(text: str) -> dict[str, None]:
     return dict.fromkeys(i.lower() for i in found)
 
 
+def _denies_in_words(words: str) -> bool:
+    """Whether ``words`` hold a negation, a quoted denial too, as the support reader reads one."""
+    from malspark.pipeline.validation import _holds_a_negation, _negates
+
+    return _holds_a_negation(words) or _negates(words)
+
+
 def with_evidence_of(kept: ClaimEvidence, other: ClaimEvidence) -> ClaimEvidence | None:
     """``kept`` citing also the ids ``other``, the same claim from another part, cites.
 
@@ -76,19 +89,25 @@ def with_evidence_of(kept: ClaimEvidence, other: ClaimEvidence) -> ClaimEvidence
     there. A claim that states nothing and negates nothing cites every id for
     what is there. ``None``, the two are not one claim, where one states and the
     other states nothing but holds a negation: only its own words say what each
-    of its ids is for, and a line that states is not read by its words.
+    of its ids is for, and a line that states is not read by its words. Nor are
+    they where neither states and an evidence line denies in its words, unless
+    both do and ``other`` cites no more: ids alone would lose those words, or
+    come under them.
     """
-    from malspark.pipeline.validation import _holds_a_negation, _negates
-
     line = kept.evidence_ref
     said, others = stated_absences(line), stated_absences(other.evidence_ref)
     if (said is None) != (others is None):
         silent = kept if said is None else other
-        words = f"{silent.claim} {silent.evidence_ref}"
-        # The second also reads a denial inside a quotation, as the support reader does.
-        if _holds_a_negation(words) or _negates(words):
+        if _denies_in_words(f"{silent.claim} {silent.evidence_ref}"):
             return None
     written, cited = _ids(line), _ids(other.evidence_ref)
+    if said is None and others is None:
+        # A label with no id after it states nothing and is no denial either.
+        denies = _denies_in_words(without_labels(line))
+        if denies != _denies_in_words(without_labels(other.evidence_ref)) or (
+            denies and not cited.keys() <= written.keys()
+        ):
+            return None
     absent = others or frozenset()
     there = written.keys() - (said or frozenset())
     more = [i for i in cited if i not in absent and i not in there]

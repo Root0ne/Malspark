@@ -71,6 +71,11 @@ def _value_follows(text: str, end: int) -> bool:
     )
 
 
+def without_labels(text: str) -> str:
+    """``text`` with the words of every label it writes taken out, in any spelling read as one."""
+    return _LABEL_RE.sub(" ", text)
+
+
 def opens_with_label(line: str) -> bool:
     """Whether ``line`` begins with the label and its value, marks and spaces before it aside.
 
