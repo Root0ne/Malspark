@@ -13,8 +13,9 @@ payload appended to another file) and unpacks it, recursively. Nothing it
 unpacks is run. An encrypted ZIP or RAR archive is not unpacked: its row of
 `chunks` says it is encrypted and gives unblob's reason in `not_extracted`. An
 ELF program is a row with its byte range, and a file of its own where it is part
-of a larger one. A universal Mach-O binary gives each architecture's program as
-a file. unblob would also set apart a Mach-O program of one architecture, a
+of a larger one; one packed with UPX and a Linux kernel image give what they
+hold instead. A universal Mach-O binary gives each architecture's program as a
+file. unblob would also set apart a Mach-O program of one architecture, a
 picture or a sound without unpacking it; `unblob_plugin.py`, handed to it with
 `--plugins-path`, keeps it from that, so the range is searched like the rest of
 the file it is in.

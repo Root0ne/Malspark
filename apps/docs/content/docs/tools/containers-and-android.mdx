@@ -28,7 +28,8 @@ Neither runs what it reads:
 - An encrypted ZIP or RAR archive is listed as encrypted, with its byte range,
   and is not unpacked: `container_extract` gives the reason in its
   `not_extracted`. An ELF program is listed with its byte range. Either is
-  carved into a file of its own where it is part of a larger file.
+  carved into a file of its own where it is part of a larger file; an ELF program
+  packed with UPX and a Linux kernel image give what they hold instead.
 - JADX reads the dex bytecode and writes Java source; it loads no class into a
   virtual machine. The manifest, permissions, components, signing
   certificates and dex strings of an APK stay with the analysis sidecar's
