@@ -92,6 +92,7 @@ def _case(summary: str, category: str = "RAT") -> SimpleNamespace:
         technique_ids=["T1055"],
         malware_category=category,
         owner=None,
+        similarity=None,
     )
 
 

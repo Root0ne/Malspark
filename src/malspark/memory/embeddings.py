@@ -15,7 +15,11 @@ Design goals:
   on first use and reuses it across the process.
 - **Graceful degradation**: if `fastembed` is not installed, ``encode()``
   falls back to the legacy BoW projection so the pipeline still runs.
-  A loud warning is emitted once so operators notice.
+  A loud warning is emitted once so operators notice. A model that did not
+  load is tried again after ``RETRY_AFTER_SECONDS``, so a download that failed
+  once is a condition of that while and not of the process.
+- **The whole text**: the model reads 512 tokens and drops the rest, so a
+  longer text is embedded in pieces and their mean is its vector.
 - **Stable dimension**: the embedding dimension is exposed as
   ``EMBED_DIM`` so ``QdrantStore`` can validate the collection schema
   without re-importing fastembed.
@@ -31,6 +35,7 @@ import hashlib
 import math
 import os
 import threading
+import time
 from collections import Counter
 
 from malspark.core.logger import logger
@@ -98,15 +103,38 @@ _EMBED_BATCH = max(1, int(os.environ.get("MALSPARK_EMBED_BATCH", "32")))
 _lock = threading.Lock()
 _model: object | None = None
 _fallback_warned = False
+# When a load that failed may be tried again (``time.monotonic``); ``None``
+# while none has failed.
+_retry_at: float | None = None
+
+# How long a failed load stands. Long enough that a host with no network does
+# not start a download at every call of a job, short enough that the next jobs
+# have their memory once the cause has passed.
+RETRY_AFTER_SECONDS = 600.0
+
+# The most characters handed to the model as one text. It truncates at 512
+# tokens; the densest text the platform embeds (paths, hashes, API names) runs
+# at about two characters a token, so a piece of this length is read whole.
+_PIECE_CHARS = 1_000
 
 
 def _try_load_fastembed() -> object | None:
-    """Return a cached fastembed TextEmbedding instance, or None when unavailable."""
-    global _model, _fallback_warned
-    if _model is not None:
+    """Return a cached fastembed TextEmbedding instance, or None when unavailable.
+
+    A failed load answers ``False`` until its pause is over, then the load is
+    tried once more.
+    """
+    global _model, _fallback_warned, _retry_at
+
+    def _stands() -> bool:
+        return _model is not None and (
+            _model is not False or _retry_at is None or time.monotonic() < _retry_at
+        )
+
+    if _stands():
         return _model
     with _lock:
-        if _model is not None:
+        if _stands():
             return _model
         try:
             from fastembed import TextEmbedding  # type: ignore[import-not-found]
@@ -129,6 +157,7 @@ def _try_load_fastembed() -> object | None:
                 )
                 _fallback_warned = True
             _model = False  # sentinel: tried and failed
+            _retry_at = time.monotonic() + RETRY_AFTER_SECONDS
         return _model
 
 
@@ -244,7 +273,66 @@ def encode_batch_with_backend(texts: list[str]) -> tuple[list[list[float]], str]
             )
         return [encode(t) for t in texts], FALLBACK_BACKEND
 
-    return [encode(t) for t in texts], FALLBACK_BACKEND
+    # Projected here and not by ``encode``, which may load the model again in
+    # the middle of the list: one batch is one backend's vectors.
+    return [_bow_projection(t or "", dim=EMBED_DIM) for t in texts], FALLBACK_BACKEND
+
+
+def _pieces(text: str) -> list[str]:
+    """``text`` cut into pieces the model reads whole, at a space where one is near."""
+    out: list[str] = []
+    start = 0
+    while start < len(text):
+        end = start + _PIECE_CHARS
+        if end < len(text):
+            space = text.rfind(" ", start + _PIECE_CHARS // 2, end)
+            end = space if space > 0 else end
+        piece = text[start:end].strip()
+        if piece:
+            out.append(piece)
+        start = end
+    return out
+
+
+def encode_whole_with_backend(text: str) -> tuple[list[float], str]:
+    """:func:`encode_with_backend` for a text longer than the model reads at once.
+
+    What a case is remembered and searched by: every agent's claims, which run
+    well past the model's 512 tokens, so its own vector would be the opening
+    claims' alone. The pieces are embedded and their mean, each weighted by its
+    length, is the text's vector. A text of one piece is embedded as it is.
+    """
+    pieces = _pieces(text or "")
+    if len(pieces) < 2:
+        return encode_with_backend(text)
+    vectors, backend = encode_batch_with_backend(pieces)
+    if backend != _MODEL_NAME:
+        return _bow_projection(text, dim=EMBED_DIM), FALLBACK_BACKEND
+    mean = [0.0] * len(vectors[0])
+    for piece, vector in zip(pieces, vectors, strict=True):
+        for at, value in enumerate(vector):
+            mean[at] += len(piece) * value
+    norm = math.sqrt(sum(v * v for v in mean))
+    return ([v / norm for v in mean] if norm else mean), backend
+
+
+def encode_corpus(texts: list[str]) -> tuple[list[list[float]], str]:
+    """An index's vectors, and what its queries are to be embedded by (:func:`encode_for`).
+
+    An index built while the model could not be loaded holds word projections
+    for as long as it lives; the model loading later must not have its queries
+    compared with them.
+    """
+    before = active_backend()
+    vectors, made_by = encode_batch_with_backend(texts)
+    return vectors, made_by if made_by == _MODEL_NAME else before
+
+
+def encode_for(backend: str, text: str) -> list[float]:
+    """``text``'s vector as ``backend`` makes it, for an index ``backend`` built."""
+    if backend == FALLBACK_BACKEND:
+        return _bow_projection(text, dim=EMBED_DIM)
+    return encode(text)
 
 
 def cosine(a: list[float], b: list[float]) -> float:
@@ -267,7 +355,8 @@ def cosine(a: list[float], b: list[float]) -> float:
 
 def reset_cache() -> None:
     """Drop the cached fastembed model. Test helper only."""
-    global _model, _fallback_warned
+    global _model, _fallback_warned, _retry_at
     with _lock:
         _model = None
         _fallback_warned = False
+        _retry_at = None

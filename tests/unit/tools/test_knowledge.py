@@ -19,6 +19,7 @@ from typing import Any
 
 import pytest
 
+from malspark.memory import attck_loader
 from malspark.tools import knowledge
 
 _ELF_IMPORTS: dict[str, dict[str, list[str]]] = json.loads(
@@ -545,6 +546,65 @@ class TestAFailedIndexBuildIsRetried:
 
     def test_no_hashes_to_look_up_is_an_empty_answer_without_touching_the_store(self) -> None:
         assert knowledge.function_matches([], None) == {"matches": []}
+
+
+class TestTheRankingAndTheCatalogueMayBeOfTwoReleases:
+    """The cached bundles refresh by themselves; the ids are checked against the shipped ones."""
+
+    @staticmethod
+    def _index(*ids: str) -> Any:
+        from malspark.memory.attck_index import ATTCKIndex
+        from malspark.memory.attck_loader import ATTCKTechnique
+
+        return ATTCKIndex.from_techniques(
+            [
+                ATTCKTechnique(
+                    technique_id=tid,
+                    name=f"Injection {tid}",
+                    description="injects code into a remote process",
+                    tactic_phases=[],
+                    is_subtechnique="." in tid,
+                )
+                for tid in ids
+            ]
+        )
+
+    def _serve(self, monkeypatch: pytest.MonkeyPatch, *ids: str) -> None:
+        monkeypatch.setattr(knowledge, "_HYBRID_INDEX", self._index(*ids))
+
+    def test_an_id_only_the_bundle_has_is_named_and_is_no_candidate(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._serve(monkeypatch, "T9998", "T9999", "T1055", "T1055.001")
+        answer = knowledge.resolve_technique("injects code into a process", k=2)
+        assert [c["technique_id"] for c in answer["candidates"]] == ["T1055", "T1055.001"]
+        assert [r["technique_id"] for r in answer["not_in_catalogue"]] == ["T9998", "T9999"]
+        catalogue = json.loads(attck_loader.VALID_IDS_FILE.read_text(encoding="utf-8"))
+        assert f"release {catalogue['_meta']['attck_version']}" in answer["note"]
+        checked = knowledge.attck_validate([c["technique_id"] for c in answer["candidates"]])
+        assert checked["invalid"] == []
+
+    def test_a_ranking_the_catalogue_knows_whole_says_nothing_more(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._serve(monkeypatch, "T1055", "T1055.001")
+        assert list(knowledge.resolve_technique("injects code", k=2)) == ["candidates"]
+
+    def test_an_unreadable_catalogue_leaves_the_ranking_as_it_is(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._serve(monkeypatch, "T9999")
+        monkeypatch.setattr("malspark.memory.attck_loader.valid_ids", lambda domain=None: set())
+        answer = knowledge.resolve_technique("injects code", k=2)
+        assert [c["technique_id"] for c in answer["candidates"]] == ["T9999"]
+
+    def test_an_id_the_index_does_not_hold_has_no_gate_score(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._serve(monkeypatch, "T1055")
+        assert knowledge.technique_alignment("injects code", "T1417") is None
+        scored = knowledge.technique_alignment("injects code", "T1055")
+        assert scored is not None and scored["gate_score"] > 0
 
 
 class TestTheCitationIsTheSameInEveryProcess:

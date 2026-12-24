@@ -78,6 +78,10 @@ class StoredCase:
                             ``None`` for an unscoped write: a run with no
                             owner, and every case stored before owners were
                             recorded. See :func:`recall` for who reads it.
+        similarity:         How close the case is to the query it was
+                            retrieved for (cosine, 1 the same text), or
+                            ``None`` for a case no search ranked. Of the
+                            search, not of the case: never stored.
     """
 
     sample_id: str
@@ -90,6 +94,7 @@ class StoredCase:
     total_techniques: int = 0
     has_analyst_errors: bool = False
     owner: str | None = None
+    similarity: float | None = field(default=None, compare=False)
 
 
 # ---------------------------------------------------------------------------
@@ -714,12 +719,14 @@ def similar_case_head(idx: int, total: int, case: StoredCase) -> str:
     """A similar case's header and techniques lines, as the judge's block writes them.
 
     ``idx`` counts from 1 of ``total``. The category is that run's stored
-    text, quoted and with its ids renamed (:func:`foreign_quoted_value`).
+    text, quoted and with its ids renamed (:func:`foreign_quoted_value`). How
+    close the case is to this run's claims is said where the search ranked it.
     """
     category = foreign_quoted_value(case.malware_category)
+    near = "" if case.similarity is None else f"; similarity {case.similarity:.2f} of 1"
     ttps = ", ".join(case.technique_ids) if case.technique_ids else "none"
     return (
-        f"[{idx}/{total}] sample_id: {case.sample_id} (category: {category})\n"
+        f"[{idx}/{total}] sample_id: {case.sample_id} (category: {category}{near})\n"
         f"  Past techniques: {foreign_ids_written_out(ttps)}"
     )
 

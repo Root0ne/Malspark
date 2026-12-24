@@ -167,6 +167,7 @@ from malspark.pipeline.outcome import (
     corrected_reasons,
     decide_from_bundle,
     normalise_verdict,
+    read_stated_verdict,
     unrecognised_verdict_reason,
     unstated_verdict_reason,
     verdict_for_run,
@@ -2413,6 +2414,59 @@ def _adopted_from_the_hint_alone(
     return not any(own.get(str(eid).casefold()) is False for eid in cited)
 
 
+def _verdict_as_stated(bundle: Any, decision: str) -> str:
+    """``decision`` where it is the judge's own statement in a word this pipeline knows, else "".
+
+    A verdict the pipeline made up says nothing about the sample: no bundle, a
+    fallback, a word nobody can read, one read from the bundle's objects, or a
+    statement the run did not follow because nothing was analysed.
+    """
+    if (
+        not isinstance(bundle, Bundle)
+        or getattr(bundle, "x_malspark_fallback_verdict", None) is not None
+    ):
+        return ""
+    stated = read_stated_verdict(bundle).recognised
+    return stated if stated is not None and stated == decision else ""
+
+
+def _withdraw_what_is_contradicted(container: Any, report: Any, sample_id: str) -> None:
+    """Have the completed run remove the earlier marks its published verdict contradicts.
+
+    Decided from the report, whether or not this run holds a write of its own,
+    and only where the report publishes the verdict as the judge stated it
+    (``judged_verdict``). Another verdict than Malware leaves no mark; Malware
+    with a family of the judge's leaves that family's. A report naming no family,
+    or one another source named, contradicts none.
+    """
+    from malspark.memory.function_hash_store import names_no_family
+    from malspark.memory.long_term_memory import family_key
+    from malspark.reporting.models import stated_family
+
+    withdraw = getattr(container, "withdraw_function_hashes", None)
+    if not callable(withdraw):
+        return
+    # What the judge node decided on its own is decided again here.
+    container.pending_function_hash_withdrawal = None
+    judged = getattr(container, "judged_verdict", "")
+    if not judged or not sample_id or str(getattr(report, "verdict", "") or "") != judged:
+        return
+    if judged != FILED_VERDICT:
+        withdraw(sample_id)
+        return
+    attribution = getattr(report, "attribution", None)
+    if getattr(attribution, "family_source", None) not in (None, "judge"):
+        return
+    family = stated_family(getattr(attribution, "family", None))
+    key = family_key(family)
+    if not key or names_no_family(key):
+        return
+    held = getattr(container, "pending_function_hashes", None)
+    if isinstance(held, tuple) and len(held) >= 3 and family_key(held[2]) == key:
+        return  # the write itself removes what stands under another family
+    withdraw(sample_id, family)
+
+
 def _function_hash_attribution(
     container: ServiceContainer, state: AnalysisState, bundle: Any, decision: str = ""
 ) -> list[dict[str, Any]]:
@@ -2426,8 +2480,10 @@ def _function_hash_attribution(
     Suspicious or Benign verdict is a guess the corpus would teach every later
     sample as code reuse. A report node that follows drops the write unless
     the report publishes the same verdict and family
-    (``_file_only_the_published_family``). Runs only where attribution is on,
-    the static provider hashes functions, there is a mirror to read, and the
+    (``_file_only_the_published_family``). A verdict other than Malware that
+    the judge stated holds the removal of what earlier runs filed of this sample
+    instead (``_verdict_as_stated``). Runs only where attribution is on, the
+    static provider hashes functions, there is a mirror to read, and the
     configured memory backend keeps a function-hash store. Fail-safe; never
     affects the verdict.
     """
@@ -2464,6 +2520,12 @@ def _function_hash_attribution(
             from malspark.providers.base import StaticJobContext
 
             sample_id = state.get("file_hash", "") or ""
+            # A report node that follows decides on the published verdict.
+            judged = _verdict_as_stated(bundle, decision)
+            container.judged_verdict = judged
+            withdraw = getattr(container, "withdraw_function_hashes", None)
+            if judged and judged != FILED_VERDICT and callable(withdraw):
+                withdraw(str(sample_id))
             # The pack's whole read of the same program, when it made one;
             # hashed here only when it did not.
             functions = hashes_read(container, str(static_path))
@@ -4098,16 +4160,24 @@ def _remember_the_published_techniques(
         logger.warning("LTM: the case was not given the published techniques (%s).", exc)
 
 
-def _file_only_the_published_family(container: Any, report: Any) -> None:
+def _file_only_the_published_family(container: Any, report: Any, state: Any = None) -> None:
     """Drop the held function-hash write unless the report publishes its verdict and family.
 
     The judge holds the write under the family it named beside a Malware
     verdict; the report decides what is published, and a family it does not
-    publish as the judge's, beside Malware, is filed under nobody's name.
+    publish as the judge's, beside Malware, is filed under nobody's name. What
+    earlier runs filed is decided first, held write or not
+    (``_withdraw_what_is_contradicted``).
     Never raises.
     """
     from malspark.memory.long_term_memory import family_key
 
+    try:
+        _withdraw_what_is_contradicted(
+            container, report, str((state or {}).get("file_hash", "") or "")
+        )
+    except Exception as exc:  # noqa: BLE001 — the corpus never costs a report
+        logger.warning("Function-hash corpus: the published verdict was not read (%s).", exc)
     held = getattr(container, "pending_function_hashes", None)
     drop = getattr(container, "drop_function_hashes", None)
     if not isinstance(held, tuple) or len(held) < 3 or not callable(drop):
@@ -9382,7 +9452,7 @@ def make_report_node(
         # run whose report printed three enterprise-only ids on an Android
         # sample said nothing about their not being published anywhere.
         _published_summary = _corroboration_with_publication(report, state)
-        _file_only_the_published_family(container, report)
+        _file_only_the_published_family(container, report, state)
         _remember_the_published_techniques(
             container,
             report,
