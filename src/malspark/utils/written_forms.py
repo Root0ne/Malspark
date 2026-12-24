@@ -45,11 +45,12 @@ _LOW_ESCAPES = {code: _escape(chr(code)) for code in range(0xA0)}
 def _members(chars: Iterable[str]) -> str:
     """The members of a character class holding ``chars``, neighbours as one range.
 
-    A class compares a character with each member beyond the basic plane in
-    turn, so a reading of a long text costs by their number.
+    ``chars`` come in ascending order, each once. A class compares a character
+    with each member beyond the basic plane in turn, so a reading of a long
+    text costs by their number.
     """
     ranges: list[tuple[int, int]] = []
-    for code in sorted(set(map(ord, chars))):
+    for code in map(ord, chars):
         if ranges and ranges[-1][1] == code - 1:
             ranges[-1] = (ranges[-1][0], code)
         else:
@@ -129,7 +130,7 @@ def _unseen() -> re.Pattern[str]:
         and chr(code) not in "\n\t\r"
         and chr(code) not in _SEEN_FORMATS
     ]
-    unseen = _members([*held, *_UNSEEN_OTHERS, *_SELECTORS])
+    unseen = _members(sorted({*held, *_UNSEEN_OTHERS, *_SELECTORS}))
     return re.compile(f"{_CELLS}|[{unseen}]|\r(?!\n)")
 
 
