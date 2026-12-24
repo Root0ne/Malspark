@@ -22,6 +22,7 @@
     "claude-haiku-5-5": 1000000,
     "claude-opus-4": 200000,
     "claude-sonnet-4": 200000,
+    "claude-sonnet-5-6": 1000000,
     "deepseek-chat": 65536,
     "deepseek-flash": 1048576,
     "deepseek-v3": 65536,
@@ -57,6 +58,10 @@
   },
   "window_sources": {
     "_comment": "Where a windows row is documented, and the day it was read. DeepSeek's Models & Pricing page states one context length, written 1M, for deepseek-flash and deepseek-v4-pro, and lists deepseek-v4-flash as a legacy name still accepted and served by the deepseek-flash model (DeepSeek-V4.1-Flash). 1M is read as 1,048,576 tokens, the reading the page's 384K takes in the max_output rows (393,216), and the figure DeepSeek's own model list serves (1,048,576, probed).",
+    "claude-sonnet-5-6": {
+      "source": "https://platform.claude.com/docs/en/models/overview (context window 1M tokens)",
+      "read": "2026-12-23"
+    },
     "deepseek-flash": {
       "source": "https://api-docs.deepseek.com/quick_start/pricing (CONTEXT LENGTH 1M)",
       "read": "2026-10-10"
@@ -75,6 +80,10 @@
     "claude-haiku-5-5": {
       "tokens": 128000,
       "source": "https://platform.claude.com/docs/en/models/haiku-5-5/overview"
+    },
+    "claude-sonnet-5-6": {
+      "tokens": 128000,
+      "source": "https://platform.claude.com/docs/en/build-with-claude/thinking/reference/configuration#output-limit"
     },
     "deepseek-flash": {
       "tokens": 393216,
@@ -235,6 +244,14 @@
           "source": "https://platform.claude.com/docs/en/about-claude/pricing (Claude Haiku 5.5, for prompts over 100,000 tokens: a prompt counts all its input tokens, cache reads and cache writes included)"
         }
       ]
+    },
+    "claude-sonnet-5-6": {
+      "input_usd_per_mtok": 2.0,
+      "cached_input_usd_per_mtok": 0.1,
+      "cache_write_input_usd_per_mtok": 2.5,
+      "cache_write_1h_input_usd_per_mtok": 4.0,
+      "output_usd_per_mtok": 10.0,
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing (Claude Sonnet 5.6, one price at every prompt length)"
     }
   },
   "fixed_sampling": {
@@ -277,6 +294,9 @@
     },
     "claude-sonnet-5-5": {
       "source": "https://platform.claude.com/docs/en/build-with-claude/preserved-thinking (the conversation check)"
+    },
+    "claude-sonnet-5-6": {
+      "source": "https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks#outcomes"
     }
   },
   "thinks_by_default": {

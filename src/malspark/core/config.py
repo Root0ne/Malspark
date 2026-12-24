@@ -9,7 +9,7 @@ Heterogeneous Model Ensemble:
   LLMConfig.agents dict. Example env vars:
 
     LLM__AGENTS__STATIC__PROVIDER=anthropic
-    LLM__AGENTS__STATIC__MODEL=claude-3-5-sonnet-20241022
+    LLM__AGENTS__STATIC__MODEL=claude-sonnet-5-6
     LLM__AGENTS__DYNAMIC__PROVIDER=openai
     LLM__AGENTS__DYNAMIC__MODEL=gpt-4o
     LLM__AGENTS__NETWORK__PROVIDER=ollama
@@ -332,11 +332,11 @@ class AnthropicConfig(BaseModel):
     # API itself. An address here is a proxy, or the loopback stub a rehearsal
     # runs against, written without ``/v1`` (the client adds the path).
     base_url: str | None = None
-    expert_model: str = "claude-sonnet-4-20250514"
-    judge_model: str = "claude-sonnet-4-20250514"
+    expert_model: str = "claude-sonnet-5-6"
+    judge_model: str = "claude-sonnet-5-6"
     # The effort every request is sent with, as ``output_config.effort``.
     # Empty sends nothing and leaves the model's own default (``medium`` on
-    # Claude Haiku 5.5, ``high`` on most others); a level the model does not
+    # Claude Sonnet 5.6 and Claude Haiku 5.5, ``high`` on most others); a level the model does not
     # take is refused before the job starts where the Models API said so, and
     # is the API's 400 to answer otherwise.
     effort: Literal["", "low", "medium", "high", "xhigh", "max"] = ""
@@ -464,7 +464,7 @@ class ModelChoice(BaseModel):
 
     Attributes:
         provider:    A registered LLM provider's name (``malspark.llm.registry``).
-        model:       Model identifier (e.g. "gpt-4o", "claude-3-5-sonnet",
+        model:       Model identifier (e.g. "gpt-4o", "claude-sonnet-5-6",
                      "llama3.1:8b").
         temperature: Optional temperature override.
         base_url:    Optional per-agent endpoint, so two agents can sit on two
