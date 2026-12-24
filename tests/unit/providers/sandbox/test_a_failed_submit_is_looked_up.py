@@ -84,7 +84,18 @@ class TestAGatewayError:
         service = _Triage([status], [_listed(f"taken-behind-{status}")])
         assert service.provider.submit(_sample(tmp_path)) == f"taken-behind-{status}"
         assert service.asked == ["POST", "GET"]
-        assert service.slept == []
+        assert service.slept == [2.0]
+
+    def test_a_sample_listed_a_little_late_is_found(self, tmp_path: Path) -> None:
+        service = _Triage([502], [NONE_LISTED])
+        listings = service._answers["GET"]
+
+        def listed_by_now(_seconds: float) -> None:
+            listings[:] = [_listed("listed-after-the-wait")]
+
+        service.provider._sleep = listed_by_now
+        assert service.provider.submit(_sample(tmp_path)) == "listed-after-the-wait"
+        assert service.asked.count("POST") == 1
 
     @pytest.mark.parametrize("status", [502, 503, 504])
     def test_a_file_it_did_not_take_is_posted_once_more(self, tmp_path: Path, status: int) -> None:
@@ -169,28 +180,72 @@ class TestALookupThatFails:
         assert service.provider.submit(_sample(tmp_path)) == "posted-again"
 
 
+REFUSED = [httpx.ConnectError("refused"), httpx.ConnectTimeout("no route")]
+
+
+@pytest.mark.parametrize("refused", REFUSED, ids=["refused", "timeout"])
+class TestAConnectionNeverMade:
+    """The file was not sent, so a lookup that fails as well leaves nothing unknown."""
+
+    def test_the_file_is_posted_once_more(self, tmp_path: Path, refused: Exception) -> None:
+        name = f"reached-the-second-time-{type(refused).__name__}"
+        service = _Triage([refused, {"id": name}], [refused])
+        assert service.provider.submit(_sample(tmp_path)) == name
+        assert service.asked == ["POST", *["GET"] * ARTEFACT_FETCH_ATTEMPTS, "POST"]
+
+    def test_twice_says_the_service_was_not_reached(
+        self, tmp_path: Path, refused: Exception
+    ) -> None:
+        service = _Triage([refused], [refused])
+        with pytest.raises(ProviderError) as failed:
+            service.provider.submit(_sample(tmp_path))
+        assert service.asked.count("POST") == 2
+        assert "the service could not be reached" in str(failed.value)
+        assert "unknown" not in str(failed.value)
+
+    def test_after_a_post_that_was_sent_it_is_unknown(
+        self, tmp_path: Path, refused: Exception
+    ) -> None:
+        service = _Triage([502, refused], [NONE_LISTED, refused])
+        with pytest.raises(ProviderError, match=UNKNOWN):
+            service.provider.submit(_sample(tmp_path))
+        assert service.asked.count("POST") == 2
+
+    def test_a_cancel_in_the_lookup_posts_nothing(self, tmp_path: Path, refused: Exception) -> None:
+        service = _Triage([refused], [refused])
+        slept: list[float] = []
+        budget = FetchBudget(
+            deadline=float("inf"), sleep=slept.append, cancelled=lambda: len(slept) > 1
+        )
+        with fetch_budget(budget), pytest.raises(ProviderError, match="the job was cancelled"):
+            service.provider.submit(_sample(tmp_path))
+        assert service.asked == ["POST", "GET"]
+
+
 class TestACancel:
-    def _cancelled_in_wait(self, service: _Triage, tmp_path: Path) -> str:
+    def _cancelled_in_wait(self, service: _Triage, tmp_path: Path, wait: int) -> str:
         held: list[float] = []
-        budget = FetchBudget(deadline=float("inf"), sleep=held.append, cancelled=lambda: bool(held))
+        budget = FetchBudget(
+            deadline=float("inf"), sleep=held.append, cancelled=lambda: len(held) >= wait
+        )
         with fetch_budget(budget), pytest.raises(ProviderError) as failed:
             service.provider.submit(_sample(tmp_path))
-        assert len(held) == 1 and service.slept == []
+        assert len(held) == wait and service.slept == []
         return str(failed.value)
 
     def test_while_waiting_to_post_again_posts_nothing(self, tmp_path: Path) -> None:
         service = _Triage([502], [NONE_LISTED])
-        said = self._cancelled_in_wait(service, tmp_path)
-        assert service.asked == ["POST", "GET"]
-        assert said.endswith("the job was cancelled before the file was posted again")
+        said = self._cancelled_in_wait(service, tmp_path, 1)
+        assert service.asked == ["POST"]
+        assert said.endswith("the job was cancelled, and the file is not posted again")
 
     def test_while_waiting_to_list_again_posts_nothing(self, tmp_path: Path) -> None:
         service = _Triage([502], [502])
-        said = self._cancelled_in_wait(service, tmp_path)
+        said = self._cancelled_in_wait(service, tmp_path, 2)
         assert service.asked == ["POST", "GET"]
         assert f"(cancelled), so {UNKNOWN}" in said
 
-    def test_the_job_s_cancel_ends_the_wait(self, tmp_path: Path) -> None:
+    def test_the_job_s_cancel_at_the_listing_posts_nothing(self, tmp_path: Path) -> None:
         from tests.unit.pipeline.test_a_sandbox_naming_another_target_is_told import _app
 
         service = _Triage([502], [NONE_LISTED])

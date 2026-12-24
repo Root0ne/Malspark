@@ -3016,7 +3016,7 @@ def _triage_unread_parts(
 
     A part that holds another kind of value than its own, and the rows of a
     counted list (:data:`_TRIAGE_COUNTED_LISTS`) that are no object. A part
-    that is missing, or holds nothing, is none. ``of`` names the body.
+    or a row that is missing, or holds nothing, is none. ``of`` names the body.
     """
     for path, kind, fields in parts:
         *above, name = path.split(".")
@@ -3027,8 +3027,12 @@ def _triage_unread_parts(
         artefact = f"{name} of {of}"
         if not isinstance(value, kind):
             said = f"{artefact} not read: the report holds another kind of value in its place"
-        elif name in _TRIAGE_COUNTED_LISTS and (lost := len(_list(value)) - len(_rows(value))):
-            said = f"{artefact}: {lost} of {len(_list(value))} rows not read (not an object)"
+        elif name in _TRIAGE_COUNTED_LISTS:
+            held = [row for row in _list(value) if row is not None]
+            lost = len(held) - len(_rows(held))
+            if not lost:
+                continue
+            said = f"{artefact}: {lost} of {len(held)} rows not read (not an object)"
         else:
             continue
         yield {"artefact": artefact, "reason": said, "statement": said}, fields

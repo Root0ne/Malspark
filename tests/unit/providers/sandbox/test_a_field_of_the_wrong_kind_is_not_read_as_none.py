@@ -150,6 +150,15 @@ class TestAListOfTheOverview:
         ]
         assert part not in report.unavailable
 
+    @pytest.mark.parametrize("part", ["signatures", "extracted"])
+    def test_a_null_row_is_no_row(self, part: str) -> None:
+        for rows in ([self.ROW, None], [None]):
+            report = self._read({part: rows})
+            assert report.unread == []
+            assert part not in report.unavailable
+        (record,) = self._read({part: [self.ROW, None, "text"]}).unread
+        assert record["reason"].endswith(": 1 of 2 rows not read (not an object)")
+
     def test_a_list_with_no_row_read_is_unavailable(self) -> None:
         report = self._read({}, extracted=["x"])
         (record,) = report.unread

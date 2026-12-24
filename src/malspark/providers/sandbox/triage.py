@@ -623,13 +623,17 @@ class _SubmitUnanswered(ProviderError):
     """A post of the sample whose outcome is not known: no answer, or a gateway's own.
 
     ``what`` is why, for the log, and ``retry_after`` the wait the answer asked
-    for, in seconds, where it asked for one.
+    for, in seconds, where it asked for one. ``sent`` is false where no
+    connection was made, so that the file cannot have been taken.
     """
 
-    def __init__(self, message: str, what: str, retry_after: float | None = None) -> None:
+    def __init__(
+        self, message: str, what: str, *, retry_after: float | None = None, sent: bool = True
+    ) -> None:
         super().__init__(message)
         self.what = what
         self.retry_after = retry_after
+        self.sent = sent
 
 
 def fetch_report(
@@ -1137,9 +1141,9 @@ class TriageSandboxProvider(SandboxProvider):
         A post nothing answered for (:class:`_SubmitUnanswered`) can have been
         accepted in full, so its sample is looked up first: one found is gone
         on with and leaves no orphan behind. Where there is none the file is
-        posted once more; where the lookup failed, or the job was cancelled,
-        it is not. Any other failure is left exactly as it is: a 401 or a 400
-        means the request itself was refused.
+        posted once more; where the lookup of a file that may have been sent
+        failed, or the job was cancelled, it is not. Any other failure is left
+        exactly as it is: a 401 or a 400 means the request itself was refused.
         """
         posted_at = self._now_utc()
         try:
@@ -1149,13 +1153,23 @@ class TriageSandboxProvider(SandboxProvider):
         existing = self._sample_of_the_unanswered(first, sha256, headers, posted_at)
         if existing:
             return existing
-        self._wait_to_post_again(first)
+        self._stop_a_cancelled_submit(first)
         try:
             return self._post_once(path, headers, built, options)
         except _SubmitUnanswered as exc:
-            second = _SubmitUnanswered(f"{first}; posted once more: {exc}", exc.what)
+            second = _SubmitUnanswered(
+                f"{first}; posted once more: {exc}",
+                exc.what,
+                retry_after=exc.retry_after,
+                sent=first.sent or exc.sent,
+            )
             second.__cause__ = exc
-        existing = self._sample_of_the_unanswered(second, sha256, headers, posted_at)
+        # A file no post sent has no sample to look up.
+        existing = (
+            self._sample_of_the_unanswered(second, sha256, headers, posted_at)
+            if second.sent
+            else None
+        )
         if existing:
             return existing
         raise second
@@ -1170,6 +1184,12 @@ class TriageSandboxProvider(SandboxProvider):
         """The sample id one post is answered with; :class:`_SubmitUnanswered` where none says."""
         try:
             response = self._post_sample(path, headers, built)
+        except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+            raise _SubmitUnanswered(
+                f"Triage submit failed: the service could not be reached ({exc})",
+                str(exc),
+                sent=False,
+            ) from exc
         except httpx.TransportError as exc:
             raise _SubmitUnanswered(f"Triage submit failed: {exc}", str(exc)) from exc
         try:
@@ -1183,7 +1203,9 @@ class TriageSandboxProvider(SandboxProvider):
             if response.status_code not in _GATEWAY_STATUSES:
                 raise
             failure = status_failure(response)
-            raise _SubmitUnanswered(str(exc), failure.cause, failure.retry_after) from exc
+            raise _SubmitUnanswered(
+                str(exc), failure.cause, retry_after=failure.retry_after
+            ) from exc
         data = response.json()
         sample_id = data.get("id")
         if not sample_id:
@@ -1197,13 +1219,18 @@ class TriageSandboxProvider(SandboxProvider):
     ) -> str | None:
         """The sample the post behind ``lost`` made, or ``None`` where none is known to be it.
 
-        Raises where the samples could not be listed: whether the file was
-        taken is then not known, and posting it again could detonate it twice.
+        Looked up after a wait (:meth:`_wait_after`), so that a sample listed a
+        little late is found. Raises where the samples could not be listed and
+        the file may have been sent: whether it was taken is then not known,
+        and posting it again could detonate it twice.
         """
         logger.warning("Triage: submit was not answered (%s); reconciling.", lost.what)
+        self._wait_after(lost)
         try:
             existing = self._find_owned_sample_since(sha256, headers, posted_at)
         except ArtefactFetchFailed as exc:
+            if not lost.sent:
+                return None
             raise ProviderError(
                 f"{lost}; the account's samples could not be listed ({exc.cause}), so whether "
                 "Triage took the file is unknown, and it is not posted again"
@@ -1213,8 +1240,8 @@ class TriageSandboxProvider(SandboxProvider):
             logger.info("Triage: the unanswered submission is sample %s; reusing it.", existing)
         return existing
 
-    def _wait_to_post_again(self, lost: _SubmitUnanswered) -> None:
-        """Wait before the second post, as long as a ``Retry-After`` asks within the poll's cap.
+    def _wait_after(self, lost: _SubmitUnanswered) -> None:
+        """Wait after an unanswered post, as long as a ``Retry-After`` asks within the poll's cap.
 
         Under a :class:`FetchBudget` the job's cancel ends the wait, and raises.
         """
@@ -1224,9 +1251,15 @@ class TriageSandboxProvider(SandboxProvider):
         if asked is not None and asked > delay:
             delay = min(asked, _MAX_INTERVAL_SECONDS)
         (budget.sleep if budget is not None else self._sleep)(delay)
+        self._stop_a_cancelled_submit(lost)
+
+    @staticmethod
+    def _stop_a_cancelled_submit(lost: _SubmitUnanswered) -> None:
+        """Raise once the job is cancelled: no post follows the one behind ``lost``."""
+        budget = _FETCH_BUDGET.get()
         if budget is not None and budget.cancelled():
             raise ProviderError(
-                f"{lost}; the job was cancelled before the file was posted again"
+                f"{lost}; the job was cancelled, and the file is not posted again"
             ) from lost
 
     def wait_for_completion(
