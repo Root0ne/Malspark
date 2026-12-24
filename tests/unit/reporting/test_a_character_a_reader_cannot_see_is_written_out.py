@@ -25,7 +25,7 @@ from malspark.reporting.renderers.html import HtmlRenderer
 from malspark.reporting.renderers.layout import ANALYST, BUNDLE, FULL
 from malspark.reporting.renderers.markdown import MarkdownRenderer
 from malspark.utils import written_forms
-from tests.linear_cost import assert_scales
+from tests.linear_cost import assert_ratio, assert_scales
 
 OVERRIDE, ZERO_WIDTH, ISOLATE, ESCAPE = "\u202e", "\u200b", "\u2066", "\x1b"
 NAME = f"inv{OVERRIDE}fdp.exe"
@@ -187,3 +187,14 @@ def test_the_reading_is_linear() -> None:
         assert_scales(lambda n, u=unit: u * n, 20_000, written_forms.unseen_written_out)
     for unit in ("\u2800", "\u2800 "):
         assert_scales(lambda n, u=unit: u * n, 400_000, written_forms.unseen_written_out)
+
+
+def test_the_reading_costs_about_a_loop_over_the_characters() -> None:
+    # A whole report is read, megabytes of it, and most hold no such character.
+    text = "https://www.example.com/report/0123456789 \u2014 a line of a report\n" * 12_000
+
+    assert_ratio(
+        lambda: "".join(ch if ch.isprintable() else ch for ch in text),
+        lambda: written_forms.unseen_written_out(text),
+        1.5,
+    )

@@ -25,6 +25,7 @@ import json
 import re
 import sys
 import unicodedata
+from collections.abc import Iterable
 
 # How the triage pack writes a character that would break its line or its
 # quoting. One table, read by the pack when it writes a string and by every
@@ -41,24 +42,31 @@ def _escape(ch: str) -> str:
 _LOW_ESCAPES = {code: _escape(chr(code)) for code in range(0xA0)}
 
 
+def _members(chars: Iterable[str]) -> str:
+    """The members of a character class holding ``chars``, neighbours as one range.
+
+    A class compares a character with each member beyond the basic plane in
+    turn, so a reading of a long text costs by their number.
+    """
+    ranges: list[tuple[int, int]] = []
+    for code in sorted(set(map(ord, chars))):
+        if ranges and ranges[-1][1] == code - 1:
+            ranges[-1] = (ranges[-1][0], code)
+        else:
+            ranges.append((code, code))
+    return "".join(
+        re.escape(chr(a)) if a == b else f"{re.escape(chr(a))}-{re.escape(chr(b))}"
+        for a, b in ranges
+    )
+
+
 @functools.lru_cache(maxsize=1)
 def _unprintable() -> re.Pattern[str]:
     """Runs of the characters ``pack_escaped`` writes out: the quote and every
     character that is not printable. Built once, from ``str.isprintable``
     itself, so the two can never disagree."""
-    ranges: list[tuple[int, int]] = []
-    for code in range(sys.maxunicode + 1):
-        ch = chr(code)
-        if ch == '"' or not ch.isprintable():
-            if ranges and ranges[-1][1] == code - 1:
-                ranges[-1] = (ranges[-1][0], code)
-            else:
-                ranges.append((code, code))
-    members = "".join(
-        re.escape(chr(a)) if a == b else f"{re.escape(chr(a))}-{re.escape(chr(b))}"
-        for a, b in ranges
-    )
-    return re.compile(f"[{members}]+")
+    held = (ch for ch in map(chr, range(sys.maxunicode + 1)) if ch == '"' or not ch.isprintable())
+    return re.compile(f"[{_members(held)}]+")
 
 
 def _escaped_run(match: re.Match[str]) -> str:
@@ -121,7 +129,7 @@ def _unseen() -> re.Pattern[str]:
         and chr(code) not in "\n\t\r"
         and chr(code) not in _SEEN_FORMATS
     ]
-    unseen = "".join(map(re.escape, [*held, *_UNSEEN_OTHERS, *_SELECTORS]))
+    unseen = _members([*held, *_UNSEEN_OTHERS, *_SELECTORS])
     return re.compile(f"{_CELLS}|[{unseen}]|\r(?!\n)")
 
 
