@@ -41,8 +41,12 @@ start without it.
 
 <Step>
 
-Start it: `docker compose -f docker/docker-compose.yml up -d die-mcp die-port`
-(or the `ilspy-` or `goresym-` pair). The first start builds the image.
+Start the stack again: `make docker-up` (`make dev-up` for the development
+stack), or without make `uv run --no-project python
+scripts/dev/malspark_dev.py docker-up` (or `up`). It starts the server and its relay
+beside what already runs, under the user id that owns the worker's sample
+copies, which it reads through a read-only mount. The first start builds the
+image.
 
 </Step>
 

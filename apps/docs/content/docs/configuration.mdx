@@ -2194,8 +2194,9 @@ the memory limit about 2g above the heap: Ghidra's database is memory-mapped
 and its direct buffers live outside the heap. A host short of memory runs it
 with `GHIDRA_JAVA_OPTS="-Xmx2g -XX:+UseG1GC"` and `GHIDRA_MEM_LIMIT=4g`, and
 `GHIDRA_RESTART=no` keeps a stopped container stopped across a reboot, for a
-host that starts Ghidra only for the runs that need it
-(`docker compose -f docker/docker-compose.yml up -d ghidra-mcp`, then `stop`).
+host that starts Ghidra only for the runs that need it: `make docker-up`
+creates the container, and `docker compose -f docker/docker-compose.yml stop
+ghidra-mcp` and `start ghidra-mcp` stop and start that same one.
 A binary larger than the lighter heap can analyse fails its Ghidra calls
 rather than the host.
 

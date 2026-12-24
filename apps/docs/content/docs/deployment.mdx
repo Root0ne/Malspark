@@ -356,7 +356,10 @@ start, on every `up`:
   (the second lets it enter the 0700 work directories), with no network, and
   exits. It refuses a uid or gid that is 0 or not a number.
 
-Nothing needs doing by hand: every `docker compose up -d` runs it. To run it alone, `docker compose run --rm volume-init`. The ATT&CK
+Nothing needs doing by hand: every `make docker-up` and `make dev-up` runs it. To run it alone, set `MALSPARK_UID` and `MALSPARK_GID` in
+`docker/.env` first (Compose called directly takes 10001 for both), then
+`docker compose -f docker/docker-compose.yml run --rm volume-init`; on macOS
+and Windows, name every `-f` file that `docker-up --dry-run` prints. The ATT&CK
 cache mounts at `/home/malspark/.cache/malspark` (the volume keeps its name),
 so its contents carry over.
 
