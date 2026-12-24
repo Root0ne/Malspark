@@ -1124,12 +1124,19 @@ def _assessed_persistence(report: MalwareReport) -> list[str]:
 
 
 def sandbox_watched_persistence(report: MalwareReport) -> bool:
-    """Whether a sandbox report is held whose registry and file views were not unavailable."""
+    """Whether the sandbox was seen to give the registry and a part on files.
+
+    Neither may be named unavailable. A report stored before the given parts
+    were kept (``DynamicBehavior.given``) answers by that alone.
+    """
     dyn = report.dynamic
-    blind = {section_id(name) for name in (dyn.unavailable if dyn else [])}
-    return dyn is not None and not blind.intersection(
-        {"registry", "files", "file", "file_operations", "filesystem"}
-    )
+    if dyn is None:
+        return False
+    blind = {section_id(name) for name in dyn.unavailable}
+    if blind & {"registry", "files", "file", "file_operations", "filesystem"}:
+        return False
+    given = dyn.given
+    return given is None or ("registry" in given and bool({"files", "dropped_files"} & set(given)))
 
 
 def sandbox_recorded(report: MalwareReport) -> bool:

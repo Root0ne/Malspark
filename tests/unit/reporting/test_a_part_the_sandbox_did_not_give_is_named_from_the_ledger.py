@@ -16,6 +16,8 @@ import pytest
 from malspark.analysis.sandbox_sections import SECTIONS_TOOL, section_index
 from malspark.providers.sandbox_tools import (
     read_view,
+    sandbox_dropped_files,
+    sandbox_mutexes,
     sandbox_network,
     sandbox_registry_ops,
     sandbox_services_and_tasks,
@@ -127,6 +129,55 @@ def test_the_report_s_own_list_stands_first_and_as_it_is_written(word: str) -> N
     assert named[0] == word
     if word == "calls":
         assert "api_calls" not in named
+
+
+def _given(*answers: tuple[str, dict[str, Any]]) -> list[str]:
+    dynamic = dynamic_from_ledger(_ledger(*answers))
+    assert dynamic is not None and dynamic.given is not None
+    return dynamic.given
+
+
+def test_a_process_view_alone_is_no_word_on_the_registry_or_the_files() -> None:
+    assert _given() == ["processes"]
+    assert _named() == []
+    assert not sandbox_saw_no_persistence(_report())
+
+
+def test_the_registry_alone_is_not_enough_and_a_file_part_completes_it() -> None:
+    registry = ("sandbox_registry_ops", sandbox_registry_ops(WATCHED))
+    dropped = ("sandbox_dropped_files", sandbox_dropped_files({"dropped": []}))
+    assert not sandbox_saw_no_persistence(_report(registry))
+    assert not sandbox_saw_no_persistence(_report(dropped))
+    assert sandbox_saw_no_persistence(_report(registry, dropped))
+    # The files' own list named missing still stands against it.
+    blind = (SECTIONS_TOOL, section_index(BLIND))
+    assert not sandbox_saw_no_persistence(_report(registry, dropped, blind))
+
+
+def test_a_report_stored_before_the_given_parts_were_kept_reads_as_it_did() -> None:
+    report = _report()
+    assert report.dynamic is not None
+    report.dynamic.given = None
+    assert "given" not in report.dynamic.model_dump()
+    assert sandbox_saw_no_persistence(report)
+    report.dynamic.unavailable = ["registry"]
+    assert not sandbox_saw_no_persistence(report)
+
+
+def test_a_part_read_out_of_calls_that_were_not_all_read_is_not_given() -> None:
+    made = {"api": "RegSetValueExA", "arguments": {"FullName": "HKCU\\K"}}
+    calls = [{**PROCESSES[0], "calls": "x"}, {"pid": 85, "name": "b.exe", "calls": [made]}]
+    document: dict[str, Any] = {"behavior": {"processes": calls}}
+    registry = ("sandbox_registry_ops", sandbox_registry_ops(document))
+    index = (SECTIONS_TOOL, section_index(document))
+    assert "registry" not in _given(registry, index)
+    # Its rows are there, so the report does not say that the part is not.
+    assert "registry" not in _named(registry, index)
+    mutexes = ("sandbox_mutexes", sandbox_mutexes(document))
+    assert "mutexes" in _named(mutexes, index)
+    # A list the report gives by itself is given, whatever the calls hold.
+    document["behavior"]["summary"] = {"keys": []}
+    assert "registry" in _given(("sandbox_registry_ops", sandbox_registry_ops(document)))
 
 
 def test_a_later_detonation_s_missing_part_says_nothing_of_the_job_s_own() -> None:

@@ -3018,9 +3018,10 @@ class _Context:
         )
         self.sandbox_observed = observed
         self.sandbox_reason = _sandbox_reason(report)
-        # "No persistence observed" is a sandbox's to say only when it watched
-        # the places persistence is written: a run whose sandbox recorded one
-        # URL and nothing about the host looked at none of them.
+        # "No persistence observed" is a sandbox's to say only when it gave the
+        # places persistence is written, the registry and the files: a run
+        # whose sandbox recorded one URL and nothing about the host, or whose
+        # agents read the process tree alone, looked at none of them.
         from malspark.reporting.evidence_bundles import sandbox_watched_persistence
 
         self.sandbox_watched_persistence = sandbox_watched_persistence(report)
