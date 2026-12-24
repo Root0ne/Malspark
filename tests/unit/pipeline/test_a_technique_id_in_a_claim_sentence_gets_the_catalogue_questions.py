@@ -228,6 +228,20 @@ class TestAnIdTheSentenceStatesAbsent:
         ("T1000 is not asserted (e.g. GPS calls), but the code at 0x401000 does it.", "T1000"),
         ("T1000 is not asserted (approx. half the rules ran), but the code does it.", "T1000"),
         ("T1000 is not asserted (approx. 4 rules ran), but the code does it.", "T1000"),
+        ("T1000 is not asserted (cf. [ev_0003]), but the code at 0x401000 performs it.", "T1000"),
+        ("T1000 is not asserted (see approx. 0x40 bytes), but the code performs it.", "T1000"),
+        ("T1000 is not asserted (vs. sub_401000), but the code performs it.", "T1000"),
+        ("T1000 is not asserted (incl. get_fix), but the code performs it.", "T1000"),
+        ("T1000 is not asserted (strings, etc. [ev_0003]), but the code does it.", "T1000"),
+        ("T1000 is not asserted (No. 0x3), but the code performs it.", "T1000"),
+        ("T1000 is not asserted (incl. GPS), but the code performs it.", "T1000"),
+        ("T1000 is not asserted (incl. `GetX`), but the code performs it.", "T1000"),
+        ("T1000 is not asserted; cf. [ev_0003], but the code performs it.", "T1000"),
+        ("T1000 is not asserted... [ev_0003] but the code performs it.", "T1000"),
+        ("T1000 is not asserted by approx. half of the rules, but the code does it.", "T1000"),
+        ("T1000 is not asserted by Fig. 3, but the code does it.", "T1000"),
+        # A turn inside the reason in brackets.
+        ("T1000 is not asserted (no GPS API, but a fix is read). [ev_0003] lists it.", "T1000"),
     )
 
     def test_a_sentence_that_does_more_with_the_id_is_asked(self) -> None:
@@ -266,6 +280,13 @@ class TestAnIdTheSentenceStatesAbsent:
         ("T1000 is not asserted. sub_401000 hides a window, but only once.", []),
         ("T1000 is not asserted. 0x401000 hides a window, but only once.", []),
         ("T1000 is not asserted. **Note**: a window is hidden, but only once.", []),
+        ("T1000 is not asserted by the scanner. - The code runs, but once.", []),
+        (
+            "T1000 is not asserted (no GPS API). [ev_0003] lists the call, but nothing reaches it.",
+            [],
+        ),
+        ('The label "T1000 is not asserted". [ev_0003] lists the call, but only once.', []),
+        ("T1000 is not asserted in this report, see main.c. The code runs, but once.", []),
         ("T1000 (deprecated); T1027 is used.", []),
         ("T1000 is not asserted (no GPS API).", []),
         # A negation before the statement is the shared reader's to read.

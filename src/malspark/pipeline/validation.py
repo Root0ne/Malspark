@@ -993,14 +993,19 @@ _ABSENT_CONTINUATION_RE = re.compile(
     re.IGNORECASE,
 )
 _ABSENT_TURN_RE = re.compile(rf"\b(?:{_alternation(ABSENT_ID_TURNS)})\b", re.IGNORECASE)
-# Where a sentence ends, for the contrast or continuation read after the statement: at a
-# line break, and at a mark and white space, whatever opens the next sentence (a citation,
-# a list mark, a code name). Two forms go on as often: a run of single letters each with
-# its period ("e.g. GetVersion"), and a mark before a word in small letters or a bare
-# number ("approx. half", "approx. 4").
+# Where a sentence ends, for the contrast read anywhere after the statement: at a line
+# break, and at a mark, white space and a capital, an opening bracket, quote or backtick.
+# A run of single letters each with its period ("e.g. GetVersion") ends none, nor does a
+# mark inside a closed bracket on its line ("(incl. GetVersion)"). An end read too late
+# asks one question too many, an end read too early leaves an asserted id unasked.
 _ABSENCE_SENTENCE_END_RE = re.compile(
-    r"(?<=[.!?])(?<![^\W\d_]\.[^\W\d_]\.)\s++(?!(?:\d++|[^\W\d_A-Z]++)\b)|\n"
+    r"(?<=[.!?])(?<!\b[^\W\d_]\.[^\W\d_]\.)\s++(?=[A-Z(`\"“'])|\n+"
 )
+_ABSENCE_BRACKET_RE = re.compile(r"\([^()\n]*+\)")
+# The end right behind the statement: one mark and white space, whatever opens the next
+# sentence (a citation, a list mark, a code name) but a bare number or a word in small
+# letters, since the statement's tail may end on an abbreviation ("by approx. half").
+_ABSENCE_ENDS_HERE_RE = re.compile(r"[)\]\"'’”]*+[.!?]\s++(?!(?:\d++|[^\W\d_A-Z]++)\b)")
 
 
 class _IdAbsence(enum.Enum):
@@ -1018,7 +1023,7 @@ class _AbsenceIndex:
 
     def __init__(self, text: str) -> None:
         self.turns = [m.start() for m in _ABSENT_TURN_RE.finditer(text)]
-        self.ends = [m.start() for m in _ABSENCE_SENTENCE_END_RE.finditer(text)]
+        self.ends = self._sentence_ends(text)
         # Each id's end mapped to the end of the last id its list joins on.
         self.list_end: dict[int, int] = {}
         later: re.Match[str] | None = None
@@ -1031,6 +1036,25 @@ class _AbsenceIndex:
             )
             later = match
         self.after_list: dict[int, _IdAbsence] = {}
+
+    @staticmethod
+    def _sentence_ends(text: str) -> list[int]:
+        """Each sentence end outside a closed bracket, both read in one pass."""
+        brackets = _ABSENCE_BRACKET_RE.finditer(text)
+        bracket = next(brackets, None)
+        ends: list[int] = []
+        for found in _ABSENCE_SENTENCE_END_RE.finditer(text):
+            end = found.start()
+            while bracket is not None and bracket.end() <= end:
+                bracket = next(brackets, None)
+            if bracket is None or end < bracket.start():
+                ends.append(end)
+        return ends
+
+    def turns_between(self, pos: int, end: int) -> bool:
+        """Whether a contrast word stands at or after ``pos`` and before ``end``."""
+        turn = bisect.bisect_left(self.turns, pos)
+        return turn < len(self.turns) and self.turns[turn] < end
 
     def before_the_sentence_ends(self, pos: int) -> bool:
         """Whether a contrast word stands at or after ``pos`` within the same sentence."""
@@ -1057,7 +1081,8 @@ def _stated_absent(
     statement set off by a comma or a parenthesis ("T1430, not asserted",
     "T1064 (deprecated)") ends with its sentence or clause. It is
     :attr:`_IdAbsence.GOES_ON` when a word of :data:`ABSENT_ID_TURNS` follows
-    in the same sentence, or the next clause opens with one of
+    in the same sentence (a mark right behind the statement or its reason in
+    brackets ends it, whatever opens the next), or the next clause opens with one of
     :data:`ABSENT_ID_CONTINUATIONS`: the sentence asserts more of the id, and
     the id is asked. Anything else is :attr:`_IdAbsence.NONE`, and the shared
     negation reader decides.
@@ -1111,11 +1136,14 @@ def _after_the_statement(
         if closing is None:
             return _IdAbsence.NONE
         pos = closing.end()
+    bracket = None if plain else _ABSENT_BRACKET_REASON_RE.match(text, pos)
+    reason_end = bracket.end() if bracket else pos
+    ended = _ABSENCE_ENDS_HERE_RE.match(text, reason_end)
+    if ended and not index.turns_between(pos, ended.end()):
+        return _IdAbsence.STATED
     if index.before_the_sentence_ends(pos):
         return _IdAbsence.GOES_ON
-    if not plain:
-        bracket = _ABSENT_BRACKET_REASON_RE.match(text, pos)
-        pos = bracket.end() if bracket else pos
+    pos = reason_end
     if _ABSENT_SENTENCE_END_RE.match(text, pos):
         return _IdAbsence.STATED
     if not plain and _ABSENT_REASON_RE.match(text, pos):
