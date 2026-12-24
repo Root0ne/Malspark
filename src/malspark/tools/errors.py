@@ -180,7 +180,8 @@ def error_parts(value: Any) -> tuple[str, str, str | None] | None:
 
     Reads every shape a tool answer may take: the structured one, the flat
     ``{"error": "<text>"}``, the MCP client's ``{"tool_error": ...}`` marker
-    and a JSON string of any of those. An empty ``error`` is not a failure.
+    and a JSON string of any of those, however deeply its other fields nest.
+    An empty ``error`` is not a failure.
     """
     parsed = value
     if isinstance(parsed, str):
@@ -190,7 +191,14 @@ def error_parts(value: Any) -> tuple[str, str, str | None] | None:
         import json
 
         try:
-            parsed = json.loads(text)
+            try:
+                parsed = json.loads(text)
+            except RecursionError:
+                # Nested deeper than ``json.loads`` reads: the reader of any
+                # depth marks what lies below its guard and says so in the log.
+                from malspark.core import safe_json
+
+                parsed = safe_json.loads(text)
         except (ValueError, TypeError):
             return None
     if not isinstance(parsed, dict):

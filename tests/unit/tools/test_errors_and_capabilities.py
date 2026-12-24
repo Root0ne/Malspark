@@ -83,6 +83,19 @@ class TestTheErrorShape:
         assert error_parts("plain text") is None
         assert error_parts(None) is None
 
+    def test_an_error_beside_a_deeply_nested_field_is_read(self) -> None:
+        deep = "[" * 200_000 + "]" * 200_000
+        with pytest.raises(RecursionError):
+            json.loads(deep)
+        assert error_parts('{"error": "no such file: a", "data": ' + deep + "}") == (
+            NO_SUCH_FILE,
+            "no such file: a",
+            None,
+        )
+        assert error_parts('{"data": ' + deep + "}") is None
+        # Nested as deeply and never closed: no JSON, so no failure of the tool's own shape.
+        assert error_parts('{"error": "x", "data": ' + "[" * 200_000) is None
+
     def test_normalising_a_flat_error_gives_it_the_code_s_remedy(self) -> None:
         out = normalise_error({"error": "olefile is not installed", "tool": "document_info"})
         assert out["error"] == {
