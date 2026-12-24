@@ -965,8 +965,8 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   path. Where the URL names an address, the alert matches every TLS connection to
   that address and port. A comment above the rule says which.
   Where the host, or the address and port, is all a rule could compare and it is a
-  well-known benign one, the draft holds a comment after its rules and no rule. A draft
-  that would hold no rule is not built, and `drafts_not_built` says why. A
+  well-known benign one, the draft writes no rule for it, and a comment after
+  the rules says so. A draft that would hold no rule is not built, and `drafts_not_built` says why. A
   Sigma selection names a
   registry key or an image path only when the table publishes it or a sandbox
   recorded it, and the sandbox's own signature names (`sigma_admits`); an
