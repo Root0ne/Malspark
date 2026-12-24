@@ -33,6 +33,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import zipfile
 import zlib
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
@@ -64,6 +65,34 @@ def _archive(_work: Path) -> bytes:
         info.size = len(NOTE)
         tar.addfile(info, io.BytesIO(NOTE))
     return held.getvalue()
+
+
+def _encrypted_archive(_work: Path) -> bytes:
+    """A ZIP archive whose one entry is marked encrypted, in both of its headers."""
+    held = io.BytesIO()
+    with zipfile.ZipFile(held, "w") as archive:
+        archive.writestr("lanterns.txt", NOTE)
+    marked = bytearray(held.getvalue())
+    for header, flags in ((b"PK\x03\x04", 6), (b"PK\x01\x02", 8)):
+        marked[marked.index(header) + flags] |= 1
+    return bytes(marked)
+
+
+def _lzfse_stream(_work: Path) -> bytes:
+    """:data:`NOTE` as an LZFSE stream of one stored block and the end block."""
+    return b"bvx-" + struct.pack("<I", len(NOTE)) + NOTE + b"bvx$"
+
+
+def _universal_binary(_work: Path) -> bytes:
+    """A Mach-O universal binary of two programs that are a header and no command each."""
+    slices = [(0x1000007, 3), (0x100000C, 0)]  # x86_64, arm64
+    size, align = 32, 6
+    heads, held = struct.pack(">II", 0xCAFEBABE, len(slices)), b""
+    for number, (cpu, kind) in enumerate(slices):
+        at = (number + 1) << align
+        heads += struct.pack(">5I", cpu, kind, at, size, align)
+        held = held.ljust(at, b"\0") + struct.pack("<8I", 0xFEEDFACF, cpu, kind, 2, 0, 0, 0, 0)
+    return heads + held[len(heads) :]
 
 
 def _script(_work: Path) -> bytes:
@@ -324,6 +353,25 @@ READS: dict[str, Sidecar] = {
                 _archive,
                 "container_extract",
                 (("files.*.name", "harbour/lanterns.txt"), ("files.*.sha256", _NOTE_SHA256)),
+            ),
+            Read(
+                _lzfse_stream,
+                "container_extract",
+                (("chunks.*.handler", "lzfse"), ("files.*.sha256", _NOTE_SHA256)),
+            ),
+            Read(
+                _universal_binary,
+                "container_extract",
+                (
+                    ("files.*.name", "arch_x86_64.macho"),
+                    ("files.*.name", "arch_arm64.macho"),
+                    ("chunks.*.not_extracted", "No extractor"),
+                ),
+            ),
+            Read(
+                _encrypted_archive,
+                "container_extract",
+                (("chunks.*.encrypted", "True"), ("chunks.*.not_extracted", "Encrypted")),
             ),
         )
     ),

@@ -1,7 +1,7 @@
 # ── unblob MCP sidecar ──────────────────────────────
 # unblob (MIT) and the extractors it calls, under the shared MCP plumbing
 # (../cli-sidecar). Every Python package is pinned by hash in requirements.txt
-# (unblob 26.6.4 and what it needs, the MCP SDK at the versions ../cli-sidecar
+# (unblob 26.11.26 and what it needs, the MCP SDK at the versions ../cli-sidecar
 # pins), wheels only, for amd64 and arm64 alike. sasquatch, the SquashFS
 # extractor unblob needs for vendors' variants, is the release's Debian package
 # for the image's architecture (amd64 or arm64, the one BuildKit names in

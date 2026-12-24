@@ -626,7 +626,7 @@ services:
     build:
       context: ../services
       dockerfile: unblob-mcp/Dockerfile
-    image: malspark-unblob-mcp:26.6.4
+    image: malspark-unblob-mcp:26.11.26
     container_name: malspark-unblob-mcp
     environment:
       MCP_AUTH_TOKEN: ${UNBLOB_MCP_AUTH_TOKEN:-}

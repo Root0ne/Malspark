@@ -13,7 +13,7 @@ every tool it advertises, and its triage pack step runs.
 
 | Server | Program | Offers | Pack step |
 | :-- | :-- | :-- | :-- |
-| `unblob` | unblob 26.6.4, with the extractors it calls | `container_scan`: each chunk of a known format inside the file, by its own bytes, with its byte range; `container_extract`: every file the chunks hold, extracted recursively, each with its size, sha256 and file type | `container_extract`, on every sample, each file it wrote taken into the job's artefact store |
+| `unblob` | unblob 26.11.26, with the extractors it calls | `container_scan`: each chunk of a known format inside the file, by its own bytes, with its byte range; `container_extract`: every file the chunks hold, extracted recursively, each with its size, sha256 and file type | `container_extract`, on every sample, each file it wrote taken into the job's artefact store |
 | `jadx` | JADX 1.5.6 on Java 21 | `android_classes`: the classes the bytecode defines, each with its methods; `android_decompile_class`: one class as Java | `android_classes`, on `apk` and `dex` |
 
 Neither runs what it reads:
@@ -21,7 +21,15 @@ Neither runs what it reads:
 - unblob finds each chunk of a format it knows (archives, compressed streams,
   file systems, firmware containers, a payload appended to another file) and
   unpacks it with that format's extractor; nothing it unpacks is run or opened
-  beyond its file type.
+  beyond its file type. Of a universal Mach-O binary each architecture's program
+  is a file of its own.
+- Some formats unblob recognises and does not unpack, such as an ELF or
+  single-architecture Mach-O program, a PNG, JPEG, GIF, QOI, WAV or WebP file,
+  and an encrypted ZIP or RAR archive. Such a chunk is listed with its byte
+  range, `container_extract` gives the reason in its `not_extracted`, and it is
+  carved into a file of its own where it is part of a larger file. An archive
+  inside the byte range of such a chunk is not listed separately; one appended
+  after it is.
 - JADX reads the dex bytecode and writes Java source; it loads no class into a
   virtual machine. The manifest, permissions, components, signing
   certificates and dex strings of an APK stay with the analysis sidecar's

@@ -10,15 +10,19 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import io
 import json
 import re
 import socket
+import struct
 import sys
 import tarfile
 import threading
 import time
+import zipfile
 import zlib
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -89,7 +93,8 @@ def _read_the_tar(path: str) -> dict[str, Any]:
 
 
 def _asked(url: str, tmp_path: Path, token: str = TOKEN) -> list[str]:
-    sidecar = READS["unblob-mcp"]
+    # The archive alone: the reader here is a stand-in for that one format.
+    sidecar = replace(READS["unblob-mcp"], reads=READS["unblob-mcp"].reads[:1])
     samples, rules = tmp_path / "samples", tmp_path / "rules"
     samples.mkdir()
     rules.mkdir()
@@ -236,6 +241,34 @@ def test_the_assembly_is_a_managed_library(tmp_path: Path) -> None:
     cli = image.get_data(directory.VirtualAddress, 72)
     metadata = image.get_data(int.from_bytes(cli[8:12], "little"), 4)
     assert metadata == b"BSJB"
+
+
+def test_the_encrypted_archive_says_so_in_its_directory(tmp_path: Path) -> None:
+    held = zipfile.ZipFile(io.BytesIO(sidecar_reads._encrypted_archive(tmp_path)))
+    (entry,) = held.infolist()
+    assert entry.flag_bits & 1
+    with pytest.raises(RuntimeError, match="encrypted"):
+        held.read(entry)
+
+
+def test_the_lzfse_stream_is_whole_blocks(tmp_path: Path) -> None:
+    stream = sidecar_reads._lzfse_stream(tmp_path)
+    size = int.from_bytes(stream[4:8], "little")
+    assert (stream[:4], stream[8 + size :]) == (b"bvx-", b"bvx$")
+    assert stream[8 : 8 + size] == sidecar_reads.NOTE
+
+
+def test_the_universal_binary_holds_two_programs_apart(tmp_path: Path) -> None:
+    fat = sidecar_reads._universal_binary(tmp_path)
+    magic, count = struct.unpack_from(">II", fat)
+    end = 8 + 20 * count
+    assert (magic, count) == (0xCAFEBABE, 2)
+    for number in range(count):
+        cpu, kind, at, size, align = struct.unpack_from(">5I", fat, 8 + 20 * number)
+        assert at >= end and at % (1 << align) == 0
+        assert struct.unpack_from("<3I", fat, at) == (0xFEEDFACF, cpu, kind)
+        end = at + size
+    assert end == len(fat)
 
 
 def test_the_decoded_text_is_not_in_the_script(tmp_path: Path) -> None:

@@ -120,7 +120,13 @@ def _stand_in(bin_dir: Path, name: str, body: str, plan: dict[str, Any]) -> None
         f"HERE = Path({str(bin_dir)!r})\n"
         f"plan = json.loads((HERE / {name + '.plan'!r}).read_text())\n"
         "args = sys.argv[1:]\n"
-        f"(HERE / {name + '.args'!r}).write_text(json.dumps(args))\n"
+        # One file each: a run's file size limit holds for this program too.
+        f"said = HERE / {name + '.args'!r}\n"
+        "said.mkdir(exist_ok=True)\n"
+        "for old in said.iterdir():\n"
+        "    old.unlink()\n"
+        "for number, arg in enumerate(args):\n"
+        "    (said / f'{number:04d}').write_text(arg)\n"
         "def option(flag):\n"
         "    return args[args.index(flag) + 1] if flag in args else None\n" + body,
         encoding="utf-8",
@@ -129,7 +135,8 @@ def _stand_in(bin_dir: Path, name: str, body: str, plan: dict[str, Any]) -> None
 
 
 def _args(bin_dir: Path, name: str) -> list[str]:
-    return json.loads((bin_dir / f"{name}.args").read_text(encoding="utf-8"))
+    said = sorted((bin_dir / f"{name}.args").iterdir())
+    return [path.read_text(encoding="utf-8") for path in said]
 
 
 def _call(coro: Any) -> dict[str, Any]:
@@ -211,7 +218,9 @@ SCAN_REPORT = [
             "start_offset": 40,
             "end_offset": 120,
             "size": 80,
-            "is_encrypted": False,
+            "metadata_reports": [
+                {"__typename__": "EncryptionMetadataReport", "is_encrypted": False}
+            ],
             "extraction_reports": [],
         },
         {
@@ -233,7 +242,7 @@ SCAN_REPORT = [
             "start_offset": 0,
             "end_offset": 9,
             "size": 9,
-            "is_encrypted": False,
+            "metadata_reports": [],
             "extraction_reports": [],
         },
     ),
@@ -254,7 +263,7 @@ EXTRACT_REPORT = [
             "start_offset": 0,
             "end_offset": 160,
             "size": 160,
-            "is_encrypted": False,
+            "metadata_reports": [],
             "extraction_reports": [
                 {
                     "__typename__": "PathTraversalProblem",
@@ -337,6 +346,96 @@ class TestTheScan:
         # The chunks were carved into the call's scratch, which went with it.
         assert not Path(args[args.index("--extract-dir") + 1]).exists()
         assert not carve.exists() or list(carve.iterdir()) == []
+
+    @needs_prlimit
+    def test_a_file_of_a_kind_the_release_skips_is_still_read(
+        self, roots: Path, bin_dir: Path, carve: Path
+    ) -> None:
+        _unblob(bin_dir, report=[_task("@SAMPLE@")])
+        _call(unblob.container_scan(str(roots / "s.bin")))
+        args = _args(bin_dir, "unblob")
+        skipped = [args[i + 1] for i, arg in enumerate(args) if arg == "--skip-magic"]
+        assert "--clear-skip-magics" in args and skipped == list(unblob.SKIP_MAGIC)
+        # A document, a picture or a class file is its own reader's; these
+        # three are read here, so what is appended to one is found.
+        assert {"PDF document", "PNG", "compiled Java class"} <= set(skipped)
+        for media in ("ISO Media", "RIFF (little-endian) data, WAVE audio", "TIFF image data"):
+            assert not any(media.startswith(prefix) for prefix in skipped)
+
+
+def _chunk(handler: str, start: int, **more: Any) -> dict[str, Any]:
+    return {
+        "__typename__": "ChunkReport",
+        "id": f"{handler}-{start}",
+        "handler_name": handler,
+        "start_offset": start,
+        "end_offset": start + 10,
+        "size": 10,
+        "metadata_reports": [],
+        "extraction_reports": [],
+        **more,
+    }
+
+
+def _skipped(reason: str) -> dict[str, Any]:
+    return {"__typename__": "ExtractionSkippedReport", "reason": reason}
+
+
+class TestAChunkThatIsNotUnpacked:
+    def test_an_encrypted_chunk_is_read_from_the_report_s_metadata(self) -> None:
+        document = [
+            _task(
+                "/s",
+                _chunk(
+                    "zip",
+                    0,
+                    metadata_reports=[
+                        {"__typename__": "OtherMetadataReport", "version_major": 0},
+                        {"__typename__": "EncryptionMetadataReport", "is_encrypted": True},
+                    ],
+                    extraction_reports=[_skipped("Encrypted file is not extracted.")],
+                ),
+                _chunk("tar", 10, metadata_reports=None),
+            )
+        ]
+        rows = unblob._report_rows(document, "/s", None)
+        assert [row["encrypted"] for row in rows["chunks"]] == [True, False]
+        assert rows["chunks"][0]["not_extracted"] == "Encrypted file is not extracted."
+        assert "not_extracted" not in rows["chunks"][1] and rows["problems"] == []
+
+    def test_a_format_without_an_extractor_says_so_on_its_own_chunk(self) -> None:
+        failed = {"__typename__": "ExtractorTimedOut", "severity": "ERROR", "cmd": "7z"}
+        document = [
+            _task(
+                "/s",
+                _chunk("macho", 0, extraction_reports=[_skipped("No extractor is defined.")]),
+                _chunk("zip", 10, extraction_reports=[failed]),
+            )
+        ]
+        rows = unblob._report_rows(document, "/s", None)
+        assert [row.get("not_extracted") for row in rows["chunks"]] == [
+            "No extractor is defined.",
+            None,
+        ]
+        assert [row["report"] for row in rows["problems"]] == ["ExtractorTimedOut"]
+
+    def test_files_read_together_that_are_not_unpacked_are_a_problem(self) -> None:
+        # Several files read as one have no chunk row to say it on.
+        together = {
+            "__typename__": "MultiFileReport",
+            "handler_name": "multi-sevenzip",
+            "extraction_reports": [_skipped("No extractor is defined.")],
+        }
+        rows = unblob._report_rows([_task("/s", together)], "/s", None)
+        assert rows["chunks"] == []
+        assert rows["problems"] == [
+            {
+                "report": "ExtractionSkippedReport",
+                "file": "",
+                "handler": "multi-sevenzip",
+                "reason": "No extractor is defined.",
+            }
+        ]
 
 
 class TestTheExtraction:
