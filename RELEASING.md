@@ -29,8 +29,12 @@ The images are the ones the compose stack builds: `backend`, `frontend`,
 `minio`, and the tool sidecars `die-mcp`, `goresym-mcp`, `ilspy-mcp`,
 `jadx-mcp`, `oletools-mcp`, `unblob-mcp`, `webcrack-mcp` and `yarax-mcp`. The
 `frontend` image bakes compose's default `NEXT_PUBLIC_*` values (the API on
-`localhost:8000`, authentication on); a deployment that needs other values
-builds the console itself.
+`localhost:8000`, authentication on), so it works only in a browser on the
+machine that publishes the API's port. Its labels `com.malspark.console.api-url`
+and `com.malspark.console.ws-url` name the addresses it was built for. A
+deployment that needs others builds the console itself, with
+`NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_WS_URL` as build arguments or, on the
+compose stack, in `docker/.env` followed by `make fe-rebuild`.
 
 Each image is a manifest list for `linux/amd64` and `linux/arm64`, each
 architecture built on a GitHub runner of its own without emulation, except

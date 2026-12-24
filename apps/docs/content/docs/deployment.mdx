@@ -287,12 +287,34 @@ other service is stopped by it.
 | `GHIDRA_MCP_AUTH_TOKEN` (`ghidra`) | The bearer token the Ghidra MCP container requires; without one it refuses to bind and restarts. |
 
 Optional knobs with defaults: `BIND_ADDRESS` (`127.0.0.1`), the published
-ports, `RUN_MIGRATIONS_ON_STARTUP`, `CORS_ORIGINS`, `COOKIE_SECURE`,
-`WORKER_RSS_RESTART_MB`, `MALSPARK_EMBED_THREADS` and `MALSPARK_EMBED_BATCH`.
+ports (`API_PORT`, `FRONTEND_PORT` and the others the compose file names),
+`NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_WS_URL`, `RUN_MIGRATIONS_ON_STARTUP`,
+`CORS_ORIGINS`, `COOKIE_SECURE`, `WORKER_RSS_RESTART_MB`, `MALSPARK_EMBED_THREADS` and `MALSPARK_EMBED_BATCH`.
 
 Every published port binds to `BIND_ADDRESS`, which the example file sets to
 `127.0.0.1`. The stack is unreachable from the network until that is changed
 deliberately, behind a firewall or a reverse proxy you control.
+
+### A console opened from another machine
+
+The console's bundle holds the address of the API, and by default that is
+`localhost` on `API_PORT`: right for a browser on the Docker host, wrong for any
+other, whose requests would go to its own machine. For another address, set in
+`docker/.env`:
+
+| Variable | Value |
+| :-- | :-- |
+| `NEXT_PUBLIC_API_URL` | The API as the browser reaches it, `https://api.example.org`. |
+| `NEXT_PUBLIC_WS_URL` | The same address for the live feed, `wss://api.example.org`. |
+| `CORS_ORIGINS` | The address the console is opened at, as a JSON list: `["https://console.example.org"]`. |
+| `COOKIE_SECURE` | `true` when both are served over HTTPS. |
+
+Then run `make fe-rebuild`, since the two console addresses are built in, and
+`make docker-up` for the API's. Keep the console and the API on one site (the
+same registrable domain): the refresh cookie is `SameSite=Lax`. The released
+`frontend` image is built for `localhost:8000`, which its labels
+`com.malspark.console.api-url` and `com.malspark.console.ws-url` name; another
+address takes a build of your own.
 
 The API, the workers and the migration mount `src/`, `apps/`, `tests/` and
 `services/` read-only, and the API runs without `--reload`. A process in those
@@ -509,7 +531,10 @@ in, so the end of it is something you write down.
    accepted — an ISO-8601 timestamp, read as UTC when it carries no offset.
    Make it a little longer than the refresh-token lifetime
    (`jwt_refresh_token_expire_days`), because that is the oldest token still in
-   circulation. Restart the API and the worker. The moment is optional and a
+   circulation. On the compose stack these five go in `docker/.env`, followed
+   by `make docker-up` (with `make dev-up`, in `bootstrap.env`, whose values win
+   there); elsewhere, restart the API and the worker with them. The moment is
+   optional and a
    previous secret without one is accepted with no end — the startup check
    warns about that at every start until you set it or clear the previous
    secret — but a value that does not read as an ISO-8601 moment is refused at
@@ -549,8 +574,9 @@ them.
 - **systemd**: an `EnvironmentFile=` pointing at a root-owned copy of
   `bootstrap.env` is enough for both units; nothing else is read from disk.
 
-Behind a reverse proxy, set `CORS_ORIGINS` to the console's real origin, keep
-`COOKIE_SECURE` true, and populate the `trusted_proxy_ips` setting so the rate
+Behind a reverse proxy, set `CORS_ORIGINS` to the console's real origin and
+`COOKIE_SECURE` to true when it serves HTTPS (the default here, but not in the
+compose stack), and populate the `trusted_proxy_ips` setting so the rate
 limiter honours `X-Forwarded-For` only from your proxy.
 
 ## VirusTotal over stdio (optional)

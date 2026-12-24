@@ -280,8 +280,11 @@ ones that are no credential too: enter them again there.
   be exact in production. `X-API-Key` is in the default header allowlist
   because a browser preflight would otherwise strip it.
 - **Cookie** — the refresh cookie is HttpOnly and path-scoped, and its `Secure`
-  flag follows `COOKIE_SECURE`, which defaults to the inverse of `DEBUG`. A
-  deployment that leaves it false outside debug is warned about at startup.
+  flag follows `COOKIE_SECURE`, which defaults to the inverse of `DEBUG`. The
+  compose file sets it to false, because it serves plain HTTP on loopback: set
+  `COOKIE_SECURE=true` in `docker/.env` once a proxy serves the console and the
+  API over HTTPS. A deployment that leaves it false outside debug is warned
+  about at startup.
 - **Security headers** — `SecurityHeadersMiddleware` installs CSP,
   `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy` and
   `Permissions-Policy` on every response; HSTS is added outside debug.

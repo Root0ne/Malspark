@@ -61,7 +61,7 @@ same contract in short form.
 | `CORS_ORIGINS` | no | `["http://localhost:3000","http://127.0.0.1:3000"]` | JSON list. |
 | `CORS_ALLOW_METHODS` | no | `GET, POST, PUT, PATCH, DELETE, OPTIONS` | JSON list. |
 | `CORS_ALLOW_HEADERS` | no | `Authorization, Content-Type, X-Correlation-Id, X-API-Key` | JSON list. |
-| `COOKIE_SECURE` | no | inverse of `DEBUG` | `Secure` flag on the refresh cookie. |
+| `COOKIE_SECURE` | no | inverse of `DEBUG`; `false` in the compose stack | `Secure` flag on the refresh cookie. The compose stack serves plain HTTP on loopback; set it to `true` in `docker/.env` where the console and the API are served over HTTPS. |
 | `AUTH_DISABLED` | no | `false` | Local development only; refused when `DEBUG` is false. |
 | `AUTH_DISABLED_USER_ID` / `_EMAIL` / `_FULL_NAME` | no | seeded dev admin | Only read when the bypass is on. |
 | `SAMPLES_DIR` | no | `data/samples` | Host directory the worker copies each job's sample under, one subdirectory per server that needs a copy. A containerised server mounts it at its declared `sample_mount`. |
@@ -91,8 +91,9 @@ environment may carry ([Which directories a sidecar may read](#which-directories
 says how that is held).
 
 One warning does not block startup: `COOKIE_SECURE` false outside debug, which
-means the refresh cookie crosses the wire unencrypted unless a trusted proxy
-terminates TLS.
+means a browser sends the refresh cookie over plain HTTP too. The compose stack
+as shipped starts with it; set `COOKIE_SECURE=true` where the console and the
+API are served over HTTPS.
 
 Outside Compose, keep these in the gitignored `bootstrap.env` at the repository
 root. `make dev-up`, `make dev-down`, `make dev-logs` and `make migrate` source

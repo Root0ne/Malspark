@@ -149,8 +149,10 @@ def validate_bootstrap(s: APISettings) -> BootstrapReport:
 
     if not s.debug and not s.auth_disabled and not s.cookie_secure:
         warnings.append(
-            "COOKIE_SECURE is false outside debug mode; the refresh cookie will "
-            "cross the wire unencrypted unless a trusted proxy terminates TLS."
+            "COOKIE_SECURE is false outside debug mode: the refresh cookie carries no "
+            "Secure flag, so a browser sends it over plain HTTP too. That suits a "
+            "console opened over http://localhost; where the console and the API are "
+            "served over HTTPS, set COOKIE_SECURE=true."
         )
 
     return BootstrapReport(problems=problems, warnings=warnings)

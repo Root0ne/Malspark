@@ -935,6 +935,12 @@ services:
       AUDIT_ANCHOR: ${AUDIT_ANCHOR:-}
       AUDIT_ANCHOR_DATABASE_URL: ${AUDIT_ANCHOR_DATABASE_URL:-}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:?set JWT_SECRET_KEY in docker/.env}
+      # A rotation of that secret (docker/.env.example). Only the API verifies
+      # a token, so only it is handed the previous one.
+      JWT_KEY_ID: ${JWT_KEY_ID:-v1}
+      JWT_PREVIOUS_SECRET_KEY: ${JWT_PREVIOUS_SECRET_KEY:-}
+      JWT_PREVIOUS_KEY_ID: ${JWT_PREVIOUS_KEY_ID:-v0}
+      JWT_PREVIOUS_SECRET_NOT_AFTER: ${JWT_PREVIOUS_SECRET_NOT_AFTER:-}
       SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY:?set SETTINGS_ENCRYPTION_KEY in docker/.env}
       SAMPLES_DIR: data/samples
       UPLOAD_TEMP_DIR: data/uploads/.tmp
@@ -951,6 +957,9 @@ services:
       # APISettings.cookie_secure is bool | None; an empty string fails
       # pydantic validation outright (env_ignore_empty defaults to False), so
       # this must always resolve to a real boolean, never "".
+      # False here, because this stack serves the console and the API over plain
+      # HTTP on loopback; COOKIE_SECURE=true in docker/.env is for one that a
+      # proxy serves over HTTPS (docker/.env.example).
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
     # F8 (2026-07-05): on Linux ``host.docker.internal`` does not resolve
     # unless mapped to the host gateway (Docker Desktop on Win/Mac provides
@@ -1241,8 +1250,11 @@ services:
       context: ..
       dockerfile: docker/Dockerfile.frontend
       args:
-        NEXT_PUBLIC_API_URL: http://localhost:8000
-        NEXT_PUBLIC_WS_URL: ws://localhost:8000
+        # Where the visitor's browser finds the API, built into the bundle and
+        # its content security policy: a new value takes `make fe-rebuild`.
+        # The default is the API's published port on the browser's own machine.
+        NEXT_PUBLIC_API_URL: "${NEXT_PUBLIC_API_URL:-http://localhost:${API_PORT:-8000}}"
+        NEXT_PUBLIC_WS_URL: "${NEXT_PUBLIC_WS_URL:-ws://localhost:${API_PORT:-8000}}"
         # Audit 2026-07-26 (K3): NEXT_PUBLIC_* values are baked at build time,
         # and a developer's apps/web/.env.local used to leak `true` into the
         # bundle, silently disabling authentication for every visitor.

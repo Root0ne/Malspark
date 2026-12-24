@@ -186,7 +186,8 @@ def test_cookie_secure_off_in_production_is_a_warning() -> None:
     )
     report = validate_bootstrap(s)
     assert report.problems == []
-    assert any("COOKIE_SECURE" in w for w in report.warnings)
+    (warning,) = [w for w in report.warnings if "COOKIE_SECURE" in w]
+    assert "served over HTTPS, set COOKIE_SECURE=true" in warning
 
     # Not a warning when debug or the auth bypass is on.
     s_debug = APISettings(**_valid_kwargs(debug=True, cookie_secure=False), _env_file=None)
