@@ -123,6 +123,37 @@ class TestEnrichWorkerHappy:
         assert fake_report.malware_report["network"]["ips"][0]["reputation"]
         redis.publish.assert_awaited()
 
+    @pytest.mark.asyncio
+    async def test_the_merge_is_handed_the_report_as_it_was_read(self) -> None:
+        from app.worker.enrich_worker import enrichment_laid_over
+
+        async def in_place(payload: dict[str, Any], **_how: Any) -> dict[str, Any]:
+            payload["network"]["ips"][0]["reputation"] = {"source": "first", "malicious": 0}
+            return payload
+
+        fake_report = MagicMock()
+        fake_report.malware_report = _malware_report_dict()
+        db = MagicMock()
+        db.get = AsyncMock(return_value=fake_report)
+        db.commit = AsyncMock()
+        session_cm = AsyncMock()
+        session_cm.__aenter__.return_value = db
+        session_cm.__aexit__.return_value = None
+        ctx = {"redis": AsyncMock(), "db_session": MagicMock(return_value=session_cm)}
+
+        merge = MagicMock(wraps=enrichment_laid_over)
+        get_patch, get_secret_patch = _enabled_patch()
+        with (
+            patch("malspark.enrichment.enrich_malware_report", new=in_place),
+            patch("app.worker.enrich_worker.enrichment_laid_over", merge),
+            get_patch,
+            get_secret_patch,
+        ):
+            await enrich_threat_intel(ctx, str(uuid.uuid4()))
+
+        [handed] = merge.call_args_list
+        assert handed.args[2] == {"network": _malware_report_dict()["network"]}
+
 
 class TestEnrichWorkerSessionLifetime:
     @pytest.mark.asyncio

@@ -168,6 +168,14 @@ export default function FieldRow({
   variant?: "console" | "guide";
 }) {
   const dirty = staged !== undefined;
+  // What the last save said about this setting, or about a part of it. The
+  // team cards print their own beside the stage each is about.
+  const notes =
+    entry.editor === "stages"
+      ? []
+      : Object.entries(warnings ?? {}).filter(
+          ([path]) => path === entry.key || path.startsWith(`${entry.key}.`),
+        );
   const source = current?.source ?? "default";
   const labelId = `setting-label-${entry.key}`;
   /* The controls on this tab carried neither an id
@@ -281,6 +289,11 @@ export default function FieldRow({
           {error}
         </div>
       )}
+      {notes.map(([path, note]) => (
+        <p key={path} className="text-[11px] text-status-orange mt-1 break-words">
+          {path === entry.key ? note : `${path.slice(entry.key.length + 1)}: ${note}`}
+        </p>
+      ))}
       {!guide && (
         <div className="flex gap-3 mt-1">
           {/* Both are destructive and both were 11px grey text with nothing

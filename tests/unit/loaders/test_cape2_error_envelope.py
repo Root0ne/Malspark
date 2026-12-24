@@ -19,6 +19,7 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
+from tests.credential_shapes import lowercase_body
 
 from malspark.loaders.cape2_client import CAPEv2Client
 from malspark.loaders.sandbox_client import SandboxError
@@ -27,7 +28,7 @@ from malspark.loaders.sandbox_client import SandboxError
 def _client() -> CAPEv2Client:
     """A client whose HTTP layer is a mock: no socket is ever opened."""
     with patch("httpx.Client"):
-        c = CAPEv2Client(base_url="http://cape.invalid:8000", api_token="t")
+        c = CAPEv2Client(base_url="http://cape.invalid:8000", api_token=lowercase_body(24))
     c._http = MagicMock()
     return c
 
@@ -211,7 +212,7 @@ class TestTheCapeReportIsReadWhole:
             return httpx.Response(200, content=body, headers={"content-type": ctype})
 
         with patch("httpx.Client"):
-            c = CAPEv2Client(base_url="http://cape.invalid:8000", api_token="t")
+            c = CAPEv2Client(base_url="http://cape.invalid:8000", api_token=lowercase_body(24))
         c._http = httpx.Client(
             base_url="http://cape.invalid:8000", transport=httpx.MockTransport(handler)
         )
@@ -248,6 +249,7 @@ class TestTheCapeReportIsReadWhole:
         import httpx
 
         from malspark.loaders.cape2_client import BODY_SHOWN
+        from malspark.providers.sandbox.triage import ARTEFACT_FETCH_ATTEMPTS
 
         pulled: list[int] = []
 
@@ -260,15 +262,16 @@ class TestTheCapeReportIsReadWhole:
             return httpx.Response(status, content=endless())
 
         with patch("httpx.Client"):
-            c = CAPEv2Client(base_url="http://cape.invalid:8000", api_token="t")
+            c = CAPEv2Client(base_url="http://cape.invalid:8000", api_token=lowercase_body(24))
         c._http = httpx.Client(
             base_url="http://cape.invalid:8000", transport=httpx.MockTransport(handler)
         )
         with pytest.raises(SandboxError, match=f"HTTP {status}") as exc:
-            c.fetch_report("7")
+            c.fetch_report("7", poll_interval_seconds=0)
         assert str(exc.value).endswith("x" * BODY_SHOWN)
-        # A few chunks at most, never the 400 MB the server meant to send.
-        assert len(pulled) <= 2
+        # A few chunks at most of each answer, never the 400 MB the server
+        # meant to send; a fault is asked again, a refusal is not.
+        assert len(pulled) <= 2 * (ARTEFACT_FETCH_ATTEMPTS if status == 500 else 1)
 
     def test_a_small_report_is_read_as_before(self) -> None:
         body = b'{"target": {"file": {"sha256": "ab", "name": "s.exe"}}, "behavior": {}}'
@@ -309,7 +312,7 @@ class TestACaptureThatFailsToFetchIsNeverLostSilently:
             return httpx.Response(answer)
 
         with patch("httpx.Client"):
-            c = CAPEv2Client(base_url="http://cape.invalid:8000", api_token="t")
+            c = CAPEv2Client(base_url="http://cape.invalid:8000", api_token=lowercase_body(24))
         c._http = httpx.Client(
             base_url="http://cape.invalid:8000", transport=httpx.MockTransport(handler)
         )

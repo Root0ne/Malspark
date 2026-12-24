@@ -523,7 +523,7 @@ class TestOrThresholds:
         assert mr["network"]["domains"][0]["reputation"]["malicious_verdict"] is True
         # The same keys come back in a later answer carrying the key itself.
         rep = {"source": "virustotal", "malicious_verdict": True, "harmless": 3}
-        from malspark.enrichment.orchestrator import _keep
+        from malspark.enrichment.orchestrator import _judged
 
-        _keep({}, (source, rep))
+        assert _judged(rep, source) is rep
         assert "malicious_verdict" not in rep

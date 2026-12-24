@@ -247,7 +247,9 @@ API_EDITABLE: dict[str, dict[str, Any]] = {
         "title": "Post-verdict enrichment",
         "description": (
             "Look up the report's domains and IPs at every configured enrichment "
-            "source after every analysis. A source without the key it needs is skipped."
+            "source after every analysis. A source without the key it needs is skipped. "
+            "The network of an IP is asked of the ARIN registry over RDAP "
+            "(rdap.arin.net), which needs no key and has no switch of its own."
         ),
     },
     "enrichment_dedicated_worker": {

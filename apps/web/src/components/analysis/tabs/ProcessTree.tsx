@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 
 import Drawer from "@/components/ui/Drawer";
+import { writtenText } from "@/lib/detonationMarks";
 import type { MalwareReport, ProcessNode } from "@/types/malware-report";
 import { PROCESS_ROWS_FIRST, behaviourPids, processRows, type ProcessRow } from "../processTree";
 
@@ -47,7 +48,7 @@ export default function ProcessTree({ roots, mr }: { roots: ProcessNode[]; mr: M
                 <button
                   type="button"
                   aria-expanded={row.open}
-                  aria-label={`${row.open ? "Collapse" : "Expand"} ${row.node.name || "process"} ${row.node.pid}`}
+                  aria-label={`${row.open ? "Collapse" : "Expand"} ${writtenText(row.node.name) || "process"} ${row.node.pid}`}
                   onClick={() => setOpen((s) => ({ ...s, [row.key]: !row.open }))}
                   className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-text-muted hover:bg-bg-hover hover:text-text-primary"
                 >
@@ -64,11 +65,11 @@ export default function ProcessTree({ roots, mr }: { roots: ProcessNode[]; mr: M
                 onClick={(e) => setDetail({ row, opener: e.currentTarget })}
                 className={`shrink-0 hover:underline ${row.onPath ? "font-semibold text-text-primary" : "text-text-secondary"}`}
               >
-                {row.node.name || "(unknown)"}
+                {writtenText(row.node.name) || "(unknown)"}
               </button>
               {row.node.command_line && (
-                <span className="min-w-0 max-w-full break-all text-text-secondary sm:flex-1 sm:truncate" title={row.node.command_line}>
-                  {row.node.command_line}
+                <span className="min-w-0 max-w-full break-all text-text-secondary sm:flex-1 sm:truncate" title={writtenText(row.node.command_line)}>
+                  {writtenText(row.node.command_line)}
                 </span>
               )}
               {(row.node.injected_into ?? []).length > 0 && (
@@ -96,7 +97,7 @@ export default function ProcessTree({ roots, mr }: { roots: ProcessNode[]; mr: M
       )}
       <Drawer
         open={detail !== null}
-        title={detail ? `${detail.row.node.name || "Process"} (${detail.row.node.pid})` : ""}
+        title={detail ? `${writtenText(detail.row.node.name) || "Process"} (${detail.row.node.pid})` : ""}
         onClose={() => setDetail(null)}
         returnFocusTo={detail?.opener ?? null}
       >
@@ -113,7 +114,7 @@ export function ProcessDetail({ row }: { row: Extract<ProcessRow, { kind: "proce
       <Pair label="Process id">{n.pid}</Pair>
       <Pair label="Parent process id">{n.ppid || "0"}</Pair>
       <Pair label="Command line">
-        <code className="break-all font-mono text-xs">{n.command_line || "Not recorded"}</code>
+        <code className="break-all font-mono text-xs">{writtenText(n.command_line) || "Not recorded"}</code>
       </Pair>
       <Pair label="Injects into">{(n.injected_into ?? []).length > 0 ? (n.injected_into ?? []).join(", ") : "Nothing recorded"}</Pair>
       <Pair label="Child processes">{n.children?.length ?? 0}</Pair>

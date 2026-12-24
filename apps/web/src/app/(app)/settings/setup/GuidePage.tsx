@@ -257,7 +257,10 @@ export default function GuidePage({ guide }: { guide: GuideDef }) {
     return <p role="alert">This guide has no steps.</p>;
   }
 
-  const blockedReason = step.canContinue?.(guideCtx) ?? null;
+  // Text that does not read as a value is in no staged setting, and leaving
+  // the step would drop it: it is corrected here first.
+  const unread: string | null = Object.values(ctx.unreadInputs)[0] ?? null;
+  const blockedReason = unread ?? step.canContinue?.(guideCtx) ?? null;
   const allItems = buildReviewItems(ctx);
   const lines = allItems.filter((item) => touched.includes(item.key));
   // Apply PATCHes the whole pending map, not this guide's slice of it, so a
@@ -301,6 +304,7 @@ export default function GuidePage({ guide }: { guide: GuideDef }) {
             <button
               type="button"
               aria-current={i === index ? "step" : undefined}
+              disabled={unread !== null && i !== index}
               onClick={() => goTo(s.id)}
               className={`text-xs px-2 py-1 rounded border ${
                 i === index
@@ -442,7 +446,7 @@ export default function GuidePage({ guide }: { guide: GuideDef }) {
         <button
           type="button"
           className="text-xs text-text-secondary hover:text-text-primary disabled:opacity-50"
-          disabled={index === 0}
+          disabled={index === 0 || unread !== null}
           onClick={() => {
             const previous = steps[index - 1];
             if (previous) goTo(previous.id);
@@ -454,7 +458,7 @@ export default function GuidePage({ guide }: { guide: GuideDef }) {
           <>
             <button
               type="button"
-              disabled={ctx.saving || stagedCount === 0 || applied !== null}
+              disabled={ctx.saving || stagedCount === 0 || applied !== null || unread !== null}
               className={buttonClass("primary", "sm")}
               onClick={onApply}
             >

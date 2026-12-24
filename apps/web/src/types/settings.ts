@@ -650,6 +650,9 @@ export interface SettingsValues {
 export interface PatchResult {
   applied: string[];
   applies: Partial<Record<Applies, number>>; // only the buckets that changed are present
+  /** Per applied key, the `updated_at` the save left it with (`null`: no
+   *  stored row), as `GET` serves it. An older API sends none. */
+  versions?: Record<string, string | null>;
   /** Advisory notes about the configuration that resulted, keyed by the same
    *  dotted path a 422 error uses. A warning never refused the write; it is
    *  drawn on the card it names. */
@@ -674,9 +677,8 @@ export interface ExportResponse {
   values: Record<string, unknown>;
   /** Catalog keys the export left out because their stored value is a
    *  secret, plus informational nested paths (a server's dropped auth
-   *  token) — see the API docstring. Not something the console renders
-   *  today; kept on the type so a caller that wants it does not have to
-   *  guess the shape. */
+   *  token) — see the API docstring. The toolbar names them after an
+   *  export (`exportSecretsNotice`). */
   secrets_omitted: string[];
   /** Catalog keys whose stored value the export could not write, with why;
    *  left out of `values`. */

@@ -27,6 +27,7 @@ one — duplicate work is impossible.
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import os
 import uuid
@@ -409,6 +410,9 @@ async def enrich_threat_intel(
             logger.info("enrich: report %s has no malware_report payload", report_id)
             return {"status": "skipped"}
         payload = dict(report.malware_report)
+        # The enrichment writes into the rows of ``payload``; what they held
+        # before it tells the merge which side changed since.
+        as_read = {"network": copy.deepcopy(payload.get("network"))}
         parent_job_id = str(report.job_id)
         memory_owner = await _job_owner(db, report.job_id)
         await db.commit()
@@ -508,15 +512,22 @@ async def enrich_threat_intel(
                     db_session_factory,
                     report_uuid,
                     answered=payload,
+                    as_read=as_read,
                     asked=asks.rows(_servers()),
                     withheld=tools.withheld_rows() if tools is not None else [],
                 )
         finally:
+            # Before the store, and in this task: a connection that fails cancels
+            # the task that opened it, again and again until it is closed there.
             if tools is not None:
                 try:
                     await asyncio.wait_for(tools.aclose(), timeout=ENRICH_CLOSE_GRACE)
                 except TimeoutError:
                     logger.warning("enrich: closing the tool servers took too long; left open.")
+                except asyncio.CancelledError:
+                    # The answers are complete: the store goes on, and holds a shutdown itself.
+                    if state != ENRICHMENT_DONE:
+                        raise
 
     asked = asks.rows(_servers())
     withheld = tools.withheld_rows() if tools is not None else []
@@ -528,7 +539,7 @@ async def enrich_threat_intel(
             db_session_factory,
             report_uuid,
             lambda stored, column: disclosed_enrichment(
-                enrichment_laid_over(stored, updated), column, asked, withheld=withheld
+                enrichment_laid_over(stored, updated, as_read), column, asked, withheld=withheld
             ),
             waiting=waiting,
         ),
@@ -609,13 +620,15 @@ async def _keep_the_stopped(
     report_uuid: uuid.UUID,
     *,
     answered: dict[str, Any],
+    as_read: dict[str, Any],
     asked: list[dict[str, Any]],
     withheld: list[dict[str, str]],
 ) -> None:
     """Store what an enrichment that stopped part-way had received, and what it asked.
 
-    ``answered`` is the payload the lookups write into as they answer. Raises
-    only the cancellation of a shutdown that would not wait any longer.
+    ``answered`` is the payload the lookups write into as they answer, and
+    ``as_read`` what it held before them. Raises only the cancellation of a
+    shutdown that would not wait any longer.
     """
     from malspark.analysis.disclosure import ENRICHMENT_STOPPED
 
@@ -626,7 +639,7 @@ async def _keep_the_stopped(
                 db_session_factory,
                 report_uuid,
                 lambda stored, column: disclosed_enrichment(
-                    enrichment_laid_over(stored, answered),
+                    enrichment_laid_over(stored, answered, as_read),
                     column,
                     asked,
                     state=ENRICHMENT_STOPPED,
@@ -781,29 +794,38 @@ _ENRICHED_FIELDS = ("reputation", "asn", "geo")
 _NETWORK_KEYS = {"domains": "fqdn", "ips": "address"}
 
 
-def enrichment_laid_over(stored: dict[str, Any], enriched: dict[str, Any]) -> dict[str, Any]:
+def _network_rows(payload: dict[str, Any], section: str) -> dict[str, dict[str, Any]]:
+    """The indicator rows of a payload's network section, by their value."""
+    field_name = _NETWORK_KEYS[section]
+    return {
+        str(row.get(field_name)): row
+        for row in (payload.get("network") or {}).get(section) or []
+        if isinstance(row, dict) and row.get(field_name)
+    }
+
+
+def enrichment_laid_over(
+    stored: dict[str, Any], enriched: dict[str, Any], as_read: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """The stored payload, as re-read under the row lock, with this enrichment's results on it.
 
     ``enriched`` is the copy this job read before its lookups, with what they
-    found. Only what an enrichment writes is taken from it, row by row
-    (reputation, ASN, geography, the suspicion flag it raises, and the similar
-    samples), and only where the stored row has none by the orchestrator's own
-    test (a reputation without a successful record, as an older report's
-    sandbox-context shell, takes the live one, as dev stores it), so anything
-    written to the report during the lookups, another enrichment's results
-    included, is kept.
+    found, and ``as_read`` that copy before them, which tells what each side
+    changed of a row's reputation since (:func:`_lay_reputation`). Only what an
+    enrichment writes is taken from it, row by row (reputation, ASN, geography,
+    the suspicion flag it raises, and the similar samples). A field the stored
+    row holds by the orchestrator's own test is kept (a reputation without a
+    successful record, as an older report's sandbox-context shell, takes the
+    live one, as dev stores it), so anything written to the report during the
+    lookups, another enrichment's results included, is kept.
     """
-    from malspark.enrichment.orchestrator import _has_successful_rep
+    from malspark.enrichment.orchestrator import ASN_ASKED_KEY
 
     out = dict(stored)
     network = dict(out.get("network") or {})
-    found = enriched.get("network") or {}
     for section, field_name in _NETWORK_KEYS.items():
-        theirs = {
-            str(row.get(field_name)): row
-            for row in found.get(section) or []
-            if isinstance(row, dict) and row.get(field_name)
-        }
+        theirs = _network_rows(enriched, section)
+        before = _network_rows(as_read or {}, section)
         rows = []
         for row in network.get(section) or []:
             if not isinstance(row, dict):
@@ -816,11 +838,14 @@ def enrichment_laid_over(stored: dict[str, Any], enriched: dict[str, Any]) -> di
                 # reputation counts only as a successful record (an earlier
                 # shell holding sandbox context does not), and the ASN and
                 # the geography count when they hold a value.
-                if not _has_successful_rep(mine) and _has_successful_rep(other):
-                    mine["reputation"] = other["reputation"]
+                _lay_reputation(mine, other, before.get(str(row.get(field_name))))
+                if not mine.get("asn") and other.get(ASN_ASKED_KEY):
+                    mine[ASN_ASKED_KEY] = True
                 for name in _ENRICHED_FIELDS:
                     if name != "reputation" and not mine.get(name) and other.get(name):
                         mine[name] = other[name]
+                        if name == "asn":
+                            mine.pop(ASN_ASKED_KEY, None)
                 if other.get("is_suspicious"):
                     mine["is_suspicious"] = True
             rows.append(mine)
@@ -847,12 +872,78 @@ def enrichment_laid_over(stored: dict[str, Any], enriched: dict[str, Any]) -> di
     return out
 
 
+def _lay_reputation(
+    mine: dict[str, Any], other: dict[str, Any], before: dict[str, Any] | None
+) -> None:
+    """The reputation of ``other`` on ``mine``, the stored row; ``before`` is the row both began as.
+
+    Where only one of the two changed it since, that one's is taken whole.
+    Where both did, the verdict decides first, then what is settled: a record
+    that calls the value malicious is kept, whichever of the two holds it
+    (``orchestrator.calls_malicious``); where neither or both do, a settled
+    ``mine`` keeps its own and one that still waits takes the other's, if it is
+    newer than ``before``. A source that owes an answer stays named until it
+    has answered, and neither it nor one that gave a record is said to hold none.
+    """
+    from malspark.enrichment.orchestrator import (
+        NO_RECORD_KEY,
+        NOT_ANSWERED_KEY,
+        _has_successful_rep,
+        calls_malicious,
+        keep_keys,
+        no_record,
+        not_answered,
+        reputation_settled,
+    )
+
+    names = ("reputation", NOT_ANSWERED_KEY, NO_RECORD_KEY)
+
+    def said(row: dict[str, Any]) -> list[Any]:
+        return [row.get(name) or None for name in names]
+
+    if before is not None and said(other) == said(before):
+        return
+    if before is not None and said(mine) == said(before):
+        for name in names:
+            if name in other:
+                mine[name] = other[name]
+            else:
+                mine.pop(name, None)
+        return
+
+    was = before or {}
+
+    def heard(row: dict[str, Any]) -> set[str]:
+        """The sources that answered ``row``'s enrichment since ``before``."""
+        answered = {*no_record(row)} - {*no_record(was)}
+        answered |= {*not_answered(was)} - {*not_answered(row)}
+        if _has_successful_rep(row) and row["reputation"] != was.get("reputation"):
+            answered.add(str(row["reputation"]["source"]))
+        return answered
+
+    answered = heard(mine) | heard(other)
+    silent = dict.fromkeys([*not_answered(mine), *not_answered(other)])
+    still = [key for key in silent if key not in answered]
+    empty = dict.fromkeys([*no_record(mine), *no_record(other)])
+    held, found = _has_successful_rep(mine), _has_successful_rep(other)
+    records = [row["reputation"] for row in (mine, other) if _has_successful_rep(row)]
+    mine_malicious = held and calls_malicious(mine["reputation"])
+    other_malicious = found and calls_malicious(other["reputation"])
+    agreed = mine_malicious == other_malicious
+    newer = found and other["reputation"] != was.get("reputation")
+    if newer and (not reputation_settled(mine) if agreed else other_malicious):
+        mine["reputation"] = other["reputation"]
+    out = {*still, *(str(rep["source"]) for rep in records)}
+    keep_keys(mine, NOT_ANSWERED_KEY, still)
+    keep_keys(mine, NO_RECORD_KEY, [key for key in empty if key not in out])
+
+
 _NOT_ASKED_SECTIONS = {"domain": "domains", "ip": "ips"}
 
 
 def _questions_still_unasked(rows: Any, network: dict[str, Any]) -> list[dict[str, Any]]:
     """The not-asked rows, each with the questions its laid-over stored row still lacks."""
-    from malspark.enrichment.orchestrator import _has_successful_rep
+    from malspark.enrichment.orchestrator import asn_settled, reputation_settled
 
     if not isinstance(rows, list):
         return []
@@ -872,8 +963,9 @@ def _questions_still_unasked(rows: Any, network: dict[str, Any]) -> list[dict[st
                 q
                 for q in questions
                 if not (
-                    (q == "reputation" and _has_successful_rep(mine))
-                    or (q in ("asn", "geo") and mine.get(q))
+                    (q == "reputation" and reputation_settled(mine))
+                    or (q == "asn" and asn_settled(mine))
+                    or (q == "geo" and mine.get(q))
                 )
             ]
         if questions:

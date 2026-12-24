@@ -100,6 +100,7 @@ def test_patch_returns_applies_summary(client):
     assert r.json() == {
         "applied": ["core.llm.provider"],
         "applies": {"next_job": 1},
+        "versions": {},
         "warnings": {},
     }
 

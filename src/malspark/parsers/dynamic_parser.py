@@ -1,8 +1,10 @@
 from typing import Any
 
 from malspark.parsers.base_parser import BaseParser
+from malspark.parsers.network_parser import list_block, unread_block, unread_section
 from malspark.parsers.registry import register_parser
 from malspark.schemas.sandbox_document import PLACES, dns_row_name, place, place_path
+from malspark.schemas.sandbox_report import section_id
 
 # The parts of the form that are not what the detonation observed: the target,
 # what the platform or the reader records about the run, and the capture's file.
@@ -35,6 +37,38 @@ _TABLED_PARTS = frozenset(
 )
 
 
+# The tabled parts whose rows may be a bare text.
+_TEXT_ROWS = frozenset({"network.hosts", "network.domains"})
+
+
+def _unavailable_parts(report: dict[str, Any]) -> list[str]:
+    """The parts the report's ``unavailable`` list names, by their own name or a kind's."""
+    named = place(report, "unavailable")
+    held = {section_id(name) for name in named} if isinstance(named, list) else set()
+    return [
+        name
+        for name in BEHAVIOUR_PARTS
+        if held & {section_id(name), section_id(name.rsplit(".", 1)[-1])}
+    ]
+
+
+def _unread_statistics(apistats: Any) -> str:
+    """What of the API statistics the table does not hold, as one line; ``""`` for none.
+
+    They are an object of one object per process; an empty part or entry of
+    any form holds nothing to read.
+    """
+    name = place_path("apistats")
+    if not apistats:
+        return ""
+    if not isinstance(apistats, dict):
+        return f"- {name}: not read, a {type(apistats).__name__} where an object is expected"
+    odd = sum(bool(stats) and not isinstance(stats, dict) for stats in apistats.values())
+    if not odd:
+        return ""
+    return f"- {name}: {odd} of {len(apistats)} entries not read, in no form known here"
+
+
 def _count(value: Any) -> int:
     """How many entries a part holds: its length, or one for any other value it holds."""
     if value is None:
@@ -53,7 +87,9 @@ class DynamicParser(BaseParser):
         if not isinstance(raw_data, dict):
             return "Invalid sandbox data format."
 
-        generic_events = place(raw_data, "generic_events", [])
+        def rows_of(name: str) -> list[dict[str, Any]]:
+            return [row for row in list_block(place(raw_data, name)) if isinstance(row, dict)]
+
         apistats = place(raw_data, "apistats", {})
 
         # A sandbox that reported success and traced nothing has said
@@ -64,6 +100,17 @@ class DynamicParser(BaseParser):
         # behaviour part empty: processes, files, keys and drops included.
         held = {name: _count(place(raw_data, name)) for name in BEHAVIOUR_PARTS}
         held = {name: n for name, n in held.items() if n}
+        unavailable = _unavailable_parts(raw_data)
+        if not held and unavailable:
+            looked = [place_path(n) for n in BEHAVIOUR_PARTS if n not in unavailable]
+            return (
+                "### Sandbox Behavioral Summary\n\n"
+                "**NO EVENT IN THE PARTS THE REPORT PROVIDES.**\n\n"
+                "The sandbox report parsed successfully. It names these behaviour parts "
+                "unavailable from its sandbox, so whether there was any is not known and is "
+                f"not none: {', '.join(place_path(n) for n in unavailable)}. The others "
+                f"({', '.join(looked)}) are empty.\n"
+            )
         if not held:
             return (
                 "### Sandbox Behavioral Summary\n\n"
@@ -79,7 +126,7 @@ class DynamicParser(BaseParser):
 
         # 1. Behavioral Signatures (Injection, Persistence, Evasion, etc.)
         threat_rows: list[list[str]] = []
-        for event in generic_events:
+        for event in rows_of("generic_events"):
             category = event.get("category", "N/A")
             desc = event.get("description", "N/A")
             threat_rows.append([category, desc])
@@ -88,7 +135,9 @@ class DynamicParser(BaseParser):
 
         # 2. Key API Statistics (Aggregation)
         api_rows: list[list[str]] = []
-        for pid, stats in apistats.items():
+        for pid, stats in apistats.items() if isinstance(apistats, dict) else ():
+            if not isinstance(stats, dict):
+                continue
             for api, count in stats.items():
                 if self._is_notable_api(api):
                     api_rows.append([str(pid), api, str(count)])
@@ -101,20 +150,20 @@ class DynamicParser(BaseParser):
         net_rows: list[list[str]] = []
         # Every row: the analyst reads the whole observed network, not its
         # first ten of each kind.
-        for dns in place(raw_data, "network.dns", []):
+        for dns in rows_of("network.dns"):
             req = dns_row_name(dns) or "N/A"
             net_rows.append(["DNS", str(req), "—"])
-        for http in place(raw_data, "network.http", []):
+        for http in rows_of("network.http"):
             host = http.get("host", "N/A")
             uri = http.get("uri", "/")
             net_rows.append(["HTTP", f"{host}{uri}", str(http.get("status", "?"))])
-        for tcp in place(raw_data, "network.tcp", []):
+        for tcp in rows_of("network.tcp"):
             dst = tcp.get("dst", "N/A")
             dport = tcp.get("dport", "?")
             net_rows.append(["TCP", f"{dst}:{dport}", "—"])
-        for host in place(raw_data, "network.hosts", []):
+        for host in list_block(place(raw_data, "network.hosts")):
             net_rows.append(["HOST", str(host), "—"])
-        for domain in place(raw_data, "network.domains", []):
+        for domain in list_block(place(raw_data, "network.domains")):
             net_rows.append(["DOMAIN", str(domain), "—"])
 
         net_table = self._format_as_table(headers=["Type", "Indicator", "Status"], rows=net_rows)
@@ -132,6 +181,12 @@ class DynamicParser(BaseParser):
                 + "\n".join(untabled)
                 if untabled
                 else ""
+            )
+            + unread_section(
+                _unread_statistics(apistats)
+                if name == "apistats"
+                else unread_block(place_path(name), place(raw_data, name), texts=name in _TEXT_ROWS)
+                for name in sorted(_TABLED_PARTS)
             )
         )
 

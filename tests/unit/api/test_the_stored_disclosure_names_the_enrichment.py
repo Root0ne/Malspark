@@ -619,7 +619,7 @@ async def test_a_sandbox_context_shell_takes_the_live_record_as_dev_stores_it() 
 def test_a_successful_stored_record_is_kept_over_the_live_one() -> None:
     from app.worker.enrich_worker import enrichment_laid_over
 
-    kept = {"source": "abuseipdb", "abuse_confidence": 80}
+    kept = {"source": "abuseipdb", "abuse_confidence": 80, "malicious_verdict": True}
     stored = {"network": {"ips": [{"address": "1.2.3.4", "reputation": kept, "asn": "AS1 X"}]}}
     live = {"source": "virustotal", "malicious": 9}
     enriched = {
@@ -631,6 +631,11 @@ def test_a_successful_stored_record_is_kept_over_the_live_one() -> None:
     (row,) = enrichment_laid_over(stored, enriched)["network"]["ips"]
 
     assert (row["reputation"], row["asn"], row["geo"]) == (kept, "AS1 X", "US")
+
+    # Without its verdict, or a count of malicious findings, it says nothing against the live one.
+    del kept["malicious_verdict"]
+    (row,) = enrichment_laid_over(stored, enriched)["network"]["ips"]
+    assert (row["reputation"], row["asn"], row["geo"]) == (live, "AS1 X", "US")
 
 
 def test_the_last_enrichments_unasked_rows_replace_an_earlier_statement() -> None:

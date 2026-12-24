@@ -444,7 +444,10 @@ says what the run sent beyond the machine it ran on:
   Where a tool called through one of those sources is declared to reach the
   network only to refresh its reference data, or to read the case-memory
   store, the line says "Tool calls made on this machine" and names each such
-  tool with its declaration. It says the case-memory line places that store
+  tool with its declaration. It does the same for a tool whose own server says
+  it reaches outside (its `openWorldHint`, or a declaration of its own the
+  operator does not trust) and of which no declaration says whether it does;
+  "Nothing left this machine" is then not said. It says the case-memory line places that store
   only where that line places it at a host; otherwise it says that line cannot
   tell where the store runs.
   With it the block's lines count every ledger entry once, as the run's

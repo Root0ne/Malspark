@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "@/lib/api";
-import { exportLeftOutNotice, exportUnreadable } from "@/lib/settingsExport";
+import { exportLeftOutNotice, exportSecrets, exportSecretsNotice, exportUnreadable } from "@/lib/settingsExport";
 
 const REASON = "the stored value is not served: the answer's writer refused it (ValueError: x)";
 
@@ -33,8 +33,18 @@ describe("the keys an export left out", () => {
     expect(exportLeftOutNotice(undefined)).toBe("");
   });
 
+  it("include its secrets, which are named so the file is not taken for a full copy", () => {
+    expect(exportSecrets(JSON.stringify({ values: {}, secrets_omitted: ["core.a", "core.b"] }))).toEqual(["core.a", "core.b"]);
+    expect(exportSecrets(JSON.stringify({ values: {} }))).toEqual([]);
+    expect(exportSecrets("not json")).toEqual([]);
+    expect(exportSecretsNotice(["core.a", "core.b"])).toContain("2 stored secrets are masked or left out in it (core.a, core.b)");
+    expect(exportSecretsNotice([])).toBe("");
+  });
+
   it("come back from the export call", async () => {
-    const doc = { format: "malspark-settings/2", values: {}, unreadable: { "core.k": REASON } };
+    const doc = {
+      format: "malspark-settings/2", values: {}, unreadable: { "core.k": REASON }, secrets_omitted: ["core.s"],
+    };
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(doc))));
     const created = vi.fn(() => "blob:x");
     vi.stubGlobal("URL", { ...URL, createObjectURL: created, revokeObjectURL: vi.fn() });
@@ -43,7 +53,7 @@ describe("the keys an export left out", () => {
       createElement: () => anchor,
       body: { appendChild: vi.fn(), removeChild: vi.fn() },
     });
-    expect(await api.exportSettings()).toEqual({ "core.k": REASON });
+    expect(await api.exportSettings()).toEqual({ unreadable: { "core.k": REASON }, secrets: ["core.s"] });
     expect(anchor.click).toHaveBeenCalled();
   });
 });

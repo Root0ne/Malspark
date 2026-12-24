@@ -596,7 +596,9 @@ describe("the socket", () => {
   });
 
   it("asks the reconnect for everything after the last number it holds", async () => {
-    const { transport, dials } = fakeTransport([event("agent_message", { seq: 4 })]);
+    const { transport, dials } = fakeTransport(
+      Array.from({ length: 8 }, (_, i) => event("agent_message", { seq: i + 1 })),
+    );
     configureRunTransport(transport);
     subscribeRun(JOB, () => {});
     await vi.advanceTimersByTimeAsync(0);

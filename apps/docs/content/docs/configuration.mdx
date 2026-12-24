@@ -159,7 +159,9 @@ key, the `updated_at` the page was served it with (`null` for no stored row).
 A key whose stored row is not that one any more (saved, accepted or reset
 since) is refused with 409 naming it, and nothing is saved; the console drops
 that key's staged edit, reloads it, and says so, so the change can be made
-over what is stored now. A key sent without a version is not checked, so a
+over what is stored now. The answer to a save names, in its own `versions`, the
+`updated_at` it left each applied key with, which the next save of that key
+sends. A key sent without a version is not checked, so a
 script that means to overwrite still can; an import always writes what its
 file holds.
 
@@ -491,6 +493,29 @@ their `order`, and the first record is kept in `network.domains[].reputation`
 or `network.ips[].reputation`, where the report, the export and the console
 read it whichever source wrote it.
 
+A source answers one of three things: a record, that it holds none (a 404, or
+an answer that counts nothing), or nothing at all (a transport error, a
+refusal, a rate limit, a fault, an answer that is not JSON, a tool server that
+does not attach). A source whose server is on without the `reputation` role is
+not asked, and the disclosure says so. A source that did
+not answer is kept on the row (`reputation_not_answered`, by its key) and
+named beside whatever another source said, in the report's cell and in the
+console. A source that holds no record is kept too (`reputation_no_record`) and
+named where no other source gave one. A row with a silent source stays open:
+the next enrichment asks only the sources that owe an answer, whose record then
+replaces the one held, except that a record calling the value malicious (by its
+source's thresholds, else by a malicious count above zero) is replaced only by
+another that does. The lookup
+cap goes first to the rows with no record.
+
+An address the platform counts as local (private, loopback, link-local, shared
+address space, IPv6 site-local, or an IPv6 address carrying such an IPv4 one) is never asked
+about outside. The network (ASN) of an address is asked of the ARIN registry
+over RDAP (`rdap.arin.net`), which needs no key, once per row: a registry that
+answered without naming one, or referred to another registry, is noted
+(`asn_asked`) and not asked again. A
+geography is looked up only where a database is mounted.
+
 | Field | Meaning |
 | :-- | :-- |
 | `label`, `enabled`, `order` | the name shown, whether it is asked, and its place (lower first) |
@@ -499,7 +524,7 @@ read it whichever source wrote it.
 | `requests` | otherwise one https request per kind: `method` (`GET` or `POST`), `url`, `params`, `headers` and `json_body`, where `{value}` stands for the indicator and `{credential}` for the credential. Every placeholder is filled in one pass, so text the indicator brings (a `{credential}` in a domain name) is sent as written and never filled; the indicator is URL-encoded as one path segment in the URL, URL-encoded by the client in a query parameter, and an opaque value in a header or the body. A URL that carries a query of its own keeps its pairs, in order and repeated keys as written, and the declared `params` follow them. The host is the URL's own; the credential never goes in the URL's path |
 | `credential`, `api_key` | the settings key the credential is read from, or the source's own key, stored encrypted beside the map and shown masked |
 | `probe` | the request its Test button sends, under the source's key |
-| `timeout_seconds`, `rate_limit_seconds` | per request, and the pause after each one |
+| `timeout_seconds`, `rate_limit_seconds` | per request, and the pause after each one, kept by every enrichment the process runs at the same time |
 | `answer_root`, `record` | where the answer's object sits, and each field of the record: `name`, `path`, `read` (`count`, `value`, `whole`, `texts` with `limit`). A REST source needs a record. A server source without one reads its tool's answer as a reputation answer, through the paths the tool's declaration gives, else by the shape every reputation answer has: `malicious`, `suspicious`, `total`, `engines`, `labels` (five at most), `first_seen`, `last_seen`, `link` and the `service` the answer names, each only where the answer gave it; its `malicious_when` may name the four counts |
 | `record_source`, `malicious_when`, `age_from` | the record's `source` (default: the key), the thresholds that mark an indicator suspicious, and the field holding the answer's date in epoch seconds (older than 90 days is `stale` and marks nothing) |
 
@@ -561,8 +586,8 @@ avoids it.
 That worker runs `ENRICHMENT_MAX_JOBS` (default 2) at a time. More than one
 because each job waits on somebody else's HTTP; not many more because they
 share each source's one key, and reputation services rate-limit per key rather
-than per job. `api.enrichment_max_lookups` still caps each
-report; this multiplies how many reports are in flight against the same limit.
+than per job: the jobs of one process take turns at a source that declares a
+`rate_limit_seconds`. `api.enrichment_max_lookups` still caps each report.
 
 ### A model is probed before a job may name it
 

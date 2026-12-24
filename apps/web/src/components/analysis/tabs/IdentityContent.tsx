@@ -5,7 +5,7 @@ import { useParams } from "next/navigation";
 import { useReport } from "@/components/analysis/AnalysisContext";
 import ReportAbsent from "@/components/analysis/ReportAbsent";
 import { reportAbsence } from "@/components/analysis/reportAbsence";
-import { formatBytes } from "@/lib/report-utils";
+import { formatBytes, formatCompileTime } from "@/lib/report-utils";
 import CopyButton from "@/components/ui/CopyButton";
 import Field from "@/components/ui/Field";
 import Section from "@/components/ui/Section";
@@ -150,9 +150,7 @@ export default function IdentityTab() {
             { label: "MIME type", value: identity.mime_type ?? "" },
             {
               label: "Compile timestamp",
-              value: identity.compile_timestamp
-                ? new Date(identity.compile_timestamp).toLocaleString()
-                : "",
+              value: formatCompileTime(identity.compile_timestamp),
             },
             { label: "Language / compiler", value: identity.language_or_compiler ?? "" },
             // What the format tool read out of the header: the machine, and

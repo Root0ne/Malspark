@@ -17,7 +17,7 @@ import { ApiError, getErrorMessage, isNetworkFailure } from "@/lib/errors";
  */
 function loginErrorMessage(err: unknown): string {
   if (err instanceof ApiError) {
-    if (err.status === 401 || err.status === 403) return "Invalid email or password";
+    if (err.status === 401) return "Invalid email or password";
     return err.message || "Sign-in failed. Please try again.";
   }
   if (isNetworkFailure(err)) return "Could not reach the server";

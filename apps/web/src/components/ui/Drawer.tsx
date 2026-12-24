@@ -1,7 +1,11 @@
 "use client";
 
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useId, useRef, type ReactNode } from "react";
 import { X } from "lucide-react";
+
+import { useModalFocus } from "./modalFocus";
+
+export { inertOutside, trappedFocus } from "./modalFocus";
 
 /**
  * A detail panel that slides over the right edge of the page.
@@ -15,39 +19,6 @@ import { X } from "lucide-react";
  * Full width on a phone, a fixed column on a wider screen. The dimming is a
  * flat colour: no blur (styleRules).
  */
-
-const FOCUSABLE =
-  'a[href], button:not([disabled]), textarea, input, select, [tabindex]:not([tabindex="-1"])';
-
-/**
- * Makes every element outside `keep` inert: the siblings of `keep` and of
- * each of its ancestors up to <body>. Returns the undo, which restores only
- * what this call changed.
- */
-export function inertOutside(keep: Element): () => void {
-  const changed: Element[] = [];
-  for (let node: Element | null = keep; node && node !== document.body; node = node.parentElement) {
-    const parent: Element | null = node.parentElement;
-    if (!parent) break;
-    for (const sibling of Array.from(parent.children)) {
-      if (sibling === node || sibling.hasAttribute("inert") || sibling.tagName === "SCRIPT") continue;
-      sibling.setAttribute("inert", "");
-      changed.push(sibling);
-    }
-  }
-  return () => changed.forEach((el) => el.removeAttribute("inert"));
-}
-
-/** Where Tab goes from `active` inside `panel`, or null to let the browser move it. */
-export function trappedFocus(panel: Element, active: Element | null, backwards: boolean): HTMLElement | null {
-  const focusable = Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE));
-  if (focusable.length === 0) return null;
-  const first = focusable[0];
-  const last = focusable[focusable.length - 1];
-  if (backwards && (active === first || !panel.contains(active))) return last;
-  if (!backwards && (active === last || !panel.contains(active))) return first;
-  return null;
-}
 
 export default function Drawer({
   open,
@@ -68,41 +39,7 @@ export default function Drawer({
   const root = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
-  /* Read through refs so a parent that passes new values each render does
-   * not re-run the effect, which would move focus back to the close button
-   * and forget which control opened the panel. */
-  const closeHandler = useRef(onClose);
-  const returnTarget = useRef(returnFocusTo);
-  useEffect(() => {
-    closeHandler.current = onClose;
-    returnTarget.current = returnFocusTo;
-  }, [onClose, returnFocusTo]);
-
-  useEffect(() => {
-    if (!open) return;
-    const opener = returnTarget.current ?? document.activeElement;
-    const restoreInert = root.current ? inertOutside(root.current) : () => {};
-    closeButton.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        closeHandler.current();
-        return;
-      }
-      if (e.key !== "Tab" || !panel.current) return;
-      const next = trappedFocus(panel.current, document.activeElement, e.shiftKey);
-      if (next) {
-        e.preventDefault();
-        next.focus();
-      }
-    };
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      restoreInert();
-      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
-    };
-  }, [open]);
+  useModalFocus({ open, root, panel, initial: closeButton, onClose, returnFocusTo });
 
   if (!open) return null;
 

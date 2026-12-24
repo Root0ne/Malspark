@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { api } from "@/lib/api";
 import {
   configureRunCredentials,
   configureRunTransport,
@@ -214,6 +215,34 @@ describe("a feed closed over its credential", () => {
 
     expect(dials).toHaveLength(1);
     expect(getRun(JOB).connection).toBe("unauthorized");
+  });
+
+  it("goes on renewing through an outage, which says nothing about the session", async () => {
+    const { dials } = setup(async () => null);
+    // The browser's own credentials, over a renewal nothing answers.
+    configureRunCredentials(null);
+    const held: Record<string, string> = { access_token: token("first") };
+    vi.stubGlobal("window", globalThis);
+    vi.stubGlobal("localStorage", { getItem: (key: string) => held[key] ?? null });
+    const renew = vi
+      .spyOn(api, "renewSession")
+      .mockResolvedValue({ kind: "unreachable", error: new Error("502") });
+    subscribeRun(JOB, () => {});
+    await vi.advanceTimersByTimeAsync(0);
+
+    refuse(dials[0]);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(getRun(JOB).connection).toBe("reconnecting");
+    expect(renew.mock.calls.length).toBeGreaterThan(1);
+
+    renew.mockImplementation(async () => {
+      held.access_token = token("second");
+      return { kind: "renewed", token: token("second") };
+    });
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(dials).toHaveLength(2);
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   it("is refused for good, without a renewal, over a job that is not the reader's", async () => {

@@ -21,23 +21,30 @@ export default function AuditLogsPage() {
   const pageSize = 20;
 
   useEffect(() => {
+    // An answer to a page or a filter the reader has left is not drawn.
+    let cancelled = false;
     (async () => {
       setLoading(true);
       setError(null);
       try {
         const res = await api.getAuditLogs(page, pageSize, action || undefined);
+        if (cancelled) return;
         setLogs(res.items);
         setTotal(res.total);
       } catch (err) {
+        if (cancelled) return;
         if (isForbidden(err)) {
           setError("Access denied. Audit logs are restricted to administrators.");
         } else {
           setError(getErrorMessage(err) || "Failed to load audit logs.");
         }
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     })();
+    return () => {
+      cancelled = true;
+    };
   }, [page, action]);
 
   const totalPages = Math.ceil(total / pageSize);

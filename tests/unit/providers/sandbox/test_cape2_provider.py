@@ -25,7 +25,7 @@ class _FakeClient:
         self.waited.append((task_id, timeout_seconds, poll_interval_seconds))
         return "reported"
 
-    def fetch_report(self, task_id):
+    def fetch_report(self, task_id, poll_interval_seconds=10):
         from malspark.loaders.sandbox_client import SubmissionResult
 
         target = self.report.get("target", {})

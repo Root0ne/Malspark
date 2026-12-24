@@ -714,7 +714,7 @@ class TestApiCalls:
 
         (row,) = sandbox_tools.sandbox_api_calls(report)["apis"]
 
-        assert (row["dll"], row["first_seen"], row["count"]) == ("kernel32.dll", "12:00:01", 0)
+        assert (row["dll"], row["first_seen"], row["count"]) == ("kernel32.dll", "12:00:01", 2)
         assert "C:" in row["first_args"]
 
     def test_a_name_substring_narrows_the_rows(self) -> None:

@@ -57,6 +57,10 @@ In particular:
 * a call through a local server to a tool that declares that it reaches the
   network cannot be placed; a server's own hint (``openWorldHint``) moves no
   call to another row, and is said on the undeclared row it stays in;
+* a call to a tool whose own server says it reaches outside (its hint, or its
+  declaration the operator does not trust), where no declaration says whether
+  it does, is not shown to stay: it is said on the line of its row, and
+  "nothing" is not;
 * a ledger row the report could not read is a call that cannot be placed.
 
 When the block does say "nothing", it says what it rests on. When enrichment
@@ -1136,6 +1140,8 @@ def _nothing_left(record: Mapping[str, Any]) -> bool:
         return False
     if any(_model_blocks(row) for row in record.get("models") or []):
         return False
+    if _said_outward(record):
+        return False
     return all(
         row.get("where") == LOCAL
         for part in ("uploads", "servers", "stores")
@@ -1982,6 +1988,34 @@ def _named_modes(
     ]
 
 
+def _said_outward(
+    record: Mapping[str, Any], sources: Iterable[str] | None = None
+) -> list[Mapping[str, Any]]:
+    """The effects part's rows of a tool, with a call made, whose own server says it reaches
+    outside and of which no declaration says whether it does; through ``sources`` where given.
+    """
+    from malspark.analysis.tool_effects import SERVER_HINT, SERVER_STATED
+
+    wanted = None if sources is None else set(sources)
+    effects = record.get("effects")
+    rows = effects.get("tools") if isinstance(effects, Mapping) else None
+    return [
+        row
+        for row in rows or []
+        if isinstance(row, Mapping)
+        and row.get("network") is True
+        and row.get("network_by") in (SERVER_HINT, SERVER_STATED)
+        and int(row.get("calls") or 0)
+        and (wanted is None or str(row.get("source") or row.get("server") or "") in wanted)
+    ]
+
+
+_OUTWARD_SAID = (
+    "said by its own server to reach outside, which no declaration says: whether a call did "
+    "cannot be told"
+)
+
+
 # What a tool declared to reach the network only for its reference data is declared to do.
 _REFRESH_DECLARED = (
     "declared to reach the network only to fetch or refresh reference data, sending nothing "
@@ -2027,8 +2061,9 @@ def _stayed_line(
     """The calls no row above counts, all made on this machine: so the lines sum to every call.
 
     Where a tool called through one of their sources is declared to reach the network only
-    in a named way (``record``'s effects part), the line says that declaration, and says the
-    calls were made on this machine rather than that they stayed on it.
+    in a named way (``record``'s effects part), or its own server says it reaches outside, the
+    line says so, and says the calls were made on this machine rather than that they stayed
+    on it.
     """
     total = {
         key: sum(int(row.get(key) or 0) for row in rows) for key in ("made", "served", "not_run")
@@ -2042,7 +2077,8 @@ def _stayed_line(
     held = record if isinstance(record, Mapping) else {}
     refresh = _named_modes(held, sources, NETWORK_ON_REFRESH)
     store = _named_modes(held, sources, NETWORK_CASE_STORE)
-    if not refresh and not store:
+    outward = _said_outward(held, sources)
+    if not refresh and not store and not outward:
         return f"Tool calls that stayed on this machine: {calls} ({by_source})."
     declared: list[str] = []
     stated, taken = _by_origin(refresh)
@@ -2070,6 +2106,8 @@ def _stayed_line(
             declared.append(
                 _declared_tools(taken, code, f"taken as reading the case-memory store, {where}")
             )
+    if outward:
+        declared.append(_declared_tools(outward, code, _OUTWARD_SAID))
     return (
         f"Tool calls made on this machine: {calls} ({by_source}); of the tools called through "
         f"these sources, {'; '.join(declared)}."

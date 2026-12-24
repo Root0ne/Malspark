@@ -45,7 +45,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from pydantic import ValidationError
@@ -71,6 +71,9 @@ HIGH, MEDIUM, LOW = "high", "medium", "low"
 READ_DEPTH = 16
 # The longest key a proposal writes into a path, likewise a reading horizon.
 KEY_HORIZON = 128
+# The most spellings of one protocol a proposed filter compares with: every
+# way to write ``tcp`` in upper and lower case.
+MOST_SPELLINGS = 8
 
 # How deep the task id and the target hash are looked for: near the top, outside
 # any list.
@@ -131,6 +134,8 @@ class _Walk:
         # per question-type key whether every value is a DNS record type.
         self.lists: dict[tuple[str, ...], dict[str, Any]] = {}
         self.scalars: list[tuple[tuple[str, ...], Any]] = []
+        # The rows whose protocol is written in a spelling past the ones kept.
+        self.spellings_left = 0
         # What the reading horizons left unread: containers below READ_DEPTH,
         # and keys no path can be written with (too long, or not plain).
         self.too_deep = 0
@@ -180,7 +185,13 @@ class _Walk:
                             keys.setdefault(key, None)
                             spelled = protocol_spelling(value)
                             if spelled is not None:
-                                held["protocols"].setdefault(key, {}).setdefault(*spelled)
+                                proto, written = spelled
+                                of_key = held["protocols"].setdefault(key, {})
+                                spellings = of_key.setdefault(proto, {})
+                                if written in spellings or len(spellings) < MOST_SPELLINGS:
+                                    spellings[written] = None
+                                else:
+                                    self.spellings_left += 1
                             if key.lower() in DNS_TYPE_KEYS:
                                 held_type = record_types.get(key, True)
                                 record_types[key] = held_type and is_record_type(value)
@@ -196,6 +207,11 @@ class _Walk:
                 f"{self.too_deep} containers nested more than {READ_DEPTH} path segments "
                 "below the top were not looked into for lists (the proposer's reading horizon; "
                 "a declaration's paths are read at any depth)"
+            )
+        if self.spellings_left:
+            out.append(
+                f"{self.spellings_left} rows name their protocol in a spelling past the first "
+                f"{MOST_SPELLINGS} of a list, which the proposed filter does not hold"
             )
         if self.unwritable_keys:
             out.append(
@@ -284,10 +300,10 @@ _CONSUMER_FIELDS: dict[str, tuple[str, ...]] = {
 }
 
 
-def _filtered(segments: tuple[str, ...], key: str, value: str) -> str:
-    """The list's JSONPath with its rows filtered to those whose ``key`` is ``value``."""
-    escaped = value.replace("\\", "\\\\").replace("'", "\\'")
-    return _jsonpath(segments) + f"[?@['{key}']=='{escaped}']"
+def _filtered(segments: tuple[str, ...], key: str, values: Iterable[str]) -> str:
+    """The list's JSONPath with its rows filtered to those whose ``key`` is one of ``values``."""
+    escaped = (value.replace("\\", "\\\\").replace("'", "\\'") for value in values)
+    return _jsonpath(segments) + "[?" + " || ".join(f"@['{key}']=='{v}'" for v in escaped) + "]"
 
 
 def _channels(

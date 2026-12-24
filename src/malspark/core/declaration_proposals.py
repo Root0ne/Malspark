@@ -69,6 +69,8 @@ from malspark.core.reputation import (
     HASH_ARGUMENT,
     INDICATOR_ROLE_WORDS,
     NETWORK_INDICATOR_ARGUMENTS,
+    NOT_INDICATOR_TYPES,
+    names_a_property,
 )
 from malspark.core.tool_declarations import (
     KIND_DEPENDENT_FIELDS,
@@ -222,6 +224,7 @@ class _Shape:
     max_length: int | None = None
     words: frozenset[str] = frozenset()
     value_hint: str = ""  # "attck" | "sigma_tag" | ""
+    listed: bool = False  # the schema lists the values it may take
     props: dict[str, _Shape] = field(default_factory=dict)
     items: _Shape | None = None
 
@@ -264,6 +267,7 @@ def shape_of_schema(schema: Any) -> _Shape:
             declared = next((t for t in declared if isinstance(t, str) and t != "null"), "")
         if isinstance(declared, str) and declared and not shape.type:
             shape.type = declared
+        shape.listed = shape.listed or "enum" in node or "const" in node
         shape.fmt = shape.fmt or _text(node.get("format"))
         shape.regex = shape.regex or _text(node.get("pattern"))
         shape.min_length = (
@@ -445,42 +449,55 @@ def _counts_a_hex_class(regex: str) -> bool:
 
 
 def _argument_role(name: str, shape: _Shape) -> tuple[str, str, str] | None:
-    """``(role, confidence, what said it)`` for one input property, or ``None``."""
+    """``(role, confidence, what said it)`` for one input property, or ``None``.
+
+    None too for one that takes something about an indicator and not the
+    indicator: one whose schema lists its values, or whose name says a
+    property (``hash_type``, ``max_url_depth``). A number or a flag is no
+    hash, address of a host, name or URL either; it may be a place in the file.
+    A mail address is no such place.
+    """
     tokens = _tokens(name)
+    if shape.listed or names_a_property(tokens):
+        return None
+    counted = shape.type.lower() in NOT_INDICATOR_TYPES
     lowered = name.lower()
     words = shape.words
     fmt = shape.fmt.lower()
-    if any(algo in lowered for algo in ("sha256", "sha1", "md5")) or {"hash", "digest"} & set(
-        tokens
-    ):
-        return "hash", HIGH, "name"
-    if shape.regex and _counts_a_hex_class(shape.regex):
-        return "hash", HIGH, "pattern"
-    if (
-        shape.min_length == shape.max_length
-        and shape.min_length in _HEX_LENGTHS
-        and ({"hash", "sha256", "sha1", "md5", "digest"} & words)
-    ):
-        return "hash", MEDIUM, "length and description"
-    ip_words, ip_formats = INDICATOR_ROLE_WORDS["ip"]
-    domain_words, domain_formats = INDICATOR_ROLE_WORDS["domain"]
-    url_words, url_formats = INDICATOR_ROLE_WORDS["url"]
-    if fmt in ip_formats:
-        return "ip", HIGH, "format"
-    if ip_words & set(tokens):
-        return "ip", HIGH, "name"
-    if fmt in domain_formats:
-        return "domain", HIGH, "format"
-    if domain_words & set(tokens):
-        return "domain", HIGH, "name"
-    if url_words & set(tokens) or fmt in url_formats:
-        return "url", HIGH, "format" if fmt in url_formats else "name"
-    if lowered in ADDRESS_ARGUMENTS or {"addr", "address"} & set(tokens):
+    if not counted:
+        if any(algo in lowered for algo in ("sha256", "sha1", "md5")) or {"hash", "digest"} & set(
+            tokens
+        ):
+            return "hash", HIGH, "name"
+        if shape.regex and _counts_a_hex_class(shape.regex):
+            return "hash", HIGH, "pattern"
+        if (
+            shape.min_length == shape.max_length
+            and shape.min_length in _HEX_LENGTHS
+            and ({"hash", "sha256", "sha1", "md5", "digest"} & words)
+        ):
+            return "hash", MEDIUM, "length and description"
+        ip_words, ip_formats = INDICATOR_ROLE_WORDS["ip"]
+        domain_words, domain_formats = INDICATOR_ROLE_WORDS["domain"]
+        url_words, url_formats = INDICATOR_ROLE_WORDS["url"]
+        if fmt in ip_formats:
+            return "ip", HIGH, "format"
+        if ip_words & set(tokens):
+            return "ip", HIGH, "name"
+        if fmt in domain_formats:
+            return "domain", HIGH, "format"
+        if domain_words & set(tokens):
+            return "domain", HIGH, "name"
+        if url_words & set(tokens) or fmt in url_formats:
+            return "url", HIGH, "format" if fmt in url_formats else "name"
+    mail = bool({"email", "mail"} & set(tokens))
+    if not mail and (lowered in ADDRESS_ARGUMENTS or {"addr", "address"} & set(tokens)):
         return "address", HIGH, "name"
     if {"ea", "va"} & set(tokens):
         return "address", MEDIUM, "name"
     if (
-        "address" in words
+        not mail
+        and "address" in words
         and shape.type in ("string", "integer", "")
         and (not {"path", "file", "ip", "url", "domain"} & set(tokens))
     ):

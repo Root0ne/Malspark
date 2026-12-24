@@ -12,9 +12,12 @@ import {
   hydrateRunTranscript,
   setRunRoster,
   setRunStoredStages,
+  type RunEvent,
 } from "@/lib/runStore";
+import { takeNewEvents } from "@/lib/newEvents";
 import { useRun } from "@/lib/useRun";
 import { jobFailure, jobFinished } from "@/lib/runFailure";
+import { forgetJobTools, heldJobTools } from "@/lib/unavailableTools";
 import { AnalysisContext, type AnalysisCtx } from "./AnalysisContext";
 import AnalysisHeader, { ChatButton, CompactVerdict, headerFacts } from "./AnalysisHeader";
 import ChatDrawer from "./ChatDrawer";
@@ -70,6 +73,10 @@ export default function AnalysisFrame({ id, children }: { id: string; children: 
   const [reportError, setReportError] = useState<string | null>(null);
   /* Polling ended on a refusal the API will repeat (`pollFailure`). */
   const [pollStopped, setPollStopped] = useState(false);
+  /* What the answer that accepted the job said of its tools, on this first
+   * visit alone. */
+  const [missingTools] = useState(() => heldJobTools(id));
+  useEffect(() => forgetJobTools(id), [id]);
   const [enrichmentToast, setEnrichmentToast] = useState<string | null>(null);
   const refetchRef = useRef<(() => Promise<void>) | null>(null);
   const [subject, setSubject] = useState<EvidenceSubject | null>(null);
@@ -84,6 +91,7 @@ export default function AnalysisFrame({ id, children }: { id: string; children: 
   useEffect(() => {
     let cancelled = false;
     let failures = 0;
+    let reportFailures = 0;
 
     async function refetchReport(terminal = false) {
       if (cancelled) return;
@@ -99,7 +107,15 @@ export default function AnalysisFrame({ id, children }: { id: string; children: 
         // (`reportFetchError`).
         if (!cancelled) {
           const message = reportFetchError(err, terminal);
-          if (message) setReportError(message);
+          if (message || terminal) setReportError(message);
+          // The run has ended and nothing polls any more, so a failure the
+          // API may recover from is asked again here, as a failed poll is.
+          const failure = pollFailure(err);
+          if (terminal && failure.kind === "retry") {
+            const delay = pollDelay(reportFailures, failure.retryAfterMs);
+            reportFailures += 1;
+            setTimeout(() => { if (!cancelled) refetchReport(true); }, delay);
+          }
         }
       }
     }
@@ -164,7 +180,7 @@ export default function AnalysisFrame({ id, children }: { id: string; children: 
   /* What the frame itself needs from the feed: a report to refetch when
    * enrichment lands or when the run finishes, without waiting for the poll
    * to come back round. */
-  const lastEventCursor = useRef(0);
+  const handledEvents = useRef(new WeakSet<RunEvent>());
   /* Which enrichment is news.
    *
    * The store folds the whole recorded feed in one commit, so an
@@ -178,11 +194,11 @@ export default function AnalysisFrame({ id, children }: { id: string; children: 
    * timestamp becomes the watermark everything after it is read against. */
   const newestHeld = useRef<string | null>(null);
   useEffect(() => {
-    if (events.length <= lastEventCursor.current) return;
+    const fresh = takeNewEvents(handledEvents.current, events);
+    if (fresh.length === 0) return;
     const firstBatch = newestHeld.current === null;
     const watermark = newestHeld.current;
-    for (let i = lastEventCursor.current; i < events.length; i++) {
-      const e = events[i];
+    for (const e of fresh) {
       if (e.type !== "enrichment_complete" && e.type !== "completed") continue;
       refetchRef.current?.();
       if (e.type !== "enrichment_complete") continue;
@@ -194,8 +210,7 @@ export default function AnalysisFrame({ id, children }: { id: string; children: 
       setEnrichmentToast("Threat intel enrichment finished. Report refreshed.");
       setTimeout(() => setEnrichmentToast(null), 5000);
     }
-    for (let i = lastEventCursor.current; i < events.length; i++) {
-      const ts = events[i].ts;
+    for (const { ts } of fresh) {
       if (ts && (newestHeld.current === null || ts > newestHeld.current)) {
         newestHeld.current = ts;
       }
@@ -203,7 +218,6 @@ export default function AnalysisFrame({ id, children }: { id: string; children: 
     // A batch whose every event is unstamped still has to move the feed off
     // "nothing held yet", or the next batch would read as the first one.
     if (newestHeld.current === null) newestHeld.current = "";
-    lastEventCursor.current = events.length;
   }, [events]);
 
   /* Everything the store cannot learn from the feed alone: the roster a job
@@ -284,7 +298,7 @@ export default function AnalysisFrame({ id, children }: { id: string; children: 
   const failure = jobFailure(job?.status, job?.error_message);
   const pollBanner = pollNotice(apiError, apiAvailable, pollStopped);
 
-  const facts = headerFacts(report, job);
+  const facts = headerFacts(report, job, reportError);
   const ctx = useMemo<AnalysisCtx>(
     () => ({ jobId: id, job, report, loading, reportError, showEvidence, openChat: facts.askable ? openChat : null }),
     [id, job, report, loading, reportError, showEvidence, facts.askable, openChat],
@@ -330,6 +344,7 @@ export default function AnalysisFrame({ id, children }: { id: string; children: 
             jobId={id}
             job={job}
             report={report}
+            reportError={reportError}
             loading={loading}
             theme={theme}
             onTheme={setTheme}
@@ -377,6 +392,11 @@ export default function AnalysisFrame({ id, children }: { id: string; children: 
           {reportError && (
             <div role="alert" className="mb-4 p-2.5 text-xs text-status-red bg-status-red/10 border border-status-red/20 rounded">
               {reportError}
+            </div>
+          )}
+          {missingTools && (
+            <div role="status" className="mb-4 p-2.5 text-xs text-status-orange bg-status-orange/10 border border-status-orange/20 rounded">
+              {missingTools}
             </div>
           )}
           {enrichmentToast && (

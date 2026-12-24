@@ -575,6 +575,9 @@ class SampleOpener:
             if is_refusal(opened):
                 return opened
             name = _opened_name(opened, self.spec.name_field, key)
+            # Open on the server from here on, whatever its select or analysis
+            # answers and however this call ends: the teardown closes it.
+            self.notes.own(self.server, name)
             if self.spec.select_tool:
                 selected = await call(self.spec.select_tool, self._select_args(name))
                 refused = self._refused_after_open(name, opened, selected)
@@ -617,6 +620,9 @@ class SampleOpener:
             if is_refusal(opened):
                 return opened
             name = _opened_name(opened, self.spec.name_field, key)
+            # Open on the server from here on, whatever its select or analysis
+            # answers and however this call ends: the teardown closes it.
+            self.notes.own(self.server, name)
             if self.spec.select_tool:
                 selected = call(self.spec.select_tool, self._select_args(name))
                 refused = self._refused_after_open(name, opened, selected)

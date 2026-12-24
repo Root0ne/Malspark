@@ -76,6 +76,16 @@ function escaped(ch: string): string {
 }
 
 /**
+ * A name, a command line, a path or a URL the sample chose, as the console
+ * draws it: its control, separator, bidi and zero-width characters written as
+ * escapes, so what is read is what is there and in that order. Nothing else is
+ * changed or cut.
+ */
+export function writtenText(value: unknown): string {
+  return Array.from(String(value ?? ""), (ch) => (ch !== " " && UNPRINTABLE_RE.test(ch) ? escaped(ch) : ch)).join("");
+}
+
+/**
  * A further detonation's launch arguments as every surface writes them: the
  * report's `detonation_marks.launch_text`, character for character. On one
  * line, its control, separator and bidi characters written as escapes, ledger
@@ -85,7 +95,7 @@ function escaped(ch: string): string {
  * `LAUNCH_TEXT_CHARS` with the cut mark.
  */
 export function launchText(arguments_: unknown): string {
-  let text = Array.from(String(arguments_ ?? ""), (ch) => (ch !== " " && UNPRINTABLE_RE.test(ch) ? escaped(ch) : ch)).join("");
+  let text = writtenText(arguments_);
   text = text.replace(ENTRY_ID_JOIN_RE, (found) => `${found.slice(0, -1)}\\x5f`);
   if (text.includes("=")) {
     text = text.replace(RUN_STATE_MARKER_RE, (_all, rule: string, words: string, end: string) =>

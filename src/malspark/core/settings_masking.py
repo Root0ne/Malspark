@@ -671,6 +671,26 @@ def encoded_forms(value: str) -> frozenset[str]:
     return frozenset(form for form in forms if len(form) >= VALUE_FLOOR)
 
 
+def credential_forms(credential: str) -> frozenset[str]:
+    """``credential`` in every form a request may carry it, whatever its length.
+
+    Raw (a header, a JSON body), percent-encoded as a path or query character
+    run (``quote``, ``quote_plus``) and base64 (a basic-auth style header).
+    Empty for no credential.
+    """
+    if not credential:
+        return frozenset()
+    return frozenset(
+        {
+            credential,
+            quote(credential, safe=""),
+            quote_plus(credential),
+            quote(credential),
+            base64.b64encode(credential.encode()).decode(),
+        }
+    )
+
+
 # How deep the trie pattern may nest its groups: the regex compiler recurses
 # once per level, and a set nested deeper is read by :class:`_Automaton`.
 _MAX_NESTING = 150

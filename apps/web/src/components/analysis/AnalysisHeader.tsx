@@ -57,8 +57,16 @@ export interface HeaderFacts {
   askable: boolean;
 }
 
-/** What the header and the compact bar both say. */
-export function headerFacts(report: ReportDetailDTO | null, job: JobDTO | null): HeaderFacts {
+/**
+ * What the header and the compact bar both say. `reportError` is why the
+ * report could not be read: that one, and a job that never loaded, leave the
+ * verdict unknown, which is not a run that stored no report.
+ */
+export function headerFacts(
+  report: ReportDetailDTO | null,
+  job: JobDTO | null,
+  reportError: string | null = null,
+): HeaderFacts {
   const mr = report?.malware_report ?? null;
   const verdict = report?.verdict ?? mr?.verdict ?? null;
   return {
@@ -67,7 +75,9 @@ export function headerFacts(report: ReportDetailDTO | null, job: JobDTO | null):
       ? verdictLabel(verdict)
       : job && !jobFinished(job.status)
         ? "Analysis running"
-        : "No report stored",
+        : reportError || !job
+          ? "Report not loaded"
+          : "No report stored",
     /* The confidence the API publishes with the verdict. A verdict it
      * published without one (a fallback reading) is "not assessed", never the
      * structured report's own number. */
@@ -86,6 +96,7 @@ export default function AnalysisHeader({
   jobId,
   job,
   report,
+  reportError,
   loading,
   theme,
   onTheme,
@@ -94,6 +105,8 @@ export default function AnalysisHeader({
   jobId: string;
   job: JobDTO | null;
   report: ReportDetailDTO | null;
+  /** Why the report could not be read, when the read failed. */
+  reportError?: string | null;
   /** True until the job, and the report of a finished job, have been read. */
   loading: boolean;
   theme: UiTheme;
@@ -102,7 +115,7 @@ export default function AnalysisHeader({
   chat?: React.ReactNode;
 }) {
   const mr = report?.malware_report ?? null;
-  const facts = headerFacts(report, job);
+  const facts = headerFacts(report, job, reportError);
   const tone = verdictTone(facts.verdict);
   const [allTags, setAllTags] = useState(false);
   const [hashesOpen, setHashesOpen] = useState(false);
