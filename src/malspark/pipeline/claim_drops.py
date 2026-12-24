@@ -134,7 +134,9 @@ _REFERENCE_NUMBER = re.compile(
     r"(?i)(?:\b(?:claims?|rounds?|steps?|stages?|phases?|items?)\s*#?|#)\d+"
     r"(?:\s*(?:/|,|&|\+|and|to|-|–)\s*#?\d+)*"
 )
-_LIST_NUMBER = re.compile(r"(?m)^\s*\(?\d+[.)](?=\s)")
+# The blank run a line opens with is matched whether a list number follows it or
+# not, so a run of empty lines is read once and not from each of them.
+_LIST_NUMBER = re.compile(r"(?m)^\s*+(?P<number>\(?\d++[.)](?=\s))?+")
 # A number written in groups of three digits ("2,504", "1'048'576").
 _GROUPED_NUMBER = re.compile(r"(?<!\d)(?<!\d[,'’])\d{1,3}(?:[,'’]\d{3})++(?!\d)")
 
@@ -146,9 +148,14 @@ def _without_hex_and_ids(text: str) -> str:
     return re.sub(r"\bev_\d+\b", " ", text)
 
 
+def _without_list_numbers(text: str) -> str:
+    """``text`` with the list number each line opens with (``_LIST_NUMBER``) taken out."""
+    return _LIST_NUMBER.sub(lambda m: " " if m.group("number") else m.group(0), text)
+
+
 def _stated_decimals(text: str) -> set[str]:
     """The decimal numbers a claim states as values, references and list numbers aside."""
-    plain = _LIST_NUMBER.sub(" ", _REFERENCE_NUMBER.sub(" ", _without_hex_and_ids(text)))
+    plain = _without_list_numbers(_REFERENCE_NUMBER.sub(" ", _without_hex_and_ids(text)))
     return {str(int(n)) for n in _DECIMAL.findall(plain)}
 
 
