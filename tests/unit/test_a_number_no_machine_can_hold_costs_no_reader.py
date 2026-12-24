@@ -18,6 +18,7 @@ from malspark.analysis.directed_text import file_regions
 from malspark.analysis.sigma_layer import _stated_pid
 from malspark.extractors.network_extractor import corroboration_reason
 from malspark.llm.generation_rate import measured_generation, measured_prompt_read
+from malspark.llm.transient import retry_after
 from malspark.pipeline.evidence_summary import _as_confidence
 from malspark.pipeline.nodes import _overall_confidence
 from malspark.pipeline.outcome import stated_confidence as bundle_confidence
@@ -119,6 +120,33 @@ def test_an_alignment_score_out_of_range_is_no_score() -> None:
     claim = SimpleNamespace(claim="The sample persists.", alignment=None)
     _weak_alignment(claim, "T1547.001", lambda *_, **__: {"gate_score": LONG}, 0.5)
     assert claim.alignment == {"gate_score": 0.0, "candidates": []}
+
+
+@pytest.mark.parametrize("value", [LONG, "high", [0.4]], ids=["long", "word", "list"])
+def test_a_candidate_s_score_that_is_no_number_keeps_the_other_candidates(value: Any) -> None:
+    claim = SimpleNamespace(claim="The sample persists.", alignment=None)
+    answer = {
+        "gate_score": 0.2,
+        "candidates": [
+            {"technique_id": "T1053.005", "score_gate": value},
+            {"technique_id": "T1547.001", "score_gate": 0.7},
+        ],
+    }
+    _weak_alignment(claim, "T1547.001", lambda *_, **__: answer, 0.5)
+    assert claim.alignment == {
+        "gate_score": 0.2,
+        "candidates": [
+            {"technique_id": "T1053.005", "score_gate": 0.0},
+            {"technique_id": "T1547.001", "score_gate": 0.7},
+        ],
+    }
+
+
+@pytest.mark.parametrize("value", ["inf", "-inf", "1e999", "nan"])
+def test_a_wait_no_clock_can_hold_is_the_default(value: str) -> None:
+    refused = RuntimeError("429")
+    refused.response = SimpleNamespace(headers={"retry-after": value})  # type: ignore[attr-defined]
+    assert retry_after(refused, 7) == 7
 
 
 def test_a_claim_s_confidence_out_of_range_is_asked_about() -> None:

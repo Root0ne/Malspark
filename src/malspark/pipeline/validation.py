@@ -3551,6 +3551,14 @@ def _disagrees_with(candidate_id: str, tid: str, attck: Any) -> bool:
     return not (claimed and claimed & _tactics(candidate_id, attck))
 
 
+def _gate_figure(value: Any) -> float:
+    """A score the alignment gate wrote, ``0.0`` where it is no number."""
+    try:
+        return float(value or 0.0)
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+
+
 def _weak_alignment(
     claim: Any,
     tid: str,
@@ -3595,16 +3603,13 @@ def _weak_alignment(
     candidates: list[dict[str, Any]] = [
         {
             "technique_id": str(c.get("technique_id") or "").strip().upper(),
-            "score_gate": float(c.get("score_gate") or 0.0),
+            "score_gate": _gate_figure(c.get("score_gate")),
         }
         for c in answer.get("candidates") or []
         if isinstance(c, dict) and c.get("technique_id")
     ]
     candidates = [c for c in candidates if _within_scope(str(c["technique_id"]), attck, scope)]
-    try:
-        gate_score = float(answer.get("gate_score") or 0.0)
-    except (TypeError, ValueError, OverflowError):
-        gate_score = 0.0
+    gate_score = _gate_figure(answer.get("gate_score"))
     record = {"gate_score": round(gate_score, 4), "candidates": candidates}
     if hasattr(claim, "alignment"):
         claim.alignment = record
