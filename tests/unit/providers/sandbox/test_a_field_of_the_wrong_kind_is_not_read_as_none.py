@@ -110,6 +110,61 @@ class TestAPartOfATaskReport:
         assert {"network.dns", "network.tcp"} <= set(sandbox_network(document)["absent"])
 
 
+class TestAListOfTheOverview:
+    """The lists the overview fills, and the ``extracted`` rows a task adds to them."""
+
+    ROW = {"name": "row"}
+
+    def _read(self, overview: dict[str, Any], **task: Any) -> SandboxReport:
+        return required_reader("triage").read(
+            {"sample": {"id": "s"}, **overview},
+            provider="triage",
+            task_id="s",
+            task_reports={"behavioral1": task} if task else {},
+        )
+
+    @pytest.mark.parametrize("value", WRONG)
+    @pytest.mark.parametrize("part", ["signatures", "extracted"])
+    def test_another_kind_of_value_is_named(self, part: str, value: Any) -> None:
+        report = self._read({part: value})
+        assert [row["reason"] for row in report.unread] == [
+            f"{part} of the overview not read: the report holds another kind of value in its place"
+        ]
+        assert part in report.unavailable
+
+    @pytest.mark.parametrize("value", WRONG)
+    def test_so_is_a_task_s(self, value: Any) -> None:
+        report = self._read({"extracted": [self.ROW]}, extracted=value)
+        (record,) = report.unread
+        assert record["artefact"] == "extracted of behavioural task report behavioral1"
+        # The overview filled the list: what it holds is known.
+        assert report.extracted == [self.ROW]
+        assert "extracted" not in report.unavailable
+
+    @pytest.mark.parametrize("part", ["signatures", "extracted"])
+    def test_rows_that_are_no_object_are_counted(self, part: str) -> None:
+        report = self._read({part: [self.ROW, "x", 5]})
+        assert len(getattr(report, part)) == 1
+        assert [row["reason"] for row in report.unread] == [
+            f"{part} of the overview: 2 of 3 rows not read (not an object)"
+        ]
+        assert part not in report.unavailable
+
+    def test_a_list_with_no_row_read_is_unavailable(self) -> None:
+        report = self._read({}, extracted=["x"])
+        (record,) = report.unread
+        assert record["reason"] == (
+            "extracted of behavioural task report behavioral1: 1 of 1 rows not read (not an object)"
+        )
+        assert "extracted" in report.unavailable
+
+    @pytest.mark.parametrize("value", [None, []])
+    def test_one_that_holds_nothing_is_none(self, value: Any) -> None:
+        report = self._read({"signatures": value, "extracted": value}, extracted=value)
+        assert report.unread == []
+        assert not {"signatures", "extracted"} & set(report.unavailable)
+
+
 class TestOneFieldOfARow:
     @pytest.mark.parametrize("value", WRONG)
     def test_a_process_s_calls(self, value: Any) -> None:
