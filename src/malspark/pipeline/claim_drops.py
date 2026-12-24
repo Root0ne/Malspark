@@ -49,6 +49,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from malspark.analysis.stated_absence import stated_absences
 from malspark.analysis.technique_ids import TECHNIQUE_WORD_RE, is_technique_id
 from malspark.schemas.isr_models import revision_name
 
@@ -643,9 +644,11 @@ _WORD = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9_.\-']*[A-Za-z0-9])?")
 # Confidence is compared in steps of this size: two values in one step are the
 # same confidence, any other two a change.
 CONFIDENCE_STEP = 0.05
-# The key of one claim: values, entry ids, technique, negators, confidence
-# step, technical terms, and the content words in the order of :func:`words_as_said`.
+# The key of one claim: values, entry ids, those of them cited for an absence, technique,
+# negators, confidence step, technical terms, and the content words in the order of
+# :func:`words_as_said`.
 ClaimKey = tuple[
+    frozenset[str],
     frozenset[str],
     frozenset[str],
     str,
@@ -778,7 +781,8 @@ def claim_substance(isr: Any) -> Counter[ClaimKey]:
 
     A claim's key holds everything that changes what it claims:
     :func:`claim_values` (numbers, hex addresses, technique ids, quoted
-    values), the entry ids its evidence line cites, its technique, the
+    values), the entry ids its evidence line cites, those of them it cites for
+    what is not in them (``stated_absence``), its technique, the
     negators it writes ("not", "no", "never", "without", a word ending
     "n't"), its confidence in steps of :data:`CONFIDENCE_STEP`, and its
     technical terms (acronyms, identifiers, names holding a digit, folded:
@@ -799,12 +803,12 @@ def claim_substance(isr: Any) -> Counter[ClaimKey]:
     for claim in getattr(isr, "claims", None) or []:
         text = str(getattr(claim, "claim", "") or "")
         technique = str(getattr(claim, "technique_id", "") or "").strip()
+        evidence = str(getattr(claim, "evidence_ref", ""))
         keys[
             (
                 claim_values(text, technique),
-                frozenset(
-                    i.lower() for i in _EVIDENCE_ID.findall(str(getattr(claim, "evidence_ref", "")))
-                ),
+                frozenset(i.lower() for i in _EVIDENCE_ID.findall(evidence)),
+                stated_absences(evidence) or frozenset(),
                 technique,
                 _negators(text),
                 _confidence_step(claim),

@@ -59,6 +59,11 @@ def _opens_a_part(text: str, at: int) -> bool:
     return place < 0 or text[place] in _LABEL_FOLLOWS
 
 
+def opens_with_label(line: str) -> bool:
+    """Whether ``line`` begins with the label, marks and spaces before it aside."""
+    return _LABEL_RE.match(line.lstrip(" \t*_`")) is not None
+
+
 def _labels(text: str) -> list[tuple[int, int]]:
     """Where each ``NOT IN:`` label of an evidence line begins and ends."""
     found = list(_LABEL_RE.finditer(text))

@@ -87,7 +87,12 @@ from malspark.agents.tool_answer_clearing import (
 )
 from malspark.analysis.sandbox_sections import ITEM_ID_RE, item_index_of
 from malspark.analysis.slot_names import slot_names
-from malspark.analysis.stated_absence import NONE_CITED, ids_as_line, stated_absences
+from malspark.analysis.stated_absence import (
+    NONE_CITED,
+    ids_as_line,
+    opens_with_label,
+    stated_absences,
+)
 from malspark.analysis.technique_ids import ID_BODY, is_technique_id
 from malspark.core.config import get_settings
 from malspark.core.exceptions import AgentLoopCancelled, AnalystError, SampleNotOpened
@@ -2074,8 +2079,9 @@ def _before_prose(value: str) -> str:
 
     An EVIDENCE value no other field ends is the block's last field, and what
     an answer writes in a paragraph of its own after it is the answer's text,
-    not what the claim cites. A list, a table or a reference after a blank
-    line goes on with the evidence. Each line is read once.
+    not what the claim cites. A list, a table, a reference or the label of the
+    entries cited for an absence after a blank line goes on with the evidence.
+    Each line is read once.
     """
     lines = value.splitlines(keepends=True)
     written = after_blank = False
@@ -2083,7 +2089,7 @@ def _before_prose(value: str) -> str:
         if not line.strip():
             after_blank = written
             continue
-        if after_blank and not _EVIDENCE_GOES_ON_RE.match(line):
+        if after_blank and not (_EVIDENCE_GOES_ON_RE.match(line) or opens_with_label(line)):
             return "".join(lines[:index])
         written, after_blank = True, False
     return value
@@ -12682,8 +12688,12 @@ class BaseAnalyst(BudgetMeter, ABC):
         it, and each such replacement is logged by claim number. A kept claim whose sentence that block writes
         as it is (a technique claim of the same block) and every other kept
         claim follow the retry's claims, as before. A block two kept claims
-        write again is replaced by both, in the first answer's order.
+        write again is replaced by both, in the first answer's order. What the
+        block states of the entries it cites for an absence, the claim in its
+        place states too (``chunk_merger.with_evidence_of``).
         """
+        from malspark.analysis.chunk_merger import with_evidence_of
+
         kept = {id(claim) for claim in restored if id(claim) in answered_keep}
         indexes = claim_block_indexes(list(retried.claims))
         sentences: dict[int, set[str]] = {}
@@ -12706,7 +12716,8 @@ class BaseAnalyst(BudgetMeter, ABC):
                 out.append(claim)
             elif number not in done:
                 done.add(number)
-                out.extend(at[number])
+                states = stated_absences(claim.evidence_ref) is not None
+                out.extend(with_evidence_of(c, claim) if states else c for c in at[number])
         first_blocks = {
             id(c): i + 1
             for c, i in zip(

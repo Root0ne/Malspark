@@ -9,6 +9,8 @@ states nothing. Every id, name and sentence here is made up for the test.
 from __future__ import annotations
 
 import json
+import logging
+from types import SimpleNamespace
 
 import pytest
 
@@ -17,6 +19,7 @@ from malspark.agents.base_agent import (
     _FURTHER_TURN_FORMAT_WITHOUT_TECHNIQUES,
     _REVISION_ISR_FORMAT,
     _REVISION_ISR_FORMAT_WITHOUT_TECHNIQUES,
+    BaseAnalyst,
     evidence_ref_text,
     parse_structured_claims,
 )
@@ -27,9 +30,11 @@ from malspark.agents.prompt_fragments import (
     EVIDENCE_LINE_RULE,
 )
 from malspark.analysis.stated_absence import absences_of, stated_absences
+from malspark.pipeline.claim_drops import changed_anywhere, unchanged_in_substance
 from malspark.pipeline.evidence_summary import summarise
 from malspark.pipeline.validation import (
     ABSENCE_NOT_STATED_CODE,
+    RetryDrops,
     absence_not_stated_violations,
     asked_in_this_mode,
     corroboration,
@@ -323,3 +328,54 @@ class TestTheOpenCaseIsAsked:
         assert [v.code for v in asked] == [ABSENCE_NOT_STATED_CODE]
         assert asked[0].question_only
         assert asked_in_this_mode(asked) == []
+
+
+def test_a_label_after_a_blank_line_goes_on_with_the_evidence() -> None:
+    (claim,) = parse_structured_claims(
+        "CLAIM: The sample sets a Run key.\nCONFIDENCE: 0.6\nTECHNIQUE: T1547.001\n"
+        "EVIDENCE: string at 0x4010 [ev_0002]\n\nNOT IN: [ev_0003]\n\nThat is all I found."
+    )
+
+    assert stated_absences(claim.evidence_ref) == {"ev_0003"}
+    assert "That is all" not in claim.evidence_ref
+
+
+def test_a_revision_that_cites_an_entry_for_an_absence_now_is_a_change() -> None:
+    said = "The sample sets a Run key."
+    before = _isr(said, "[ev_0002], [ev_0003]")
+    after = _isr(said, "[ev_0002]; NOT IN: [ev_0003]")
+
+    assert changed_anywhere(before, after)
+    assert not unchanged_in_substance(before, after)
+    assert unchanged_in_substance(after, _isr(said, "[ev_0002] NOT IN: [ev_0003]"))
+
+
+@pytest.mark.parametrize(
+    ("written", "kept_line"),
+    [
+        ("[ev_0002]; NOT IN: [ev_0003]", "[ev_0002]; NOT IN: [ev_0003]"),
+        ("[ev_0002]; NOT IN: NONE", "string [ev_0002], [ev_0003]; NOT IN: NONE"),
+        ("[ev_0002]", "string [ev_0002], [ev_0003]"),
+    ],
+)
+def test_a_kept_claim_takes_over_what_its_block_states_of_its_entries(
+    written: str, kept_line: str
+) -> None:
+    first = _isr(
+        "The sample writes the value Updater under the Run key at every single start.",
+        "string [ev_0002], [ev_0003]",
+    )
+    retried = _isr("The sample writes a value under the Run key at every single start.", written)
+    kept = first.claims[0]
+
+    (claim,) = BaseAnalyst._with_restored_claims(
+        SimpleNamespace(name="static", logger=logging.getLogger(__name__)),  # type: ignore[arg-type]
+        first,
+        retried,
+        [kept],
+        RetryDrops(claims=((kept, ("Updater",)),), findings=()),
+        {id(kept)},
+    )
+
+    assert claim.claim == kept.claim
+    assert claim.evidence_ref == kept_line

@@ -5,7 +5,10 @@ Every sentence here is made up for the test.
 
 from __future__ import annotations
 
+import pytest
+
 from malspark.analysis.chunk_merger import merge_chunk_isrs
+from malspark.analysis.stated_absence import stated_absences
 from malspark.schemas.isr_models import AgentISR, ClaimEvidence
 
 
@@ -64,3 +67,62 @@ def test_one_sentence_under_two_techniques_is_two_claims() -> None:
     )
 
     assert {c.technique_id for c in merged.claims} == {"T1027", "T1140"}
+
+
+@pytest.mark.parametrize(
+    ("kept", "other", "joined", "absent"),
+    [
+        (
+            "[ev_0001]",
+            "[ev_0002] NOT IN: [ev_0003]",
+            "[ev_0001], [ev_0002]; NOT IN: [ev_0003]",
+            {"ev_0003"},
+        ),
+        ("", "NOT IN: [ev_0003]", "NOT IN: [ev_0003]", {"ev_0003"}),
+        ("[ev_0001]", "[ev_0001]; NOT IN: none", "[ev_0001]; NOT IN: NONE", set()),
+        # What is added after a label is out from under it, or under one of its own.
+        (
+            "[ev_0001]; NOT IN: [ev_0003]",
+            "[ev_0002]; NOT IN: [ev_0004]",
+            "[ev_0001]; NOT IN: [ev_0003]; also [ev_0002]; NOT IN: [ev_0004]",
+            {"ev_0003", "ev_0004"},
+        ),
+        (
+            "[ev_0001]; NOT IN: [ev_0003]",
+            "[ev_0002]",
+            "[ev_0001]; NOT IN: [ev_0003]; also [ev_0002]",
+            {"ev_0003"},
+        ),
+        ("strings; NOT IN:", "[ev_0002]", "strings; NOT IN:; also [ev_0002]", None),
+        # A line that states nothing takes back nothing the other states.
+        (
+            "[ev_0001]; NOT IN: [ev_0003]",
+            "[ev_0003]",
+            "[ev_0001]; NOT IN: [ev_0003]",
+            {"ev_0003"},
+        ),
+        (
+            "[ev_0001], [ev_0003]",
+            "[ev_0002]; NOT IN: [ev_0003]",
+            "[ev_0002]; NOT IN: [ev_0003]; also [ev_0001]",
+            {"ev_0003"},
+        ),
+        # One that states of its own ids and cites the entry for what is there does.
+        (
+            "[ev_0001]; NOT IN: [ev_0003]",
+            "[ev_0003]; NOT IN: [ev_0004]",
+            "[ev_0001]; NOT IN: [ev_0003]; also [ev_0003]; NOT IN: [ev_0004]",
+            {"ev_0004"},
+        ),
+    ],
+)
+def test_an_entry_cited_for_an_absence_stays_cited_for_it(
+    kept: str, other: str, joined: str, absent: set[str] | None
+) -> None:
+    first = _claim("The strings are encoded.", kept, confidence=0.9)
+    second = _claim("The strings are encoded.", other, confidence=0.6)
+
+    (claim,) = merge_chunk_isrs([_isr(first), _isr(second)]).claims
+
+    assert claim.evidence_ref == joined
+    assert stated_absences(joined) == absent

@@ -41,6 +41,12 @@ from collections.abc import Iterable
 from pydantic import BaseModel
 
 from malspark.analysis.sandbox_sections import ITEM_ID_RE
+from malspark.analysis.stated_absence import (
+    NONE_CITED,
+    NOT_IN_LABEL,
+    ids_as_line,
+    stated_absences,
+)
 from malspark.core.logger import logger
 from malspark.schemas.evidence import ENTRY_ID_RE
 from malspark.schemas.isr_models import AgentISR, ClaimEvidence
@@ -64,17 +70,39 @@ def _ids(text: str) -> dict[str, None]:
     return dict.fromkeys(i.lower() for i in found)
 
 
-def _with_evidence_of(kept: ClaimEvidence, other: ClaimEvidence) -> ClaimEvidence:
-    """``kept`` citing also the ids ``other``, the same claim from another part, cites.
+def with_evidence_of(kept: ClaimEvidence, other: ClaimEvidence) -> ClaimEvidence:
+    """``kept`` citing also the ids ``other``, the same claim written elsewhere, cites.
 
-    ``kept`` itself where ``other`` cites no more.
+    An id either cites for what is not in it (``stated_absence``) stays cited so,
+    unless the other states of its own citations and cites it for what is there.
+    Where only ``other`` says so of an id ``kept`` cites too, its evidence line
+    stands in place of ``kept``'s, with the ids it lacks. ``kept`` itself where
+    ``other`` adds nothing.
     """
-    there = _ids(kept.evidence_ref)
-    more = [i for i in _ids(other.evidence_ref) if i not in there]
-    if not more:
-        return kept
-    line = ", ".join(p for p in (kept.evidence_ref.rstrip(" ;,"), *(f"[{i}]" for i in more)) if p)
-    return kept.model_copy(update={"evidence_ref": line})
+    line, joined = kept.evidence_ref, other.evidence_ref
+    said, others = stated_absences(line), stated_absences(joined)
+    if said is None and others and not others.isdisjoint(_ids(line)):
+        line, joined, said, others = joined, line, others, None
+    written, cited = _ids(line), _ids(joined)
+    if others is None:
+        # A line that states nothing takes back nothing the other states.
+        more = [i for i in cited if i not in written]
+        missing: list[str] = []
+    else:
+        there = written.keys() - (said or frozenset())
+        more = [i for i in cited if i not in others and i not in there]
+        missing = [i for i in cited if i in others and i not in written]
+        if said is None and not others:
+            missing = [NONE_CITED]
+    if more or missing:
+        line = line.rstrip(" ;,")
+        if said is None and NOT_IN_LABEL not in line.upper():
+            line = ", ".join(p for p in (line, *(f"[{i}]" for i in more)) if p)
+            line = "; ".join(p for p in (line, ids_as_line((), missing)) if p)
+        else:
+            # "also" ends what the label before it governs.
+            line = f"{line}; {'also ' if more else ''}{ids_as_line(more, missing)}"
+    return kept if line == kept.evidence_ref else kept.model_copy(update={"evidence_ref": line})
 
 
 def _once[M: BaseModel](items: Iterable[M]) -> list[M]:
@@ -133,9 +161,9 @@ def merge_chunk_isrs(chunk_isrs: list[AgentISR]) -> AgentISR:
             if existing is None:
                 best[key] = claim
             elif _ranks_above(claim, existing):
-                best[key] = _with_evidence_of(claim, existing)
+                best[key] = with_evidence_of(claim, existing)
             else:
-                best[key] = _with_evidence_of(existing, claim)
+                best[key] = with_evidence_of(existing, claim)
 
     # ------------------------------------------------------------------
     # Step 2: Order

@@ -1,6 +1,6 @@
 ### Added
 
-- **An analyst can say that it cites an entry for what is not in it.** The ids right after `NOT IN:` on a claim's EVIDENCE line, or in a finding's optional `not_in_ids`, are cited to say that something is not there. They are never counted as support for the claim's technique, whatever the claim's words are, and the report's Evidence column marks them "not in:". `NONE` says that no entry is cited so. A claim that says neither is read as before; where its words leave the question open and its analyst is asked something else anyway, it is also asked whether its one observation of a run shows the technique (`isr.absence_not_stated`).
+- **An analyst can say that it cites an entry for what is not in it.** The ids right after `NOT IN:` on a claim's EVIDENCE line, or in a finding's optional `not_in_ids`, are cited to say that something is not there. They are never counted as support for the claim's technique, whatever the claim's words are, and the report's Evidence column marks them "not in:". `NONE` says that no entry is cited so. The statement is kept where two parts of an answer, or an answer and its correction, are joined. A claim that says neither is read as before; where its words leave the question open and its analyst is asked something else anyway, it is also asked whether its one observation of a run shows the technique (`isr.absence_not_stated`).
 
 ### Fixed
 
