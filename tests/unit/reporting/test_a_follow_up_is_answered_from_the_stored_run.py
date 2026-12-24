@@ -47,7 +47,7 @@ from malspark.reporting.question_round import (
 )
 from malspark.schemas.evidence import LedgerEntry
 from malspark.schemas.isr_models import AgentISR, OpenQuestion
-from tests.linear_cost import assert_scales
+from tests.linear_cost import assert_scales, repeated
 from tests.unit.reporting._report_inventory import stored_runs
 
 OPEN = OpenQuestion(
@@ -307,13 +307,18 @@ class TestTheRound:
     def test_the_stored_prose_is_read_in_linear_time(self) -> None:
         from malspark.reporting.follow_up import _ids_cited
 
-        for opening, size in (
-            ("[", 400_000),
-            ("[net:", 60_000),
-            ("ev_1", 2_000_000),
-            ("net:1 [", 60_000),
+        for opening, size, times in (
+            ("[", 2_000_000, 1),
+            ("[net:", 600_000, 1),
+            # A text this quick to read is read several times rather than grown past memory.
+            ("ev_1", 2_000_000, 10),
+            ("net:1 [", 400_000, 1),
         ):
-            assert_scales(lambda n, unit=opening: unit * n, size, _ids_cited)
+            assert_scales(
+                lambda n, unit=opening: unit * n,
+                size,
+                lambda text, times=times: repeated(lambda: _ids_cited(text), times)(),
+            )
 
     @pytest.mark.asyncio
     async def test_an_open_question_is_never_a_limited_negative(self) -> None:
