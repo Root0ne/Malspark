@@ -4546,7 +4546,7 @@ def _escaped_sample(escaped: str) -> str:
 def _n(value: Any) -> str:
     try:
         return f"{int(value):,}"
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return str(value)
 
 

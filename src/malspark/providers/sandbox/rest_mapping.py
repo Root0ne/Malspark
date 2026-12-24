@@ -680,6 +680,11 @@ def _unread_records(stats: dict[str, ChannelStats], unplaced: int) -> list[dict[
                 f"{'row' if stat.refused == 1 else 'rows'} and none holds the fields the "
                 "channel needs"
             )
+        elif stat.refused:
+            said = (
+                f"sandbox channel {channel} read in part: {stat.refused} of {stat.matched} rows "
+                "were not read, as they do not hold the fields the channel needs"
+            )
         else:
             continue
         records.append(
@@ -828,7 +833,7 @@ def apply_mapping(
         ids_alerts=open_places.get("ids_alerts", []),
         unread=_unread_records(stats, unplaced),
     )
-    if unplaced or stats["calls"].truncated:
+    if unplaced or stats["calls"].truncated or stats["calls"].refused:
         # A count of the calls read is then a floor, and says so where it is shown.
         report.extras[CALLS_NOT_COUNTED_KEY] = True
     return MappingResult(report=report, stats=stats)

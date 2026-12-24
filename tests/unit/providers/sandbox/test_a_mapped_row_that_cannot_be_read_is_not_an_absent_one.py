@@ -7,11 +7,13 @@ counted. A channel whose matched rows were all refused is not read.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from malspark.core.config import RestMappingConfig
+from malspark.pipeline.nodes import artefact_fetch_reasons
 from malspark.providers.sandbox.rest_mapping import MappingResult, apply_mapping, compile_mapping
 from malspark.providers.sandbox_tools import sandbox_api_calls
 from malspark.schemas.sandbox_document import CALLS_NOT_COUNTED_KEY, sandbox_document
@@ -102,3 +104,26 @@ class TestAChannelWhoseRowsWereAllRefused:
     def test_a_channel_read_in_part_is_read(self) -> None:
         result = _mapped({"d": [{"query": "a.test"}, {"request": "b.test"}]}, dns="$.d[*]")
         assert "dns" not in result.report.unavailable
+        assert [row["reason"] for row in result.report.unread] == [
+            "sandbox channel dns read in part: 1 of 2 rows were not read, as they do not hold "
+            "the fields the channel needs"
+        ]
+
+    def test_the_rows_a_sandbox_left_empty_are_not_counted_as_unread(self) -> None:
+        result = _mapped({"d": [None, {"request": "b.test"}]}, dns="$.d[*]")
+        assert result.report.unread == []
+
+    def test_the_run_states_the_part_that_was_not_read(self) -> None:
+        rows = [{"pid": 4, "name": "a.exe"}, "x", "y", "z"]
+        report = _mapped({"p": rows}, processes="$.p[*]").report
+        (reason,) = artefact_fetch_reasons(SimpleNamespace(artefact_fetch_failures=report.unread))
+        assert "channel processes read in part: 3 of 4 rows were not read" in reason
+
+    def test_counts_of_calls_read_in_part_are_a_floor(self) -> None:
+        calls = [{"pid": 4, "api": "X"}, "unreadable"]
+        result = _mapped(
+            {"p": [{"pid": 4, "name": "a.exe"}], "c": calls}, processes="$.p[*]", calls="$.c[*]"
+        )
+        assert "api_calls" not in result.report.unavailable
+        document = sandbox_document(result.report)
+        assert "at least" in sandbox_api_calls(document)["counts_statement"]

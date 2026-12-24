@@ -1,0 +1,143 @@
+"""A field or part a sandbox wrote as another kind of value is not read, and is said so.
+
+One such value costs no other field, row or view, and never reads as zero or
+as an empty list. A key that is not there, or that holds nothing, stays what it
+is: the sandbox wrote none.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import pytest
+
+from malspark.providers.sandbox.readers import required_reader
+from malspark.providers.sandbox_tools import (
+    sandbox_api_calls,
+    sandbox_dropped_files,
+    sandbox_mutexes,
+    sandbox_network,
+    sandbox_processes,
+    sandbox_registry_ops,
+    sandbox_services_and_tasks,
+    sandbox_signatures,
+)
+from malspark.schemas.sandbox_document import sandbox_document
+from malspark.schemas.sandbox_report import SandboxReport
+
+WRONG = [5, True, "x", {"a": 1}, json.loads("1e999")]
+TASK = {
+    "processes": [{"procid": 1, "pid": 84, "image": "a.exe"}],
+    "dumped": [{"name": "b.bin"}],
+    "network": {
+        "flows": [{"id": 1, "proto": "tcp", "dst": "192.0.2.7:443"}],
+        "requests": [{"flow": 1, "domain_req": {"questions": [{"name": "c2.example.net"}]}}],
+    },
+}
+
+
+def _read(task: dict[str, Any], unread: tuple[dict[str, str], ...] = ()) -> SandboxReport:
+    return required_reader("triage").read(
+        {"sample": {"id": "s"}},
+        provider="triage",
+        task_id="s",
+        task_reports={"behavioral1": task},
+        unread=list(unread),
+    )
+
+
+def _with(part: str, value: Any) -> dict[str, Any]:
+    if part in ("flows", "requests"):
+        return {**TASK, "network": {**TASK["network"], part: value}}  # type: ignore[dict-item]
+    return {**TASK, part: value}
+
+
+class TestAPartOfATaskReport:
+    @pytest.mark.parametrize("value", WRONG)
+    @pytest.mark.parametrize(
+        ("part", "missing"),
+        [
+            ("processes", {"processes"}),
+            ("dumped", {"dropped_files"}),
+            ("flows", {"tcp", "udp", "hosts"}),
+            ("requests", {"dns", "domains", "http"}),
+            ("network", {"tcp", "udp", "hosts", "dns", "domains", "http"}),
+        ],
+    )
+    def test_it_is_named_and_what_only_it_fills_is_unavailable(
+        self, part: str, missing: set[str], value: Any
+    ) -> None:
+        if part == "network" and isinstance(value, dict):
+            value = []  # a mapping is what a network block is
+        whole, report = _read(TASK), _read(_with(part, value))
+        assert whole.unread == []
+        assert set(report.unavailable) - set(whole.unavailable) == missing
+        (record,) = report.unread
+        assert record["artefact"] == f"{part} of behavioural task report behavioral1"
+        assert record["reason"].startswith(record["artefact"] + " not read")
+
+    @pytest.mark.parametrize("value", [None, [], "absent"])
+    def test_a_part_that_holds_nothing_is_none(self, value: Any) -> None:
+        task = {k: v for k, v in TASK.items() if k != "dumped"}
+        report = _read(task if value == "absent" else {**task, "dumped": value})
+        assert report.unread == []
+        assert "dropped_files" not in report.unavailable
+
+    def test_a_list_another_task_filled_is_not_unavailable(self) -> None:
+        report = required_reader("triage").read(
+            {"sample": {"id": "s"}},
+            provider="triage",
+            task_id="s",
+            task_reports={"behavioral1": TASK, "behavioral2": {"processes": 5}},
+        )
+        assert "processes" not in report.unavailable
+        assert len(report.unread) == 1
+
+    def test_it_stands_beside_a_task_that_was_not_fetched(self) -> None:
+        lost = {"artefact": "a", "reason": "a not fetched (HTTP 502)", "statement": "a"}
+        report = _read(_with("processes", 5), (lost,))
+        assert [row["reason"] for row in report.unread][-1] == lost["reason"]
+        assert len(report.unread) == 2
+        assert len(report.unavailable) == len(set(report.unavailable))
+
+    def test_the_views_say_the_part_is_not_known(self) -> None:
+        document = sandbox_document(_read({"processes": 5, "dumped": "x", "network": 1}))
+        assert sandbox_processes(document)["absent"] == ["processes"]
+        assert sandbox_dropped_files(document)["absent"] == ["dropped_files"]
+        assert {"network.dns", "network.tcp"} <= set(sandbox_network(document)["absent"])
+
+
+class TestOneFieldOfARow:
+    @pytest.mark.parametrize("value", WRONG)
+    def test_a_process_s_calls(self, value: Any) -> None:
+        report = {"behavior": {"processes": [{"pid": 84, "name": "a.exe", "calls": value}]}}
+        (row,) = sandbox_processes(report)["processes"]
+        assert (row["pid"], row["name"], row["absent"]) == (84, "a.exe", ["calls"])
+        assert "call_count" not in row
+
+    def test_a_process_with_no_calls_has_none(self) -> None:
+        report = {"behavior": {"processes": [{"pid": 84}, {"pid": 85, "calls": None}]}}
+        for row in sandbox_processes(report)["processes"]:
+            assert row["call_count"] == 0 and "absent" not in row
+
+    @pytest.mark.parametrize("value", WRONG)
+    @pytest.mark.parametrize(
+        "view",
+        [sandbox_api_calls, sandbox_registry_ops, sandbox_mutexes, sandbox_services_and_tasks],
+    )
+    def test_the_other_processes_calls_are_read(self, view: Any, value: Any) -> None:
+        made = {"api": "NtCreateMutant", "arguments": {"MutexName": "m"}}
+        processes = [{"pid": 84, "calls": value}, {"pid": 85, "calls": [made]}]
+        answer = view({"behavior": {"processes": processes}})
+        assert "absent" not in answer and "error" not in answer
+        if view is sandbox_api_calls:
+            assert [row["api"] for row in answer["apis"]] == ["NtCreateMutant"]
+
+    @pytest.mark.parametrize("value", WRONG)
+    def test_a_signature_s_references(self, value: Any) -> None:
+        listed = [{"name": "s", "references": value}, {"name": "t", "references": ["r"]}]
+        first, second = sandbox_signatures({"signatures": listed})["signatures"]
+        assert (first["name"], first["absent"]) == ("s", ["references"])
+        assert "references" not in first
+        assert second["references"] == ["r"] and "absent" not in second

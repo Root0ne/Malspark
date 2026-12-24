@@ -105,7 +105,7 @@ def _page(rows: Sequence[Any], offset: Any = 0, limit: Any = 0) -> tuple[list[An
 def _count(value: Any) -> int:
     try:
         return int(value or 0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0
 
 
@@ -406,6 +406,17 @@ def _submitted(report: dict[str, Any]) -> tuple[str, str]:
     return name, sha256
 
 
+def _calls_of(proc: Mapping[str, Any]) -> list[Any]:
+    """A process's own calls; none where the report holds something else in their place."""
+    calls = proc.get("calls")
+    return calls if isinstance(calls, list) else []
+
+
+def _not_a_list(value: Any) -> bool:
+    """Whether a field that holds a list holds something else: what it says is not known."""
+    return value is not None and not isinstance(value, list)
+
+
 def _process_row(proc: dict[str, Any], launched: bool) -> dict[str, Any]:
     """One process's row of the view; ``launched``: a generated launcher's run."""
     row = {
@@ -414,8 +425,12 @@ def _process_row(proc: dict[str, Any], launched: bool) -> dict[str, Any]:
         "name": proc.get("process_name") or proc.get("name") or "",
         "command_line": proc.get("command_line") or proc.get("cmd") or "",
         "first_seen": proc.get("first_seen"),
-        "call_count": len(proc.get("calls") or []),
+        "call_count": len(_calls_of(proc)),
     }
+    if _not_a_list(proc.get("calls")):
+        # No count: a zero would say the process made none.
+        del row["call_count"]
+        row["absent"] = ["calls"]
     # The sandbox's own mark that the process is the sample's, where the
     # record carries one: one of the two lineage facts. Where the run
     # submitted a generated launcher, the lineage the launch record gives
@@ -1164,8 +1179,12 @@ def sandbox_signatures(
                 "description": sig.get("description") or "",
                 "severity": sig.get("severity"),
                 "confidence": sig.get("confidence"),
-                "references": list(sig.get("references") or [])[:5],
             }
+            references = sig.get("references")
+            if _not_a_list(references):
+                row["absent"] = ["references"]
+            else:
+                row["references"] = list(references or [])[:5]
             # The technique ids the sandbox itself tags the signature with, as
             # its report declares them, under the key the tool's declaration
             # reads technique ids from (``technique_ids``). Left out where the
@@ -1413,7 +1432,7 @@ def _calls(report: dict[str, Any]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for proc in _list_at(report, "processes") or []:
         if isinstance(proc, dict):
-            out.extend(row for row in (proc.get("calls") or []) if isinstance(row, dict))
+            out.extend(row for row in _calls_of(proc) if isinstance(row, dict))
     return out
 
 
@@ -1580,7 +1599,7 @@ def _calls_by_process(report: dict[str, Any]) -> list[tuple[str, dict[str, Any]]
     for proc in _list_at(report, "processes") or []:
         if isinstance(proc, dict):
             pid = str(proc.get("pid") or "")
-            out.extend((pid, row) for row in (proc.get("calls") or []) if isinstance(row, dict))
+            out.extend((pid, row) for row in _calls_of(proc) if isinstance(row, dict))
     return out
 
 
@@ -1602,7 +1621,7 @@ def _calls_by_holder(report: dict[str, Any]) -> list[tuple[str, str | None, dict
         (_pid_text(proc), str(proc.get("process_name") or proc.get("name") or ""), row)
         for proc in _list_at(report, "processes") or []
         if isinstance(proc, dict)
-        for row in proc.get("calls") or []
+        for row in _calls_of(proc)
         if isinstance(row, dict)
     ]
     if nested:
@@ -1631,7 +1650,7 @@ def _stated_counts(report: dict[str, Any]) -> dict[tuple[str, str], int]:
         for api, count in stats.items() if isinstance(stats, dict) else ():
             try:
                 stated[(str(pid), str(api))] = int(count)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 continue
     return stated
 
@@ -1670,7 +1689,7 @@ def _api_counts(
                 pids.setdefault(called.lower(), set()).add(own_pid.lower())
                 spelt.setdefault(called.lower(), called)
             if called and own_pid in no_pid:
-                rows = [row for row in proc.get("calls") or [] if isinstance(row, dict)]
+                rows = [row for row in _calls_of(proc) if isinstance(row, dict)]
                 nameless.update({str(row.get("api") or "") for row in rows})
 
     def label(pid: str) -> str:

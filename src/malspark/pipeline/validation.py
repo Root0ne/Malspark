@@ -1495,7 +1495,7 @@ def validate_isr(
         confidence: Any = getattr(claim, "confidence", None)
         try:
             numeric: float | None = float(confidence)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             numeric = None
         if first_of_block and (numeric is None or not (0.0 <= numeric <= 1.0)):
             violations.append(
@@ -3603,7 +3603,7 @@ def _weak_alignment(
     candidates = [c for c in candidates if _within_scope(str(c["technique_id"]), attck, scope)]
     try:
         gate_score = float(answer.get("gate_score") or 0.0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         gate_score = 0.0
     record = {"gate_score": round(gate_score, 4), "candidates": candidates}
     if hasattr(claim, "alignment"):

@@ -202,6 +202,14 @@ def _safe_path_component(value: str) -> str:
     return cleaned or uuid.uuid4().hex
 
 
+def task_report_name(task: str) -> str:
+    """A behavioural task's report as a sentence of the platform's names it.
+
+    The task's name is the sandbox's text, so it is cleaned and bounded.
+    """
+    return f"behavioural task report {_safe_path_component(task)[:_TASK_NAME_SHOWN]}"
+
+
 def url_path_segment(task_id: str) -> str:
     """A task id as one URL path segment: percent-encoded, never rewritten.
 
@@ -1312,8 +1320,7 @@ class TriageSandboxProvider(SandboxProvider):
 
         return with_fetch_retries(
             once,
-            # The name is the sandbox's text, in a sentence of the platform's.
-            artefact=f"behavioural task report {_safe_path_component(name)[:_TASK_NAME_SHOWN]}",
+            artefact=task_report_name(name),
             what=f"Triage sample {sample_id}",
             sleep=self._sleep,
             interval=float(self._cfg.poll_interval_seconds),

@@ -1494,7 +1494,7 @@ def file_regions(header: Mapping[str, Any] | None) -> tuple[list[Region], int]:
         try:
             start = int(section.get("raw_offset") or 0)
             size = int(section.get("raw_size") or 0)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             unplaced += 1
             continue
         if size <= 0:
@@ -1509,13 +1509,13 @@ def file_regions(header: Mapping[str, Any] | None) -> tuple[list[Region], int]:
         try:
             start = int(table.get("offset") or 0)
             regions.append(Region("certificate table", start, start + int(table.get("size") or 0)))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             unplaced += 1
     overlay = header.get("overlay")
     if isinstance(overlay, Mapping) and overlay.get("present"):
         try:
             regions.append(Region("overlay", int(overlay.get("offset") or 0), None))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             unplaced += 1
     return regions, unplaced
 

@@ -921,7 +921,7 @@ def corroboration_reason(source: Any, reputation: Any, fqdn: Any = "") -> str | 
             try:
                 if int(reputation.get(key) or 0) > 0:
                     return "a reputation provider has a record of it"
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 continue
     return None
 

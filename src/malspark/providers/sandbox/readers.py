@@ -648,14 +648,12 @@ class TriageReportReader(ReportReader):
         from malspark.schemas.sandbox_report import (
             TRIAGE_NORMALISER_FILLS,
             TRIAGE_OVERVIEW_FILLS,
-            report_fills,
+            name_unavailable,
         )
 
-        report.unread = unread
+        report.unread = [*report.unread, *unread]
         if unread:
-            empty = TRIAGE_NORMALISER_FILLS - TRIAGE_OVERVIEW_FILLS - report_fills(report)
-            named = {name.rsplit(".", 1)[-1] for name in empty} - {"channels"}
-            report.unavailable = [*report.unavailable, *sorted(named)]
+            name_unavailable(report, TRIAGE_NORMALISER_FILLS - TRIAGE_OVERVIEW_FILLS - {"channels"})
 
     def reading(self, read_from: str = "", provider: str = "") -> Reading:
         from malspark.schemas.sandbox_report import (

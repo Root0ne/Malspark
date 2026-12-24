@@ -97,7 +97,7 @@ def measured_prompt_read(message: Any) -> tuple[int, float, str] | None:
             n, ms = timings.get("prompt_n"), timings.get("prompt_ms")
             if n and ms and int(n) > 0 and float(ms) > 0:
                 return int(n), float(ms) / 1000.0, LLAMA_CPP_PROMPT_SOURCE
-    except (TypeError, ValueError, AttributeError):
+    except (TypeError, ValueError, OverflowError, AttributeError):
         return None
     return None
 
@@ -132,7 +132,7 @@ def measured_generation(
         # never a call cut short.
         if out > 0 and wall_seconds > 0:
             return out, float(wall_seconds), WALL_CLOCK_SOURCE
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return None
 

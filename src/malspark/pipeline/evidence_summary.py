@@ -345,7 +345,7 @@ def catalogue_associations(ledger: Sequence[Any] | None) -> dict[str, list[str]]
 def _as_confidence(value: Any) -> float | None:
     try:
         return float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
 
 

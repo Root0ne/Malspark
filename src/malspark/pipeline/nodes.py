@@ -1344,7 +1344,7 @@ def _overall_confidence(assessment: Any, *, judged: bool = True) -> float | None
         return None
     try:
         return float(declared)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         logger.warning("report_node: the judge's confidence %r is not a number.", declared)
         return None
 
