@@ -33,6 +33,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from functools import cache, cached_property, lru_cache, partial, wraps
+from itertools import accumulate
 from typing import Annotated, Any, Union, get_args, get_origin
 
 from pydantic import ValidationError
@@ -1004,8 +1005,49 @@ _ABSENCE_SENTENCE_END_RE = re.compile(
 _ABSENCE_BRACKET_RE = re.compile(r"\([^()\n]*+\)")
 # The end right behind the statement: one mark and white space, whatever opens the next
 # sentence (a citation, a list mark, a code name) but a bare number or a word in small
-# letters, since the statement's tail may end on an abbreviation ("by approx. half").
-_ABSENCE_ENDS_HERE_RE = re.compile(r"[)\]\"'’”]*+[.!?]\s++(?!(?:\d++|[^\W\d_A-Z]++)\b)")
+# letters, since the statement's tail may end on an abbreviation ("by approx. half"), or
+# another mark with white space behind it (". . ."). It counts only where the mark stands
+# in no closed pair of brackets or double quotes on its line (:func:`_closed_pairs`).
+_ABSENCE_ENDS_HERE_RE = re.compile(
+    r"[)\]\"'’”]*+(?P<mark>[.!?])\s++(?!(?:\d++|[^\W\d_A-Z]++)\b|[.!?]++(?!\S))"
+)
+_PAIR_MARK_RE = re.compile(r"[()\[\]\"“”\n]")
+_PAIR_CLOSINGS = {"(": ")", "[": "]", "“": "”"}
+
+
+def _closed_pairs(text: str) -> list[tuple[int, int]]:
+    """The first and last position of each pair of brackets or double quotes closed on
+    its line, sorted, read in one pass.
+
+    Straight quotes pair in turn. An odd quote on a line may pair wrongly: there all from
+    the first quote to the last counts as one pair, so a statement between them is read
+    as if no mark ended it, which asks one question too many and not one too few.
+    """
+    pairs: list[tuple[int, int]] = []
+    opened: dict[str, list[int]] = {closing: [] for closing in _PAIR_CLOSINGS.values()}
+    straight: list[int] = []
+
+    def end_line() -> None:
+        if len(straight) % 2:
+            pairs.append((straight[0], straight[-1]))
+        else:
+            pairs.extend(zip(straight[::2], straight[1::2], strict=True))
+        straight.clear()
+        for positions in opened.values():
+            positions.clear()
+
+    for found in _PAIR_MARK_RE.finditer(text):
+        mark, at = found.group(), found.start()
+        if mark == "\n":
+            end_line()
+        elif mark == '"':
+            straight.append(at)
+        elif mark in _PAIR_CLOSINGS:
+            opened[_PAIR_CLOSINGS[mark]].append(at)
+        elif opened[mark]:
+            pairs.append((opened[mark].pop(), at))
+    end_line()
+    return sorted(pairs)
 
 
 class _IdAbsence(enum.Enum):
@@ -1018,12 +1060,16 @@ class _IdAbsence(enum.Enum):
 
 class _AbsenceIndex:
     """What :func:`_stated_absent` reads of one text once: its contrast words,
-    its sentence ends, where each id's list ends, and the reading after each
-    list already made."""
+    its sentence ends, its closed pairs of brackets and double quotes, where
+    each id's list ends, and the reading after each list already made."""
 
     def __init__(self, text: str) -> None:
         self.turns = [m.start() for m in _ABSENT_TURN_RE.finditer(text)]
         self.ends = self._sentence_ends(text)
+        pairs = _closed_pairs(text)
+        self.pair_starts = [start for start, _end in pairs]
+        # The furthest end of the pairs up to each, for pairs inside or across others.
+        self.pair_reach = list(accumulate((end for _start, end in pairs), max))
         # Each id's end mapped to the end of the last id its list joins on.
         self.list_end: dict[int, int] = {}
         later: re.Match[str] | None = None
@@ -1050,6 +1096,11 @@ class _AbsenceIndex:
             if bracket is None or end < bracket.start():
                 ends.append(end)
         return ends
+
+    def in_a_closed_pair(self, pos: int) -> bool:
+        """Whether ``pos`` stands inside a closed pair of brackets or double quotes."""
+        pair = bisect.bisect_left(self.pair_starts, pos)
+        return pair > 0 and pos < self.pair_reach[pair - 1]
 
     def turns_between(self, pos: int, end: int) -> bool:
         """Whether a contrast word stands at or after ``pos`` and before ``end``."""
@@ -1082,7 +1133,8 @@ def _stated_absent(
     "T1064 (deprecated)") ends with its sentence or clause. It is
     :attr:`_IdAbsence.GOES_ON` when a word of :data:`ABSENT_ID_TURNS` follows
     in the same sentence (a mark right behind the statement or its reason in
-    brackets ends it, whatever opens the next), or the next clause opens with one of
+    brackets ends it, whatever opens the next, where the mark stands in no closed
+    pair of brackets or double quotes on its line), or the next clause opens with one of
     :data:`ABSENT_ID_CONTINUATIONS`: the sentence asserts more of the id, and
     the id is asked. Anything else is :attr:`_IdAbsence.NONE`, and the shared
     negation reader decides.
@@ -1139,7 +1191,11 @@ def _after_the_statement(
     bracket = None if plain else _ABSENT_BRACKET_REASON_RE.match(text, pos)
     reason_end = bracket.end() if bracket else pos
     ended = _ABSENCE_ENDS_HERE_RE.match(text, reason_end)
-    if ended and not index.turns_between(pos, ended.end()):
+    if (
+        ended
+        and not index.in_a_closed_pair(ended.start("mark"))
+        and not index.turns_between(pos, ended.end())
+    ):
         return _IdAbsence.STATED
     if index.before_the_sentence_ends(pos):
         return _IdAbsence.GOES_ON

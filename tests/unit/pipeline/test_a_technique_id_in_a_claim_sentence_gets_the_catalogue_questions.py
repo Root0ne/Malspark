@@ -240,6 +240,26 @@ class TestAnIdTheSentenceStatesAbsent:
         ("T1000 is not asserted... [ev_0003] but the code performs it.", "T1000"),
         ("T1000 is not asserted by approx. half of the rules, but the code does it.", "T1000"),
         ("T1000 is not asserted by Fig. 3, but the code does it.", "T1000"),
+        # A period behind the statement inside a closed pair: the sentence runs on after it.
+        ("The label (T1999 is not asserted. [ev_0003]), but the code performs it.", "T1999"),
+        (
+            "The scanner names it (T1999 is withdrawn. sub_401000 is a stub), "
+            "but the code performs it.",
+            "T1999",
+        ),
+        ("(T1999 is not asserted. See X), but the code performs it.", "T1999"),
+        ("(see (1) T1999 is not asserted. [ev_0003]), but the code performs it.", "T1999"),
+        ("The label [T1999 is not asserted. [ev_0003]], but the code performs it.", "T1999"),
+        ('The rule says "T1999 is not asserted. [ev_0003]", but the code performs it.', "T1999"),
+        (
+            "The rule says \u201cT1999 is not asserted. [ev_0003]\u201d, but the code performs it.",
+            "T1999",
+        ),
+        # An odd quote before the pair.
+        ('On a 5" disk "T1999 is not asserted. [ev_0003]", but the code performs it.', "T1999"),
+        # Marks with white space between them.
+        ("T1999 is not asserted. . . [ev_0003] but the code performs it.", "T1999"),
+        ("T1999 is not asserted. .. [ev_0003] but the code performs it.", "T1999"),
         # A turn inside the reason in brackets.
         ("T1000 is not asserted (no GPS API, but a fix is read). [ev_0003] lists it.", "T1000"),
     )
@@ -287,6 +307,13 @@ class TestAnIdTheSentenceStatesAbsent:
         ),
         ('The label "T1000 is not asserted". [ev_0003] lists the call, but only once.', []),
         ("T1000 is not asserted in this report, see main.c. The code runs, but once.", []),
+        # Closed pairs that do not hold the period.
+        ('The rule says "T1999" is not asserted. [ev_0003] lists it, but nothing reaches it.', []),
+        ("The label (T1999) is not asserted. [ev_0003] lists it (once), but only there.", []),
+        ("1) T1999 is not asserted. [ev_0003] lists it (once), but only there.", []),
+        ('T1999 is not asserted. [ev_0003] names a 5" disk, but only once.', []),
+        ('"A label\nT1999 is not asserted. [ev_0003] lists it, but only once."', []),
+        ("T1999 is not asserted. .NET code hides a window, but only once.", []),
         ("T1000 (deprecated); T1027 is used.", []),
         ("T1000 is not asserted (no GPS API).", []),
         # A negation before the statement is the shared reader's to read.

@@ -87,6 +87,10 @@ _READERS: dict[str, tuple[Callable[[str], Any], Callable[[int], str]]] = {
         _absence,
         lambda n: "T1059 is not asserted (" + "(a. B" * (n // 5),
     ),
+    "a statement of absence before closed quotes and brackets": (
+        _absence,
+        lambda n: "T1059 is not asserted. [a]" + ' "a. (B)" \u201cC\u201d' * (n // 13),
+    ),
     "a claim of a library's use, before spaces": (_library_only, lambda n: f"uses a{' ' * n}b"),
     "a claim of a library's use, before open brackets": (
         _library_only,
