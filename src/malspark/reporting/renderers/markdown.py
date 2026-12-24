@@ -5254,8 +5254,9 @@ def _reference_lookup(url: str) -> bool:
 
 
 # A dotted name written wholly in capitals, and a name under ``.onion``.
-# A dotted token: labels of letters, digits and hyphens joined by dots.
-_DOTTED_TOKEN = re.compile(r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
+# A dotted token: labels of letters, digits and hyphens joined by dots. It
+# starts where a label starts, so a long run with no dot after it is read once.
+_DOTTED_TOKEN = re.compile(r"(?<![A-Za-z0-9-])[A-Za-z0-9-]++(?:\.[A-Za-z0-9-]++)++")
 _SHOUTED_HOST = re.compile(r"(?<![\w.-])[A-Z0-9-]+(?:\.[A-Z0-9-]+)+(?![\w-])")
 _ONION_HOST = re.compile(r"(?i)(?<![\w.-])(?:[a-z0-9-]+\.)+onion(?![\w-])")
 # A dotted name whose labels may hold an underscore, ending in letters; read
@@ -8212,8 +8213,12 @@ def holds_code(value: Any, row: Iterable[Any] = (), declared: bool = False) -> b
 
 
 # The name a listing's first line declares its function under: the first
-# word an opening parenthesis follows (``int FUN_00401000(int a)``).
-_DECLARED_NAME_RE = re.compile(r"([A-Za-z_][\w.@$?]*)\s*\(")
+# word an opening parenthesis follows (``int FUN_00401000(int a)``). Read from
+# where a run of a name's characters starts, past those no name opens with, so
+# each run is read once.
+_DECLARED_NAME_RE = re.compile(
+    r"(?<![\w.@$?])(?:(?![A-Za-z_])[\w.@$?])*+([A-Za-z_][\w.@$?]*+)\s*+\("
+)
 
 
 def _listing_where(row: Sequence[Any], at: int) -> str:
