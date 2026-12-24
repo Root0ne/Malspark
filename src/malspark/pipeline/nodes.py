@@ -1134,8 +1134,9 @@ def answer_with_retry_additions(in_force: AgentISR, retried: Any, revision_round
     tools, so what it writes replaces nothing a tool call backed. A claim
     that states one in force again in substance (``claim_drops.claim_substance``:
     its values, the entries it cites, its technique and the rest of the key
-    ``unchanged_in_substance`` compares) is not written twice; how many were
-    left out so is logged. Its findings with a title the answer does not use,
+    ``unchanged_in_substance`` compares, but not which of the entries it cites
+    for an absence) is not written twice, and the one in force stands as it is;
+    how many were left out so is logged. Its findings with a title the answer does not use,
     its artifacts, its open questions and its disputes are added the same
     way, after the ones in force. ``in_force`` itself is not changed.
     """
@@ -1143,7 +1144,7 @@ def answer_with_retry_additions(in_force: AgentISR, retried: Any, revision_round
     from malspark.pipeline.retry_merge import folded_title
 
     def _key(claim: Any) -> Any:
-        return next(iter(claim_substance(SimpleNamespace(claims=[claim]))))
+        return next(iter(claim_substance(SimpleNamespace(claims=[claim]), absences=False)))
 
     held = {_key(claim) for claim in in_force.claims}
     added: list[ClaimEvidence] = []

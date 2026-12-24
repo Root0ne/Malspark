@@ -79,7 +79,8 @@ def test_one_sentence_under_two_techniques_is_two_claims() -> None:
             {"ev_0003"},
         ),
         ("", "NOT IN: [ev_0003]", "NOT IN: [ev_0003]", {"ev_0003"}),
-        ("[ev_0001]", "[ev_0001]; NOT IN: none", "[ev_0001]; NOT IN: NONE", set()),
+        # The word NONE speaks of its own line's ids and is not carried over.
+        ("[ev_0001]", "[ev_0001]; NOT IN: none", "[ev_0001]", None),
         # What is added after a label is out from under it, or under one of its own.
         (
             "[ev_0001]; NOT IN: [ev_0003]",
@@ -94,20 +95,32 @@ def test_one_sentence_under_two_techniques_is_two_claims() -> None:
             {"ev_0003"},
         ),
         ("strings; NOT IN:", "[ev_0002]", "strings; NOT IN:; also [ev_0002]", None),
-        # A line that states nothing takes back nothing the other states.
+        # The label in another spelling, with no id after it, takes in no id either.
+        ("strings; NOT_IN:", "[ev_0002]", "strings; NOT_IN:; also [ev_0002]", None),
+        ("strings; NOT  IN:", "[ev_0002]", "strings; NOT  IN:; also [ev_0002]", None),
+        ("strings; NOT IN :", "[ev_0002]", "strings; NOT IN :; also [ev_0002]", None),
+        ("strings; **NOT IN**:", "[ev_0002]", "strings; **NOT IN**:; also [ev_0002]", None),
+        (
+            "strings; NOT_IN: the import table",
+            "[ev_0002]",
+            "strings; NOT_IN: the import table; also [ev_0002]",
+            None,
+        ),
+        # A line that states nothing and negates nothing cites its ids for what is there.
         (
             "[ev_0001]; NOT IN: [ev_0003]",
             "[ev_0003]",
-            "[ev_0001]; NOT IN: [ev_0003]",
-            {"ev_0003"},
+            "[ev_0001]; NOT IN: [ev_0003]; also [ev_0003]",
+            set(),
         ),
+        # The kept line's own words stay.
         (
-            "[ev_0001], [ev_0003]",
+            "string 'evil.example' at 0x4010 [ev_0001], [ev_0003]",
             "[ev_0002]; NOT IN: [ev_0003]",
-            "[ev_0002]; NOT IN: [ev_0003]; also [ev_0001]",
-            {"ev_0003"},
+            "string 'evil.example' at 0x4010 [ev_0001], [ev_0003], [ev_0002]",
+            None,
         ),
-        # One that states of its own ids and cites the entry for what is there does.
+        # So does one that states of its own ids and cites the entry for what is there.
         (
             "[ev_0001]; NOT IN: [ev_0003]",
             "[ev_0003]; NOT IN: [ev_0004]",
@@ -126,3 +139,47 @@ def test_an_entry_cited_for_an_absence_stays_cited_for_it(
 
     assert claim.evidence_ref == joined
     assert stated_absences(joined) == absent
+
+
+@pytest.mark.parametrize(
+    ("silent", "stating"),
+    [
+        ("[ev_0002]; no write was observed in [ev_0003]", "[ev_0002]; NOT IN: NONE"),
+        ("no match in [ev_0001]", "[ev_0002]; NOT IN: [ev_0003]"),
+    ],
+)
+@pytest.mark.parametrize("silent_first", [True, False])
+@pytest.mark.parametrize("silent_confidence", [0.9, 0.5])
+def test_a_line_that_denies_in_words_is_not_joined_to_one_that_states(
+    silent: str, stating: str, silent_first: bool, silent_confidence: float
+) -> None:
+    text = "The strings are encoded."
+    parts = [_isr(_claim(text, silent, confidence=silent_confidence)), _isr(_claim(text, stating))]
+
+    merged = merge_chunk_isrs(parts if silent_first else parts[::-1])
+
+    assert {c.evidence_ref for c in merged.claims} == {silent, stating}
+
+
+def test_a_sentence_that_denies_is_not_joined_to_one_that_states() -> None:
+    text = "The sample does not encode its strings."
+
+    merged = merge_chunk_isrs(
+        [_isr(_claim(text, "[ev_0001]")), _isr(_claim(text, "[ev_0002]; NOT IN: [ev_0001]"))]
+    )
+
+    assert [c.evidence_ref for c in merged.claims] == ["[ev_0001]", "[ev_0002]; NOT IN: [ev_0001]"]
+
+
+def test_a_later_part_joins_the_claim_it_is_one_with() -> None:
+    text = "The strings are encoded."
+    first = _claim(text, "no match in [ev_0001]", confidence=0.9)
+    second = _claim(text, "[ev_0002]; NOT IN: [ev_0003]", confidence=0.8)
+    third = _claim(text, "[ev_0004]; NOT IN: [ev_0005]", confidence=0.6)
+
+    merged = merge_chunk_isrs([_isr(first), _isr(second), _isr(third)])
+
+    assert [c.evidence_ref for c in merged.claims] == [
+        "no match in [ev_0001]",
+        "[ev_0002]; NOT IN: [ev_0003]; also [ev_0004]; NOT IN: [ev_0005]",
+    ]

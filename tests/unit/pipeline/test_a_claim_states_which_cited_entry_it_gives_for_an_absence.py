@@ -29,9 +29,11 @@ from malspark.agents.prompt_fragments import (
     CLAIM_FORMAT_WITHOUT_TECHNIQUE_FRAGMENT,
     EVIDENCE_LINE_RULE,
 )
+from malspark.analysis.chunk_merger import merge_chunk_isrs
 from malspark.analysis.stated_absence import absences_of, stated_absences
 from malspark.pipeline.claim_drops import changed_anywhere, unchanged_in_substance
 from malspark.pipeline.evidence_summary import summarise
+from malspark.pipeline.nodes import answer_with_retry_additions
 from malspark.pipeline.validation import (
     ABSENCE_NOT_STATED_CODE,
     RetryDrops,
@@ -39,6 +41,7 @@ from malspark.pipeline.validation import (
     asked_in_this_mode,
     corroboration,
     parse_violations,
+    retry_drop_question,
     technique_absence_sources,
     technique_sources,
 )
@@ -351,19 +354,79 @@ def test_a_revision_that_cites_an_entry_for_an_absence_now_is_a_change() -> None
 
 
 @pytest.mark.parametrize(
-    ("written", "kept_line"),
+    "sentence",
     [
-        ("[ev_0002]; NOT IN: [ev_0003]", "[ev_0002]; NOT IN: [ev_0003]"),
-        ("[ev_0002]; NOT IN: NONE", "string [ev_0002], [ev_0003]; NOT IN: NONE"),
-        ("[ev_0002]", "string [ev_0002], [ev_0003]"),
+        "Not in: any run did the sample connect [ev_0009].",
+        "Not in: the resources, which I could not open; see [ev_0009] for the packer.",
     ],
 )
-def test_a_kept_claim_takes_over_what_its_block_states_of_its_entries(
-    written: str, kept_line: str
+def test_a_sentence_that_opens_with_the_label_s_words_is_no_evidence(sentence: str) -> None:
+    (claim,) = parse_structured_claims(
+        "CLAIM: The sample sets a Run key.\nCONFIDENCE: 0.6\nTECHNIQUE: T1547.001\n"
+        f"EVIDENCE: string [ev_0002]\n\n{sentence}"
+    )
+
+    assert claim.evidence_ref == "string [ev_0002]"
+
+
+def test_a_denial_in_words_stays_one_beside_another_part_s_statement() -> None:
+    said = "The sample sets a Run key."
+    merged = merge_chunk_isrs(
+        [
+            _isr(said, "[ev_0002]; no write was observed in [ev_0003]"),
+            _isr(said, "[ev_0002]; NOT IN: NONE"),
+        ]
+    )
+
+    assert technique_sources({"static": merged}, LEDGER)[TID]["ev_0003"] == ("unplaced", ())
+
+
+@pytest.mark.parametrize(
+    ("in_force", "retried"),
+    [
+        ("[ev_0002]; NOT IN: [ev_0003]", "[ev_0002], [ev_0003]"),
+        ("[ev_0002], [ev_0003]", "[ev_0002]; NOT IN: [ev_0003]"),
+    ],
+)
+def test_a_retry_that_differs_only_in_the_label_adds_no_claim(in_force: str, retried: str) -> None:
+    said = "The sample sets a Run key."
+
+    combined = answer_with_retry_additions(_isr(said, in_force), _isr(said, retried), 1)
+
+    assert [c.evidence_ref for c in combined.claims] == [in_force]
+
+
+@pytest.mark.parametrize(
+    ("not_in", "line"),
+    [
+        (["ev_0003"], "EVIDENCE: [ev_0002]; NOT IN: [ev_0003]"),
+        (["NONE"], "EVIDENCE: [ev_0002], [ev_0003]; NOT IN: NONE"),
+        (None, "EVIDENCE: [ev_0002], [ev_0003]"),
+    ],
+)
+def test_a_dropped_finding_is_shown_with_what_it_states(
+    not_in: list[str] | None, line: str
 ) -> None:
+    finding = Finding(title="Run key", evidence_ids=["ev_0002", "ev_0003"], not_in_ids=not_in)
+
+    asked = retry_drop_question(RetryDrops(findings=(finding,)))
+
+    assert line in [row.strip() for row in asked.splitlines()]
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "[ev_0002]; NOT IN: [ev_0003]",
+        "[ev_0002]; NOT IN: NONE",
+        "[ev_0002], [proc:84]; NOT IN: NONE",
+        "[ev_0002]",
+    ],
+)
+def test_a_kept_claim_stands_as_its_analyst_wrote_it(written: str) -> None:
+    kept_line = "string 'Updater' at 0x4010 [ev_0002], [ev_0003]"
     first = _isr(
-        "The sample writes the value Updater under the Run key at every single start.",
-        "string [ev_0002], [ev_0003]",
+        "The sample writes the value Updater under the Run key at every single start.", kept_line
     )
     retried = _isr("The sample writes a value under the Run key at every single start.", written)
     kept = first.claims[0]

@@ -59,9 +59,26 @@ def _opens_a_part(text: str, at: int) -> bool:
     return place < 0 or text[place] in _LABEL_FOLLOWS
 
 
+def holds_label(text: str) -> bool:
+    """Whether ``text`` writes the label anywhere, in any spelling that is read as one."""
+    return _LABEL_RE.search(text) is not None
+
+
+def _value_follows(text: str, end: int) -> bool:
+    """Whether an id, a bracket or NONE stands right after a label ending at ``end``."""
+    return bool(
+        _VALUE_FOLLOWS_RE.match(text, end) or ITEM_ID_RE.match(text[end : end + 60].lstrip())
+    )
+
+
 def opens_with_label(line: str) -> bool:
-    """Whether ``line`` begins with the label, marks and spaces before it aside."""
-    return _LABEL_RE.match(line.lstrip(" \t*_`")) is not None
+    """Whether ``line`` begins with the label and its value, marks and spaces before it aside.
+
+    "Not in: any run did it connect" is a sentence and no label.
+    """
+    opening = line.lstrip(" \t*_`")
+    label = _LABEL_RE.match(opening)
+    return label is not None and _value_follows(opening, label.end())
 
 
 def _labels(text: str) -> list[tuple[int, int]]:
@@ -84,10 +101,7 @@ def _labels(text: str) -> list[tuple[int, int]]:
             continue
         if _opens_a_part(text, at) or (
             match.group("words").isupper()
-            and (
-                _VALUE_FOLLOWS_RE.match(text, end)
-                or ITEM_ID_RE.match(text[end : end + 60].lstrip())
-            )
+            and _value_follows(text, end)
             and not _SAID_OF_RE.search(text[max(0, at - _SAID_OF_REACH) : at])
         ):
             labels.append((at, end))

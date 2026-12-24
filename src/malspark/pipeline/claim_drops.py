@@ -776,13 +776,14 @@ def _confidence_step(claim: Any) -> int | None:
     return int(round(float(value) / CONFIDENCE_STEP))
 
 
-def claim_substance(isr: Any) -> Counter[ClaimKey]:
+def claim_substance(isr: Any, *, absences: bool = True) -> Counter[ClaimKey]:
     """What an answer's claims state, wording aside, one key per claim.
 
     A claim's key holds everything that changes what it claims:
     :func:`claim_values` (numbers, hex addresses, technique ids, quoted
     values), the entry ids its evidence line cites, those of them it cites for
-    what is not in them (``stated_absence``), its technique, the
+    what is not in them (``stated_absence``; left out of every key with
+    ``absences`` false), its technique, the
     negators it writes ("not", "no", "never", "without", a word ending
     "n't"), its confidence in steps of :data:`CONFIDENCE_STEP`, and its
     technical terms (acronyms, identifiers, names holding a digit, folded:
@@ -808,7 +809,7 @@ def claim_substance(isr: Any) -> Counter[ClaimKey]:
             (
                 claim_values(text, technique),
                 frozenset(i.lower() for i in _EVIDENCE_ID.findall(evidence)),
-                stated_absences(evidence) or frozenset(),
+                (stated_absences(evidence) if absences else None) or frozenset(),
                 technique,
                 _negators(text),
                 _confidence_step(claim),

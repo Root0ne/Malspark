@@ -47,7 +47,7 @@ from malspark.agents.tool_fence import quoted_value
 from malspark.analysis.corroboration import corroboration_row as corroboration_row
 from malspark.analysis.corroboration import corroboration_sources as corroboration_sources
 from malspark.analysis.sandbox_sections import ItemIndex, cited_item_ids, is_item_id, item_ids_in
-from malspark.analysis.stated_absence import NOT_IN_LABEL, absences_of
+from malspark.analysis.stated_absence import NONE_CITED, NOT_IN_LABEL, absences_of, ids_as_line
 from malspark.analysis.technique_ids import (
     ID_BODY,
     TECHNIQUE_ID_EXACT_RE,
@@ -18300,7 +18300,14 @@ def _retry_drop_item_lines(drops: RetryDrops, *, numbered: bool, values: bool) -
             lines.append(f"{label}. FINDING: {_whole_line(f'{item.title}{said}')}")
             ids = [str(i) for i in getattr(item, "evidence_ids", None) or () if str(i).strip()]
             if ids:
-                lines.append(f"    EVIDENCE: {_whole_line(', '.join(ids))}")
+                absent = absences_of(item)
+                line = ids_as_line(
+                    [i for i in ids if i.strip().lower() not in (absent or ())],
+                    [NONE_CITED]
+                    if absent is not None and not absent
+                    else [i for i in ids if i.strip().lower() in (absent or ())],
+                )
+                lines.append(f"    EVIDENCE: {_whole_line(line)}")
     return lines
 
 

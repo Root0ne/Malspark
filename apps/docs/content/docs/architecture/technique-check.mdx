@@ -73,7 +73,9 @@ decide.
    answers are merged (two chunks' claims are one only when they carry one
    technique and one sentence, spacing and case aside; the one with the higher
    confidence then cites what both cite, an entry cited for an absence still under
-   `NOT IN:`). A benign control run had published thirteen techniques from such
+   `NOT IN:` unless the other cites it for what is there; where one states this
+   and the other denies only in its words, the two are not joined and both
+   stay). A benign control run had published thirteen techniques from such
    claims. **A claim citing only failed calls** is flagged the same way once
    the run's ledger is known (the judge node,
    `validation.mark_claims_citing_only_failed_calls`): every reference its
@@ -717,8 +719,8 @@ inside the evidence ("maps to MITRE technique: T1055") never cut it and every
 id after them stays cited; only when no such line follows does it end at a
 capitalised label later on its own line, and with none at the first blank line
 that prose follows (a list mark, a table row, a bracketed reference, a bare
-ledger or item id or the `NOT IN:` label goes on with the
-evidence). A CONFIDENCE value is the number that
+ledger or item id or the `NOT IN:` label with an id, a bracket or NONE after
+it goes on with the evidence). A CONFIDENCE value is the number that
 opens it, from 0 to 1, or a percentage (`85%` is 0.85); what follows the
 number is not part of it, so `0.9.`, `0.9,` and `0.85 (one part lower)` are
 read. A CONFIDENCE label with anything else after it (a word, a bare number

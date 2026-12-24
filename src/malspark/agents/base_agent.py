@@ -12688,12 +12688,8 @@ class BaseAnalyst(BudgetMeter, ABC):
         it, and each such replacement is logged by claim number. A kept claim whose sentence that block writes
         as it is (a technique claim of the same block) and every other kept
         claim follow the retry's claims, as before. A block two kept claims
-        write again is replaced by both, in the first answer's order. What the
-        block states of the entries it cites for an absence, the claim in its
-        place states too (``chunk_merger.with_evidence_of``).
+        write again is replaced by both, in the first answer's order.
         """
-        from malspark.analysis.chunk_merger import with_evidence_of
-
         kept = {id(claim) for claim in restored if id(claim) in answered_keep}
         indexes = claim_block_indexes(list(retried.claims))
         sentences: dict[int, set[str]] = {}
@@ -12716,8 +12712,7 @@ class BaseAnalyst(BudgetMeter, ABC):
                 out.append(claim)
             elif number not in done:
                 done.add(number)
-                states = stated_absences(claim.evidence_ref) is not None
-                out.extend(with_evidence_of(c, claim) if states else c for c in at[number])
+                out.extend(at[number])
         first_blocks = {
             id(c): i + 1
             for c, i in zip(

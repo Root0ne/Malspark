@@ -12,7 +12,9 @@ Design:
      technique_id (or both carry none) and the same sentence, spacing and case
      aside. The one with the highest confidence stands for both, and the
      ledger ids the other cites join its evidence. Two different sentences
-     under one technique are two findings and both stay.
+     under one technique are two findings and both stay. Both also stay where
+     one states which entries it cites for an absence (``NOT IN:``) and the
+     other says it only in its words (``with_evidence_of``).
 
   2. Order: claims with a technique_id come first, then the others, each group
      by confidence.
@@ -41,12 +43,7 @@ from collections.abc import Iterable
 from pydantic import BaseModel
 
 from malspark.analysis.sandbox_sections import ITEM_ID_RE
-from malspark.analysis.stated_absence import (
-    NONE_CITED,
-    NOT_IN_LABEL,
-    ids_as_line,
-    stated_absences,
-)
+from malspark.analysis.stated_absence import holds_label, ids_as_line, stated_absences
 from malspark.core.logger import logger
 from malspark.schemas.evidence import ENTRY_ID_RE
 from malspark.schemas.isr_models import AgentISR, ClaimEvidence
@@ -70,39 +67,54 @@ def _ids(text: str) -> dict[str, None]:
     return dict.fromkeys(i.lower() for i in found)
 
 
-def with_evidence_of(kept: ClaimEvidence, other: ClaimEvidence) -> ClaimEvidence:
-    """``kept`` citing also the ids ``other``, the same claim written elsewhere, cites.
+def with_evidence_of(kept: ClaimEvidence, other: ClaimEvidence) -> ClaimEvidence | None:
+    """``kept`` citing also the ids ``other``, the same claim from another part, cites.
 
-    An id either cites for what is not in it (``stated_absence``) stays cited so,
-    unless the other states of its own citations and cites it for what is there.
-    Where only ``other`` says so of an id ``kept`` cites too, its evidence line
-    stands in place of ``kept``'s, with the ids it lacks. ``kept`` itself where
-    ``other`` adds nothing.
+    ``kept``'s own line stays whole, and ``kept`` itself is returned where
+    ``other`` adds nothing. An id either cites for what is not in it
+    (``stated_absence``) stays cited so, unless one of them cites it for what is
+    there. A claim that states nothing and negates nothing cites every id for
+    what is there. ``None``, the two are not one claim, where one states and the
+    other states nothing but holds a negation: only its own words say what each
+    of its ids is for, and a line that states is not read by its words.
     """
-    line, joined = kept.evidence_ref, other.evidence_ref
-    said, others = stated_absences(line), stated_absences(joined)
-    if said is None and others and not others.isdisjoint(_ids(line)):
-        line, joined, said, others = joined, line, others, None
-    written, cited = _ids(line), _ids(joined)
-    if others is None:
-        # A line that states nothing takes back nothing the other states.
-        more = [i for i in cited if i not in written]
-        missing: list[str] = []
+    from malspark.pipeline.validation import _holds_a_negation
+
+    line = kept.evidence_ref
+    said, others = stated_absences(line), stated_absences(other.evidence_ref)
+    if (said is None) != (others is None):
+        silent = kept if said is None else other
+        if _holds_a_negation(f"{silent.claim} {silent.evidence_ref}"):
+            return None
+    written, cited = _ids(line), _ids(other.evidence_ref)
+    absent = others or frozenset()
+    there = written.keys() - (said or frozenset())
+    more = [i for i in cited if i not in absent and i not in there]
+    missing = [i for i in cited if i in absent and i not in written]
+    if not more and not missing:
+        return kept
+    line = line.rstrip(" ;,")
+    if holds_label(line):
+        # "also" ends what the label before it governs.
+        line = f"{line}; {'also ' if more else ''}{ids_as_line(more, missing)}"
     else:
-        there = written.keys() - (said or frozenset())
-        more = [i for i in cited if i not in others and i not in there]
-        missing = [i for i in cited if i in others and i not in written]
-        if said is None and not others:
-            missing = [NONE_CITED]
-    if more or missing:
-        line = line.rstrip(" ;,")
-        if said is None and NOT_IN_LABEL not in line.upper():
-            line = ", ".join(p for p in (line, *(f"[{i}]" for i in more)) if p)
-            line = "; ".join(p for p in (line, ids_as_line((), missing)) if p)
-        else:
-            # "also" ends what the label before it governs.
-            line = f"{line}; {'also ' if more else ''}{ids_as_line(more, missing)}"
-    return kept if line == kept.evidence_ref else kept.model_copy(update={"evidence_ref": line})
+        line = ", ".join(p for p in (line, *(f"[{i}]" for i in more)) if p)
+        line = "; ".join(p for p in (line, ids_as_line((), missing)) if p)
+    return kept.model_copy(update={"evidence_ref": line})
+
+
+def _join_claim(same: list[ClaimEvidence], claim: ClaimEvidence) -> None:
+    """Join ``claim`` to the first of ``same`` it is one claim with, or add it to them.
+
+    ``same`` holds the claims of one technique and sentence kept so far.
+    """
+    for place, existing in enumerate(same):
+        above = _ranks_above(claim, existing)
+        joined = with_evidence_of(claim, existing) if above else with_evidence_of(existing, claim)
+        if joined is not None:
+            same[place] = joined
+            return
+    same.append(claim)
 
 
 def _once[M: BaseModel](items: Iterable[M]) -> list[M]:
@@ -153,29 +165,24 @@ def merge_chunk_isrs(chunk_isrs: list[AgentISR]) -> AgentISR:
     # ------------------------------------------------------------------
     # Step 1: One claim per technique and sentence
     # ------------------------------------------------------------------
-    best: dict[tuple[str | None, str], ClaimEvidence] = {}
+    best: dict[tuple[str | None, str], list[ClaimEvidence]] = {}
     for isr in chunk_isrs:
         for claim in isr.claims:
             key = (claim.technique_id, " ".join(claim.claim.split()).casefold())
-            existing = best.get(key)
-            if existing is None:
-                best[key] = claim
-            elif _ranks_above(claim, existing):
-                best[key] = with_evidence_of(claim, existing)
-            else:
-                best[key] = with_evidence_of(existing, claim)
+            _join_claim(best.setdefault(key, []), claim)
+    kept = [claim for same in best.values() for claim in same]
 
     # ------------------------------------------------------------------
     # Step 2: Order
     # ------------------------------------------------------------------
     # Claims with a technique come first (they have explicit TTPs — higher value)
     keyed_sorted = sorted(
-        (c for c in best.values() if c.technique_id is not None),
+        (c for c in kept if c.technique_id is not None),
         key=lambda c: c.confidence,
         reverse=True,
     )
     unkeyed_sorted = sorted(
-        (c for c in best.values() if c.technique_id is None),
+        (c for c in kept if c.technique_id is None),
         key=lambda c: c.confidence,
         reverse=True,
     )
