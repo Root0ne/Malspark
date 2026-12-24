@@ -271,7 +271,7 @@ _WORD = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9_.\-']*[A-Za-z0-9])?")
 # same confidence, any other two a change.
 CONFIDENCE_STEP = 0.05
 # The key of one claim: values, entry ids, technique, negators, confidence
-# step, technical terms, and the content words as :func:`words_as_said` holds them.
+# step, technical terms, and the content words in the order of :func:`words_as_said`.
 ClaimKey = tuple[
     frozenset[str],
     frozenset[str],
@@ -344,67 +344,33 @@ def words_in_order(text: str) -> tuple[str, ...]:
     return tuple(w for w in kept if w)
 
 
-# A plain number, one end of a range ("450" of "450 to 599 seconds"), and a
-# range written as one word; an address or a name that opens on a digit is none.
-_PLAIN_NUMBER = re.compile(r"[0-9]+(?:\.[0-9]+)?\Z")
-_RANGE_WORD = re.compile(r"[0-9]+(?:\.[0-9]+)?-[0-9]+(?:\.[0-9]+)?\Z")
-# The opener of a range's phrase, which is no word.
-_RANGE = "#"
-
-
-def _joins_a_range(words: list[str], at: int) -> bool:
-    """Whether the word at ``at`` is a "to" between two plain numbers."""
-    return (
-        0 < at < len(words) - 1
-        and words[at] == "to"
-        and _PLAIN_NUMBER.match(words[at - 1]) is not None
-        and _PLAIN_NUMBER.match(words[at + 1]) is not None
-    )
+# A range of plain numbers between two spaces: "450 to 599", "450-599".
+_RANGE = re.compile(r"(?<!\S)[0-9]+(?:\.[0-9]+)?(?: to |-)[0-9]+(?:\.[0-9]+)?(?!\S)", re.IGNORECASE)
 
 
 def words_as_said(text: str) -> tuple[str, ...]:
-    """:func:`words_in_order`, with phrases that only changed places put in one order.
+    """:func:`words_in_order`, but for two parts at a claim's end that may stand either way round.
 
-    A phrase is a preposition and what follows it, or a range of numbers with no
-    preposition before it and what follows it. One number opens none: "at level 3 in
-    section" may count the level or what comes next. "sleeps 450 to 599 seconds between
-    requests" and "sleeps between requests 450 to 599 seconds" hold the same phrases,
-    each whole, and say the same. The words before the first phrase stay first, and the
-    words inside a phrase keep their order, so what acts on what still tells two claims
-    apart. Each phrase is then held with its preposition: "in a.exe for b.exe" is not
-    "for a.exe in b.exe". The order written stands where it can say something: two
-    phrases with one opener ("to a.exe on port 80, to b.exe on port 443"), a negator
-    among the phrases ("at start, never on exit"), or fewer than two.
+    The parts are a preposition with one word ("between requests") and a range of plain
+    numbers with one word ("450 to 599 seconds"). The word before them is a content word
+    and no preposition, and the claim holds no other range and no negator. The range is
+    read first. Every other claim is read in the order it is written.
     """
     from malspark.reporting.absence_answers import PREPOSITIONS
 
-    words = [w.lower() for w in _WORD.findall(text)]
-    head: list[str] = []
-    phrases: dict[str, list[str]] = {}
-    into = head
-    for at, word in enumerate(words):
-        before = words[at - 1] if at else ""
-        opener = ""
-        if word in PREPOSITIONS:
-            opener = "" if word == "to" and _joins_a_range(words, at) else word
-        elif before not in PREPOSITIONS and (
-            _RANGE_WORD.match(word) or _joins_a_range(words, at + 1)
+    said = " ".join(_WORD.findall(text))
+    ranges = list(_RANGE.finditer(said))
+    if len(ranges) == 1 and not _negators(text):
+        before, after = said[: ranges[0].start()].split(), said[ranges[0].end() :].split()
+        last, opener = before[-3:-1] if len(before) > 2 else ("", "")
+        if (
+            len(after) == 1
+            and opener.lower() in PREPOSITIONS
+            and last.lower() not in PREPOSITIONS
+            and _content_word(last)
         ):
-            opener = _RANGE
-        if opener:
-            if opener in phrases:
-                return words_in_order(text)
-            into = phrases[opener] = []
-            if opener != _RANGE:
-                continue
-        elif phrases and (word in _NEGATORS or word.endswith("n't")):
-            return words_in_order(text)
-        if kept := _content_word(word):
-            into.append(kept)
-    if len(phrases) < 2:
-        return words_in_order(text)
-    said = [w for opener in sorted(phrases) for w in (opener, *phrases[opener])]
-    return (*head, *said)
+            said = " ".join([*before[:-2], ranges[0].group(), *after, *before[-2:]])
+    return words_in_order(said)
 
 
 def _technical(word: str) -> bool:
@@ -448,11 +414,13 @@ def claim_substance(isr: Any) -> Counter[ClaimKey]:
     folded, with "by", "from" and "into" kept, so "three" against "four",
     "explorer" against "svchost", "packed" against "unpacked" or "created by"
     against "created" is a change). Two claims are one key only when all of
-    these are equal: punctuation or another stopword is wording, and so is a
-    whole phrase in another place ("copies a.dll from b.exe to c.exe" against
-    "copies a.dll to c.exe from b.exe"), where each preposition counts. Any
-    other word order is a change, since order alone can say what acts on what;
-    the order of the claims themselves is not compared.
+    these are equal: punctuation or another stopword is wording, and so is
+    which comes first of a range of numbers with one word and a preposition
+    with one word at the claim's end ("sleeps 450 to 599 seconds between
+    requests" against "sleeps between requests 450 to 599 seconds"), in the
+    one form :func:`words_as_said` names. Any other word
+    order is a change, since order alone can say what acts on what; the order
+    of the claims themselves is not compared.
     """
     keys: Counter[ClaimKey] = Counter()
     for claim in getattr(isr, "claims", None) or []:
@@ -496,9 +464,10 @@ def changed_anywhere(in_force: Any, revision: Any) -> bool:
     terms or content words in their order differ, is a change, whatever
     entries or places it cites ("Emotet" against "Qakbot", one C2 address against another,
     "RC4" against "AES"). A claim that names none of a line's entries may
-    still be the analyst's new answer to it. The order of the claims, a whole
-    phrase in another place (:func:`words_as_said`), punctuation and stopwords
-    are not a change; any other rewording is, which
+    still be the analyst's new answer to it. The order of the claims, which
+    comes first of a range and a preposition, each with one word, at a claim's
+    end (the one form of :func:`words_as_said`), punctuation and stopwords are not a change; any
+    other rewording is, which
     keeps the debate going rather than ending it on a move it missed. Unsure is a
     change: an answer whose claims cannot be read states nothing to compare.
     """

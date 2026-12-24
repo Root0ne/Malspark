@@ -320,7 +320,6 @@ class TestARoundOfWordingOnly:
             ("writes 3 files and reads 5 keys", "writes 5 files and reads 3 keys"),
             ("sends a.dat to b.dat", "sends b.dat to a.dat"),
             ("copies the code for a.exe to b.exe", "copies the code for b.exe to a.exe"),
-            ("loads code in a.exe for b.exe", "loads code for a.exe in b.exe"),
             (
                 "Connects to a.example on port 80 and to b.example on port 443",
                 "Connects to a.example on port 443 and to b.example on port 80",
@@ -331,14 +330,71 @@ class TestARoundOfWordingOnly:
             ("Reads entry at level 3 in section", "Reads entry in section 3 at level"),
             ("Reads at level 3 keys in section", "Reads in section 3 keys at level"),
             ("Loads a.dll in b.exe at start", "Loads b.exe in a.dll at start"),
+            ("Copies a.dll from b.exe to c.exe", "Copies a.dll to c.exe from b.exe"),
+            ("Connects to a.example on port 80", "Connects on port 80 to a.example"),
+            ("Runs on Windows 10 except in a VM", "Runs in a VM except on Windows 10"),
+            (
+                "Sends more data to a.example than to b.example",
+                "Sends more data to b.example than to a.example",
+            ),
+            (
+                "Uses more threads on servers than in a VM",
+                "Uses more threads in a VM than on servers",
+            ),
+            (
+                "Drops a.dll in Temp before running under SYSTEM",
+                "Drops a.dll under SYSTEM before running in Temp",
+            ),
+            (
+                "Connects to a.example after decrypting with RC4",
+                "Connects with RC4 after decrypting to a.example",
+            ),
+            (
+                "Deletes the file from Temp after copying to System32",
+                "Deletes the file to System32 after copying from Temp",
+            ),
+            ("Is not loaded by a.exe, from Temp", "Is not loaded from Temp, by a.exe"),
+            (
+                "Decrypts the config with the key from the registry",
+                "Decrypts the config from the registry with the key",
+            ),
+            ("Runs only at logon on servers", "Runs only on servers at logon"),
+            # A range beside anything but a preposition with one word, or with a
+            # negator in the claim.
+            (
+                "Retries only 5 to 9 times after a failure",
+                "Retries only after a failure 5 to 9 times",
+            ),
+            ("Runs except 5 to 9 times on servers", "Runs except on servers 5 to 9 times"),
+            (
+                "Sleeps 5 to 9 seconds after start and beacons",
+                "Sleeps after start and beacons 5 to 9 seconds",
+            ),
+            ("Sleeps 450 to 599 between requests", "Sleeps between requests 450 to 599"),
+            (
+                "Does not sleep 450 to 599 seconds between requests",
+                "Does not sleep between requests 450 to 599 seconds",
+            ),
+            (
+                "Sends 3 to 5 files in 10 to 20 seconds",
+                "Sends in 10 to 20 seconds 3 to 5 files",
+            ),
+            (
+                "Sends 3 to 5 files at start in batches",
+                "Sends at start in batches 3 to 5 files",
+            ),
+            ("Listens on ports 80 to 90", "Listens 80 to 90 on ports"),
+            ("Sleeps for 5 to 9 seconds at start", "Sleeps at start for 5 to 9 seconds"),
+            ("Sleeps 450 seconds between requests", "Sleeps between requests 450 seconds"),
             # The action itself moved behind its phrase: a claim's first words
             # are held in their place, so this costs a round.
             ("Decodes the blobs with the key", "With the key decodes the blobs"),
         ],
     )
     def test_another_word_order_or_direction_is_a_change(self, before: str, after: str) -> None:
-        assert not unchanged_in_substance(_isr(_claim(before)), _isr(_claim(after)))
-        assert changed_anywhere(_isr(_claim(before)), _isr(_claim(after)))
+        for one, other in ((before, after), (after, before)):
+            assert not unchanged_in_substance(_isr(_claim(one)), _isr(_claim(other)))
+            assert changed_anywhere(_isr(_claim(one)), _isr(_claim(other)))
 
     @pytest.mark.parametrize(
         ("before", "after"),
@@ -347,12 +403,18 @@ class TestARoundOfWordingOnly:
                 "The loop at 0x5750 sleeps 450 to 599 seconds between requests.",
                 "The loop at 0x5750 sleeps between requests 450 to 599 seconds.",
             ),
-            ("Copies a.dll from b.exe to c.exe", "Copies a.dll to c.exe from b.exe"),
-            ("Connects to a.example on port 80", "Connects on port 80 to a.example"),
+            (
+                "sleeps 450 to 599 seconds between requests",
+                "sleeps between requests 450 to 599 seconds",
+            ),
+            ("Retries 3 to 5 times after failure", "Retries after failure 3 to 5 times"),
+            ("Reads 64 to 128 bytes from memory", "Reads from memory 64 to 128 bytes"),
             ("Sleeps 450-599 seconds between calls", "Sleeps between calls 450-599 seconds"),
+            # Two prepositions that are no content words.
+            ("Connects to a.example on port 443", "Connects to a.example at port 443"),
         ],
     )
-    def test_a_whole_phrase_in_another_place_is_wording(self, before: str, after: str) -> None:
+    def test_a_range_on_either_side_of_a_phrase_is_wording(self, before: str, after: str) -> None:
         assert unchanged_in_substance(_isr(_claim(before)), _isr(_claim(after)))
         assert not changed_anywhere(_isr(_claim(before)), _isr(_claim(after)))
 
