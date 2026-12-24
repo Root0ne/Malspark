@@ -540,9 +540,10 @@ _READ_AS_KEPT = (
 )
 # The report rounds' own findings on a rewrite that misreads the entries it cites.
 _NOT_SHOWN = (
-    "row 1: [ev_0999] is not an entry this answer was shown. Cite an entry by its evidence id in "
-    "brackets — this answer may cite ev_0101, ev_0102, ev_0103, ev_0104, ev_0107, ev_0109, "
-    "ev_0112 — or write the sentence without a bracketed citation."
+    "row 1: [ev_0999] is not an entry this answer was shown. Cite the entry the sentence was "
+    "read from by its evidence id in brackets, where this answer was shown one — it may cite "
+    "ev_0101, ev_0102, ev_0103, ev_0104, ev_0107, ev_0109, ev_0112 — or, where the source is not "
+    "named, write the sentence without a bracketed citation."
 )
 _WRONG_ENTRY = (
     "row 1: 'QueryHostMode' was not found as a whole value in the answer of ev_0107 "

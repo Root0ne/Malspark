@@ -140,10 +140,11 @@ def test_the_section_request_holds_both_scoped_lines_and_no_unscoped_count() -> 
     text = _bundle_text("evasion_antiforensics", bundle)
     block = text.split("DETERMINISTIC FACTS:\n", 1)[1].split("\n\n", 1)[0]
     assert block.splitlines() == [
-        '- capability_profile_of_import_table: {"anti_debug": 0, "evasion": 0}',
+        '- capability_profile_of_import_table: {"anti_debug": 0, "evasion": 0} (source: ev_0010)',
         "- capability_profile_of_names_resolved_at_runtime_not_imports:"
-        ' {"anti_debug": 7, "evasion": 4}',
-        '- evasion_techniques: ["T1622"]',
+        ' {"anti_debug": 7, "evasion": 4} (source: ev_0011)',
+        # No entry of the run is recorded for this rule match.
+        '- evasion_techniques: ["T1622"] (source: T1622: source entry not named)',
     ]
 
 

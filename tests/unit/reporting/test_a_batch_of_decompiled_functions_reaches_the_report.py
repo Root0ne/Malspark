@@ -269,7 +269,12 @@ def test_a_single_decompile_is_shown_unchanged() -> None:
     report = _report(_capture("decompile_function", SWITCH, 3, SINGLE_FACTS, symbol="0x401000"))
     bundle = bundle_for("commands", report)
     assert bundle["tool_outputs"] == [
-        {"tool": "decompile_function", "symbol": "0x401000", "output": SWITCH}
+        {
+            "tool": "decompile_function",
+            "symbol": "0x401000",
+            "entry": "ev_0004",
+            "output": SWITCH,
+        }
     ]
     assert "function_code" not in bundle and "function_index" not in bundle
     (figure,) = build_code_listings(report)
@@ -291,7 +296,12 @@ def test_a_declared_single_decompile_is_never_split_whatever_its_shape() -> None
         single = _capture("decompile_function", answer, 3, SINGLE_FACTS, symbol="0x401000")
         assert tool_kinds.function_parts(single) == []
         (item,) = bundle_for("commands", _report(single))["tool_outputs"]
-        assert item == {"tool": "decompile_function", "symbol": "0x401000", "output": answer}
+        assert item == {
+            "tool": "decompile_function",
+            "symbol": "0x401000",
+            "entry": "ev_0004",
+            "output": answer,
+        }
     # The answer holds its function's code beside the list: it is one listing.
     assert code_parts(blocks) == []
     # One function under its key is one listing too.

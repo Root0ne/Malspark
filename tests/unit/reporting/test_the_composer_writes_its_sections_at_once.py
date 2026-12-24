@@ -567,6 +567,8 @@ class TestAgainstTheSequentialBase:
     re-pinned when a signature no check looked for came to be called "not checked": that value is
     the only change. The report digest was re-pinned when the signature facts came to carry why a
     check could not tell (``not_checked``): that key, ``null`` here, is the only change.
+    The request bodies were re-pinned when each captured answer and measured fact came to end
+    with the entry it was read from: that note is the only change.
     """
 
     def test_the_requests_and_the_report_are_those_of_the_base(self) -> None:

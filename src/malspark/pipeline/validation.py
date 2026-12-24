@@ -6976,8 +6976,9 @@ def citation_violations(
     if len(known) > _CITABLE_SHOWN:
         offered += f" and {len(known) - _CITABLE_SHOWN} more"
     remedy = (
-        f"Cite an entry by its evidence id in brackets — this answer may cite {offered} — "
-        "or write the sentence without a bracketed citation."
+        "Cite the entry the sentence was read from by its evidence id in brackets, where this "
+        f"answer was shown one — it may cite {offered} — or, where the source is not named, "
+        "write the sentence without a bracketed citation."
         if known
         else "This answer was shown no evidence ids, so write the sentence without a "
         "bracketed citation."

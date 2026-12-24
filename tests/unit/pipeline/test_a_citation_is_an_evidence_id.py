@@ -365,9 +365,9 @@ class TestAnOperandInASentenceIsNotACitation:
 
     LEDGER = ["ev_0008", "ev_0020", "ev_0024", "ev_0064", "ev_0068"]
     REMEDY = (
-        " Cite an entry by its evidence id in brackets — this answer may cite "
-        "ev_0008, ev_0020, ev_0024, ev_0064, ev_0068 — or write the sentence without a "
-        "bracketed citation."
+        " Cite the entry the sentence was read from by its evidence id in brackets, where this "
+        "answer was shown one — it may cite ev_0008, ev_0020, ev_0024, ev_0064, ev_0068 — or, "
+        "where the source is not named, write the sentence without a bracketed citation."
     )
 
     # Composer sentences of stored runs, each asked about its operand.

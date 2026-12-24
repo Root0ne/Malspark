@@ -722,6 +722,7 @@ def _bundle_text(
     # block into it would make every bundle look non-empty and turn "state the
     # absence" into "write something anyway" for every section.
     facts = bundle.get("facts") or {}
+    sources = bundle.get("fact_sources") or {}
     binary = bundle.get("binary") or {}
     if binary:
         # Keys the section already carries in ``facts`` are dropped rather than
@@ -740,7 +741,8 @@ def _bundle_text(
             # A fact that holds nothing is left out; ``False`` and ``0`` are
             # facts (no packer was detected, the import table held no import).
             if v or isinstance(v, bool | int | float):
-                lines.append(f"- {k}: {_fact_line(k, v)}")
+                said = _source_note(sources[k]) if k in sources else ""
+                lines.append(f"- {k}: {_fact_line(k, v)}{said}")
         lines.append("")
     claims = bundle.get("claims") or []
     if claims:
@@ -764,7 +766,8 @@ def _bundle_text(
         for t in tools:
             sym = f" [{quoted_value(str(t.get('symbol')))}]" if t.get("symbol") else ""
             shown = _within_view(read_text(t), item_chars, _captured_view)
-            lines.append(f"- {quoted_value(str(t.get('tool', '') or ''))}{sym}:")
+            said = _source_note([t["entry"]] if t["entry"] else []) if "entry" in t else ""
+            lines.append(f"- {quoted_value(str(t.get('tool', '') or ''))}{sym}{said}:")
             lines.append(shown)
             lines.extend(_output_facts(t, item_chars)[0])
         lines.append("")
@@ -892,6 +895,25 @@ def code_compared_values(bundle: dict[str, Any], item_chars: int | None) -> list
         where = str(t.get("tool") or "") + (f" [{t['symbol']}]" if t.get("symbol") else "")
         found.extend(ComparedValues(where, subject, values) for subject, values in compared)
     return found
+
+
+# Said of a row a section is shown whose ledger entry the report cannot name.
+SOURCE_NOT_NAMED = "source entry not named"
+
+
+def _source_note(source: Sequence[str] | Mapping[str, Sequence[str]]) -> str:
+    """The entries a row was read from, as its line ends: the platform's own ids, to cite by.
+
+    A row that lists several values, each with entries of its own, names them
+    value by value; a row or a value with no entry says so.
+    """
+    if isinstance(source, Mapping):
+        said = "; ".join(
+            f"{value}: {', '.join(ids) if ids else SOURCE_NOT_NAMED}"
+            for value, ids in source.items()
+        )
+        return f" (source: {said})" if said else ""
+    return f" (source: {', '.join(source)})" if source else f" ({SOURCE_NOT_NAMED})"
 
 
 def _fact_line(key: str, value: Any) -> str:

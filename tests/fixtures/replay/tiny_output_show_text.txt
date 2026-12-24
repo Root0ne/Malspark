@@ -97,7 +97,7 @@ Findings
         said: 1 technique id(s) are not in the ATT&CK catalogue: T9998.
   composer introduction
     report.citation_not_evidence | citation | at text
-        said: [ev_0042] is not an entry this answer was shown. Cite an entry by its evidence id in brackets — this answer may cite ev_0001, ev_0002, ev_0003, ev_0004 — or write the sentence without a bracketed citation.
+        said: [ev_0042] is not an entry this answer was shown. Cite the entry the sentence was read from by its evidence id in brackets, where this answer was shown one — it may cite ev_0001, ev_0002, ev_0003, ev_0004 — or, where the source is not named, write the sentence without a bracketed citation.
 
 Not replayed
   ledger: the entries are read as the run saved them, after the byte budget, where the analysts' and the judge's checks read them before it: an output the budget blanked (0 here) and a structure its last pass dropped, which leaves no mark, are read as saved
