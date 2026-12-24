@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from malspark.core.host_locality import local_address
 from malspark.core.logger import logger
 
 _RDAP_BOOTSTRAP_URL = "https://rdap.arin.net/registry/ip/{address}"
@@ -77,6 +78,9 @@ class WhoisClient:
     def __init__(self, http: httpx.AsyncClient, on_ask: Any = None) -> None:
         self._http = http
         self._on_ask = on_ask
+        # The addresses a registry answered about, with an AS or without one,
+        # or referred to a registry that is not asked: neither is asked again.
+        self.asn_answered: set[str] = set()
 
     async def asn_lookup(self, address: str) -> str | None:
         """Return ``"AS12345 ExampleCorp"`` style label or ``None``."""
@@ -107,13 +111,23 @@ class WhoisClient:
             settle_asked(settle, False)
             logger.warning("WhoisClient: RDAP fallback failed: %s", exc)
             return None
-        settle_asked(settle, True)
-        if resp.status_code >= 400:
+        # An error status, or a body that is no JSON object (a maintenance
+        # page), is no answer about the address, though it arrived; a 404 is
+        # one (the registry holds nothing on it), and so is a referral, which
+        # is not followed.
+        status = int(resp.status_code)
+        data: Any = None
+        if status < 300:
+            try:
+                data = resp.json()
+            except ValueError:
+                pass
+        answered = isinstance(data, dict) or 300 <= status < 400 or status == 404
+        settle_asked(settle, answered, errored=not answered)
+        if not answered:
+            logger.warning("WhoisClient: RDAP gave no answer to read (HTTP %d).", status)
             return None
-        try:
-            data = resp.json()
-        except ValueError:
-            return None
+        self.asn_answered.add(address)
         if not isinstance(data, dict):
             return None
         autnum = _find_first_autnum(data)
@@ -122,10 +136,9 @@ class WhoisClient:
         name = data.get("name") or ""
         return f"AS{autnum} {name}".strip()
 
-    def geoip(self, address: str) -> str | None:
-        """Return ``"US"`` (ISO country code) when MaxMind is available."""
-        if not _is_public_ip(address):
-            return None
+    @staticmethod
+    def _geo_reader() -> Any:
+        """The geography database opened, or ``None`` where this host has none."""
         try:
             import geoip2.database  # type: ignore[import-not-found]
         except ImportError:
@@ -136,8 +149,27 @@ class WhoisClient:
             import os
 
             db_path = os.environ.get("GEO_IP_DB_PATH") or "/var/lib/GeoIP/GeoLite2-Country.mmdb"
-            reader = geoip2.database.Reader(db_path)
+            return geoip2.database.Reader(db_path)
         except Exception:  # noqa: BLE001
+            return None
+
+    def has_geography(self) -> bool:
+        """Whether a geography can be looked up here at all."""
+        reader = self._geo_reader()
+        if reader is None:
+            return False
+        try:
+            reader.close()
+        except Exception:  # noqa: BLE001
+            pass
+        return True
+
+    def geoip(self, address: str) -> str | None:
+        """Return ``"US"`` (ISO country code) when MaxMind is available."""
+        if not _is_public_ip(address):
+            return None
+        reader = self._geo_reader()
+        if reader is None:
             return None
         try:
             record = reader.country(address)
@@ -160,9 +192,11 @@ class WhoisClient:
 def _is_public_ip(address: str) -> bool:
     """Whether an address is one a registry or a GeoIP database can say something about.
 
-    Private, loopback, link-local, multicast, reserved and unspecified
-    addresses are refused: a lookup of one answers nothing true and sends an
-    internal address to a third party. The sample's own observed flows to such
+    Private, loopback, link-local, site-local, multicast, reserved and unspecified
+    addresses are refused, and every other one the platform counts as local
+    (``core.host_locality.local_address``: shared address space, and an IPv6
+    address that carries a local IPv4 one): a lookup of one answers nothing
+    true and sends an internal address to a third party. The sample's own observed flows to such
     addresses (lateral movement) are kept as network facts, not enriched.
     """
     try:
@@ -173,9 +207,11 @@ def _is_public_ip(address: str) -> bool:
         ip.is_private
         or ip.is_loopback
         or ip.is_link_local
+        or getattr(ip, "is_site_local", False)
         or ip.is_multicast
         or ip.is_reserved
         or ip.is_unspecified
+        or local_address(ip)
     )
 
 
@@ -206,8 +242,16 @@ async def _try_ipwhois(address: str) -> str | None:
 _AUTNUM_HANDLE = re.compile(r"AS(\d+)", re.IGNORECASE)
 
 
+# Where the registry states the AS numbers a network is announced from.
+_ORIGIN_FIELD = "arin_originas0_originautnums"
+
+
 def _find_first_autnum(rdap: dict[str, Any]) -> str | None:
-    """RDAP bootstrap can nest the autnum in several places; grab the first."""
+    """The first AS number an answer names: the network's own origin, else an entity's handle."""
+    origins = rdap.get(_ORIGIN_FIELD)
+    for origin in origins if isinstance(origins, list) else ():
+        if isinstance(origin, int) and not isinstance(origin, bool) and origin > 0:
+            return str(origin)
     entities = rdap.get("entities") or []
     if isinstance(entities, list):
         for ent in entities:

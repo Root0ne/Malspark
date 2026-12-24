@@ -475,3 +475,43 @@ def test_what_the_job_recorded_of_its_case_memory_is_read_off_its_container() ->
     assert memory_facts(junk)["case"] == "none"
     assert memory_facts(junk)["similar_read"] == "not_reached"
     assert memory_facts(object()) == memory_facts(_Container())
+
+
+# A tool of a declared kind whose effects no declaration states.
+def _hinted(hint: bool | None, **effects: Any) -> dict[str, Any]:
+    facts: dict[str, Any] = {"v": 1, "kind": "capability_rules", "platform_read": []}
+    if effects:
+        facts["effects"] = effects
+    if hint is not None:
+        facts["hints"] = {"openWorldHint": hint}
+    return facts
+
+
+def test_nothing_left_is_not_said_where_a_called_tool_s_server_says_it_reaches_outside() -> None:
+    record = _record("http://localhost:6333", _entry("mcp:refs", "match_rules", _hinted(True)))
+
+    assert record["nothing_left"] is False
+    assert record["stayed"] == [{"source": "mcp:refs", "made": 1, "served": 0, "not_run": 0}]
+    text = "\n".join(disclosure_lines(record))
+    assert "Nothing" not in text and "stayed on this machine" not in text
+    assert (
+        "`match_rules` on tool server `refs` is said by its own server to reach outside, which "
+        "no declaration says: whether a call did cannot be told"
+    ) in text
+
+
+def test_a_declaration_outweighs_the_server_s_hint_and_no_hint_changes_nothing() -> None:
+    for facts in (
+        _hinted(True, executes="no", network=False, third_party="no"),
+        _hinted(False),
+        _hinted(None),
+    ):
+        record = _record("http://localhost:6333", _entry("mcp:refs", "match_rules", facts))
+        assert record["nothing_left"] is True, facts
+        assert "said by its own server" not in "\n".join(disclosure_lines(record))
+
+
+def test_a_hinted_tool_that_was_never_called_takes_nothing_away() -> None:
+    served = _entry("mcp:refs", "match_rules", _hinted(True), ran=False)
+    record = _record("http://localhost:6333", served)
+    assert record["nothing_left"] is True

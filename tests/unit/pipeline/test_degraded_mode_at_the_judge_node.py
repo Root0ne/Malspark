@@ -13,15 +13,28 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 
-from malspark.agents.judge_agent import JudgeVerdict
+import pytest
+
+from malspark.agents.judge_agent import (
+    VERDICT_AGENT_CEILING_CODE,
+    VERDICT_RETRY_FAILED_CODE,
+    VERDICT_RETRY_FAILED_NOTHING_REASON,
+    VERDICT_RETRY_FAILED_REASON,
+    VERDICT_RETRY_FAILED_TEXT_REASON,
+    VERDICT_RETRY_UNSENT_REASON,
+    JudgeVerdict,
+)
 from malspark.core.token_ledger import TokenLedger
 from malspark.core.truncation_ledger import TruncationLedger
 from malspark.pipeline.nodes import make_judge_node
+from malspark.pipeline.outcome import INCONCLUSIVE_REASON
+from malspark.pipeline.validation import Violation
 from malspark.providers.sample_open import UNCOVERED, withheld_unpinned
 from malspark.schemas.evidence import EvidenceCounter, build_entry, format_entry_id
 from malspark.schemas.isr_models import AgentISR, ClaimEvidence
-from malspark.schemas.stix_models import Bundle
+from malspark.schemas.stix_models import Bundle, Malware
 from tests.stages import paper_profile
+from tests.stated_bundle import stated_bundle
 from tests.unit.pipeline.test_evidence_ledger_channel import _JudgeContainer
 
 
@@ -96,7 +109,7 @@ def _run(state: dict[str, Any]) -> dict[str, Any]:
     container = _Container(EvidenceCounter())
     judge = container.get_judge_agent(role="judge")
     judge.give_verdict = AsyncMock(
-        return_value=JudgeVerdict(bundle=Bundle(objects=[]), violations=[], retries=0, fed_back={})
+        return_value=JudgeVerdict(bundle=stated_bundle(), violations=[], retries=0, fed_back={})
     )
     return asyncio.run(make_judge_node(container)(state))
 
@@ -144,9 +157,7 @@ class TestACaptureNotFetchedDegradesTheRun:
         container.artefact_fetch_failures = failures
         judge = container.get_judge_agent(role="judge")
         judge.give_verdict = AsyncMock(
-            return_value=JudgeVerdict(
-                bundle=Bundle(objects=[]), violations=[], retries=0, fed_back={}
-            )
+            return_value=JudgeVerdict(bundle=stated_bundle(), violations=[], retries=0, fed_back={})
         )
         return asyncio.run(make_judge_node(container)(_state([])))
 
@@ -185,9 +196,7 @@ class TestAnOperatorChoiceIsNoDegradation:
         container.server_not_configured_reasons = lambda: [self.UNSET]  # type: ignore[attr-defined]
         judge = container.get_judge_agent(role="judge")
         judge.give_verdict = AsyncMock(
-            return_value=JudgeVerdict(
-                bundle=Bundle(objects=[]), violations=[], retries=0, fed_back={}
-            )
+            return_value=JudgeVerdict(bundle=stated_bundle(), violations=[], retries=0, fed_back={})
         )
         update = asyncio.run(make_judge_node(container)(_state([])))
         return update, str(judge.give_verdict.call_args.kwargs.get("degradation_note") or "")
@@ -318,9 +327,7 @@ class TestARunThatWentWithoutCapaAmongOperatorChoices:
         container.server_not_configured_reasons = lambda: unset  # type: ignore[attr-defined]
         judge = container.get_judge_agent(role="judge")
         judge.give_verdict = AsyncMock(
-            return_value=JudgeVerdict(
-                bundle=Bundle(objects=[]), violations=[], retries=0, fed_back={}
-            )
+            return_value=JudgeVerdict(bundle=stated_bundle(), violations=[], retries=0, fed_back={})
         )
         update = asyncio.run(make_judge_node(container)({**_state([pack]), "file_type": "pe"}))
 
@@ -359,9 +366,7 @@ class TestAKeyNoManifestMarksUnset:
         container.server_degradation_reasons = lambda: [unset]  # type: ignore[method-assign]
         judge = container.get_judge_agent(role="judge")
         judge.give_verdict = AsyncMock(
-            return_value=JudgeVerdict(
-                bundle=Bundle(objects=[]), violations=[], retries=0, fed_back={}
-            )
+            return_value=JudgeVerdict(bundle=stated_bundle(), violations=[], retries=0, fed_back={})
         )
         update = asyncio.run(make_judge_node(container)(_state([])))
         assert update["degradation_reasons"] == [unset]
@@ -422,9 +427,7 @@ class TestASkippedAnalystIsSaidToBeSkipped:
         container = _TeamContainer(EvidenceCounter())
         judge = container.get_judge_agent(role="judge")
         judge.give_verdict = AsyncMock(
-            return_value=JudgeVerdict(
-                bundle=Bundle(objects=[]), violations=[], retries=0, fed_back={}
-            )
+            return_value=JudgeVerdict(bundle=stated_bundle(), violations=[], retries=0, fed_back={})
         )
         return list(asyncio.run(make_judge_node(container)(state))["degradation_reasons"])
 
@@ -453,9 +456,7 @@ class TestANoteOnPartOfAnAnswer:
         container = _Container(EvidenceCounter())
         judge = container.get_judge_agent(role="judge")
         judge.give_verdict = AsyncMock(
-            return_value=JudgeVerdict(
-                bundle=Bundle(objects=[]), violations=[], retries=0, fed_back={}
-            )
+            return_value=JudgeVerdict(bundle=stated_bundle(), violations=[], retries=0, fed_back={})
         )
         update = asyncio.run(make_judge_node(container)(state))
         return update, str(judge.give_verdict.call_args.kwargs.get("degradation_note") or "")
@@ -592,3 +593,98 @@ def test_a_profile_that_cannot_be_read_is_said(caplog: Any) -> None:
         assert a_report_node_follows(container) is True
 
     assert any("report node" in record.getMessage() for record in caplog.records)
+
+
+class TestTheVerdictSaysWhoGaveIt:
+    """A verdict the judge did not give is published with the reason, and never as Benign."""
+
+    def _judged(
+        self, bundle: Bundle, violations: list[Violation] | None = None, **state: Any
+    ) -> dict[str, Any]:
+        container = _Container(EvidenceCounter())
+        judge = container.get_judge_agent(role="judge")
+        judge.give_verdict = AsyncMock(
+            return_value=JudgeVerdict(
+                bundle=bundle, violations=violations or [], retries=0, fed_back={}
+            )
+        )
+        return asyncio.run(make_judge_node(container)({**_state([]), **state}))
+
+    def test_an_unstated_verdict_over_no_objects_is_inconclusive(self) -> None:
+        update = self._judged(Bundle(objects=[]))
+
+        assert update["final_decision"] == "Suspicious"
+        assert update["degraded_mode"] is True
+        assert any(
+            r.startswith("the judge stated no verdict and the objects of its bundle decide none")
+            for r in update["degradation_reasons"]
+        )
+
+    def test_a_verdict_the_objects_decide_says_so(self) -> None:
+        update = self._judged(Bundle(objects=[Malware(name="x", is_family=False)]))
+
+        assert update["final_decision"] == "Malware"
+        assert any(
+            "read from the objects of its bundle" in r for r in update["degradation_reasons"]
+        )
+
+    def test_a_stated_verdict_adds_no_reason(self) -> None:
+        update = self._judged(stated_bundle("Benign"))
+
+        assert update["final_decision"] == "Benign"
+        assert update["degradation_reasons"] == []
+
+    def test_a_stated_benign_over_the_platform_s_steps_alone_is_inconclusive(self) -> None:
+        update = self._judged(
+            stated_bundle("Benign"), evidence_ledger=[_capa_entry()], isr_reports={}
+        )
+
+        assert update["final_decision"] == "Suspicious"
+        assert INCONCLUSIVE_REASON in update["degradation_reasons"]
+
+    @pytest.mark.parametrize(
+        ("row", "said"),
+        [
+            (
+                f"{VERDICT_RETRY_FAILED_REASON}: the call failed (RuntimeError)",
+                "the judge's retry failed and its first bundle was kept",
+            ),
+            (
+                f"{VERDICT_RETRY_FAILED_TEXT_REASON}: it did not answer within its budget",
+                "the judge's retry failed and what its first answer stated was kept",
+            ),
+            (
+                f"{VERDICT_RETRY_FAILED_NOTHING_REASON}: it did not answer within its budget",
+                "the judge's retry failed and its first answer states no verdict that could be "
+                "read",
+            ),
+            (
+                VERDICT_RETRY_UNSENT_REASON,
+                "the judge was not asked again about its first answer: beside the question its "
+                "model's window leaves no room for an answer",
+            ),
+            (
+                f"{VERDICT_RETRY_FAILED_REASON}: it was not made: "
+                "the job's spend ceiling is reached",
+                "the judge's retry failed and its first bundle was kept: it was not made: the "
+                "job's spend ceiling is reached",
+            ),
+        ],
+        ids=["the bundle", "the text", "nothing stated", "not sent", "a ceiling"],
+    )
+    def test_a_failed_retry_states_its_own_reason(self, row: str, said: str) -> None:
+        failed = Violation(code=VERDICT_RETRY_FAILED_CODE, path="", message=row)
+        update = self._judged(stated_bundle("Benign"), [failed])
+
+        assert update["final_decision"] == "Benign"
+        assert update["degradation_reasons"] == [said]
+
+    def test_a_ceiling_that_refused_a_verdict_call_is_stated(self) -> None:
+        refused = Violation(
+            code=VERDICT_AGENT_CEILING_CODE,
+            path="",
+            message="the job's spend ceiling refused the call",
+        )
+        update = self._judged(stated_bundle("Benign"), [refused])
+
+        assert "the job's spend ceiling refused the call" in update["degradation_reasons"]

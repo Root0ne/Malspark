@@ -99,9 +99,14 @@ call. See [Security](/docs/security/#authentication).
 
 - **`verdict`** is `Malware`, `Suspicious` or `Benign`. Gate on it together
   with **`verdict_reading`**: `stated` means the judge's structured answer
-  stated it, `fallback` that it was read from an answer that was not a bundle,
-  and `unrecognised` and `unstated` that the judge's conclusion could not be
-  read, so the inconclusive `Suspicious` was published.
+  stated it, and `fallback` that it was read from an answer that was not a
+  bundle. `unrecognised` means the judge wrote a word that is none of the three,
+  so the inconclusive `Suspicious` was published. `unstated` means the judge
+  stated no verdict: the objects of its bundle decided it (`Malware` with a
+  malware object, `Suspicious` with indicators, techniques or relationships
+  alone), or, when they decide nothing, the inconclusive `Suspicious` was
+  published. An unstated verdict is never `Benign`, and the run's degradation
+  reasons say which case it was.
 - **The IOC feed's default** is only what the publish rule publishes, each row
   with `publish_answer` saying why. That is the set to push to a blocklist; see
   [The IOC feed](/docs/usage/reports-and-exports/#the-ioc-feed).

@@ -16029,6 +16029,11 @@ def assessment_violations(bundle: Any) -> list[Violation]:
 
 
 UNSTATED_VERDICT_CODE = "verdict.unstated"
+# What is recorded when the judge writes a verdict nobody can read. In the bundle
+# that is published: the judge is asked once for one of the known words, and until
+# it gives one the run publishes the inconclusive verdict and no confidence. In a
+# second answer whose bundle takes the verdict the first one states: that verdict
+# is published, and the row names the word that was not used.
 UNRECOGNISED_VERDICT_CODE = "verdict.unrecognised"
 
 

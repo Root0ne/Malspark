@@ -30,6 +30,12 @@ CONTRADICTIONS_BLOCK_MIXED_NOTE = (
     "The mediator's final CONTRADICTIONS: block listed contradictions and also said none "
     "stands; the contradictions it listed were read and the line saying none was not."
 )
+# The sentence for an answer with no agreement number in it that could be read:
+# the 0.00 recorded beside it is no measurement.
+AGREEMENT_UNREADABLE_NOTE = (
+    "The mediator's answer states no agreement_confidence that could be read; it counts as no "
+    "agreement, and the 0.00 recorded is not a number the mediator gave."
+)
 
 # ``AgentArgument.status`` of a mediation round whose mediator wrote no answer:
 # an empty answer, or one the output cap cut before any text. No agreement was

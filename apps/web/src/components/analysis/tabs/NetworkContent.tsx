@@ -19,10 +19,12 @@ import {
   NETWORK_ROWS_STEP,
   hostLabel,
   hostReading,
+  hostNotAnswered,
   hostReputation,
   hostRows,
   hostSource,
   hostSuspicious,
+  hostWithoutReputation,
   sourceExplanation,
   trafficWords,
   urlHost,
@@ -118,7 +120,7 @@ export default function NetworkContent({ report }: { report: ReportDetailDTO }) 
                   </td>
                   <td className="px-4 py-2 align-top text-xs text-text-secondary">{row.requests.length || "-"}</td>
                   <td className="px-4 py-2 align-top">
-                    <ReputationPill rep={hostReputation(row)} />
+                    <ReputationPill row={row} />
                   </td>
                   <td className="px-4 py-2 align-top">
                     <SourceWord source={hostSource(row)} />
@@ -342,7 +344,7 @@ function HostDetail({ row }: { row: HostRow }) {
       <div className="flex flex-wrap items-center gap-1.5">
         <Flag tone="neutral">{hostLabel(row)}</Flag>
         {hostSuspicious(row) && <Flag tone="red">Suspicious</Flag>}
-        <ReputationPill rep={rep} />
+        <ReputationPill row={row} />
         <SourceWord source={source} />
       </div>
       {hostMarks(row) && (
@@ -480,12 +482,19 @@ function SourceWord({ source }: { source: string | null }) {
 /* The enrichment record beside a host, by the figure it carries and in a
  * neutral tone: whether the source calls the endpoint malicious is its own
  * declared rule, which the row's suspicious flag already carries
- * (`endpointReputation`). A host nobody looked up says so. */
-function ReputationPill({ rep }: { rep: Record<string, unknown> | null }) {
+ * (`endpointReputation`). A source that was asked and did not answer is named
+ * beside it; a host with no record says what is known instead
+ * (`hostWithoutReputation`). */
+function ReputationPill({ row }: { row: HostRow }) {
+  const rep = hostReputation(row);
+  const silent = hostNotAnswered(row);
   const badge = rep ? endpointReputation(rep) : null;
-  if (!rep || !badge) return <span className="text-xs text-text-muted">Not looked up</span>;
+  const unanswered = silent.length > 0 && (
+    <span className="text-xs text-text-muted">{silent.join(", ")} did not answer</span>
+  );
+  if (!rep || !badge) return <span className="text-xs text-text-muted">{hostWithoutReputation(row)}</span>;
   const verdict = verdictWords(badge.verdict);
-  return (
+  const pill = (
     <span
       className={`inline-flex max-w-full items-center rounded border px-1.5 py-px font-mono text-[11px] ${
         verdict?.tone === "red" ? "border-status-red/30 text-status-red" : "border-border text-text-secondary"
@@ -495,6 +504,13 @@ function ReputationPill({ rep }: { rep: Record<string, unknown> | null }) {
       {badge.source}
       {badge.figure ? ` · ${badge.figure}` : ""}
       {verdict ? ` · ${verdict.text}` : ""}
+    </span>
+  );
+  if (!unanswered) return pill;
+  return (
+    <span className="inline-flex max-w-full flex-wrap items-center gap-1.5">
+      {pill}
+      {unanswered}
     </span>
   );
 }

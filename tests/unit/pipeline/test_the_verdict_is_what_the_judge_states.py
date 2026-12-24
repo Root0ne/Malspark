@@ -360,7 +360,7 @@ class TestAVerdictThatIsNotText:
     was written to stop happening for a misplaced block.
     """
 
-    VALUES = (["Malware"], 1, 1.0, True, {"value": "Malware"}, [])
+    VALUES = (["Malware"], 1, 1.0, True, {"value": "Malware"})
 
     def test_the_bundle_still_parses_and_keeps_its_objects(self) -> None:
         for value in self.VALUES:
@@ -375,6 +375,13 @@ class TestAVerdictThatIsNotText:
             assert stated.unrecognised is True, value
             assert decide_from_bundle(bundle) == INCONCLUSIVE_VERDICT, value
             assert stated_confidence(bundle) is None, value
+
+    def test_a_field_left_without_an_answer_states_nothing(self) -> None:
+        """An empty container or a null-like word is no verdict: the objects are read."""
+        for value in ([], {}, "", "null", "None", "n/a"):
+            bundle = _bundle([PUTTY_MALWARE_OBJECT], {"verdict": value, "confidence": 0.9})
+            assert read_stated_verdict(bundle).absent, value
+            assert decide_from_bundle(bundle) == "Malware", value
 
     def test_the_judge_is_shown_its_own_answer_as_json(self) -> None:
         bundle = _bundle([], {"verdict": ["Malware"], "confidence": 0.9})

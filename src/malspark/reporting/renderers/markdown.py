@@ -5950,23 +5950,41 @@ def _analysed(stamp: Any) -> str:
 
 
 def _reputations(report: MalwareReport) -> dict[str, str]:
-    """A short reputation cell per network value the enrichment answered for.
+    """A short reputation cell per network value the enrichment asked about.
 
     The counts each record holds (:func:`_network_counts`). A report stored
     before the lookups' records (``reputation`` is ``None``) prints a cell as
     it was printed then (``core.legacy_reputation``) only where the value's
     record holds all of :data:`_NETWORK_COUNTS` as whole numbers, the record
     every such cell was printed from; any other record of such a report, one
-    a later enrichment wrote among them, is printed by its counts.
+    a later enrichment wrote among them, is printed by its counts. The sources
+    that were asked and did not answer are named in the cell, beside a record
+    of another source and where there is none; those that hold no record are
+    named where no source gave one.
     """
     out: dict[str, str] = {}
     net = report.network
     if net is None:
         return out
-    rows = [(d.fqdn, d.reputation) for d in net.domains] + [
-        (ip.address, ip.reputation) for ip in net.ips
+    rows = [
+        (d.fqdn, d.reputation, d.reputation_not_answered, d.reputation_no_record)
+        for d in net.domains
+    ] + [
+        (ip.address, ip.reputation, ip.reputation_not_answered, ip.reputation_no_record)
+        for ip in net.ips
     ]
-    for value, rep in rows:
+    for value, rep, silent, empty in rows:
+        key = value.strip().lower().rstrip(".")
+        unanswered = "; ".join(
+            f"{_inline_safe(name, pipes=False)} did not answer" for name in silent
+        )
+        nothing_held = (
+            ""
+            if isinstance(rep, dict) and rep.get("source")
+            else "; ".join(f"{_inline_safe(name, pipes=False)} holds no record" for name in empty)
+        )
+        if unanswered or nothing_held:
+            out[key] = "; ".join(part for part in (nothing_held, unanswered) if part)
         if not isinstance(rep, dict) or "malicious" not in rep:
             continue
         held = [_held_count(rep.get(k)) for k in _NETWORK_COUNTS]
@@ -5980,7 +5998,7 @@ def _reputations(report: MalwareReport) -> dict[str, str]:
             if not said:
                 continue
         said += _analysed(rep.get("last_analysis_date_unix"))
-        out[value.strip().lower().rstrip(".")] = said
+        out[key] = f"{said}; {unanswered}" if unanswered else said
     return out
 
 

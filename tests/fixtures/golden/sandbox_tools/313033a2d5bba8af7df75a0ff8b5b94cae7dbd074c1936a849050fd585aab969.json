@@ -2,40 +2,48 @@
   "sandbox_api_calls": {
     "apis": [
       {
-        "api": "LdrpCallInitRoutine",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'MappedPath', 'value': '\\\\Device\\\\HarddiskVolume2\\\\Windows\\\\System32\\\\imagehlp'}, {'name': 'BaseAddress', 'value': '0x7ffa09b00000'}, {'name': 'InitRoutine', 'value': '0x7ffa09b023b0'}, {'name': 'Reason', 'value': '1'}]",
-        "first_seen": "2026-08-11 00:10:30,342",
-        "process_count": 0,
-        "processes": []
-      },
-      {
         "api": "NtTestAlert",
-        "count": 0,
+        "count": 5,
         "dll": null,
         "first_args": "",
         "first_seen": "2026-08-11 00:10:30,342",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtWaitForSingleObject",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'Handle', 'value': '0x00000038'}, {'name': 'Milliseconds', 'value': '18446744073709551615'}, {'name': 'Status', 'value': 'Infinite'}]",
-        "first_seen": "2026-08-11 00:10:30,342",
-        "process_count": 0,
-        "processes": []
+        "process_count": 1,
+        "processes": [
+          "rundll32.exe"
+        ]
       },
       {
         "api": "RtlUserThreadStart",
-        "count": 0,
+        "count": 5,
         "dll": null,
         "first_args": "[{'name': 'StartAddress', 'value': '0x7ff6657fa0d0'}, {'name': 'Parameter', 'value': '0xfe3ab06000'}]",
         "first_seen": "2026-08-11 00:10:30,342",
-        "process_count": 0,
-        "processes": []
+        "process_count": 1,
+        "processes": [
+          "rundll32.exe"
+        ]
+      },
+      {
+        "api": "LdrpCallInitRoutine",
+        "count": 1,
+        "dll": null,
+        "first_args": "[{'name': 'MappedPath', 'value': '\\\\Device\\\\HarddiskVolume2\\\\Windows\\\\System32\\\\imagehlp'}, {'name': 'BaseAddress', 'value': '0x7ffa09b00000'}, {'name': 'InitRoutine', 'value': '0x7ffa09b023b0'}, {'name': 'Reason', 'value': '1'}]",
+        "first_seen": "2026-08-11 00:10:30,342",
+        "process_count": 1,
+        "processes": [
+          "rundll32.exe"
+        ]
+      },
+      {
+        "api": "NtWaitForSingleObject",
+        "count": 1,
+        "dll": null,
+        "first_args": "[{'name': 'Handle', 'value': '0x00000038'}, {'name': 'Milliseconds', 'value': '18446744073709551615'}, {'name': 'Status', 'value': 'Infinite'}]",
+        "first_seen": "2026-08-11 00:10:30,342",
+        "process_count": 1,
+        "processes": [
+          "rundll32.exe"
+        ]
       }
     ],
     "total": 4

@@ -45,20 +45,24 @@ from __future__ import annotations
 
 import math
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import islice
 from typing import TYPE_CHECKING, Any
 
 from malspark.core.logger import logger
 from malspark.providers.errors import ProviderConfigurationError
-from malspark.schemas.sandbox_document import pid_of, signature_pids
+from malspark.schemas.sandbox_document import CALLS_NOT_COUNTED_KEY, pid_of, signature_pids
 from malspark.schemas.sandbox_report import TRAFFIC_PROCESS_KEY, section_id
 from malspark.schemas.signature_indicators import SIGNATURE_INDICATORS_KEY
 
 if TYPE_CHECKING:
     from malspark.core.config import RestMappingConfig
     from malspark.core.report_formats import SignatureScale
-    from malspark.schemas.sandbox_report import SandboxReport, SandboxSignatureRow
+    from malspark.schemas.sandbox_report import (
+        SandboxProcess,
+        SandboxReport,
+        SandboxSignatureRow,
+    )
 
 CHANNELS: tuple[str, ...] = (
     "processes",
@@ -155,6 +159,9 @@ class ChannelStats:
     sample_rows: list[Any] = field(default_factory=list)
     error: str = ""
     truncated: bool = False
+    # How many of the dropped rows held a value: a null, or an empty text or
+    # container, is the sandbox writing that it has none.
+    refused: int = 0
 
 
 @dataclass(frozen=True)
@@ -592,11 +599,12 @@ def _select(
         )
     names = compiled.config.field_names
     kept: list[Any] = []
-    dropped = 0
+    dropped = refused = 0
     for raw in matches:
         row = _coerce(channel, names, raw)
         if row is None:
             dropped += 1
+            refused += raw not in (None, "", [], {})
         else:
             kept.append(row)
     stats = ChannelStats(
@@ -605,8 +613,79 @@ def _select(
         dropped=dropped,
         sample_rows=kept[:3],
         truncated=truncated,
+        refused=refused,
     )
     return stats, kept
+
+
+def _process_key(value: Any) -> tuple[str, str] | None:
+    """A process id as the sandbox wrote it, to join a call to its process by.
+
+    A number and its numeric text are one id; any other text is the id itself.
+    ``None`` for what names no process (a flag, a container, an empty text).
+    """
+    number = whole_number(value)
+    if number is not None:
+        return ("number", str(number))
+    text = value.strip() if isinstance(value, str) else ""
+    return ("text", text) if text else None
+
+
+def _place_calls(
+    rows: list[dict[str, Any]], calls: list[dict[str, Any]], processes: list[SandboxProcess]
+) -> tuple[dict[str, dict[str, int]], int]:
+    """Put each call under the one process row its id names; the API counts and the rest's count.
+
+    ``rows`` are the mapped process rows ``processes`` were built from, in
+    order. A call whose id is unreadable, names no process or names several (a
+    pid the guest reused) belongs to no row that can be told, and is left
+    unplaced and counted.
+    """
+    holders: dict[tuple[str, str], list[SandboxProcess]] = {}
+    for row, process in zip(rows, processes, strict=True):
+        key = _process_key(row.get("pid"))
+        if key is not None:
+            holders.setdefault(key, []).append(process)
+    apistats: dict[str, dict[str, int]] = {}
+    unplaced = 0
+    for call in calls:
+        key = _process_key(call.get("pid"))
+        held = holders.get(key, []) if key is not None else []
+        if len(held) != 1:
+            unplaced += 1
+            continue
+        held[0].calls.append(call)
+        api = str(call.get("api") or "")
+        counted = apistats.setdefault(str(held[0].pid), {})
+        counted[api] = counted.get(api, 0) + 1
+    return apistats, unplaced
+
+
+def _unread_records(stats: dict[str, ChannelStats], unplaced: int) -> list[dict[str, str]]:
+    """What the mapping matched and could not read, as the run's degradations state it."""
+    records: list[dict[str, str]] = []
+    if unplaced:
+        said = (
+            f"{unplaced} of {stats['calls'].matched} API calls of the sandbox report not placed: "
+            "the process id of each names no one process of the report"
+        )
+        records.append({"artefact": "sandbox API calls", "reason": said, "statement": said})
+    for channel in CHANNELS:
+        stat = stats[channel]
+        if stat.error:
+            said = f"sandbox channel {channel} not read: its mapping path failed on this report"
+        elif not stat.kept and stat.refused:
+            said = (
+                f"sandbox channel {channel} not read: its mapping path matched {stat.refused} "
+                f"{'row' if stat.refused == 1 else 'rows'} and none holds the fields the "
+                "channel needs"
+            )
+        else:
+            continue
+        records.append(
+            {"artefact": f"sandbox channel {channel}", "reason": said, "statement": said}
+        )
+    return records
 
 
 def apply_mapping(
@@ -659,26 +738,12 @@ def apply_mapping(
         )
         for r in rows["processes"]
     ]
-    by_pid = {p.pid: p for p in processes}
-    apistats: dict[str, dict[str, int]] = {}
-    orphaned = 0
-    for call in rows["calls"]:
-        pid = whole_number(call.get("pid")) or 0
-        process = by_pid.get(pid)
-        if process is None:
-            orphaned += 1
-            continue
-        process.calls.append(call)
-        api = str(call.get("api") or "")
-        apistats.setdefault(str(pid), {})
-        apistats[str(pid)][api] = apistats[str(pid)].get(api, 0) + 1
-    if orphaned:
-        stats["calls"] = ChannelStats(
-            matched=stats["calls"].matched,
-            kept=stats["calls"].kept - orphaned,
-            dropped=stats["calls"].dropped + orphaned,
-            sample_rows=stats["calls"].sample_rows,
-            truncated=stats["calls"].truncated,
+    apistats, unplaced = _place_calls(rows["processes"], rows["calls"], processes)
+    if unplaced:
+        stats["calls"] = replace(
+            stats["calls"],
+            kept=stats["calls"].kept - unplaced,
+            dropped=stats["calls"].dropped + unplaced,
         )
 
     signatures = [_signature_row(r, signature_scale) for r in rows["signatures"]]
@@ -715,6 +780,11 @@ def apply_mapping(
     # A path that failed on this report read nothing: whether the sandbox saw
     # any is not known, which an empty list would deny. The same for a place.
     unavailable_set.update(c for c in CHANNELS if stats[c].error)
+    # Rows the path matched and none of which could be read: the sandbox saw
+    # some, and which is not known.
+    unavailable_set.update(c for c in CHANNELS if not stats[c].kept and stats[c].refused)
+    if unplaced and not stats["calls"].kept:
+        unavailable_set.add("calls")
     unavailable_set.update(
         name for name in compiled.place_paths if stats.get(f"places.{name}", ChannelStats()).error
     )
@@ -756,5 +826,9 @@ def apply_mapping(
         procdumps=open_places.get("procdumps", []),
         memory=open_places.get("memory", []),
         ids_alerts=open_places.get("ids_alerts", []),
+        unread=_unread_records(stats, unplaced),
     )
+    if unplaced or stats["calls"].truncated:
+        # A count of the calls read is then a floor, and says so where it is shown.
+        report.extras[CALLS_NOT_COUNTED_KEY] = True
     return MappingResult(report=report, stats=stats)

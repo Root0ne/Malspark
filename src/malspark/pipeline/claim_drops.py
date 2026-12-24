@@ -271,9 +271,15 @@ _WORD = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9_.\-']*[A-Za-z0-9])?")
 # same confidence, any other two a change.
 CONFIDENCE_STEP = 0.05
 # The key of one claim: values, entry ids, technique, negators, confidence
-# step and technical terms.
+# step, technical terms, and the content words in the order of :func:`words_as_said`.
 ClaimKey = tuple[
-    frozenset[str], frozenset[str], str, tuple[str, ...], int | None, frozenset[str], frozenset[str]
+    frozenset[str],
+    frozenset[str],
+    str,
+    tuple[str, ...],
+    int | None,
+    frozenset[str],
+    tuple[str, ...],
 ]
 # Words that carry no fact of a claim: articles, prepositions, conjunctions,
 # pronouns and forms of "be", "have" and "do". Anything else a claim writes
@@ -291,6 +297,9 @@ _STOPWORDS = frozenset(
         "us", "i", "you", "your", "itself", "themselves",
     }
 )  # fmt: skip
+# The stopwords that say which way a claim's action goes: "created by
+# explorer.exe" against "created explorer.exe".
+_DIRECTION_WORDS = frozenset({"by", "from", "into"})
 
 
 def _folded_word(word: str) -> str:
@@ -305,19 +314,63 @@ def _folded_word(word: str) -> str:
     return w
 
 
+def _content_word(word: str) -> str:
+    """A word as :func:`content_words` holds it, folded, or ``""`` for a stopword."""
+    lower = word.lower()
+    # The stopword test reads the word as written first: "was", "has" and
+    # "does" are stopwords, and folded they would not be.
+    if lower in _STOPWORDS:
+        return ""
+    folded = _folded_word(lower)
+    return "" if folded in _STOPWORDS else folded
+
+
 def content_words(text: str) -> frozenset[str]:
     """A claim's content words: every word, folded, but the stopwords (:data:`_STOPWORDS`)."""
-    found: set[str] = set()
-    for word in _WORD.findall(text):
-        lower = word.lower()
-        # The stopword test reads the word as written first: "was", "has"
-        # and "does" are stopwords, and folded they would not be.
-        if lower in _STOPWORDS:
-            continue
-        folded = _folded_word(lower)
-        if folded not in _STOPWORDS:
-            found.add(folded)
-    return frozenset(found)
+    return frozenset(w for w in map(_content_word, _WORD.findall(text)) if w)
+
+
+def words_in_order(text: str) -> tuple[str, ...]:
+    """A claim's content words in the order it writes them, its direction words among them.
+
+    What acts on what, and what a "not" denies, is said by the order alone:
+    "a.exe injects into b.exe" and "b.exe injects into a.exe" hold the same
+    words.
+    """
+    kept = (
+        word.lower() if word.lower() in _DIRECTION_WORDS else _content_word(word)
+        for word in _WORD.findall(text)
+    )
+    return tuple(w for w in kept if w)
+
+
+# A range of plain numbers between two spaces: "450 to 599", "450-599".
+_RANGE = re.compile(r"(?<!\S)[0-9]+(?:\.[0-9]+)?(?: to |-)[0-9]+(?:\.[0-9]+)?(?!\S)", re.IGNORECASE)
+
+
+def words_as_said(text: str) -> tuple[str, ...]:
+    """:func:`words_in_order`, but for two parts at a claim's end that may stand either way round.
+
+    The parts are a preposition with one word ("between requests") and a range of plain
+    numbers with one word ("450 to 599 seconds"). The word before them is a content word
+    and no preposition, and the claim holds no other range and no negator. The range is
+    read first. Every other claim is read in the order it is written.
+    """
+    from malspark.reporting.absence_answers import PREPOSITIONS
+
+    said = " ".join(_WORD.findall(text))
+    ranges = list(_RANGE.finditer(said))
+    if len(ranges) == 1 and not _negators(text):
+        before, after = said[: ranges[0].start()].split(), said[ranges[0].end() :].split()
+        last, opener = before[-3:-1] if len(before) > 2 else ("", "")
+        if (
+            len(after) == 1
+            and opener.lower() in PREPOSITIONS
+            and last.lower() not in PREPOSITIONS
+            and _content_word(last)
+        ):
+            said = " ".join([*before[:-2], ranges[0].group(), *after, *before[-2:]])
+    return words_in_order(said)
 
 
 def _technical(word: str) -> bool:
@@ -356,11 +409,18 @@ def claim_substance(isr: Any) -> Counter[ClaimKey]:
     negators it writes ("not", "no", "never", "without", a word ending
     "n't"), its confidence in steps of :data:`CONFIDENCE_STEP`, and its
     technical terms (acronyms, identifiers, names holding a digit, folded:
-    "RC4" against "XOR"), and its content words (:func:`content_words`:
-    every word but the stopwords, case and plural folded, so "three" against
-    "four", "explorer" against "svchost" or "packed" against "unpacked" is a
-    change). Two claims are one key only when all of these are equal: a
-    reordering, punctuation or a stopword is wording.
+    "RC4" against "XOR"), and its content words in their order
+    (:func:`words_as_said`: every word but the stopwords, case and plural
+    folded, with "by", "from" and "into" kept, so "three" against "four",
+    "explorer" against "svchost", "packed" against "unpacked" or "created by"
+    against "created" is a change). Two claims are one key only when all of
+    these are equal: punctuation or another stopword is wording, and so is
+    which comes first of a range of numbers with one word and a preposition
+    with one word at the claim's end ("sleeps 450 to 599 seconds between
+    requests" against "sleeps between requests 450 to 599 seconds"), in the
+    one form :func:`words_as_said` names. Any other word
+    order is a change, since order alone can say what acts on what; the order
+    of the claims themselves is not compared.
     """
     keys: Counter[ClaimKey] = Counter()
     for claim in getattr(isr, "claims", None) or []:
@@ -376,7 +436,7 @@ def claim_substance(isr: Any) -> Counter[ClaimKey]:
                 _negators(text),
                 _confidence_step(claim),
                 frozenset(w.lower() for w in _WORD.findall(text) if _technical(w)),
-                content_words(text),
+                words_as_said(text),
             )
         ] += 1
     return keys
@@ -401,12 +461,14 @@ def changed_anywhere(in_force: Any, revision: Any) -> bool:
     Read by :func:`claim_substance`, the key the ``reworded`` route reads,
     claim for claim and with counts: a claim added or removed, or one whose
     values, cited entries, technique, negators, confidence step, technical
-    terms or content words differ, is a change, whatever entries or places
-    it cites ("Emotet" against "Qakbot", one C2 address against another,
+    terms or content words in their order differ, is a change, whatever
+    entries or places it cites ("Emotet" against "Qakbot", one C2 address against another,
     "RC4" against "AES"). A claim that names none of a line's entries may
-    still be the analyst's new answer to it. Reordering, punctuation and
-    stopwords are not a change; any other rewording is, which keeps the
-    debate going rather than ending it on a move it missed. Unsure is a
+    still be the analyst's new answer to it. The order of the claims, which
+    comes first of a range and a preposition, each with one word, at a claim's
+    end (the one form of :func:`words_as_said`), punctuation and stopwords are not a change; any
+    other rewording is, which
+    keeps the debate going rather than ending it on a move it missed. Unsure is a
     change: an answer whose claims cannot be read states nothing to compare.
     """
     try:

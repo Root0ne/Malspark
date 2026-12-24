@@ -205,6 +205,22 @@ class TestOtherToolBuilders:
         kinds = {row[0] for row in sections["sandbox_services_and_tasks"].rows}
         assert kinds == {"service", "task", "command"}
 
+    def test_the_api_table_repeats_that_its_counts_are_a_floor(self) -> None:
+        row = {"api": "NtClose", "count": 3, "processes": ["a.exe"], "first_args": ""}
+        said = "Each count is at least that many."
+        floor = json.dumps({"apis": [row], "total": 1, "counts_statement": said})
+        exact = json.dumps({"apis": [row], "total": 1})
+
+        def table(*answers: str) -> Any:
+            entries = [
+                _entry("sandbox_api_calls", answer, seq=n, agent="dynamic")
+                for n, answer in enumerate(answers, 1)
+            ]
+            return _by_key(build_sections(entries))["sandbox_api_calls"]
+
+        assert table(floor, floor).text == said, "said once"
+        assert table(exact).text == ""
+
     def test_a_named_sandbox_section_becomes_a_kv_block(self) -> None:
         sections = _by_key(build_sections([_entry("sandbox_report_section", agent="dynamic")]))
         assert dict(sections["sandbox_target"].rows)["category"] == "file"

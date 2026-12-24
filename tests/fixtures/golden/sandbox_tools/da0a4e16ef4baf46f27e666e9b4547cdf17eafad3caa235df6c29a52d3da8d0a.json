@@ -2,913 +2,1237 @@
   "sandbox_api_calls": {
     "apis": [
       {
-        "api": "CoCreateInstance",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'rclsid', 'value': '1F486A52-3CB1-48FD-8F50-B8DC300D9F9D'}, {'name': 'ClsContext', 'value': '0x00000001', 'pretty_value': 'CLSCTX_INPROC_SERVER'}, {'name': 'riid', 'value': 'ECF31D61-E474-453C-BEE7-DE68E441C6D0'}, {'name': 'ProgID', 'value': ''}]",
-        "first_seen": "2026-08-10 21:42:09,565",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "CopyFileA",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'ExistingFileName', 'value': 'C:\\\\Users\\\\Admin\\\\AppData\\\\Local\\\\Temp\\\\da0a4e16ef4baf46f27e.exe'}, {'name': 'NewFileName', 'value': 'C:\\\\Users\\\\Admin\\\\AppData\\\\Local\\\\Temp\\\\windows\\\\msdcsc.exe'}, {'name': 'ExistedBefore', 'value': 'no'}]",
-        "first_seen": "2026-08-10 21:42:08,659",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "CreateDirectoryW",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'DirectoryName', 'value': 'C:\\\\Users\\\\Admin\\\\AppData\\\\Roaming\\\\dclogs'}]",
-        "first_seen": "2026-07-25 17:53:38,022",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "CreateProcessA",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'ApplicationName', 'value': ''}, {'name': 'CommandLine', 'value': 'notepad'}, {'name': 'CreationFlags', 'value': '0x08000000'}, {'name': 'ProcessId', 'value': '516'}, {'name': 'ThreadId', 'value': '2056'}, {'name': 'ProcessHandle', 'value': '0x00000388'}, {'name': 'ThreadHandle', 'value': '0x000003c4'}, {'name': 'StackPivoted', 'value': 'no'}]",
-        "first_seen": "2026-08-10 21:42:08,956",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "CreateProcessInternalW",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'ApplicationName', 'value': 'C:\\\\Windows\\\\system32\\\\BackgroundTaskHost.exe'}, {'name': 'CommandLine', 'value': '\"C:\\\\Windows\\\\system32\\\\BackgroundTaskHost.exe\" -ServerName:BackgroundTaskHost.WebAccountProvider'}, {'name': 'CreationFlags', 'value': '0x00080414', 'pretty_value': 'CREATE_SUSPENDED|CREATE_NEW_CONSOLE|CREATE_UNICODE_ENVIRONMENT|EXTENDED_STARTUPINFO_PRESENT'}, {'name': 'Proce…",
-        "first_seen": "2026-08-10 21:42:53,322",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "CreateRemoteThread",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'ProcessHandle', 'value': '0x00000388'}, {'name': 'StartRoutine', 'value': '0x06340000'}, {'name': 'Parameter', 'value': '0x06330000'}, {'name': 'CreationFlags', 'value': '0x00000000'}, {'name': 'ThreadId', 'value': '4344'}, {'name': 'ProcessId', 'value': '516'}]",
-        "first_seen": "2026-08-10 21:42:09,534",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "CreateThread",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'StartRoutine', 'value': '0x739677c0'}, {'name': 'ModuleName', 'value': 'gdiplus.dll'}, {'name': 'Parameter', 'value': '0x050a1298'}, {'name': 'CreationFlags', 'value': '0x00000000'}, {'name': 'ThreadId', 'value': '6204'}]",
-        "first_seen": "2026-07-25 17:53:37,631",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "DeleteFileA",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'FileName', 'value': 'C:\\\\Users\\\\Admin\\\\AppData\\\\Local\\\\Temp\\\\da0a4e16ef4baf46f27e.exe'}]",
-        "first_seen": "2026-08-10 21:42:09,594",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "DeviceIoControl",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'DeviceHandle', 'value': '0x0000036c'}, {'name': 'IoControlCode', 'value': '0x00390008', 'pretty_value': 'IOCTL_KSEC_RANDOM_FILL_BUFFER'}, {'name': 'InBuffer', 'value': ''}, {'name': 'OutBuffer', 'value': '_^V\\\\x1b\\n\\\\x1b\\\\x1cSS\\\\x13e]\\\\xa8\\\\x90\\\\x01H\\\\x96\\\\xb0(8\\\\x17\\\\x06\\nb\\\\x8c\\\\x15\\\\xf94\\\\x8f<\\\\x1f\\\\xfa>g\\\\x04\\\\x1e0\\\\xf5\\\\x18\\\\x9b\\\\x9c\\\\xd6d\\\\xa3AG\\\\xc0 '}]",
-        "first_seen": "2026-07-25 17:53:37,678",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "DllLoadNotification",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'NotificationReason', 'value': 'load'}, {'name': 'DllName', 'value': 'C:\\\\Windows\\\\SYSTEM32\\\\davhlpr'}, {'name': 'DllBase', 'value': '0x73000000'}]",
-        "first_seen": "2026-07-25 17:53:37,397",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "FindResourceExA",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'Module', 'value': '0x00000000'}, {'name': 'Type', 'value': '#10'}, {'name': 'Name', 'value': 'DCDATA'}, {'name': 'Language', 'value': '0x00000000'}]",
-        "first_seen": "2026-07-25 17:53:37,693",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "GetCommandLineA",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'CommandLine', 'value': '\"C:\\\\Users\\\\Admin\\\\AppData\\\\Local\\\\Temp\\\\windows\\\\msdcsc.exe\" '}]",
-        "first_seen": "2026-07-25 17:53:37,209",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "GetCommandLineW",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'CommandLine', 'value': 'notepad'}]",
-        "first_seen": "2026-08-10 21:42:09,704",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "GetCurrentHwProfileW",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'ProfileGUID', 'value': '{62c568c0-8570-11ee-89bd-806e6f6e6963}'}, {'name': 'ProfileName', 'value': '\\\\x3800\\\\x3900\\\\x6200\\\\x6400\\\\x2d00\\\\x3800\\\\x3000\\\\x3600\\\\x6500\\\\x3600\\\\x6600\\\\x3600\\\\x6500\\\\x3600\\\\x3900\\\\x3600\\\\x3300\\\\x7d00'}]",
-        "first_seen": "2026-07-25 17:53:37,693",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "GetKeyboardLayout",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'KeyboardLayout', 'value': '0x00000409'}, {'name': 'LanguageName', 'value': 'English (United States)'}]",
-        "first_seen": "2026-07-25 17:53:37,600",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "GetLocalTime",
-        "count": 0,
-        "dll": null,
-        "first_args": "",
-        "first_seen": "2026-07-25 17:53:38,022",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "GetSystemInfo",
-        "count": 0,
-        "dll": null,
-        "first_args": "",
-        "first_seen": "2026-07-25 17:53:37,209",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "GetSystemMetrics",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'SystemMetricIndex', 'value': '0'}]",
-        "first_seen": "2026-07-25 17:53:37,209",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "GetSystemTimeAsFileTime",
-        "count": 0,
-        "dll": null,
-        "first_args": "",
-        "first_seen": "2026-07-25 17:53:37,256",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "GetUserDefaultLCID",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'SystemDefaultLangID', 'value': '0x00000409'}, {'name': 'LanguageName', 'value': 'English (United States)'}]",
-        "first_seen": "2026-08-10 21:42:09,844",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "GetVolumeInformationByHandleW",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'Handle', 'value': '0x00000390'}, {'name': 'VolumeName', 'value': ''}, {'name': 'VolumeSerial', 'value': '0xb4c74cd8'}]",
-        "first_seen": "2026-07-25 17:53:37,693",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "GetVolumeNameForVolumeMountPointW",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'VolumeMountPoint', 'value': 'C:\\\\'}, {'name': 'VolumeName', 'value': '\\\\\\\\?\\\\Volume{f5be1900-0000-0000-0000-300300000000}\\\\'}]",
-        "first_seen": "2026-07-25 17:53:37,756",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "HeapCreate",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'Options', 'value': '0'}, {'name': 'InitialSize', 'value': '0x00001000'}, {'name': 'MaximumSize', 'value': '0x00000000'}]",
-        "first_seen": "2026-07-25 17:53:37,209",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "IsDebuggerPresent",
-        "count": 0,
-        "dll": null,
-        "first_args": "",
-        "first_seen": "2026-08-10 21:42:10,440",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "LdrGetDllHandle",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'FileName', 'value': 'KERNELBASE.DLL'}, {'name': 'ModuleHandle', 'value': '0x765c0000'}]",
-        "first_seen": "2026-07-25 17:53:37,209",
-        "process_count": 0,
-        "processes": []
-      },
-      {
         "api": "LdrGetProcedureAddressForCaller",
-        "count": 0,
+        "count": 1551,
         "dll": null,
         "first_args": "[{'name': 'ModuleName', 'value': 'KERNELBASE.dll'}, {'name': 'ModuleHandle', 'value': '0x765c0000'}, {'name': 'FunctionName', 'value': 'FlsAlloc'}, {'name': 'Ordinal', 'value': '0'}, {'name': 'FunctionAddress', 'value': '0x766f8e10'}]",
         "first_seen": "2026-07-25 17:53:37,209",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "LdrLoadDll",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'Flags', 'value': '0x00000000'}, {'name': 'FileName', 'value': 'imm32.dll'}, {'name': 'BaseAddress', 'value': '0x75fa0000'}]",
-        "first_seen": "2026-07-25 17:53:37,209",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "LdrpCallInitRoutine",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'MappedPath', 'value': '\\\\Device\\\\HarddiskVolume2\\\\Windows\\\\WinSxS\\\\x86_microsoft.windows.common-controls_6595b64144ccf1df_5.82.19041.5915_none_c0e25e8c38b8dd0c\\\\comctl32'}, {'name': 'BaseAddress', 'value': '0x73a90000'}, {'name': 'InitRoutine', 'value': '0x73af7340'}, {'name': 'Reason', 'value': '1'}]",
-        "first_seen": "2026-07-25 17:53:37,209",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "LoadLibraryExW",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'lpLibFileName', 'value': 'api-ms-win-appmodel-runtime-l1-1-2'}, {'name': 'dwFlags', 'value': '0x00000800'}]",
-        "first_seen": "2026-08-10 21:42:20,237",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "LoadResource",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'Module', 'value': '0x00000000'}, {'name': 'ResourceInfo', 'value': '0x004ce598'}]",
-        "first_seen": "2026-07-25 17:53:37,693",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "LockResource",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'ResourceData', 'value': '0x004c8a98'}]",
-        "first_seen": "2026-07-25 17:53:37,693",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "LookupPrivilegeValueW",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'SystemName', 'value': ''}, {'name': 'PrivilegeName', 'value': 'SeIncreaseQuotaPrivilege'}]",
-        "first_seen": "2026-07-25 17:53:37,678",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtAddAtomEx",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'AtomName', 'value': 'WndProcPtr0040000000001608'}, {'name': 'Atom', 'value': '0x0000c066'}]",
-        "first_seen": "2026-07-25 17:53:37,584",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtAllocateVirtualMemory",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'ProcessHandle', 'value': '0xffffffff'}, {'name': 'BaseAddress', 'value': '0x04041000'}, {'name': 'RegionSize', 'value': '0x00001000'}, {'name': 'Protection', 'value': '0x00000004', 'pretty_value': 'PAGE_READWRITE'}, {'name': 'StackPivoted', 'value': 'no'}]",
-        "first_seen": "2026-07-25 17:53:37,209",
-        "process_count": 0,
-        "processes": []
+        "process_count": 3,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe"
+        ]
       },
       {
         "api": "NtClose",
-        "count": 0,
+        "count": 693,
         "dll": null,
         "first_args": "[{'name': 'Handle', 'value': '0x00000264'}]",
         "first_seen": "2026-07-25 17:53:37,209",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtCreateFile",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'FileHandle', 'value': '0x00000304'}, {'name': 'DesiredAccess', 'value': '0x80100080', 'pretty_value': 'GENERIC_READ|FILE_READ_ATTRIBUTES|SYNCHRONIZE'}, {'name': 'FileName', 'value': 'C:\\\\Windows\\\\Globalization\\\\Sorting\\\\sortdefault.nls'}, {'name': 'CreateDisposition', 'value': '1', 'pretty_value': 'FILE_OPEN'}, {'name': 'ShareAccess', 'value': '1', 'pretty_value': 'FILE_SHARE_READ'}, {…",
-        "first_seen": "2026-07-25 17:53:37,584",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtCreateMutant",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'Handle', 'value': '0x000003bc'}, {'name': 'MutexName', 'value': 'Local\\\\SM0:5532:168:WilStaging_02'}, {'name': 'InitialOwner', 'value': '0'}]",
-        "first_seen": "2026-07-25 17:53:37,756",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtCreateSection",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'SectionHandle', 'value': '0x00000264'}, {'name': 'DesiredAccess', 'value': '0x000f0005', 'pretty_value': 'STANDARD_RIGHTS_REQUIRED|SECTION_QUERY|SECTION_MAP_READ'}, {'name': 'ObjectAttributes', 'value': ''}, {'name': 'FileHandle', 'value': '0x00000268'}, {'name': 'FileName', 'value': 'C:\\\\Windows\\\\SysWOW64\\\\en-US\\\\msvfw32.dll.mui'}]",
-        "first_seen": "2026-07-25 17:53:37,209",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtCreateThreadEx",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'ThreadHandle', 'value': '0x0000032c'}, {'name': 'ProcessHandle', 'value': '0xffffffff'}, {'name': 'StartAddress', 'value': '0x739677c0'}, {'name': 'Parameter', 'value': '0x050a1298'}, {'name': 'CreateFlags', 'value': '0x00000001'}, {'name': 'ThreadId', 'value': '6204'}, {'name': 'ProcessId', 'value': '5532'}, {'name': 'Module', 'value': 'gdiplus.dll'}]",
-        "first_seen": "2026-07-25 17:53:37,631",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtCreateUserProcess",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'ProcessHandle', 'value': '0x00000388'}, {'name': 'ThreadHandle', 'value': '0x000003c4'}, {'name': 'ProcessDesiredAccess', 'value': '0x02000000'}, {'name': 'ThreadDesiredAccess', 'value': '0x02000000'}, {'name': 'ProcessFileName', 'value': ''}, {'name': 'ThreadName', 'value': ''}, {'name': 'ImagePathName', 'value': 'C:\\\\Windows\\\\SYSTEM32\\\\notepad.exe'}, {'name': 'CommandLine', 'value':…",
-        "first_seen": "2026-08-10 21:42:08,862",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtDelayExecution",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'Milliseconds', 'value': '10000'}]",
-        "first_seen": "2026-07-25 17:53:37,740",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtDeviceIoControlFile",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'FileHandle', 'value': '0x000003fc'}, {'name': 'HandleName', 'value': '\\\\Device\\\\MountPointManager'}, {'name': 'IoControlCode', 'value': '0x006d0034', 'pretty_value': 'IOCTL_MOUNTMGR_QUERY_DOS_VOLUME_PATHS'}, {'name': 'InputBuffer', 'value': '`\\\\x00\\\\\\\\x00?\\\\x00?\\\\x00\\\\\\\\x00V\\\\x00o\\\\x00l\\\\x00u\\\\x00m\\\\x00e\\\\x00{\\\\x007\\\\x000\\\\x005\\\\x00a\\\\x003\\\\x000\\\\x000\\\\x00d\\\\x00-\\\\x007\\\\x00a\\\\x005\\\\x00…",
-        "first_seen": "2026-07-25 17:53:37,803",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtDuplicateObject",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'SourceProcessHandle', 'value': '0xffffffff'}, {'name': 'SourceHandle', 'value': '0x00000388'}, {'name': 'TargetProcessHandle', 'value': '0xffffffff'}, {'name': 'TargetHandle', 'value': '0x000003d8'}, {'name': 'Options', 'value': '0x00000002'}]",
-        "first_seen": "2026-07-25 17:53:37,787",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtEnumerateKey",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'KeyHandle', 'value': '0x000003d2'}, {'name': 'Index', 'value': '0'}]",
-        "first_seen": "2026-07-25 17:53:37,772",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtEnumerateValueKey",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'KeyHandle', 'value': '0x00000318'}, {'name': 'Index', 'value': '0'}, {'name': 'KeyValueInformationClass', 'value': '1'}]",
-        "first_seen": "2026-08-10 21:42:09,844",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtFreeVirtualMemory",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'ProcessHandle', 'value': '0xffffffff'}, {'name': 'BaseAddress', 'value': '0x04f90000'}, {'name': 'RegionSize', 'value': '0x00110000'}, {'name': 'FreeType', 'value': '0x00008000'}]",
-        "first_seen": "2026-07-25 17:53:37,615",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtMapViewOfSection",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'SectionHandle', 'value': '0x00000264'}, {'name': 'ProcessHandle', 'value': '0xffffffff'}, {'name': 'BaseAddress', 'value': '0x00860000'}, {'name': 'SectionOffset', 'value': '0x0019e798'}, {'name': 'ViewSize', 'value': '0x00002000'}, {'name': 'Win32Protect', 'value': '0x00000002', 'pretty_value': 'PAGE_READONLY'}, {'name': 'StackPivoted', 'value': 'no'}]",
-        "first_seen": "2026-07-25 17:53:37,209",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtOpenDirectoryObject",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'DirectoryHandle', 'value': '0x000003ac'}, {'name': 'DesiredAccess', 'value': '0x00020001', 'pretty_value': 'FILE_READ_ACCESS|READ_CONTROL'}, {'name': 'ObjectAttributes', 'value': 'C:\\\\RPC Control'}]",
-        "first_seen": "2026-08-10 21:42:13,563",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtOpenEvent",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'Handle', 'value': '0x00000294'}, {'name': 'EventName', 'value': '\\\\KernelObjects\\\\MaximumCommitCondition'}]",
-        "first_seen": "2026-08-10 21:42:09,719",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtOpenFile",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'FileHandle', 'value': '0x00000268'}, {'name': 'DesiredAccess', 'value': '0x00100001', 'pretty_value': 'FILE_READ_ACCESS|SYNCHRONIZE'}, {'name': 'FileName', 'value': 'C:\\\\Windows\\\\System32\\\\en-US\\\\MSVFW32.dll.mui'}, {'name': 'ShareAccess', 'value': '5', 'pretty_value': 'FILE_SHARE_READ|FILE_SHARE_DELETE'}]",
-        "first_seen": "2026-07-25 17:53:37,209",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtOpenKey",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'KeyHandle', 'value': '0x00000268'}, {'name': 'DesiredAccess', 'value': '0x00020019', 'pretty_value': 'KEY_READ'}, {'name': 'ObjectAttributesHandle', 'value': '0x00000000'}, {'name': 'ObjectAttributesName', 'value': '\\\\REGISTRY\\\\USER\\\\S-1-5-21-1795187001-776152809-4276559823-1000'}, {'name': 'ObjectAttributes', 'value': 'HKEY_CURRENT_USER'}]",
-        "first_seen": "2026-07-25 17:53:37,209",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtOpenKeyEx",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'KeyHandle', 'value': '0x00000000'}, {'name': 'DesiredAccess', 'value': '0x00000001', 'pretty_value': 'KEY_QUERY_VALUE'}, {'name': 'ObjectAttributesHandle', 'value': '0x0000010c'}, {'name': 'ObjectAttributesName', 'value': 'Software\\\\Microsoft\\\\Windows NT\\\\CurrentVersion\\\\VFW'}, {'name': 'ObjectAttributes', 'value': 'HKEY_LOCAL_MACHINE\\\\Software\\\\Microsoft\\\\Windows NT\\\\CurrentVersion\\\\V…",
-        "first_seen": "2026-07-25 17:53:37,209",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtOpenProcess",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'ProcessHandle', 'value': '0x000003c8'}, {'name': 'DesiredAccess', 'value': '0x00000001', 'pretty_value': 'PROCESS_TERMINATE'}, {'name': 'ProcessIdentifier', 'value': '516'}]",
-        "first_seen": "2026-08-10 21:42:30,219",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtOpenProcessToken",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'ProcessHandle', 'value': '0xffffffff'}, {'name': 'DesiredAccess', 'value': '0x00000008'}, {'name': 'TokenHandle', 'value': '0x00000358'}]",
-        "first_seen": "2026-07-25 17:53:37,662",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtOpenSection",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'SectionHandle', 'value': '0x00000314'}, {'name': 'DesiredAccess', 'value': '0x0000000d'}, {'name': 'ObjectAttributes', 'value': 'MSCTF.dll'}]",
-        "first_seen": "2026-07-25 17:53:37,600",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtProtectVirtualMemory",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'ProcessHandle', 'value': '0xffffffff'}, {'name': 'BaseAddress', 'value': '0x00400000'}, {'name': 'ModuleName', 'value': 'msdcsc.exe'}, {'name': 'NumberOfBytesProtected', 'value': '0x00001000'}, {'name': 'MemoryType', 'value': '0x00000000'}, {'name': 'NewAccessProtection', 'value': '0x00000004', 'pretty_value': 'PAGE_READWRITE'}, {'name': 'OldAccessProtection', 'value': '0x00000002', 'p…",
-        "first_seen": "2026-07-25 17:53:37,256",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtQueryAttributesFile",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'FileName', 'value': 'C:\\\\Users\\\\Admin\\\\AppData\\\\Local\\\\Temp\\\\windows\\\\msdcsc.ENU'}]",
-        "first_seen": "2026-07-25 17:53:37,584",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtQueryDirectoryFile",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'FileHandle', 'value': '0x000003d0'}, {'name': 'FileInformation', 'value': '\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x006\\\\xean:\\\\xdd\\\\xac\\\\xd5\\\\x01B\\\\x1b\\\\x9c{^\\\\x1c\\\\xdd\\\\x01\\\\xe2\\\\x93NM}\\\\x19\\\\xda\\\\x01\\\\xd1=\\\\x99fs\\\\x0e\\\\xdd\\\\x01\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x11\\\\x00\\\\x00\\\\x00\\n\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x0…",
-        "first_seen": "2026-07-25 17:53:37,787",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtQueryFullAttributesFile",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'FileName', 'value': 'C:\\\\Windows\\\\SysWOW64\\\\resources.pri'}]",
-        "first_seen": "2026-08-10 21:42:09,813",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtQueryInformationFile",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'FileHandle', 'value': '0x00000390'}, {'name': 'HandleName', 'value': 'C:\\\\'}, {'name': 'FileInformationClass', 'value': '9', 'pretty_value': 'FileNameInformation'}, {'name': 'FileInformation', 'value': '\\\\x02\\\\x00\\\\x00\\\\x00\\\\\\\\x00'}]",
-        "first_seen": "2026-07-25 17:53:37,693",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtQueryInformationThread",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'ThreadHandle', 'value': '0xfffffffe'}, {'name': 'ThreadInformationClass', 'value': '0', 'pretty_value': 'ThreadBasicInformation'}, {'name': 'ThreadInformation', 'value': '\\\\x03\\\\x01\\\\x00\\\\x00\\\\x00`0\\\\x00\\\\x9c\\\\x15\\\\x00\\\\x00L\\\\x18\\\\x00\\\\x00\\\\x03\\\\x00\\\\x00\\\\x00\\r\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00'}, {'name': 'ThreadId', 'value': '6220'}]",
-        "first_seen": "2026-07-25 17:53:37,803",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtQueryInformationToken",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'TokenInformationClass', 'value': '1'}, {'name': 'TokenInformation', 'value': \"\\\\\\\\xf3\\\\x19\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x01\\\\x05\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x05\\\\x15\\\\x00\\\\x00\\\\x009a\\\\x00k\\\\xe9&C.\\\\xcf\\\\x1f\\\\xe7\\\\xfe\\\\xe8\\\\x03\\\\x00\\\\x00\\\\xa0\\\\xf3\\\\x19\\\\x00\\\\xde\\\\xcanv\\\\x94\\\\xf3\\\\x19\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x90\\\\x00\\\\x00\\\\x00&\\\\x00'\\\\x00TAHw\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\xfc\\\\x9…",
-        "first_seen": "2026-07-25 17:53:37,209",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtQueryKey",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'KeyHandle', 'value': '0x0000010c'}, {'name': 'KeyInformation', 'value': ''}, {'name': 'KeyInformationClass', 'value': '3'}]",
-        "first_seen": "2026-07-25 17:53:37,209",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtQueryLicenseValue",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'Name', 'value': 'TerminalServices-RemoteConnectionManager-AllowAppServerMode'}, {'name': 'Type', 'value': '0x00000004'}]",
-        "first_seen": "2026-07-25 17:53:37,584",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtQuerySystemInformation",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'SystemInformationClass', 'value': '0', 'pretty_value': 'FILE_SUPERSEDE'}]",
-        "first_seen": "2026-07-25 17:53:37,647",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtQuerySystemTime",
-        "count": 0,
-        "dll": null,
-        "first_args": "",
-        "first_seen": "2026-08-10 21:42:10,425",
-        "process_count": 0,
-        "processes": []
+        "process_count": 3,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe"
+        ]
       },
       {
         "api": "NtQueryValueKey",
-        "count": 0,
+        "count": 648,
         "dll": null,
         "first_args": "[{'name': 'KeyHandle', 'value': '0x000002ec'}, {'name': 'ValueName', 'value': 'en-US'}, {'name': 'FullName', 'value': 'HKEY_LOCAL_MACHINE\\\\SYSTEM\\\\ControlSet001\\\\Control\\\\Nls\\\\CustomLocale\\\\en-US'}]",
         "first_seen": "2026-07-25 17:53:37,584",
-        "process_count": 0,
-        "processes": []
+        "process_count": 3,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe"
+        ]
       },
       {
-        "api": "NtReadFile",
-        "count": 0,
+        "api": "NtQueryKey",
+        "count": 526,
         "dll": null,
-        "first_args": "[{'name': 'FileHandle', 'value': '0x000003d8'}, {'name': 'HandleName', 'value': 'C:\\\\Users\\\\desktop.ini'}, {'name': 'Buffer', 'value': '\\\\xff\\\\xfe\\r\\\\x00\\n\\\\x00[\\\\x00.\\\\x00S\\\\x00h\\\\x00e\\\\x00l\\\\x00l\\\\x00C\\\\x00l\\\\x00a\\\\x00s\\\\x00s\\\\x00I\\\\x00n\\\\x00f\\\\x00o\\\\x00]\\\\x00\\r\\\\x00\\n\\\\x00L\\\\x00o\\\\x00c\\\\x00a\\\\x00l\\\\x00i\\\\x00z\\\\x00e\\\\x00d\\\\x00R\\\\x00e\\\\x00s\\\\x00o\\\\x00u\\\\x00r\\\\x00c\\\\x00e\\\\x00N\\\\x00a\\\\x00m\\\\x00e\\\\…",
-        "first_seen": "2026-07-25 17:53:37,818",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtReadVirtualMemory",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'ProcessHandle', 'value': '0xffffffff'}, {'name': 'BaseAddress', 'value': '0x00306175'}, {'name': 'Size', 'value': '0x00000001'}, {'name': 'Buffer', 'value': '\\\\x00'}]",
-        "first_seen": "2026-07-25 17:53:37,803",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtReleaseMutant",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'Handle', 'value': '0x000003bc'}]",
-        "first_seen": "2026-07-25 17:53:37,756",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtResumeThread",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'ThreadHandle', 'value': '0x00000d78'}, {'name': 'SuspendCount', 'value': '1'}, {'name': 'ThreadId', 'value': '6672'}, {'name': 'ProcessId', 'value': '6668'}]",
-        "first_seen": "2026-08-10 21:42:53,557",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtSetInformationFile",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'FileHandle', 'value': '0x00000388'}, {'name': 'HandleName', 'value': 'C:\\\\Users\\\\Admin\\\\AppData\\\\Local\\\\Temp\\\\windows\\\\msdcsc.exe'}, {'name': 'FileInformationClass', 'value': '4', 'pretty_value': 'FileBasicInformation'}, {'name': 'FileInformation', 'value': '\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x0…",
-        "first_seen": "2026-08-10 21:42:08,675",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtSetInformationProcess",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'ProcessInformationClass', 'value': '35'}, {'name': 'ProcessInformation', 'value': '\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x05\\\\x00\\\\x00\\\\x00\\\\x0e\\\\x00\\\\x00\\\\x00\\\\x02\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00xi\\\\x04\\\\x02\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00Pzi\\\\x04\\\\x02\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\xb8_i\\\\x04\\\\x02\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x80ei\\\\x04\\\\x02\\\\x00\\\\x00\\\\x00\\…",
-        "first_seen": "2026-07-25 17:53:37,600",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtTerminateProcess",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'ProcessHandle', 'value': '0x00000000'}, {'name': 'ExitCode', 'value': '0x00000000'}]",
-        "first_seen": "2026-08-10 21:42:28,221",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtTerminateThread",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'ThreadHandle', 'value': '0x00000000'}, {'name': 'ExitStatus', 'value': '0x00000001'}, {'name': 'ThreadId', 'value': '0'}, {'name': 'ProcessId', 'value': '0'}]",
-        "first_seen": "2026-08-10 21:42:20,753",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtTestAlert",
-        "count": 0,
-        "dll": null,
-        "first_args": "",
+        "first_args": "[{'name': 'KeyHandle', 'value': '0x0000010c'}, {'name': 'KeyInformation', 'value': ''}, {'name': 'KeyInformationClass', 'value': '3'}]",
         "first_seen": "2026-07-25 17:53:37,209",
-        "process_count": 0,
-        "processes": []
+        "process_count": 3,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "NtOpenKeyEx",
+        "count": 470,
+        "dll": null,
+        "first_args": "[{'name': 'KeyHandle', 'value': '0x00000000'}, {'name': 'DesiredAccess', 'value': '0x00000001', 'pretty_value': 'KEY_QUERY_VALUE'}, {'name': 'ObjectAttributesHandle', 'value': '0x0000010c'}, {'name': 'ObjectAttributesName', 'value': 'Software\\\\Microsoft\\\\Windows NT\\\\CurrentVersion\\\\VFW'}, {'name': 'ObjectAttributes', 'value': 'HKEY_LOCAL_MACHINE\\\\Software\\\\Microsoft\\\\Windows NT\\\\CurrentVersion\\\\V…",
+        "first_seen": "2026-07-25 17:53:37,209",
+        "process_count": 3,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "NtQueryInformationToken",
+        "count": 398,
+        "dll": null,
+        "first_args": "[{'name': 'TokenInformationClass', 'value': '1'}, {'name': 'TokenInformation', 'value': \"\\\\\\\\xf3\\\\x19\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x01\\\\x05\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x05\\\\x15\\\\x00\\\\x00\\\\x009a\\\\x00k\\\\xe9&C.\\\\xcf\\\\x1f\\\\xe7\\\\xfe\\\\xe8\\\\x03\\\\x00\\\\x00\\\\xa0\\\\xf3\\\\x19\\\\x00\\\\xde\\\\xcanv\\\\x94\\\\xf3\\\\x19\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x90\\\\x00\\\\x00\\\\x00&\\\\x00'\\\\x00TAHw\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\xfc\\\\x9…",
+        "first_seen": "2026-07-25 17:53:37,209",
+        "process_count": 3,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "NtProtectVirtualMemory",
+        "count": 319,
+        "dll": null,
+        "first_args": "[{'name': 'ProcessHandle', 'value': '0xffffffff'}, {'name': 'BaseAddress', 'value': '0x00400000'}, {'name': 'ModuleName', 'value': 'msdcsc.exe'}, {'name': 'NumberOfBytesProtected', 'value': '0x00001000'}, {'name': 'MemoryType', 'value': '0x00000000'}, {'name': 'NewAccessProtection', 'value': '0x00000004', 'pretty_value': 'PAGE_READWRITE'}, {'name': 'OldAccessProtection', 'value': '0x00000002', 'p…",
+        "first_seen": "2026-07-25 17:53:37,256",
+        "process_count": 3,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "NtCreateFile",
+        "count": 268,
+        "dll": null,
+        "first_args": "[{'name': 'FileHandle', 'value': '0x00000304'}, {'name': 'DesiredAccess', 'value': '0x80100080', 'pretty_value': 'GENERIC_READ|FILE_READ_ATTRIBUTES|SYNCHRONIZE'}, {'name': 'FileName', 'value': 'C:\\\\Windows\\\\Globalization\\\\Sorting\\\\sortdefault.nls'}, {'name': 'CreateDisposition', 'value': '1', 'pretty_value': 'FILE_OPEN'}, {'name': 'ShareAccess', 'value': '1', 'pretty_value': 'FILE_SHARE_READ'}, {…",
+        "first_seen": "2026-07-25 17:53:37,584",
+        "process_count": 4,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe",
+          "svchost.exe"
+        ]
+      },
+      {
+        "api": "NtMapViewOfSection",
+        "count": 264,
+        "dll": null,
+        "first_args": "[{'name': 'SectionHandle', 'value': '0x00000264'}, {'name': 'ProcessHandle', 'value': '0xffffffff'}, {'name': 'BaseAddress', 'value': '0x00860000'}, {'name': 'SectionOffset', 'value': '0x0019e798'}, {'name': 'ViewSize', 'value': '0x00002000'}, {'name': 'Win32Protect', 'value': '0x00000002', 'pretty_value': 'PAGE_READONLY'}, {'name': 'StackPivoted', 'value': 'no'}]",
+        "first_seen": "2026-07-25 17:53:37,209",
+        "process_count": 4,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe",
+          "svchost.exe"
+        ]
       },
       {
         "api": "NtUnmapViewOfSection",
-        "count": 0,
+        "count": 233,
         "dll": null,
         "first_args": "[{'name': 'ProcessHandle', 'value': '0xffffffff'}, {'name': 'BaseAddress', 'value': '0x07350000'}, {'name': 'RegionSize', 'value': '0x00002000'}]",
         "first_seen": "2026-08-10 21:42:28,925",
-        "process_count": 0,
-        "processes": []
+        "process_count": 3,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "notepad.exe",
+          "svchost.exe"
+        ]
       },
       {
-        "api": "NtUnmapViewOfSectionEx",
-        "count": 0,
+        "api": "LdrLoadDll",
+        "count": 191,
         "dll": null,
-        "first_args": "[{'name': 'ProcessHandle', 'value': '0xffffffff'}, {'name': 'BaseAddress', 'value': '0x02430000'}, {'name': 'RegionSize', 'value': '0x00058000'}, {'name': 'Flags', 'value': '0'}]",
-        "first_seen": "2026-07-25 17:53:37,709",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtWaitForSingleObject",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'Handle', 'value': '0x000003bc'}, {'name': 'Milliseconds', 'value': '18446744073709551615'}, {'name': 'Status', 'value': 'Infinite'}]",
-        "first_seen": "2026-07-25 17:53:37,756",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "NtWriteVirtualMemory",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'ProcessHandle', 'value': '0xffffffff'}, {'name': 'BaseAddress', 'value': '0x00306175'}, {'name': 'Buffer', 'value': '\\\\x01'}, {'name': 'BufferLength', 'value': '0x00000001'}, {'name': 'StackPivoted', 'value': 'no'}]",
-        "first_seen": "2026-07-25 17:53:37,803",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "RegCloseKey",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'Handle', 'value': '0x00000268'}]",
+        "first_args": "[{'name': 'Flags', 'value': '0x00000000'}, {'name': 'FileName', 'value': 'imm32.dll'}, {'name': 'BaseAddress', 'value': '0x75fa0000'}]",
         "first_seen": "2026-07-25 17:53:37,209",
-        "process_count": 0,
-        "processes": []
+        "process_count": 4,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe",
+          "svchost.exe"
+        ]
       },
       {
-        "api": "RegCreateKeyExA",
-        "count": 0,
+        "api": "NtOpenKey",
+        "count": 162,
         "dll": null,
-        "first_args": "[{'name': 'Registry', 'value': '0x80000001', 'pretty_value': 'HKEY_CURRENT_USER'}, {'name': 'SubKey', 'value': 'Software'}, {'name': 'Class', 'value': ''}, {'name': 'Access', 'value': '0x000f003f', 'pretty_value': 'KEY_ALL_ACCESS'}, {'name': 'Handle', 'value': '0x00000394'}, {'name': 'FullName', 'value': 'HKEY_CURRENT_USER\\\\Software'}, {'name': 'Disposition', 'value': '2', 'pretty_value': 'REG_OP…",
-        "first_seen": "2026-08-10 21:42:08,659",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "RegOpenKeyExA",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'Registry', 'value': '0x80000001', 'pretty_value': 'HKEY_CURRENT_USER'}, {'name': 'SubKey', 'value': 'Software\\\\Borland\\\\Locales'}, {'name': 'Handle', 'value': '0x00000000'}, {'name': 'FullName', 'value': 'HKEY_CURRENT_USER\\\\Software\\\\Borland\\\\Locales'}]",
-        "first_seen": "2026-07-25 17:53:37,584",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "RegOpenKeyExW",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'Registry', 'value': '0x80000001', 'pretty_value': 'HKEY_CURRENT_USER'}, {'name': 'SubKey', 'value': 'Software\\\\Microsoft\\\\Notepad'}, {'name': 'Handle', 'value': '0x000002bc'}, {'name': 'FullName', 'value': 'HKEY_CURRENT_USER\\\\Software\\\\Microsoft\\\\Notepad'}]",
-        "first_seen": "2026-08-10 21:42:09,829",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "RegQueryValueExA",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'Handle', 'value': '0x00000304'}, {'name': 'ValueName', 'value': 'MS Shell Dlg 2'}, {'name': 'FullName', 'value': 'HKEY_LOCAL_MACHINE\\\\SOFTWARE\\\\Microsoft\\\\Windows NT\\\\CurrentVersion\\\\FontSubstitutes\\\\MS Shell Dlg 2'}]",
-        "first_seen": "2026-07-25 17:53:37,584",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "RegQueryValueExW",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'Handle', 'value': '0x000002bc'}, {'name': 'ValueName', 'value': 'lfEscapement'}, {'name': 'FullName', 'value': 'HKEY_CURRENT_USER\\\\SOFTWARE\\\\Microsoft\\\\Notepad\\\\lfEscapement'}]",
-        "first_seen": "2026-08-10 21:42:09,829",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "RegSetValueExA",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'Handle', 'value': '0x00000388'}, {'name': 'ValueName', 'value': 'MicroUpdate'}, {'name': 'Type', 'value': '1', 'pretty_value': 'REG_SZ'}, {'name': 'Buffer', 'value': 'C:\\\\Users\\\\Admin\\\\AppData\\\\Local\\\\Temp\\\\windows\\\\msdcsc.exe'}, {'name': 'BufferLength', 'value': '53'}, {'name': 'FullName', 'value': 'HKEY_CURRENT_USER\\\\SOFTWARE\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Run\\\\MicroUpdate'}]",
-        "first_seen": "2026-07-25 17:53:37,725",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "RtlDosPathNameToNtPathName_U",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'DosFileName', 'value': 'C:\\\\Windows\\\\System32\\\\MSCTF.dll'}]",
-        "first_seen": "2026-07-25 17:53:37,600",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "RtlRemoveVectoredExceptionHandler",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'Handle', 'value': '0x053025e8'}]",
-        "first_seen": "2026-08-10 21:42:29,706",
-        "process_count": 0,
-        "processes": []
+        "first_args": "[{'name': 'KeyHandle', 'value': '0x00000268'}, {'name': 'DesiredAccess', 'value': '0x00020019', 'pretty_value': 'KEY_READ'}, {'name': 'ObjectAttributesHandle', 'value': '0x00000000'}, {'name': 'ObjectAttributesName', 'value': '\\\\REGISTRY\\\\USER\\\\S-1-5-21-1795187001-776152809-4276559823-1000'}, {'name': 'ObjectAttributes', 'value': 'HKEY_CURRENT_USER'}]",
+        "first_seen": "2026-07-25 17:53:37,209",
+        "process_count": 3,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe"
+        ]
       },
       {
         "api": "RtlSetCurrentTransaction",
-        "count": 0,
+        "count": 138,
         "dll": null,
         "first_args": "[{'name': 'TransactionHandle', 'value': '0x00000000'}]",
         "first_seen": "2026-07-25 17:53:37,209",
-        "process_count": 0,
-        "processes": []
+        "process_count": 3,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "NtEnumerateValueKey",
+        "count": 137,
+        "dll": null,
+        "first_args": "[{'name': 'KeyHandle', 'value': '0x00000318'}, {'name': 'Index', 'value': '0'}, {'name': 'KeyValueInformationClass', 'value': '1'}]",
+        "first_seen": "2026-08-10 21:42:09,844",
+        "process_count": 1,
+        "processes": [
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "LdrGetDllHandle",
+        "count": 126,
+        "dll": null,
+        "first_args": "[{'name': 'FileName', 'value': 'KERNELBASE.DLL'}, {'name': 'ModuleHandle', 'value': '0x765c0000'}]",
+        "first_seen": "2026-07-25 17:53:37,209",
+        "process_count": 3,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "NtOpenProcessToken",
+        "count": 100,
+        "dll": null,
+        "first_args": "[{'name': 'ProcessHandle', 'value': '0xffffffff'}, {'name': 'DesiredAccess', 'value': '0x00000008'}, {'name': 'TokenHandle', 'value': '0x00000358'}]",
+        "first_seen": "2026-07-25 17:53:37,662",
+        "process_count": 3,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "GetSystemTimeAsFileTime",
+        "count": 98,
+        "dll": null,
+        "first_args": "",
+        "first_seen": "2026-07-25 17:53:37,256",
+        "process_count": 3,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "NtAllocateVirtualMemory",
+        "count": 83,
+        "dll": null,
+        "first_args": "[{'name': 'ProcessHandle', 'value': '0xffffffff'}, {'name': 'BaseAddress', 'value': '0x04041000'}, {'name': 'RegionSize', 'value': '0x00001000'}, {'name': 'Protection', 'value': '0x00000004', 'pretty_value': 'PAGE_READWRITE'}, {'name': 'StackPivoted', 'value': 'no'}]",
+        "first_seen": "2026-07-25 17:53:37,209",
+        "process_count": 3,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "DllLoadNotification",
+        "count": 81,
+        "dll": null,
+        "first_args": "[{'name': 'NotificationReason', 'value': 'load'}, {'name': 'DllName', 'value': 'C:\\\\Windows\\\\SYSTEM32\\\\davhlpr'}, {'name': 'DllBase', 'value': '0x73000000'}]",
+        "first_seen": "2026-07-25 17:53:37,397",
+        "process_count": 3,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "NtDuplicateObject",
+        "count": 78,
+        "dll": null,
+        "first_args": "[{'name': 'SourceProcessHandle', 'value': '0xffffffff'}, {'name': 'SourceHandle', 'value': '0x00000388'}, {'name': 'TargetProcessHandle', 'value': '0xffffffff'}, {'name': 'TargetHandle', 'value': '0x000003d8'}, {'name': 'Options', 'value': '0x00000002'}]",
+        "first_seen": "2026-07-25 17:53:37,787",
+        "process_count": 4,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe",
+          "svchost.exe"
+        ]
+      },
+      {
+        "api": "CoCreateInstance",
+        "count": 77,
+        "dll": null,
+        "first_args": "[{'name': 'rclsid', 'value': '1F486A52-3CB1-48FD-8F50-B8DC300D9F9D'}, {'name': 'ClsContext', 'value': '0x00000001', 'pretty_value': 'CLSCTX_INPROC_SERVER'}, {'name': 'riid', 'value': 'ECF31D61-E474-453C-BEE7-DE68E441C6D0'}, {'name': 'ProgID', 'value': ''}]",
+        "first_seen": "2026-08-10 21:42:09,565",
+        "process_count": 3,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "notepad.exe",
+          "svchost.exe"
+        ]
+      },
+      {
+        "api": "NtWaitForSingleObject",
+        "count": 50,
+        "dll": null,
+        "first_args": "[{'name': 'Handle', 'value': '0x000003bc'}, {'name': 'Milliseconds', 'value': '18446744073709551615'}, {'name': 'Status', 'value': 'Infinite'}]",
+        "first_seen": "2026-07-25 17:53:37,756",
+        "process_count": 3,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "LookupPrivilegeValueW",
+        "count": 48,
+        "dll": null,
+        "first_args": "[{'name': 'SystemName', 'value': ''}, {'name': 'PrivilegeName', 'value': 'SeIncreaseQuotaPrivilege'}]",
+        "first_seen": "2026-07-25 17:53:37,678",
+        "process_count": 2,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe"
+        ]
+      },
+      {
+        "api": "NtOpenFile",
+        "count": 44,
+        "dll": null,
+        "first_args": "[{'name': 'FileHandle', 'value': '0x00000268'}, {'name': 'DesiredAccess', 'value': '0x00100001', 'pretty_value': 'FILE_READ_ACCESS|SYNCHRONIZE'}, {'name': 'FileName', 'value': 'C:\\\\Windows\\\\System32\\\\en-US\\\\MSVFW32.dll.mui'}, {'name': 'ShareAccess', 'value': '5', 'pretty_value': 'FILE_SHARE_READ|FILE_SHARE_DELETE'}]",
+        "first_seen": "2026-07-25 17:53:37,209",
+        "process_count": 3,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "NtDelayExecution",
+        "count": 42,
+        "dll": null,
+        "first_args": "[{'name': 'Milliseconds', 'value': '10000'}]",
+        "first_seen": "2026-07-25 17:53:37,740",
+        "process_count": 3,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "DeleteFileA",
+        "count": 40,
+        "dll": null,
+        "first_args": "[{'name': 'FileName', 'value': 'C:\\\\Users\\\\Admin\\\\AppData\\\\Local\\\\Temp\\\\da0a4e16ef4baf46f27e.exe'}]",
+        "first_seen": "2026-08-10 21:42:09,594",
+        "process_count": 1,
+        "processes": [
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "RegQueryValueExW",
+        "count": 37,
+        "dll": null,
+        "first_args": "[{'name': 'Handle', 'value': '0x000002bc'}, {'name': 'ValueName', 'value': 'lfEscapement'}, {'name': 'FullName', 'value': 'HKEY_CURRENT_USER\\\\SOFTWARE\\\\Microsoft\\\\Notepad\\\\lfEscapement'}]",
+        "first_seen": "2026-08-10 21:42:09,829",
+        "process_count": 1,
+        "processes": [
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "LdrpCallInitRoutine",
+        "count": 35,
+        "dll": null,
+        "first_args": "[{'name': 'MappedPath', 'value': '\\\\Device\\\\HarddiskVolume2\\\\Windows\\\\WinSxS\\\\x86_microsoft.windows.common-controls_6595b64144ccf1df_5.82.19041.5915_none_c0e25e8c38b8dd0c\\\\comctl32'}, {'name': 'BaseAddress', 'value': '0x73a90000'}, {'name': 'InitRoutine', 'value': '0x73af7340'}, {'name': 'Reason', 'value': '1'}]",
+        "first_seen": "2026-07-25 17:53:37,209",
+        "process_count": 3,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "NtQueryAttributesFile",
+        "count": 35,
+        "dll": null,
+        "first_args": "[{'name': 'FileName', 'value': 'C:\\\\Users\\\\Admin\\\\AppData\\\\Local\\\\Temp\\\\windows\\\\msdcsc.ENU'}]",
+        "first_seen": "2026-07-25 17:53:37,584",
+        "process_count": 3,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe"
+        ]
       },
       {
         "api": "RtlUserThreadStart",
-        "count": 0,
+        "count": 32,
         "dll": null,
         "first_args": "[{'name': 'StartAddress', 'value': '0x00000000'}, {'name': 'Parameter', 'value': '0x00000000'}]",
         "first_seen": "2026-07-25 17:53:37,209",
-        "process_count": 0,
-        "processes": []
+        "process_count": 3,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe"
+        ]
       },
       {
-        "api": "SHGetKnownFolderPath",
-        "count": 0,
+        "api": "NtTestAlert",
+        "count": 30,
         "dll": null,
-        "first_args": "[{'name': 'FolderID', 'value': 'F1B32785-6FBA-4FCF-9D55-7B8E7F157091'}, {'name': 'Flags', 'value': '0x00000000'}, {'name': 'Path', 'value': 'C:\\\\Users\\\\Admin\\\\AppData\\\\Local'}]",
-        "first_seen": "2026-08-10 21:42:09,844",
-        "process_count": 0,
-        "processes": []
+        "first_args": "",
+        "first_seen": "2026-07-25 17:53:37,209",
+        "process_count": 3,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe"
+        ]
       },
       {
-        "api": "ShellExecuteExW",
-        "count": 0,
+        "api": "NtQueryInformationFile",
+        "count": 26,
         "dll": null,
-        "first_args": "[{'name': 'FilePath', 'value': 'C:\\\\Users\\\\Admin\\\\AppData\\\\Local\\\\Temp\\\\windows\\\\msdcsc.exe'}, {'name': 'Parameters', 'value': ''}, {'name': 'Show', 'value': '5', 'pretty_value': 'SW_SHOW'}]",
-        "first_seen": "2026-08-10 21:42:27,206",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "SizeofResource",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'ModuleHandle', 'value': '0x00000000'}, {'name': 'ResourceInfo', 'value': '0x004ce598'}]",
+        "first_args": "[{'name': 'FileHandle', 'value': '0x00000390'}, {'name': 'HandleName', 'value': 'C:\\\\'}, {'name': 'FileInformationClass', 'value': '9', 'pretty_value': 'FileNameInformation'}, {'name': 'FileInformation', 'value': '\\\\x02\\\\x00\\\\x00\\\\x00\\\\\\\\x00'}]",
         "first_seen": "2026-07-25 17:53:37,693",
-        "process_count": 0,
-        "processes": []
+        "process_count": 3,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe"
+        ]
       },
       {
-        "api": "StartServiceW",
-        "count": 0,
+        "api": "NtQueryInformationThread",
+        "count": 26,
         "dll": null,
-        "first_args": "[{'name': 'ServiceHandle', 'value': '0x1fef7cb3180'}, {'name': 'ServiceName', 'value': 'camsvc'}, {'name': 'Arguments', 'value': []}]",
-        "first_seen": "2026-08-10 21:43:14,353",
-        "process_count": 0,
-        "processes": []
+        "first_args": "[{'name': 'ThreadHandle', 'value': '0xfffffffe'}, {'name': 'ThreadInformationClass', 'value': '0', 'pretty_value': 'ThreadBasicInformation'}, {'name': 'ThreadInformation', 'value': '\\\\x03\\\\x01\\\\x00\\\\x00\\\\x00`0\\\\x00\\\\x9c\\\\x15\\\\x00\\\\x00L\\\\x18\\\\x00\\\\x00\\\\x03\\\\x00\\\\x00\\\\x00\\r\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00'}, {'name': 'ThreadId', 'value': '6220'}]",
+        "first_seen": "2026-07-25 17:53:37,803",
+        "process_count": 2,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe"
+        ]
       },
       {
-        "api": "SystemParametersInfoA",
-        "count": 0,
+        "api": "NtCreateSection",
+        "count": 24,
         "dll": null,
-        "first_args": "[{'name': 'Action', 'value': '0x00000068'}, {'name': 'uiParam', 'value': '0x00000000'}]",
+        "first_args": "[{'name': 'SectionHandle', 'value': '0x00000264'}, {'name': 'DesiredAccess', 'value': '0x000f0005', 'pretty_value': 'STANDARD_RIGHTS_REQUIRED|SECTION_QUERY|SECTION_MAP_READ'}, {'name': 'ObjectAttributes', 'value': ''}, {'name': 'FileHandle', 'value': '0x00000268'}, {'name': 'FileName', 'value': 'C:\\\\Windows\\\\SysWOW64\\\\en-US\\\\msvfw32.dll.mui'}]",
+        "first_seen": "2026-07-25 17:53:37,209",
+        "process_count": 3,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "NtOpenSection",
+        "count": 24,
+        "dll": null,
+        "first_args": "[{'name': 'SectionHandle', 'value': '0x00000314'}, {'name': 'DesiredAccess', 'value': '0x0000000d'}, {'name': 'ObjectAttributes', 'value': 'MSCTF.dll'}]",
         "first_seen": "2026-07-25 17:53:37,600",
-        "process_count": 0,
-        "processes": []
+        "process_count": 3,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "NtQueryLicenseValue",
+        "count": 18,
+        "dll": null,
+        "first_args": "[{'name': 'Name', 'value': 'TerminalServices-RemoteConnectionManager-AllowAppServerMode'}, {'name': 'Type', 'value': '0x00000004'}]",
+        "first_seen": "2026-07-25 17:53:37,584",
+        "process_count": 2,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe"
+        ]
+      },
+      {
+        "api": "NtReadVirtualMemory",
+        "count": 18,
+        "dll": null,
+        "first_args": "[{'name': 'ProcessHandle', 'value': '0xffffffff'}, {'name': 'BaseAddress', 'value': '0x00306175'}, {'name': 'Size', 'value': '0x00000001'}, {'name': 'Buffer', 'value': '\\\\x00'}]",
+        "first_seen": "2026-07-25 17:53:37,803",
+        "process_count": 1,
+        "processes": [
+          "msdcsc.exe"
+        ]
+      },
+      {
+        "api": "NtWriteVirtualMemory",
+        "count": 18,
+        "dll": null,
+        "first_args": "[{'name': 'ProcessHandle', 'value': '0xffffffff'}, {'name': 'BaseAddress', 'value': '0x00306175'}, {'name': 'Buffer', 'value': '\\\\x01'}, {'name': 'BufferLength', 'value': '0x00000001'}, {'name': 'StackPivoted', 'value': 'no'}]",
+        "first_seen": "2026-07-25 17:53:37,803",
+        "process_count": 1,
+        "processes": [
+          "msdcsc.exe"
+        ]
       },
       {
         "api": "SystemParametersInfoW",
-        "count": 0,
+        "count": 17,
         "dll": null,
         "first_args": "[{'name': 'Action', 'value': '0x00000068'}, {'name': 'uiParam', 'value': '0x00000000'}]",
         "first_seen": "2026-07-25 17:53:37,209",
-        "process_count": 0,
-        "processes": []
-      },
-      {
-        "api": "WSAStartup",
-        "count": 0,
-        "dll": null,
-        "first_args": "[{'name': 'VersionRequested', 'value': '0x00000101'}]",
-        "first_seen": "2026-07-25 17:53:37,647",
-        "process_count": 0,
-        "processes": []
+        "process_count": 3,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe"
+        ]
       },
       {
         "api": "WriteProcessMemory",
-        "count": 0,
+        "count": 14,
         "dll": null,
         "first_args": "[{'name': 'ProcessHandle', 'value': '0x00000388'}, {'name': 'ProcessId', 'value': '516'}, {'name': 'BaseAddress', 'value': '0x02df0000'}, {'name': 'Buffer', 'value': 'kernel32.dll\\\\x00'}, {'name': 'BufferLength', 'value': '0x0000000d'}, {'name': 'StackPivoted', 'value': 'no'}]",
         "first_seen": "2026-08-10 21:42:08,956",
-        "process_count": 0,
-        "processes": []
+        "process_count": 1,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe"
+        ]
       },
       {
-        "api": "socket",
-        "count": 0,
+        "api": "GetSystemMetrics",
+        "count": 13,
         "dll": null,
-        "first_args": "[{'name': 'af', 'value': '2', 'pretty_value': 'AF_INET'}, {'name': 'type', 'value': '1', 'pretty_value': 'SOCK_STREAM'}, {'name': 'protocol', 'value': '0'}, {'name': 'socket', 'value': '1076'}]",
-        "first_seen": "2026-07-25 17:53:37,959",
-        "process_count": 0,
-        "processes": []
+        "first_args": "[{'name': 'SystemMetricIndex', 'value': '0'}]",
+        "first_seen": "2026-07-25 17:53:37,209",
+        "process_count": 3,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "NtUnmapViewOfSectionEx",
+        "count": 12,
+        "dll": null,
+        "first_args": "[{'name': 'ProcessHandle', 'value': '0xffffffff'}, {'name': 'BaseAddress', 'value': '0x02430000'}, {'name': 'RegionSize', 'value': '0x00058000'}, {'name': 'Flags', 'value': '0'}]",
+        "first_seen": "2026-07-25 17:53:37,709",
+        "process_count": 3,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "NtCreateMutant",
+        "count": 11,
+        "dll": null,
+        "first_args": "[{'name': 'Handle', 'value': '0x000003bc'}, {'name': 'MutexName', 'value': 'Local\\\\SM0:5532:168:WilStaging_02'}, {'name': 'InitialOwner', 'value': '0'}]",
+        "first_seen": "2026-07-25 17:53:37,756",
+        "process_count": 3,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "RegCloseKey",
+        "count": 11,
+        "dll": null,
+        "first_args": "[{'name': 'Handle', 'value': '0x00000268'}]",
+        "first_seen": "2026-07-25 17:53:37,209",
+        "process_count": 3,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "RtlDosPathNameToNtPathName_U",
+        "count": 11,
+        "dll": null,
+        "first_args": "[{'name': 'DosFileName', 'value': 'C:\\\\Windows\\\\System32\\\\MSCTF.dll'}]",
+        "first_seen": "2026-07-25 17:53:37,600",
+        "process_count": 2,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe"
+        ]
+      },
+      {
+        "api": "IsDebuggerPresent",
+        "count": 10,
+        "dll": null,
+        "first_args": "",
+        "first_seen": "2026-08-10 21:42:10,440",
+        "process_count": 2,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "NtAddAtomEx",
+        "count": 10,
+        "dll": null,
+        "first_args": "[{'name': 'AtomName', 'value': 'WndProcPtr0040000000001608'}, {'name': 'Atom', 'value': '0x0000c066'}]",
+        "first_seen": "2026-07-25 17:53:37,584",
+        "process_count": 3,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "NtCreateUserProcess",
+        "count": 10,
+        "dll": null,
+        "first_args": "[{'name': 'ProcessHandle', 'value': '0x00000388'}, {'name': 'ThreadHandle', 'value': '0x000003c4'}, {'name': 'ProcessDesiredAccess', 'value': '0x02000000'}, {'name': 'ThreadDesiredAccess', 'value': '0x02000000'}, {'name': 'ProcessFileName', 'value': ''}, {'name': 'ThreadName', 'value': ''}, {'name': 'ImagePathName', 'value': 'C:\\\\Windows\\\\SYSTEM32\\\\notepad.exe'}, {'name': 'CommandLine', 'value':…",
+        "first_seen": "2026-08-10 21:42:08,862",
+        "process_count": 2,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "svchost.exe"
+        ]
+      },
+      {
+        "api": "NtDeviceIoControlFile",
+        "count": 10,
+        "dll": null,
+        "first_args": "[{'name': 'FileHandle', 'value': '0x000003fc'}, {'name': 'HandleName', 'value': '\\\\Device\\\\MountPointManager'}, {'name': 'IoControlCode', 'value': '0x006d0034', 'pretty_value': 'IOCTL_MOUNTMGR_QUERY_DOS_VOLUME_PATHS'}, {'name': 'InputBuffer', 'value': '`\\\\x00\\\\\\\\x00?\\\\x00?\\\\x00\\\\\\\\x00V\\\\x00o\\\\x00l\\\\x00u\\\\x00m\\\\x00e\\\\x00{\\\\x007\\\\x000\\\\x005\\\\x00a\\\\x003\\\\x000\\\\x000\\\\x00d\\\\x00-\\\\x007\\\\x00a\\\\x005\\\\x00…",
+        "first_seen": "2026-07-25 17:53:37,803",
+        "process_count": 2,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe"
+        ]
+      },
+      {
+        "api": "NtFreeVirtualMemory",
+        "count": 10,
+        "dll": null,
+        "first_args": "[{'name': 'ProcessHandle', 'value': '0xffffffff'}, {'name': 'BaseAddress', 'value': '0x04f90000'}, {'name': 'RegionSize', 'value': '0x00110000'}, {'name': 'FreeType', 'value': '0x00008000'}]",
+        "first_seen": "2026-07-25 17:53:37,615",
+        "process_count": 3,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "NtReleaseMutant",
+        "count": 10,
+        "dll": null,
+        "first_args": "[{'name': 'Handle', 'value': '0x000003bc'}]",
+        "first_seen": "2026-07-25 17:53:37,756",
+        "process_count": 3,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe"
+        ]
       },
       {
         "api": "sysenter",
-        "count": 0,
+        "count": 10,
         "dll": null,
         "first_args": "[{'name': 'ThreadIdentifier', 'value': '4804'}, {'name': 'Module', 'value': 'KERNEL32.DLL'}, {'name': 'Return Address', 'value': '0x7581274c'}]",
         "first_seen": "2026-08-10 21:42:10,940",
-        "process_count": 0,
-        "processes": []
+        "process_count": 2,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "NtCreateThreadEx",
+        "count": 9,
+        "dll": null,
+        "first_args": "[{'name': 'ThreadHandle', 'value': '0x0000032c'}, {'name': 'ProcessHandle', 'value': '0xffffffff'}, {'name': 'StartAddress', 'value': '0x739677c0'}, {'name': 'Parameter', 'value': '0x050a1298'}, {'name': 'CreateFlags', 'value': '0x00000001'}, {'name': 'ThreadId', 'value': '6204'}, {'name': 'ProcessId', 'value': '5532'}, {'name': 'Module', 'value': 'gdiplus.dll'}]",
+        "first_seen": "2026-07-25 17:53:37,631",
+        "process_count": 3,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "RegOpenKeyExA",
+        "count": 9,
+        "dll": null,
+        "first_args": "[{'name': 'Registry', 'value': '0x80000001', 'pretty_value': 'HKEY_CURRENT_USER'}, {'name': 'SubKey', 'value': 'Software\\\\Borland\\\\Locales'}, {'name': 'Handle', 'value': '0x00000000'}, {'name': 'FullName', 'value': 'HKEY_CURRENT_USER\\\\Software\\\\Borland\\\\Locales'}]",
+        "first_seen": "2026-07-25 17:53:37,584",
+        "process_count": 2,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe"
+        ]
+      },
+      {
+        "api": "CreateProcessInternalW",
+        "count": 8,
+        "dll": null,
+        "first_args": "[{'name': 'ApplicationName', 'value': 'C:\\\\Windows\\\\system32\\\\BackgroundTaskHost.exe'}, {'name': 'CommandLine', 'value': '\"C:\\\\Windows\\\\system32\\\\BackgroundTaskHost.exe\" -ServerName:BackgroundTaskHost.WebAccountProvider'}, {'name': 'CreationFlags', 'value': '0x00080414', 'pretty_value': 'CREATE_SUSPENDED|CREATE_NEW_CONSOLE|CREATE_UNICODE_ENVIRONMENT|EXTENDED_STARTUPINFO_PRESENT'}, {'name': 'Proce…",
+        "first_seen": "2026-08-10 21:42:53,322",
+        "process_count": 1,
+        "processes": [
+          "svchost.exe"
+        ]
+      },
+      {
+        "api": "NtReadFile",
+        "count": 8,
+        "dll": null,
+        "first_args": "[{'name': 'FileHandle', 'value': '0x000003d8'}, {'name': 'HandleName', 'value': 'C:\\\\Users\\\\desktop.ini'}, {'name': 'Buffer', 'value': '\\\\xff\\\\xfe\\r\\\\x00\\n\\\\x00[\\\\x00.\\\\x00S\\\\x00h\\\\x00e\\\\x00l\\\\x00l\\\\x00C\\\\x00l\\\\x00a\\\\x00s\\\\x00s\\\\x00I\\\\x00n\\\\x00f\\\\x00o\\\\x00]\\\\x00\\r\\\\x00\\n\\\\x00L\\\\x00o\\\\x00c\\\\x00a\\\\x00l\\\\x00i\\\\x00z\\\\x00e\\\\x00d\\\\x00R\\\\x00e\\\\x00s\\\\x00o\\\\x00u\\\\x00r\\\\x00c\\\\x00e\\\\x00N\\\\x00a\\\\x00m\\\\x00e\\\\…",
+        "first_seen": "2026-07-25 17:53:37,818",
+        "process_count": 2,
+        "processes": [
+          "msdcsc.exe",
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "NtResumeThread",
+        "count": 8,
+        "dll": null,
+        "first_args": "[{'name': 'ThreadHandle', 'value': '0x00000d78'}, {'name': 'SuspendCount', 'value': '1'}, {'name': 'ThreadId', 'value': '6672'}, {'name': 'ProcessId', 'value': '6668'}]",
+        "first_seen": "2026-08-10 21:42:53,557",
+        "process_count": 1,
+        "processes": [
+          "svchost.exe"
+        ]
+      },
+      {
+        "api": "DeviceIoControl",
+        "count": 7,
+        "dll": null,
+        "first_args": "[{'name': 'DeviceHandle', 'value': '0x0000036c'}, {'name': 'IoControlCode', 'value': '0x00390008', 'pretty_value': 'IOCTL_KSEC_RANDOM_FILL_BUFFER'}, {'name': 'InBuffer', 'value': ''}, {'name': 'OutBuffer', 'value': '_^V\\\\x1b\\n\\\\x1b\\\\x1cSS\\\\x13e]\\\\xa8\\\\x90\\\\x01H\\\\x96\\\\xb0(8\\\\x17\\\\x06\\nb\\\\x8c\\\\x15\\\\xf94\\\\x8f<\\\\x1f\\\\xfa>g\\\\x04\\\\x1e0\\\\xf5\\\\x18\\\\x9b\\\\x9c\\\\xd6d\\\\xa3AG\\\\xc0 '}]",
+        "first_seen": "2026-07-25 17:53:37,678",
+        "process_count": 3,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "GetVolumeNameForVolumeMountPointW",
+        "count": 7,
+        "dll": null,
+        "first_args": "[{'name': 'VolumeMountPoint', 'value': 'C:\\\\'}, {'name': 'VolumeName', 'value': '\\\\\\\\?\\\\Volume{f5be1900-0000-0000-0000-300300000000}\\\\'}]",
+        "first_seen": "2026-07-25 17:53:37,756",
+        "process_count": 2,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe"
+        ]
+      },
+      {
+        "api": "GetSystemInfo",
+        "count": 6,
+        "dll": null,
+        "first_args": "",
+        "first_seen": "2026-07-25 17:53:37,209",
+        "process_count": 3,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "NtEnumerateKey",
+        "count": 6,
+        "dll": null,
+        "first_args": "[{'name': 'KeyHandle', 'value': '0x000003d2'}, {'name': 'Index', 'value': '0'}]",
+        "first_seen": "2026-07-25 17:53:37,772",
+        "process_count": 3,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "NtOpenDirectoryObject",
+        "count": 6,
+        "dll": null,
+        "first_args": "[{'name': 'DirectoryHandle', 'value': '0x000003ac'}, {'name': 'DesiredAccess', 'value': '0x00020001', 'pretty_value': 'FILE_READ_ACCESS|READ_CONTROL'}, {'name': 'ObjectAttributes', 'value': 'C:\\\\RPC Control'}]",
+        "first_seen": "2026-08-10 21:42:13,563",
+        "process_count": 1,
+        "processes": [
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "RegQueryValueExA",
+        "count": 6,
+        "dll": null,
+        "first_args": "[{'name': 'Handle', 'value': '0x00000304'}, {'name': 'ValueName', 'value': 'MS Shell Dlg 2'}, {'name': 'FullName', 'value': 'HKEY_LOCAL_MACHINE\\\\SOFTWARE\\\\Microsoft\\\\Windows NT\\\\CurrentVersion\\\\FontSubstitutes\\\\MS Shell Dlg 2'}]",
+        "first_seen": "2026-07-25 17:53:37,584",
+        "process_count": 2,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe"
+        ]
+      },
+      {
+        "api": "SystemParametersInfoA",
+        "count": 6,
+        "dll": null,
+        "first_args": "[{'name': 'Action', 'value': '0x00000068'}, {'name': 'uiParam', 'value': '0x00000000'}]",
+        "first_seen": "2026-07-25 17:53:37,600",
+        "process_count": 2,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe"
+        ]
+      },
+      {
+        "api": "GetKeyboardLayout",
+        "count": 5,
+        "dll": null,
+        "first_args": "[{'name': 'KeyboardLayout', 'value': '0x00000409'}, {'name': 'LanguageName', 'value': 'English (United States)'}]",
+        "first_seen": "2026-07-25 17:53:37,600",
+        "process_count": 3,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "GetLocalTime",
+        "count": 5,
+        "dll": null,
+        "first_args": "",
+        "first_seen": "2026-07-25 17:53:38,022",
+        "process_count": 2,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe"
+        ]
+      },
+      {
+        "api": "NtQuerySystemInformation",
+        "count": 5,
+        "dll": null,
+        "first_args": "[{'name': 'SystemInformationClass', 'value': '0', 'pretty_value': 'FILE_SUPERSEDE'}]",
+        "first_seen": "2026-07-25 17:53:37,647",
+        "process_count": 3,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "GetCommandLineA",
+        "count": 4,
+        "dll": null,
+        "first_args": "[{'name': 'CommandLine', 'value': '\"C:\\\\Users\\\\Admin\\\\AppData\\\\Local\\\\Temp\\\\windows\\\\msdcsc.exe\" '}]",
+        "first_seen": "2026-07-25 17:53:37,209",
+        "process_count": 2,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe"
+        ]
+      },
+      {
+        "api": "NtQueryDirectoryFile",
+        "count": 4,
+        "dll": null,
+        "first_args": "[{'name': 'FileHandle', 'value': '0x000003d0'}, {'name': 'FileInformation', 'value': '\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x006\\\\xean:\\\\xdd\\\\xac\\\\xd5\\\\x01B\\\\x1b\\\\x9c{^\\\\x1c\\\\xdd\\\\x01\\\\xe2\\\\x93NM}\\\\x19\\\\xda\\\\x01\\\\xd1=\\\\x99fs\\\\x0e\\\\xdd\\\\x01\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x11\\\\x00\\\\x00\\\\x00\\n\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x0…",
+        "first_seen": "2026-07-25 17:53:37,787",
+        "process_count": 1,
+        "processes": [
+          "msdcsc.exe"
+        ]
+      },
+      {
+        "api": "NtQuerySystemTime",
+        "count": 4,
+        "dll": null,
+        "first_args": "",
+        "first_seen": "2026-08-10 21:42:10,425",
+        "process_count": 1,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe"
+        ]
+      },
+      {
+        "api": "NtSetInformationProcess",
+        "count": 4,
+        "dll": null,
+        "first_args": "[{'name': 'ProcessInformationClass', 'value': '35'}, {'name': 'ProcessInformation', 'value': '\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x05\\\\x00\\\\x00\\\\x00\\\\x0e\\\\x00\\\\x00\\\\x00\\\\x02\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00xi\\\\x04\\\\x02\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00Pzi\\\\x04\\\\x02\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\xb8_i\\\\x04\\\\x02\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x80ei\\\\x04\\\\x02\\\\x00\\\\x00\\\\x00\\…",
+        "first_seen": "2026-07-25 17:53:37,600",
+        "process_count": 3,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "RegSetValueExA",
+        "count": 4,
+        "dll": null,
+        "first_args": "[{'name': 'Handle', 'value': '0x00000388'}, {'name': 'ValueName', 'value': 'MicroUpdate'}, {'name': 'Type', 'value': '1', 'pretty_value': 'REG_SZ'}, {'name': 'Buffer', 'value': 'C:\\\\Users\\\\Admin\\\\AppData\\\\Local\\\\Temp\\\\windows\\\\msdcsc.exe'}, {'name': 'BufferLength', 'value': '53'}, {'name': 'FullName', 'value': 'HKEY_CURRENT_USER\\\\SOFTWARE\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Run\\\\MicroUpdate'}]",
+        "first_seen": "2026-07-25 17:53:37,725",
+        "process_count": 2,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe"
+        ]
+      },
+      {
+        "api": "CreateThread",
+        "count": 3,
+        "dll": null,
+        "first_args": "[{'name': 'StartRoutine', 'value': '0x739677c0'}, {'name': 'ModuleName', 'value': 'gdiplus.dll'}, {'name': 'Parameter', 'value': '0x050a1298'}, {'name': 'CreationFlags', 'value': '0x00000000'}, {'name': 'ThreadId', 'value': '6204'}]",
+        "first_seen": "2026-07-25 17:53:37,631",
+        "process_count": 3,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe",
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "NtOpenEvent",
+        "count": 3,
+        "dll": null,
+        "first_args": "[{'name': 'Handle', 'value': '0x00000294'}, {'name': 'EventName', 'value': '\\\\KernelObjects\\\\MaximumCommitCondition'}]",
+        "first_seen": "2026-08-10 21:42:09,719",
+        "process_count": 1,
+        "processes": [
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "NtTerminateProcess",
+        "count": 3,
+        "dll": null,
+        "first_args": "[{'name': 'ProcessHandle', 'value': '0x00000000'}, {'name': 'ExitCode', 'value': '0x00000000'}]",
+        "first_seen": "2026-08-10 21:42:28,221",
+        "process_count": 2,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "RegCreateKeyExA",
+        "count": 3,
+        "dll": null,
+        "first_args": "[{'name': 'Registry', 'value': '0x80000001', 'pretty_value': 'HKEY_CURRENT_USER'}, {'name': 'SubKey', 'value': 'Software'}, {'name': 'Class', 'value': ''}, {'name': 'Access', 'value': '0x000f003f', 'pretty_value': 'KEY_ALL_ACCESS'}, {'name': 'Handle', 'value': '0x00000394'}, {'name': 'FullName', 'value': 'HKEY_CURRENT_USER\\\\Software'}, {'name': 'Disposition', 'value': '2', 'pretty_value': 'REG_OP…",
+        "first_seen": "2026-08-10 21:42:08,659",
+        "process_count": 1,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe"
+        ]
+      },
+      {
+        "api": "CreateDirectoryW",
+        "count": 2,
+        "dll": null,
+        "first_args": "[{'name': 'DirectoryName', 'value': 'C:\\\\Users\\\\Admin\\\\AppData\\\\Roaming\\\\dclogs'}]",
+        "first_seen": "2026-07-25 17:53:38,022",
+        "process_count": 2,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe"
+        ]
+      },
+      {
+        "api": "FindResourceExA",
+        "count": 2,
+        "dll": null,
+        "first_args": "[{'name': 'Module', 'value': '0x00000000'}, {'name': 'Type', 'value': '#10'}, {'name': 'Name', 'value': 'DCDATA'}, {'name': 'Language', 'value': '0x00000000'}]",
+        "first_seen": "2026-07-25 17:53:37,693",
+        "process_count": 2,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe"
+        ]
+      },
+      {
+        "api": "GetCurrentHwProfileW",
+        "count": 2,
+        "dll": null,
+        "first_args": "[{'name': 'ProfileGUID', 'value': '{62c568c0-8570-11ee-89bd-806e6f6e6963}'}, {'name': 'ProfileName', 'value': '\\\\x3800\\\\x3900\\\\x6200\\\\x6400\\\\x2d00\\\\x3800\\\\x3000\\\\x3600\\\\x6500\\\\x3600\\\\x6600\\\\x3600\\\\x6500\\\\x3600\\\\x3900\\\\x3600\\\\x3300\\\\x7d00'}]",
+        "first_seen": "2026-07-25 17:53:37,693",
+        "process_count": 2,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe"
+        ]
+      },
+      {
+        "api": "GetUserDefaultLCID",
+        "count": 2,
+        "dll": null,
+        "first_args": "[{'name': 'SystemDefaultLangID', 'value': '0x00000409'}, {'name': 'LanguageName', 'value': 'English (United States)'}]",
+        "first_seen": "2026-08-10 21:42:09,844",
+        "process_count": 1,
+        "processes": [
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "GetVolumeInformationByHandleW",
+        "count": 2,
+        "dll": null,
+        "first_args": "[{'name': 'Handle', 'value': '0x00000390'}, {'name': 'VolumeName', 'value': ''}, {'name': 'VolumeSerial', 'value': '0xb4c74cd8'}]",
+        "first_seen": "2026-07-25 17:53:37,693",
+        "process_count": 2,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe"
+        ]
+      },
+      {
+        "api": "HeapCreate",
+        "count": 2,
+        "dll": null,
+        "first_args": "[{'name': 'Options', 'value': '0'}, {'name': 'InitialSize', 'value': '0x00001000'}, {'name': 'MaximumSize', 'value': '0x00000000'}]",
+        "first_seen": "2026-07-25 17:53:37,209",
+        "process_count": 2,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe"
+        ]
+      },
+      {
+        "api": "LoadResource",
+        "count": 2,
+        "dll": null,
+        "first_args": "[{'name': 'Module', 'value': '0x00000000'}, {'name': 'ResourceInfo', 'value': '0x004ce598'}]",
+        "first_seen": "2026-07-25 17:53:37,693",
+        "process_count": 2,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe"
+        ]
+      },
+      {
+        "api": "LockResource",
+        "count": 2,
+        "dll": null,
+        "first_args": "[{'name': 'ResourceData', 'value': '0x004c8a98'}]",
+        "first_seen": "2026-07-25 17:53:37,693",
+        "process_count": 2,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe"
+        ]
+      },
+      {
+        "api": "NtSetInformationFile",
+        "count": 2,
+        "dll": null,
+        "first_args": "[{'name': 'FileHandle', 'value': '0x00000388'}, {'name': 'HandleName', 'value': 'C:\\\\Users\\\\Admin\\\\AppData\\\\Local\\\\Temp\\\\windows\\\\msdcsc.exe'}, {'name': 'FileInformationClass', 'value': '4', 'pretty_value': 'FileBasicInformation'}, {'name': 'FileInformation', 'value': '\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x0…",
+        "first_seen": "2026-08-10 21:42:08,675",
+        "process_count": 1,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe"
+        ]
+      },
+      {
+        "api": "NtTerminateThread",
+        "count": 2,
+        "dll": null,
+        "first_args": "[{'name': 'ThreadHandle', 'value': '0x00000000'}, {'name': 'ExitStatus', 'value': '0x00000001'}, {'name': 'ThreadId', 'value': '0'}, {'name': 'ProcessId', 'value': '0'}]",
+        "first_seen": "2026-08-10 21:42:20,753",
+        "process_count": 1,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe"
+        ]
+      },
+      {
+        "api": "RegOpenKeyExW",
+        "count": 2,
+        "dll": null,
+        "first_args": "[{'name': 'Registry', 'value': '0x80000001', 'pretty_value': 'HKEY_CURRENT_USER'}, {'name': 'SubKey', 'value': 'Software\\\\Microsoft\\\\Notepad'}, {'name': 'Handle', 'value': '0x000002bc'}, {'name': 'FullName', 'value': 'HKEY_CURRENT_USER\\\\Software\\\\Microsoft\\\\Notepad'}]",
+        "first_seen": "2026-08-10 21:42:09,829",
+        "process_count": 1,
+        "processes": [
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "SizeofResource",
+        "count": 2,
+        "dll": null,
+        "first_args": "[{'name': 'ModuleHandle', 'value': '0x00000000'}, {'name': 'ResourceInfo', 'value': '0x004ce598'}]",
+        "first_seen": "2026-07-25 17:53:37,693",
+        "process_count": 2,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe"
+        ]
+      },
+      {
+        "api": "StartServiceW",
+        "count": 2,
+        "dll": null,
+        "first_args": "[{'name': 'ServiceHandle', 'value': '0x1fef7cb3180'}, {'name': 'ServiceName', 'value': 'camsvc'}, {'name': 'Arguments', 'value': []}]",
+        "first_seen": "2026-08-10 21:43:14,353",
+        "process_count": 1,
+        "processes": [
+          "svchost.exe"
+        ]
+      },
+      {
+        "api": "WSAStartup",
+        "count": 2,
+        "dll": null,
+        "first_args": "[{'name': 'VersionRequested', 'value': '0x00000101'}]",
+        "first_seen": "2026-07-25 17:53:37,647",
+        "process_count": 2,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe",
+          "msdcsc.exe"
+        ]
+      },
+      {
+        "api": "CopyFileA",
+        "count": 1,
+        "dll": null,
+        "first_args": "[{'name': 'ExistingFileName', 'value': 'C:\\\\Users\\\\Admin\\\\AppData\\\\Local\\\\Temp\\\\da0a4e16ef4baf46f27e.exe'}, {'name': 'NewFileName', 'value': 'C:\\\\Users\\\\Admin\\\\AppData\\\\Local\\\\Temp\\\\windows\\\\msdcsc.exe'}, {'name': 'ExistedBefore', 'value': 'no'}]",
+        "first_seen": "2026-08-10 21:42:08,659",
+        "process_count": 1,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe"
+        ]
+      },
+      {
+        "api": "CreateProcessA",
+        "count": 1,
+        "dll": null,
+        "first_args": "[{'name': 'ApplicationName', 'value': ''}, {'name': 'CommandLine', 'value': 'notepad'}, {'name': 'CreationFlags', 'value': '0x08000000'}, {'name': 'ProcessId', 'value': '516'}, {'name': 'ThreadId', 'value': '2056'}, {'name': 'ProcessHandle', 'value': '0x00000388'}, {'name': 'ThreadHandle', 'value': '0x000003c4'}, {'name': 'StackPivoted', 'value': 'no'}]",
+        "first_seen": "2026-08-10 21:42:08,956",
+        "process_count": 1,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe"
+        ]
+      },
+      {
+        "api": "CreateRemoteThread",
+        "count": 1,
+        "dll": null,
+        "first_args": "[{'name': 'ProcessHandle', 'value': '0x00000388'}, {'name': 'StartRoutine', 'value': '0x06340000'}, {'name': 'Parameter', 'value': '0x06330000'}, {'name': 'CreationFlags', 'value': '0x00000000'}, {'name': 'ThreadId', 'value': '4344'}, {'name': 'ProcessId', 'value': '516'}]",
+        "first_seen": "2026-08-10 21:42:09,534",
+        "process_count": 1,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe"
+        ]
+      },
+      {
+        "api": "GetCommandLineW",
+        "count": 1,
+        "dll": null,
+        "first_args": "[{'name': 'CommandLine', 'value': 'notepad'}]",
+        "first_seen": "2026-08-10 21:42:09,704",
+        "process_count": 1,
+        "processes": [
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "LoadLibraryExW",
+        "count": 1,
+        "dll": null,
+        "first_args": "[{'name': 'lpLibFileName', 'value': 'api-ms-win-appmodel-runtime-l1-1-2'}, {'name': 'dwFlags', 'value': '0x00000800'}]",
+        "first_seen": "2026-08-10 21:42:20,237",
+        "process_count": 1,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe"
+        ]
+      },
+      {
+        "api": "NtOpenProcess",
+        "count": 1,
+        "dll": null,
+        "first_args": "[{'name': 'ProcessHandle', 'value': '0x000003c8'}, {'name': 'DesiredAccess', 'value': '0x00000001', 'pretty_value': 'PROCESS_TERMINATE'}, {'name': 'ProcessIdentifier', 'value': '516'}]",
+        "first_seen": "2026-08-10 21:42:30,219",
+        "process_count": 1,
+        "processes": [
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "NtQueryFullAttributesFile",
+        "count": 1,
+        "dll": null,
+        "first_args": "[{'name': 'FileName', 'value': 'C:\\\\Windows\\\\SysWOW64\\\\resources.pri'}]",
+        "first_seen": "2026-08-10 21:42:09,813",
+        "process_count": 1,
+        "processes": [
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "RtlRemoveVectoredExceptionHandler",
+        "count": 1,
+        "dll": null,
+        "first_args": "[{'name': 'Handle', 'value': '0x053025e8'}]",
+        "first_seen": "2026-08-10 21:42:29,706",
+        "process_count": 1,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe"
+        ]
+      },
+      {
+        "api": "SHGetKnownFolderPath",
+        "count": 1,
+        "dll": null,
+        "first_args": "[{'name': 'FolderID', 'value': 'F1B32785-6FBA-4FCF-9D55-7B8E7F157091'}, {'name': 'Flags', 'value': '0x00000000'}, {'name': 'Path', 'value': 'C:\\\\Users\\\\Admin\\\\AppData\\\\Local'}]",
+        "first_seen": "2026-08-10 21:42:09,844",
+        "process_count": 1,
+        "processes": [
+          "notepad.exe"
+        ]
+      },
+      {
+        "api": "ShellExecuteExW",
+        "count": 1,
+        "dll": null,
+        "first_args": "[{'name': 'FilePath', 'value': 'C:\\\\Users\\\\Admin\\\\AppData\\\\Local\\\\Temp\\\\windows\\\\msdcsc.exe'}, {'name': 'Parameters', 'value': ''}, {'name': 'Show', 'value': '5', 'pretty_value': 'SW_SHOW'}]",
+        "first_seen": "2026-08-10 21:42:27,206",
+        "process_count": 1,
+        "processes": [
+          "da0a4e16ef4baf46f27e.exe"
+        ]
+      },
+      {
+        "api": "socket",
+        "count": 1,
+        "dll": null,
+        "first_args": "[{'name': 'af', 'value': '2', 'pretty_value': 'AF_INET'}, {'name': 'type', 'value': '1', 'pretty_value': 'SOCK_STREAM'}, {'name': 'protocol', 'value': '0'}, {'name': 'socket', 'value': '1076'}]",
+        "first_seen": "2026-07-25 17:53:37,959",
+        "process_count": 1,
+        "processes": [
+          "msdcsc.exe"
+        ]
       }
     ],
     "total": 101

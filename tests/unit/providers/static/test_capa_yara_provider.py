@@ -43,7 +43,9 @@ def test_a_missing_capa_lowers_the_capability_and_warns(monkeypatch, tmp_path, c
     provider = _provider(tmp_path)
     with caplog.at_level("WARNING"):
         bundle = provider.collect_evidence(str(tmp_path / "missing.exe"))
-    assert bundle is None or bundle.api_capabilities == {}
+    # A pass not made is stated on the bundle, which holds no finding.
+    assert bundle is not None and not bundle.technique_hits and not bundle.technical_evidence
+    assert "capa is not installed" in bundle.unavailable[0]
     assert any("capa" in r.getMessage() for r in caplog.records)
     assert provider.capabilities.provides_evidence is False
 

@@ -633,6 +633,7 @@ class MalsparkApp:
                     logger.error("Attached sandbox report unusable: %s", exc)
                     self._sandbox_failed(f"the attached sandbox report is unusable: {exc}", record)
                     return None
+                record.artefact_fetch_failures.extend(run.report.unread)
                 self._without_unearned_marks(run)
                 self._note_the_reader(provider, run, record)
                 record.sandbox_facts = stated_by(provider, run)
@@ -716,7 +717,8 @@ class MalsparkApp:
             )
             if status == "reported":
                 stage = "fetching the report"
-                run = await asyncio.to_thread(provider.fetch, task_id)
+                run = await asyncio.to_thread(self._fetch_run, provider, task_id, sandbox_deadline)
+                record.artefact_fetch_failures.extend(run.report.unread)
                 self._without_unearned_marks(run)
                 self._note_the_reader(provider, run, record)
                 # What the provider states of the run behind the report, asked
@@ -854,6 +856,26 @@ class MalsparkApp:
             self._sandbox_failed(f"{stage}: {said or type(exc).__name__}", record)
             return None
 
+    def _fetch_run(self, provider: Any, task_id: str, deadline: float) -> Any:
+        """``provider.fetch`` under the job's bounds, as :meth:`_fetch_capture`'s are."""
+        from malspark.providers.sandbox.triage import fetch_budget
+
+        with fetch_budget(self._fetch_bounds(deadline)):
+            return provider.fetch(task_id)
+
+    def _fetch_bounds(self, deadline: float) -> Any:
+        """The job's bounds on a fetch: its sandbox ``deadline`` and its cancellation."""
+        from malspark.providers.sandbox.triage import FetchBudget
+
+        cancellation = self.container.cancellation
+        return FetchBudget(
+            deadline=deadline,
+            now=time.monotonic,
+            sleep=cancellation.wait,
+            cancelled=lambda: cancellation.is_cancelled,
+            track=cancellation.track,
+        )
+
     def _fetch_capture(
         self, provider: Any, task_id: str, dest_dir: str, deadline: float
     ) -> str | None:
@@ -864,17 +886,9 @@ class MalsparkApp:
         it, and each try is tracked by it, so a cancel ends the request in
         flight too (``providers.sandbox.triage.FetchBudget``).
         """
-        from malspark.providers.sandbox.triage import FetchBudget, fetch_budget
+        from malspark.providers.sandbox.triage import fetch_budget
 
-        cancellation = self.container.cancellation
-        bounds = FetchBudget(
-            deadline=deadline,
-            now=time.monotonic,
-            sleep=cancellation.wait,
-            cancelled=lambda: cancellation.is_cancelled,
-            track=cancellation.track,
-        )
-        with fetch_budget(bounds):
+        with fetch_budget(self._fetch_bounds(deadline)):
             return cast("str | None", provider.fetch_pcap(task_id, dest_dir))
 
     def _submission_options(
@@ -1250,6 +1264,7 @@ class MalsparkApp:
             "iteration_count": 0,
             "is_consensus": False,
             "consensus_applicable": True,
+            "debate_ended_at_ceiling": False,
             "final_decision": None,
             "judge_report": None,
             "stix_output": None,

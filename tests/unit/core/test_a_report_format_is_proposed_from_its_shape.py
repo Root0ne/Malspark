@@ -109,6 +109,31 @@ class TestTheProposal:
         )
         assert not nested.matches(cape)
 
+    def test_a_protocol_written_in_two_ways_keeps_the_rows_of_both(self) -> None:
+        import jsonpath_rfc9535
+
+        rows = [
+            {"proto": spelled, "dest_ip": "203.0.113.10", "dest_port": at}
+            for at, spelled in enumerate(["TCP", "tcp", "udp", "TCP", "Udp"])
+        ]
+        report = {"net": {"connections": rows}}
+        mapping = propose_format(report)["declaration"]["mapping"]
+        assert mapping["tcp"] == (
+            "$['net']['connections'][?@['proto']=='TCP' || @['proto']=='tcp']"
+        )
+        for channel, ports in (("tcp", [0, 1, 3]), ("udp", [2, 4])):
+            read = jsonpath_rfc9535.find(mapping[channel], report).values()
+            assert [row["dest_port"] for row in read] == ports
+
+    def test_a_filter_s_spellings_are_bounded_and_the_rest_are_counted(self) -> None:
+        rows = [
+            {"proto": "tcp" + " " * pad, "dest_ip": "203.0.113.10", "dest_port": 1}
+            for pad in range(30)
+        ]
+        proposal = propose_format({"net": {"connections": rows}})
+        assert proposal["declaration"]["mapping"]["tcp"].count("||") == 7
+        assert any("22 rows name their protocol" in note for note in proposal["notes"])
+
     def test_connections_with_no_protocol_are_proposed_as_tcp_with_low_confidence(self) -> None:
         proposal = propose_format({"conns": [{"dst": "192.0.2.1", "dport": 80}], "meta": {}})
         assert proposal["fields"]["mapping.tcp"]["confidence"] == "low"
