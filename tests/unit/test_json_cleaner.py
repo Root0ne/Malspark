@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import json
+
+import pytest
+
 from malspark.utils.json_cleaner import extract_json, repair_json, safe_parse_json
+from tests.linear_cost import assert_scales_grown
 
 
 class TestExtractJson:
@@ -122,3 +127,38 @@ def test_the_judge_says_how_an_unread_answer_is_built_without_quoting_it() -> No
     said = _not_json_shape('The bundle follows. {"type": "bundle", "objects": [secret-value}')
     assert "first opener at 20" in said and "decoder:" in said
     assert "secret-value" not in said and "bundle follows" not in said
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "see http://example.test/a, then [b]",
+        "a comma,] and one more,}",
+        "a /* kept */ b",
+        "it's 'quoted' twice",
+        'an escaped \\" quote // and on',
+    ],
+)
+def test_a_string_is_read_as_the_model_wrote_it(value: str) -> None:
+    raw = f'{{"text": "{value}", "n": [1, 2]}}'
+    assert safe_parse_json(raw) == json.loads(raw)
+    # The same string beside a fault the repair is for keeps its characters.
+    assert safe_parse_json(raw.replace("[1, 2]", "[1, 2,]")) == json.loads(raw)
+    assert safe_parse_json(raw.replace("[1, 2]", "[1, /* x */ 2]")) == json.loads(raw)
+
+
+def test_a_comment_marker_in_a_single_quoted_string_is_text() -> None:
+    assert safe_parse_json("{'url': 'http://example.test/a', 'n': 1,}") == {
+        "url": "http://example.test/a",
+        "n": 1,
+    }
+
+
+def test_a_comma_before_a_comment_and_a_bracket_is_a_trailing_one() -> None:
+    assert safe_parse_json("[1, 2, // the last\n]") == [1, 2]
+
+
+@pytest.mark.parametrize("unit", ['\\"', "\\'", "/*", "'", '"', "/* ", ", ", "*", "'\\a"])
+@pytest.mark.parametrize("head", ["", '"', "'", "/*"])
+def test_the_repair_stays_linear(head: str, unit: str) -> None:
+    assert_scales_grown(lambda n: head + unit * n, 200_000, repair_json)

@@ -14,7 +14,7 @@ and the console draws the running analysis from them.
 | `status_change` | the worker | `status` |
 | `pipeline_started` | the worker | `agents`, `sample_filename`, `sha256` |
 | `roster` | the worker, once, before anybody speaks | `agents[{key, label, role, stages, via}]`, `stages[{key, label, kind, agents}]`, and `servers{key: label}` for each tool server whose label is not its key (left out when none has one) |
-| `agent_progress` | the worker and the analyst nodes | `agent`, `phase` |
+| `agent_progress` | the worker, the analyst nodes, and a model call that waits longer than 30 seconds because its provider asked for it (`phase` is `waiting`) | `agent`, `phase`, and for such a wait `model`, `wait_s` (its length in seconds) and `reason` |
 | `phase_change` | the worker | `phase` |
 | `stage_started` / `stage_skipped` / `stage_finished` | the stage nodes | `stage`, `kind`, and `agents` / `reason` / `ran`, `duration_ms` |
 | `agent_message` | every speaking node | `speaker`, `role`, `round`, `status`, `text`, `kind`, and optionally `stage`, `addressed_to`, `display_name`, `confidence`, `claims`, `dissent`, `report`, `report_truncated` |

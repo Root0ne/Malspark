@@ -303,6 +303,7 @@ class TestTheJudgeLoopToo:
 
         judge = JudgeAgent(llm=_AlwaysAsksForATool(calls=[]))
         judge.tools = [_strings_tool(MCPLangChainToolkit(), [])]
+        judge.truncation_ledger = TruncationLedger()
         with (
             patch("malspark.agents.judge_agent.get_settings") as settings,
             patch("malspark.agents.base_agent.get_settings", settings),
@@ -314,6 +315,8 @@ class TestTheJudgeLoopToo:
         assert GRAPH_STOP not in reasoning
         assert reasoning == "", "the judge wrote no reasoning; the record says why"
         assert [row["cap"] for row in judge.drain_budget_records()] == ["steps"]
+        counted = judge.truncation_ledger.snapshot()
+        assert (counted["react_invocations"], counted["react_step_cap_hits"]) == (1, 1)
 
 
 class TestTheNodeDoesNotRunItAgain:

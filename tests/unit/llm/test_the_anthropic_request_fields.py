@@ -3,7 +3,8 @@
 * The sampling list is data: the vendored table's ``fixed_sampling`` rows,
   each with the page that documents the 400 (the Thinking page's "Sampling
   parameters": Claude Fable 5.1, Mythos 5.1, Fable 5, Mythos 5, Mythos Preview,
-  Opus 5.5, Opus 5, Opus 4.8, Opus 4.7, Sonnet 5.5, Sonnet 5 and Haiku 5.5).
+  Opus 5.5, Opus 5, Opus 4.8, Opus 4.7, Sonnet 5.6, Sonnet 5.5, Sonnet 5 and
+  Haiku 5.5).
 * Streaming is the Anthropic SDK's own rule for a long request.
 * The cache marker is the top-level automatic one.
 """
@@ -38,6 +39,7 @@ DOCUMENTED = [
     "claude-opus-5",
     "claude-opus-4-8",
     "claude-opus-4-7",
+    "claude-sonnet-5-6",
     "claude-sonnet-5-5",
     "claude-sonnet-5",
     "claude-haiku-5-5",
@@ -94,6 +96,14 @@ class TestTheBody:
     ) -> None:
         body = _first_body(monkeypatch, "claude-haiku-5-5", 0.0)
         assert "temperature" not in body
+
+    def test_the_shipped_default_is_sent_only_what_its_page_says_it_takes(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Claude Sonnet 5.6: adaptive thinking always on, no sampling parameter, 128K output."""
+        body = _first_body(monkeypatch, _settings().llm.anthropic.expert_model, 0.1)
+        assert not {"temperature", "top_p", "top_k", "thinking", "output_config"} & set(body)
+        assert body["max_tokens"] == 1024
 
     def test_any_other_model_keeps_the_temperature_it_was_built_with(
         self, monkeypatch: pytest.MonkeyPatch

@@ -90,9 +90,9 @@ def candidates_of(template: str, *extra: str) -> list[str]:
 class _Root:
     """What is known of one server and model: verdicts, the spans waiting, and the worker.
 
-    A verdict is kept with the generation of the read it was made under. A
-    ``False`` of an older generation is no longer believed (the server may
-    serve another template now); a ``True`` stays, since writing out costs only
+    A verdict is kept with the generation of the template it was made under. A
+    ``False`` of an older generation is no longer believed (the server serves
+    another template now); a ``True`` stays, since writing out costs only
     readability.
     """
 
@@ -188,11 +188,13 @@ def _read_props(http: Any, state: _Root) -> None:
         state.read_at = time.monotonic()
         state.read_ok = isinstance(props, dict) and bool(props.get("chat_template"))
         if isinstance(props, dict):
-            state.generation += 1
             fingerprint = _fingerprint(props, model)
             if fingerprint != state.fingerprint:
                 # Another template (or model) is served: nothing said of the
-                # last one is believed.
+                # last one is believed. A read that finds the same template
+                # keeps what is known, so a text the model was already sent
+                # is written the same way in every later turn.
+                state.generation += 1
                 state.verdicts.clear()
                 state.queue.clear()
                 state.fingerprint = fingerprint

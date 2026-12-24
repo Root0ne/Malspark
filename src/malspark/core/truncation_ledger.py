@@ -146,6 +146,48 @@ def record_guardrail_outcome(
         return
 
 
+# What a provider names as the end of an answer that ran out of room: its
+# output cap, or the window the prompt and the answer share.
+_OUTPUT_CAP_ENDS = frozenset({"length", "max_tokens"})
+_WINDOW_ENDS = frozenset({"model_context_window_exceeded"})
+# What a provider names as the end of an answer it, or its model, declined to give.
+_REFUSAL_ENDS = frozenset(
+    {"refusal", "content_filter", "safety", "prohibited_content", "blocklist", "spii"}
+)
+
+
+def _ends_named(response: object) -> list[str]:
+    """Why the provider says ``response`` ended, lower-cased, as each client files it."""
+    meta = getattr(response, "response_metadata", None)
+    if not isinstance(meta, dict):
+        return []
+    # Ollama says ``done_reason: "length"`` for the same event.
+    named = [meta.get(key) for key in ("finish_reason", "stop_reason", "done_reason")]
+    return [value.lower() for value in named if isinstance(value, str)]
+
+
+def ended_at_the_window(response: object) -> bool:
+    """Whether the prompt and the answer together filled the window before the output cap."""
+    return any(end in _WINDOW_ENDS for end in _ends_named(response))
+
+
+def refusal_of(response: object) -> str | None:
+    """The provider's own word for an answer it or its model refused to give, or ``None``."""
+    return next((end for end in _ends_named(response) if end in _REFUSAL_ENDS), None)
+
+
+def limit_reached(response: object, cap: int) -> int:
+    """The output tokens a cut answer had room for: ``cap``, or what the window left of it.
+
+    An answer the window ended was held to fewer tokens than its cap, and the
+    count it reached is that number.
+    """
+    produced = completion_tokens_of(response)
+    if produced and (cap <= 0 or ended_at_the_window(response)):
+        return produced
+    return cap
+
+
 def hit_length_cap(response: object) -> bool:
     """True when a provider stopped generating because it ran out of tokens.
 
@@ -157,17 +199,10 @@ def hit_length_cap(response: object) -> bool:
     times instead of 1/17.
 
     Returns False on anything unrecognised, so a provider that omits the field
-    is counted as *not* capped rather than silently inflating the rate.
+    is counted as *not* capped rather than silently inflating the rate. An answer
+    the context window ended is a cut one too (:func:`ended_at_the_window`).
     """
-    meta = getattr(response, "response_metadata", None)
-    if not isinstance(meta, dict):
-        return False
-    # Ollama says ``done_reason: "length"`` for the same event.
-    for key in ("finish_reason", "stop_reason", "done_reason"):
-        value = meta.get(key)
-        if isinstance(value, str) and value.lower() in {"length", "max_tokens"}:
-            return True
-    return False
+    return any(end in _OUTPUT_CAP_ENDS or end in _WINDOW_ENDS for end in _ends_named(response))
 
 
 def completion_tokens_of(response: object) -> int | None:

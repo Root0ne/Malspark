@@ -32,7 +32,7 @@ import os
 import threading
 import uuid
 import weakref
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from contextlib import suppress
 from contextvars import ContextVar
 from dataclasses import replace
@@ -513,6 +513,7 @@ class ServiceContainer:
         memory_owner: str | None = None,
         ignore_earlier_runs: bool = False,
         isolated_memory: bool = False,
+        continues: tuple[float, Sequence[Any]] | None = None,
     ) -> None:
         self.config = config
         self.mock = mock
@@ -790,7 +791,13 @@ class ServiceContainer:
         from malspark.core.spend import SpendMeter
 
         self._token_ledger = TokenLedger(spend=SpendMeter.from_settings(config))
-        self._plan_the_verdict_and_report(self._token_ledger.spend)
+        if continues is None:
+            self._plan_the_verdict_and_report(self._token_ledger.spend)
+        elif self._token_ledger.spend is not None:
+            # A question asked of a finished job: it continues that job's
+            # spend (US dollars so far, and its usage records), and writes no
+            # verdict and no report to keep anything aside for.
+            self._token_ledger.spend.start_from(*continues)
         # What each agent's requests were made of, measured as they are sent
         # (``core.input_meter``); the report node reads it into
         # ``run_summary.efficiency``.
@@ -820,6 +827,10 @@ class ServiceContainer:
             from malspark.pipeline.events import MODEL_USAGE, emit
 
             self._token_ledger.on_call = lambda row: emit(event_sink, MODEL_USAGE, row)
+            # And each long wait a provider asked for, while the agent is silent.
+            self._token_ledger.on_wait = lambda row: emit(
+                event_sink, "agent_progress", {**row, "phase": "waiting"}
+            )
 
         # What the report node has built so far, while it is still building
         # it: the deterministic report, then the narrative on it, with the

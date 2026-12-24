@@ -13,8 +13,10 @@ reported** — never as an estimate — and recorded by the agent that made it,
 the call it was and the model that answered, so a run summary that says "not
 reported for one call" can also say which one. A figure printed as a count is a count the
 provider gave; where it gave none, the report says so. The same rule holds for
-cost: there is no price table here, and a cost appears only where the provider
-reported one. Recording never raises — telemetry must not break analysis.
+cost: the cost this ledger counts is what a provider reported with its answer. What
+a run spent in USD is counted beside it by the spend meter (``core.spend``), which
+prices the reported tokens and says which prices it used. Recording never raises —
+telemetry must not break analysis.
 
 Three parts of a call are recorded where the provider reports them, and only
 there: the input tokens it read from its prompt cache, the input tokens it
@@ -32,6 +34,7 @@ answered because the first one failed as a provider — is kept with its reason.
 
 from __future__ import annotations
 
+import contextlib
 import re
 import threading
 from collections.abc import Callable, Sequence
@@ -400,6 +403,9 @@ class TokenLedger:
         # One row per failed attempt a provider was asked again after
         # (``malspark.llm.transient``), filed under the call that then answered.
         self._retries: list[dict[str, str]] = []
+        # One row per answer its provider or model refused to give
+        # (``truncation_ledger.refusal_of``).
+        self._refusals: list[dict[str, str]] = []
         self._unreported: list[dict[str, str]] = []
         # Per agent and per call name, the calls and their reported figures:
         # what ``analysis.efficiency`` reads a kind of call's share from. Not
@@ -412,6 +418,9 @@ class TokenLedger:
         # built (all but a call recorded in the last moments before the kill).
         # ``None`` where nothing listens.
         self.on_call: Callable[[dict[str, Any]], None] | None = None
+        # Told of every long wait before a model is asked again (``tell_wait``):
+        # nothing recorded, only said while the agent is silent.
+        self.on_wait: Callable[[dict[str, Any]], None] | None = None
         # Set when the job has ended (``end``): a charge that lands later
         # (an abandoned call's answer, billed in full) is in no run summary,
         # whose figures are sealed. It is kept here, marked, and handed to the
@@ -555,6 +564,20 @@ class TokenLedger:
             return None
         return charged if isinstance(charged, dict) else None
 
+    def tell_wait(self, *, agent: str, model: str, seconds: float, reason: str) -> None:
+        """``agent`` waits ``seconds`` before its model is asked again, and why. Never raises."""
+        listener = self.on_wait
+        if listener is not None:
+            with contextlib.suppress(Exception):
+                listener(
+                    {
+                        "agent": str(agent),
+                        "model": str(model),
+                        "wait_s": round(max(0.0, float(seconds)), 1),
+                        "reason": str(reason),
+                    }
+                )
+
     def _tell(self, row: dict[str, Any]) -> None:
         """Hand one record to the listener (``on_call``), where one listens. Never raises."""
         listener = self.on_call
@@ -563,6 +586,11 @@ class TokenLedger:
                 listener(row)
             except Exception:  # noqa: BLE001 — recording never raises
                 pass
+
+    def add_refusal(self, *, agent: str = "", model: str = "", reason: str = "") -> None:
+        """One answer the provider ended as refused, in its own word. A counted call besides."""
+        with self._lock:
+            self._refusals.append({"agent": agent, "model": model, "reason": str(reason)})
 
     def add_retry(self, *, agent: str = "", model: str = "", reason: str = "") -> None:
         """One retry of a model request after a transient provider failure (``llm.transient``).
@@ -686,6 +714,8 @@ class TokenLedger:
             # one reads as it always did.
             if self._retries:
                 out["retries"] = [dict(row) for row in self._retries]
+            if self._refusals:
+                out["refusals"] = [dict(row) for row in self._refusals]
             # Which calls reported no usage, one row each, present only when
             # one did: ``unreported_calls`` is their count.
             if self._unreported:
@@ -737,8 +767,21 @@ def record_response_usage(
         ledger.note_response_model(
             runs_on or agent, response_model_of(response), turn_position(response)
         )
+        _note_refusal(ledger, response, agent=agent, model=answered_by, call=call)
     except Exception:  # noqa: BLE001 — telemetry must never break analysis
         return
+
+
+def _note_refusal(ledger: Any, response: Any, *, agent: str, model: str, call: str) -> None:
+    """State an answer refused as a refusal: in the log, and as a row of the run summary."""
+    from malspark.core.logger import logger
+    from malspark.core.truncation_ledger import refusal_of
+
+    said = refusal_of(response)
+    if said is None:
+        return
+    logger.warning("%s: %s refused to answer (%s).", agent or "model call", model, said)
+    ledger.add_refusal(agent=agent, model=model, reason=f"{call or 'model call'}: {said}")
 
 
 # The answer metadata keys a client library names the answering model under,

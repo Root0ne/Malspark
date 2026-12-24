@@ -233,6 +233,7 @@ from malspark.pipeline.validation import (
 )
 from malspark.reporting.ledger_report import section_is_grounded
 from malspark.reporting.redone_calls import redone_failures
+from malspark.reporting.round_clock import RoundClock, round_clock
 from malspark.schemas.evidence import (
     LedgerEntry,
     apply_budget,
@@ -9032,18 +9033,22 @@ def make_report_node(
                 # only limit was the provider's ``request_timeout`` times
                 # the attempts in ``retry_on_connection_error``; those
                 # per-call deadlines are the bound that replaced it.
-                narrative_output = await asyncio.wait_for(
-                    narrative_agent.generate(
-                        report,
-                        state.get("isr_reports"),
-                        facts_block=_narrative_facts,
-                        run_state=_narrative_state,
-                        citable_ids=_citable_ids,
-                        items=_items,
-                        evidence=_entry_texts,
-                    ),
-                    timeout=narrative_seconds,
-                )
+                # Where a wait is configured, a correction ends before it.
+                with round_clock(
+                    None if narrative_seconds is None else RoundClock([narrative_seconds])
+                ):
+                    narrative_output = await asyncio.wait_for(
+                        narrative_agent.generate(
+                            report,
+                            state.get("isr_reports"),
+                            facts_block=_narrative_facts,
+                            run_state=_narrative_state,
+                            citable_ids=_citable_ids,
+                            items=_items,
+                            evidence=_entry_texts,
+                        ),
+                        timeout=narrative_seconds,
+                    )
             except TimeoutError:
                 waited = int(narrative_seconds or 0)
                 logger.error(
@@ -9059,8 +9064,11 @@ def make_report_node(
                 narrative_output = None
                 no_summary_because = f"the narrative round failed ({type(exc).__name__})"
             else:
+                # The round's own word: a ceiling, a failure or an answer that does
+                # not fit its schema each leave no narrative.
                 no_summary_because = (
-                    "the report model's answer did not fit its schema after its retry"
+                    str(getattr(narrative_agent, "unwritten", "") or "")
+                    or "the narrative round returned none"
                 )
             if narrative_output is not None:
                 narrative_dict = narrative_output.model_dump(mode="json")
