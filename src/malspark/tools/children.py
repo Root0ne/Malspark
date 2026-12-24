@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
+import json
 import os
 import signal
 import threading
@@ -34,6 +36,10 @@ _local = threading.local()
 _lock = threading.Lock()
 # The kill of each child, by the run it belongs to.
 _children: dict[Hashable, list[Callable[[], None]]] = {}
+# The runs nobody waits for any more whose thread is still at work: a child one
+# of them starts from here on is killed as it registers. Read and written
+# under ``_lock``; a run leaves it when its thread ends.
+_abandoned: set[Hashable] = set()
 # Set by ``kill_all``: the server is ending, and a child registered after it
 # is killed as it registers. Read and written under ``_lock``.
 _closing = False
@@ -68,22 +74,31 @@ def running_as(run: Hashable) -> Any:
         _local.run = before
         with _lock:
             _children.pop(run, None)
+            _abandoned.discard(run)
+
+
+def stopping() -> bool:
+    """Whether nobody is left to answer: the calling thread's caller or the server is going."""
+    run = current_run()
+    with _lock:
+        return _closing or (run is not None and run in _abandoned)
 
 
 def register(kill: Callable[[], None]) -> None:
     """Record how to kill a child the calling thread's run just started."""
     run = current_run()
     with _lock:
-        late = _closing
+        late = _closing or (run is not None and run in _abandoned)
         if not late and run is not None:
             _children.setdefault(run, []).append(kill)
     if late:
-        # Started after the server began ending: killed now, so it cannot
-        # outlive the server ``kill_all`` already swept.
+        # Started after the server began ending, or after the last caller of
+        # its run went away: killed now, since what sweeps the children has
+        # already been by.
         try:
             kill()
         except Exception as exc:  # noqa: BLE001 — a child already gone is not an error
-            logger.debug("a child started while the server ended could not be killed (%s).", exc)
+            logger.debug("a child started too late could not be killed (%s).", exc)
 
 
 def kill(run: Hashable) -> int:
@@ -164,12 +179,60 @@ def kill_process_group(pid: int) -> None:
         os.kill(pid, _KILL)
 
 
-class _Run:
-    __slots__ = ("task", "waiters")
+def off_the_loop(publish: Callable[[Any], Any], tool: str) -> Callable[[Any], Any]:
+    """Publish a tool whose plain function may run long as one its server awaits on a thread.
 
-    def __init__(self, task: asyncio.Future[Any]) -> None:
+    ``publish`` is the server's own decorator (``mcp.tool(...)``). An MCP server
+    calls a plain function on its event loop, so a long one keeps every other
+    caller waiting and nothing notices that its own caller has gone. Here the
+    loop stays free, an identical call joins the one going, and a call every
+    caller has left has its children killed (:func:`joined`). The function
+    itself is handed back as it was, for the code that calls it directly.
+    """
+
+    def decorate(function: Any) -> Any:
+        @functools.wraps(function)
+        async def waited(**arguments: Any) -> Any:
+            shape = json.dumps(arguments, sort_keys=True, default=repr)
+            return await joined((tool, shape), lambda: function(**arguments))
+
+        publish(waited)
+        return function
+
+    return decorate
+
+
+class _Work:
+    """One execution of a run, which its children belong to.
+
+    A run asked for again after its callers left is another execution under
+    the same key: the children of the first are killed and the second's are
+    not.
+    """
+
+    __slots__ = ("run",)
+
+    def __init__(self, run: Hashable) -> None:
+        self.run = run
+
+    def __repr__(self) -> str:
+        return repr(self.run)
+
+
+class _Run:
+    __slots__ = ("task", "waiters", "work")
+
+    def __init__(self, task: asyncio.Future[Any], work: _Work) -> None:
         self.task = task
+        self.work = work
         self.waiters = 0
+
+
+def _abandon(work: _Work) -> int:
+    """Stop ``work``, whose last caller left: its children now, and any it starts from here on."""
+    with _lock:
+        _abandoned.add(work)
+    return kill(work)
 
 
 _runs: dict[Hashable, _Run] = {}
@@ -179,18 +242,21 @@ async def joined(run: Hashable, work: Callable[[], Any]) -> Any:
     """``work()`` on a thread, as ``run``; a second caller of the same run waits for the first.
 
     When every caller waiting on a run has gone — cancelled with its request —
-    the run's children are killed and the run is forgotten. A caller that
-    stays gets the one answer.
+    the run's children are killed, one it is still about to start included,
+    and the run is forgotten: a later call starts its own. A caller that stays
+    gets the one answer.
     """
     loop = asyncio.get_running_loop()
     current = _runs.get(run)
     if current is None or current.task.done():
+        token = _Work(run)
 
         def _in_thread() -> Any:
-            with running_as(run):
-                return work()
+            with running_as(token):
+                # Its callers may have left while it waited for a thread.
+                return None if stopping() else work()
 
-        current = _Run(loop.run_in_executor(None, _in_thread))
+        current = _Run(loop.run_in_executor(None, _in_thread), token)
         _runs[run] = current
     current.waiters += 1
     try:
@@ -198,7 +264,7 @@ async def joined(run: Hashable, work: Callable[[], Any]) -> Any:
     except asyncio.CancelledError:
         current.waiters -= 1
         if current.waiters <= 0 and not current.task.done():
-            killed = kill(run)
+            killed = _abandon(current.work)
             logger.warning(
                 "%r was cancelled by every caller waiting on it; %d child process(es) killed.",
                 run,

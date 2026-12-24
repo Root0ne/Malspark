@@ -81,9 +81,10 @@ port; a relay that mounts nothing and holds nothing publishes it on
 
 A server reads a path only under the directories `MALSPARK_SAMPLE_ROOTS` lists
 (the mount, in the image) and answers anything else `path_outside_roots`. A run
-past `TOOL_TIMEOUT_SECONDS` (unset: no bound of its own) is killed with every
-process it started and answered `timeout`; a call the platform gave up on kills
-its run the same way. A program that is not installed is `missing_dependency`
+past `TOOL_TIMEOUT_SECONDS` (unset in `docker/.env`: no bound of its own) is
+killed with its process group and answered `timeout`; a call the platform gave
+up on kills its run the same way, and what a run leaves running in its group is
+killed when it ends. A program that is not installed is `missing_dependency`
 with the install hint, and the server's `capabilities` tool says so before any
 run.
 

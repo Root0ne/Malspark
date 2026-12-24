@@ -912,9 +912,13 @@ def test_each_one_program_sidecar_is_held_as_ghidra_is(
     lighter = _render_with(tmp_path, *files, profiles=(profile,), env={variable: "1g"})
     held = lighter["services"][sidecar_name]
     assert int(held["mem_limit"]) == int(held["memswap_limit"]) == GIB
-    # The one secret it is handed is its own token; unblob's settings beside it.
+    # What it leaves behind is reaped, and a run may be given a bound.
+    assert sidecar["init"] is True
+    bounded = _render_with(tmp_path, *files, profiles=(profile,), env={"TOOL_TIMEOUT_SECONDS": "9"})
+    assert bounded["services"][sidecar_name]["environment"]["TOOL_TIMEOUT_SECONDS"] == "9"
+    # The one secret it is handed is its own token; its settings beside it.
     settings = SIDECAR_SETTINGS.get(profile, set())
-    assert set(sidecar["environment"]) == {"MCP_AUTH_TOKEN", *settings}
+    assert set(sidecar["environment"]) == {"MCP_AUTH_TOKEN", "TOOL_TIMEOUT_SECONDS", *settings}
     if settings:
         given = {name: "7" for name in settings}
         held = _render_with(tmp_path, *files, profiles=(profile,), env=given)
@@ -1036,3 +1040,10 @@ def test_each_sample_reader_is_held_as_the_sidecars_are(
         str(port),
         port,
     )
+
+
+@pytest.mark.skipif(shutil.which("docker") is None, reason="docker not installed")
+def test_every_service_that_starts_programs_has_an_init_to_reap_them(tmp_path):
+    services = _render(tmp_path, "analysis", env={**REQUIRED_ENV, **OPTIONAL_ENV})["services"]
+    for name in ("analysis-mcp", "backend-api", "backend-worker"):
+        assert services[name]["init"] is True, name

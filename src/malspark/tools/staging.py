@@ -44,11 +44,13 @@ import stat
 import sys
 import tempfile
 import threading
+import time
 from collections.abc import Mapping
 from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
+from malspark.core.logger import logger
 from malspark.core.previous_name import PREVIOUS_NAME
 
 # The base directory, the per-job leaf inside it, and how long anything in
@@ -843,6 +845,7 @@ def open_job_directory(job_id: str, child: str, environ: Mapping[str, str] | Non
     for directory in (job_dir.parent, job_dir, target):
         private_dir(directory)
     note_job_directory(job_id, job_dir)
+    say_in_use(job_dir)
     return target
 
 
@@ -859,6 +862,55 @@ def staging_ttl_seconds(environ: Mapping[str, str] | None = None) -> float:
     except ValueError:
         hours = DEFAULT_STAGING_TTL_HOURS
     return hours * 3600.0
+
+
+# How often one process sweeps a base at most: an entry point that is called
+# for every reading of a job would otherwise walk every job's tree each time.
+SWEEP_EVERY_SECONDS = 600.0
+_SWEPT_AT: dict[Path, float] = {}
+_SWEPT_LOCK = threading.Lock()
+
+
+def sweep_due(base: Path) -> bool:
+    """Whether ``base`` is a directory to sweep now, noting that it is swept.
+
+    False within :data:`SWEEP_EVERY_SECONDS` of this process's last one, for a
+    base nobody created yet, and for a link, whose target is not this
+    project's to empty.
+    """
+    if is_link(base) or not base.is_dir():
+        return False
+    now = time.monotonic()
+    with _SWEPT_LOCK:
+        last = _SWEPT_AT.get(base)
+        if last is not None and now - last < SWEEP_EVERY_SECONDS:
+            return False
+        _SWEPT_AT[base] = now
+        return True
+
+
+def sweep_stale_jobs(environ: Mapping[str, str] | None = None) -> int:
+    """Remove the job directories of the staging base nothing in which changed for the TTL.
+
+    For a server that only serves readings (``tools.readers``): a release that
+    failed leaves a job's directory behind, and this is what takes it. Returns
+    how many went. Never raises: a sweep never costs the call that ran it.
+    """
+    ttl = staging_ttl_seconds(environ)
+    base = staging_base(environ)
+    removed = 0
+    try:
+        if ttl <= 0 or not sweep_due(base):
+            return 0
+        cutoff = time.time() - ttl
+        for entry in list(base.iterdir()):
+            if not is_job_directory_name(entry.name) or is_link(entry) or not entry.is_dir():
+                continue
+            if newest_mtime(entry) < cutoff and remove_tree(entry):
+                removed += 1
+    except OSError as exc:
+        logger.debug("the staging base was not swept (%s).", type(exc).__name__)
+    return removed
 
 
 def newest_mtime(root: Path) -> float:
@@ -907,6 +959,26 @@ def _touch_not_through_a_link(directory: Path | str) -> None:
         os.utime(directory, None, follow_symlinks=False)
     elif not is_link(Path(directory)):
         os.utime(directory, None)
+
+
+def say_in_use(directory: Path) -> None:
+    """Keep a job's ``directory`` from the sweep for another TTL: a call is using it now.
+
+    For the calls of a server that serves the readings of many jobs, where no
+    owner on this side says that one is still running
+    (:func:`touch_job_staging`). Where there is no such directory, nothing is
+    done; never raises.
+    """
+    try:
+        _touch_not_through_a_link(directory)
+    except OSError:  # nothing staged for the job, or a directory somebody else owns
+        pass
+
+
+def job_in_use(job_id: str, environ: Mapping[str, str] | None = None) -> None:
+    """:func:`say_in_use` for the directory of ``job_id``; nothing for a call of no job."""
+    if str(job_id or "").strip():
+        say_in_use(job_staging_dir(staging_base(environ), job_id))
 
 
 def touch_job_staging(job_id: str) -> bool:
@@ -965,7 +1037,8 @@ def confined_to_this_job(resolved: Path, environ: Mapping[str, str] | None = Non
     configured inside one — and then a path argument that lands in a sibling
     job's directory answers the roots question truthfully and would be read.
     The job directory is the boundary whatever the roots are, so the staging
-    base is the one place where being inside a root is not enough.
+    base is the one place where being inside a root is not enough. A path in a
+    job's directory says that the directory is in use (:func:`say_in_use`).
 
     Raises:
         PathOutsideRoots: for anything staged that this job did not stage.
@@ -975,14 +1048,15 @@ def confined_to_this_job(resolved: Path, environ: Mapping[str, str] | None = Non
     source = os.environ if environ is None else environ
     base = staging_base(source)
     root = staging_root(source)
-    if root == base:
-        return resolved
     real_base = Path(os.path.realpath(base))
+    if real_base not in resolved.parents:
+        return resolved
     real_root = Path(os.path.realpath(root))
-    if real_base in resolved.parents and not (
-        resolved == real_root or real_root in resolved.parents
-    ):
+    if root != base and not (resolved == real_root or real_root in resolved.parents):
         raise PathOutsideRoots()
+    leaf = resolved.relative_to(real_base).parts[0]
+    if is_job_directory_name(leaf):
+        say_in_use(real_base / leaf)
     return resolved
 
 

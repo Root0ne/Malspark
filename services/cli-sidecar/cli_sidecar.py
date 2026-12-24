@@ -59,6 +59,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -173,11 +174,16 @@ class Program:
 
 @dataclass(frozen=True)
 class Ran:
-    """What one run of the program left: its exit status and both streams, whole."""
+    """What one run of the program left: its exit status and both streams.
+
+    Whole, unless ``held_open``: a process the program started still held its
+    output open when the reading ended, and what that one wrote later is missing.
+    """
 
     returncode: int
     stdout: bytes
     stderr: bytes
+    held_open: bool = False
 
     @property
     def said(self) -> str:
@@ -210,10 +216,16 @@ async def run(
 
     Missing, it is ``missing_dependency`` with the install hint; past the
     operator's bound, ``timeout``. A caller that gives up (a cancelled call)
-    kills it, so no run outlives the call that started it. ``workdir`` is a
-    directory the caller made for this call and removes itself (where the
-    program writes files the caller reads after the run); without one, the run
-    gets a scratch directory that goes with it. ``limits`` are resource
+    kills it, and whatever the program left running is killed when it ends, so
+    no run outlives the call that started it. Over HTTP a call is cancelled
+    when its own request's stream closes: the client ended that request, or
+    its connection or process is gone. A client that vanished without closing
+    it is noticed by no one, and only the operator's bound ends that run.
+
+    ``workdir`` is a directory the caller made for this call and removes
+    itself (where the program writes files the caller reads after the run);
+    without one, the run gets a scratch directory that goes with it.
+    ``limits`` are resource
     limits the run (and every process it starts) is held to, each a
     ``resource.RLIMIT_*`` and its value: a machine-safety bound its server
     sets, such as the largest file it may write. They are set by util-linux's
@@ -258,26 +270,89 @@ async def run(
             ) from exc
         bound = timeout_seconds()
         try:
-            stdout, stderr = await asyncio.wait_for(process.communicate(), bound)
+            stdout, stderr, held_open = await asyncio.wait_for(_answer_of(process), bound)
         except TimeoutError as exc:
-            await _stop(process)
             raise ToolFailure(
                 TIMEOUT, f"{program.name} did not finish within {bound:g} s ({TIMEOUT_ENV})"
             ) from exc
-        except asyncio.CancelledError:
+        finally:
+            # However it ended: nothing the program started is left running.
             await _stop(process)
-            raise
-    return Ran(int(process.returncode or 0), stdout, stderr)
+    if held_open and (said := _WARNINGS.get()) is not None:
+        said.append(
+            f"{program.name} ended, but a process it started kept its output open; the output "
+            f"was read for {_HELD_OPEN_S:g} s more, and what it wrote after that is not in this "
+            "answer"
+        )
+    return Ran(int(process.returncode or 0), stdout, stderr, held_open)
+
+
+# How often a run whose output is still open is asked whether its program has
+# exited, and how long what holds the output open after that is waited for.
+_EXIT_POLL_S = 0.2
+_HELD_OPEN_S = 2.0
+# What the runs of the call being answered have to say beside its answer
+# (:func:`answering`); ``None`` outside one.
+_WARNINGS: ContextVar[list[str] | None] = ContextVar("output_warnings", default=None)
+
+
+async def _answer_of(process: asyncio.subprocess.Process) -> tuple[bytes, bytes, bool]:
+    """Both streams of the run, once its program has exited, and whether one was still open.
+
+    The program's exit is the end of its answer, not the end of its output: a
+    process it left behind holds the output open. That one is killed with the
+    group, and one that put itself in a session of its own is waited for no
+    longer than ``_HELD_OPEN_S``; what was written by then is the answer.
+    """
+    held = (bytearray(), bytearray())
+    open_still = False
+
+    async def pump(stream: asyncio.StreamReader | None, into: bytearray) -> None:
+        while stream is not None and (chunk := await stream.read(1 << 16)):
+            into.extend(chunk)
+
+    pumps = [
+        asyncio.ensure_future(pump(stream, into))
+        for stream, into in zip((process.stdout, process.stderr), held, strict=True)
+    ]
+    try:
+        while (await asyncio.wait(pumps, timeout=_EXIT_POLL_S))[1]:
+            if process.returncode is not None:
+                _kill_the_group(process)
+                open_still = bool((await asyncio.wait(pumps, timeout=_HELD_OPEN_S))[1])
+                break
+        else:
+            # Both streams are at their end; the program may still be running.
+            await process.wait()
+    finally:
+        for each in pumps:
+            each.cancel()
+    return bytes(held[0]), bytes(held[1]), open_still
+
+
+def _kill_the_group(process: asyncio.subprocess.Process) -> None:
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(process.pid, signal.SIGKILL)
 
 
 async def _stop(process: asyncio.subprocess.Process) -> None:
-    """Kill the run's whole process group and reap the program."""
-    with contextlib.suppress(ProcessLookupError, PermissionError):
-        os.killpg(process.pid, signal.SIGKILL)
-    with contextlib.suppress(ProcessLookupError):
-        process.kill()
-    with contextlib.suppress(Exception):
-        await process.wait()
+    """Kill the run's whole process group, reap the program and let go of its output.
+
+    The wait is bounded: asyncio calls a process ended only once its output is
+    closed, which a process outside the group can hold open for as long as it
+    lives.
+    """
+    _kill_the_group(process)
+    if process.returncode is None:
+        with contextlib.suppress(ProcessLookupError):
+            process.kill()
+    try:
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(process.wait(), _HELD_OPEN_S)
+    finally:
+        transport = getattr(process, "_transport", None)
+        if transport is not None:
+            transport.close()
 
 
 # The resource limits a run may be held to, by the ``prlimit`` option that sets
@@ -591,7 +666,21 @@ def sample_file(path: str) -> str:
 
 
 async def answering(tool: str, work: Callable[[], Awaitable[dict[str, Any]]]) -> dict[str, Any]:
-    """``work``'s answer, or its failure in the one shape; a tool server answers, never raises."""
+    """``work``'s answer, or its failure in the one shape; a tool server answers, never raises.
+
+    A run whose output was still open when its reading ended (:class:`Ran`) is
+    said beside either, under ``output_warning``.
+    """
+    said: list[str] = []
+    token = _WARNINGS.set(said)
+    try:
+        answer = await _answered(tool, work)
+    finally:
+        _WARNINGS.reset(token)
+    return {**answer, "output_warning": "; ".join(dict.fromkeys(said))} if said else answer
+
+
+async def _answered(tool: str, work: Callable[[], Awaitable[dict[str, Any]]]) -> dict[str, Any]:
     try:
         return await work()
     except ToolFailure as failure:

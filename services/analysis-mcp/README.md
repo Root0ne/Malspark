@@ -560,7 +560,8 @@ Staging is per job: uploads, carved payloads and the sandbox captures fetched
 for that job (in a `captures/` child) land in `<base>/job-<id>/`, the job's
 owner removes that directory when the run ends, and the TTL sweep prunes a job
 directory whole once the newest file in it is past the cutoff — unless the job
-is still running, which it says by keeping its own directory's mtime current. A
+is still running, which it says by keeping its own directory's mtime current, as
+every call that names a file in the directory or runs a reading for the job does. A
 server started without `MALSPARK_STAGING_JOB` — by hand, or by a settings probe —
 writes in the base itself. The name cannot be set in a server's `env` or
 `env_allow`: settings validation refuses it and the spawn clears it, because a
@@ -616,11 +617,14 @@ are created with `O_CREAT|O_EXCL|O_NOFOLLOW` at 0o600 rather than written and
 then chmodded, uploads are capped at 2 GiB — measured on the encoded argument
 before it is decoded, so an oversized one is refused rather than materialised
 twice — at most 32 chunked uploads may be in flight at once, an unfinished one
-is evicted after fifteen minutes, and every `put_sample*` call prunes staged
-files past the TTL — the carved trees included, which the sweep used to skip
-because it deleted files and stepped over directories, so every payload a run
-carved stayed on disk for the life of the host. A tree left empty by the sweep
-goes with the payloads it held; a symlink is never followed.
+is evicted after fifteen minutes, and every call that stages something or ends
+a job (`put_sample*`, the carvers, `run_reader`, `release_job`) prunes staged
+files past the TTL, the carved trees included; where the call sends no sample,
+at most once every ten minutes. A tree left empty by the sweep goes with the
+payloads it held; a symlink is never followed. A file is written whole or not
+at all: under a name of its own first, then put in place, so no call reads a
+part of it, and a write that ends short removes only what it wrote and answers
+an error. A sample already staged with the same bytes is not written again.
 
 ### The pack's readings, in a container of its own
 
