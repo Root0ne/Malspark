@@ -4,7 +4,7 @@
 
 ### Changed
 
-- **Section 11 of the analyst report prints that measured list, then the paragraph.** At most seven lines, each citing the entries it rests on. The report model is shown the list and asked to write only what it does not state, and the paragraph is checked against it.
+- **Section 11 of the analyst report prints that measured list, then the paragraph.** At most seven lines, each citing the entries it rests on where it has any; the evidence bundle lists every row under "Measured limitations". A report stored without the list renders as before. The report model is shown the list and asked to write only what it does not state, and the paragraph is checked against it.
 
 ### Security
 

@@ -1,4 +1,4 @@
 ### Fixed
 
-- **A report sentence that contradicts the judge's decision is found.** The verdict, the family, the published techniques and the dropped ones with their reasons are among the sources the report's text is checked against.
-- **An answer that could not be used is recorded** in the run summary with the sentence it was about.
+- **The report's text is checked against the judge's decision**: the verdict, the family, the published techniques and the dropped ones with their reasons are shown to the report model, which may leave out a sentence that states otherwise. Each one left out is recorded whole with the reason (`agreement.judge_left_out`).
+- **An answer of that check that was still refused at its last turn is recorded** in `run_summary.validation.unresolved` with the sentence it was about.

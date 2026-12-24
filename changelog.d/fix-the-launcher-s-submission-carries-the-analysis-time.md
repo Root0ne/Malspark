@@ -1,3 +1,3 @@
 ### Fixed
 
-- **`sandbox.triage.analysis_seconds` holds for a run started through the launcher.** Triage ignored it there and used its own default.
+- **`sandbox.triage.analysis_seconds` also holds for a run started through the launcher, where no Triage profile is configured.** With a configured profile, that profile's own time applies.
