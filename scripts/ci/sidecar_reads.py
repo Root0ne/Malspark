@@ -83,15 +83,30 @@ def _lzfse_stream(_work: Path) -> bytes:
     return b"bvx-" + struct.pack("<I", len(NOTE)) + NOTE + b"bvx$"
 
 
-def _universal_binary(_work: Path) -> bytes:
-    """A Mach-O universal binary of two programs that are a header and no command each."""
-    slices = [(0x1000007, 3), (0x100000C, 0)]  # x86_64, arm64
-    size, align = 32, 6
-    heads, held = struct.pack(">II", 0xCAFEBABE, len(slices)), b""
-    for number, (cpu, kind) in enumerate(slices):
-        at = (number + 1) << align
-        heads += struct.pack(">5I", cpu, kind, at, size, align)
-        held = held.ljust(at, b"\0") + struct.pack("<8I", 0xFEEDFACF, cpu, kind, 2, 0, 0, 0, 0)
+X86_64, ARM64 = (0x1000007, 3), (0x100000C, 0)
+
+
+def _program(architecture: tuple[int, int], held: bytes) -> bytes:
+    """A Mach-O program of one architecture whose one segment is the file, ``held`` in it."""
+    size = 128 + len(held)
+    head = struct.pack("<8I", 0xFEEDFACF, *architecture, 2, 1, 72, 0, 0)
+    head += struct.pack("<II16s4Q4I", 0x19, 72, b"__DATA", 0, size, 0, size, 3, 3, 0, 0)
+    return head.ljust(128, b"\0") + held
+
+
+def _program_with_an_archive(work: Path) -> bytes:
+    return _program(ARM64, _archive(work))
+
+
+def _universal_binary(work: Path) -> bytes:
+    """A Mach-O universal binary of two programs, the archive inside the second."""
+    slices = [(X86_64, _program(X86_64, NOTE)), (ARM64, _program(ARM64, _archive(work)))]
+    align = 7
+    heads, held = struct.pack(">II", 0xCAFEBABE, len(slices)), b"".ljust(1 << align, b"\0")
+    for architecture, program in slices:
+        held += bytes(-len(held) % (1 << align))
+        heads += struct.pack(">5I", *architecture, len(held), len(program), align)
+        held += program
     return heads + held[len(heads) :]
 
 
@@ -365,8 +380,15 @@ READS: dict[str, Sidecar] = {
                 (
                     ("files.*.name", "arch_x86_64.macho"),
                     ("files.*.name", "arch_arm64.macho"),
-                    ("chunks.*.not_extracted", "No extractor"),
+                    ("files.*.sha256", _NOTE_SHA256),
                 ),
+            ),
+            # Listed only where unblob does not set the whole program apart
+            # (``services/unblob-mcp/unblob_plugin.py``).
+            Read(
+                _program_with_an_archive,
+                "container_extract",
+                (("chunks.*.handler", "tar"), ("files.*.sha256", _NOTE_SHA256)),
             ),
             Read(
                 _encrypted_archive,

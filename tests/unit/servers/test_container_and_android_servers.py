@@ -31,6 +31,7 @@ import sys
 import tarfile
 import time
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import pytest
@@ -363,6 +364,85 @@ class TestTheScan:
             assert not any(media.startswith(prefix) for prefix in skipped)
 
 
+THIN = ["CF FA ED FE [24]", "CE FA ED FE [24]", "FE ED FA CF [24]", "FE ED FA CE [24]"]
+UNIVERSAL = "CA FE BA BE 00 00 00 (01|02|03|04|05|06|07|08)"
+MEDIA = {
+    "png": ("PNGHandler",),
+    "jpeg": ("JPEGHandler",),
+    "gif": ("GIFHandler",),
+    "qoi": ("QOIHandler",),
+    "riff": ("WAVHandler", "WEBPHandler"),
+}
+
+
+def _handler(patterns: list[str], extractor: Any = None) -> type:
+    return type("Handler", (), {"PATTERNS": patterns, "EXTRACTOR": extractor})
+
+
+class TestWhatUnblobSetsApart:
+    """The plugin, against modules named as the release names them; no unblob is installed."""
+
+    @pytest.fixture(autouse=True)
+    def _no_unblob(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        for name in ("unblob", "unblob.handlers", "unblob.handlers.executable"):
+            self._module(monkeypatch, name)
+        self._module(monkeypatch, "unblob.handlers.media")
+
+    @staticmethod
+    def _module(monkeypatch: pytest.MonkeyPatch, name: str, **held: Any) -> None:
+        module = ModuleType(name)
+        module.__path__ = []  # type: ignore[attr-defined]
+        for key, value in held.items():
+            setattr(module, key, value)
+        monkeypatch.setitem(sys.modules, name, module)
+
+    def test_a_kind_it_cannot_unpack_is_not_set_apart(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        macho = _handler([*THIN, UNIVERSAL])
+        self._module(monkeypatch, "unblob.handlers.executable.macho", MachOHandler=macho)
+        elf = _handler(["7F 45 4C 46 01"])
+        self._module(monkeypatch, "unblob.handlers.executable.elf", ELF32Handler=elf)
+        media = {name: _handler(["a", "b"]) for names in MEDIA.values() for name in names}
+        for module, names in MEDIA.items():
+            held = {name: media[name] for name in names}
+            self._module(monkeypatch, f"unblob.handlers.media.{module}", **held)
+        _load("unblob_plugin_of_the_release", unblob.PLUGIN)
+        # A universal binary is still taken apart; ELF is as the release has it.
+        assert macho.PATTERNS == [UNIVERSAL] and elf.PATTERNS == ["7F 45 4C 46 01"]
+        assert {name: handler.PATTERNS for name, handler in media.items()} == dict.fromkeys(
+            media, []
+        )
+
+    def test_a_kind_that_gained_an_extractor_is_left_alone(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        png = _handler(["89 50"], extractor=object())
+        self._module(monkeypatch, "unblob.handlers.media.png", PNGHandler=png)
+        _load("unblob_plugin_of_a_later_release", unblob.PLUGIN)
+        assert png.PATTERNS == ["89 50"]
+
+    def test_another_release_is_left_as_it_is(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # No media modules, a class of another name, patterns written otherwise.
+        macho = _handler(["(CF|CE) FA ED FE", UNIVERSAL])
+        self._module(monkeypatch, "unblob.handlers.executable.macho", MachOHandler=macho)
+        self._module(monkeypatch, "unblob.handlers.media.png", PictureHandler=_handler(["x"]))
+        _load("unblob_plugin_of_another_release", unblob.PLUGIN)
+        assert macho.PATTERNS == ["(CF|CE) FA ED FE", UNIVERSAL]
+
+    @needs_prlimit
+    def test_each_run_is_given_the_plugin_the_image_ships(
+        self, roots: Path, bin_dir: Path, carve: Path
+    ) -> None:
+        for tool in (unblob.container_scan, unblob.container_extract):
+            _unblob(bin_dir, report=[_task("@SAMPLE@")])
+            _call(tool(str(roots / "s.bin")))
+            args = _args(bin_dir, "unblob")
+            assert args[args.index("--plugins-path") + 1] == str(unblob.PLUGIN)
+        assert unblob.PLUGIN.is_file()
+        assert f"unblob-mcp/{unblob.PLUGIN.name} " in _dockerfile("unblob")
+
+
 def _chunk(handler: str, start: int, **more: Any) -> dict[str, Any]:
     return {
         "__typename__": "ChunkReport",
@@ -408,7 +488,7 @@ class TestAChunkThatIsNotUnpacked:
         document = [
             _task(
                 "/s",
-                _chunk("macho", 0, extraction_reports=[_skipped("No extractor is defined.")]),
+                _chunk("elf64", 0, extraction_reports=[_skipped("No extractor is defined.")]),
                 _chunk("zip", 10, extraction_reports=[failed]),
             )
         ]

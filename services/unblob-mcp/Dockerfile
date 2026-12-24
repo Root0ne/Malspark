@@ -41,7 +41,7 @@ RUN case "${TARGETARCH:-$(dpkg --print-architecture)}" in \
 WORKDIR /app
 COPY unblob-mcp/requirements.txt ./
 RUN pip install --no-cache-dir --require-hashes --only-binary=:all: -r requirements.txt
-COPY cli-sidecar/cli_sidecar.py unblob-mcp/server.py ./
+COPY cli-sidecar/cli_sidecar.py unblob-mcp/server.py unblob-mcp/unblob_plugin.py ./
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

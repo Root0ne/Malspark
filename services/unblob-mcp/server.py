@@ -112,6 +112,8 @@ IN_USE_SECONDS = 60.0
 WATCH_SECONDS = 0.5
 # unblob's own recursion depth (``unblob.processing.DEFAULT_DEPTH``).
 DEFAULT_DEPTH = 10
+# The kinds unblob recognises and cannot unpack, which it is told not to set apart.
+PLUGIN = Path(__file__).resolve().with_name("unblob_plugin.py")
 # The files unblob does not look into, by the start of libmagic's name for them:
 # documents, pictures, fonts and compiled code with readers of their own. Given
 # in full in place of the release's own list, which also leaves out TIFF files
@@ -721,6 +723,8 @@ def _arguments(extract_dir: Path, scratch: Path, depth: int, *, skip_extraction:
         "1",
         "--depth",
         str(depth),
+        "--plugins-path",
+        str(PLUGIN),
         "--clear-skip-magics",
     ]
     for prefix in SKIP_MAGIC:

@@ -21,15 +21,14 @@ Neither runs what it reads:
 - unblob finds each chunk of a format it knows (archives, compressed streams,
   file systems, firmware containers, a payload appended to another file) and
   unpacks it with that format's extractor; nothing it unpacks is run or opened
-  beyond its file type. Of a universal Mach-O binary each architecture's program
-  is a file of its own.
-- Some formats unblob recognises and does not unpack, such as an ELF or
-  single-architecture Mach-O program, a PNG, JPEG, GIF, QOI, WAV or WebP file,
+  beyond its file type. `container_extract` writes each architecture's program of
+  a universal Mach-O binary to a file of its own and searches it like any other
+  file. An archive inside a Mach-O program of one architecture, or inside a
+  sound, is listed with its byte range and unpacked.
+- Some formats unblob recognises and does not unpack, such as an ELF program
   and an encrypted ZIP or RAR archive. Such a chunk is listed with its byte
   range, `container_extract` gives the reason in its `not_extracted`, and it is
-  carved into a file of its own where it is part of a larger file. An archive
-  inside the byte range of such a chunk is not listed separately; one appended
-  after it is.
+  carved into a file of its own where it is part of a larger file.
 - JADX reads the dex bytecode and writes Java source; it loads no class into a
   virtual machine. The manifest, permissions, components, signing
   certificates and dex strings of an APK stay with the analysis sidecar's

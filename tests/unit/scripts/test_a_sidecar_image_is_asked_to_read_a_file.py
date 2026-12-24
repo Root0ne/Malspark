@@ -268,7 +268,18 @@ def test_the_universal_binary_holds_two_programs_apart(tmp_path: Path) -> None:
         assert at >= end and at % (1 << align) == 0
         assert struct.unpack_from("<3I", fat, at) == (0xFEEDFACF, cpu, kind)
         end = at + size
-    assert end == len(fat)
+    assert end == len(fat) and fat.endswith(sidecar_reads._archive(tmp_path))
+
+
+def test_the_program_s_one_segment_holds_the_archive(tmp_path: Path) -> None:
+    program = sidecar_reads._program_with_an_archive(tmp_path)
+    commands, length = struct.unpack_from("<2I", program, 16)
+    command, size = struct.unpack_from("<2I", program, 32)
+    assert (commands, length, command, size) == (1, 72, 0x19, 72)
+    start, held = struct.unpack_from("<2Q", program, 32 + 40)
+    assert (start, held) == (0, len(program))
+    at = program.index(sidecar_reads._archive(tmp_path))
+    assert 32 + 72 <= at < held
 
 
 def test_the_decoded_text_is_not_in_the_script(tmp_path: Path) -> None:
