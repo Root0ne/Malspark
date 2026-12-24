@@ -60,7 +60,11 @@ _LINE = "row {n} http://user@h{n}.example.org/p holds C:\\Users\\op\\f{n}.txt an
 _LONG = "".join(_LINE.format(n=n) for n in range(2_000))
 
 
-@pytest.mark.parametrize("text", [_LONG, "a " * 20_000, "x" * 20_000, "\n" * 20_000 + "end"])
+@pytest.mark.parametrize(
+    "text",
+    [_LONG, "a " * 20_000, "x" * 20_000, "\n" * 20_000 + "end"],
+    ids=["rows", "short words", "one word", "blank lines"],
+)
 def test_a_long_result_s_line_is_the_cut_of_its_whole_scrub(text: str) -> None:
     whole = events._cut_whole(events.scrub(text), events.RESULT_SUMMARY_CHARS)
     assert events.summarize_result(text) == whole
