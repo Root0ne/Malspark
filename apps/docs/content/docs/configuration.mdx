@@ -452,10 +452,29 @@ keys come on the server map's entry. The console keeps no table of providers.
 A probe runs against the staged values on top of the stored ones, so an input
 the caller did not stage comes from the store — including the credential. That
 means a staged endpoint is sent the stored key for that provider, which is a
-secret the console never shows in the clear. Every probe therefore writes one
-audit row (`settings.probe`) naming the probe, the endpoints it was pointed at
-(as labels: scheme and host), the keys that were staged for it and whether it
-succeeded. The values themselves are never in the row. The routes are admin-only, and each call is recorded.
+secret the console never shows in the clear. A staged key a save would refuse as
+unknown is refused in the same words before anything starts, and every probe writes
+one audit row (`settings.probe`) naming the probe, the endpoints it was pointed at
+(as labels: scheme and host), the command line of a tool server or of a provider's
+own server (`static.r2`, `static.ghidra`, `sandbox.cape2.mcp`, each block in
+`core.providers`) where the staged values make it another than the stored one
+(`commands`, its credentials masked),
+the names of the environment variables a server is given another value for (`env`),
+the keys that were staged for it and whether it succeeded. A staged address HTTP
+clients may read differently (one that cannot be parsed, or holds a backslash, white
+space or a control character) is refused before anything is sent, and the row says the test failed; a
+server's `env` and `args` are not held to that, and an address there that nobody can
+parse is written as `(unparseable endpoint)`. No request goes to a link printed for a
+reader (`reference_urls`) or to a path expression (`sandbox.rest.mapping`): neither is
+refused for that or named in the row.
+
+A changed variable whose name marks no credential and whose value has the form of a
+host (a dotted name, an IP address or `localhost`, with or without a scheme and a
+port) is recorded with that host and stays readable in the command line; of any
+other value with a scheme the scheme and host are recorded, and the value is masked
+in the command line where it stands whole. Stored secrets, and every value under a
+name that marks a credential, are masked wherever they occur. The routes are
+admin-only, and each call is recorded.
 
 ### Enrichment sources
 
@@ -769,6 +788,15 @@ Each sandbox is asked for the options its format needs:
   run-time limit Triage set for the task (its behavioural tasks' `timeout` in
   the overview): a limit, not a measured duration, and never the value that was
   asked for.
+- **The REST paths.** `sandbox.rest.submit.path`, `status.path`, `report.path` and
+  `report.pcap_path` stand under `sandbox.rest.base_url`, with or without a leading
+  `/`, and a connection test asks the address a job polls. One that is a whole address
+  with another scheme, host or port than the base URL's, as written or once the task id
+  is filled in, or that cannot be read, is refused in a test and in a job before
+  anything is sent, so the credential of those requests stays on the base URL's host.
+  `submit.path` alone may be a whole address of its own, without the task id in its
+  scheme or host: the sample and the credential then go there, and the run records
+  that host.
 - **The REST DSL.** `sandbox.rest.submit.submit_fields` is passed through
   verbatim as extra multipart fields, beside the existing `extra_fields`.
   `sandbox.rest.mapping.channels` maps an operator-chosen channel name to a
@@ -5472,8 +5500,8 @@ or for a save, import or reset that writes no plugin's own settings. It loads
 an allowed plugin only where a request runs that plugin's own code, and that
 plugin alone: a save or import that changes a key of an LLM or memory
 plugin's own settings block (`llm.<name>.*`, `memory.<name>.*`) and does not
-drop that plugin from the list, a connection test of the plugin (for the LLM
-test, of the provider it would ask; for an agent's
+drop that plugin from the list, a connection test sent such a key, a connection
+test of the plugin (for the LLM test, of the provider it would ask; for an agent's
 test, of the model, static and sandbox providers that agent runs on), and the
 memory purge and the deep health check (`/health?deep=true`) when the selected
 backend is a plugin.

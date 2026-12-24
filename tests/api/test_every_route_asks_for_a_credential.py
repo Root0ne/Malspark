@@ -69,6 +69,17 @@ def test_every_route_but_the_public_ones_refuses_a_caller_without_a_credential(
     assert {route: said for route, said in answered.items() if said != 401} == {}
 
 
+@pytest.mark.parametrize("path", ["/samples/upload", "/samples/{id}/sandbox-reports"])
+def test_an_upload_route_refuses_a_body_it_will_not_read_before_it_asks(
+    monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    client = TestClient(_app(monkeypatch, debug=False))
+    url = "/api/v1" + path.replace("{id}", str(uuid.uuid4()))
+    assert client.post(url, data={"file": "A" * 64}).status_code == 415
+    assert client.post(url).status_code == 401
+    assert client.post(url, files={"file": ("a.bin", b"A" * 64)}).status_code == 401
+
+
 def test_the_documentation_is_served_under_debug_alone(monkeypatch: pytest.MonkeyPatch) -> None:
     assert not served_routes(_app(monkeypatch, debug=False)) & DEBUG_ONLY
 

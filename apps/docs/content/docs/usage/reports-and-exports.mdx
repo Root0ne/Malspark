@@ -83,6 +83,18 @@ curl -s http://localhost:8000/api/v1/reports/<report id>/signatures/yara \
 
 </Tabs>
 
+In the Markdown, the HTML and the PDF a character that shows nothing or turns the
+text round it (a direction override, a zero-width or blank character, a control
+character other than a line break or a tab) is written out where it stands, as
+`\x202e`: a file name reads as what it is. A joiner or non-joiner stays where the
+writing needs it, between two letters of Arabic or of one Indic script and between
+the parts of one emoji; a variation selector behind a character whose form it
+selects (an ideograph, a CJK stop, a Mongolian or Myanmar letter, a sign of
+mathematics, a pictograph, a keycap); the vowel separator between two Mongolian
+letters; the tags of a regional flag; and an empty Braille cell among cells with
+dots, as in a drawing made of them. The JSON, STIX, MISP and feed exports
+carry the value itself.
+
 A job that failed after its report was built keeps that report, served by the
 same routes, with `incomplete_reason` saying where the run failed.
 

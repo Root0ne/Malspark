@@ -459,6 +459,12 @@ def test_a_lighter_ghidra_is_three_variables(tmp_path):
     assert ghidra["environment"]["JAVA_OPTS"] == "-Xmx2g -XX:+UseG1GC"
 
 
+def test_the_api_has_a_memory_ceiling_without_swap() -> None:
+    services = yaml.safe_load((ROOT / "docker" / "docker-compose.yml").read_text())["services"]
+    api = services["backend-api"]
+    assert api["mem_limit"] == api["memswap_limit"] == "4g"
+
+
 def _render(tmp_path: Path, *profiles: str, env: dict[str, str] | None = None) -> dict:
     """The rendered compose file with ``profiles`` on, from a copy and an empty env file."""
     compose_dir = tmp_path / "docker"

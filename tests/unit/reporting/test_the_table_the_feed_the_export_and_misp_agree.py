@@ -25,6 +25,7 @@ import asyncio
 import json
 import uuid
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from stix2validator import ValidationOptions, validate_instance
@@ -400,7 +401,7 @@ class TestTheFeedIsTheTable:
 
 
 def _feed(report: MalwareReport, include: str) -> list[dict[str, Any]]:
-    service = ReportService(db=None)  # type: ignore[arg-type]
+    service = ReportService(db=AsyncMock())
     stored = report.model_dump(mode="json")
 
     async def _stored(*_args: Any, **_kwargs: Any) -> dict[str, Any]:

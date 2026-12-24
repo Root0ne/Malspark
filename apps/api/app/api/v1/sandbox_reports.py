@@ -33,7 +33,6 @@ import asyncio
 import gzip
 import hashlib
 import inspect
-import json
 import uuid
 import zlib
 from datetime import UTC, datetime
@@ -109,11 +108,23 @@ async def _max_report_bytes(db: AsyncSession) -> int:
 
 
 async def _report_upload_max_bytes() -> int:
-    """``sandbox.upload.max_report_bytes`` as stored now: the bound of one report upload."""
+    """``sandbox.upload.max_report_bytes`` as stored now: the bound of one report upload.
+
+    The shipped default while the settings cannot be read, never no bound.
+    """
     from app.database import async_session_factory
 
-    async with async_session_factory() as db:
-        return await _max_report_bytes(db)
+    try:
+        async with async_session_factory() as db:
+            return await _max_report_bytes(db)
+    except Exception as exc:  # noqa: BLE001 — the body is held to a bound either way
+        logger.warning(
+            "the stored report upload bound could not be read (%s); the shipped one holds",
+            type(exc).__name__,
+        )
+        from malspark.core.config import SandboxConfig
+
+        return int(SandboxConfig().upload.max_report_bytes)
 
 
 async def _maybe_await(value: Any) -> Any:
@@ -150,7 +161,7 @@ async def put_object(path: str, blob: bytes, *, content_type: str = "application
     and the health check itself waited on somebody else's upload. A thread
     costs one context switch and gives the loop back.
     """
-    await asyncio.to_thread(_put_object_blocking, path, blob, content_type=content_type)
+    await object_store.in_thread(_put_object_blocking, path, blob, content_type=content_type)
 
 
 def get_object(path: str) -> bytes:
@@ -165,7 +176,7 @@ def get_object(path: str) -> bytes:
 
 async def get_object_async(path: str) -> bytes:
     """``get_object`` from a worker thread, for anything on the event loop."""
-    return await asyncio.to_thread(get_object, path)
+    return await object_store.in_thread(get_object, path)
 
 
 async def _read_payload(file: UploadFile, db: AsyncSession) -> tuple[bytes, dict[str, Any]]:
@@ -188,7 +199,8 @@ async def _read_payload(file: UploadFile, db: AsyncSession) -> tuple[bytes, dict
         # the body, but a large body is still seconds of work, so it is read in
         # a worker thread and never holds the event loop.
         payload = await asyncio.to_thread(_parsed, body)
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except ValueError as exc:
+        # Not text, not JSON, or a number longer than the interpreter reads.
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "File is not valid JSON") from exc
     if not isinstance(payload, dict):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "A sandbox report must be a JSON object")
@@ -511,7 +523,7 @@ async def delete_sandbox_report(
     await db.execute(delete(SandboxReportRow).where(SandboxReportRow.id == row.id))
     await db.commit()
     try:
-        await asyncio.to_thread(object_store.remove, _minio_client(), storage_path)
+        await object_store.in_thread(object_store.remove, _minio_client(), storage_path)
     except Exception as exc:  # noqa: BLE001 — an orphaned object is not a failed delete
         logger.warning(
             "Could not remove %s from storage: %s",
@@ -783,7 +795,7 @@ async def accept_report_format(
             await SettingsService(db).save(
                 {REPORT_FORMATS_KEY: formats, ALLOWED_FORMATS_KEY: allowed},
                 user_id=user.id,
-                ip=request.client.host if request.client else None,
+                ip=await audit.client_address(request),
             )
         except SettingsValidationError as exc:
             await db.rollback()

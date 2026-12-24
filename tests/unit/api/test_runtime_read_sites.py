@@ -19,34 +19,22 @@ def _override(monkeypatch, module, values: dict[str, object]) -> None:
 
 
 @pytest.mark.asyncio
-async def test_login_lockout_seconds_override_reaches_redis_expire(monkeypatch):
-    pipe = MagicMock()
-    pipe.execute = AsyncMock()
+async def test_the_login_lock_s_settings_reach_the_counter(monkeypatch):
     r = MagicMock()
-    r.pipeline.return_value = pipe
+    r.eval = AsyncMock(side_effect=[1, 0])
+    monkeypatch.setattr(throttle, "_redis", AsyncMock(return_value=r))
+    _override(monkeypatch, throttle, {"login_lockout_seconds": 4321, "login_max_attempts": 3})
 
-    async def _fake_redis():
-        return r
-
-    monkeypatch.setattr(throttle, "_redis", _fake_redis)
-    _override(monkeypatch, throttle, {"login_lockout_seconds": 4321})
-    await throttle.record_login_failure("Someone@Example.org")
-    pipe.expire.assert_called_once_with("auth:login:fail:someone@example.org", 4321)
-
-
-@pytest.mark.asyncio
-async def test_login_max_attempts_override_decides_lockout(monkeypatch):
-    r = MagicMock()
-    r.get = AsyncMock(return_value="3")
-
-    async def _fake_redis():
-        return r
-
-    monkeypatch.setattr(throttle, "_redis", _fake_redis)
-    _override(monkeypatch, throttle, {"login_max_attempts": 3})
-    assert await throttle.is_login_locked("a@b.c") is True
-    _override(monkeypatch, throttle, {"login_max_attempts": 5})
-    assert await throttle.is_login_locked("a@b.c") is False
+    reserve = throttle.reserve_login_attempt
+    assert await reserve("Someone@Example.org", "198.51.100.1") is throttle.Attempt.RESERVED
+    assert await reserve("Someone@Example.org", "198.51.100.1") is throttle.Attempt.LOCKED
+    r.eval.assert_awaited_with(
+        throttle.RESERVE_SCRIPT,
+        1,
+        "auth:login:attempts:198.51.100.1:someone@example.org",
+        "3",
+        "4321",
+    )
 
 
 def test_streaming_hashes_enforces_the_given_limit(tmp_path):

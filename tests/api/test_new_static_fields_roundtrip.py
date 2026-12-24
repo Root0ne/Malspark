@@ -1,7 +1,7 @@
 """New static-analysis fields must survive the trip through Postgres.
 
 A report is persisted as JSONB and read back through
-``ReportService._load_malware_report`` → ``MalwareReport.model_validate``.
+``ReportService._export`` → ``MalwareReport.model_validate``.
 ``StaticAnalysis`` and ``FamilyAttribution`` are both declared
 ``extra="forbid"``, which makes that round trip the place a schema addition
 fails — and fails *silently*, because validation errors there are caught and
@@ -130,6 +130,17 @@ def _service_returning(doc: dict[str, Any]) -> ReportService:
     return service
 
 
+async def _loaded(service: ReportService) -> MalwareReport | None:
+    """The model an export renders, read as every export reads it."""
+    return await service._export(await _stored(service), "markdown", lambda report: report)
+
+
+async def _stored(service: ReportService) -> dict[str, Any]:
+    stored = await service.get_malware_report(uuid.uuid4(), _fake_user())
+    assert stored is not None
+    return stored
+
+
 class TestTheNewFieldsSurviveValidation:
     def test_every_new_field_round_trips(self) -> None:
         report = MalwareReport.model_validate(_with_new_fields())
@@ -154,7 +165,7 @@ class TestTheNewFieldsSurviveValidation:
         """The real seam: validation failures here are swallowed and the
         endpoint returns None, so a schema break looks like a missing report."""
         service = _service_returning(_with_new_fields())
-        loaded = await service._load_malware_report(uuid.uuid4(), _fake_user(), "markdown")
+        loaded = await _loaded(service)
         assert loaded is not None, "the report must not silently vanish"
         assert loaded.static is not None
         assert loaded.static.api_technique_hits
@@ -184,7 +195,7 @@ class TestOldRowsStillLoad:
             "packer_hint": "UPX",
         }
         service = _service_returning(doc)
-        loaded = await service._load_malware_report(uuid.uuid4(), _fake_user(), "markdown")
+        loaded = await _loaded(service)
         assert loaded is not None
         assert loaded.static is not None
         assert loaded.static.api_capabilities == {}

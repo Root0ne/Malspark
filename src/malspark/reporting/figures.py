@@ -27,6 +27,7 @@ from malspark.reporting.defang import defang
 from malspark.reporting.models import Figure, MalwareReport, ProcessNode
 from malspark.schemas.sandbox_report import staged_words
 from malspark.utils.marked_cut import CUT_MARK, marked_cut
+from malspark.utils.written_forms import unseen_written_out
 
 _INK = "#1b1f24"
 _MUTED = "#57606a"
@@ -172,10 +173,11 @@ def _text(
 
 
 def _written(text: str) -> str:
-    """A sample's or a model's text for a figure's label, every network value in it defanged."""
+    """A sample's or a model's text for a figure's label, every network value in it defanged
+    and every character a reader cannot see written out."""
     from malspark.reporting.renderers.markdown import _defanged_text
 
-    return _defanged_text(text)
+    return unseen_written_out(_defanged_text(text))
 
 
 def _rect(
@@ -217,11 +219,9 @@ def build_process_tree(report: MalwareReport) -> Figure | None:
         y = 20 + i * row_h
         x = 12 + depth * 26
         injected = " ⤳ injects" if node.injected_into else ""
-        # The name a sandbox recorded, defanged as the report's text is.
-        from malspark.reporting.renderers.markdown import _defanged_text
-
+        # The name a sandbox recorded, written as the report's text is.
         staged = f" ({staged_words(node)})" if staged_words(node) else ""
-        label = f"{_defanged_text(node.name or 'proc')} (pid {node.pid}){staged}{injected}"
+        label = f"{_written(node.name or 'proc')} (pid {node.pid}){staged}{injected}"
         if depth > 0:
             parts.append(
                 f'<line x1="{x - 13}" y1="{y - 6}" x2="{x - 3}" y2="{y - 6}" stroke="{_LINE}"/>'
@@ -719,8 +719,8 @@ def _build_code_listings(report: MalwareReport) -> list[Figure]:
 
     run_values = ProseDefanger(run_network_values(report)) if drawn else None
     for seq, (named, code, cut, after) in enumerate(drawn[:_LISTINGS]):
-        sym = _defanged_text(named, run_values)
-        body = _defanged_text(code, run_values)
+        sym = unseen_written_out(_defanged_text(named, run_values))
+        body = unseen_written_out(_defanged_text(code, run_values))
         notes: list[str] = []
         if cut:
             notes.append(LISTING_CUT_FOR_STORAGE)

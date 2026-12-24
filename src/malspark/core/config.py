@@ -1717,6 +1717,10 @@ class MCPServerConfig(BaseModel):
     # at some levels). ``None`` says nothing.
     analyse_effects: ToolEffects | None = None
 
+    def launched_command(self) -> str:
+        """The program a stdio server of this block is started from."""
+        return self.command
+
     @field_validator("roles")
     @classmethod
     def _roles_are_words(cls, value: list[str]) -> list[str]:
@@ -4310,6 +4314,9 @@ class StaticR2Config(MCPServerConfig):
     """
 
     binary_path: str = "r2mcp"
+
+    def launched_command(self) -> str:
+        return self.binary_path
 
     @model_validator(mode="before")
     @classmethod

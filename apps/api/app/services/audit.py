@@ -32,9 +32,33 @@ from app.models.audit import AuditLog
 logger = get_logger("api.audit")
 
 
-def client_ip(request: Request | None) -> str | None:
-    """The peer address, or None when there is no client to name."""
-    return getattr(getattr(request, "client", None), "host", "") or None
+async def client_address(request: Request | None) -> str | None:
+    """The client's address, or None when there is no client to name.
+
+    Behind a trusted proxy it is the client the proxy names, read as the rate
+    limiter reads it (``request_client_ip``), so a row says who acted and not
+    which proxy passed it on. The column holds an address and nothing else: a
+    proxy that names its client any other way leaves the peer's. Never raises: an
+    address that cannot be resolved is logged and None, since the peer may be the
+    proxy, and what the caller does is recorded without one.
+    """
+    # Lazily: the middleware reads the settings, whose service writes audit rows.
+    from app.auth.address import parsed_address
+    from app.middleware.rate_limit_middleware import request_client_ip
+
+    peer = getattr(getattr(request, "client", None), "host", "") or None
+    if request is None or peer is None:
+        return None
+    try:
+        # Without the port some proxies write behind the address.
+        named = parsed_address(await request_client_ip(request))
+    except Exception as exc:  # noqa: BLE001 - a row is never lost for its address
+        logger.warning(
+            "The client's address could not be resolved; the audit row has none: %s",
+            type(exc).__name__,
+        )
+        return None
+    return peer if named is None else str(named)
 
 
 async def record(
@@ -54,6 +78,7 @@ async def record(
     have to carry the request object just to reach it.
     """
     try:
+        address = ip or await client_address(request)
         async with async_session_factory() as session:
             session.add(
                 AuditLog(
@@ -62,7 +87,7 @@ async def record(
                     resource_type=resource_type,
                     resource_id=resource_id,
                     details=details or None,
-                    ip_address=ip or client_ip(request),
+                    ip_address=address,
                 )
             )
             await session.commit()

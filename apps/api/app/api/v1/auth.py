@@ -2,14 +2,17 @@
 
 Hardening applied:
     * AuditLog entries on register / login / refresh / failure.
-    * Per-account brute-force throttle backed by Redis. When Redis is down,
-      refresh-token consumption fails closed (no refresh is honoured) while
-      the login lock stays a no-op (failing closed there would lock every
-      account for the outage) — see ``app.auth.throttle``.
+    * Brute-force throttle per account and client address, backed by Redis.
+      When Redis is down, refresh-token consumption fails closed (no refresh is
+      honoured) while the login lock lets attempts through, each one logged
+      (failing closed there would lock every account for the outage) — see
+      ``app.auth.throttle``.
     * Refresh-token rotation with reuse detection — each refresh issues a
       new ``jti`` and invalidates the previous one. Re-using a previously
       rotated token revokes every session of the account (its token
       generation moves on), logs an audit event and forces re-authentication.
+      The refresh cookie is set only when the store took the new ``jti``; one
+      the store has no record of is refused, and nothing is revoked.
     * A password change needs the current password and a bearer session (an
       API key is refused), and revokes every earlier session and API key of
       the account.
@@ -37,21 +40,21 @@ from app.auth.jwt import (
     previous_client_fingerprint,
     session_claims,
 )
-from app.auth.password import hash_password, verify_password
+from app.auth.password import check_password, new_password_hash
 from app.auth.revocation import revoke_api_keys, revoke_sessions
 from app.auth.step_up import check_current_password
 from app.auth.throttle import (
-    clear_login_throttle,
-    is_login_locked,
-    record_login_failure,
+    Attempt,
+    clear_login_attempts,
     refresh_token_consume,
     refresh_token_grace,
     refresh_token_register,
     refresh_token_rotate,
+    reserve_login_attempt,
     throttle_state,
 )
 from app.config import settings
-from app.database import get_db
+from app.database import end_read_transaction, get_db
 from app.deps import api_key_scheme, get_current_user, refuse_api_key_credential
 from app.logging_config import get_logger
 from app.middleware.rate_limit_middleware import request_client_ip
@@ -127,13 +130,31 @@ def _clear_refresh_cookie(response: Response) -> None:
         _delete_cookie(response, name)
 
 
+async def _open_refresh_session(
+    response: Response, user: User, token_data: dict, refresh_days: int
+) -> None:
+    """Mint a refresh token and set its cookie, when the store took the token's id.
+
+    An id the store does not hold can never be refreshed, so without the store
+    the caller is signed in for its access token's life only. The refresh
+    cookies the browser holds are cleared then: the one just consumed would
+    read as a replay later, and one of an earlier sign-in is not this session.
+    """
+    token, jti = create_refresh_token(token_data)
+    if await refresh_token_register(str(user.id), jti):
+        _set_refresh_cookie(response, token, refresh_days)
+        return
+    _clear_refresh_cookie(response)
+    logger.warning(
+        "The session store did not take the refresh session of user=%s: no refresh cookie is "
+        "set, and the sign-in ends with its access token.",
+        user.id,
+    )
+
+
 def _email_tag(email: str) -> str:
     """A short, stable stand-in for an e-mail address in log lines."""
     return hashlib.sha256(email.strip().lower().encode("utf-8")).hexdigest()[:12]
-
-
-def _client_ip(request: Request) -> str:
-    return getattr(getattr(request, "client", None), "host", "") or ""
 
 
 def _subject_uuid(subject: object) -> uuid.UUID | None:
@@ -207,9 +228,11 @@ async def register(
             detail="Email already registered",
         )
 
+    # The hash waits for a thread; a connection is not held for the wait.
+    await end_read_transaction(db)
     user = User(
         email=body.email,
-        hashed_password=hash_password(body.password),
+        hashed_password=await new_password_hash(body.password),
         full_name=body.full_name,
     )
     db.add(user)
@@ -231,18 +254,25 @@ async def login(
     """Authenticate and receive JWT tokens."""
     logger.info("Login attempt: email_hash=%s", _email_tag(body.email))
 
-    if await is_login_locked(body.email):
+    result = await db.execute(select(User).where(User.email == body.email))
+    user = result.scalar_one_or_none()
+    # The check waits for a thread; a connection is not held for the wait.
+    await end_read_transaction(db)
+
+    # Counted before the password is checked, so attempts sent at once cannot
+    # all pass before the first of them is counted; the right password forgets it.
+    address = await request_client_ip(request)
+    if await reserve_login_attempt(body.email, address) is Attempt.LOCKED:
         await _audit(db, None, "auth.login.locked", request=request)
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Too many failed login attempts. Try again later.",
         )
 
-    result = await db.execute(select(User).where(User.email == body.email))
-    user = result.scalar_one_or_none()
-
-    if not user or not verify_password(body.password, user.hashed_password):
-        await record_login_failure(body.email)
+    # An account that does not exist is checked all the same: the time the
+    # answer takes does not say so.
+    matches = await check_password(body.password, user.hashed_password if user else None)
+    if not user or not matches:
         await _audit(db, user.id if user else None, "auth.login.failure", request=request)
         logger.warning(  # nosemgrep: python.lang.security.audit.logging.logger-credential-leak.python-logger-credential-disclosure — email_hash is a one-way hash, not the credential  # noqa: E501
             "Login failed: invalid credentials for email_hash=%s",
@@ -254,11 +284,11 @@ async def login(
             detail="Invalid email or password",
         )
 
+    await clear_login_attempts(body.email, address)
+
     if not user.is_active:
         await _audit(db, user.id, "auth.login.blocked_inactive", request=request)
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is deactivated")
-
-    await clear_login_throttle(body.email)
 
     # create_access_token / create_refresh_token stay synchronous (see their
     # docstrings in app.auth.jwt) and read expiries via get_cached() instead
@@ -268,9 +298,7 @@ async def login(
     refresh_days = await runtime_config.get("jwt_refresh_token_expire_days")
 
     token_data = session_claims(user)
-    refresh, jti = create_refresh_token(token_data)
-    await refresh_token_register(str(user.id), jti)
-    _set_refresh_cookie(response, refresh, refresh_days)
+    await _open_refresh_session(response, user, token_data, refresh_days)
 
     await _audit(db, user.id, "auth.login.success", request=request)
     logger.info("Login successful: user=%s", user.id, extra={"user_id": str(user.id)})
@@ -339,8 +367,11 @@ async def refresh_token(
     inside ``refresh_reuse_grace_seconds`` from the same client is refused
     without revoking anything or touching the cookie, from another client it
     revokes as above; both are audited as ``auth.refresh.reuse_in_grace`` with
-    ``fingerprint_match``. A token minted under an earlier generation is
-    refused as revoked without moving the generation again.
+    ``fingerprint_match``. A jti the store has no record of, consumed or
+    active, is unknown (the store lost it, or never held it): refused, nothing
+    revoked, audited as ``auth.refresh.unknown``. A token minted under an
+    earlier generation is refused as revoked without moving the generation
+    again.
     """
     malspark_refresh = _refresh_cookie(request, malspark_refresh)
     if not malspark_refresh:
@@ -407,6 +438,12 @@ async def refresh_token(
                     content={"detail": "Refresh token was just rotated; use the current session."},
                 )
             reason = "refresh_reuse_other_client"
+        elif not grace.consumed:
+            # No proof of an earlier use: the store came back empty, or never
+            # took this id. The cookie is dead either way, and is cleared.
+            await _audit(db, user_uuid, "auth.refresh.unknown", request=request)
+            logger.warning("Refresh rejected: the session store has no record of the session.")
+            return _refresh_refused("Session is no longer known; sign in again.")
         return await _revoke_for_reuse(db, request, user, user_uuid, reason)
 
     if not user or not user.is_active:
@@ -419,9 +456,7 @@ async def refresh_token(
     refresh_days = await runtime_config.get("jwt_refresh_token_expire_days")
 
     token_data = session_claims(user)
-    new_refresh, new_jti = create_refresh_token(token_data)
-    await refresh_token_register(str(user.id), new_jti)
-    _set_refresh_cookie(response, new_refresh, refresh_days)
+    await _open_refresh_session(response, user, token_data, refresh_days)
 
     await _audit(db, user.id, "auth.refresh.success", request=request)
     return {
@@ -509,7 +544,11 @@ async def update_me(
     if credential_changed:
         refuse_api_key_credential(api_key)
         await check_current_password(
-            user, body.current_password, request=request, action="auth.credential.change"
+            user,
+            body.current_password,
+            db=db,
+            request=request,
+            action="auth.credential.change",
         )
 
     if body.full_name is not None:
@@ -517,7 +556,7 @@ async def update_me(
         changed.append("full_name")
 
     if body.password is not None:
-        user.hashed_password = hash_password(body.password)
+        user.hashed_password = await new_password_hash(body.password)
         changed.append("credential")
 
     access_token: str | None = None
@@ -536,13 +575,11 @@ async def update_me(
         await db.commit()
         if credential_changed:
             await _consume_callers_refresh(user, _refresh_cookie(request, malspark_refresh))
-            await clear_login_throttle(user.email)
+            await clear_login_attempts(user.email, await request_client_ip(request))
             await runtime_config.get("jwt_access_token_expire_minutes")
             refresh_days = await runtime_config.get("jwt_refresh_token_expire_days")
             token_data = session_claims(user)
-            new_refresh, new_jti = create_refresh_token(token_data)
-            await refresh_token_register(str(user.id), new_jti)
-            _set_refresh_cookie(response, new_refresh, refresh_days)
+            await _open_refresh_session(response, user, token_data, refresh_days)
             access_token = create_access_token(token_data)
             await audit.record(
                 "auth.sessions.revoked",

@@ -146,9 +146,32 @@ def test_a_route_with_a_bound_refuses_any_other_body_shape_unread() -> None:
     form = client.post("/bounded", data={"file": "A" * (BOUND * 4)})
     raw = client.post("/bounded", content=b"A" * 10, headers={"content-type": "text/plain"})
     bare = client.post("/bounded", content=b"A" * 10)
+    chunked = client.post("/bounded", content=iter([b"A" * 10]))
 
-    for response in (form, raw, bare):
+    for response in (form, raw, bare, chunked):
         assert response.status_code == 415, response.text
+    assert calls == []
+
+
+@pytest.mark.parametrize("kind", [None, "text/plain", "application/x-www-form-urlencoded"])
+@pytest.mark.parametrize("length", ["0", None])
+def test_a_request_without_a_body_goes_on_to_the_route(
+    length: str | None, kind: str | None
+) -> None:
+    """There is nothing to refuse unread: the route's own dependencies answer it."""
+    calls: list[int] = []
+    client = TestClient(_app(calls))
+    request = client.build_request(
+        "POST", "/bounded", headers={"content-type": kind} if kind else {}
+    )
+    request.headers.pop("content-length", None)
+    if length is not None:
+        request.headers["content-length"] = length
+
+    response = client.send(request)
+
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"][0]["loc"] == ["body", "file"]
     assert calls == []
 
 

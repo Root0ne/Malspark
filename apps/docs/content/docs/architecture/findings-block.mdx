@@ -52,7 +52,9 @@ the snapshot), else the current one. The answer is a record beside the report
 (`job_follow_ups`), which it never changes; it names the digest of the stored
 report it was answered from and goes onto the audit chain as a keyed
 `report.follow_up` row. The sandbox report is not read back, so a sandbox item
-stands only as an id the stored report cites: issued, never an answered entry.
+stands only as an id the stored report cites, in a claim, in a technique's or a
+capability's sources, in a section or in its prose: issued, never an answered
+entry.
 
 A repeated tool call is a message to the model and nothing else. The third
 identical `(tool, arguments)` call in one loop is not run; the model is told

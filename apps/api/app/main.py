@@ -5,11 +5,13 @@ into a single FastAPI application instance.
 """
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings, settings
@@ -24,6 +26,17 @@ logger = get_logger("main")
 # Per-component probe budget for the deep health check. Short on purpose: the
 # endpoint must answer quickly even when a dependency is black-holing packets.
 _PROBE_TIMEOUT_SECONDS = 3.0
+
+# The threads a deep health check's blocking probes run in. The check gives up on
+# a probe after ``_PROBE_TIMEOUT_SECONDS``, the thread only once its call returns:
+# in threads of their own, checks repeated against a dependency that never answers
+# take none from the rest of the API, and one still waiting for a thread when the
+# check gives up never starts.
+_PROBE_THREADS = ThreadPoolExecutor(max_workers=4, thread_name_prefix="health-probe")
+
+
+async def _in_probe_thread[T](call: Callable[..., T], *args: Any) -> T:
+    return await asyncio.get_running_loop().run_in_executor(_PROBE_THREADS, call, *args)
 
 
 async def _probe_database() -> None:
@@ -50,7 +63,7 @@ async def _probe_minio() -> dict[str, Any] | None:
 
     # The MinIO SDK is synchronous — keep it off the event loop. A bucket an
     # anonymous caller is let into answers with its own failure, a required one.
-    return await asyncio.to_thread(object_store.probe)
+    return await _in_probe_thread(object_store.probe)
 
 
 async def _probe_memory() -> dict[str, Any]:
@@ -91,7 +104,7 @@ async def _probe_memory() -> dict[str, Any]:
         }
     backend = configured_backend(core)
     try:
-        store = await asyncio.to_thread(build_memory_store, core)
+        store = await _in_probe_thread(build_memory_store, core)
     except MemoryBackendNotConfiguredError as exc:
         if exc.unavailable:
             return {
@@ -102,21 +115,38 @@ async def _probe_memory() -> dict[str, Any]:
             }
         return {"ok": None, "error": None, "backend": backend, "detail": "not configured"}
     except Exception as exc:  # noqa: BLE001 — a probe failure is a result
-        return _memory_failure(backend, exc, redact_url)
+        return _memory_failure(backend, exc)
     try:
         # The answer names a collection or a path; this endpoint is
         # unauthenticated, so only the fact that the store answered is published.
-        await asyncio.to_thread(store.readiness)
+        await _in_probe_thread(store.readiness)
     except Exception as exc:  # noqa: BLE001 — a probe failure is a result
-        return _memory_failure(backend, exc, redact_url)
+        return _memory_failure(backend, exc)
     finally:
-        await asyncio.to_thread(store.close)
+        await _in_probe_thread(store.close)
     return {"ok": True, "error": None, "backend": backend}
 
 
-def _memory_failure(backend: str, exc: Exception, redact: Any) -> dict[str, Any]:
-    detail = str(exc).strip() or type(exc).__name__
-    return {"ok": False, "error": redact(detail)[:200], "backend": backend}
+def _memory_failure(backend: str, exc: Exception) -> dict[str, Any]:
+    _log_probe_failure("memory", exc)
+    return {"ok": False, "error": type(exc).__name__, "backend": backend}
+
+
+def _log_probe_failure(name: str, exc: Exception) -> None:
+    """Say in the log what a probe's answer leaves out.
+
+    The endpoint is unauthenticated: a driver's own text names the host, the
+    port, the database and the role it was refused for. The answer carries the
+    class, which says what kind of failure it was; an operator reads the text here.
+    """
+    from malspark.core.settings_overrides import redact_url
+
+    logger.warning(
+        "health probe %s failed: %s: %s",
+        log_safe(name),
+        type(exc).__name__,
+        log_safe(redact_url(str(exc))),
+    )
 
 
 async def _probe_components() -> dict[str, dict[str, Any]]:
@@ -143,18 +173,7 @@ async def _probe_components() -> dict[str, dict[str, Any]]:
         except TimeoutError:
             return name, {"ok": False, "error": f"timeout after {_PROBE_TIMEOUT_SECONDS:g}s"}
         except Exception as exc:  # noqa: BLE001 — a probe failure is a result
-            # Unauthenticated: a driver's own text names the host, the port,
-            # the database and the role it was refused for. The class says
-            # what kind of failure it was; the text goes to the log, where an
-            # operator reads it.
-            from malspark.core.settings_overrides import redact_url
-
-            logger.warning(
-                "health probe %s failed: %s: %s",
-                log_safe(name),
-                type(exc).__name__,
-                log_safe(redact_url(str(exc))),
-            )
+            _log_probe_failure(name, exc)
             return name, {"ok": False, "error": type(exc).__name__}
 
     results = await asyncio.gather(*(_run(n, f) for n, f in probes.items()))
@@ -301,7 +320,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             from alembic.config import Config
 
             alembic_ini = Path(__file__).resolve().parent.parent / "alembic.ini"
-            alembic_cfg = Config(str(alembic_ini))
+            # This process has its logging already; the migrations write through it.
+            alembic_cfg = Config(str(alembic_ini), attributes={"configure_logger": False})
             await asyncio.to_thread(command.upgrade, alembic_cfg, "head")
             logger.info("Database migrations applied successfully")
         except Exception as exc:
@@ -483,6 +503,26 @@ async def stored_value_refused_response(_request: Any, exc: Exception) -> Any:
     return JSONResponse(status_code=409, content={"detail": str(exc), "refused": refused})
 
 
+async def refused_request_response(_request: Any, exc: Exception) -> Any:
+    """422 for a request that does not fit its schema, as FastAPI answers one.
+
+    The answer repeats what was sent, and JSON may carry a lone surrogate, which
+    UTF-8 cannot encode: written in ASCII the same answer always leaves. What was
+    sent is left out where it holds a ``NaN`` or an infinity, which are no JSON.
+    """
+    import json
+
+    from fastapi.encoders import jsonable_encoder
+
+    errors = jsonable_encoder(exc.errors()) if isinstance(exc, RequestValidationError) else []
+    try:
+        body = json.dumps({"detail": errors}, separators=(",", ":"), allow_nan=False)
+    except ValueError:
+        errors = [{k: v for k, v in error.items() if k != "input"} for error in errors]
+        body = json.dumps({"detail": errors}, separators=(",", ":"))
+    return Response(status_code=422, content=body, media_type="application/json")
+
+
 def create_app() -> FastAPI:
     """Build and configure the FastAPI application."""
     docs_enabled = settings.debug
@@ -545,6 +585,9 @@ def create_app() -> FastAPI:
         enable_hsts=not settings.debug,
     )
 
+    # ── A request that does not fit its schema ───────────────
+    app.add_exception_handler(RequestValidationError, refused_request_response)
+
     # ── A refused stored setting ─────────────────────────────
     # Any route that reads the core settings while a stored value is refused
     # answers 409 with the key, the reason and the remedy, rather than a bare
@@ -594,7 +637,7 @@ def create_app() -> FastAPI:
     # ── Health Check ─────────────────────────────────────────
     @app.get("/health", tags=["System"])
     @app.get("/healthz", tags=["System"])
-    async def health_check(deep: bool = False) -> dict:
+    async def health_check(response: Response, deep: bool = False) -> dict:
         """Liveness (default) and readiness (``?deep=true``) probe.
 
         Two paths so both bare ("/health") and Kubernetes-style ("/healthz")
@@ -605,7 +648,9 @@ def create_app() -> FastAPI:
         perfectly healthy system while dependencies were dead — verified live
         with the sandbox down. ``?deep=true`` now actually probes the backing
         services and downgrades ``status`` to ``degraded`` when a required one
-        is unreachable, so an orchestrator or dashboard can tell the difference.
+        is unreachable, with a 503 and its name in ``unavailable``: a readiness
+        probe reads the status code and nothing else. A failure of an optional
+        one is ``degraded_optional``, still a 200.
         The bare form stays dependency-free and fast: a liveness probe must not
         restart the API just because Postgres is briefly unavailable. ``config``
         costs nothing either way — ``bootstrap``/``encryption`` are constants
@@ -636,8 +681,12 @@ def create_app() -> FastAPI:
         required = {"database", "redis"} | {
             name for name, c in components.items() if c.get("required")
         }
-        if any(components.get(name, {}).get("ok") is False for name in required):
+        body["unavailable"] = sorted(
+            name for name in required if components.get(name, {}).get("ok") is False
+        )
+        if body["unavailable"]:
             body["status"] = "degraded"
+            response.status_code = 503
         elif any(c.get("ok") is False for c in components.values()):
             body["status"] = "degraded_optional"
         return body

@@ -8,6 +8,7 @@ import base64
 import json
 import secrets
 import uuid
+from functools import partial
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
@@ -18,7 +19,7 @@ from malspark.reporting.section_servers import with_source_servers
 from malspark.schemas.stix_models import with_current_property_names
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.database import get_db
+from app.database import end_read_transaction, get_db
 from app.deps import get_current_user, require_active_user
 from app.models.user import User
 from app.schemas.job import (
@@ -32,8 +33,20 @@ from app.services.report_service import EnrichmentEnqueueError, ReportService, w
 router = APIRouter(prefix="/reports", tags=["Reports"])
 
 
-def _get_service(db: AsyncSession = Depends(get_db)) -> ReportService:
-    return ReportService(db)
+async def _client_left(request: Request) -> None:
+    """Return once the server says the client has gone.
+
+    The route's own body has been read or is empty, so the next message that is
+    not a piece of it is the disconnect. Waited for rather than asked:
+    ``Request.is_disconnected`` gives up before an answer can come through the
+    middlewares that wrap the message stream.
+    """
+    while (await request.receive())["type"] != "http.disconnect":
+        pass
+
+
+def _get_service(request: Request, db: AsyncSession = Depends(get_db)) -> ReportService:
+    return ReportService(db, client_left=partial(_client_left, request))
 
 
 @router.get("")
@@ -94,6 +107,20 @@ def _section_tabs(malware_report: Any) -> dict[str, str]:
         return {}
 
 
+def _served_detail(
+    document: Any, stored: Any, report_id: str
+) -> tuple[Any, str | None, dict[str, str]]:
+    """What the detail serves of a report: its document, its STIX note and its section tabs.
+
+    The IOC table the console draws is the one /iocs serves, rebuilt by the
+    current rule; a report stored before its MISP attributes were built has them
+    built, and is told its STIX bundle is the one stored. Work that grows with
+    the report: a caller on the event loop runs it in a thread.
+    """
+    served, stix_note = with_current_iocs(with_source_servers(document), report_id)
+    return served, stix_note, _section_tabs(stored)
+
+
 async def _detail(svc: ReportService, report: Any) -> ReportDetailResponse:
     """One report, with the transcript numbered only if this run was numbered.
 
@@ -111,16 +138,16 @@ async def _detail(svc: ReportService, report: Any) -> ReportDetailResponse:
     reading = (report.run_summary or {}).get("verdict_reading")
     if isinstance(reading, str) and reading:
         detail = detail.model_copy(update={"verdict_reading": reading})
-    served = with_source_servers(await svc.served_document(report))
-    # The IOC table the console draws is the one /iocs serves, rebuilt by the
-    # current rule; a report stored before its MISP attributes were built has
-    # them built, and is told its STIX bundle is the one stored.
-    served, stix_note = with_current_iocs(served, str(report.id))
+    document = await svc.served_document(report)
+    # The reads are finished; a connection is not held while the page is prepared.
+    await end_read_transaction(svc.db)
+    served, stix_note, placed = await asyncio.to_thread(
+        _served_detail, document, report.malware_report, str(report.id)
+    )
     if served is not report.malware_report:
         detail = detail.model_copy(update={"malware_report": served})
     if stix_note:
         detail = detail.model_copy(update={"stix_note": stix_note})
-    placed = _section_tabs(report.malware_report)
     if placed:
         detail = detail.model_copy(update={"section_tabs": placed})
     if detail.transcript and not _is_numbered(detail.transcript):
@@ -370,7 +397,10 @@ async def get_full_malware_report(
     # Read-time only, as in the detail: a stored run's sections say their
     # server here too, its IOC table and MISP attributes are the current
     # rule's, and nothing stored changes.
-    served, _note = with_current_iocs(with_source_servers(mr), str(report_id))
+    await end_read_transaction(svc.db)
+    served, _note = await asyncio.to_thread(
+        lambda: with_current_iocs(with_source_servers(mr), str(report_id))
+    )
     return dict(served)
 
 

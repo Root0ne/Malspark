@@ -131,6 +131,26 @@ def storable(value: Any) -> tuple[Any, Replaced]:
     return _clean(value, tally), tally
 
 
+def holds_refused(value: Any) -> bool:
+    """Whether any string in ``value``, a mapping's keys included, holds a refused character.
+
+    For a request's own values, which are refused rather than written out. Any
+    depth a request can nest is walked without recursion.
+    """
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, str):
+            if _REFUSED.search(item) is not None:
+                return True
+        elif isinstance(item, Mapping):
+            pending.extend(item.keys())
+            pending.extend(item.values())
+        elif isinstance(item, list | tuple):
+            pending.extend(item)
+    return False
+
+
 def without_nul(value: Any) -> tuple[Any, int]:
     """``storable`` with the tally as one number."""
     cleaned, tally = storable(value)

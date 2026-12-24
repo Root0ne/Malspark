@@ -867,7 +867,6 @@ async def get_job_evidence_object(
     sent only once the digest matches, so the body is complete only when it
     does.
     """
-    import asyncio
 
     from malspark.schemas.evidence_spill import CONTENT_TYPES, JSON
     from sqlalchemy import select as sa_select
@@ -907,7 +906,9 @@ async def get_job_evidence_object(
             status_code=status.HTTP_404_NOT_FOUND, detail="The part was not kept for this job"
         )
     try:
-        response = await asyncio.to_thread(object_store.open_object, object_store.client(), key)
+        response = await object_store.in_thread(
+            object_store.open_object, object_store.client(), key
+        )
     except object_store.StoreNotPrivate:
         raise
     except Exception as exc:  # noqa: BLE001 — the store's failure is logged, not served

@@ -8,6 +8,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.schemas.storable import StorableText
+
 # ---------------------------------------------------------------------------
 # AuditLog schemas
 # ---------------------------------------------------------------------------
@@ -70,7 +72,7 @@ class AuditLogListResponse(BaseModel):
 class APIKeyCreateRequest(BaseModel):
     """Request body for creating a new API key."""
 
-    name: str = Field(
+    name: StorableText = Field(
         ..., min_length=1, max_length=255, description="Human-readable name for the key"
     )
     expires_in_days: int | None = Field(

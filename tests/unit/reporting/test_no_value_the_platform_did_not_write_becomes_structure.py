@@ -70,6 +70,7 @@ from malspark.reporting.renderers.markdown import (
     _row,
     _step,
 )
+from malspark.utils.written_forms import unseen_written_out
 
 # The forms that open a block at the start of a line or of a list item's text
 # (CommonMark 0.31, GFM 0.29), and the inline forms anywhere.
@@ -715,12 +716,14 @@ def test_a_coverage_record_holding_every_mark_character_prints_each_value_whole(
     markdown = _coverage_report(record)
     assert "rendering failed" not in markdown
     assert COVERAGE_NEGATIVES_INTRO in markdown
-    # A coverage value stays on its line (:func:`_one_line`); every other character is its own.
-    assert _one_line(kind) in markdown
+    # A coverage value stays on its line (:func:`_one_line`); every other character is its
+    # own, one a reader cannot see in its written-out form.
+    assert markdown.count(unseen_written_out(_one_line(kind))) == 1
+    assert "\x00" not in markdown
     lines = markdown.splitlines()
     (first,) = [line for line in lines if "zc0z" in line]
     (second,) = [line for line in lines if "zc1z" in line]
-    assert f"No mutex zc0z {MARK_SHAPES}" in first and "zc1z" not in first
+    assert unseen_written_out(f"No mutex zc0z {MARK_SHAPES}") in first and "zc1z" not in first
     assert "No pipe zc1z" in second and "zc0z" not in second
 
 

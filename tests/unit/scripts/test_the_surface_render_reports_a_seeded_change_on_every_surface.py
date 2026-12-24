@@ -267,8 +267,8 @@ SEEDS: tuple[tuple[str, str, str, str, frozenset[str], Callable[[Change], bool]]
     ),
     (
         SERVICE,
-        "        owner = misp_owner(typed, report.job_id) if built else str(report.id)",
-        "        owner = str(report.id)",
+        "            owner = misp_owner(typed, job_id) if built else str(report_id)",
+        "            owner = str(report_id)",
         "build",
         frozenset({"misp"}),
         _event_uuid_moved,

@@ -1588,7 +1588,8 @@ async def build_for_job(
         run_dir = Path(tmp) / RUN
         await asyncio.to_thread(write_files, run_files(rows), run_dir)
         del rows
-        return await asyncio.to_thread(
+        # Reads the kept parts from the object store as it goes.
+        return await object_store.in_thread(
             build_package,
             run_dir,
             out,

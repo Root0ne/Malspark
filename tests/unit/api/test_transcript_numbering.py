@@ -19,6 +19,7 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -63,6 +64,8 @@ class _Report:
 
 class _Service:
     """The service hands out the document it serves; the rows answer for their numbers."""
+
+    db = AsyncMock()
 
     async def served_document(self, report: Any) -> Any:
         return report.malware_report
@@ -142,7 +145,7 @@ async def test_the_answer_outlives_the_feed_it_used_to_be_read_from() -> None:
 
     # The code, without the docstrings — which say why the query went.
     code = ""
-    for name in ("_is_numbered", "_detail"):
+    for name in ("_is_numbered", "_detail", "_served_detail"):
         tree = ast.parse(inspect.getsource(getattr(reports, name)))
         function = tree.body[0]
         body = function.body[1:] if ast.get_docstring(function) else function.body
@@ -151,8 +154,9 @@ async def test_the_answer_outlives_the_feed_it_used_to_be_read_from() -> None:
     assert "job_events" not in code
     assert "JobEvent" not in code
     assert "transcript_is_numbered" not in code
-    # And no round trip of any kind to decide it: the one thing awaited is the
-    # document the report serves, which no numbering reads.
+    # And no round trip of any kind to decide it: what is awaited is the document
+    # the report serves, which no numbering reads, the end of the read, and the
+    # thread that prepares the page.
     assert not inspect.iscoroutinefunction(reports._is_numbered)
     assert "await" not in inspect.getsource(reports._is_numbered)
     awaited = [
@@ -160,7 +164,11 @@ async def test_the_answer_outlives_the_feed_it_used_to_be_read_from() -> None:
         for node in ast.walk(ast.parse(inspect.getsource(reports._detail)))
         if isinstance(node, ast.Await)
     ]
-    assert awaited == ["svc.served_document(report)"]
+    assert awaited == [
+        "svc.served_document(report)",
+        "end_read_transaction(svc.db)",
+        "asyncio.to_thread(_served_detail, document, report.malware_report, str(report.id))",
+    ]
     detail_tree = ast.parse(inspect.getsource(reports._detail))
     waits = (ast.AsyncFor, ast.AsyncWith)
     assert not [node for node in ast.walk(detail_tree) if isinstance(node, waits)]

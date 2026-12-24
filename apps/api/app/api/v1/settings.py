@@ -11,7 +11,6 @@ from typing import Any
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import JSONResponse
-from malspark.core.model_assignments import endpoint_label
 from malspark.core.plugins import ALLOW_LIST_KEY
 from malspark.core.previous_name import under_current_name
 from malspark.core.settings_annotations import (
@@ -21,8 +20,8 @@ from malspark.core.settings_annotations import (
     read_as_current,
 )
 from malspark.core.settings_masking import mask_left_in
-from malspark.core.settings_overrides import redact_url
 from malspark.pipeline.conditions import validate_condition
+from malspark.utils.written_forms import controls_written_out
 from pydantic import BaseModel, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -31,6 +30,7 @@ from app.database import end_read_transaction, get_db
 from app.deps import require_admin, require_admin_session
 from app.logging_config import get_logger
 from app.logsafe import log_safe
+from app.middleware.upload_bound_middleware import body_bound
 from app.models.user import User
 from app.runtime_config import runtime_config
 from app.schemas.settings import (
@@ -66,6 +66,7 @@ from app.schemas.settings import (
 )
 from app.services import attck_cache, credential_bootstrap
 from app.services.agent_map import AGENT_DEFINITIONS_KEY, with_imported_categories
+from app.services.audit import client_address
 from app.services.audit import record as audit_record
 from app.services.mapping_preview import PREVIEW_MAX_BYTES, preview_mapping
 from app.services.plugins import (
@@ -82,12 +83,16 @@ from app.services.report_formats_lock import (
 from app.services.server_map import SERVER_MAP_KEY, TOKEN_MASK
 from app.services.settings_catalog_api import catalog_index, full_catalog, resolved_catalog
 from app.services.settings_probes import (
+    _failure_detail,
+    address_label,
     candidate_settings,
     context_window_facts,
     known_probe,
     run_agent_probe,
     run_mcp_probe,
     run_probe,
+    staged_as_stored,
+    staged_destinations,
     with_staged_sources,
 )
 from app.services.settings_service import (
@@ -129,9 +134,18 @@ logger = get_logger("api.settings")
 
 router = APIRouter(prefix="/settings", tags=["Settings"])
 
+# What a settings document may weigh: a save, an import, a team lint and a
+# connection test carry whole server, agent and team maps, prompts among them,
+# which outgrow the bound every other body is held to.
+SETTINGS_BODY_MAX_BYTES = 8 * 1024 * 1024
 
-def _client_ip(request: Request) -> str | None:
-    return request.client.host if request.client else None
+
+async def _settings_body_bound() -> int:
+    return SETTINGS_BODY_MAX_BYTES
+
+
+async def _preview_body_bound() -> int:
+    return PREVIEW_MAX_BYTES
 
 
 async def _effective_servers(db: AsyncSession) -> list[str]:
@@ -585,7 +599,7 @@ async def _unprobed_models_in(db: AsyncSession, changes: dict[str, Any]) -> list
 
 
 async def _sign_in_policy_confirmed(
-    keys: Any, current_password: str | None, user: User, request: Request
+    db: AsyncSession, keys: Any, current_password: str | None, user: User, request: Request
 ) -> JSONResponse | None:
     """``None`` when the write may go on; the refusal when it changes the sign-in policy unasked.
 
@@ -617,12 +631,13 @@ async def _sign_in_policy_confirmed(
             },
         )
     await check_current_password(
-        user, current_password, request=request, action="settings.sign_in_policy"
+        user, current_password, db=db, request=request, action="settings.sign_in_policy"
     )
     return None
 
 
 @router.patch("", response_model=PatchResponse)
+@body_bound(_settings_body_bound)
 async def patch_values(
     body: PatchRequest,
     request: Request,
@@ -641,7 +656,7 @@ async def patch_values(
     stored map marked.
     """
     changes = _current_keys(body.changes)
-    refused = await _sign_in_policy_confirmed(changes, body.current_password, user, request)
+    refused = await _sign_in_policy_confirmed(db, changes, body.current_password, user, request)
     if refused is not None:
         return refused
     unprobed = await _unprobed_models_in(db, changes)
@@ -676,7 +691,9 @@ async def patch_values(
                 # Under the lock, so an accept between the read and the save
                 # is never taken for this save's change.
                 detects_before = await _declared_detects(db)
-            res = await SettingsService(db).save(changes, user_id=user.id, ip=_client_ip(request))
+            res = await SettingsService(db).save(
+                changes, user_id=user.id, ip=await client_address(request)
+            )
     except SettingsValidationError as exc:
         return JSONResponse(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, content={"errors": exc.errors}
@@ -715,6 +732,7 @@ async def _reset_confirmed(
         return None
     stored = await SettingsService(db).load_overrides()
     return await _sign_in_policy_confirmed(
+        db,
         [key for key in policy if key in stored],
         body.current_password if body is not None else None,
         user,
@@ -744,7 +762,9 @@ async def reset_group(
         return refused
     try:
         async with report_formats_serialised(db, needed=touches_report_formats(keys)):
-            removed = await SettingsService(db).reset(keys, user_id=user.id, ip=_client_ip(request))
+            removed = await SettingsService(db).reset(
+                keys, user_id=user.id, ip=await client_address(request)
+            )
     except SettingsValidationError as exc:
         return JSONResponse(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, content={"errors": exc.errors}
@@ -771,7 +791,7 @@ async def reset_key(
     try:
         async with report_formats_serialised(db, needed=touches_report_formats([key])):
             removed = await SettingsService(db).reset(
-                [key], user_id=user.id, ip=_client_ip(request)
+                [key], user_id=user.id, ip=await client_address(request)
             )
     except SettingsValidationError as exc:
         return JSONResponse(
@@ -975,6 +995,7 @@ def _imported_keys(values: dict[str, Any], fmt: str) -> dict[str, Any]:
 
 
 @router.post("/import", response_model=PatchResponse)
+@body_bound(_settings_body_bound)
 async def import_values(
     body: ImportRequest,
     request: Request,
@@ -1029,12 +1050,14 @@ async def import_values(
         values, categorised = with_imported_categories(
             values, held if isinstance(held, dict) else ()
         )
-    refused = await _sign_in_policy_confirmed(values, body.current_password, user, request)
+    refused = await _sign_in_policy_confirmed(db, values, body.current_password, user, request)
     if refused is not None:
         return refused
     try:
         async with report_formats_serialised(db, needed=touches_report_formats(values)):
-            res = await SettingsService(db).save(values, user_id=user.id, ip=_client_ip(request))
+            res = await SettingsService(db).save(
+                values, user_id=user.id, ip=await client_address(request)
+            )
     except SettingsValidationError as exc:
         return JSONResponse(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, content={"errors": exc.errors}
@@ -1045,7 +1068,7 @@ async def import_values(
             resource_type="settings",
             user_id=user.id,
             details={"keys": sorted(res.applied), "count": len(res.applied)},
-            ip=_client_ip(request),
+            ip=await client_address(request),
         )
     runtime_config.invalidate()
     core_settings_cache.invalidate()
@@ -1057,6 +1080,22 @@ async def import_values(
         versions=res.versions,
         warnings={**left_out, **categorised, **res.warnings, **await _agent_warnings(db)},
     )
+
+
+async def _staged(
+    values: dict[str, Any], stored: dict[str, Any], *, server: str | None = None
+) -> tuple[dict[str, Any], ProbeResponse | None]:
+    """The staged values as the test reads them, or the test's answer where it cannot run.
+
+    An allowed plugin whose own block they write is loaded first, to read it with its
+    model as a save does, so the caller ends its read transaction before this.
+    """
+    await load_written_blocks(values, stored.get(ALLOW_LIST_KEY))
+    try:
+        return staged_as_stored(values, stored, server=server), None
+    except SettingsValidationError as exc:
+        detail = "; ".join(f"{key}: {why}" for key, why in exc.errors.items())
+        return values, ProbeResponse(ok=False, latency_ms=0, detail=controls_written_out(detail))
 
 
 async def _probe_response(coro: Awaitable[Any]) -> ProbeResponse:
@@ -1074,44 +1113,43 @@ async def _probe_response(coro: Awaitable[Any]) -> ProbeResponse:
         result = await coro
     except (Exception, BaseExceptionGroup) as exc:  # noqa: BLE001 - reported, never raised
         logger.warning("probe failed before it ran: %s", type(exc).__name__)
-        # Through ``redact_url``: what reaches this fence is a driver error —
+        # Through ``_failure_detail``: what reaches this fence is a driver error —
         # arq, Redis, Qdrant — and a driver names the connection string it was
         # configured with, password and all.
-        return ProbeResponse(
-            ok=False, latency_ms=0, detail=redact_url(f"{type(exc).__name__}: {exc}")
-        )
+        return ProbeResponse(ok=False, latency_ms=0, detail=_failure_detail(exc))
     return ProbeResponse(**vars(result))
 
 
-# The words that mark a staged value as an address. A probe is *pointed* at
-# one of these, and that is the part of a probe worth writing down.
-_ADDRESS_WORDS = ("url", "endpoint", "dsn", "host")
+def _endpoints_called(details: dict[str, Any] | None) -> set[str]:
+    """The endpoints an LLM or agent probe reports having called, as labels.
 
-
-def _endpoints_reached(values: dict[str, Any], details: dict[str, Any] | None) -> list[str]:
-    """Every endpoint this probe was pointed at, as labels rather than values.
-
-    Two sources, because two kinds of probe answer differently: the pairs an
-    LLM or agent probe reports having called, and the staged values that named
-    an address for every other one. Each goes through ``endpoint_label``, so
-    the row names the server and never the credential in front of it.
+    A label (``address_label``) names the server and never the credential in
+    front of it.
     """
-    found: list[str] = []
-    for pair in (details or {}).get("completions") or []:
-        if isinstance(pair, dict):
-            found.append(endpoint_label(str(pair.get("endpoint") or "")))
-    for key, value in (values or {}).items():
-        leaf = str(key).rsplit(".", 1)[-1].lower()
-        if isinstance(value, str) and any(word in leaf for word in _ADDRESS_WORDS):
-            found.append(endpoint_label(value))
-    return sorted({label for label in found if label})
+    labels = {
+        address_label(str(pair.get("endpoint") or ""))
+        for pair in (details or {}).get("completions") or []
+        if isinstance(pair, dict)
+    }
+    return labels - {""}
+
+
+def _recordable(value: Any) -> Any:
+    """A row's text, or its list of texts, with every unprintable character written out.
+
+    PostgreSQL refuses a NUL and a lone surrogate, and with either the whole row.
+    """
+    if isinstance(value, list):
+        return [_recordable(item) for item in value]
+    return controls_written_out(value) if isinstance(value, str) else value
 
 
 async def _record_the_probe(
     request: Request,
     user: User,
     probe: str,
-    body: ProbeRequest,
+    staged: dict[str, Any],
+    stored: dict[str, Any],
     response: ProbeResponse,
     **extra: Any,
 ) -> None:
@@ -1121,26 +1159,44 @@ async def _record_the_probe(
     store, so a staged endpoint is sent the *stored* credential — a secret the
     console never shows in the clear. Saving that endpoint is audited and
     gated; pointing a probe at it was neither, and this is the record that
-    closes it. The staged keys are named so a reader can see the endpoint did
-    not come from the store; their values are not.
+    closes it: every address and command line the staged values name that is
+    not the stored one (``staged_destinations``), a tool server's and an
+    enrichment source's among them, and the name of every environment variable
+    a server is given another value for, never the value. The staged keys are
+    named so a reader can see the endpoint did not come from the store; their
+    values are not.
+
+    A test that sent something leaves a row, whatever the staged entry looks
+    like: what cannot be read is said to be so, never a reason for no row.
     """
+    try:
+        endpoints, commands, env = staged_destinations(staged, stored)
+    except Exception as exc:  # noqa: BLE001 - the test has been sent; its row is written
+        logger.warning("a test's staged values could not be read: %s", type(exc).__name__)
+        endpoints, commands, env = ["(unreadable staged values)"], [], []
+    if commands:
+        extra["commands"] = commands
+    if env:
+        extra["env"] = env
+    details = {
+        "probe": probe,
+        "endpoints": sorted({*endpoints, *_endpoints_called(response.details)}),
+        "staged": sorted(staged),
+        "ok": bool(response.ok),
+        **extra,
+    }
     await audit_record(
         "settings.probe",
         resource_type="settings",
         resource_id=probe,
         user_id=user.id,
-        details={
-            "probe": probe,
-            "endpoints": _endpoints_reached(body.values, response.details),
-            "staged": sorted(body.values or {}),
-            "ok": bool(response.ok),
-            **extra,
-        },
-        ip=_client_ip(request),
+        details={name: _recordable(value) for name, value in details.items()},
+        ip=await client_address(request),
     )
 
 
 @router.post("/test/mcp", response_model=ProbeResponse)
+@body_bound(_settings_body_bound)
 async def test_mcp_server(
     body: ProbeRequest,
     request: Request,
@@ -1165,16 +1221,18 @@ async def test_mcp_server(
     await end_read_transaction(db)
     from malspark.core.served_declarations import snapshot_served
 
+    staged, refused = await _staged(body.values, stored, server=server)
     # What this process held for the server before the test lists it.
     before = snapshot_served(f"mcp:{server}")
-    response = await _probe_response(
-        run_mcp_probe(server, body.values, stored, confirmed_calls=body.confirmed_calls)
+    response = refused or await _probe_response(
+        run_mcp_probe(server, staged, stored, confirmed_calls=body.confirmed_calls)
     )
     await _record_the_probe(
         request,
         user,
         "mcp",
-        body,
+        staged,
+        stored,
         response,
         server=server,
         confirmed_calls=sorted(body.confirmed_calls),
@@ -1185,7 +1243,8 @@ async def test_mcp_server(
     # (``app.services.served_declarations_store``).
     from app.services import served_declarations_store
 
-    await served_declarations_store.keep_probe_listing(db, server, stored, body.values, before)
+    if refused is None:
+        await served_declarations_store.keep_probe_listing(db, server, stored, staged, before)
     return response
 
 
@@ -1245,7 +1304,9 @@ async def obtain_server_credential(
         current if isinstance(current, dict) else {}, key, token
     )
     try:
-        await service.save({SERVER_MAP_KEY: updated}, user_id=user.id, ip=_client_ip(request))
+        await service.save(
+            {SERVER_MAP_KEY: updated}, user_id=user.id, ip=await client_address(request)
+        )
     except SettingsValidationError as exc:
         return JSONResponse(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, content={"errors": exc.errors}
@@ -1258,7 +1319,7 @@ async def obtain_server_credential(
             "server": log_safe(key),
             "facts": {log_safe(k): log_safe(v) for k, v in facts.items()},
         },
-        ip=_client_ip(request),
+        ip=await client_address(request),
     )
     runtime_config.invalidate()
     core_settings_cache.invalidate()
@@ -1303,6 +1364,7 @@ async def _write_down_what_was_reached(db: AsyncSession, pairs: list[dict[str, A
 
 
 @router.post("/test/agent", response_model=ProbeResponse)
+@body_bound(_settings_body_bound)
 async def test_agent(
     body: ProbeRequest,
     request: Request,
@@ -1323,9 +1385,10 @@ async def test_agent(
     nothing has ever answered for.
     """
     stored = await SettingsService(db).load_overrides()
-    # The definition is resolved; the call to the model is not this
+    # The stored values are read; the call to the model is not this
     # transaction's business and may take the whole probe budget.
     await end_read_transaction(db)
+    staged, refused = await _staged(body.values, stored)
     # The allowed model, static and sandbox plugins this agent runs on run
     # their own code here: those alone, loaded off the event loop, waited for
     # at most a connection test's budget.
@@ -1336,19 +1399,21 @@ async def test_agent(
 
     candidate = {
         split_key(key)[1]: value
-        for key, value in {**stored, **body.values}.items()
+        for key, value in {**stored, **staged}.items()
         if key.startswith("core.")
     }
     allowed = stored.get(ALLOW_LIST_KEY)
-    running = selected_plugins(candidate, allowed, ("llm", "static", "sandbox"), name)
-    await load_in_background(allowed, running, TIMEOUT)
-    response = await _probe_response(run_agent_probe(name, body.values, stored))
+    if refused is None:
+        running = selected_plugins(candidate, allowed, ("llm", "static", "sandbox"), name)
+        await load_in_background(allowed, running, TIMEOUT)
+    response = refused or await _probe_response(run_agent_probe(name, staged, stored))
     await _write_down_what_was_reached(db, (response.details or {}).get("completions") or [])
-    await _record_the_probe(request, user, "agent", body, response, agent=name)
+    await _record_the_probe(request, user, "agent", staged, stored, response, agent=name)
     return response
 
 
 @router.post("/test/{probe}", response_model=ProbeResponse)
+@body_bound(_settings_body_bound)
 async def test_probe(
     probe: str,
     body: ProbeRequest,
@@ -1357,15 +1422,16 @@ async def test_probe(
     db: AsyncSession = Depends(get_db),
 ) -> ProbeResponse:
     stored = await SettingsService(db).load_overrides()
-    if not known_probe(probe, with_staged_sources(stored, body.values)):
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"unknown probe: {probe}")
     # An LLM probe is allowed five minutes at a third-party endpoint; the read
     # that prepared it ends here rather than waiting for the answer.
     await end_read_transaction(db)
-    response = await _probe_response(run_probe(probe, body.values, stored))
+    staged, refused = await _staged(body.values, stored)
+    if not known_probe(probe, with_staged_sources(stored, staged)):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"unknown probe: {probe}")
+    response = refused or await _probe_response(run_probe(probe, staged, stored))
     if probe == "llm":
         await _write_down_what_was_reached(db, (response.details or {}).get("completions") or [])
-    await _record_the_probe(request, user, probe, body, response)
+    await _record_the_probe(request, user, probe, staged, stored, response)
     return response
 
 
@@ -1433,6 +1499,7 @@ async def validate_stage_condition(
 
 
 @router.post("/lint-teams", response_model=TeamLintResponse)
+@body_bound(_settings_body_bound)
 async def lint_teams_route(
     body: TeamLintRequest,
     _: User = Depends(require_admin),
@@ -1468,6 +1535,7 @@ def _lint_response(stored: dict[str, Any], body: TeamLintRequest) -> TeamLintRes
 
 
 @router.post("/sandbox-rest/preview", response_model=MappingPreviewResponse)
+@body_bound(_preview_body_bound)
 async def preview_sandbox_mapping(
     request: Request,
     _: User = Depends(require_admin),
@@ -1534,7 +1602,7 @@ async def attck_check(
         resource_id="attck",
         user_id=user.id,
         details={"outcome": answer.get("outcome"), "reason": answer.get("reason") or ""},
-        ip=_client_ip(request),
+        ip=await client_address(request),
     )
     return AttckCheckResponse(**answer)
 
@@ -1562,7 +1630,7 @@ async def attck_update(
         resource_id="attck",
         user_id=user.id,
         details={"job_id": job_id},
-        ip=_client_ip(request),
+        ip=await client_address(request),
     )
     return AttckUpdateStarted(job_id=job_id)
 

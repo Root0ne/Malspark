@@ -110,7 +110,8 @@ def _service() -> Any:
     """The report service as the detail reads it: the row, and its document as served."""
     from unittest.mock import AsyncMock
 
-    svc = MagicMock(spec_set=["get_report", "served_document"])
+    svc = MagicMock(spec_set=["db", "get_report", "served_document"])
+    svc.db = AsyncMock()
     svc.served_document = AsyncMock(side_effect=lambda report: report.malware_report)
     return svc
 

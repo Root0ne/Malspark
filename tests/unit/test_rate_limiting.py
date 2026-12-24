@@ -5,6 +5,7 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from starlette.datastructures import Headers
 from starlette.requests import Request
 from starlette.responses import Response
 
@@ -249,6 +250,38 @@ class TestRateLimitMiddleware:
             response = await middleware.dispatch(request, call_next)
         assert response.status_code == 200
 
+    async def test_an_ipv6_client_has_one_counter_for_its_network(self, mock_app, fake_redis):
+        """Another address of the same /64 is the same client."""
+        middleware = RateLimitMiddleware(mock_app, redis_url="redis://localhost:6379/0")
+        middleware._redis_pool = fake_redis.connection_pool
+        _install_counter(middleware)
+
+        async def call_next(req):
+            return Response(content='{"ok":true}', status_code=200)
+
+        async def _from(address: str) -> int:
+            request = Request(
+                {
+                    "type": "http",
+                    "method": "GET",
+                    "scheme": "http",
+                    "server": ("test", 80),
+                    "path": "/api/v1/jobs",
+                    "query_string": b"",
+                    "headers": [],
+                    "client": (address, 12345),
+                }
+            )
+            return (await middleware.dispatch(request, call_next)).status_code
+
+        with _patch_runtime_config(max_requests=2, window_seconds=60):
+            answers = [await _from(f"2001:db8:1:2::{n}") for n in range(1, 4)]
+            assert answers == [200, 200, 429]
+            assert await _from("2001:db8:1:3::1") == 200
+            # An IPv4 client is the same one when a dual-stack socket writes it as IPv6.
+            written = ("198.51.100.1", "::ffff:198.51.100.1", "::ffff:198.51.100.1")
+            assert [await _from(address) for address in written] == [200, 200, 429]
+
     async def test_different_ips_have_separate_counters(self, mock_app, fake_redis):
         """Each IP address has its own independent rate limit counter."""
         middleware = RateLimitMiddleware(
@@ -300,6 +333,38 @@ class TestRateLimitMiddleware:
         assert allowed.status_code == 200
 
 
+class TestOnlyTheCountIsGuarded:
+    async def test_a_route_that_fails_is_run_once_and_its_error_is_its_own(
+        self, mock_app, fake_redis, caplog
+    ):
+        middleware = RateLimitMiddleware(mock_app, redis_url="redis://localhost:6379/0")
+        middleware._redis_pool = fake_redis.connection_pool
+        _install_counter(middleware)
+        request = Request(
+            {
+                "type": "http",
+                "method": "POST",
+                "scheme": "http",
+                "server": ("test", 80),
+                "path": "/api/v1/jobs",
+                "query_string": b"",
+                "headers": [],
+                "client": ("192.168.1.1", 12345),
+            }
+        )
+        runs = []
+
+        async def call_next(req):
+            runs.append(req)
+            raise RuntimeError("the route failed")
+
+        with _patch_runtime_config(), pytest.raises(RuntimeError, match="the route failed"):
+            await middleware.dispatch(request, call_next)
+
+        assert len(runs) == 1
+        assert not [r for r in caplog.records if r.levelname in ("WARNING", "ERROR")]
+
+
 async def _peer_ip(middleware, peer: str, xff: str | None, trusted: list[str], monkeypatch):
     from app.middleware import rate_limit_middleware as rlm
 
@@ -309,7 +374,7 @@ async def _peer_ip(middleware, peer: str, xff: str | None, trusted: list[str], m
     monkeypatch.setattr(rlm.runtime_config, "get", _get)
     request = MagicMock()
     request.client.host = peer
-    request.headers = {"x-forwarded-for": xff} if xff else {}
+    request.headers = Headers({"x-forwarded-for": xff} if xff else {})
     return await middleware._extract_client_ip(request)
 
 
@@ -351,6 +416,32 @@ class TestTrustedProxyNetworks:
         )
         assert result == "203.0.113.9"
 
+    @pytest.mark.parametrize("hop", ["10.0.0.7", "10.0.0.7:443"])
+    async def test_a_trusted_hop_is_known_with_and_without_a_port(
+        self, mock_app, fake_redis, monkeypatch, hop
+    ):
+        mw = RateLimitMiddleware(mock_app, redis_url="redis://localhost:6379/0")
+        written = f"203.0.113.9, {hop}"
+        result = await _peer_ip(mw, "10.0.0.2", written, ["10.0.0.0/8"], monkeypatch)
+        assert result == "203.0.113.9"
+
+    async def test_a_proxy_s_own_header_line_is_read_beside_the_client_s(
+        self, mock_app, fake_redis, monkeypatch
+    ):
+        """A proxy that adds a line of its own leaves the client's line in front of it."""
+        from app.middleware import rate_limit_middleware as rlm
+
+        async def _get(name):
+            return ["10.0.0.0/8"] if name == "trusted_proxy_ips" else None
+
+        monkeypatch.setattr(rlm.runtime_config, "get", _get)
+        request = MagicMock()
+        request.client.host = "10.0.0.2"
+        request.headers = Headers(
+            raw=[(b"x-forwarded-for", b"6.6.6.6"), (b"x-forwarded-for", b"203.0.113.9, 10.0.0.7")]
+        )
+        assert await rlm.request_client_ip(request) == "203.0.113.9"
+
     async def test_a_spoofed_hop_moves_neither_the_rate_limit_key_nor_the_fingerprint(
         self, mock_app, fake_redis, monkeypatch
     ):
@@ -366,7 +457,7 @@ class TestTrustedProxyNetworks:
             monkeypatch.setattr(rlm.runtime_config, "get", _get)
             request = MagicMock()
             request.client.host = "10.0.0.2"
-            request.headers = {"x-forwarded-for": xff}
+            request.headers = Headers({"x-forwarded-for": xff})
             return await request_client_ip(request)
 
         honest, spoofed = await _ip("203.0.113.9"), await _ip("6.6.6.6, 203.0.113.9")

@@ -14,6 +14,9 @@ from pydantic import (
     model_validator,
 )
 
+from app.schemas.storable import UNSTORABLE
+from app.services.store_text import holds_refused
+
 # ── Job Schemas ──────────────────────────────────────────────────
 
 # The validation context key a caller hands the plugin allow-list to judge
@@ -146,6 +149,9 @@ class JobCreateRequest(BaseModel):
     @classmethod
     def _known_keys_are_valid(cls, value: dict | None) -> dict | None:
         if value:
+            # The whole config is stored as sent, the questions' text included.
+            if holds_refused(value):
+                raise ValueError(f"config {UNSTORABLE}")
             nulls = [k for k in _KnownJobConfig.model_fields if k in value and value[k] is None]
             if nulls:
                 raise ValueError(f"explicit null is not allowed for: {', '.join(nulls)}")

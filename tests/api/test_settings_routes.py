@@ -25,7 +25,7 @@ def client() -> TestClient:
     app.dependency_overrides[require_admin] = lambda: MagicMock(
         id="00000000-0000-0000-0000-000000000001"
     )
-    app.dependency_overrides[get_db] = lambda: MagicMock()
+    app.dependency_overrides[get_db] = lambda: MagicMock(commit=AsyncMock())
     return TestClient(app)
 
 

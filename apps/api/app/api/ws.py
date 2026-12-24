@@ -16,6 +16,7 @@ This provides real-time visibility into:
 import asyncio
 import json
 import uuid
+from functools import partial
 from typing import Any
 
 import redis.asyncio as aioredis
@@ -77,6 +78,9 @@ async def _account_is_open(db: Any, user_id: str, payload: dict[str, Any] | None
 CLOSE_CREDENTIAL = 4401
 CLOSE_BAD_REQUEST = 4400
 CLOSE_JOB_NOT_FOUND = 4404
+# "Try again later" (RFC 6455's registry): the feed behind an accepted socket was
+# lost. Nothing was refused; a client dials again with its cursor.
+CLOSE_FEED_LOST = 1013
 
 
 async def _reject(websocket: WebSocket, code: int, reason: str) -> None:
@@ -155,7 +159,14 @@ class ConnectionManager:
             await self.disconnect(ws, job_id)
 
     async def _redis_listener(self, job_id: str) -> None:
-        """Subscribe to Redis PubSub and forward events to WebSocket clients."""
+        """Subscribe to Redis PubSub and forward events to WebSocket clients.
+
+        A subscription Redis drops ends the job's sockets with it
+        (:meth:`_drop_feed`). Left open they would go on carrying heartbeats and
+        no event, a feed that looks alive; closed, each client dials again with
+        ``?since=`` and is sent what was published meanwhile, which a quiet
+        resubscription would have missed.
+        """
         redis_conn = aioredis.from_url(settings.redis_url)
         pubsub = redis_conn.pubsub()
 
@@ -179,10 +190,38 @@ class ConnectionManager:
                 await asyncio.sleep(0)
         except asyncio.CancelledError:
             pass
+        except Exception as exc:  # noqa: BLE001 — the clients are told by the close
+            logger.warning(
+                "Live feed lost, closing its sockets (job=%s): %s",
+                log_safe(job_id),
+                type(exc).__name__,
+            )
+            await self._drop_feed(job_id)
         finally:
-            await pubsub.unsubscribe(f"analysis:{job_id}")
-            await pubsub.aclose()
-            await redis_conn.aclose()
+            for release in (
+                partial(pubsub.unsubscribe, f"analysis:{job_id}"),
+                pubsub.aclose,
+                redis_conn.aclose,
+            ):
+                try:
+                    await release()
+                except Exception:  # noqa: BLE001 — the connection is already gone
+                    pass
+
+    async def _drop_feed(self, job_id: str) -> None:
+        """Close every socket of a job whose subscription ended, and forget them.
+
+        Forgotten first: a client that dials again meanwhile starts a listener
+        of its own rather than joining the one that ended.
+        """
+        async with self._lock:
+            sockets = self._active.pop(job_id, [])
+            self._tasks.pop(job_id, None)
+        for ws in sockets:
+            try:
+                await ws.close(code=CLOSE_FEED_LOST, reason="Live feed lost: connect again")
+            except Exception:  # noqa: BLE001 — the socket may already be gone
+                pass
 
 
 # Global connection manager instance

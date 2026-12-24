@@ -19,7 +19,17 @@ Two credentials are accepted, and an explicit one wins.
   exchanges the cookie for a new pair, `POST /auth/logout` clears it. Refresh
   tokens are registered and consumed by `jti`, so a used one cannot be
   replayed: a replay revokes every session and API key of the account and is
-  audited (`auth.refresh.reuse_detected`, `auth.sessions.revoked`). A second
+  audited (`auth.refresh.reuse_detected`, `auth.sessions.revoked`). What proves
+  a replay is the record a token's use leaves in Redis, kept until that token
+  would have expired. A token Redis has no record of (its data was lost) is
+  refused with a 401 and audited as `auth.refresh.unknown`, and nothing is
+  revoked: the user signs in again. An older copy of Redis's data brings back as
+  unused every token used since the copy was made, so delete the keys
+  `auth:refresh:*` after restoring one; everybody then signs in again. While Redis cannot be reached a
+  sign-in, a refresh and a password change set no refresh cookie and clear the
+  one the browser held: the caller is signed in for the access token's lifetime
+  only, and the API's log says so. A refresh attempted during the outage is
+  refused with a 401 that keeps the cookie. A second
   use within `refresh_reuse_grace_seconds` is compared by client. The window
   is 0 (off: every second use is a replay) or at least 10 s, the console's
   worst case rounded up: its refresh lease (7 s), its prompt retry (1 s), one
@@ -31,10 +41,10 @@ Two credentials are accepted, and an explicit one wins.
   trusted proxy, never a client-supplied left-most entry) and user agent, in
   the same atomic step, for the window only. List every proxy in front of the
   API in `trusted_proxy_ips`: a proxy left out becomes the client address, for
-  this fingerprint and for rate limiting alike. Addresses are compared as
-  written, so an IPv4-mapped IPv6 peer (`::ffff:10.0.0.2`) does not match an
-  IPv4 network (`10.0.0.0/8`); list the mapped form too if your proxy
-  connects that way. The same client (a retried
+  this fingerprint, the password lock and rate limiting alike. Addresses are compared
+  without a port and otherwise as written, so an IPv4-mapped IPv6 peer
+  (`::ffff:10.0.0.2`) does not match an IPv4 network (`10.0.0.0/8`); list the
+  mapped form too if your proxy connects that way. The same client (a retried
   request, a second tab) is refused with a 401 that keeps the cookie and
   revokes nothing; another client is a replay and revokes as above. Both are
   audited as `auth.refresh.reuse_in_grace` with `fingerprint_match`. A
@@ -69,7 +79,7 @@ Two credentials are accepted, and an explicit one wins.
   `trusted_proxy_ips`,
   `jwt_access_token_expire_minutes`, `jwt_refresh_token_expire_days`,
   `refresh_reuse_grace_seconds`) asks for `current_password` again (422
-  without it, 400 when wrong, counted against the same per-account lock); the
+  without it, 400 when wrong, counted against the confirmation lock below); the
   console asks for it in the change review, the import dialog, and a dialog
   before a guide's save or a reset.
 
@@ -81,8 +91,39 @@ and refresh token minted before and every key created before is refused, the
 live feed included; a password change also deactivates the keys, consumes the
 caller's refresh token, and hands the session that made it a replacement
 access token and refresh cookie, after the change is committed. A wrong
-current password, on a password change or a key creation, counts against the
-same per-account lock as a failed login.
+current password, on a password change, a key creation or a sign-in policy
+change, counts against the confirmation lock below.
+
+**The password lock.** `login_max_attempts` password attempts on one account from
+one client address lock that pair out for `login_lockout_seconds`: a further
+attempt answers 429, the right password included. An IPv6 address counts as its
+/64, the network a home or a server is given whole. An IPv4 address written as IPv6
+(`::ffff:192.0.2.1`, or `64:ff9b::192.0.2.1` behind a translator) counts as the IPv4
+address, and a port behind an address is left out; the rate limiter counts addresses
+the same way.
+Each attempt is counted before its password is checked, so attempts sent at once
+get no more than the maximum, and the right password starts the count again. A
+signed-in user's password confirmations are counted the same way in a count of
+their own, one per account whatever address they come from. Somebody failing to
+sign in to your account from elsewhere therefore locks out neither your sign-in
+nor your confirmations. An account that does not exist is counted, checked and answered
+like one that does. What the lock does not stop:
+
+- guesses spread over many addresses, each of which gets the maximum; a client
+  with more than one IPv6 /64 has as many addresses as networks. The rate limiter
+  bounds an address, and nothing here bounds sign-ins to an account across
+  addresses;
+- a session somebody else holds, which can use up the confirmations of its
+  account; signing in again is not affected;
+- one client locking out everybody who shares its address or its /64. The hosts of one
+  IPv6 LAN share a /64, and so do all that connect by a link-local address: ten wrong
+  passwords from one of them lock that account for the others there, and they share
+  one rate limit. Where a proxy stands in front, set `trusted_proxy_ips`, or the API
+  sees one address for everybody;
+- anything at all while Redis is down. The counts live there, and refusing every
+  sign-in for an outage would lock every operator out, so attempts go through
+  uncounted. Each one is logged as such, and `throttle_degraded` is true on the
+  deep health check until Redis is back.
 
 If a request carries an `X-API-Key` header it is judged on that key rather than
 falling through to the bearer path.
@@ -109,11 +150,13 @@ whenever `DEBUG` is false, it is forced off under pytest, and the frontend's
 build context. Never enable it outside a trusted local environment.
 
 **WebSocket.** `/ws/analysis/{job_id}` authenticates the same access token and
-refuses anything that is not one, closing with code 1008 rather than serving
+refuses anything that is not one, closing with code 4401 rather than serving
 events. It reads the account the token names before it says anything about the
-job and refuses a missing or deactivated one, and it reads that account again
-every 60 seconds while it streams, so a deactivation closes the socket instead
-of waiting out the access token.
+job and refuses a missing or deactivated one with the same code, and it reads
+that account again every 60 seconds while it streams, so a deactivation closes
+the socket instead of waiting out the access token. A run that does not exist and
+one that is somebody else's both close with 4404, so the code tells no caller
+which runs exist.
 
 ## Roles
 
@@ -170,13 +213,20 @@ tool server's `auth_token` under `mcp.servers` included, is `***` when set;
 every tool server's `env` value (`mcp.servers.*`, `static.ghidra`,
 `static.r2`, `sandbox.cape2.mcp`) is `***`, its variable names kept and
 sorted; in a server's arguments the value after a flag whose name marks a
-credential (`--api-key T`) and the value of such a `--flag=T` are `***`;
+credential (`--api-key T`) and the value of such a `--flag=T` are `***`, and
+so is the value of a credential's `NAME=value` anywhere inside an argument that
+is a command line of its own (`sh -c "export API_KEY=T; run"`);
 every URL's user name, password, query values (the keys stay) and fragment
 are each replaced by `***`; an open mapping's entry whose key names a credential (such as
 `sandbox.cape2.submit_options` or `sandbox.rest.submit.*_fields`) is `***`;
 and every value the event scrub holds as a secret is masked wherever it still
 appears. The fingerprint's per-server digests are taken over the masked
 fields. A stored summary is read as stored and is not scrubbed again: its ledger seal covers it.
+
+An argument has no other mark of a credential: one written behind a flag or a
+name that says nothing (`-p T`), or passed to a script by its position, is shown
+as it was typed. Put a tool server's credentials in its `env`, where every value
+is masked and stored encrypted.
 
 Beside these rules, which find a credential by where it stands, every secret
 value the platform holds is masked by value wherever it stands in text that

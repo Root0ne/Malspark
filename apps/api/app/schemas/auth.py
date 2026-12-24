@@ -5,13 +5,15 @@ from datetime import datetime
 
 from pydantic import BaseModel, EmailStr, Field, model_validator
 
+from app.schemas.storable import StorableText
+
 
 class UserRegisterRequest(BaseModel):
     """Request body for user registration."""
 
     email: EmailStr
     password: str = Field(min_length=8, max_length=128)
-    full_name: str = Field(min_length=1, max_length=255)
+    full_name: StorableText = Field(min_length=1, max_length=255)
 
 
 class UserLoginRequest(BaseModel):
@@ -49,7 +51,7 @@ class UserUpdateRequest(BaseModel):
     token alone, leaked or left open, does not change the credential.
     """
 
-    full_name: str | None = None
+    full_name: StorableText | None = Field(None, max_length=255)
     password: str | None = Field(None, min_length=8, max_length=128)
     current_password: str | None = Field(None, max_length=128)
 

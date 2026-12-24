@@ -1875,7 +1875,8 @@ def serve_report(file: str, mode: _Mode, row: Any, *, allow_error: bool = False)
         mode,
         allow_error=allow_error,
         report_id=str(row.id or uuid.UUID(int=0)),
-        report_svc=_Row(None),
+        # No store behind it: what an export reads there it reads as unreadable.
+        report_svc=_Row(_AwaitedSession(None)),
     )
 
 
