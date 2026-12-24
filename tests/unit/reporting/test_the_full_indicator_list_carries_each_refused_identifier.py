@@ -7,8 +7,9 @@ its answer the refusal, under source ``analysis``, typed by the rule's label or,
 the rule has none, by the kind the analysis wrote, with the record every unpublished
 row carries (role ``listed``); only where no row of the table holds its value, read as
 that row's kind spells a value (a row of no kind: as written), and once per type and
-value. The report's IOC table holds none of these rows, so every surface that reads
-it, and the default list, reads the table's rows alone.
+value: two names that differ in case are two, since a marker file or a mutex may be
+either, and each refused one keeps its row. The report's IOC table holds none of these rows, so
+every surface that reads it, and the default list, reads the table's rows alone.
 """
 
 from __future__ import annotations
@@ -90,13 +91,22 @@ def test_a_value_a_row_of_the_table_holds_is_not_listed_again_whatever_kind_stat
         [
             _row("folder", "Custom_update"),
             _row("mutex", "Custom_update", use="reads/checks"),
-            _row("Install marker", "custom_update"),
+            _row("Install marker", "Custom_update"),
         ]
     )
     answers = [answer for _stated, answer in identifier_answers(report)]
 
     assert sum(1 for answer in answers if not publishes(answer)) == 2
     assert full_ioc_list(report) == ioc_table(report)
+
+
+def test_a_name_in_another_case_than_the_table_s_is_listed_with_its_refusal() -> None:
+    report = _report([_row("folder", "Custom_update"), _row("Install marker", "custom_update")])
+
+    (added,) = full_ioc_list(report)[len(ioc_table(report)) :]
+
+    assert (added.type, added.value) == ("Install marker", "custom_update")
+    assert not publishes(added.published)
 
 
 @pytest.mark.parametrize(
@@ -139,6 +149,7 @@ def test_refused_rows_of_one_value_are_one_row_per_type() -> None:
         [
             _row("Install marker", "Other_marker"),
             _row("Marker file", "Other_marker"),
+            _row("Install marker", "Other_marker"),
             _row("Install marker", "other_marker"),
         ]
     )
@@ -148,6 +159,7 @@ def test_refused_rows_of_one_value_are_one_row_per_type() -> None:
     assert [(row.kind, row.type, row.value) for row in added] == [
         ("", "Install marker", "Other_marker"),
         ("", "Marker file", "Other_marker"),
+        ("", "Install marker", "other_marker"),
     ]
 
 

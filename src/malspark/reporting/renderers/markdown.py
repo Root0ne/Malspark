@@ -1710,11 +1710,11 @@ class MarkdownRenderer:
                 "values defanged. A network-looking string is not an observed endpoint._"
             )
             lines.append("")
-            answers = {(row.kind, row.value.lower()): row.published for row in ctx.iocs}
+            answers = {_string_key(row): row.published for row in ctx.iocs}
             lines.append(_row("Value", "Kind", "Notes", "Published"))
             lines.append(_divider(4))
             for ioc in static.interesting_strings[:60]:
-                published = ctx.value(answers.get((ioc.kind, ioc.value.strip().lower())) or "-")
+                published = ctx.value(answers.get(_string_key(ioc)) or "-")
                 value = _whole(_defanged_text(ctx.plain(ioc.value)))
                 lines.append(
                     _row(
@@ -7125,6 +7125,20 @@ def _published_in(ctx: _Context) -> Callable[[Any], str]:
         return ""
 
     return _where
+
+
+def _string_key(row: Any) -> tuple[str, str]:
+    """What a string and the IOC table's row that answers for it share.
+
+    The key the table merges its rows by, so a row answers for a string another
+    source spells otherwise, and one kind for a registry path, which the table
+    types by what a record says stands there.
+    """
+    from malspark.reporting.dedupe import REGISTRY_KINDS
+    from malspark.reporting.ledger_projection import value_key
+
+    kind = str(row.kind or "")
+    return "registry" if kind in REGISTRY_KINDS else kind, value_key(kind, row.value)
 
 
 def _string_row_forms(report: MalwareReport, rows: list[ConsolidatedIOC]) -> dict[Any, str]:

@@ -97,8 +97,8 @@ def test_times_are_held_in_utc_and_written_with_z() -> None:
         }
     )
     dumped = obj.model_dump(mode="json")
-    assert dumped["valid_from"] == "2026-01-01T00:00:00Z"
-    assert dumped["valid_until"] == "2026-01-02T00:00:00Z"
+    assert dumped["valid_from"] == "2026-01-01T00:00:00.000Z"
+    assert dumped["valid_until"] == "2026-01-02T00:00:00.000Z"
     seen = Malware(name="x", first_seen="2026-01-01T00:00:00").model_dump(mode="json")
     assert seen["first_seen"].endswith("Z")
 
