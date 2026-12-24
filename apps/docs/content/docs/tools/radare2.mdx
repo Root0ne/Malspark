@@ -10,6 +10,10 @@ the run summary, rather than failing the job.
 
 ## Install and connect
 
+The worker starts r2mcp itself, so radare2 and r2mcp are installed where the
+worker runs. The backend image holds neither: use a worker run on the host, or
+an image of your own built on it with both.
+
 ```bash
 r2pm -ci r2mcp
 ```

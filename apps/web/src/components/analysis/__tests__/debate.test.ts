@@ -214,6 +214,12 @@ describe("the outcome", () => {
     expect(outcome.finalConfidence).toBeCloseTo(0.7378);
   });
 
+  it("tells answers that repeated from a confidence that stopped moving", () => {
+    const converged = debateOutcome({ termination_reason: "converged" }, null).ending;
+    expect(converged).toMatch(/repeated the answer already in force/);
+    expect(converged).not.toMatch(/confidence|agreement/);
+  });
+
   it("states no consensus where none applied, and keeps fields it does not read", () => {
     const outcome = debateOutcome({ termination_reason: "not_applicable", extra: 1 }, { is_consensus: null, consensus_applicable: false });
     expect(outcome.consensus).toBeNull();

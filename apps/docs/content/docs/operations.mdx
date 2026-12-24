@@ -287,12 +287,13 @@ never the build's clock (with neither, the Markdown is listed as absent).
 | `run/` | the stored run as exported: `job.json` (with the sample's hash and name), `report-byjob.json`, `report.json`, `evidence.json`, `run-summary.json`, `stix-judge.json`, `events.json`, as present |
 | `report/report.md` | the report rendered by the Markdown exporter |
 | `export/stix-bundle.json` | the STIX bundle the report row serves |
+| `export/misp-event.json` | the report's MISP attributes in one MISP event |
 | `ledger/spilled.json`, `ledger/objects/<sha256>` | every part an entry spilled, with its digest; its bytes where the build read them back and they matched |
 | `seal.json` | the ledger seal and its verification at build time |
 
 A part the job lacks is listed in the manifest's `absent` with the reason: no
-run summary, no judge's bundle, no sandbox behaviour in the report, and the
-MISP event, which the platform has no exporter for. The sample file itself is
+run summary, no judge's bundle, no sandbox behaviour in the report, no MISP
+attributes in a report stored without them. The sample file itself is
 not included; spilled tool answers may contain bytes from it.
 
 A spilled part is packaged only when its bytes verify against the digest its
@@ -410,10 +411,9 @@ jobs, reports and the evidence ledger live in Postgres. One module builds every
 client and creates the bucket (`app/services/object_store.py`): the API's
 upload, read and delete paths, the health probe and the worker's download all
 use it. Nothing creates the bucket in advance: the first write that finds it
-missing creates it and gives it an explicit policy that denies an anonymous
-principal every read, write and listing, whichever write came first. A policy
-the server refuses is logged as a warning; verify then that the bucket is not
-anonymously readable. Uploads are streamed through `UPLOAD_TEMP_DIR` rather than the system temp
+missing creates it. It sets no bucket policy, which is how MinIO refuses an
+anonymous caller; whether the bucket is private is asked before anything is
+written to it (see [A private bucket](/docs/deployment/#a-private-bucket)). Uploads are streamed through `UPLOAD_TEMP_DIR` rather than the system temp
 directory, and the worker mirrors each downloaded sample into `SAMPLES_DIR`
 so the Ghidra container can read it through its read-only bind mount. Both
 directories hold live malware: exclude them from any on-access scanner and
@@ -467,15 +467,14 @@ MinIO volume.
 | :-- | :-- |
 | The process exits with `bootstrap: ...` | The environment failed validation. The line names every problem at once: set the variables it lists. `MINIO_SECRET_KEY` left at `minioadmin` and a short or placeholder `JWT_SECRET_KEY` are refusals outside debug. |
 | Compose refuses with "set X in docker/.env" | A `:?` variable is missing from `docker/.env`. |
-| Every API request fails on a fresh stack, tables missing | The `migrate` service did not run or did not succeed. `docker compose up migrate`, then check its logs. |
-| The worker takes no jobs | It waits on the API's healthcheck, on `migrate` and on Postgres, Redis and Ghidra MCP being healthy. Check `docker compose ps` for the one that is not healthy, and that `REDIS_URL` matches the password Redis was started with. |
+| Every API request fails on a fresh stack, tables missing | The `migrate` service did not run or did not succeed. `docker compose -f docker/docker-compose.yml up migrate` runs it again and prints why it stops. |
+| The worker takes no jobs | It waits on `volume-init` and `migrate` to finish and on the API, Postgres and Redis being healthy. Check `docker compose -f docker/docker-compose.yml ps -a` for the one that is not, and that `REDIS_URL` matches the password Redis was started with. |
 | Jobs run but the console shows no progress | Events are published on Redis and relayed over `/ws/analysis/{job_id}`. The job row is still written; check Redis and the WebSocket connection rather than the job. |
 | A probe fails with a connection error | Catalog defaults are `localhost`-shaped and wrong inside the Docker network. Use `http://ghidra-mcp:8089`, `http://qdrant:6333`, and `host.docker.internal` for a service on the host. |
 | A probe fails with 401 or 403 | The credential in the settings store does not match the one the container was started with — most often `GHIDRA_MCP_AUTH_TOKEN` or `QDRANT_API_KEY`. |
 | Secrets show as set but the provider behaves as unconfigured | `SETTINGS_ENCRYPTION_KEY` changed. The service logs one warning per row it cannot open and falls back to the default. Restore the old key or re-enter the secrets. |
 | `Storage service unavailable` on upload | MinIO is unreachable, or `UPLOAD_TEMP_DIR` is not writable. `GET /health?deep=true` distinguishes the two. |
 | The API container is killed and restarts | It hit its 4 GB ceiling. Jobs and their results are not lost: the worker runs them. If it repeats, raise the service's `mem_limit` and `memswap_limit` together. |
-| The worker container is killed and restarts mid-analysis | It hit its 8 GB ceiling. The startup sweep repairs the job row it was holding. Lower concurrency, or raise `mem_limit` and `WORKER_RSS_RESTART_MB` together. |
+| The worker container is killed and restarts mid-analysis | It hit its 8 GB ceiling. The startup sweep repairs the job row it was holding. The worker runs one analysis at a time, so there is no concurrency to lower: raise `mem_limit` and `WORKER_RSS_RESTART_MB` together. |
 | The first analysis after a rebuild is very slow | The ATT&CK embedding cache was discarded. It lives in the `attck_cache` volume; keep it across recreations, or prebuild it. |
-| A cancelled job goes on calling the model, or the worker ignores SIGTERM | Fixed: a cancel stops the pipeline at the next node, refuses every model call and cancels the ones in flight, and SIGTERM ends the worker within 10 s, the teardown's `WORKER_TEARDOWN_TIMEOUT`, 2 × 10 s for its connections and 10 s at exit. A thread still blocked in a call that cannot be cancelled is left at exit, named in the log, and the process ends with status 1. |
 | A source edit has no effect | The production stack bakes the frontend and runs the worker under plain `arq`. `make fe-rebuild` and `make worker-restart`, or use `make dev-up`. |

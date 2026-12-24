@@ -12,8 +12,7 @@ format, and how secrets are stored.
 <Callout title="Looking for a first setup">
 
 The [quick start](/docs/getting-started/) walks the settings a first run needs.
-This page is the full reference: every group, every setting and every rule
-behind them.
+This page is the reference for the settings and the rules behind them.
 
 </Callout>
 
@@ -1602,8 +1601,8 @@ was sent* (every model client stamps its answers with that time), from
 
 then a `prices` row of the vendored model table
 (`data/model_context_windows_v1.json`), which carries DeepSeek's documented
-prices for `deepseek-flash` and `deepseek-v4-pro` and Anthropic's for
-`claude-sonnet-5-6` and `claude-haiku-5-5`, each with the page it is
+prices for `deepseek-flash`, `deepseek-v4-flash` and `deepseek-v4-pro` and
+Anthropic's for `claude-sonnet-5-6` and `claude-haiku-5-5`, each with the page they are
 documented on — data, not a limit. A row's own figures are its price outside
 every window; a window is a span of the day in UTC (its start in it, its end
 not; a window whose end is before its start runs past midnight), on the
