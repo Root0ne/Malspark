@@ -490,6 +490,23 @@ class TestTheChildDiesWithItsParent:
         assert done.stdout.strip() == "False"
         assert "prctl(PR_SET_PDEATHSIG) is not available here" in done.stderr
 
+    def test_on_windows_a_parent_of_another_number_does_not_end_the_child(self) -> None:
+        """A virtual environment's launcher stands between the two, so the numbers differ."""
+        # No process has the number 0, so it is never the parent's.
+        code = _entry_code("sys.platform = 'win32'\nprint(capa_child.die_with_parent(0))\n")
+
+        done = subprocess.run(
+            [sys.executable, "-I", "-c", code],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+
+        assert (done.returncode, done.stdout.strip()) == (0, "False")
+        # No check once a second is promised where none is made.
+        assert done.stderr == ""
+
 
 class TestTheRunDirectoryGoesWithTheJob:
     """In the job's own directory, which its teardown and the sweep reach; else a temporary one."""

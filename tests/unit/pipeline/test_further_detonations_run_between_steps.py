@@ -20,6 +20,7 @@ import pytest
 from malspark.agents.evidence_recorder import holds_a_settled_answer
 from malspark.core.config import Settings
 from malspark.pipeline import detonations as dt
+from malspark.pipeline.nodes import informational_reasons
 from malspark.providers.detonation import DetonationRecord
 from malspark.providers.detonation_requests import (
     ACCEPTED,
@@ -563,6 +564,8 @@ class TestTheRunsRecord:
             "further detonation d2 asked for by dynamic returned no sandbox report: "
             "it failed: RuntimeError",
         ]
+        # Each is told by its sentence as a note, never what degrades the run.
+        assert informational_reasons({}, reasons) == reasons
 
 
 class TestTheLauncherAttributionIsReadPerDetonation:

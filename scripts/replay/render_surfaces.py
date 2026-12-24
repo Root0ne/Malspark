@@ -132,9 +132,12 @@ Two modes produce the units, and each unit says which:
 * **build**: the report rebuilt by the replay (``scripts/replay/rules.py``: the
   deterministic build, the stored composed sections put back, the export, the
   IOC table, the MISP attributes and the detection drafts), its figures drawn
-  as the report node draws them, then rendered and exported the same way. Its
-  clock is the stored report's: ``generated_at`` and every value the builder
-  dates from the current time (the cover's date, the date inside the report
+  as the report node draws them and its Markdown written as the node writes it
+  (``_written_report``), so what the node says of a text it had to write another
+  way is in the report every route serves, and that text is a file of its own
+  (``report.written.md``, on such a report only); then rendered and exported
+  the same way. Its clock is the stored report's: ``generated_at`` and every
+  value the builder dates from the current time (the cover's date, the date inside the report
   number, the copyright year, the revision history's date) are set to the
   stored report's before the export and the drafts read them. The tree's STIX
   models read the same clock while the build runs (``get_utcnow``), so a
@@ -225,8 +228,10 @@ Limits:
   (``record_verbatim_unseen``), the limitations inventory
   (``build_inventory``), the amended validation block
   (``_amended_validation``), the limitations as recorded
-  (``_limitations_as_recorded``), the notes on unlinked techniques and on the
-  export's findings (``_note_unlinked_techniques``, ``_note_export_findings``),
+  (``_limitations_as_recorded``) and the reasons in the state's run summary
+  (``_summary_with_reasons``) where the node calls them itself, the notes on
+  unlinked techniques and on the export's findings
+  (``_note_unlinked_techniques``, ``_note_export_findings``),
   filing only the published family (``_file_only_the_published_family``,
   ``_remember_the_published_techniques``), the retry's additions
   (``retry_additions_report``), the corroboration with publication
@@ -281,7 +286,7 @@ import sys
 import tempfile
 import traceback
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from html.parser import HTMLParser
 from pathlib import Path
@@ -406,13 +411,15 @@ NOT_RENDERED: tuple[str, ...] = (
     "/healthz",
 )
 # The report node's calls the render runs itself where the replay's build does
-# not: the figures, drawn as the node draws them when the rebuilt report has none.
-RERUN_BY_THE_RENDER: tuple[str, ...] = ("build_figures",)
+# not: the figures, drawn as the node draws them when the rebuilt report has none,
+# and the Markdown, written as the node writes it.
+RERUN_BY_THE_RENDER: tuple[str, ...] = ("build_figures", "_written_report")
 # The functions the report node names that build mode never runs: neither the
 # replay's build (``scripts.replay.rules`` and the replay modules it imports)
 # nor :data:`RERUN_BY_THE_RENDER` name them
 # (``malspark.pipeline.nodes``, derived by :func:`report_node_stages`), and
-# two more of the node's module the replay never calls.
+# two more of the node's module the replay never calls. The node's own calls
+# are meant: ``_written_report`` makes its own of three of them.
 NOT_REBUILT: tuple[str, ...] = (
     "_ask_section_agreement",
     "answer_questions",
@@ -421,6 +428,7 @@ NOT_REBUILT: tuple[str, ...] = (
     "build_inventory",
     "_amended_validation",
     "_limitations_as_recorded",
+    "_summary_with_reasons",
     "_note_unlinked_techniques",
     "_note_export_findings",
     "_file_only_the_published_family",
@@ -2348,6 +2356,14 @@ def _rebuilt(run_dir: Path, stored: _Stored) -> _Mode:
                     f"the report node's figures are not drawn ({exc}); only the ones the "
                     "renderer draws itself are",
                 )
+        # Before the snapshot, as in the node: what the writing says is in it. The
+        # routes render the report themselves, so the node's own text is a file
+        # only where it is not theirs. A tree without the function says nothing.
+        with suppress(Absent):
+            write = entry("platform.pipeline.nodes", "_written_report")
+            written, notes = write(report)
+            if notes:
+                mode.files["report.written.md"] = written
         mr = report.model_dump(mode="json")
 
         def _judge_column() -> Any:

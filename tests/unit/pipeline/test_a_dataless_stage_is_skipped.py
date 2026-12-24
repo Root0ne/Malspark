@@ -107,8 +107,8 @@ def _declared_roles(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(composition, "servers_bound_to", servers_bound_to)
 
 
-class _Built(Exception):
-    """Raised by the double the moment an analyst is built."""
+class _Built(BaseException):
+    """Raised by the double the moment an analyst is built; no error the node records as a crash."""
 
 
 def _container(stage: StageDefinition, *, mock: bool = False) -> tuple[Any, list[Any]]:

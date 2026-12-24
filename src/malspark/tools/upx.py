@@ -824,7 +824,10 @@ def _rebuild_imports(image: _Image) -> str:
     The records are walked once to find where each starts (held four bytes a
     record) and how many name bytes they write; the library names are read
     from the packed import table by one scan; the descriptors and names are
-    checked to fit the image before anything is written.
+    checked to fit the image before anything is written. What is written may
+    lie over the records, so the second walk reads them from a copy taken
+    before the first write: it meets the bytes the first walk counted, and
+    costs the records' size.
     """
     original, buf = image.original, image.buf
     table_rva, table_size = original.directory(_IMPORT)
@@ -869,6 +872,8 @@ def _rebuild_imports(image: _Image) -> str:
                 p += 5
         p += 1
     count = len(starts)
+    # The records as the first pass read them.
+    held_records = bytes(memoryview(buf)[idata:p])
     at_starts = np.frombuffer(starts, dtype=np.uint32).astype(np.int64)
     offsets = _u32_at(buf, at_starts) + base
     del at_starts
@@ -899,13 +904,20 @@ def _rebuild_imports(image: _Image) -> str:
             f"the {total_dll + name_bytes} bytes of import names UPX's records describe do not "
             f"fit the unpacked image at rva {names_rva:#x}"
         )
+    if total_dll > len(buf):
+        # Without a place for the names each is written where its descriptor
+        # says; many records may still name one long name.
+        raise Damaged(
+            f"the {total_dll} bytes of library names UPX's records describe do not fit the "
+            "unpacked image"
+        )
     names_at = dll_at + total_dll
     names_start = names_at
     functions = 0
     for index in range(count):
-        start = starts[index]
+        start = starts[index] - idata
         dll = data[int(offsets[index]) : int(ends[index])]
-        iat_rva = _u32(buf, start + 4, "an import address table") + image.rvamin
+        iat_rva = _u32(held_records, start + 4, "an import address table") + image.rvamin
         if names_rva:
             _put(buf, dll_at, dll + b"\0", "a library name")
             _put_word(buf, descriptor + 12, dll_at + image.rvamin, 4, "an import descriptor")
@@ -916,13 +928,11 @@ def _rebuild_imports(image: _Image) -> str:
         _put_word(buf, descriptor + 16, iat_rva, 4, "an import descriptor")
         slot = image.at(iat_rva, "an import address table")
         p = start + 8
-        while buf[p] != 0:
-            tag = buf[p]
+        # The first pass read every record to its end, so none runs out here.
+        while (tag := held_records[p]) != 0:
             if tag == 1:
-                close = buf.find(b"\0", p + 1)
-                if close < 0:
-                    raise Damaged(f"an imported name at {p + 1:#x} is not terminated")
-                name = bytes(buf[p + 1 : close + 1])
+                close = held_records.index(b"\0", p + 1)
+                name = held_records[p + 1 : close + 1]
                 if names_rva:
                     if (names_at - names_start) & 1:
                         names_at -= 1
@@ -934,11 +944,11 @@ def _rebuild_imports(image: _Image) -> str:
                     _put(buf, image.at(held + 2, "an imported name"), name, "an imported name")
                 p = close + 1
             elif tag == 0xFF:
-                ordinal = _u16(buf, p + 1, "an imported ordinal")
+                ordinal = _u16(held_records, p + 1, "an imported ordinal")
                 _put_word(buf, slot, ordinal + ord_mask, width, "an import slot")
                 p += 3
             else:
-                where = _u32(buf, p + 1, "an imported ordinal's place")
+                where = _u32(held_records, p + 1, "an imported ordinal's place")
                 value = int.from_bytes(
                     image.packed.read(packed_rva + where, width, "an imported ordinal"), "little"
                 )
@@ -948,8 +958,6 @@ def _rebuild_imports(image: _Image) -> str:
                     )
                 _put_word(buf, slot, value, width, "an import slot")
                 p += 5
-            if p >= len(buf):
-                raise Damaged(f"the import records run past the unpacked data at {p:#x}")
             slot += width
             functions += 1
         _put_word(buf, slot, 0, width, "an import slot")

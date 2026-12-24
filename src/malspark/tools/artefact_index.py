@@ -28,8 +28,12 @@ What it states, and nothing else:
   An unconditional jump to another function's start is that function's tail
   call: a callee, not more of the function the jump is in. A byte the decoder
   does not read ends that path, and the answer counts the functions where
-  that happened, and lists them (``undecoded``). A call names the import its
-  slot or its jump thunk goes through (``imports``), or the function at its
+  that happened, and lists them (``undecoded``). Where the code sections
+  together are larger than the file, some name the same bytes, and those past
+  the file's size share one reading of them: a byte already decoded for another
+  of these ends the path too, and the answer says how many functions stopped
+  there (``functions_in_shared_bytes``). A call names
+  the import its slot or its jump thunk goes through (``imports``), or the function at its
   target (``callees``); a call through a register, or through a slot the
   import table does not fill, names nothing, and the answer counts those per
   function (``calls_unnamed``).
@@ -76,12 +80,13 @@ What it states, and nothing else:
   for each, and the answer says so.
 
 Every walk is bounded by the file: in each of the two walks each instruction
-start is decoded at most once, whichever functions, ranges and branches lead
-to it (an instruction start another function's decoding already read ends the
+start is decoded at most once, whichever functions, ranges and branches lead to
+it (an instruction start another function's decoding already read ends the
 path, so code two functions share is read for the first in the second walk's
-order); a section is found by bisection; every list is built from the answers'
-own entries and the decoder's calls, and stored once per distinct value.
-Nothing recurses.
+order), and sections that repeat bytes of the file are read for at most twice
+its size in all (``_Reader._place``); a section is found by bisection; every
+list is built from the answers' own entries and the decoder's calls, and stored
+once per distinct value. Nothing recurses.
 
 A place is inside a function when an instruction the decoder read in that
 function covers it, or else when the exception directory's range holds it; a
@@ -96,6 +101,7 @@ The sample is only read; nothing in it is run.
 from __future__ import annotations
 
 import re
+from array import array
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -121,6 +127,7 @@ __all__ = [
     "IMPORTS_CUT",
     "NOT_JOINED",
     "SELF",
+    "SHARED_BYTES",
     "TOOL",
     "UNDECODED_FUNCTIONS",
     "UNPLACED",
@@ -174,6 +181,8 @@ class _Function:
     imports: set[str] = field(default_factory=set)
     data_refs: set[int] = field(default_factory=set)
     undecoded: bool = False
+    # The decoding stopped at a byte of the file decoded for another section.
+    shared: bool = False
     # Calls the decoder read whose target names neither an import nor a
     # function nor a slot the hash resolution fills: through a register no
     # straight-line load names, or through a slot nothing names.
@@ -218,17 +227,20 @@ _MARK_PAGE = pe_image._WINDOW_BYTES
 
 
 class _Marks:
-    """Which instruction starts of one code section a walk has decoded, a page at a time.
+    """Which bytes of the code a walk has decoded an instruction at, a page at a time.
 
-    Read as the byte array it replaces (zero for an unmarked byte); a page is
-    made when the walk first marks a byte in it, so a section the walk barely
-    enters costs a page and not its size.
+    Read as an array of numbers (zero for an unmarked byte); a page is made
+    when the walk first marks a byte in it, so a section the walk barely
+    enters costs a page and not its size. The number is the section's the byte
+    was decoded for, two bytes wide where sections share marks (``shared``) and
+    one, always 1, where none do.
     """
 
-    __slots__ = ("pages",)
+    __slots__ = ("empty", "pages")
 
-    def __init__(self) -> None:
-        self.pages: dict[int, bytearray] = {}
+    def __init__(self, shared: bool = False) -> None:
+        self.empty = array("H" if shared else "B", bytes(_MARK_PAGE * (2 if shared else 1)))
+        self.pages: dict[int, array[int]] = {}
 
     def __getitem__(self, at: int) -> int:
         page, inside = divmod(at, _MARK_PAGE)
@@ -239,7 +251,7 @@ class _Marks:
         page, inside = divmod(at, _MARK_PAGE)
         held = self.pages.get(page)
         if held is None:
-            held = self.pages[page] = bytearray(_MARK_PAGE)
+            held = self.pages[page] = self.empty[:]
         held[inside] = value
 
 
@@ -338,7 +350,7 @@ class _Reader:
     start and attributes what it reads: a path ends at another function's
     start, and an unconditional jump to one is that function's tail call (a
     callee), not more of the function the jump is in. Each walk decodes each
-    instruction start at most once (a shared mark per code byte), so code two
+    instruction start at most once (a mark per code byte, ``_place``), so code two
     functions share is read for the first of them in the second walk's order:
     the functions of the exception directory, then the others, each by
     address.
@@ -349,6 +361,7 @@ class _Reader:
         image: Image,
         wanted: set[int],
         hashed: Mapping[int, tuple[str, ...]] | None = None,
+        entry: int | None = None,
     ) -> None:
         self.image = image
         self.sections = _Sections(image)
@@ -392,11 +405,39 @@ class _Reader:
             rva: whole[section.raw_offset : section.raw_offset + section.mapped_size]
             for rva, section in last.items()
         }
+        # Where each code section's marks lie, whether two sections share some,
+        # and the number each section's marks carry.
+        self.placed: dict[int, int] = {}
+        self.numbers: dict[int, int] = {}
+        self.shared = self._place({rva: s.raw_offset for rva, s in last.items()}, entry)
         self.attributing = False
-        # Which instruction starts a walk has decoded, per code section: made
-        # for a section when the walk first reads it (``_marks``).
-        self.read: dict[int, _Marks] = {}
+        # Which instruction starts a walk has decoded, by their place in the marks.
+        self.read = _Marks(self.shared)
         self.graph.sections = self.sections
+
+    def _place(self, offsets: Mapping[int, int], entry: int | None) -> bool:
+        """Give each code section its marks; whether two sections share some.
+
+        A section has marks of its own while the sections so far, the one that
+        holds the entry point first and the others by address, are together no
+        larger than the file, as all are in a file whose sections lie side by
+        side. The sections past that repeat bytes of the file, and share one set
+        of marks by their place in it (``offsets``), so all of them together are
+        read for at most the file's size once more.
+        """
+        held = None if entry is None else self.sections.at(entry)
+        first = None if held is None else held.rva
+        size = len(self.image.data)
+        used = 0
+        sharing = 0
+        for rva in sorted(self.code, key=lambda rva: (rva != first, rva)):
+            if not sharing and used + len(self.code[rva]) <= size:
+                self.placed[rva], self.numbers[rva] = used, 1
+                used += len(self.code[rva])
+            else:
+                sharing += 1
+                self.placed[rva], self.numbers[rva] = size + offsets[rva], sharing
+        return sharing > 1
 
     def add(self, start: int, source: str) -> None:
         function = self.graph.functions.get(start)
@@ -423,7 +464,7 @@ class _Reader:
         return self.graph
 
     def _walk(self) -> None:
-        self.read = {}
+        self.read = _Marks(self.shared)
         if not self.attributing:
             self.sorted_starts = sorted(self.known)
         index = 0
@@ -438,12 +479,19 @@ class _Reader:
             else:
                 self._descend(function)
 
-    def _marks(self, base: int) -> _Marks:
-        """The decoded-instruction marks of the code section at ``base``, made on first use."""
-        marks = self.read.get(base)
-        if marks is None:
-            marks = self.read[base] = _Marks()
-        return marks
+    def _already_read(self, function: _Function, base: int, at: int) -> bool:
+        """Whether this walk decoded the byte at ``at`` of the section at ``base`` before; marks it.
+
+        A byte decoded for another section that shares its marks ends the
+        function's path, and the function is marked.
+        """
+        place = self.placed[base] + at
+        held = self.read[place]
+        if not held:
+            self.read[place] = self.numbers[base]
+            return False
+        function.shared |= self.attributing and held != self.numbers[base]
+        return True
 
     def _section(self, rva: int) -> tuple[int, Code] | None:
         section = self.sections.at(rva)
@@ -832,14 +880,12 @@ class _Reader:
         if found is None:
             return
         base, code = found
-        read = self._marks(base)
         at = begin - base
         self._end_run()
         while base + at < end and at < len(code):
-            if read[at]:
+            if self._already_read(function, base, at):
                 self._end_run()
                 return
-            read[at] = 1
             ins = decode(code, at, self.image.is64)
             if ins is None:
                 function.undecoded |= self.attributing
@@ -864,18 +910,18 @@ class _Reader:
             self.sorted_starts[later] if later < len(self.sorted_starts) else base + len(code),
             base + len(code),
         )
-        read = self._marks(base)
         pending = [function.start]
         while pending:
             rva = pending.pop()
             self._end_run()
-            while base <= rva < base + len(code) and not read[rva - base]:
+            while base <= rva < base + len(code):
                 if rva != function.start and rva in self.known:
                     break
                 if not function.start <= rva < bound:
                     break
                 at = rva - base
-                read[at] = 1
+                if self._already_read(function, base, at):
+                    break
                 ins = decode(code, at, self.image.is64)
                 if ins is None:
                     function.undecoded |= self.attributing
@@ -1224,7 +1270,8 @@ def _read_code(
     wanted: set[int],
     hashed: Mapping[int, tuple[str, ...]] | None = None,
 ) -> _Graph:
-    reader = _Reader(image, wanted, hashed)
+    entry = next(iter(seeds.get(_ENTRY_POINT, ())), None)
+    reader = _Reader(image, wanted, hashed, entry)
     for begin, end, owner in zip(
         image.function_starts, image.function_ends, image.function_owners, strict=False
     ):
@@ -1867,17 +1914,19 @@ def _answer(
             sources[source] = sources.get(source, 0) + 1
     if only is not None:
         return {"function": row_of(only, rows.cells.get(only, {}))}
+    shared = sum(1 for f in graph.functions.values() if f.shared)
     return {
         "tool": TOOL,
         "image_base": hex(base),
         "functions_known": len(graph.functions),
         "function_sources": {s: sources[s] for s in (order or _SOURCE_ORDER) if s in sources},
         "function_lists": FUNCTION_LISTS_ABSENT,
-        "undecoded_functions": sum(1 for f in graph.functions.values() if f.undecoded),
+        "undecoded_functions": sum(1 for f in graph.functions.values() if f.undecoded or f.shared),
+        **({SHARED_BYTES: shared} if shared else {}),
         # Per function, by address: which the decoder stopped in, and how many
         # calls each makes that name nothing. The pack's lines do not print
         # them; they say where an absent call or string is not a fact.
-        "undecoded": [va(s) for s, f in sorted(graph.functions.items()) if f.undecoded],
+        "undecoded": [va(s) for s, f in sorted(graph.functions.items()) if f.undecoded or f.shared],
         "calls_unnamed": {
             va(s): f.unnamed_calls for s, f in sorted(graph.functions.items()) if f.unnamed_calls
         },
@@ -2004,6 +2053,9 @@ def sample_text(value: Any) -> str:
 # the reading of an entry's state (``schemas.entry_reading``).
 NOT_JOINED = "absent"
 UNDECODED_FUNCTIONS = "undecoded_functions"
+# How many of those stopped at bytes the file's section table names more than
+# once; absent where none did.
+SHARED_BYTES = "functions_in_shared_bytes"
 UNPLACED = "unplaced"
 IMPORTS_CUT = "imports_cut"
 CALLS_UNNAMED = "calls_unnamed"
@@ -2021,7 +2073,15 @@ def head_text(data: Mapping[str, Any], rows: int) -> str:
     for source, reason in (data.get(NOT_JOINED) or {}).items():
         said += f"; {source}: {reason}"
     undecoded = int(data.get(UNDECODED_FUNCTIONS) or 0)
-    if undecoded:
+    shared = int(data.get(SHARED_BYTES) or 0)
+    if shared:
+        said += (
+            f"; in {undecoded} functions the decoder stopped early, so their calls and strings "
+            f"past that byte are absent: {shared} of them at bytes of the file another section "
+            "names too, which were decoded for that section and are not decoded again; functions "
+            "reached only through these unread copies are not known"
+        )
+    elif undecoded:
         said += (
             f"; in {undecoded} functions the decoder stopped at a byte it does not read, so "
             "their calls and strings past it are absent"
@@ -2323,8 +2383,9 @@ def served_index(path: str | Path, address: Any = None) -> dict[str, Any]:
     data["joined"] = sorted(answers)
     rows = rows_of(data)
     out = {key: data[key] for key in _SERVED_KEYS}
-    if data.get("imports_cut"):
-        out["imports_cut"] = data["imports_cut"]
+    for key in (SHARED_BYTES, IMPORTS_CUT):
+        if data.get(key):
+            out[key] = data[key]
     if not readings:
         table = [head_text(data, len(rows)), *(row_line(row, THIS_ANSWER) for row in rows)]
         return out | {"table": "\n".join(table)}

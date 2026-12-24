@@ -30,6 +30,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 
 from malspark.core.logger import logger
+from malspark.core.paths import host_paths_masked
 from malspark.utils.marked_cut import CUT_MARK
 
 # (event_type, payload) -> None. Must be safe to call from any thread.
@@ -2079,6 +2080,25 @@ def describe_exception(exc: BaseException) -> str:
         return f"{_qualified(exc)}({'; '.join(part for part in parts if part)})"
     remedy = scrub(getattr(exc, "remediation", "") or "")
     return f"{_qualified(exc)}: {remedy}" if remedy else _qualified(exc)
+
+
+# How much of a failure's own words a stored stage record keeps.
+FAILURE_REASON_CHARS = 200
+
+
+def masked_failure(exc: BaseException) -> str:
+    """A failure's class and its own words, masked, for the run's stored stage record.
+
+    Not for the live feed (:func:`describe_exception`). The words are scrubbed
+    as any event text is, host paths masked, on one line and bounded; the text
+    as it was raised is in the log.
+    """
+    try:
+        words = "".join(c if c.isprintable() else " " for c in str(exc))
+    except Exception:  # noqa: BLE001 — a failure that cannot say itself is its class
+        words = ""
+    said = _cut_whole(scrub(host_paths_masked(words)), FAILURE_REASON_CHARS)
+    return f"{_qualified(exc)}: {said}" if said else _qualified(exc)
 
 
 def _qualified(exc: BaseException) -> str:

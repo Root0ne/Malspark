@@ -281,9 +281,15 @@ reason. Every walk is bounded by the file: in each of the two walks each
 instruction start is decoded at most once, whichever starts, overlapping ranges
 or branches lead to it (code two functions share is read for the first in the
 second walk's order: the exception directory's functions, then the others, by
-address); a section is found by bisection over the sections' sorted ranges;
-texts are disjoint runs read in one pass; nothing recurses. Ten times the
-functions, calls or sections take about ten times as long.
+address). Several sections may name the same bytes of the file. Each is read by
+itself while the code sections, the entry point's first and then the others by
+address, are together no larger than the file. The sections past that share one
+reading: their bytes are decoded for the first function that reaches them, and
+the entry and its head count the functions that stopped there
+(`functions_in_shared_bytes`). A section is found by bisection over the
+sections' sorted ranges; texts are disjoint runs read in one pass; nothing
+recurses. Ten times the functions, calls or sections take about ten times as
+long.
 
 The pack shows the index as a compact table, after every other line and in the
 room they leave. The rest of the pack is rendered without it exactly as it

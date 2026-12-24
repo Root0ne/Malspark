@@ -66,6 +66,14 @@ fact the answer states.
   `document_info` and the 7z half of `archive_list` rest on the `tools` extra
   (`uv sync --extra tools`; the backend image installs it). Without it they
   answer that the module is not installed, or fall back to what they can read.
+  A 7z header is read in a child process: one that declares more than 64 MiB
+  once inflated, or lists more members or streams than it has bytes, is refused
+  before it is read, and the child is given 2 GiB of memory (where the host can
+  hold it to that; `memory_cap` says when it cannot) and 60 seconds. An OLE2
+  header whose sector size or allocation table cannot be the file's is refused
+  too. Each refusal says why in `error`. An OLE2 answer lists stream paths of up
+  to 4 Mi characters in all; `streams_not_listed` counts the rest, and
+  `macros_present` is read from every stream.
 - **FLOSS.** `floss` runs FLARE's pinned standalone Linux build outside the
   Python environment. The backend image installs it checksum-verified;
   `scripts/install_floss.sh` installs it on a host. The pin, the paths and

@@ -161,6 +161,52 @@ def launcher_attribution_reason(report: Any) -> str | None:
     )
 
 
+# How a reason that says the run has no sandbox observation opens, whichever of
+# its writers wrote it (the run's, the analyst's that reads the report, the
+# skipped analysts'). A reason that only mentions the sandbox does not.
+_NO_SANDBOX_RE = re.compile(r"(?:analysts skipped \()?no sandbox\b", re.IGNORECASE)
+
+
+def says_no_sandbox(reason: Any) -> bool:
+    """Whether ``reason`` says why the run has no sandbox observation."""
+    return _NO_SANDBOX_RE.match(str(reason or "").strip()) is not None
+
+
+# The sentence of :func:`unread_addresses_reason`, as the run lists it: its own,
+# or a further detonation's with the detonation named first.
+_UNREAD_ADDRESSES_RE = re.compile(
+    r"(?:detonation \S+: )?the address of \d+ web requests? "
+    r"in the sandbox report could not be read: "
+)
+
+
+def is_unread_addresses_reason(reason: Any) -> bool:
+    """Whether ``reason`` is the one :func:`unread_addresses_reason` writes."""
+    return _UNREAD_ADDRESSES_RE.match(str(reason or "")) is not None
+
+
+def unread_addresses_reason(report: Any) -> str | None:
+    """The limitation where the sandbox recorded web requests whose address cannot be read.
+
+    ``None`` with none. Counted from the channel the reader keeps them whole in
+    (``schemas.sandbox_report.TRIAGE_UNREAD_URLS_CHANNEL``).
+    """
+    from malspark.schemas.sandbox_document import channel_rows, place
+    from malspark.schemas.sandbox_report import TRIAGE_UNREAD_URLS_CHANNEL
+
+    channels = place(report, "channels") if isinstance(report, Mapping) else None
+    held = channels.get(TRIAGE_UNREAD_URLS_CHANNEL) if isinstance(channels, Mapping) else None
+    count = len(channel_rows(held) or ()) if isinstance(held, list) else 0
+    if not count:
+        return None
+    noun, it, was = ("request", "it is", "was") if count == 1 else ("requests", "they are", "were")
+    return (
+        f"the address of {count} web {noun} in the sandbox report could not be read: {it} not "
+        f"among the requests listed, and {was} kept as recorded in the report's channel "
+        f"{TRIAGE_UNREAD_URLS_CHANNEL}"
+    )
+
+
 def launch_statement(
     record: Any, attribution: str = "", unattributed: int = 0, files: tuple[int, int] = (0, 0)
 ) -> str:

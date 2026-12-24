@@ -4184,7 +4184,11 @@ boundary before a non-ASCII letter. Where Unicode is meant, write the class out:
 for letters.
 `text_patterns` are *searched* for anywhere in a reputation answer written in
 prose, the first pattern that finds a match giving the counts; each names a
-`malicious` group and optionally `total` and `suspicious` ones.
+`malicious` group and optionally `total` and `suspicious` ones. A number may be
+written with grouping separators (`1,204`, `1 204`). One dot is read as a
+decimal point, so dots group digits only where there are two or more
+(`1.204.000`). A captured text that is no whole number (a fraction, a sign, a
+word) counts as not given and is logged as a warning.
 
 **Reputation lookups.** Any server whose tool declares `kind: reputation` is a
 reputation source, whatever the tool is called and however it answers:

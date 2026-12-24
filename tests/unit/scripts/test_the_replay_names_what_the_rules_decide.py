@@ -1253,6 +1253,22 @@ def test_stored_degradation_reasons_are_decided_again_or_named(tmp_path: Path) -
     )
 
 
+def test_a_stored_note_leaves_the_run_not_degraded_as_the_judge_does(tmp_path: Path) -> None:
+    from malspark.pipeline.sandbox_status import unread_addresses_reason
+    from malspark.schemas.sandbox_report import TRIAGE_UNREAD_URLS_CHANNEL
+
+    unread = unread_addresses_reason({"channels": {TRIAGE_UNREAD_URLS_CHANNEL: [{"url": "odd"}]}})
+    further = "further detonation d2 asked for by dynamic returned no sandbox report"
+
+    def _stored(report: dict[str, Any]) -> None:
+        report["degradation_reasons"] = [unread, further]
+        report["degraded_mode"] = False
+
+    noted = replay_run(read_run(_copy_run(tmp_path / "noted", report_json=_stored)))
+    assert noted["report"]["degraded"] is False
+    assert noted["report"]["degradation"]["kept_as_stored"] == 2
+
+
 def test_a_stored_operator_choice_is_moved_to_the_choices_and_named(tmp_path: Path) -> None:
     """T-338: a run stored with a withheld tool among its reasons replays with it listed apart."""
     from malspark.providers.sample_open import UNCOVERED, withheld_unpinned

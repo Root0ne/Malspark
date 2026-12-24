@@ -788,8 +788,9 @@ def prose_error(text: Any) -> str | None:
 # What a code listing looks like, read from its text: pseudo-C (braces, a
 # call's parenthesis, a statement ending in a semicolon at its line's end or
 # before a closing brace) or disassembly lines (each line led by an address,
-# at most a byte run, a mnemonic and an operand). Each pattern is bounded and
-# anchored, so a hostile answer is read in one pass, and prose that merely
+# at most a byte run, a mnemonic and an operand). Each pattern is anchored and
+# its runs of blanks never share a blank they could split in several ways, so
+# a hostile answer is read in time linear in its length, and prose that merely
 # holds numbers ("Found 1234 matches in 4096 files") is no listing.
 _CALL_SHAPE_RE = re.compile(r"\w\(")
 _STATEMENT_END_RE = re.compile(r";[ \t]*(?:$|\})", re.MULTILINE)
@@ -798,7 +799,7 @@ _ASM_LINE_RE = re.compile(
     r"^[ \t│|>*]{0,16}(?:[\w.]{1,32}:)?"
     # The address: written 0x…, six or more hex digits, or four before a colon.
     r"(?:0x[0-9A-Fa-f]{2,16}|[0-9A-Fa-f]{6,16}|[0-9A-Fa-f]{4,5}(?=[ \t]*:))h?"
-    r"[ \t]*:?[ \t]+"
+    r"(?:[ \t]*+:)?[ \t]++"
     # The instruction's bytes, as one run or as pairs.
     r"(?:(?:[0-9A-Fa-f]{2}[ \t]?){1,16}[ \t]+)?"
     # The mnemonic and the start of an operand.

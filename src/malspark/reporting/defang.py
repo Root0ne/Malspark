@@ -19,6 +19,8 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 
+from malspark.core.text_case import case_key
+
 # The kinds that are written defanged, by the name each producer uses for them.
 # ``ip`` is the string sweep's word for an address of either family.
 _URL_KINDS = frozenset({"url", "c2 url"})
@@ -30,7 +32,8 @@ _EMAIL_KINDS = frozenset({"email", "email-addr"})
 
 # The schemes and the spellings they take once defanged.
 _SCHEMES = {"http": "hxxp", "https": "hxxps", "ftp": "fxp"}
-_SCHEME_RE = re.compile(r"^(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*)://")
+# Letters of any alphabet: a look-alike letter in a scheme leaves the host after it a host.
+_SCHEME_RE = re.compile(r"^(?P<scheme>[^\W\d_](?:[^\W_]|[+.-])*)://")
 # A live scheme in prose whose host has just been defanged: the URL around an
 # indexed host that is not itself in the index.
 _LIVE_SCHEME_BEFORE_DEFANGED_RE = re.compile(
@@ -51,7 +54,7 @@ def _url(value: str) -> str:
         host, slash, rest = value.partition("/")
         return _dots(host) + slash + rest
     scheme = match.group("scheme")
-    written = _SCHEMES.get(scheme.lower(), scheme)
+    written = _SCHEMES.get(case_key(scheme), scheme)
     if written != scheme and scheme.isupper():
         written = written.upper()
     remainder = value[match.end() :]
@@ -100,6 +103,16 @@ def defang(value: str, kind: str) -> str:
     return value
 
 
+def _dotted_spellings(value: str) -> tuple[str, ...]:
+    """``value``, and with a dotted capital I its lower-cased spelling, or the other way round.
+
+    That letter alone lower-cases to two characters (an ``i`` and a combining
+    dot), which no case-blind pattern reads as the one it came from.
+    """
+    capital, lowered = "\u0130", "i\u0307"
+    return (value, value.replace(capital, lowered), value.replace(lowered, capital))
+
+
 class ProseDefanger:
     """Defangs exactly the given indicators wherever they occur in a text.
 
@@ -114,15 +127,22 @@ class ProseDefanger:
     """
 
     def __init__(self, indicators: Iterable[tuple[str, str]]) -> None:
+        # The kinds by the key every match shares with its value: the pattern
+        # is case-blind for any alphabet, which ``lower`` alone is not.
         self._kinds: dict[str, str] = {}
+        spellings: dict[str, None] = {}
         for value, kind in indicators:
             written = str(value or "").strip()
             if written and defang(written, kind) != written:
-                self._kinds.setdefault(written.lower(), kind)
+                for spelling in _dotted_spellings(written):
+                    spellings[spelling] = None
+                    self._kinds.setdefault(case_key(spelling), kind)
         self._pattern: re.Pattern[str] | None = None
-        if self._kinds:
+        if spellings:
+            # Each value as it was written: a text matches itself, which its
+            # lower-cased form does not for every letter.
             alternatives = "|".join(
-                re.escape(value) for value in sorted(self._kinds, key=len, reverse=True)
+                re.escape(value) for value in sorted(spellings, key=len, reverse=True)
             )
             self._pattern = re.compile(
                 rf"(?<![A-Za-z0-9_.@-])(?:{alternatives})(?![A-Za-z0-9_-]|\.[A-Za-z0-9])",
@@ -133,7 +153,7 @@ class ProseDefanger:
         if not text or self._pattern is None:
             return text
         written = self._pattern.sub(
-            lambda m: defang(m.group(0), self._kinds[m.group(0).lower()]), text
+            lambda m: defang(m.group(0), self._kinds.get(case_key(m.group(0)), "url")), text
         )
         # A host defanged inside a URL the index does not hold would otherwise
         # leave the URL's scheme live in front of it.
@@ -142,10 +162,46 @@ class ProseDefanger:
 
 def _renamed_scheme(match: re.Match[str]) -> str:
     scheme = match.group("scheme")
-    written = _SCHEMES[scheme.lower()]
+    written = _SCHEMES.get(case_key(scheme), "hxxp")
     return (written.upper() if scheme.isupper() else written) + "://"
 
 
 def defang_text(text: str, indicators: Iterable[tuple[str, str]]) -> str:
     """``text`` with exactly the given indicators defanged; see :class:`ProseDefanger`."""
     return ProseDefanger(indicators)(text)
+
+
+# What :func:`inert_text` rewrites: a dot (an ideographic or full-width one too,
+# which a browser reads as one) with text after it, a mailbox's ``@``, the colon
+# of a scheme, the colons of an address, the ``&`` that opens a character
+# reference and the ``]`` a link's target follows, on the spot or after the
+# colon of a reference's definition, whatever that target is; each already
+# bracketed form first, which stays as it is where no target follows it (the
+# colon and digits after ``[:]`` are the rest of an address).
+_ANY_LIVE_MARK_RE = re.compile(
+    r"\[(?:\.|@|://)\](?![(:])|\[:\](?!\(|:(?![0-9A-Fa-f:]++(?![^\W_])))"
+    r"|[.\u3002\uff0e\uff61](?=\S)|@|:(?=//)|(?<=[0-9A-Fa-f:]):(?=[0-9A-Fa-f:])"
+    r"|&(?=[#A-Za-z])|\](?=[(:])"
+)
+_INERT_DOTS = frozenset(".\u3002\uff0e\uff61")
+
+
+def _inert_mark(match: re.Match[str]) -> str:
+    mark = match.group(0)
+    if len(mark) > 1:
+        return mark
+    if mark == "&":
+        return "&amp;"
+    if mark == "]":
+        return "] "
+    return "[.]" if mark in _INERT_DOTS else f"[{mark}]"
+
+
+def inert_text(text: str) -> str:
+    """``text`` with every mark a viewer could make an address of bracketed, whatever it is in.
+
+    The strict rule, for where the reading by kind could not be made: it knows
+    no indicator, looks nothing up and spares nothing, so a version number, a
+    time or a file name is bracketed too. Linear in the text.
+    """
+    return _ANY_LIVE_MARK_RE.sub(_inert_mark, text)

@@ -56,6 +56,7 @@ from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
 from malspark.core.config import AGENT_KEY_PATTERN
+from malspark.core.text_case import case_key
 
 # A ledger id as the evidence ledger writes it.
 _ENTRY_ID = re.compile(r"\bev_\d+\b")
@@ -294,7 +295,7 @@ _SIDE_BREAK = re.compile(
 
 def _count_value(written: str) -> int:
     """A count as written: digits, or a number word."""
-    return int(written) if written.isdecimal() else _NUMBER_WORDS[written.lower()]
+    return int(written) if written.isdecimal() else _NUMBER_WORDS[case_key(written)]
 
 
 # The words of a key's name ("rule_count", "hitCount"), and the ones that only

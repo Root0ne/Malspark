@@ -16,6 +16,7 @@ import re
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from concurrent.futures import CancelledError as FutureCancelled
 from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
@@ -52,6 +53,7 @@ from malspark.agents.run_evidence_corpus import (
 from malspark.analysis.corroboration import corroborated, corroboration_row
 from malspark.analysis.run_environment import environment_record
 from malspark.analysis.run_summary import RunSummaryBuilder, summary_counts_line, tool_asks_of
+from malspark.core.cancellation import current as current_job
 from malspark.core.config import BUILTIN_AGENTS, JUDGE_AGENT_KEY, MEDIATOR_AGENT_NAME, PROMPT_ROLES
 from malspark.core.container import ServiceContainer
 from malspark.core.declared_reading import kinds_declared_by
@@ -134,6 +136,7 @@ from malspark.pipeline.events import (
     emit,
     emit_agent_message,
     emit_stage_ended_at_cap,
+    masked_failure,
     summarize_claims,
 )
 from malspark.pipeline.evidence_summary import collect as collect_technique_sources
@@ -841,6 +844,51 @@ def _what_the_run_saw(container: Any, ledger: Any) -> tuple[list[str], CorpusSta
         missing_tools=tuple(sorted({str(getattr(e, "tool", "") or "") for e in blanked} - {""})),
     )
     return [e.output for e in entries if e.output], both_searched(corpus_state, stored)
+
+
+# Why a grounding corpus is partial where a step of building it failed, and the
+# words that tell such a reason from the corpus's own.
+CORPUS_NOT_READ_MARK = "were not read for grounding"
+CORPUS_NOT_READ = "{what} " + CORPUS_NOT_READ_MARK + " ({error})"
+
+
+def _grounding_evidence(
+    container: Any, ledger: Any, sandbox_report: Any
+) -> tuple[list[str], CorpusState, set[str]]:
+    """What the verdict's grounding searches: the tool answers, how whole they are, the tokens.
+
+    Best-effort: a step that fails leaves what the other gave and makes the
+    state partial, with the failure's class as the reason, so an absence is a
+    note and the run's degradation reasons say why (``partial_grounding_reason``).
+    """
+    seen: list[str] = []
+    corpus_state = NO_CORPUS
+    tokens: set[str] = set()
+    try:
+        seen, corpus_state = _what_the_run_saw(container, ledger)
+    except Exception as exc:  # noqa: BLE001 — never the verdict's price
+        logger.warning("The run's tool answers were not read for grounding.", exc_info=True)
+        why = CORPUS_NOT_READ.format(what="the run's tool answers", error=type(exc).__name__)
+        corpus_state = replace(NO_CORPUS, why=why)
+    try:
+        from malspark.agents.judge_postprocess import build_evidence_corpus
+
+        # Interesting strings come from a partial MalwareReport build later in
+        # the pipeline, so this reads the raw sandbox report. The run's own
+        # answers travel beside the token corpus rather than inside it: added
+        # as set elements they were copied once more, and joined into one
+        # string to be searched a third time.
+        tokens = build_evidence_corpus(
+            interesting_strings=None,
+            sandbox_report=sandbox_report if isinstance(sandbox_report, dict) else None,
+        )
+    except Exception as exc:  # noqa: BLE001 — never the verdict's price
+        logger.warning("The sandbox report was not read for grounding.", exc_info=True)
+        why = CORPUS_NOT_READ.format(what="the sandbox report's values", error=type(exc).__name__)
+        corpus_state = replace(
+            corpus_state, complete=False, why="; ".join(filter(None, (corpus_state.why, why)))
+        )
+    return seen, corpus_state, tokens
 
 
 def _report_entry_texts(container: Any, ledger: Any) -> Any:
@@ -4272,6 +4320,23 @@ def informational_reasons_in_force(isr_reports: Mapping[str, Any]) -> list[str]:
     return out
 
 
+def informational_reasons(isr_reports: Mapping[str, Any], reasons: Iterable[Any]) -> list[str]:
+    """Which of a run's recorded ``reasons`` are notes rather than a degraded run.
+
+    The answers' own (:func:`informational_reasons_in_force`), and those told
+    by their sentence: web requests whose address could not be read, further
+    detonations not carried out, and how the report's text was written. One
+    rule for the judge and for a stored run decided again. Raises what reading
+    the answers raises, so no caller takes a note for a loss unawares.
+    """
+    from malspark.pipeline.detonations import is_further_detonation_reason
+    from malspark.pipeline.sandbox_status import is_unread_addresses_reason
+
+    out = informational_reasons_in_force(isr_reports)
+    told = (is_unread_addresses_reason, is_further_detonation_reason, _is_writing_note)
+    return list(dict.fromkeys([*out, *(str(r) for r in reasons if any(is_(r) for is_ in told))]))
+
+
 def label_of(container: ServiceContainer, key: str) -> str:
     """The label an operator gave this agent, or its key. Never raises."""
     try:
@@ -4641,6 +4706,32 @@ def make_stage_agent_node(
 
         bound_agent: Any = None
 
+        def _not_answered(stopped: SpendCeilingStop) -> dict[str, Any]:
+            """The update of an analyst whose call the operator's spend ceiling did not admit.
+
+            Not a failed analyst: the stage says so, and the run's degradation
+            reason is the ceiling's own.
+            """
+            logger.warning("%s: not answered: %s.", agent_name, stopped)
+            _promoted = promoted_asks(agent)
+            return _closing(
+                {
+                    "reports": {
+                        agent_name: "",
+                        **{key: answer.to_text_summary() for key, answer in _promoted.items()},
+                    },
+                    "isr_reports": {agent_name: _empty_isr(agent_name), **_promoted},
+                    **_evidence_update(),
+                    **stage_record(
+                        stage,
+                        ran=True,
+                        agents=(agent_name,),
+                        agent_reasons={agent_name: f"not answered: {stopped}"},
+                        duration_ms=_elapsed_ms(),
+                    ),
+                }
+            )
+
         def _evidence_update() -> dict[str, Any]:
             """This agent's calls, drained, in the shape the state expects.
 
@@ -4956,28 +5047,7 @@ def make_stage_agent_node(
         except (AnalystError, LLMError, SpendCeilingStop) as e:
             stopped = _spend_stop_of(e)
             if stopped is not None:
-                # A call the operator's spend ceiling did not admit: not a failed
-                # analyst. The stage says so, and the run's degradation reason is
-                # the ceiling's own.
-                logger.warning("%s: not answered: %s.", agent_name, stopped)
-                _promoted = promoted_asks(agent)
-                return _closing(
-                    {
-                        "reports": {
-                            agent_name: "",
-                            **{key: answer.to_text_summary() for key, answer in _promoted.items()},
-                        },
-                        "isr_reports": {agent_name: _empty_isr(agent_name), **_promoted},
-                        **_evidence_update(),
-                        **stage_record(
-                            stage,
-                            ran=True,
-                            agents=(agent_name,),
-                            agent_reasons={agent_name: f"not answered: {stopped}"},
-                            duration_ms=_elapsed_ms(),
-                        ),
-                    }
-                )
+                return _not_answered(stopped)
             # Structured error event so Loki/Promtail
             # can aggregate ``event_type=analyst_error`` instead of regex-
             # scanning free-text. ``sample_hash`` is short-fingerprinted so
@@ -5021,7 +5091,13 @@ def make_stage_agent_node(
                     ),
                 }
             )
-        except (ValueError, RuntimeError) as e:
+        except Exception as e:  # noqa: BLE001 — one analyst never ends the run
+            if isinstance(e, FutureCancelled) and (job := current_job()) is not None:
+                # A cancelled job ends here; a call that cancelled itself is a crash.
+                job.check(f"while {agent_name} was analysing")
+            if (stopped := _spend_stop_of(e)) is not None:
+                # An error raised while the ceiling's refusal was being handled.
+                return _not_answered(stopped)
             logger.exception(
                 "%s analysis crashed with %s.",
                 agent_name,
@@ -5058,7 +5134,7 @@ def make_stage_agent_node(
                     **stage_record(
                         stage,
                         ran=True,
-                        reason=f"{agent_name} crashed",
+                        reason=f"{agent_name} crashed ({masked_failure(e)})",
                         agents=(agent_name,),
                         duration_ms=_elapsed_ms(),
                     ),
@@ -7372,25 +7448,9 @@ def make_judge_node(
             # the job; the stored entries are the fallback for a run whose
             # corpus is gone, and a fallback that had to read a blanked entry
             # says so.
-            evidence_corpus: set[str] = set()
-            corpus_state = NO_CORPUS
-            try:
-                from malspark.agents.judge_postprocess import build_evidence_corpus
-
-                # Best-effort — interesting strings come from a partial
-                # MalwareReport build later in the pipeline, so we pull
-                # from the raw sandbox report and what the run's tools said.
-                sandbox_report = state.get("sandbox_report") or {}
-                seen, corpus_state = _what_the_run_saw(container, _ledger)
-                # The run's own answers travel beside the token corpus rather
-                # than inside it: added as set elements they were copied once
-                # more, and joined into one string to be searched a third time.
-                evidence_corpus = build_evidence_corpus(
-                    interesting_strings=None,
-                    sandbox_report=sandbox_report if isinstance(sandbox_report, dict) else None,
-                )
-            except Exception as exc:  # noqa: BLE001
-                logger.debug("Evidence corpus build skipped: %s", exc)
+            seen, corpus_state, evidence_corpus = _grounding_evidence(
+                container, _ledger, state.get("sandbox_report")
+            )
 
             # A shortened answer is the one the model read — the shortener
             # hands one string to the model and to the ledger — so nothing
@@ -7571,24 +7631,35 @@ def make_judge_node(
                 _degradation_reasons.append(_launch)
             # A launcher run whose launcher could not be told from the sample,
             # in the job's own detonation or in a further one.
-            from malspark.pipeline.sandbox_status import launcher_attribution_reason
+            from malspark.pipeline.sandbox_status import (
+                launcher_attribution_reason,
+                unread_addresses_reason,
+            )
 
-            for _name, _report in [
+            _sandbox_reports = [
                 ("", state.get("sandbox_report")),
                 *((r.name, r.report) for r in getattr(container, "detonations", [])[1:]),
-            ]:
+            ]
+            for _name, _report in _sandbox_reports:
                 _attribution = launcher_attribution_reason(_report)
                 if _attribution:
                     _attribution = f"detonation {_name}: {_attribution}" if _name else _attribution
                     if _attribution not in _degradation_reasons:
                         _degradation_reasons.append(_attribution)
+            # Web requests the sandbox recorded under an address no reader can
+            # take apart: a limitation, never a tentative verdict.
+            for _name, _report in _sandbox_reports:
+                _unread = unread_addresses_reason(_report)
+                if _unread:
+                    _unread = f"detonation {_name}: {_unread}" if _name else _unread
+                    if _unread not in _degradation_reasons:
+                        _degradation_reasons.append(_unread)
             # Further detonations agents asked for that were not carried out:
             # limitations, never a tentative verdict (``pipeline.detonations``).
             from malspark.pipeline.detonations import further_detonation_reasons
 
-            _detonation_notes = further_detonation_reasons(container)
             _degradation_reasons.extend(
-                r for r in _detonation_notes if r not in _degradation_reasons
+                r for r in further_detonation_reasons(container) if r not in _degradation_reasons
             )
             # A container we accept but cannot open. A .docm reaches here
             # legitimately — macro documents are among the commonest Windows
@@ -7695,7 +7766,8 @@ def make_judge_node(
             # Only when there was something to ground against: a run whose
             # ledger is empty grounded nothing, and saying its corpus was
             # partial would be a reason about a check that never ran.
-            if _ledger or corpus_state.missing_answers:
+            # A step that failed is said whatever the ledger holds.
+            if _ledger or corpus_state.missing_answers or CORPUS_NOT_READ_MARK in corpus_state.why:
                 _corpus_note = partial_grounding_reason(corpus_state)
                 if _corpus_note:
                     _degradation_reasons.append(_corpus_note)
@@ -7741,10 +7813,9 @@ def make_judge_node(
                     failures=_sample_facts.failures,
                     without_reads=container.server_without_reads(),
                 )
-            _informational: list[str] = []
+            _informational = informational_reasons({}, _degradation_reasons)
             with suppress(Exception):
-                _informational = informational_reasons_in_force(isr_reports)
-            _informational.extend(r for r in _detonation_notes if r not in _informational)
+                _informational = informational_reasons(isr_reports, _degradation_reasons)
             _degraded_mode = run_is_degraded(
                 _degradation_reasons, informational=_informational, facts=_sample_facts
             )
@@ -8346,6 +8417,64 @@ def hold_the_report_in_progress(container: Any, report: Any) -> None:
         logger.debug("report_node: the report in progress was not held (%s).", exc)
 
 
+# How the sentences of :func:`_written_report` open.
+_WRITING_NOTE_RE = re.compile(
+    r"The addresses in \d+ section\(s\) of the Markdown report could not be told "
+    r"|The Markdown report could not be rendered \("
+)
+
+
+def _is_writing_note(reason: Any) -> bool:
+    """Whether ``reason`` says how the report's text was written: nothing the verdict rests on."""
+    return _WRITING_NOTE_RE.match(str(reason or "")) is not None
+
+
+def _written_report(report: Any) -> tuple[str, list[str]]:
+    """The report's Markdown, whatever a value in it does to the writing of it, and what to say.
+
+    A section whose addresses cannot be made inert by their kind is written by
+    the strict rule (``MarkdownRenderer``); a report that cannot be rendered at
+    all is written as the plain page (``renderers.plain``). Either is recorded
+    among the reasons of the report and of its run summary, by the failure's
+    class, and returned for the run's own channels.
+    """
+    from malspark.reporting.renderers import MarkdownRenderer
+    from malspark.reporting.renderers.plain import plain_report
+
+    renderer = MarkdownRenderer()
+    said = ""
+    try:
+        markdown = renderer.render(report)
+        if renderer.strict_sections:
+            said = (
+                f"The addresses in {renderer.strict_sections} section(s) of the Markdown report "
+                "could not be told from the text around them; those sections are written with "
+                "every dot, colon and at sign an address could hold bracketed."
+            )
+    except Exception as exc:  # noqa: BLE001 — the last step never costs the run its report
+        logger.exception("report_node: the Markdown report is written as the plain page.")
+        markdown = plain_report(report, exc)
+        said = (
+            f"The Markdown report could not be rendered ({type(exc).__name__}) and is written "
+            "as a plain page of its main facts; the JSON report holds every section."
+        )
+    if not said:
+        return markdown, []
+    report.degradation_reasons = with_reasons(report.degradation_reasons, [said])
+    if report.run_summary:
+        report.run_summary = _summary_with_reasons(report.run_summary, [said])
+    _limitations_as_recorded(report)
+    return markdown, [said]
+
+
+def _summary_with_reasons(summary: Mapping[str, Any], added: Sequence[str]) -> dict[str, Any]:
+    """``summary`` with ``added`` among its degradation reasons, its degraded flag as it was."""
+    return {
+        **summary,
+        "degradation_reasons": with_reasons(summary.get("degradation_reasons"), added),
+    }
+
+
 def make_report_node(
     container: ServiceContainer,
     *,
@@ -8387,7 +8516,7 @@ def make_report_node(
                 announce_started(container, stage)
 
         from malspark.reporting.builder import MalwareReportBuilder
-        from malspark.reporting.renderers import ExtendedSTIXRenderer, MarkdownRenderer
+        from malspark.reporting.renderers import ExtendedSTIXRenderer
         from malspark.reporting.renderers.stix_renderer import relabelled
         from malspark.schemas.stix_models import Bundle
 
@@ -9315,7 +9444,7 @@ def make_report_node(
         # published" over four published techniques, carried no section
         # naming the twenty it did not publish, and gave the judge stage's
         # clock as the run's.
-        markdown = MarkdownRenderer().render(report)
+        markdown, _writing_notes = _written_report(report)
 
         logger.info(
             "report_node: built MalwareReport (verdict=%s, severity=%s, "
@@ -9347,12 +9476,21 @@ def make_report_node(
         # skipped the RunSummaryBuilder and the column is legitimately null.
         if _state_summary:
             result["run_summary"] = {**(state.get("run_summary") or {}), **_state_summary}
+        if _writing_notes and (state.get("run_summary") or _state_summary):
+            result["run_summary"] = _summary_with_reasons(
+                result.get("run_summary") or state.get("run_summary") or {}, _writing_notes
+            )
         if _static_summary:
             # The state's own flag and reasons, its own first, on the channels
             # the judge node writes them to, for every reader after this node.
             result["degraded_mode"] = True
             result["degradation_reasons"] = with_reasons(
                 state.get("degradation_reasons"), _static_reasons
+            )
+        if _writing_notes:
+            # A limitation of the text alone: the degraded flag stays as it is.
+            result["degradation_reasons"] = with_reasons(
+                result.get("degradation_reasons", state.get("degradation_reasons")), _writing_notes
             )
         if own:
             result["stage_results"] = own

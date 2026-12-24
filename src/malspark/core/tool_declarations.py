@@ -71,7 +71,7 @@ import posixpath
 import re
 import shutil
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from functools import lru_cache, partial
 from pathlib import Path
@@ -946,6 +946,38 @@ class TechniqueField(BaseModel):
         return _word(value, "technique format")
 
 
+# A whole number written with one kind of separator between its groups of digits.
+# No grouped number starts with a zero ("0,500" is a fraction), and one dot is
+# read as a decimal point, so dots separate groups only where there are two.
+_GROUPED_DIGITS_RE = re.compile(
+    r"[1-9][0-9]{0,2}(?:(?P<mark>[,'_ \u00a0\u2009\u202f\u2019])[0-9]{3}(?:(?P=mark)[0-9]{3})*"
+    r"|(?:\.[0-9]{3}){2,})"
+)
+
+
+def _written_count(text: str, name: str) -> int | None:
+    """The count a text pattern's group ``name`` captured, its grouping separators left out.
+
+    ``None``, logged as a warning, for a text that is no whole number in plain
+    digits (a fraction, a sign, a word): a count that cannot be read is not
+    given, never zero and never a guess.
+    """
+    written = text.strip()
+    if _GROUPED_DIGITS_RE.fullmatch(written):
+        written = re.sub(r"[^0-9]", "", written)
+    if written.isdecimal():
+        with suppress(ValueError):  # more digits than a number is read from
+            return int(written)
+    from malspark.core.logger import logger
+
+    logger.warning(
+        "A reputation answer's %s count is no number (%r); it is read as not given.",
+        name,
+        text[:40],
+    )
+    return None
+
+
 class ReputationFacts(BaseModel):
     """Where a reputation answer holds its counts, labels, dates and link.
 
@@ -1013,18 +1045,22 @@ class ReputationFacts(BaseModel):
         """``(malicious, total, suspicious)`` from the first text pattern that finds them.
 
         ``None`` when no pattern finds a match; a group a pattern does not
-        have, or one that took part in no match, gives ``None``.
+        have, one that took part in no match, or one whose text is no number
+        (:func:`_written_count`) gives ``None``.
         """
         for pattern in self.text_patterns:
             found = search_pattern(pattern, text)
             if found is not None and found.group("malicious") is not None:
+                malicious = _written_count(found.group("malicious"), "malicious")
+                if malicious is None:
+                    continue
                 groups = compile_pattern(pattern).groupindex
 
                 def _group(name: str, held: Any = found, named: Any = groups) -> int | None:
                     value = held.group(name) if name in named else None
-                    return int(value) if value else None
+                    return _written_count(value, name) if value else None
 
-                return int(found.group("malicious")), _group("total"), _group("suspicious")
+                return malicious, _group("total"), _group("suspicious")
         return None
 
 
