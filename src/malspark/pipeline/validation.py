@@ -34,7 +34,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from functools import cache, cached_property, lru_cache, partial, wraps
-from typing import Annotated, Any, Union, get_args, get_origin
+from typing import Annotated, Any, NamedTuple, Union, get_args, get_origin
 
 from pydantic import ValidationError
 
@@ -47,7 +47,14 @@ from malspark.agents.tool_fence import quoted_value
 # re-exported here, where every reader of a run's validation looks for them.
 from malspark.analysis.corroboration import corroboration_row as corroboration_row
 from malspark.analysis.corroboration import corroboration_sources as corroboration_sources
-from malspark.analysis.sandbox_sections import ItemIndex, cited_item_ids, is_item_id, item_ids_in
+from malspark.analysis.sandbox_sections import (
+    ItemIndex,
+    cited_item_ids,
+    is_item_id,
+    item_ids_in,
+    qualified,
+    split_qualifier,
+)
 from malspark.analysis.stated_absence import NONE_CITED, NOT_IN_LABEL, absences_of, ids_as_line
 from malspark.analysis.technique_ids import (
     ID_BODY,
@@ -580,11 +587,12 @@ def technique_facts_note(violations: Sequence[Violation], claims: Iterable[Any],
 # or one the run never recorded.
 UNGROUNDED_TECHNIQUE_CODE = "isr.ungrounded_technique"
 
-# A claim's EVIDENCE line names an entry id the job never issued: past the
-# count of the job's evidence counter, which issues every agent's ids. An id
-# another agent's call took is the job's and is not asked about. A technique
-# claim whose line names only such ids is asked the ungrounded-technique
-# question, which then says so, instead of a second one.
+# A claim's EVIDENCE line or sentence names an entry id the job never issued:
+# past the count of the job's evidence counter, which issues every agent's ids;
+# or a sandbox item id a report known to the check does not hold. An id another
+# agent's call took is the job's and is not asked about. A technique claim whose
+# line names no other entry id is asked the ungrounded-technique question, which
+# then says so, instead of a second one.
 UNISSUED_EVIDENCE_CODE = "isr.unissued_evidence"
 
 # A check that raised on an answer. Its findings are missing from the run, and
@@ -803,16 +811,81 @@ def unissued_sentence(ids: Sequence[str], issued: int) -> str:
     return f"{named}, which this run never issued ({span})"
 
 
-def unissued_evidence_violation(ids: Sequence[str], issued: int, *, path: str) -> Violation:
-    """The question for a claim block whose EVIDENCE line names ids the job never issued."""
+class _NeverIssued(NamedTuple):
+    """The ids one claim block writes that the run never issued, each named once.
+
+    ``line`` and ``sentence`` hold entry ids, of the EVIDENCE line and of the claim
+    sentence alone; ``items`` the sandbox item ids of both, and ``later`` the ids
+    under which a later detonation holds an item one of them names without its
+    detonation. ``issued`` is the job's count.
+    """
+
+    line: list[str]
+    sentence: list[str]
+    items: list[str]
+    later: list[str]
+    issued: int
+
+    def said(self) -> str:
+        """Where the block writes its entry ids, and that the run never issued them."""
+        places = (("EVIDENCE", self.line), ("The claim sentence", self.sentence))
+        return " ".join(
+            f"{place} names {unissued_sentence(ids, self.issued)}." for place, ids in places if ids
+        )
+
+
+def _items_not_held(claim: Any, items: ItemIndex | None) -> list[str]:
+    """The sandbox item ids a claim cites that the report they name an item of does not hold.
+
+    Those of its EVIDENCE line, then those its sentence cites in brackets. An
+    item of a report this check does not have is not judged.
+    """
+    if items is None:
+        return []
+    cited = [*_cited_items(claim), *cited_item_ids(str(getattr(claim, "claim", "") or ""))]
+    out: list[str] = []
+    for item in dict.fromkeys(cited):
+        detonation, _rest = split_qualifier(item)
+        report = items.later.get(detonation) if detonation else items
+        if report is not None and any(report.counts.values()) and not items.known(item):
+            out.append(item)
+    return out
+
+
+def _never_issued(claim: Any, issued: int | None, items: ItemIndex | None) -> _NeverIssued:
+    """What ``claim`` writes that the run never issued; no entry id without a count."""
+    unheld = _items_not_held(claim, items)
+    later = [
+        qualified(name, item)
+        for item in unheld
+        for name, report in (items.later.items() if items is not None else ())
+        if not split_qualifier(item)[0] and report.known(item)
+    ]
+    if issued is None:
+        return _NeverIssued([], [], unheld, later, 0)
+    line = unissued_ids(entry_ids_written(str(getattr(claim, "evidence_ref", "") or "")), issued)
+    sentence = unissued_ids(entry_ids_written(str(getattr(claim, "claim", "") or "")), issued)
+    return _NeverIssued(line, [i for i in sentence if i not in line], unheld, later, issued)
+
+
+def unissued_evidence_violation(never: _NeverIssued, *, path: str) -> Violation:
+    """The question for a claim block that names ids the run never issued."""
+    said = [never.said()] if never.line or never.sentence else []
+    if never.items:
+        said.append(
+            f"The claim cites {_named_ids(never.items)}; this run's sandbox reports hold no "
+            "item so named."
+        )
+        if never.later:
+            said.append(
+                "An item of a later detonation is written with its name: "
+                f"{_named_ids(never.later)}."
+            )
     return Violation(
         code=UNISSUED_EVIDENCE_CODE,
-        message=(
-            f"EVIDENCE names {unissued_sentence(ids, issued)}. Cite the entry the claim was "
-            "read from, or remove the id."
-        ),
+        message=f"{' '.join(said)} Cite the entry the claim was read from, or remove the id.",
         path=path,
-        subject=str(ids[0]) if ids else "",
+        subject=str([*never.line, *never.sentence, *never.items][0]),
     )
 
 
@@ -1447,11 +1520,13 @@ def validate_isr(
     because it has nothing it could cite.
 
     ``issued`` is how many entry ids the job's evidence counter has issued, to
-    every agent of the job. Each id a claim block's EVIDENCE line names past
-    that count is ``isr.unissued_evidence``, asked once per block; an id
-    another agent's call took is within it. A technique claim whose line names
-    only such ids is asked the ungrounded-technique question, which says so,
-    instead. ``None`` (no counter) asks nothing about it.
+    every agent of the job. Each id a claim block names past that count, on its
+    EVIDENCE line or in its sentence, is ``isr.unissued_evidence``, asked once
+    per block; an id another agent's call took is within it. So is a sandbox
+    item id the report it names an item of does not hold, where ``items`` knows
+    that report. A technique claim whose line names no other entry id is asked
+    the ungrounded-technique question, which says so, instead. ``None`` (no
+    counter) asks nothing about entry ids.
 
     ``sample`` carries the routed ``platform`` and ``file_type``; a known
     technique whose catalogue domain or platforms cannot apply to them is
@@ -1477,9 +1552,9 @@ def validate_isr(
     # several ids is one claim per id, and the analyst wrote one block.
     blocks = claim_block_indexes(claims)
     block_sizes = {block: blocks.count(block) for block in set(blocks)}
-    # The ids the current block's EVIDENCE line names that the job never
-    # issued, and whether its ungrounded-technique question says so.
-    never: list[str] = []
+    # The ids the current block names that the run never issued, and whether
+    # its ungrounded-technique question names the entry ids among them.
+    never = _NeverIssued([], [], [], [], 0)
     folded = False
 
     for index, claim in enumerate(claims):
@@ -1522,24 +1597,23 @@ def validate_isr(
                 )
             )
         if first_of_block:
-            written = entry_ids_written(evidence)
-            never = unissued_ids(written, issued) if issued is not None else []
-            # A line naming only ids the job never issued is said once, in the
-            # ungrounded-technique question, when that question is asked of
-            # any claim of the block.
-            folded = (
-                bool(never)
-                and len(never) == len(written)
-                and any(
-                    _ungrounded(other, citable, cited_by_findings, known, items)
-                    for other, at in zip(claims, blocks, strict=True)
-                    if at == block
-                )
+            never = _never_issued(claim, issued, items)
+            ungrounded = any((never.line, never.sentence, never.items)) and any(
+                _ungrounded(other, citable, cited_by_findings, known, items)
+                for other, at in zip(claims, blocks, strict=True)
+                if at == block
             )
-            if never and not folded:
-                violations.append(
-                    unissued_evidence_violation(never, int(issued or 0), path=block_path)
-                )
+            # Said once, in the ungrounded-technique question, when that
+            # question is asked of any claim of the block: the item ids, and
+            # the entry ids where the line names no issued one.
+            folded = ungrounded and len(never.line) == len(entry_ids_written(evidence))
+            left = never._replace(
+                line=[] if folded else never.line,
+                sentence=[] if folded else never.sentence,
+                items=[] if ungrounded else never.items,
+            )
+            if left.line or left.sentence or left.items:
+                violations.append(unissued_evidence_violation(left, path=block_path))
         if claim_sentences and first_of_block and attck is not None:
             carried = {
                 str(getattr(other, "technique_id", "") or "").strip().upper()
@@ -1571,13 +1645,14 @@ def validate_isr(
                 if has_items
                 else []
             )
+            unheld = list(dict.fromkeys([*unheld, *never.items]))
             said = (
                 " " + " ".join(ITEM_NOT_IN_RUN.format(item=safe_finding_value(i)) for i in unheld)
                 if unheld
                 else ""
             )
-            if folded:
-                said += f" EVIDENCE names {unissued_sentence(never, int(issued or 0))}."
+            if folded and (never.line or never.sentence):
+                said += f" {never.said()}"
             violations.append(
                 Violation(
                     code=UNGROUNDED_TECHNIQUE_CODE,

@@ -15,13 +15,18 @@ Two producers use it:
 * **Analysts** (`agents/base_agent.py`) — `validate_isr` reports a technique id
   the ATT&CK catalogue does not have (with up to three suggestions from
   `tools.knowledge.resolve_technique`), a confidence outside `[0, 1]`, and a
-  claim citing no evidence. Every id on a claim's EVIDENCE line has to be one
-  the job issued: the job's evidence counter issues `ev_0001` up to its count
-  to every agent, and an id past that count is `isr.unissued_evidence`, asked
-  once per claim block. An id another analyst's call took is the job's and is
-  not asked about; item ids and ids the claim sentence names outside the line
-  are not read. A technique claim whose line names only such ids is asked
+  claim citing no evidence. Every entry id a claim writes, on its EVIDENCE line
+  or in its sentence, has to be one the job issued: the job's evidence counter
+  issues `ev_0001` up to its count to every agent, and an id past that count is
+  `isr.unissued_evidence`, asked once per claim block. An id another analyst's
+  call took is the job's and is not asked about. A sandbox item id, on the line
+  or in brackets in the sentence, is asked about in the same question where the
+  sandbox report it names an item of does not hold it, and where a later
+  detonation holds that item the question names its id there (`d2/proc:84`); an
+  item of a report the check does not have is not. An id in the sentence is asked about and is still
+  no citation. A technique claim whose line names no other entry id is asked
   `isr.ungrounded_technique`, which says so, instead of a second question. The
+  ids in a findings block and in an open question are not checked this way. The
   replay of a stored run reads the count off the run's whole ledger. A
   technique id the claim's sentence names beside its TECHNIQUE line is asked
   the catalogue's two questions the line's ids are asked, whether the
