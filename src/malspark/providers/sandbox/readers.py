@@ -32,7 +32,12 @@ from malspark.core.report_formats import (
     effective_formats,
     format_named,
 )
-from malspark.schemas.sandbox_document import CALLS_NOT_COUNTED_KEY, FIXTURE_KEY, SYNTHETIC_KEY
+from malspark.schemas.sandbox_document import (
+    CALLS_NOT_COUNTED_KEY,
+    CHANNELS_READ_IN_PART_KEY,
+    FIXTURE_KEY,
+    SYNTHETIC_KEY,
+)
 from malspark.schemas.sandbox_report import (
     CAPE_RENAMES,
     TASK_SIGNATURES_CHANNEL,
@@ -757,7 +762,7 @@ class MappedReportReader(ReportReader):
     """Any sandbox's JSON, read through the operator's JSONPath mapping (``sandbox.rest``)."""
 
     id = "generic"
-    platform_marks = frozenset({CALLS_NOT_COUNTED_KEY})
+    platform_marks = frozenset({CALLS_NOT_COUNTED_KEY, CHANNELS_READ_IN_PART_KEY})
     sniffs = False
     reads_mapping = True
     # The mapping's ``field_names`` declare where a signature states its

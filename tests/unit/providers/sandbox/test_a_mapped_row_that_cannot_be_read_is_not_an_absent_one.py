@@ -15,7 +15,16 @@ import pytest
 from malspark.core.config import RestMappingConfig
 from malspark.pipeline.nodes import artefact_fetch_reasons
 from malspark.providers.sandbox.rest_mapping import MappingResult, apply_mapping, compile_mapping
-from malspark.providers.sandbox_tools import sandbox_api_calls
+from malspark.providers.sandbox_tools import (
+    sandbox_api_calls,
+    sandbox_dropped_files,
+    sandbox_mutexes,
+    sandbox_network,
+    sandbox_processes,
+    sandbox_registry_ops,
+    sandbox_services_and_tasks,
+    sandbox_signatures,
+)
 from malspark.schemas.sandbox_document import CALLS_NOT_COUNTED_KEY, sandbox_document
 from tests.linear_cost import assert_scales
 
@@ -127,3 +136,41 @@ class TestAChannelWhoseRowsWereAllRefused:
         assert "api_calls" not in result.report.unavailable
         document = sandbox_document(result.report)
         assert "at least" in sandbox_api_calls(document)["counts_statement"]
+
+
+class TestAChannelReadInPartIsSaidInItsOwnView:
+    @pytest.mark.parametrize(
+        ("channel", "good", "view"),
+        [
+            ("processes", {"pid": 4, "name": "a.exe"}, sandbox_processes),
+            ("signatures", {"name": "s"}, sandbox_signatures),
+            ("dns", {"request": "a.example.test"}, sandbox_network),
+            ("tcp", {"dst": "192.0.2.1"}, sandbox_network),
+            ("dropped_files", {"name": "a.txt"}, sandbox_dropped_files),
+            ("registry", "HKCU\\Software\\K", sandbox_registry_ops),
+        ],
+    )
+    def test_the_view_names_how_many_rows_were_not_read(
+        self, channel: str, good: Any, view: Any
+    ) -> None:
+        document = sandbox_document(
+            _mapped({"r": [good, 5, 6]}, **{channel: "$.r[*]"}).report,
+        )
+        said = view(document)["rows_statement"]
+        assert f"2 of 3 `{channel}` rows" in said and "not read" in said
+        whole = sandbox_document(_mapped({"r": [good]}, **{channel: "$.r[*]"}).report)
+        assert "rows_statement" not in view(whole)
+
+    @pytest.mark.parametrize(
+        "view",
+        [sandbox_api_calls, sandbox_registry_ops, sandbox_mutexes, sandbox_services_and_tasks],
+    )
+    def test_calls_not_read_are_said_in_every_view_read_out_of_the_calls(self, view: Any) -> None:
+        payload = {"p": [{"pid": 4, "name": "a.exe"}], "c": [{"pid": 4, "api": "X"}, 5]}
+        result = _mapped(payload, processes="$.p[*]", calls="$.c[*]")
+        assert "1 of 2 `calls` rows" in view(sandbox_document(result.report))["rows_statement"]
+
+    def test_a_view_of_another_channel_says_nothing_of_it(self) -> None:
+        payload = {"p": [{"pid": 4, "name": "a.exe"}], "d": [{"request": "a.example.test"}, 5]}
+        document = sandbox_document(_mapped(payload, processes="$.p[*]", dns="$.d[*]").report)
+        assert "rows_statement" not in sandbox_processes(document)

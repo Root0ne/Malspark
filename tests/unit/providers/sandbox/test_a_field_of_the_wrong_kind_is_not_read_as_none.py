@@ -133,6 +133,24 @@ class TestOneFieldOfARow:
         assert "absent" not in answer and "error" not in answer
         if view is sandbox_api_calls:
             assert [row["api"] for row in answer["apis"]] == ["NtCreateMutant"]
+            assert "at least" in answer["counts_statement"]
+        else:
+            assert "1 of 2 processes" in answer["calls_statement"]
+            assert answer["read_in_part"]
+
+    @pytest.mark.parametrize(
+        "view",
+        [sandbox_api_calls, sandbox_registry_ops, sandbox_mutexes, sandbox_services_and_tasks],
+    )
+    def test_calls_that_were_all_read_need_no_word(self, view: Any) -> None:
+        processes = [{"pid": 84, "calls": []}, {"pid": 85}, {"pid": 86, "calls": None}]
+        answer = view({"behavior": {"processes": processes}})
+        assert not {"counts_statement", "calls_statement", "read_in_part"} & set(answer)
+
+    def test_a_flat_list_the_views_read_instead_leaves_nothing_unread(self) -> None:
+        flat = [{"pid": 84, "api": "NtCreateMutant", "arguments": {"MutexName": "m"}}]
+        document = {"behavior": {"processes": [{"pid": 84, "calls": "x"}], "calls": flat}}
+        assert "calls_statement" not in sandbox_mutexes(document)
 
     @pytest.mark.parametrize("value", WRONG)
     def test_a_signature_s_references(self, value: Any) -> None:

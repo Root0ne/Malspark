@@ -41,6 +41,7 @@ from malspark.providers.call_arguments import pick_argument
 from malspark.providers.detonation import selected
 from malspark.schemas.sandbox_document import (
     CALLS_NOT_COUNTED_KEY,
+    CHANNELS_READ_IN_PART_KEY,
     MEMBER_FACT_KEY,
     PROCESS_ID_KEYS,
     pid_of,
@@ -170,6 +171,60 @@ _ABSENT_STATEMENT = (
 def _absent(*parts: str) -> dict[str, Any]:
     """The answer for parts the report does not hold: named absent, with no empty list."""
     return {"absent": list(parts), "statement": _ABSENT_STATEMENT}
+
+
+# What a view says where some rows of its channel, or some processes' calls it
+# is read out of, could not be read.
+_ROWS_NOT_READ = (
+    "{unread} of {total} `{channel}` rows of the report were not read, as they do not hold "
+    "the fields the channel needs."
+)
+_CALLS_NOT_READ = (
+    "The calls of {unread} of {total} processes were not read, as the report holds no list "
+    "of them there: what those processes did is not known, and this is not the same as none."
+)
+
+
+def _rows_not_read(report: dict[str, Any], *channels: str) -> dict[str, Any]:
+    """What an answer adds where its ``channels`` were read in part; nothing where whole."""
+    in_part = report.get(CHANNELS_READ_IN_PART_KEY)
+    if not isinstance(in_part, dict):
+        return {}
+    said = [
+        _ROWS_NOT_READ.format(unread=in_part[name][0], total=in_part[name][1], channel=name)
+        for name in channels
+        if name in in_part
+    ]
+    return {"rows_statement": " ".join(said)} if said else {}
+
+
+def _calls_not_read(
+    report: dict[str, Any], *own: str, normalised_by: Sequence[str] | None = None
+) -> dict[str, Any]:
+    """What a view read out of the calls adds where some of them were not read.
+
+    The channel's own rows (:func:`_rows_not_read`), and the processes whose
+    ``calls`` is no list, where the views read the processes' own lists. The
+    view's ``own`` lists are then named under ``read_in_part`` unless the
+    report holds one of them: what the calls would have added is missing.
+    """
+    out = _rows_not_read(report, *own, "calls")
+    if _list_at(report, "calls"):
+        return out
+    unread, total = _processes_with_no_call_list(report)
+    if not unread:
+        return out
+    out["calls_statement"] = _CALLS_NOT_READ.format(unread=unread, total=total)
+    unavailable, fills = _unavailable(report), _fills(normalised_by)
+    if not any(_held(report, part, unavailable, fills) for part in own):
+        out["read_in_part"] = list(own)
+    return out
+
+
+def _processes_with_no_call_list(report: dict[str, Any]) -> tuple[int, int]:
+    """How many processes hold no list for their calls, and how many are listed."""
+    rows = [proc for proc in _list_at(report, "processes") or [] if isinstance(proc, dict)]
+    return sum(_not_a_list(proc.get("calls")) for proc in rows), len(rows)
 
 
 def _unavailable(report: dict[str, Any]) -> frozenset[str]:
@@ -341,7 +396,12 @@ def sandbox_processes(
         if id(row) in staged:
             row[STAGED_KEY] = True
         rows.append(row)
-    answer: dict[str, Any] = {"processes": rows, "total": len(processes), **meta}
+    answer: dict[str, Any] = {
+        "processes": rows,
+        "total": len(processes),
+        **meta,
+        **_rows_not_read(report, "processes"),
+    }
     count = sum(STAGED_KEY in row for row in rows)
     if count:
         answer = {STAGED_NOTE_KEY: staged_note(count), **answer}
@@ -535,6 +595,7 @@ def sandbox_network(
                     out[f"{key}_next_offset"] = meta["next_offset"]
     if absent:
         out.update(_absent(*absent))
+    out.update(_rows_not_read(report, *NETWORK_VIEW_KINDS))
     return out
 
 
@@ -1208,7 +1269,12 @@ def sandbox_signatures(
             if indicators is not None and indicators.stated(_signature_name(sig)):
                 named[_signature_name(sig)] = None
             rows.append(row)
-    answer: dict[str, Any] = {"signatures": rows, "total": len(signatures), **meta}
+    answer: dict[str, Any] = {
+        "signatures": rows,
+        "total": len(signatures),
+        **meta,
+        **_rows_not_read(report, "signatures"),
+    }
     if indicators is not None and "next_offset" not in meta:
         # A signature only a task report lists has no row: on the page that
         # ends the rows it is announced after them, as the room allows.
@@ -1288,7 +1354,12 @@ def sandbox_dropped_files(
             if isinstance(entry.get(MEMBER_FACT_KEY), dict):
                 row[MEMBER_FACT_KEY] = entry[MEMBER_FACT_KEY]
             rows.append(row)
-    answer: dict[str, Any] = {"dropped": rows, "total": len(dropped), **meta}
+    answer: dict[str, Any] = {
+        "dropped": rows,
+        "total": len(dropped),
+        **_rows_not_read(report, "dropped_files"),
+        **meta,
+    }
     if platform:
         answer["platform_files"] = [
             {
@@ -1577,7 +1648,12 @@ def sandbox_registry_ops(
             made_by = pids.get((key, named, row["operation"]))
             ordered.append({**row, "pids": sorted(made_by)} if made_by else row)
     page, meta = _page(ordered, offset, limit)
-    return {"registry": page, "total": len(ordered), **meta}
+    return {
+        "registry": page,
+        "total": len(ordered),
+        **meta,
+        **_calls_not_read(report, "registry", normalised_by=normalised_by),
+    }
 
 
 # How many of an API's calling processes one row names, in name order.
@@ -1838,8 +1914,12 @@ def sandbox_api_calls(
         answer["left_out_without_pid"] = left_out
     if shared:
         answer["left_out_shared_pids"] = shared
-    if report.get(CALLS_NOT_COUNTED_KEY):
+    unread, _total = _processes_with_no_call_list(report)
+    if report.get(CALLS_NOT_COUNTED_KEY) or unread:
         answer["counts_statement"] = _COUNTS_ARE_A_FLOOR
+    if unread:
+        answer["read_in_part"] = ["calls"]
+    answer.update(_rows_not_read(report, "calls"))
     return answer
 
 
@@ -1894,7 +1974,12 @@ def sandbox_mutexes(
         if name and pid and _created_the_mutex(call):
             pids.setdefault(name, set()).add(pid)
     page, meta = _page(names, offset, limit)
-    answer: dict[str, Any] = {"mutexes": page, "total": len(names), **meta}
+    answer: dict[str, Any] = {
+        "mutexes": page,
+        "total": len(names),
+        **meta,
+        **_calls_not_read(report, "summary.mutexes", normalised_by=normalised_by),
+    }
     # The processes whose calls named each mutex, where the report kept the
     # pid; a name only the summary lists has none.
     by_name = {name: sorted(pids[name]) for name in page if name in pids}
@@ -1949,6 +2034,8 @@ def sandbox_services_and_tasks(
             out[f"{key}_total"] = len(rows)
             if "next_offset" in meta:
                 out[f"{key}_next_offset"] = meta["next_offset"]
+    own = ("summary.created_services", "summary.started_services")
+    out.update(_calls_not_read(report, *own, normalised_by=normalised_by))
     return out
 
 

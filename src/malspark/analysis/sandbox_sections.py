@@ -546,6 +546,12 @@ class Sections:
             elif rows is None:
                 paths = _listed([place_path("calls"), place_path("processes")])
                 section.no = NO_LISTS.format(paths=paths)
+            elif not any(
+                isinstance(row, Mapping) and isinstance(row.get("calls"), list) for row in rows
+            ):
+                # An empty list says a process made no call; no list says nothing.
+                paths = _listed([place_path("calls"), f"{place_path('processes')}[].calls"])
+                section.no = NO_LISTS.format(paths=paths)
             return
         for position, row in enumerate(rows):
             calls = self._list(row.get("calls")) if isinstance(row, Mapping) else None

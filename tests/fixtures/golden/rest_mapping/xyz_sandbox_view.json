@@ -25,6 +25,7 @@
       }
     ],
     "counts_statement": "Each count is at least that many: the report holds API calls that could not be counted under a process.",
+    "rows_statement": "1 of 3 `calls` rows of the report were not read, as they do not hold the fields the channel needs.",
     "total": 2
   },
   "sandbox_dropped_files": {
@@ -41,6 +42,7 @@
   },
   "sandbox_mutexes": {
     "mutexes": [],
+    "rows_statement": "1 of 3 `calls` rows of the report were not read, as they do not hold the fields the channel needs.",
     "total": 0
   },
   "sandbox_network": {
@@ -98,15 +100,18 @@
         "value": null
       }
     ],
+    "rows_statement": "1 of 3 `calls` rows of the report were not read, as they do not hold the fields the channel needs.",
     "total": 1
   },
   "sandbox_services_and_tasks": {
     "commands": [],
+    "rows_statement": "1 of 3 `calls` rows of the report were not read, as they do not hold the fields the channel needs.",
     "services": [],
     "tasks": [],
     "total": 0
   },
   "sandbox_signatures": {
+    "rows_statement": "1 of 2 `signatures` rows of the report were not read, as they do not hold the fields the channel needs.",
     "signatures": [
       {
         "confidence": null,

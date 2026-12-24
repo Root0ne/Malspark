@@ -1098,3 +1098,17 @@ def _triage_report() -> Any:
     return triage_overview_to_sandbox_report(
         overview, provider="triage", source_format="triage", task_reports={"b": task}
     )
+
+
+@pytest.mark.parametrize("held", [{}, {"calls": None}, {"calls": "x"}, {"calls": 5}])
+def test_processes_without_a_call_list_are_no_word_on_the_calls(held: dict[str, Any]) -> None:
+    report = {"behavior": {"processes": [{"pid": 84, "name": "a.exe", **held}]}}
+    row = ss.section_index(report)["sections"]["api_calls"]
+    assert row["no"].startswith("no: the report holds none of ")
+    assert "items" not in row
+
+
+def test_an_empty_call_list_is_a_list_of_no_calls() -> None:
+    rows = [{"pid": 84, "name": "a.exe"}, {"pid": 85, "name": "b.exe", "calls": []}]
+    row = ss.section_index({"behavior": {"processes": rows}})["sections"]["api_calls"]
+    assert row["items"] == 0 and "no" not in row

@@ -253,6 +253,9 @@ UNSETTLED_LAUNCHER_FILES_KEY = "launcher_unsettled_written_files"
 # processes' own (their process id names no one process, or the path was cut):
 # a count of the calls read is then a floor.
 CALLS_NOT_COUNTED_KEY = "api_calls_not_all_counted"
+# The channels the mapping reader read in part, each to how many of its rows
+# were not read and how many there were: said in the channel's own view.
+CHANNELS_READ_IN_PART_KEY = "channels_read_in_part"
 # Every platform mark a document can carry at its top level: the one list. A
 # sandbox's own report holding a key under one of these words is not the
 # platform's mark, and a reader that does not set the mark itself never passes
@@ -269,6 +272,7 @@ PLATFORM_MARKS: tuple[str, ...] = (
     LAUNCHER_FILES_KEY,
     UNSETTLED_LAUNCHER_FILES_KEY,
     CALLS_NOT_COUNTED_KEY,
+    CHANNELS_READ_IN_PART_KEY,
 )
 # The key the run gives a row its launch lineage under
 # (``schemas.sandbox_report.attribute_the_launcher``): on a process's
@@ -320,7 +324,7 @@ def unearned_marks_removed(report: SandboxReport, earned: Collection[str] = ()) 
     ``earned`` are the marks the reader that read ``report`` sets itself
     (``ReportReader.platform_marks``): the mock sandbox's reader marks its own
     stand-in and its recorded fixtures, the mapping reader the calls it left
-    out of the count, and no other reader marks anything. A
+    out of the count and the channels it read in part, and no other reader marks anything. A
     mark a provider's document carried reaches the report three ways, and is
     taken out of each: the report's field of the same name (a reader that
     read the source's key), a part kept as the source published it, or a

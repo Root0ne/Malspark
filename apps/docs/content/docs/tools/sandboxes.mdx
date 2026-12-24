@@ -39,7 +39,10 @@ it, percent-encoded.
 For a REST sandbox read through a mapping, a call is placed under its process
 by the id as written. A call whose id is missing, unreadable or shared by two
 processes is counted and stated, not guessed. A channel whose rows all lack
-what its fields name is unavailable, with the number of rows.
+what its fields name is unavailable, with the number of rows. A channel read
+in part says so in its own view too (`rows_statement`). Where a report holds no
+list of calls for some of its processes, the views read out of the calls
+(registry, mutexes, services) say how many (`calls_statement`).
 
 The API view (`sandbox_api_calls`) counts by the sandbox's own statistics
 where they state a process and an API, else by the calls the report lists.
