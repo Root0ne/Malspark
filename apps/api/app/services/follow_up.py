@@ -4,7 +4,7 @@ An analyst asks a new question of a job that has finished
 (``POST /jobs/{id}/follow-ups``). It is answered by the report's question round
 from what the job stored (``malspark.reporting.follow_up``): no tool is called
 and nothing is analysed again. Three steps, so no database transaction is held
-across the model call:
+across the model call, taken inside :func:`one_at_a_time`:
 
 1. :func:`prepare` reads the job's stored report, ledger and per-agent
    findings, the digest of the stored report as it reads now and the settings
@@ -12,9 +12,10 @@ across the model call:
    the current one). A job still pending or running, or one that stored no
    report to answer from, is refused (:class:`FollowUpRefused`).
 2. :func:`answer` builds the reporter as the report stage builds it (its
-   output cap, its window, the job's spend ceiling) and asks the question
-   round once, with its one retry. Its calls are recorded on a token ledger of
-   their own under ``follow-up``.
+   output cap, its window) and asks the question round once, with its one
+   retry. It is asked under the job's spend ceiling, counted from what the job
+   has already spent; a question the rest does not pay for is refused. Its
+   calls are recorded on a token ledger of their own under ``follow-up``.
 3. :func:`store` writes the follow-up row, the calls' ``model_usage`` records
    onto the job's event table (numbered from the job's event counter, so the
    job's usage counts them and no later publish collides) and, when the
@@ -27,11 +28,16 @@ across the model call:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import uuid
-from collections.abc import Mapping
+import weakref
+from collections.abc import AsyncIterator, Coroutine, Mapping
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
+
+import anyio
 
 from app.logging_config import get_logger
 
@@ -63,6 +69,24 @@ class Prepared:
     settings: Any
     model_source: str
     mock: bool = False
+    # What the job has spent, read by :func:`one_at_a_time` where a ceiling is set.
+    spent: JobSpend | None = None
+    # The calls :func:`answer` made so far, each as it was recorded: what the
+    # question has cost already where it is stopped before it is answered.
+    usage: list[dict[str, Any]] = field(default_factory=list)
+    # The id its row is stored under, known before it is: a commit whose reply
+    # never came is told from one that did not land by it.
+    follow_up_id: uuid.UUID = field(default_factory=uuid.uuid4)
+
+
+@dataclass
+class JobSpend:
+    """What a job and its follow-ups have spent so far, and the usage records it was read from."""
+
+    usd: float
+    records: list[dict[str, Any]] = field(default_factory=list)
+    # Said on the answer where part of what was spent is no longer recorded.
+    note: str = ""
 
 
 @dataclass
@@ -204,6 +228,223 @@ def _learn_reporter_windows(settings: Any) -> None:
         logger.warning("follow-up: the reporter's window was not learned (%s).", type(exc).__name__)
 
 
+# ── What the job has spent ───────────────────────────────────────────
+
+
+def _ceiling_of(prepared: Any) -> float | None:
+    """The job's spend ceiling under the settings the question is asked with, or ``None``."""
+    llm = getattr(getattr(prepared, "settings", None), "llm", None)
+    return getattr(llm, "max_spend_usd_per_job", None)
+
+
+# Said where the run's own charges are recorded nowhere in full any more.
+RUN_SPEND_GONE = (
+    "part or all of what the run itself spent is no longer recorded (usage events are past "
+    "their retention and it ran without a spend ceiling), so the ceiling counted only what is"
+)
+
+
+async def spent_so_far(db: Any, prepared: Prepared) -> JobSpend:
+    """What the job has spent: its run and every follow-up asked of it before. Only reads.
+
+    The charges on the job's ``model_usage`` events, which cover both while
+    they are stored; past their retention, the run summary's figure and what
+    each follow-up's row says it cost. Each of the two can only be short, so
+    the larger one counts.
+    """
+    from malspark.analysis.run_summary import usage_totals
+    from malspark.core.spend import SpendMeter, hour_cache_models
+    from malspark.pipeline.events import MODEL_USAGE
+    from malspark.reporting.follow_up import FOLLOW_UP_CALL
+    from sqlalchemy import func, select
+
+    from app.models.follow_up import JobFollowUp
+    from app.models.job_event import JobEvent
+    from app.models.report import AnalysisReport
+
+    # Read here and not through ``job_events.read_usage``, which answers a
+    # failed read with no record: a spend nobody could read is not nothing.
+    found = await db.execute(
+        select(JobEvent.payload)
+        .where(JobEvent.job_id == prepared.job_id, JobEvent.type == MODEL_USAGE)
+        .order_by(JobEvent.seq)
+    )
+    records = [dict(payload) for payload in found.scalars().all() if isinstance(payload, dict)]
+    prices = dict(prepared.settings.llm.model_prices or {})
+    hour_writes = hour_cache_models(prepared.settings)
+    charged = usage_totals(records, lambda: SpendMeter(None, prices, hour_writes=hour_writes))
+    by_events = float(charged["spend"]["spent_usd"])
+    summary = (
+        await db.execute(
+            select(AnalysisReport.run_summary).where(AnalysisReport.id == prepared.report_id)
+        )
+    ).scalar_one_or_none()
+    block = summary.get("spend") if isinstance(summary, dict) else None
+    by_run = block.get("spent_usd") if isinstance(block, dict) else None
+    if isinstance(by_run, bool) or not isinstance(by_run, int | float):
+        by_run = None
+    asked = (
+        await db.execute(
+            select(func.sum(JobFollowUp.spent_usd)).where(JobFollowUp.job_id == prepared.job_id)
+        )
+    ).scalar()
+    # Whether every call the run summary counted is still on the event table.
+    tokens = summary.get("tokens") if isinstance(summary, dict) else None
+    made = tokens.get("llm_calls") if isinstance(tokens, dict) else None
+    of_the_run = [record for record in records if record.get("call") != FOLLOW_UP_CALL]
+    short = isinstance(made, int) and len(of_the_run) < made
+    return JobSpend(
+        usd=max(by_events, float(by_run or 0.0) + float(asked or 0.0)),
+        records=records,
+        note=RUN_SPEND_GONE if short and by_run is None else "",
+    )
+
+
+# One lock per job and event loop, held while a question of it is asked under a
+# ceiling; dropped with its last holder.
+_ASKING: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, weakref.WeakValueDictionary[str, asyncio.Lock]
+] = weakref.WeakKeyDictionary()
+
+
+def _asking_lock(job_id: Any) -> asyncio.Lock:
+    locks = _ASKING.setdefault(asyncio.get_running_loop(), weakref.WeakValueDictionary())
+    lock = locks.get(str(job_id))
+    if lock is None:
+        lock = asyncio.Lock()
+        locks[str(job_id)] = lock
+    return lock
+
+
+# How many questions under a ceiling one API process asks at the same time. Each
+# holds a database connection for as long as its model answers; the next one waits
+# before it opens anything.
+ASKED_AT_ONCE = 4
+_PLACES: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _place() -> asyncio.Semaphore:
+    return _PLACES.setdefault(asyncio.get_running_loop(), asyncio.Semaphore(ASKED_AT_ONCE))
+
+
+# How long a question waits before it asks again for its job's lock, in seconds.
+LOCK_ASKED_EVERY = 0.5
+
+
+@asynccontextmanager
+async def _across_processes(db: Any, job_id: Any) -> AsyncIterator[None]:
+    """PostgreSQL's session lock on the job's questions; nothing on another database.
+
+    Held on a connection of its own, never one of the routes' pool, that opens
+    no transaction, since the model answers inside it. Where another process
+    holds the lock it is asked for again every :data:`LOCK_ASKED_EVERY` seconds,
+    and the connection holds no transaction and no snapshot in between; the
+    waiters of several processes are served in no fixed order. A question whose
+    lock cannot be taken is refused: asked without it, it could spend what
+    another is spending.
+
+    Closing the connection releases the lock, and so does losing it. A question
+    whose connection is lost while its model answers (PostgreSQL restarted) is
+    still answered, and one asked meanwhile counts the same remainder: the
+    ceiling can then be passed by the cost of one question.
+    """
+    from sqlalchemy import text
+
+    from app.database import unpooled_engine
+
+    bind: Any = getattr(db, "bind", None)
+    if getattr(getattr(bind, "dialect", None), "name", "") != "postgresql":
+        yield
+        return
+    digest = hashlib.sha256(f"follow_up:{job_id}".encode()).digest()
+    key = {"key": int.from_bytes(digest[:8], "big", signed=True)}
+    attempt = text("SELECT pg_try_advisory_lock(:key)")
+    engine = unpooled_engine(bind)
+    conn: Any = None
+    try:
+        try:
+            while True:
+                # A scope that is cancelled cancels every wait inside it, the driver's
+                # own closing too, and would leave the connection open behind it. So
+                # only the wait between two attempts is left to it.
+                with anyio.CancelScope(shield=True):
+                    if conn is None:
+                        conn = await engine.connect()
+                        await conn.execution_options(isolation_level="AUTOCOMMIT")
+                    if (await conn.execute(attempt, key)).scalar():
+                        break
+                await asyncio.sleep(LOCK_ASKED_EVERY)
+        except Exception as exc:  # noqa: BLE001 — whatever failed, the question is not counted
+            logger.error("follow-up: the job's lock was not taken (%s).", type(exc).__name__)
+            raise FollowUpRefused(
+                503,
+                "The question was not asked: under a spend ceiling a job's questions are asked "
+                "one at a time, and the database connection that holds the job's place could not "
+                f"be opened ({type(exc).__name__}). Ask it again later.",
+            ) from None
+        yield
+    finally:
+        with anyio.CancelScope(shield=True):
+            try:
+                if conn is not None:
+                    await conn.close()
+            except Exception as exc:  # noqa: BLE001 — dropped, the connection lets the lock go too
+                logger.warning("follow-up: the job's lock was dropped (%s).", type(exc).__name__)
+            await engine.dispose()
+
+
+@asynccontextmanager
+async def one_at_a_time(db: Any, prepared: Any) -> AsyncIterator[None]:
+    """Hold the job's questions for the body, and read what the job has spent; a ceiling's only.
+
+    Under a spend ceiling two questions asked together would each be admitted
+    against the same remainder, so a job's questions are asked one after
+    another, each from what the one before it left, and at most
+    :data:`ASKED_AT_ONCE` of them at the same time in this process, whatever
+    their jobs. The transaction the reading opened is ended before the body.
+    With no ceiling, a no-op.
+    """
+    if _ceiling_of(prepared) is None:
+        yield
+        return
+    # A job's own questions wait for one another first, so they take one place.
+    async with _asking_lock(prepared.job_id), _place(), _across_processes(db, prepared.job_id):
+        prepared.spent = await spent_so_far(db, prepared)
+        await db.commit()
+        yield
+
+
+def _refused_for_spend(prepared: Prepared, refusal: tuple[str, float | None]) -> FollowUpRefused:
+    """The question the ceiling refused: what was spent, the ceiling and what the question needs."""
+    from malspark.core.spend import usd_said
+
+    said, needs = refusal
+    ceiling = float(_ceiling_of(prepared) or 0.0)
+    spent = prepared.spent.usd if prepared.spent is not None else 0.0
+    return FollowUpRefused(
+        409,
+        f"The question was not asked: the job and its earlier follow-ups have spent "
+        f"{usd_said(spent)} USD of its spend ceiling of {usd_said(ceiling)} USD "
+        f"(core.llm.max_spend_usd_per_job), which leaves {usd_said(max(0.0, ceiling - spent))} "
+        "USD"
+        + (f", and the question needs at least {usd_said(needs)} USD." if needs else f"; {said}."),
+    )
+
+
+def _charged_usd(usage: list[dict[str, Any]]) -> float | None:
+    """What the question's calls were charged; ``None`` where none of them carries a charge."""
+    charges = [
+        float(record["priced_usd"])
+        for record in usage
+        if isinstance(record.get("priced_usd"), int | float)
+    ]
+    if charges:
+        return sum(charges)
+    return None if usage else 0.0
+
+
 async def answer(prepared: Prepared, question: str) -> Answered:
     """Ask the reporter's model ``question`` of the stored run, once, and check the answer.
 
@@ -211,7 +452,9 @@ async def answer(prepared: Prepared, question: str) -> Answered:
     own for the job's settings with the run's reporter model laid over them,
     and closed afterwards. A reporter that cannot be built (a mock job, a
     model no provider builds) leaves the question "not determinable from this
-    run" with the reason. Never raises.
+    run" with the reason. It is asked under the job's spend ceiling, counted
+    from ``prepared.spent``; a question no call of which was admitted raises
+    :class:`FollowUpRefused`. Raises nothing else.
     """
     from malspark.core.config import REPORTER_AGENT_KEY
     from malspark.core.container import ServiceContainer
@@ -219,13 +462,15 @@ async def answer(prepared: Prepared, question: str) -> Answered:
     from malspark.pipeline.events import MODEL_USAGE
     from malspark.reporting.follow_up import answer_follow_up
 
-    usage: list[dict[str, Any]] = []
+    prepared.usage = usage = []
 
     def _sink(event_type: str, data: dict[str, Any]) -> None:
         if event_type == MODEL_USAGE and isinstance(data, dict):
             usage.append(dict(data))
 
     notes = list(prepared.run.notes)
+    if prepared.spent is not None and prepared.spent.note:
+        notes.append(prepared.spent.note)
     model = model_label_for(prepared.settings, REPORTER_AGENT_KEY, role="judge")
     if not prepared.mock:
         await asyncio.to_thread(_learn_reporter_windows, prepared.settings)
@@ -235,6 +480,8 @@ async def answer(prepared: Prepared, question: str) -> Answered:
         event_sink=_sink,
         # A key of its own, so closing this container never touches the job's.
         job_id=f"follow-up-{uuid.uuid4().hex}",
+        # The job's ceiling goes on counting, and no verdict or report is kept for.
+        continues=(prepared.spent.usd, prepared.spent.records) if prepared.spent else (0.0, ()),
     )
     try:
         reporter = None
@@ -259,6 +506,10 @@ async def answer(prepared: Prepared, question: str) -> Answered:
             except Exception as exc:  # noqa: BLE001 — asked without the pack, and said
                 notes.append(f"the triage pack could not be shown ({type(exc).__name__})")
         done = await answer_follow_up(reporter, prepared.run, question, facts_block=facts)
+        meter = container._token_ledger.spend
+        refused = meter.last_refusal() if meter is not None else None
+        if refused is not None and not usage:
+            raise _refused_for_spend(prepared, refused)
     finally:
         try:
             await container.aclose()
@@ -408,7 +659,7 @@ async def store(
         raise FollowUpRefused(
             409,
             "The job's report was deleted while the follow-up question was being answered; "
-            "nothing is kept.",
+            "its answer is not kept.",
         )
     asked = " ".join(str(question).split())
     shown = answered.answer.model_dump(mode="json")
@@ -416,7 +667,7 @@ async def store(
     notes, _ = store_text.storable(list(answered.notes))
     at = datetime.now(UTC)
     row = JobFollowUp(
-        id=uuid.uuid4(),
+        id=prepared.follow_up_id,
         job_id=prepared.job_id,
         report_id=prepared.report_id,
         asked_by=user_id,
@@ -427,6 +678,7 @@ async def store(
         model_source=prepared.model_source,
         report_sha256=prepared.report_sha256,
         notes=notes,
+        spent_usd=_charged_usd(answered.usage),
         answered_at=at,
     )
     key, no_key = ledger_chain.platform_key_status()
@@ -470,6 +722,67 @@ async def store(
                 "this follow-up's audit row did not land (the audit write failed and is logged)",
             ]
     return row
+
+
+async def keep_usage(
+    db: Any, prepared: Prepared, usage: list[dict[str, Any]], first: Any = RESERVE
+) -> None:
+    """Record the calls of a question whose answer was not stored: the job paid for them.
+
+    The failed transaction is rolled back first and the calls are written in
+    one of their own. ``first`` is :func:`store`'s. Nothing is written for a
+    job that is gone, or where the follow-up is stored after all: its commit
+    landed, and its calls with it. Never raises: a cost that could not be
+    recorded is logged with its amount.
+    """
+    from malspark.core.spend import usd_said
+    from sqlalchemy import select
+
+    from app.models.follow_up import JobFollowUp
+    from app.models.job import AnalysisJob
+
+    try:
+        await db.rollback()
+        if not usage:
+            return
+        if first is RESERVE:
+            first = await reserve_seqs(prepared.job_id, len(usage))
+        job = await db.execute(
+            select(AnalysisJob.id).where(AnalysisJob.id == prepared.job_id).with_for_update()
+        )
+        if job.scalar_one_or_none() is not None:
+            stored = await db.execute(
+                select(JobFollowUp.id).where(JobFollowUp.id == prepared.follow_up_id)
+            )
+            if stored.scalar_one_or_none() is None:
+                await _usage_events(db, prepared.job_id, usage, first)
+            else:
+                logger.info("follow-up: the answer was stored, with the usage of its calls.")
+        await db.commit()
+    except Exception as exc:  # noqa: BLE001 — the caller's own failure is the one to report
+        charged = _charged_usd(usage)
+        logger.error(
+            "follow-up: the usage of an answer that was not stored, %s, was not recorded (%s).",
+            "at no known price" if charged is None else f"{usd_said(charged)} USD",
+            type(exc).__name__,
+        )
+        with suppress(Exception):
+            await db.rollback()
+
+
+async def to_its_end(work: Coroutine[Any, Any, None]) -> None:
+    """Run ``work`` to its end, whatever cancels the caller meanwhile.
+
+    A question is stopped by a cancellation, and the record of what it cost is
+    written after one: a second cancellation does not stop that. A cancelled
+    scope cancels again at every turn of the event loop until its task has ended,
+    so it is kept out while this waits.
+    """
+    task = asyncio.ensure_future(work)
+    with anyio.CancelScope(shield=True):
+        while not task.done():
+            with suppress(asyncio.CancelledError):
+                await asyncio.shield(task)
 
 
 async def list_for(db: Any, job_id: uuid.UUID) -> list[Any]:

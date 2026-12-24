@@ -36,10 +36,9 @@ KEY = ledger_chain.derive_key("follow-up-test-material")
 # The chained append itself, kept before a test replaces it to capture its calls.
 REAL_APPEND = audit_chain.append
 NOW = datetime(2026, 10, 23, 9, 0, tzinfo=UTC)
-_REV = (
-    Path(__file__).resolve().parents[3]
-    / "apps/api/alembic/versions/20261029000000_job_follow_ups.py"
-)
+_VERSIONS = Path(__file__).resolve().parents[3] / "apps/api/alembic/versions"
+_REV = _VERSIONS / "20261029000000_job_follow_ups.py"
+_COST_REV = _VERSIONS / "20261223000000_follow_ups_state_what_they_cost.py"
 
 
 @compiles(postgresql.JSONB, "sqlite")
@@ -601,22 +600,110 @@ class TestTheAnswer:
         assert closed == built
         assert built[0].job_id.startswith("follow-up-")
 
+    def _under_a_ceiling(
+        self, monkeypatch: pytest.MonkeyPatch, spent: float, replies: list[str]
+    ) -> tuple[follow_up.Prepared, list[Any]]:
+        """A job of a 1 USD ceiling with ``spent`` of it gone, and a priced reporter's requests."""
+        from malspark.core.container import ServiceContainer
+        from malspark.core.settings_overrides import build_settings
+        from malspark.reporting.narrative_agent import NarrativeAgent
+
+        asked: list[Any] = []
+
+        class _Priced(_Reply):
+            model_name = "gpt-test"
+
+            def __init__(self) -> None:
+                super().__init__("")
+
+            async def ainvoke(self, *args: Any, **kwargs: Any) -> AIMessage:
+                asked.append(kwargs)
+                self.content = replies[len(asked) - 1]
+                return await super().ainvoke(*args, **kwargs)
+
+        def _reporter(self: ServiceContainer) -> NarrativeAgent:
+            return NarrativeAgent(
+                llm=_Priced(),  # type: ignore[arg-type]
+                token_ledger=self._token_ledger,
+                model_label="gpt-test",
+                output_cap=1_000,
+            )
+
+        monkeypatch.setattr(ServiceContainer, "get_narrative_agent", _reporter)
+        monkeypatch.setattr(follow_up, "_learn_reporter_windows", lambda settings: None)
+        monkeypatch.setattr("malspark.pipeline.nodes.pack_text", lambda *a, **k: "PACK")
+        prepared = self._prepared(mock=False)
+        # 1,000 output tokens are 0.10 USD.
+        prepared.settings = build_settings(
+            {
+                "llm.max_spend_usd_per_job": 1.0,
+                "llm.model_prices": {
+                    "gpt-test": {"input_usd_per_mtok": 0.0, "output_usd_per_mtok": 100.0}
+                },
+            }
+        )
+        prepared.spent = follow_up.JobSpend(usd=spent)
+        return prepared, asked
+
+    @pytest.mark.asyncio
+    async def test_a_question_the_rest_does_not_pay_for_is_refused_and_not_sent(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        prepared, asked = self._under_a_ceiling(monkeypatch, 0.95, [])
+
+        with pytest.raises(follow_up.FollowUpRefused) as refused:
+            await follow_up.answer(prepared, "Does it beacon?")
+
+        assert asked == []
+        assert refused.value.status_code == 409
+        assert "have spent 0.95 USD of its spend ceiling of 1 USD" in refused.value.detail
+        assert "leaves 0.05 USD" in refused.value.detail
+        assert "needs at least 0.1 USD" in refused.value.detail
+
+    @pytest.mark.asyncio
+    async def test_a_question_the_rest_pays_for_is_asked_with_nothing_kept_aside(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import json
+
+        reply = {
+            "answers": [
+                {"question": 1, "outcome": "established", "answer": "Yes [ev_0001].",
+                 "evidence_ids": ["ev_0001"]}
+            ]
+        }  # fmt: skip
+        # 0.15 USD is left, less than a verdict and a report would keep.
+        prepared, asked = self._under_a_ceiling(monkeypatch, 0.85, [json.dumps(reply)] * 2)
+
+        done = await follow_up.answer(prepared, "Does it beacon?")
+
+        assert len(asked) == 1
+        assert done.answer.outcome == "established"
+        assert follow_up._charged_usd(done.usage) == pytest.approx(0.003)
+
+
+def _revision(path: Path) -> Any:
+    spec = importlib.util.spec_from_file_location(path.stem, path)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
 
 def test_the_table_is_created_as_the_model_declares_it_and_dropped_again() -> None:
     from alembic.operations import Operations
     from alembic.runtime.migration import MigrationContext
 
-    spec = importlib.util.spec_from_file_location("job_follow_ups", _REV)
-    assert spec and spec.loader
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    mod, cost = _revision(_REV), _revision(_COST_REV)
     assert (mod.revision, mod.down_revision) == ("20261029000000", "20261028000000")
+    assert (cost.revision, cost.down_revision) == ("20261223000000", "20261112000000")
     engine = sa.create_engine("sqlite://")
     with engine.connect() as conn:
         for table in ("analysis_jobs", "analysis_reports", "users"):
             conn.execute(sa.text(f"CREATE TABLE {table} (id TEXT PRIMARY KEY)"))
         with Operations.context(MigrationContext.configure(conn)):
             mod.upgrade()
+            cost.upgrade()
             columns = {c["name"] for c in sa.inspect(conn).get_columns("job_follow_ups")}
             assert columns == {c.name for c in JobFollowUp.__table__.columns}
             keys = {
@@ -627,6 +714,10 @@ def test_the_table_is_created_as_the_model_declares_it_and_dropped_again() -> No
                 ("analysis_jobs", "CASCADE"),
                 ("analysis_reports", "CASCADE"),
                 ("users", "SET NULL"),
+            }
+            cost.downgrade()
+            assert "spent_usd" not in {
+                c["name"] for c in sa.inspect(conn).get_columns("job_follow_ups")
             }
             mod.downgrade()
             assert "job_follow_ups" not in sa.inspect(conn).get_table_names()

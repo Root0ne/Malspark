@@ -9,12 +9,15 @@ found. A job still pending or running is a 409 that says why.
 
 from __future__ import annotations
 
+import asyncio
+import json
 import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
+import anyio
 import pytest
 import sqlalchemy as sa
 from fastapi import FastAPI
@@ -22,10 +25,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import Session
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import NullPool, StaticPool
 
-from app.api.v1.jobs import _get_service, router
-from app.database import Base, get_db
+from app.api.v1.jobs import _answer_and_store, _get_service, router
+from app.database import Base, async_engine, get_db
 from app.deps import get_current_user
 from app.models.follow_up import JobFollowUp
 from app.models.job import AnalysisJob
@@ -374,3 +377,590 @@ def test_ledger_rows_with_null_columns_reach_the_question_as_the_database_return
     (run,) = read
     assert [e.id for e in run.ledger] == ["ev_0001", "ev_0002"]
     assert not any("ledger" in note for note in res.json()["notes"])
+
+
+# ── Under a spend ceiling ────────────────────────────────────────────
+
+
+def _usage(call: str, usd: float) -> dict[str, Any]:
+    return {
+        "agent": "reporter",
+        "model": "gpt-test",
+        "call": call,
+        "reported": True,
+        "input_tokens": 100,
+        "output_tokens": 50,
+        "priced_usd": usd,
+    }
+
+
+@pytest.fixture
+def ceiling(stored: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """The stored job under a ceiling of 1 USD, its run having spent 0.30; what each ask read."""
+    from app.services import settings_service
+
+    async def _overrides(db: Any) -> dict[str, Any]:
+        return {"llm.max_spend_usd_per_job": 1.0}
+
+    monkeypatch.setattr(settings_service, "load_core_overrides", _overrides)
+    read: list[Any] = []
+    taken = iter(range(100, 200))
+
+    async def _reserved(job_id: Any, count: int, **kwargs: Any) -> int:
+        return next(taken)
+
+    async def _answer(prepared: Any, question: str) -> follow_up.Answered:
+        assert not stored.session.in_transaction()
+        read.append(prepared.spent)
+        answer = QuestionAnswer(question=question, outcome="not_determinable", checks=["why"])
+        return follow_up.Answered(
+            answer=answer, model="openai gpt-test", usage=[_usage("follow-up", 0.10)]
+        )
+
+    monkeypatch.setattr(follow_up, "reserve_seqs", _reserved)
+    monkeypatch.setattr(follow_up, "answer", _answer)
+    stored.session.add(
+        JobEvent(
+            job_id=stored.job.id,
+            seq=1,
+            type="model_usage",
+            payload=_usage("verdict", 0.30),
+            ts=datetime(2026, 10, 23, tzinfo=UTC),
+        )
+    )
+    stored.report.run_summary = {"spend": {"spent_usd": 0.30}, "tokens": {"llm_calls": 1}}
+    stored.session.commit()
+    client = _real_client(stored, stored.owner)
+
+    def _ask() -> Any:
+        return client.post(f"/api/v1/jobs/{stored.job.id}/follow-ups", json={"question": "Q?"})
+
+    return SimpleNamespace(ask=_ask, read=read, stored=stored)
+
+
+def test_a_question_starts_from_what_the_run_and_every_question_before_it_spent(
+    ceiling: Any,
+) -> None:
+    assert [ceiling.ask().status_code for _ in range(3)] == [201, 201, 201]
+
+    assert [spent.usd for spent in ceiling.read] == pytest.approx([0.30, 0.40, 0.50])
+    assert [len(spent.records) for spent in ceiling.read] == [1, 2, 3]
+    assert ceiling.read[-1].note == ""
+
+
+def test_what_was_spent_still_counts_once_the_usage_events_are_past_their_retention(
+    ceiling: Any,
+) -> None:
+    ceiling.ask()
+    ceiling.ask()
+    ceiling.stored.session.query(JobEvent).delete()
+    ceiling.stored.session.commit()
+
+    assert ceiling.ask().status_code == 201
+
+    assert ceiling.read[-1].usd == pytest.approx(0.50)
+    assert ceiling.read[-1].records == []
+    assert [row.spent_usd for row in ceiling.stored.session.query(JobFollowUp)] == [0.10] * 3
+
+
+def test_a_run_whose_spend_is_recorded_nowhere_any_more_is_said(ceiling: Any) -> None:
+    ceiling.stored.report.run_summary = {"tokens": {"llm_calls": 1}}
+    ceiling.stored.session.query(JobEvent).delete()
+    ceiling.stored.session.commit()
+
+    ceiling.ask()
+
+    assert ceiling.read[-1].note == follow_up.RUN_SPEND_GONE
+
+
+def test_a_question_the_ceiling_refuses_is_a_409_and_nothing_is_stored(
+    ceiling: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def _refuse(prepared: Any, question: str) -> follow_up.Answered:
+        raise follow_up.FollowUpRefused(409, "the question needs at least 0.9 USD")
+
+    monkeypatch.setattr(follow_up, "answer", _refuse)
+
+    res = ceiling.ask()
+
+    assert res.status_code == 409
+    assert "needs at least 0.9 USD" in res.json()["detail"]
+    assert ceiling.stored.session.query(JobFollowUp).count() == 0
+
+
+def test_an_answer_that_cannot_be_stored_leaves_what_it_cost(
+    ceiling: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = follow_up.store
+
+    async def _deleted(*args: Any, **kwargs: Any) -> Any:
+        raise follow_up.FollowUpRefused(409, "the report was deleted")
+
+    monkeypatch.setattr(follow_up, "store", _deleted)
+    assert ceiling.ask().status_code == 409
+    monkeypatch.setattr(follow_up, "store", real)
+    ceiling.ask()
+
+    assert ceiling.read[-1].usd == pytest.approx(0.40)
+
+
+def test_with_no_ceiling_nothing_is_read_of_what_was_spent(
+    stored: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def _never(*args: Any, **kwargs: Any) -> None:
+        raise AssertionError("with no ceiling nothing is counted")
+
+    async def _answer(prepared: Any, question: str) -> follow_up.Answered:
+        assert prepared.spent is None
+        answer = QuestionAnswer(question=question, outcome="not_determinable", checks=["why"])
+        return follow_up.Answered(answer=answer, model="m")
+
+    monkeypatch.setattr(follow_up, "spent_so_far", _never)
+    monkeypatch.setattr(follow_up, "answer", _answer)
+
+    res = _real_client(stored, stored.owner).post(
+        f"/api/v1/jobs/{stored.job.id}/follow-ups", json={"question": "Q?"}
+    )
+
+    assert res.status_code == 201, res.text
+
+
+@pytest.mark.asyncio
+async def test_two_questions_asked_together_never_count_the_same_remainder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    paid = [0.30]
+
+    async def _spent(db: Any, prepared: Any) -> follow_up.JobSpend:
+        return follow_up.JobSpend(usd=paid[0])
+
+    monkeypatch.setattr(follow_up, "spent_so_far", _spent)
+    settings = SimpleNamespace(llm=SimpleNamespace(max_spend_usd_per_job=1.0))
+    job_id = uuid.uuid4()
+    read: list[float] = []
+
+    async def _ask() -> None:
+        prepared = SimpleNamespace(job_id=job_id, settings=settings, spent=None)
+        async with follow_up.one_at_a_time(_Session(), prepared):
+            read.append(prepared.spent.usd)
+            await asyncio.sleep(0)
+            paid[0] += 0.10
+
+    await asyncio.gather(_ask(), _ask(), _ask())
+
+    assert read == pytest.approx([0.30, 0.40, 0.50])
+
+
+# ── A question that is stopped ───────────────────────────────────────
+
+
+def _usage_rows(stored: Any) -> list[dict[str, Any]]:
+    stored.session.rollback()
+    rows = stored.session.query(JobEvent).filter_by(type="model_usage").order_by(JobEvent.seq)
+    return [row.payload for row in rows]
+
+
+class _AnsweredThenSilent:
+    """A priced reporter whose first answer needs a correction and whose second never comes."""
+
+    model_name = "gpt-test"
+
+    def __init__(self) -> None:
+        self.asked_again = asyncio.Event()
+        self.calls = 0
+
+    async def ainvoke(self, *args: Any, **kwargs: Any) -> Any:
+        from langchain_core.messages import AIMessage
+
+        self.calls += 1
+        if self.calls > 1:
+            self.asked_again.set()
+            await asyncio.Event().wait()
+        return AIMessage(
+            content=json.dumps({"answers": []}),
+            usage_metadata={"input_tokens": 120, "output_tokens": 30, "total_tokens": 150},
+        )
+
+
+async def _stopped(task: asyncio.Task[Any]) -> None:
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+@pytest.mark.asyncio
+async def test_a_question_stopped_in_its_second_call_leaves_what_the_first_cost(
+    stored: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from malspark.core.container import ServiceContainer
+    from malspark.reporting.narrative_agent import NarrativeAgent
+
+    model = _AnsweredThenSilent()
+
+    def _reporter(self: ServiceContainer) -> NarrativeAgent:
+        return NarrativeAgent(
+            llm=model,  # type: ignore[arg-type]
+            token_ledger=self._token_ledger,
+            model_label="gpt-test",
+        )
+
+    monkeypatch.setattr(ServiceContainer, "get_narrative_agent", _reporter)
+    monkeypatch.setattr(follow_up, "_learn_reporter_windows", lambda settings: None)
+    monkeypatch.setattr("malspark.pipeline.nodes.pack_text", lambda *a, **k: "PACK")
+    db: Any = _Awaited(stored.session)
+    prepared = await follow_up.prepare(db, stored.job)
+    prepared.mock = False
+    await db.commit()
+
+    asking = asyncio.create_task(_answer_and_store(db, prepared, "Q?", stored.owner.id))
+    await asyncio.wait_for(model.asked_again.wait(), 30)
+    await _stopped(asking)
+
+    (paid,) = _usage_rows(stored)
+    assert (paid["agent"], paid["call"], paid["output_tokens"]) == ("reporter", "follow-up", 30)
+    assert stored.session.query(JobFollowUp).count() == 0
+
+
+@pytest.fixture
+def paid_answer(stored: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """A prepared question whose answer has come and cost 0.10 USD."""
+
+    async def _answer(prepared: Any, question: str) -> follow_up.Answered:
+        answer = QuestionAnswer(question=question, outcome="not_determinable", checks=["why"])
+        return follow_up.Answered(answer=answer, model="m", usage=[_usage("follow-up", 0.10)])
+
+    monkeypatch.setattr(follow_up, "answer", _answer)
+    return SimpleNamespace(job_id=stored.job.id, usage=[], follow_up_id=uuid.uuid4())
+
+
+@pytest.mark.asyncio
+async def test_a_question_stopped_while_it_is_stored_leaves_what_it_cost(
+    stored: Any, paid_answer: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    storing = asyncio.Event()
+
+    async def _store(db: Any, *args: Any, **kwargs: Any) -> Any:
+        # Half written: what this transaction holds goes with it.
+        db.add(JobEvent(job_id=stored.job.id, seq=90, type="model_usage", payload={}))
+        await db.flush()
+        storing.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(follow_up, "store", _store)
+    db: Any = _Awaited(stored.session)
+    asking = asyncio.create_task(_answer_and_store(db, paid_answer, "Q?", None))
+    await asyncio.wait_for(storing.wait(), 30)
+    await _stopped(asking)
+
+    assert [row["priced_usd"] for row in _usage_rows(stored)] == [0.10]
+
+
+@pytest.mark.asyncio
+async def test_a_second_stop_does_not_stop_the_record_of_the_cost(
+    stored: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answering, numbering, go_on = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    prepared = SimpleNamespace(job_id=stored.job.id, usage=[], follow_up_id=uuid.uuid4())
+
+    async def _answer(found: Any, question: str) -> Any:
+        found.usage.append(_usage("follow-up", 0.10))
+        answering.set()
+        await asyncio.Event().wait()
+
+    async def _reserved(job_id: Any, count: int, **kwargs: Any) -> int:
+        numbering.set()
+        await go_on.wait()
+        return 7
+
+    monkeypatch.setattr(follow_up, "answer", _answer)
+    monkeypatch.setattr(follow_up, "reserve_seqs", _reserved)
+    db: Any = _Awaited(stored.session)
+    asking = asyncio.create_task(_answer_and_store(db, prepared, "Q?", None))
+    await asyncio.wait_for(answering.wait(), 30)
+    asking.cancel()
+    await asyncio.wait_for(numbering.wait(), 30)
+    asking.cancel()
+    await asyncio.sleep(0)
+    go_on.set()
+    with pytest.raises(asyncio.CancelledError):
+        await asking
+
+    assert [row["priced_usd"] for row in _usage_rows(stored)] == [0.10]
+
+
+@pytest.mark.asyncio
+async def test_a_stop_during_the_commit_counts_the_calls_once(
+    stored: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    committed = asyncio.Event()
+
+    class _NoReply(_Awaited):
+        """The answer's commit lands and its reply never comes."""
+
+        async def commit(self) -> None:
+            await super().commit()
+            if not committed.is_set():
+                committed.set()
+                await asyncio.Event().wait()
+
+    async def _no_number(job_id: Any, count: int, **kwargs: Any) -> None:
+        return None
+
+    async def _answer(prepared: Any, question: str) -> follow_up.Answered:
+        answer = QuestionAnswer(question=question, outcome="not_determinable", checks=["why"])
+        return follow_up.Answered(answer=answer, model="m", usage=[_usage("follow-up", 0.10)])
+
+    monkeypatch.setattr(follow_up, "reserve_seqs", _no_number)
+    monkeypatch.setattr(follow_up, "answer", _answer)
+    db: Any = _Awaited(stored.session)
+    prepared = await follow_up.prepare(db, stored.job)
+    await db.commit()
+    no_reply: Any = _NoReply(stored.session)
+    asking = asyncio.create_task(_answer_and_store(no_reply, prepared, "Q?", None))
+    await asyncio.wait_for(committed.wait(), 30)
+    await _stopped(asking)
+
+    assert [row["priced_usd"] for row in _usage_rows(stored)] == [0.10]
+    assert stored.session.query(JobFollowUp).count() == 1
+    assert "was not recorded" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_the_record_of_the_cost_is_waited_for_once_in_a_cancelled_scope(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    waits: list[Any] = []
+    shield = asyncio.shield
+
+    def _counted(task: Any) -> Any:
+        waits.append(task)
+        return shield(task)
+
+    monkeypatch.setattr(asyncio, "shield", _counted)
+    ended: list[int] = []
+
+    async def _work() -> None:
+        await asyncio.sleep(0.05)
+        ended.append(1)
+
+    async def _asked() -> None:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await follow_up.to_its_end(_work())
+
+    async with anyio.create_task_group() as asking:
+        asking.start_soon(_asked)
+        await asyncio.sleep(0.01)
+        asking.cancel_scope.cancel()
+
+    assert ended == [1]
+    assert len(waits) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("usage", "said"),
+    [
+        ([_usage("follow-up", 0.10), _usage("follow-up", 0.02)], "0.12 USD"),
+        ([{"call": "follow-up"}], "at no known price"),
+    ],
+)
+async def test_a_cost_that_could_not_be_recorded_is_logged_with_its_amount(
+    caplog: pytest.LogCaptureFixture, usage: list[dict[str, Any]], said: str
+) -> None:
+    class _Away(_Session):
+        async def execute(self, *args: Any) -> Any:
+            raise OSError("the server closed the connection")
+
+    prepared: Any = SimpleNamespace(job_id=uuid.uuid4(), follow_up_id=uuid.uuid4())
+
+    await follow_up.keep_usage(_Away(), prepared, usage, 7)
+
+    (line,) = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+    assert f"was not stored, {said}, was not recorded (OSError)" in line
+
+
+# ── The connection a question's place is held on ─────────────────────
+
+
+class _Lock:
+    """An engine of the lock's own: what was opened on it, said on it and closed.
+
+    ``held`` is how many times another process still has the lock when it is asked for.
+    """
+
+    def __init__(self, fails: Exception | None = None, held: float = 0) -> None:
+        self.fails = fails
+        self.held = held
+        self.said: list[str] = []
+        self.open = 0
+        self.disposed = 0
+
+    async def connect(self) -> _Lock:
+        if self.fails is not None:
+            raise self.fails
+        self.open += 1
+        return self
+
+    async def execution_options(self, **options: Any) -> _Lock:
+        assert options == {"isolation_level": "AUTOCOMMIT"}
+        return self
+
+    async def execute(self, statement: Any, params: Any = None) -> Any:
+        self.said.append(str(statement))
+        taken = len(self.said) > self.held
+        return SimpleNamespace(scalar=lambda: taken)
+
+    async def close(self) -> None:
+        # The driver waits for the server's word, and a wait can be cancelled.
+        await asyncio.sleep(0)
+        self.open -= 1
+
+    async def dispose(self) -> None:
+        self.disposed += 1
+
+
+class _RoutesPool:
+    """The routes' engine on PostgreSQL, which no question may take a connection of."""
+
+    dialect = SimpleNamespace(name="postgresql")
+
+    def connect(self) -> Any:
+        raise AssertionError("a connection of the routes' pool was taken for the lock")
+
+
+class _OnPostgres(_Session):
+    bind = _RoutesPool()
+
+
+def _limited_job() -> Any:
+    settings = SimpleNamespace(llm=SimpleNamespace(max_spend_usd_per_job=1.0))
+    return SimpleNamespace(job_id=uuid.uuid4(), settings=settings, spent=None)
+
+
+@pytest.fixture
+def nothing_spent(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _spent(db: Any, prepared: Any) -> follow_up.JobSpend:
+        return follow_up.JobSpend(usd=0.0)
+
+    monkeypatch.setattr(follow_up, "spent_so_far", _spent)
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("nothing_spent")
+async def test_the_place_is_held_on_a_connection_of_its_own(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lock = _Lock()
+    monkeypatch.setattr("app.database.unpooled_engine", lambda like: lock)
+
+    async with follow_up.one_at_a_time(_OnPostgres(), _limited_job()):
+        assert lock.open == 1
+        assert ["pg_try_advisory_lock" in said for said in lock.said] == [True]
+
+    assert (lock.open, lock.disposed) == (0, 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("nothing_spent")
+async def test_a_place_another_process_holds_is_asked_for_again_on_the_same_connection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lock = _Lock(held=2)
+    monkeypatch.setattr("app.database.unpooled_engine", lambda like: lock)
+    monkeypatch.setattr(follow_up, "LOCK_ASKED_EVERY", 0.001)
+
+    async with follow_up.one_at_a_time(_OnPostgres(), _limited_job()):
+        assert (len(lock.said), lock.open) == (3, 1)
+
+    assert (lock.open, lock.disposed) == (0, 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("nothing_spent")
+@pytest.mark.parametrize("held", [0, float("inf")], ids=["asking", "waiting"])
+async def test_a_question_whose_scope_is_cancelled_closes_its_connection(
+    monkeypatch: pytest.MonkeyPatch, held: float
+) -> None:
+    lock = _Lock(held=held)
+    monkeypatch.setattr("app.database.unpooled_engine", lambda like: lock)
+
+    async def _ask() -> None:
+        async with follow_up.one_at_a_time(_OnPostgres(), _limited_job()):
+            await asyncio.Event().wait()
+
+    async with anyio.create_task_group() as asking:
+        asking.start_soon(_ask)
+        while not lock.said:
+            await asyncio.sleep(0)
+        await asyncio.sleep(0.01)
+        assert lock.open == 1
+        asking.cancel_scope.cancel()
+
+    assert (lock.open, lock.disposed) == (0, 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("nothing_spent")
+async def test_a_question_whose_place_cannot_be_held_is_refused_and_not_asked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lock = _Lock(fails=OSError("too many connections"))
+    monkeypatch.setattr("app.database.unpooled_engine", lambda like: lock)
+    asked: list[int] = []
+
+    with pytest.raises(follow_up.FollowUpRefused) as refused:
+        async with follow_up.one_at_a_time(_OnPostgres(), _limited_job()):
+            asked.append(1)
+
+    assert asked == []
+    assert refused.value.status_code == 503
+    assert "could not be opened (OSError)" in refused.value.detail
+    assert lock.disposed == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("nothing_spent")
+async def test_four_questions_are_asked_at_once_and_the_next_opens_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lock = _Lock()
+    monkeypatch.setattr("app.database.unpooled_engine", lambda like: lock)
+    go_on = asyncio.Event()
+    inside: list[Any] = []
+
+    async def _ask(prepared: Any) -> None:
+        async with follow_up.one_at_a_time(_OnPostgres(), prepared):
+            inside.append(prepared.job_id)
+            await go_on.wait()
+
+    async def _settled() -> None:
+        for _ in range(50):
+            await asyncio.sleep(0)
+
+    first = _limited_job()
+    # Two questions of one job take one place: three other jobs still get theirs.
+    jobs = [first, first, *[_limited_job() for _ in range(5)]]
+    tasks = [asyncio.create_task(_ask(job)) for job in jobs]
+    await _settled()
+
+    assert follow_up.ASKED_AT_ONCE == 4
+    assert (len(inside), lock.open) == (4, 4)
+    assert len(set(inside)) == 4
+
+    go_on.set()
+    await asyncio.gather(*tasks)
+    assert (len(inside), lock.open, lock.disposed) == (7, 0, 7)
+
+
+@pytest.mark.asyncio
+async def test_the_connection_is_opened_where_the_routes_are_and_kept_in_no_pool() -> None:
+    from app.database import unpooled_engine
+
+    engine = unpooled_engine(async_engine)
+
+    assert engine.url == async_engine.url
+    assert isinstance(engine.pool, NullPool)
+    assert not isinstance(async_engine.pool, NullPool)
+    await engine.dispose()
