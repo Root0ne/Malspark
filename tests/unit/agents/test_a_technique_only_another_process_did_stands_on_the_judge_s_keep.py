@@ -24,7 +24,10 @@ from malspark.agents.judge_agent import (
     JudgeAgent,
     technique_question_text,
 )
+from malspark.analysis.evidence_roots import run_roots
+from malspark.core.declared_reading import facts_record
 from malspark.extractors.capability_matrix import build_capability_matrix, judge_questions
+from malspark.extractors.foreign_techniques import SampleProcesses, foreign_techniques
 from malspark.pipeline.feedback_mode import NOT_ASKED_IN_RECORD_ONLY
 from malspark.reporting.models import FileHashes, MalwareReport, SampleIdentity
 from malspark.reporting.renderers.markdown import MarkdownRenderer
@@ -94,6 +97,34 @@ def _isrs(text: str = "", ref: str = "[ev_0002]") -> dict[str, AgentISR]:
         return {}
     claim = ClaimEvidence(claim=text, evidence_ref=ref, confidence=0.6, technique_id=TID)
     return {"dynamic": AgentISR(agent_id="dynamic", domain="dynamic", claims=[claim])}
+
+
+def _claims(*stated: tuple[str, str]) -> dict[str, AgentISR]:
+    claims = [
+        ClaimEvidence(claim=text, evidence_ref=ref, confidence=0.6, technique_id=TID)
+        for text, ref in stated
+    ]
+    return {"dynamic": AgentISR(agent_id="dynamic", domain="dynamic", claims=claims)}
+
+
+def _acts(name: str, *rows: dict[str, Any], eid: str = "ev_0003") -> LedgerEntry:
+    return _entry(
+        eid,
+        "sandbox_signatures",
+        {
+            "signatures": [{"name": name}],
+            "indicators": [{**row, "signature": name} for row in rows],
+        },
+    )
+
+
+def _further(entry: LedgerEntry, eid: str) -> LedgerEntry:
+    """``entry`` as the platform's read of the run's second detonation."""
+    data = {**entry.structured, "detonation": "d2", "launched_with": "/run"}
+    facts = facts_record("sandbox", entry.tool)
+    return entry.model_copy(
+        update={"id": eid, "source": "sandbox", "facts": facts, "structured": data}
+    )
 
 
 def _bundle(*tids: str) -> Bundle:
@@ -240,13 +271,83 @@ class TestWhichTechniqueIsAskedAbout:
 
         fact = _asked(ledger, said)[TID].foreign
 
-        assert fact.startswith(f"every sandbox process {STATED} {FACT} ({SHELL}; ")
-        assert fact.endswith(
-            "; a row tagged with it also names child.exe (sandbox process 87), in the sample's "
-            "process tree"
+        assert fact == (
+            "the analysts' statements that name it point only to processes outside the sample's "
+            f"process tree ({SHELL}; its entries: ev_0002), and no static or code entry could be "
+            "read as supporting it under this id; but a row tagged with it in ev_0002 names "
+            "child.exe (sandbox process 87), in the sample's process tree: if that row shows the "
+            "act, keep it and name that entry"
         )
-        assert "also names" not in _asked(FOREIGN, said)[TID].foreign
+        assert _asked(FOREIGN, said)[TID].foreign.startswith(
+            f"every sandbox process {STATED} {FACT} ({SHELL}; "
+        )
         assert TID not in _asked(ledger, _isrs("the child (pid 87) sets it"))
+
+    def test_the_tagged_rows_of_the_tree_are_named_with_their_entries(self) -> None:
+        listing = _listing(*({"pid": 200 + n, "ppid": 85, "name": "c.exe"} for n in range(5)))
+        ledger = [listing, _signatures(_row(104))]
+        ledger += [_signatures(_row(200 + n), eid=f"ev_{n + 3:04d}") for n in range(5)]
+
+        fact = _asked(ledger, _isrs("explorer.exe (pid 104) sets it"))[TID].foreign
+
+        assert (
+            "; but rows tagged with it in ev_0003, ev_0004, ev_0005 and 2 more name c.exe "
+            "(sandbox process 200), c.exe (sandbox process 201), c.exe (sandbox process 202) and "
+            "2 more, in the sample's process tree: if those rows show the act, keep it"
+        ) in fact
+
+    def test_each_statement_is_read_for_the_process_it_names(self) -> None:
+        # The second statement's words hold a negation of something else.
+        ledger = [_listing(), _signatures(_row(104), _row(110), _row(87))]
+        shell = ("explorer.exe (pid 104) sets it", "[ev_0002]")
+        negates = "sets it, and no prompt was shown"
+
+        own = _asked(ledger, _claims(shell, (f"the child (pid 87) {negates}", "[ev_0002]")))
+        other = _asked(ledger, _claims(shell, (f"the service (pid 110) {negates}", "[ev_0002]")))
+
+        assert TID not in own
+        assert (
+            f"({SHELL}, services.exe (sandbox process 110); its entries: ev_0002)"
+            in other[TID].foreign
+        )
+
+    def test_an_entry_a_statement_marks_as_not_holding_it_names_no_process(self) -> None:
+        ledger = [_listing(), _signatures(_row(104), _row(87))]
+        isrs = _claims(
+            ("explorer.exe (pid 104) sets it", "[ev_0002]"),
+            ("the child (pid 87) does not set it", "NOT IN: [ev_0002]"),
+        )
+
+        assert f"({SHELL}; its entries: ev_0002)" in _asked(ledger, isrs)[TID].foreign
+
+    def test_a_process_the_tree_acted_on_is_said_to_be_one(self) -> None:
+        # The signature of the act is not tagged with the technique.
+        acts = _acts("Writes  into\nanother process", _row(87, target=104))
+        said = (
+            '; a row of the signature "Writes into another process" in ev_0003 names child.exe '
+            f"(sandbox process 87), in the sample's process tree, as acting on {SHELL}"
+        )
+
+        tagged = _asked([*FOREIGN, acts])[TID].foreign
+        also = _asked(
+            [_listing(), _signatures(_row(104), _row(87)), acts],
+            _isrs("explorer.exe (pid 104) sets it"),
+        )[TID].foreign
+
+        assert tagged == _asked(FOREIGN)[TID].foreign + said
+        assert f"under this id{said}; but a row tagged with it" in also
+
+    def test_an_act_of_another_process_or_on_another_is_not_said(self) -> None:
+        acts = _acts("Writes", _row(110, target=104), _row(87, target=110), _row(999, target=104))
+
+        assert _asked([*FOREIGN, acts])[TID].foreign == _asked(FOREIGN)[TID].foreign
+
+    def test_the_acts_are_bounded_and_the_rest_is_counted(self) -> None:
+        acts = [_acts(f"Act {n} {'x' * 5000}", _row(87, target=104)) for n in range(5)]
+        fact = _asked([*FOREIGN, *acts, *acts])[TID].foreign
+
+        assert fact.count("as acting on") == 3 and fact.endswith("; and 2 more such acts")
+        assert len(fact) < 2000
 
     def test_the_fact_speaks_only_of_what_could_be_read(self) -> None:
         # The claim cites a static entry too, whose rows give no place in the file.
@@ -300,6 +401,20 @@ class TestTheRootsLine:
         assert line.startswith("1 layer, 2 evidence roots; its sandbox processes: ")
         assert "explorer.exe (sandbox process 104, outside" in line
         assert "child.exe (sandbox process 87, in" in line
+
+    def test_a_process_of_a_further_detonation_names_it(self) -> None:
+        second = [_further(_listing(), "ev_0003"), _further(_signatures(_row(104)), "ev_0004")]
+        ledger = [*FOREIGN, *second]
+
+        assert (
+            f"({SHELL}, explorer.exe (sandbox process 104 of detonation 2); "
+            "its entries: ev_0002, ev_0004)"
+        ) in _asked(ledger)[TID].foreign
+        # A root states no detonation: both name it alike.
+        assert self._line("pid 104 sets it", ledger) == (
+            "1 layer, one evidence root (explorer.exe (sandbox process 104, outside the "
+            "sample's process tree))"
+        )
 
     def test_a_process_the_listing_does_not_settle_has_no_side(self) -> None:
         line = self._line("pid 999 sets it", [_listing(), _signatures(_row(104), _row(999))])
@@ -457,3 +572,13 @@ def test_the_reading_is_linear_in_the_ledger() -> None:
         return [_listing(), *(_signatures(*rows, eid=f"ev_{n + 2:04d}") for n in range(size))]
 
     assert_scales_grown(build, 20, lambda ledger: _asked(ledger))
+
+
+def test_the_reading_is_linear_in_the_statements_and_the_acts() -> None:
+    def build(size: int) -> tuple[Any, ...]:
+        ledger = [*FOREIGN, _acts("Writes", *(_row(87, target=104) for _n in range(size)))]
+        said = [(f"explorer.exe (pid 104) sets value {n}", "[ev_0002]") for n in range(size)]
+        processes = SampleProcesses(ledger, SAMPLE)
+        return [TID], _claims(*said), ledger, processes, run_roots(ledger)
+
+    assert_scales_grown(build, 20, lambda built: foreign_techniques(*built))

@@ -269,9 +269,10 @@ is assembled from what the run gathered rather than recomputed beside it:
   count (`independent_statements`) and the same roots, read from each claim's
   text and evidence line, as the report row. There each sandbox process is
   named by its image and its side ("explorer.exe (sandbox process 104 in task
-  behavioral2, outside the sample's process tree)"), without a side where the
-  listing does not settle one; of several roots, the processes among them
-  follow the count. The report's
+  behavioral2, outside the sample's process tree)") where the run's listings
+  settle which process it is; one they do not settle has no side, and one that
+  several detonations list and name differently stands by its number alone; of
+  several roots, the processes among them follow the count. The report's
   corroboration words carry the count of roots inside their parentheses, and
   name the root only when there is exactly one ("one evidence root (0x1a40 in
   .text)"); the full list is in `evidence_roots` in report.json and in the run
@@ -399,7 +400,8 @@ is assembled from what the run gathered rather than recomputed beside it:
   sample's process tree (`ProcessTrees.is_foreign`), and which no code, static
   artefact or rule that matched the file supports
   (`foreign_techniques.foreign_techniques`). The processes are the ones the
-  analysts' statements pick out; only where those place none are the rows a tool
+  analysts' statements pick out, each statement read on its own, less the
+  entries it marks `NOT IN:`; only where those place none are the rows a tool
   tagged with the technique read. A signature's name stands for the acting
   processes of its indicator rows in the same detonation. A process the listing
   does not settle or does not list is not outside, and a listing that names no
@@ -407,7 +409,11 @@ is assembled from what the run gathered rather than recomputed beside it:
   which processes could be read, from the statements or from the tagged rows,
   with their entries, that no static or code entry could be read as supporting
   the technique under its own id, and, where a tagged row names a process of the
-  tree beside the statements', that one too. A keep needs the entry that ties
+  tree beside the statements', that one too, with the entry of the row. Where a
+  process of the tree acted on one of those outside it by any signature of the
+  same detonation, the fact names the signature, its entry and both processes. A
+  process of a further detonation names it ("sandbox process 104 in task t2 of
+  detonation 2"). A keep needs the entry that ties
   the act to the sample. Such a technique is published only on the judge's
   keep, from its bundle too: dropped, it reads as any dropped one, and where the
   question was put and nothing was answered for it, a failed question included,
@@ -417,7 +423,8 @@ is assembled from what the run gathered rather than recomputed beside it:
   (`foreign`). A row of an asserting tool that states only processes outside the
   tree raised it (`sample_process_tree: false`) asserts no technique of the
   sample (`technique_ids.asserts_of_the_sample`): it is no source of one in the
-  evidence summary or the corroboration record, and the evidence
+  evidence summary or the corroboration record, the summary's line of a
+  technique says where a sandbox signature is not counted so, and the evidence
   section's signature table prints its techniques with "outside the sample's process tree". A technique only
   such rows name is asked about as a checked one, with the fact. Nor does a
   signature of a further detonation assert one where the launch arguments an

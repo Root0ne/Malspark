@@ -18,6 +18,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from itertools import islice
 from typing import Any
 
 from malspark.analysis.evidence_roots import (
@@ -45,15 +46,24 @@ _ROOTS_SHOWN = 8
 FOREIGN_FACT = (
     "every sandbox process {read} is outside the sample's process tree "
     "({processes}; its entries: {entries}) and no static or code entry could be read as "
-    "supporting it under this id"
+    "supporting it under this id{acts}"
 )
 # Which rows placed the processes: the ones the statements pick out, or the tagged ones.
 READ_FROM_STATEMENTS = "that could be read as acting behind it from the analysts' statements"
 READ_FROM_TAGS = "that could be read as acting in the rows tagged with it"
-# Added where the statements placed them and a tagged row names one of the tree.
-TAGGED_IN_THE_TREE = (
-    "; {rows} tagged with it also {names} {processes}, in the sample's process tree"
+# The fact where the statements placed them and a tagged row names one of the tree.
+TAGGED_IN_THE_TREE_FACT = (
+    "the analysts' statements that name it point only to processes outside the sample's process "
+    "tree ({processes}; its entries: {entries}), and no static or code entry could be read as "
+    "supporting it under this id{acts}; but {rows} tagged with it in {own_entries} {names} {own}, "
+    "in the sample's process tree: if {those} the act, keep it and name that entry"
 )
+# Added where a process of the tree acted on one of those outside it, by any
+# signature of the same detonation; and what the acts past the limit are counted as.
+ACTED_ON_BY_THE_TREE = (
+    "; a row of {signature} in {entry} names {by}, in the sample's process tree, as acting on {on}"
+)
+MORE_ACTS = "; and {more} more such {acts}"
 # What the question adds to the fact: what a keep needs, and what no answer does.
 FOREIGN_ASK = (
     "{fact}. Keep or map it only if an entry of this run ties the act to the sample (a process it "
@@ -128,10 +138,15 @@ class SampleProcesses:
         image = flow_image(self._images.get((held.detonation, held.task, held.pid), ""))
         return safe_finding_value(image) if image else ""
 
-    def named(self, actor: _Actor, *, side: bool = True) -> str:
-        """``explorer.exe (sandbox process 104 in task t2, outside the sample's process tree)``."""
+    def named(self, actor: _Actor, *, side: bool = True, detonation: bool = True) -> str:
+        """``explorer.exe (sandbox process 104 in task t2, outside the sample's process tree)``.
+
+        A process of a further detonation names it ("in task t2 of detonation 2").
+        """
         number = f"{actor.pid} in task {actor.task}" if actor.task else actor.pid
         label = PROCESS_ROOT.format(pid=number)
+        if detonation and actor.detonation:
+            label += f" of detonation {actor.detonation.removeprefix('d')}"
         where = self.side(actor) if side else ""
         image = self.image(actor)
         said = f"{label}, {where}" if where else label
@@ -147,7 +162,7 @@ class SampleProcesses:
         if found is None:
             return ""
         said = {
-            self.named(actor)
+            self.named(actor, detonation=False)
             for name in self._trees
             if self.image(actor := _Actor(name, found[1], found[2] or "")) or self.side(actor)
         }
@@ -177,14 +192,15 @@ def _listed(said: Sequence[str], shown: int) -> str:
 class _Rows:
     """What a set of signature indicator rows says of who acted."""
 
-    acting: dict[_Actor, None] = field(default_factory=dict)
+    # Each acting process, with the first entry whose row names it.
+    acting: dict[_Actor, str] = field(default_factory=dict)
     # Each process acted on, with the processes that acted on it.
     acted_on: dict[_Actor, dict[_Actor, None]] = field(default_factory=dict)
     # Whether a row names an acting process the report does not settle, or the
     # signature states that a process of the tree raised it.
     unsettled: bool = False
 
-    def add(self, row: Mapping[str, Any], detonation: str) -> None:
+    def add(self, row: Mapping[str, Any], detonation: str, entry: str) -> None:
         from malspark.schemas.process_identity import indicator_processes
 
         process = row.get("process")
@@ -197,7 +213,7 @@ class _Rows:
         if not indicator_processes({"process": process}):
             self.unsettled = True
             return
-        self.acting[held[0]] = None
+        self.acting.setdefault(held[0], entry)
         for target in held[1:]:
             self.acted_on.setdefault(target, {})[held[0]] = None
 
@@ -206,13 +222,14 @@ class _Rows:
 class _Behind:
     """The processes behind one technique, the entries that name them, and what is unsettled."""
 
-    actors: dict[_Actor, None] = field(default_factory=dict)
+    # Each process with the first entry whose row names it.
+    actors: dict[_Actor, str] = field(default_factory=dict)
     entries: dict[str, None] = field(default_factory=dict)
     unsettled: bool = False
 
-    def add(self, source: str, actors: Iterable[_Actor], unsettled: bool = False) -> None:
-        for actor in actors:
-            self.actors[actor] = None
+    def add(self, source: str, actors: Mapping[_Actor, str], unsettled: bool = False) -> None:
+        for actor, entry in actors.items():
+            self.actors.setdefault(actor, entry)
             self.entries[source] = None
         self.unsettled = self.unsettled or unsettled
 
@@ -228,6 +245,9 @@ class _SignatureRows:
         self.by_signature: dict[tuple[str, str], _Rows] = {}
         self.by_source: dict[str, _Rows] = {}
         self.detonations: dict[str, str] = {}
+        # Each process acted on: the signature and the process that acted, once
+        # each, with the first entry whose row says so.
+        self.acts: dict[_Actor, dict[tuple[str, _Actor], str]] = {}
         for entry in ledger:
             if getattr(entry, "ok", True) is False or getattr(entry, "repeated_of", None):
                 continue
@@ -255,11 +275,16 @@ class _SignatureRows:
                         self._add(row, name, detonation, eid, str(item.get("id") or "").lower())
 
     def _add(self, row: Mapping[str, Any], name: str, detonation: str, *sources: str) -> None:
+        one = _Rows()
+        one.add(row, detonation, sources[0])
+        for on, acting in one.acted_on.items():
+            for by in acting:
+                self.acts.setdefault(on, {}).setdefault((name, by), sources[0])
         self.by_signature.setdefault((detonation, signature_root(name)), _Rows()).add(
-            row, detonation
+            row, detonation, sources[0]
         )
         for source in sources:
-            self.by_source.setdefault(source, _Rows()).add(row, detonation)
+            self.by_source.setdefault(source, _Rows()).add(row, detonation, sources[0])
 
     def detonation_of(self, source: str) -> str:
         from malspark.analysis.sandbox_sections import split_qualifier
@@ -289,7 +314,76 @@ class _SignatureRows:
                 acting = [
                     by for on, held in rows.acted_on.items() if _same(actor, on) for by in held
                 ]
-            into.add(source, acting or [actor])
+            into.add(source, dict.fromkeys(acting or [actor], source))
+
+
+def _acts_of_the_tree(
+    rows: _SignatureRows, processes: SampleProcesses
+) -> dict[_Actor, dict[tuple[str, _Actor], str]]:
+    """``rows.acts`` of the tree's processes alone, each process as its listing names it."""
+    out: dict[_Actor, dict[tuple[str, _Actor], str]] = {}
+    for on, acts in rows.acts.items():
+        for (name, by), entry in acts.items():
+            if processes.side(by) == IN_THE_TREE:
+                held = out.setdefault(processes.listed(on), {})
+                held.setdefault((name, processes.listed(by)), entry)
+    return out
+
+
+def _acts_said(
+    actors: Iterable[_Actor],
+    acts: Mapping[_Actor, Mapping[tuple[str, _Actor], str]],
+    processes: SampleProcesses,
+) -> str:
+    """What the tree's processes did to ``actors``, the first few acts; ``""`` for none."""
+    from malspark.pipeline.events import safe_finding_value
+
+    said: list[str] = []
+    count = 0
+    for on in actors:
+        held = acts.get(on, {})
+        count += len(held)
+        for (name, by), entry in islice(held.items(), _SHOWN - len(said)):
+            shown = safe_finding_value(name)
+            said.append(
+                ACTED_ON_BY_THE_TREE.format(
+                    signature=f'the signature "{shown}"' if shown else "a signature with no name",
+                    entry=entry,
+                    by=processes.named(by, side=False),
+                    on=processes.named(on, side=False),
+                )
+            )
+    more = count - len(said)
+    if more:
+        said.append(MORE_ACTS.format(more=more, acts="act" if more == 1 else "acts"))
+    return "".join(said)
+
+
+def _statements(
+    reports: Mapping[str, Any],
+) -> dict[str, list[tuple[str, list[str], frozenset[str]]]]:
+    """Per technique id, each statement's text, what it cites, and which of that for an absence.
+
+    The absences are the ones the analyst states (``analysis.stated_absence``).
+    """
+    from malspark.analysis.stated_absence import absences_of
+    from malspark.extractors.capability_matrix import _claim_statement, _finding_statement
+
+    out: dict[str, list[tuple[str, list[str], frozenset[str]]]] = {}
+    for isr in reports.values():
+        said = [
+            ([getattr(claim, "technique_id", None)], _claim_statement("", claim)[1], claim)
+            for claim in getattr(isr, "claims", None) or []
+        ]
+        said += [
+            (list(getattr(one, "technique_ids", None) or []), _finding_statement("", one)[1], one)
+            for one in getattr(isr, "findings", None) or []
+        ]
+        for tids, (text, ids), statement in said:
+            absent = absences_of(statement) or frozenset()
+            for tid in tids:
+                out.setdefault(str(tid or "").strip().upper(), []).append((text, ids, absent))
+    return out
 
 
 def _same(named: _Actor, listed: _Actor) -> bool:
@@ -329,7 +423,6 @@ def foreign_techniques(
     tagged with it, and the two are never pooled. ``roots`` is the run's
     ``RunRoots``. Linear in the ledger and the statements.
     """
-    from malspark.extractors.capability_matrix import technique_statements
     from malspark.pipeline.validation import technique_absence_sources, technique_sources
 
     entries = list(ledger or ())
@@ -341,10 +434,9 @@ def foreign_techniques(
     said = technique_sources(reports, entries, roots, asserted=False)
     every = technique_sources(reports, entries, roots)
     absent = technique_absence_sources(reports, entries, roots)
-    cited: dict[str, list[tuple[str, list[str]]]] = {}
-    for tid, (_statements, held) in technique_statements(reports).items():
-        cited.setdefault(tid.strip().upper(), []).extend(held)
+    cited = _statements(reports)
     tagged = _tagged(roots, wanted)
+    acts = _acts_of_the_tree(rows, processes)
     found: dict[str, str] = {}
     for tid in wanted:
         denied = set(absent.get(tid, ()))
@@ -360,38 +452,47 @@ def foreign_techniques(
         for source, (_reading, placed) in said.get(tid, {}).items():
             if source not in denied:
                 rows.behind(behind, source, placed)
-        behind.unsettled = behind.unsettled or any(
-            _unsettled(reason)
-            for text, ids in cited.get(tid, ())
-            for reason in roots.of_statement(text, ids)[1]
-        )
-        read, also = READ_FROM_STATEMENTS, ""
+        # Each statement is read on its own too: the merged reading leaves out
+        # the rows of one whose words hold a negation.
+        for text, ids, absent_here in cited.get(tid, ()):
+            for source, (_reading, placed) in roots.sources_of_statement(text, ids).items():
+                if source not in denied and source not in absent_here:
+                    rows.behind(behind, source, placed)
+            behind.unsettled = behind.unsettled or any(
+                _unsettled(reason) for reason in roots.of_statement(text, ids)[1]
+            )
+        read = READ_FROM_STATEMENTS
+        own: dict[_Actor, str] = {}
         if not behind.actors and not behind.unsettled:
             behind, read = tags, READ_FROM_TAGS
         else:
-            own = dict.fromkeys(
-                processes.listed(a) for a in tags.actors if processes.side(a) == IN_THE_TREE
-            )
-            if own:
-                also = TAGGED_IN_THE_TREE.format(
-                    rows="a row" if len(own) == 1 else "rows",
-                    names="names" if len(own) == 1 else "name",
-                    processes=_listed([processes.named(a, side=False) for a in own], _SHOWN),
-                )
+            for actor, entry in tags.actors.items():
+                if processes.side(actor) == IN_THE_TREE:
+                    own.setdefault(processes.listed(actor), entry)
         if (
             behind.actors
             and not behind.unsettled
             and all(processes.side(actor) == OUTSIDE_THE_TREE for actor in behind.actors)
         ):
             actors = dict.fromkeys(processes.listed(actor) for actor in behind.actors)
-            found[tid] = (
-                FOREIGN_FACT.format(
-                    read=read,
-                    processes=_listed([processes.named(a, side=False) for a in actors], _SHOWN),
-                    entries=_listed(list(behind.entries), _SHOWN),
+            said_of = {
+                "processes": _listed([processes.named(a, side=False) for a in actors], _SHOWN),
+                "entries": _listed(list(behind.entries), _SHOWN),
+                "acts": _acts_said(actors, acts, processes),
+            }
+            if own:
+                held_in = dict.fromkeys(own.values())
+                one = len(own) == len(held_in) == 1
+                found[tid] = TAGGED_IN_THE_TREE_FACT.format(
+                    **said_of,
+                    rows="a row" if one else "rows",
+                    names="names" if one else "name",
+                    own=_listed([processes.named(a, side=False) for a in own], _SHOWN),
+                    own_entries=_listed(list(held_in), _SHOWN),
+                    those="that row shows" if one else "those rows show",
                 )
-                + also
-            )
+            else:
+                found[tid] = FOREIGN_FACT.format(**said_of, read=read)
     return found
 
 
