@@ -185,7 +185,7 @@ def names_sentence(names: Any) -> str:
     neither = "neither of the names nor" if len(given) > 1 else "neither the name nor"
     return (
         f"the platform named {_joined(given)}: {neither} the folder the file was started from "
-        "is the sample's choice"
+        "is the sample's choice; a file the sample itself writes is still its own"
     )
 
 

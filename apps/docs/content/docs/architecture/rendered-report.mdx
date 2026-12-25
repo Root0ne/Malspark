@@ -527,9 +527,10 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   processes, in every form; then, in order, each sentence whole
   (`stix_renderer.address_flow_words`), so a longer list never takes a
   later conversation's words. The TLS names, or their count, take what room is
-  left after them. A capture of one task of several is compared with that
-  task's flow rows alone (`ledger_projection.OTHER_TASK_FLOW` for an address
-  only another task's rows hold). A bounded pack is laid out at the sizes its lines have without
+  left after them. The words are read from every task's flow rows, as the
+  publish rule reads them; where the capture is one task's of several, those of
+  an address only another task's rows hold end by saying so
+  (`ledger_projection.OTHER_TASK_FLOW`). A bounded pack is laid out at the sizes its lines have without
   such words (the capture line's, the behaviour links' words on a value's
   process, said there as `process not attributed`, and on the start path):
   the entries shown, the trailer's count and every cut are that layout's at

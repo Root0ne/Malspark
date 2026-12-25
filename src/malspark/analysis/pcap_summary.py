@@ -635,25 +635,24 @@ def capture_of(stated: Any) -> dict[str, Any] | None:
 
 
 def capture_of_words(stated: Any) -> str:
-    """``capture of behavioral1, one of 2 tasks; the others' captures were not fetched``.
+    """``capture of behavioral1, 1 of 2 tasks (others not fetched)``.
 
     ``""`` where nothing is stated, or the submission opened one task.
     """
     held = capture_of(stated)
     if held is None or held["tasks"] < 2:
         return ""
-    return (
-        f"capture of {held['task']}, one of {held['tasks']} tasks; the others' captures were "
-        "not fetched"
-    )
+    return f"capture of {held['task']}, 1 of {held['tasks']} tasks (others not fetched)"
 
 
 def with_capture_of(answer: Any, stated: Any) -> Any:
     """An answer read from a capture, saying whose capture it is where that leaves tasks out.
 
     A mapping holds it under :data:`CAPTURE_OF_KEY`, and its summary is written
-    again with it; a JSON object as text likewise; any other text ends with
-    the sentence. An error, and an answer of another shape, is as it was.
+    again with it; a JSON object as text likewise. A JSON list as text is as it
+    was, since a sentence after it would leave no JSON to read; any other text
+    ends with the sentence. An error, and an answer of another shape, is as it
+    was.
     """
     said = capture_of_words(stated)
     if not said:
@@ -667,11 +666,14 @@ def with_capture_of(answer: Any, stated: Any) -> Any:
         return out
     if not isinstance(answer, str):
         return answer
-    if answer.lstrip().startswith("{"):
+    text = answer.strip()
+    if text.startswith(("{", "[")):
         try:
-            held = json.loads(answer)
+            held = json.loads(text)
         except (ValueError, RecursionError):
             held = None
+        if isinstance(held, list):
+            return answer
         if isinstance(held, dict):
             if held.get("error"):
                 return answer

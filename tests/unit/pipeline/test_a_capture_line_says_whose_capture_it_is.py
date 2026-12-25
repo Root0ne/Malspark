@@ -1,9 +1,9 @@
 """A capture of one task of several says so, on the pack's line and in the capture tools' answers.
 
 A provider that fetches one task's capture states the task and how many there
-were (``SandboxProvider.capture_of``); none has to. The capture is then
-compared with that task's flows alone, and a flow of another task is never
-said to be missing from its conversations. The TLS names a capture holds
+were (``SandboxProvider.capture_of``); none has to. What is said of an
+address is what the publish rule read in every task's flows; one that only
+another task's flows reached is said to be that beside it. The TLS names a capture holds
 follow its conversations in the room the line has left. The rows are made up.
 """
 
@@ -30,6 +30,7 @@ from malspark.pipeline import triage_pack
 from malspark.pipeline.nodes import job_capture_of
 from malspark.providers.base import SandboxProvider
 from malspark.reporting import ledger_projection
+from malspark.schemas.evidence import parse_structured
 from malspark.tools.errors import NO_SUCH_FILE, tool_error
 from tests.unit.pipeline import (
     test_the_capture_line_says_what_the_sandbox_rows_say_of_each_address as shapes,
@@ -41,7 +42,8 @@ _entry, _rows, _view = shapes._entry, shapes._rows, shapes._view
 
 OWN, OTHER, NOWHERE = "198.51.100.1", "198.51.100.2", "198.51.100.3"
 ONE_OF_TWO = {"task": "behavioral1", "tasks": 2}
-SAID = "capture of behavioral1, one of 2 tasks; the others' captures were not fetched"
+SAID = "capture of behavioral1, 1 of 2 tasks (others not fetched)"
+ELSEWHERE = "; that flow is of another task than the capture"
 FLOWS = {
     "tcp": [
         {"dst": OWN, "dport": 80, "platform_task": "behavioral1", "sample_process_tree": True},
@@ -60,12 +62,12 @@ class TestTheLine:
     def test_says_whose_capture_it_is(self) -> None:
         line = _capture_line(_view(FLOWS), capture=_of_one_task(OWN))
         assert f": {SAID}: 400 of 400 packets" in line
-        assert "all 1 external conversations of this capture by volume" in line
+        assert "all 1 external conversations by volume" in line
 
     def test_a_flow_of_another_task_is_said_to_be_that(self) -> None:
         rows = _capture_line(_view(FLOWS), capture=_of_one_task(OWN, OTHER, NOWHERE)).split(" | ")
         assert rows[0].endswith(f"; {ledger_projection.SAMPLE_TREE_FLOW}")
-        assert rows[1].endswith(f"; {ledger_projection.OTHER_TASK_FLOW}")
+        assert rows[1].endswith(f"; {ledger_projection.SAMPLE_TREE_FLOW}{ELSEWHERE}")
         assert f"; {ledger_projection.NO_FLOW_ROW}" in rows[2]
 
     @pytest.mark.parametrize("stated", [None, {"task": "behavioral1", "tasks": 1}])
@@ -73,11 +75,68 @@ class TestTheLine:
         plain = _capture_line(_view(FLOWS), capture=_capture(OWN))
         held = _capture(OWN) if stated is None else {**_capture(OWN), CAPTURE_OF_KEY: stated}
         assert _capture_line(_view(FLOWS), capture=held) == plain
-        assert "capture of" not in plain and "of this capture" not in plain
+        assert "capture of" not in plain
 
     def test_an_empty_capture_says_whose_it_is(self) -> None:
         line = _capture_line(capture={"empty": True, CAPTURE_OF_KEY: ONE_OF_TWO})
         assert line.endswith(f"{SAID}: empty capture")
+
+
+def _flow(task: str = "", tree: bool | None = None, process: str = "") -> dict[str, Any]:
+    row: dict[str, Any] = {"dst": OWN, "dport": 80}
+    if task:
+        row["platform_task"] = task
+    if tree is not None:
+        row["sample_process_tree"] = tree
+    if process:
+        row["platform_process"] = process
+    return row
+
+
+def _facts(rows: list[dict[str, Any]], task: str = "") -> tuple[str, str]:
+    view = _view({"tcp": rows, "tcp_total": len(rows)})
+    over = {"task": task} if task else {}
+    facts = ledger_projection.address_flow_facts([view], normalised_by=("box", "box"), **over)
+    assert facts is not None
+    return facts(OWN)
+
+
+class TestTheWordsAreThePublishRules:
+    """The rule reads every task's flows, whichever task the capture is of."""
+
+    TREE = (ledger_projection.SAMPLE_TREE_FLOW,) * 2
+
+    @pytest.mark.parametrize(
+        "own", [_flow("behavioral1", False, "7"), _flow("behavioral1")], ids=["outside", "unnamed"]
+    )
+    def test_another_task_s_flow_of_the_sample_counts(self, own: dict[str, Any]) -> None:
+        rows = [own, _flow("behavioral2", True, "8")]
+        assert _facts(rows) == self.TREE
+        assert _facts(rows, "behavioral1") == self.TREE
+
+    def test_only_another_task_s_flow_keeps_its_attribution(self) -> None:
+        rows = [_flow("behavioral2", True, "8")]
+        assert _facts(rows) == self.TREE
+        assert _facts(rows, "behavioral1") == (self.TREE[0] + ELSEWHERE,) * 2
+
+    @pytest.mark.parametrize("tree", [False, None], ids=["outside", "unlisted"])
+    def test_both_forms_say_it_after_their_own_words(self, tree: bool | None) -> None:
+        rows = [_flow("behavioral2", tree, "46") | {"process_not_listed": tree is None}]
+        first, whole = _facts(rows)
+        assert whole
+        assert _facts(rows, "behavioral1") == (first and first + ELSEWHERE, whole + ELSEWHERE)
+
+    def test_a_row_that_names_no_task_is_of_no_other_task(self) -> None:
+        for rows in ([_flow("", True)], [_flow("", True), _flow("behavioral2", True, "8")]):
+            assert _facts(rows, "behavioral1") == _facts(rows) == self.TREE
+
+    def test_an_address_no_flow_row_holds_says_only_that(self) -> None:
+        view = _view(FLOWS)
+        facts = ledger_projection.address_flow_facts(
+            [view], normalised_by=("box", "box"), task="behavioral1"
+        )
+        assert facts is not None
+        assert facts(NOWHERE) == (ledger_projection.NO_FLOW_ROW,) * 2
 
 
 class TestTheTlsNames:
@@ -189,6 +248,21 @@ class TestTheToolsAnswers:
             said = _asked(reply)
             held = said if isinstance(said, dict) else json.loads(said)
             assert held["packets_read"] == 3 and held[CAPTURE_OF_KEY]["said"] == SAID
+
+    @pytest.mark.parametrize("before", ["", " ", "\n\t", "\u00a0"])
+    def test_a_list_is_as_it_was(self, before: str) -> None:
+        rows = [{"domain": "a.example.test", "n": 1}]
+        text = before + json.dumps(rows)
+        assert _asked(text) == text and parse_structured(_asked(text)) == rows
+        assert _asked(rows) == rows
+
+    @pytest.mark.parametrize(
+        "text",
+        ["[3 packets read]", "[", "[1, 2] and more", "[" * 100_000],
+        ids=["bracketed", "open", "more-after-it", "too-deep"],
+    )
+    def test_a_text_that_only_begins_as_a_list_is_any_other_text(self, text: str) -> None:
+        assert _asked(text) == f"{text}\nC{SAID[1:]}."
 
     def test_a_summary_says_it_too(self) -> None:
         facts = _capture(OWN)

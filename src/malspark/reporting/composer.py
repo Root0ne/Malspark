@@ -139,6 +139,7 @@ from malspark.reporting.composer_pro import (
 )
 from malspark.reporting.evidence_bundles import (
     PLATFORM_CITED_FACTS,
+    PLATFORM_NAMES_FACT,
     VALUE_HOLDERS_FACT,
     bundle_for,
     is_empty,
@@ -696,6 +697,10 @@ def _example_for(section: str, schema: type[BaseModel]) -> str:
     return _EXAMPLES.get(section, "")
 
 
+# The heading of what the platform's own record of an upload states.
+UPLOAD_FACTS_HEADING = "UPLOAD FACTS (from the platform's record of what it submitted):"
+
+
 def _bundle_text(
     section: str,
     bundle: dict[str, Any],
@@ -731,11 +736,18 @@ def _bundle_text(
         # printed twice — the introduction deliberately repeats identity there
         # because identity is its subject.
         rows = [(k, v) for k, v in binary.items() if k not in facts and v not in (None, "", [], {})]
+        # The names the platform gave are read from its upload record, not from a parser.
+        upload = [(k, v) for k, v in rows if k == PLATFORM_NAMES_FACT]
+        rows = [(k, v) for k, v in rows if k != PLATFORM_NAMES_FACT]
         if rows:
             lines.append("BINARY FACTS (from parsers — these outrank any claim below):")
             # The sample's own text (a PDB path, a signer, a DLL name), each
             # value quoted on its line as the pack quotes it, ids written out.
             lines.extend(f"- {k}: {_fact_value(v, sample=True)}" for k, v in rows)
+            lines.append("")
+        if upload:
+            lines.append(UPLOAD_FACTS_HEADING)
+            lines.extend(f"- {k}: {_fact_value(v, sample=True)}" for k, v in upload)
             lines.append("")
     if facts:
         lines.append("DETERMINISTIC FACTS:")

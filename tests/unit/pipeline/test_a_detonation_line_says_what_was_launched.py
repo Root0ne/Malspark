@@ -37,6 +37,7 @@ from malspark.pipeline.triage_pack import (
 from malspark.providers.detonation import AGENT_ORIGIN, DetonationRecord
 from malspark.providers.detonation_requests import launch_words
 from malspark.providers.launcher import SAMPLE_MEMBER
+from malspark.reporting.composer import UPLOAD_FACTS_HEADING, _bundle_text
 from malspark.reporting.evidence_bundles import PLATFORM_NAMES_FACT, bundle_for
 from malspark.reporting.models import (
     FileHashes,
@@ -62,7 +63,7 @@ FOLDER = "C:\\Temp"
 NAMES = (
     f"(the platform named the submitted file `{SAMPLE_MEMBER}` and the launch script "
     f"`{SCRIPT}`: neither of the names nor the folder the file was started from is the "
-    "sample's choice)"
+    "sample's choice; a file the sample itself writes is still its own)"
 )
 
 
@@ -273,7 +274,16 @@ class TestTheReporterIsToldTheNames:
             f"in detonation 2, {NAMES[1:-1]}"
         ]
 
+    def test_as_a_fact_of_the_upload_and_not_of_a_parser(self) -> None:
+        report = self._given((SAMPLE_MEMBER, "sample", "d2"))
+        text = _bundle_text("mitigations", bundle_for("mitigations", report))
+        parsers, upload = text.split(f"\n{UPLOAD_FACTS_HEADING}\n", 1)
+        assert "BINARY FACTS (from parsers" in parsers and PLATFORM_NAMES_FACT not in parsers
+        assert upload.startswith(f"- {PLATFORM_NAMES_FACT}: ") and SAMPLE_MEMBER in upload
+
     def test_no_launcher_says_nothing(self) -> None:
+        text = _bundle_text("mitigations", bundle_for("mitigations", self._given()))
+        assert UPLOAD_FACTS_HEADING not in text
         assert PLATFORM_NAMES_FACT not in bundle_for("mitigations", self._given())["binary"]
 
 

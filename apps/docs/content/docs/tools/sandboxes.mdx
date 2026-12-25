@@ -157,9 +157,11 @@ one: Triage's is that of the first behavioural task. A provider can state whose
 capture it fetched and how many tasks there were (`capture_of`, `{"task": …,
 "tasks": …}`); none has to. Where it states more than one task, the capture line
 and each answer of a capture tool the platform fills the capture for say
-"capture of `<task>`, one of 2 tasks; the others' captures were not fetched",
-the capture is compared with that task's flow rows alone, and an address only
-another task's flow reached is said to be that.
+"capture of `<task>`, 1 of 2 tasks (others not fetched)". What the capture line
+says of an address is what the publish rule read in every task's flow rows; for
+an address only another task's flow reached, "; that flow is of another task
+than the capture" follows it. A capture tool's answer that is a JSON list is
+left as it is.
 
 Nothing a reader reads is dropped: a field of a process or a signature that no
 part names is kept on the row under `extra`, and a block with no part of its
@@ -1196,9 +1198,10 @@ further turn's text and, for the job's own launch arguments, the run-state line
 also say which tasks ran the sample with the arguments and
 which without, and for a launcher's archive that the platform gave the sample
 and the launch script their names, so neither name, nor the folder the file was
-started from, is the sample's choice. The platform's reads hold both under
+started from, is the sample's choice, while a file the sample itself writes is
+still its own. The platform's reads hold both under
 `launch_by_task` and `names_the_platform_gave`, and every section the report's
-composer writes is told the names. A value's or a technique's mark names the
+composer writes is told the names, as facts of the upload. A value's or a technique's mark names the
 detonation and its launch, not the task. Beside a later detonation's lines, the
 counts of Sigma and LOLBin matches say, in the room the job's own lines leave,
 that they are of the job's own detonation. A

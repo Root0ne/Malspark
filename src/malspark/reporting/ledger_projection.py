@@ -3638,24 +3638,9 @@ def network_from_sandbox_report(
 # takes the publish rule's sentence (``stix_renderer.address_flow_reason``).
 SAMPLE_TREE_FLOW = "the sandbox attributes a flow to it to the sample's process tree"
 NO_FLOW_ROW = "no flow row of the sandbox's network view holds it"
-# An address only another task's flows reached, where the capture is one task's.
-OTHER_TASK_FLOW = "the sandbox's flow to it is of another task than the capture"
-
-
-def _rows_of_the_task(entry: LedgerEntry, data: dict[str, Any], task: str) -> LedgerEntry:
-    """A network view's entry with the flow rows of ``task`` alone; a row naming no task stays."""
-    held = dict(data)
-    for key in FLOW_ROWS:
-        rows = held.get(key)
-        if isinstance(rows, list):
-            held[key] = [
-                row
-                for row in rows
-                if not isinstance(row, dict) or row.get(PROCESS_TASK_KEY) in (None, "", task)
-            ]
-            if f"{key}_total" in held:
-                held[f"{key}_total"] = len(held[key])
-    return entry.model_copy(update={"structured": held, "output": json.dumps(held)})
+# What follows those words for an address only another task's flows reached,
+# where the capture is one task's.
+OTHER_TASK_FLOW = "; that flow is of another task than the capture"
 
 
 def address_flow_facts(
@@ -3671,14 +3656,15 @@ def address_flow_facts(
     (``stix_renderer.address_flow_words``: the sentence without any list of
     processes, and the whole sentence), or
     :data:`SAMPLE_TREE_FLOW`; one no flow row holds is :data:`NO_FLOW_ROW`,
-    whatever a DNS answer or a host list holds. ``task`` is the task the
-    capture is of, where its provider said: its flow rows alone are compared
-    with the capture, and an address only another task's rows hold is
-    :data:`OTHER_TASK_FLOW`. A value that does not parse as
-    an address is said nothing of. ``None``, and so no words for any address,
-    where the ledger holds no such answer or any answer read is not the whole
-    view (a page, an answer that fills its bound, or a shortened one): no words are derived from
-    part of a view.
+    whatever a DNS answer or a host list holds. The words are the publish
+    rule's, which reads every task's rows. ``task`` is the task the capture is
+    of, where its provider said: it adds :data:`OTHER_TASK_FLOW` to the words
+    of an address that only rows naming another task hold, and changes no
+    other word. A value that does not parse as an address is said nothing of.
+    ``None``, and so no words for any address, where the ledger holds no such
+    answer or any answer read is not the whole view (a page, an answer that
+    fills its bound, or a shortened one): no words are derived from part of a
+    view.
     """
     from malspark.reporting.renderers.stix_renderer import address_flow_words
 
@@ -3687,36 +3673,39 @@ def address_flow_facts(
     if not views or not all(is_whole for _data, is_whole in views):
         return None
 
-    def _reached(found: Iterable[dict[str, Any]]) -> set[str]:
-        return {
-            address_key(_first_str(row, "dst", "ip", "address"))
-            for data in found
-            for key in FLOW_ROWS
-            for row in data.get(key) or []
-        }
-
-    flowed = _reached(data for data, _whole in views)
+    flows = [
+        (address_key(_first_str(row, "dst", "ip", "address")), row)
+        for data, _whole in views
+        for key in FLOW_ROWS
+        for row in data.get(key) or []
+    ]
+    flowed = {key for key, _row in flows}
     elsewhere: set[str] = set()
-    entries = [entry for entry, _data in reads]
     if task:
-        entries = [_rows_of_the_task(entry, data, task) for entry, data in reads]
-        own = _reached(_dict_of(entry.structured) for entry in entries)
-        flowed, elsewhere = own, flowed - own
-    network = network_from_ledger(entries, normalised_by=normalised_by)
+        # A row that names no task may be the capture's own.
+        elsewhere = flowed - {
+            key
+            for key, row in flows
+            if not isinstance(row, dict) or row.get(PROCESS_TASK_KEY) in (None, "", task)
+        }
+    network = network_from_ledger([entry for entry, _data in reads], normalised_by=normalised_by)
     rows = {ip.address: ip for ip in (network.ips if network else []) if ip.source == "sandbox"}
 
     def _fact(address: Any) -> tuple[str, str]:
         key = address_key(address)
         if not _parses_as_an_address(key):
             return "", ""
-        if key in elsewhere:
-            return OTHER_TASK_FLOW, OTHER_TASK_FLOW
         row = rows.get(key) if key in flowed else None
         if row is None:
             return NO_FLOW_ROW, NO_FLOW_ROW
         if row.sample_process_tree is True:
-            return SAMPLE_TREE_FLOW, SAMPLE_TREE_FLOW
-        return address_flow_words(row)
+            first, whole = SAMPLE_TREE_FLOW, SAMPLE_TREE_FLOW
+        else:
+            first, whole = address_flow_words(row)
+        if key not in elsewhere:
+            return first, whole
+        # A form that says nothing stays empty: there is no flow for "that" to name.
+        return first and first + OTHER_TASK_FLOW, whole and whole + OTHER_TASK_FLOW
 
     return _fact
 

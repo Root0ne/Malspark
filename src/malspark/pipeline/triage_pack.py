@@ -4392,9 +4392,10 @@ def _addresses_read(
     The words are computed where the pack line is written, from the pack's
     entries only (``ledger_projection.address_flow_facts``) with the run's
     reader ``normalised_by``, and handed to the capture's renderer
-    (:func:`_pcap`); no entry holds them. A capture whose provider said it is
-    one task's is compared with that task's flows. With no reader stated, or where the
-    entries hold no whole network view, there are none.
+    (:func:`_pcap`); no entry holds them. Where the capture's provider said
+    whose it is, an address only another task's flows reached is said to be
+    that. With no reader stated, or where the entries hold no whole network
+    view, there are none.
     """
     from malspark.reporting.ledger_projection import address_flow_facts
 
@@ -5483,7 +5484,7 @@ def _pcap(
             return f"{head}; no external conversations{among}{named}{tail}"
         total = len(conversations)
         counted = (
-            f"all {_n(total)} external conversations{' of this capture' if of else ''} by volume"
+            f"all {_n(total)} external conversations by volume"
             if shown >= total
             else (
                 f"{_n(shown)} of {_n(total)} external conversations by volume (the rest are "
