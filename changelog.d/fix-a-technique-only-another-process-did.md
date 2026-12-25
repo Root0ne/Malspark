@@ -1,0 +1,3 @@
+### Fixed
+
+- **A technique only another process did is published only where the judge keeps it.** A sandbox records the whole guest, so a technique could be published although every process behind it, the desktop's own shell for one, ran outside the sample's process tree and no static or code entry supported it. The judge is now asked about such a technique once, whether its bundle carries it or not, with the processes and the entries they were read from. Dropped or left unanswered, it stands with the techniques considered and not published, with that reason; a question that was never put withholds nothing. Every technique question also names each sandbox process by its image and by its side of the sample's process tree.

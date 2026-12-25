@@ -1306,12 +1306,15 @@ def _stored_review(run: _Run) -> Any:
         is_judge_unconfirmed,
         judge_dropped_reason,
         judge_kept_note,
+        judge_not_answered_reason,
     )
     from malspark.schemas.stix_models import TechniqueDecision, TechniqueReview
 
     dropped, kept = judge_dropped_reason(""), judge_kept_note("")
+    not_answered = judge_not_answered_reason("")
     asked: list[str] = []
     decisions: list[Any] = []
+    foreign: dict[str, str] = {}
     for cell in (run.stored.report or {}).get("capability_matrix") or []:
         if not isinstance(cell, dict):
             continue
@@ -1330,6 +1333,10 @@ def _stored_review(run: _Run) -> Any:
                 )
             )
             continue
+        if not_published.startswith(not_answered):
+            asked.append(tid)
+            foreign[tid] = not_published[len(not_answered) :]
+            continue
         kept_note = next((n for n in notes if n.startswith(kept)), None)
         if kept_note is not None:
             asked.append(tid)
@@ -1347,7 +1354,7 @@ def _stored_review(run: _Run) -> Any:
         "the judge's technique review, a second answer of the judge's, is not stored; its "
         "decisions are read back from the stored capability matrix",
     )
-    return TechniqueReview(asked=list(dict.fromkeys(asked)), decisions=decisions)
+    return TechniqueReview(asked=list(dict.fromkeys(asked)), decisions=decisions, foreign=foreign)
 
 
 def _verdict_fallback(bundle: Any, decision: str, codes: set[str]) -> dict[str, Any] | None:

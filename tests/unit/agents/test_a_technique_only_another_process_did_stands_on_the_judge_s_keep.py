@@ -1,0 +1,418 @@
+"""A technique whose every acting process is outside the sample's tree stands only on a keep.
+
+A sandbox records the whole guest. Where at least one sandbox process stands
+behind a technique, each of them is listed outside the sample's process tree,
+and no static or code entry supports it, the judge is asked about it once with
+that fact, carried by its bundle or not. It is published only where the judge
+keeps it; a question that was never put withholds nothing.
+
+Every value is synthetic.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import MagicMock
+
+import pytest
+
+from malspark.agents.judge_agent import JudgeAgent, technique_question_text
+from malspark.extractors.capability_matrix import build_capability_matrix, judge_questions
+from malspark.pipeline.feedback_mode import NOT_ASKED_IN_RECORD_ONLY
+from malspark.reporting.models import FileHashes, MalwareReport, SampleIdentity
+from malspark.reporting.renderers.markdown import MarkdownRenderer
+from malspark.reporting.renderers.stix_renderer import ExtendedSTIXRenderer
+from malspark.schemas.evidence import LedgerEntry
+from malspark.schemas.isr_models import (
+    JUDGE_NOT_ANSWERED_MARKER,
+    AgentISR,
+    ClaimEvidence,
+    Finding,
+)
+from malspark.schemas.stix_models import Bundle, TechniqueReview
+from tests.linear_cost import assert_scales_grown
+
+SAMPLE = "a1b2c3.exe"
+SUBMITTED = {"file_name": SAMPLE, "sha256": "a" * 64}
+TID = "T1112"  # Modify Registry
+SIGNATURE = "Changes a shell setting"
+FACT = "is outside the sample's process tree"
+SHELL = "explorer.exe (sandbox process 104)"
+
+
+def _entry(eid: str, tool: str, structured: Any, **kwargs: Any) -> LedgerEntry:
+    return LedgerEntry(id=eid, tool=tool, structured=structured, agent="pipeline", **kwargs)
+
+
+def _listing(*more: dict[str, Any], sample: str = SAMPLE) -> LedgerEntry:
+    return _entry(
+        "ev_0001",
+        "sandbox_processes",
+        {
+            "processes": [
+                {"pid": 85, "ppid": 56, "name": sample},
+                {"pid": 87, "ppid": 85, "name": "child.exe"},
+                {"pid": 104, "ppid": 60, "name": "C:\\Windows\\explorer.exe"},
+                {"pid": 110, "ppid": 61, "name": "services.exe"},
+                *more,
+            ]
+        },
+    )
+
+
+def _row(pid: int | None, target: int | None = None, **more: Any) -> dict[str, Any]:
+    row: dict[str, Any] = {"signature": SIGNATURE, "description": "Key value set", **more}
+    if pid is not None:
+        row["process"] = {"id": str(pid)}
+    if target is not None:
+        row["target"] = {"id": str(target)}
+    return row
+
+
+def _signatures(*rows: dict[str, Any], eid: str = "ev_0002") -> LedgerEntry:
+    return _entry(
+        eid,
+        "sandbox_signatures",
+        {
+            "signatures": [{"name": SIGNATURE, "technique_ids": [TID]}],
+            "indicators": list(rows),
+        },
+    )
+
+
+def _isrs(text: str = "", ref: str = "[ev_0002]") -> dict[str, AgentISR]:
+    if not text:
+        return {}
+    claim = ClaimEvidence(claim=text, evidence_ref=ref, confidence=0.6, technique_id=TID)
+    return {"dynamic": AgentISR(agent_id="dynamic", domain="dynamic", claims=[claim])}
+
+
+def _bundle(*tids: str) -> Bundle:
+    objects: list[dict[str, Any]] = [
+        {
+            "type": "malware",
+            "id": "malware--0f1e2d3c-4b5a-4968-8776-655443332210",
+            "name": "sample",
+            "is_family": False,
+        }
+    ]
+    for n, tid in enumerate(tids, 1):
+        pattern = f"attack-pattern--0f1e2d3c-4b5a-4968-8776-65544333221{n}"
+        objects.append(
+            {
+                "type": "attack-pattern",
+                "id": pattern,
+                "name": tid,
+                "external_references": [{"source_name": "mitre-attack", "external_id": tid}],
+            }
+        )
+        objects.append(
+            {
+                "type": "relationship",
+                "id": f"relationship--0f1e2d3c-4b5a-4968-8776-65544333222{n}",
+                "relationship_type": "uses",
+                "source_ref": objects[0]["id"],
+                "target_ref": pattern,
+            }
+        )
+    return Bundle.model_validate({"objects": objects})
+
+
+def _asked(
+    ledger: list[LedgerEntry],
+    isrs: dict[str, AgentISR] | None = None,
+    *,
+    carried: tuple[str, ...] = (TID,),
+    **kwargs: Any,
+) -> dict[str, Any]:
+    questions, _ = judge_questions(
+        _bundle(*carried).model_dump(), isrs or {}, ledger=ledger, submitted=SUBMITTED, **kwargs
+    )
+    return {q.technique_id: q for q in questions}
+
+
+FOREIGN = [_listing(), _signatures(_row(104))]
+
+
+class TestWhichTechniqueIsAskedAbout:
+    def test_one_the_bundle_carries_is_asked_once_with_the_fact(self) -> None:
+        question = _asked(FOREIGN)[TID]
+
+        assert question.kind == "foreign"
+        assert FACT in question.foreign
+        assert f"{SHELL}, read from ev_0002" in question.foreign
+        text = technique_question_text([question])
+        assert "whose act: every sandbox process the run names behind it" in text
+        assert "not published if you leave it out" in text
+
+    def test_one_an_analyst_claimed_carries_the_fact_on_its_own_question(self) -> None:
+        isrs = _isrs("explorer.exe (pid 104) sets a shell value")
+
+        carried = _asked(FOREIGN, isrs)[TID]
+        left_out = _asked(FOREIGN, isrs, carried=())[TID]
+
+        assert (carried.kind, left_out.kind) == ("foreign", "claimed")
+        assert carried.foreign == left_out.foreign and FACT in carried.foreign
+        assert [agent for agent, _text, _ids in carried.mentions] == ["dynamic"]
+
+    def test_one_only_a_tool_named_carries_the_fact_as_a_checked_one(self) -> None:
+        question = _asked(FOREIGN, carried=())[TID]
+
+        assert question.kind == "checked" and FACT in question.foreign
+
+    def test_one_a_finding_names_is_shown_with_the_finding(self) -> None:
+        finding = Finding(title="Shell", detail="A value is set", technique_ids=[TID])
+        isrs = {"dynamic": AgentISR(agent_id="dynamic", domain="dynamic", findings=[finding])}
+
+        assert _asked(FOREIGN, isrs)[TID].mentions == [("dynamic", "Shell — A value is set", [])]
+
+    @pytest.mark.parametrize(
+        "ledger",
+        [
+            pytest.param([_listing(), _signatures(_row(104), _row(87))], id="one row of the tree"),
+            pytest.param([_listing(), _signatures(_row(None))], id="no process named"),
+            pytest.param([_listing(), _signatures(_row(104), _row(999))], id="one not listed"),
+            pytest.param(
+                [_listing({"pid": 104, "name": "other.exe"}), _signatures(_row(104))],
+                id="a number listed twice",
+            ),
+            pytest.param(
+                [
+                    _listing(),
+                    _signatures(
+                        _row(104),
+                        {"signature": SIGNATURE, "process": {"id": "7", "not_listed": True}},
+                    ),
+                ],
+                id="one the report does not settle",
+            ),
+            pytest.param([_signatures(_row(104))], id="no listing"),
+            pytest.param(
+                [_listing(sample="other.exe"), _signatures(_row(104))],
+                id="a listing without the sample",
+            ),
+            pytest.param(
+                [
+                    *FOREIGN,
+                    _entry(
+                        "ev_0003",
+                        "capa",
+                        {"capabilities": [{"rule": "r", "attck": [TID], "addresses": ["0x1300"]}]},
+                    ),
+                ],
+                id="a rule that matched the file",
+            ),
+        ],
+    )
+    def test_one_that_is_not_foreign_is_not_asked(self, ledger: list[LedgerEntry]) -> None:
+        assert TID not in _asked(ledger)
+
+    def test_code_an_analyst_cites_clears_it_and_code_cited_for_an_absence_does_not(self) -> None:
+        code = _entry("ev_0003", "decompile_function", None, args={"address": "0x1100"})
+        said = "explorer.exe (pid 104) sets a shell value"
+        cites = _isrs(f"{said}, as the routine at 0x1100 does", "[ev_0002] [ev_0003]")
+        denies = _isrs(said, "[ev_0002]; NOT IN: [ev_0003]")
+
+        assert TID not in _asked([*FOREIGN, code], cites)
+        assert FACT in _asked([*FOREIGN, code], denies)[TID].foreign
+
+    def test_the_statements_rows_are_read_before_the_tagged_ones(self) -> None:
+        # The tag's rows name a process of the tree too; the claim cites the other's.
+        ledger = [_listing(), _signatures(_row(104), _row(87))]
+
+        assert FACT in _asked(ledger, _isrs("explorer.exe (pid 104) sets it"))[TID].foreign
+        assert TID not in _asked(ledger, _isrs("the child (pid 87) sets it"))
+
+    def test_a_process_the_sample_acted_on_is_read_as_the_sample_s_act(self) -> None:
+        ledger = [_listing(), _signatures(_row(87, target=104))]
+
+        assert TID not in _asked(ledger, _isrs("it writes into pid 104"))
+
+    def test_record_only_puts_the_fact_to_nobody(self) -> None:
+        questions, not_asked = judge_questions(
+            _bundle(TID).model_dump(),
+            {},
+            ledger=FOREIGN,
+            submitted=SUBMITTED,
+            ask_undescribed=False,
+        )
+
+        assert questions == [] and not_asked == {TID: NOT_ASKED_IN_RECORD_ONLY}
+
+    def test_without_what_the_tree_is_found_by_nothing_is_asked(self) -> None:
+        assert judge_questions(_bundle(TID).model_dump(), {}, ledger=FOREIGN) == ([], {})
+
+
+class TestTheRootsLine:
+    def _line(self, text: str, ledger: list[LedgerEntry]) -> str:
+        return str(_asked(ledger, _isrs(text), carried=())[TID].roots)
+
+    def test_a_process_is_named_by_its_image_and_its_side(self) -> None:
+        ledger = [_listing(), _signatures(_row(104), _row(87))]
+
+        assert self._line("pid 104 sets it", ledger) == (
+            "1 layer, one evidence root (explorer.exe (sandbox process 104, outside the "
+            "sample's process tree))"
+        )
+        assert "child.exe (sandbox process 87, in the sample's process tree)" in self._line(
+            "pid 87 sets it", ledger
+        )
+
+    def test_each_process_of_several_roots_is_named(self) -> None:
+        line = self._line(
+            "pid 104 and pid 87 set it", [_listing(), _signatures(_row(104), _row(87))]
+        )
+
+        assert line.startswith("1 layer, 2 evidence roots; its sandbox processes: ")
+        assert "explorer.exe (sandbox process 104, outside" in line
+        assert "child.exe (sandbox process 87, in" in line
+
+    def test_a_process_the_listing_does_not_settle_has_no_side(self) -> None:
+        line = self._line("pid 999 sets it", [_listing(), _signatures(_row(104), _row(999))])
+
+        assert line == "1 layer, one evidence root (sandbox process 999)"
+
+
+class _Llm:
+    def __init__(self, answer: str | Exception) -> None:
+        self.answer = answer
+        self.calls = 0
+
+    async def ainvoke(self, _messages: list[Any]) -> Any:
+        self.calls += 1
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return MagicMock(content=self.answer)
+
+
+OTHER = "T1082"  # Claimed, not in the bundle: the question's other technique.
+
+
+def _review(answer: str | Exception, **kwargs: Any) -> tuple[TechniqueReview | None, _Llm]:
+    llm = _Llm(answer)
+    judge = JudgeAgent(llm=llm)  # type: ignore[arg-type]
+    kwargs = {"ledger": FOREIGN, "submitted": SUBMITTED, **kwargs}
+    review = asyncio.run(
+        judge.decide_techniques(
+            _bundle(TID), _others(), reports={"dynamic": "r"}, evidence_texts={}, **kwargs
+        )
+    )
+    return review, llm
+
+
+def _others() -> dict[str, AgentISR]:
+    claim = ClaimEvidence(
+        claim="It reads the system's version",
+        evidence_ref="[ev_0001]",
+        confidence=0.5,
+        technique_id=OTHER,
+    )
+    return {"dynamic": AgentISR(agent_id="dynamic", domain="dynamic", claims=[claim])}
+
+
+def _surfaces(review: TechniqueReview | None) -> tuple[Any, dict[str, bool], str]:
+    """The technique's cell, where it is published, and the report."""
+    from app.worker.analysis_worker import _extract_mitre
+
+    bundle = _bundle(TID)
+    bundle.x_malspark_technique_review = review
+    dumped = bundle.model_dump()
+    cells, mappings = build_capability_matrix(
+        stix_output=dumped, isr_reports=_others(), ledger=FOREIGN, verdict="Malware"
+    )
+    report = MalwareReport(
+        identity=SampleIdentity(hashes=FileHashes(sha256="a" * 64), file_name=SAMPLE),
+        capability_matrix=cells,
+        ttp_mappings=mappings,
+    )
+    exported = ExtendedSTIXRenderer().render(report, base_bundle=bundle).model_dump()
+    ids = {
+        ref.get("external_id")
+        for obj in exported["objects"]
+        if obj["type"] == "attack-pattern"
+        for ref in obj.get("external_references") or []
+    }
+    mitre = _extract_mitre({"malware_report": report.model_dump(), "stix_output": dumped})
+    published = {
+        "matrix": TID in {m.technique_id for m in mappings},
+        "bundle": TID in ids,
+        "mitre": TID in {row["technique_id"] for row in mitre or []},
+    }
+    cell = next(c for c in cells if c.technique_id == TID)
+    return cell, published, MarkdownRenderer().render(report)
+
+
+NOWHERE = {"matrix": False, "bundle": False, "mitre": False}
+EVERYWHERE = {"matrix": True, "bundle": True, "mitre": True}
+
+
+class TestWhatTheAnswerDecides:
+    def test_a_keep_publishes_it_with_the_reason(self) -> None:
+        # A service the sample installed runs outside its tree by parentage.
+        ledger = [_listing(), _signatures(_row(110))]
+        review, llm = _review(f"{TID}: keep: ev_0001 installs the service", ledger=ledger)
+        cell, published, _report = _surfaces(review)
+
+        assert llm.calls == 1 and review is not None and "services.exe" in review.foreign[TID]
+        assert published == EVERYWHERE
+        assert "kept by the judge when asked (ev_0001 installs the service)" in cell.note
+        assert FACT in cell.note
+
+    def test_a_drop_publishes_it_nowhere(self) -> None:
+        review, _ = _review(f"{TID}: drop: the shell did it\n{OTHER}: keep: read")
+        cell, published, report = _surfaces(review)
+
+        assert published == NOWHERE
+        assert cell.not_published.startswith("the judge dropped it (the shell did it), asked after")
+        assert "the judge dropped it (the shell did it)" in report
+
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            pytest.param(f"{OTHER}: keep: read", id="left out of the answer"),
+            pytest.param("no line in the form asked", id="unreadable"),
+            pytest.param(RuntimeError("connection reset"), id="failed"),
+        ],
+    )
+    def test_no_answer_publishes_it_nowhere_and_says_so(self, answer: str | Exception) -> None:
+        review, _ = _review(answer)
+        cell, published, report = _surfaces(review)
+
+        assert published == NOWHERE
+        assert cell.not_published.startswith(JUDGE_NOT_ANSWERED_MARKER)
+        assert "dropped" not in cell.not_published
+        assert JUDGE_NOT_ANSWERED_MARKER in report
+
+    def test_a_question_never_put_withholds_nothing(self) -> None:
+        timed_out, llm = _review("", verdict_timed_out=True)
+
+        assert llm.calls == 0 and timed_out is not None and TID in timed_out.asked
+        assert _surfaces(timed_out)[1] == EVERYWHERE
+        assert _surfaces(None)[1] == EVERYWHERE
+
+    def test_a_review_with_no_such_technique_is_stored_as_before(self) -> None:
+        assert "foreign" not in TechniqueReview(asked=[OTHER]).model_dump()
+
+
+def test_the_replay_reads_an_unanswered_one_back_from_the_stored_matrix() -> None:
+    from scripts.replay.rules import _stored_review
+
+    review, _ = _review(f"{OTHER}: keep: read")
+    cell, _published, _report = _surfaces(review)
+    stored = SimpleNamespace(report={"capability_matrix": [cell.model_dump()]})
+    run = SimpleNamespace(stored=stored, name=lambda *_said: None)
+
+    read_back = _stored_review(run)  # type: ignore[arg-type]
+
+    assert review is not None and read_back.foreign == review.foreign
+    assert _surfaces(read_back)[0].not_published == cell.not_published
+
+
+def test_the_reading_is_linear_in_the_ledger() -> None:
+    def build(size: int) -> list[LedgerEntry]:
+        rows = [_row(104, description=f"value {n}") for n in range(20)]
+        return [_listing(), *(_signatures(*rows, eid=f"ev_{n + 2:04d}") for n in range(size))]
+
+    assert_scales_grown(build, 20, lambda ledger: _asked(ledger))

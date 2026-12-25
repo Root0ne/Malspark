@@ -20066,6 +20066,8 @@ def technique_sources(
     isrs: dict[str, Any] | None,
     ledger: Sequence[Any] | None,
     found: Any = None,
+    *,
+    asserted: bool = True,
 ) -> dict[str, dict[str, tuple[str, tuple[str, ...]]]]:
     """Per technique id, ``{source: (reading, roots)}`` over the statements naming it.
 
@@ -20083,7 +20085,8 @@ def technique_sources(
     cited for its absence: a source, placed nowhere. So is any source the
     statement itself says it cites for one (``analysis.stated_absence``). Empty
     without a ledger. ``found`` is the run's ``RunRoots`` where the caller
-    already read it.
+    already read it; ``asserted=False`` leaves the asserting tools' own rows
+    out and reads the statements alone.
     """
     from malspark.analysis.evidence_roots import (
         READING_RULE,
@@ -20183,7 +20186,7 @@ def technique_sources(
                 tid = str(raw or "").strip().upper()
                 if tid:
                     add(tid, cited_sources(said, cited, tid, stated=absences_of(finding)))
-    for entry in entries:
+    for entry in entries if asserted else ():
         if asserting_source(entry) is None:
             continue
         if getattr(entry, "repeated_of", None):

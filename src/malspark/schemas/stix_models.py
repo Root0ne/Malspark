@@ -1026,7 +1026,8 @@ class TechniqueReview(_SpecConformantModel):
     said of each; a technique it said nothing
     of is not decided. ``unanswered`` says why there is no answer at all — the
     question timed out, failed, was not asked, or was answered in no line the
-    form names — and then nothing is withheld for it.
+    form names — and then nothing is withheld for it but a technique of
+    ``foreign``, which stands only on a keep.
     """
 
     asked: list[str] = Field(default_factory=list)
@@ -1043,6 +1044,11 @@ class TechniqueReview(_SpecConformantModel):
     # naming them describes them, each with that finding as the question
     # showed it; the report prints it beside the judge's answer.
     undescribed: dict[str, str] = Field(default_factory=dict)
+    # The techniques the question put to the judge with the fact that only
+    # processes outside the sample's tree stand behind them, each with that
+    # fact. One is published only on the judge's keep; a question that was
+    # never put lists none here. Left out of the serialised review when empty.
+    foreign: dict[str, str] = Field(default_factory=dict, exclude_if=lambda value: not value)
     # The techniques asked as checked by an agent or named by a tool's answer
     # and carried by nothing, each with where the question said it was seen.
     # Left out of the serialised review when empty, so a review written before

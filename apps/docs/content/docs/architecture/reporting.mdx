@@ -263,7 +263,11 @@ is assembled from what the run gathered rather than recomputed beside it:
   technique; the judge's technique question states "2 layers, one evidence
   root (0x1a40 in .text)" under each technique's mentions, the same layer
   count (`independent_statements`) and the same roots, read from each claim's
-  text and evidence line, as the report row. The report's
+  text and evidence line, as the report row. There each sandbox process is
+  named by its image and its side ("explorer.exe (sandbox process 104 in task
+  behavioral2, outside the sample's process tree)"), without a side where the
+  listing does not settle one; of several roots, the processes among them
+  follow the count. The report's
   corroboration words carry the count of roots inside their parentheses, and
   name the root only when there is exactly one ("one evidence root (0x1a40 in
   .text)"); the full list is in `evidence_roots` in report.json and in the run
@@ -382,7 +386,26 @@ is assembled from what the run gathered rather than recomputed beside it:
   summary: asked about bare ids, a judge dropped a Winlogon Helper DLL id as
   "Scheduled Task/Job". Every technique name the platform writes comes from
   that table, the reference the export back-fills on an attack-pattern
-  included. The question shows what
+  included. **A technique only another process did is asked about too.** A
+  sandbox records the whole guest, so the question also puts to the judge, once
+  and whether the bundle carries it or not, each technique behind which at least
+  one sandbox process stands, every one of them a listed process outside the
+  sample's process tree (`ProcessTrees.is_foreign`), and which no code, static
+  artefact or rule that matched the file supports
+  (`foreign_techniques.foreign_techniques`). The processes are the ones the
+  analysts' statements pick out; only where those place none are the rows a tool
+  tagged with the technique read. A signature's name stands for the acting
+  processes of its indicator rows in the same detonation. A process the listing
+  does not settle or does not list is not outside, and a listing that names no
+  process of the sample places nothing outside. The question states the fact:
+  which processes, read from which entries, and that a keep needs the entry that
+  ties the act to the sample. Such a technique is published only on the judge's
+  keep, from its bundle too: dropped, it reads as any dropped one, and where the
+  question was put and nothing was answered for it, a failed question included,
+  it reads "not answered: the judge was asked about it and gave no answer", with
+  the fact. A question never put (no process listing, a verdict that timed out,
+  a spend ceiling, `record_only`) withholds nothing. The review keeps the fact
+  (`foreign`). The question shows what
   it asks the judge to decide from — the analysts' reports as the verdict call
   sees them (`verdict_reports_text`), the verdict and the techniques the bundle
   carries, and the text of every cited evidence entry — and when the entries
@@ -459,7 +482,8 @@ is assembled from what the run gathered rather than recomputed beside it:
   cut at a word, and the cut mark stands where anything is left out; every
   network value in it is defanged. With no answer — the
   question timed out or failed, the verdict itself timed out, or no line of
-  the answer is in the form asked — nothing is withheld: each technique is what
+  the answer is in the form asked — nothing is withheld but a technique only
+  another process did, above: each other technique is what
   it would have been without the question, and a published one is marked "not
   confirmed by the judge". An enterprise-only technique on an APK run with
   both mismatches unresolved is in the matrix, with the reason, and on none of

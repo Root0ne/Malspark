@@ -1297,6 +1297,16 @@ def _signature_item_roots(item: str, joins: _Joins) -> EntryRoots | None:
     return found
 
 
+def signature_root(name: Any) -> str:
+    """The root a sandbox signature's row gives by its name."""
+    return SIGNATURE_ROOT.format(name=_written(name))
+
+
+def is_run_root(root: str) -> bool:
+    """Whether a root is what a sandbox or a capture recorded, a signature's name included."""
+    return str(root).startswith((*_RUN_ROOT_OPENINGS, SIGNATURE_ROOT.split("{", 1)[0]))
+
+
 def _process(pid: Any) -> str:
     return PROCESS_ROOT.format(pid=pid)
 
@@ -1817,7 +1827,7 @@ def _read_entry(entry: Any, found: EntryRoots, joins: _Joins) -> EntryRoots:
             name = str(row.get("name") or "").strip()
             if name:
                 found.add(
-                    SIGNATURE_ROOT.format(name=_written(name)),
+                    signature_root(name),
                     values=(name,),
                     techniques=_row_techniques(row),
                 )

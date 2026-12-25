@@ -1,0 +1,378 @@
+"""A technique whose every acting process is outside the sample's process tree.
+
+A sandbox records the whole guest, so a run can hold a technique only the
+operating system's own processes did. Such a technique is *foreign*: at least
+one sandbox process stands behind it, each of them is a listed process outside
+the sample's tree (``ProcessTrees.place``), and no code or static source of the
+run supports it (``validation.technique_sources``). The judge is asked about it
+with that fact (``capability_matrix.judge_questions``) and it is published only
+where the judge keeps it.
+
+Nothing is guessed: a process the listing does not settle or does not list is
+not outside, and neither is any process of a task whose listing names no
+process of the sample.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from malspark.analysis.evidence_roots import (
+    INDICATOR_UNSETTLED,
+    ITEM_UNSETTLED,
+    PROCESS_ROOT,
+    READING_ARTEFACT,
+    READING_CODE,
+    READING_RULE,
+    is_run_root,
+    signature_root,
+)
+
+IN_THE_TREE = "in the sample's process tree"
+OUTSIDE_THE_TREE = "outside the sample's process tree"
+
+# How many processes, and how many entries, the fact names before it counts the rest.
+_SHOWN = 3
+# How many processes a roots line of several roots names before it counts the rest.
+_ROOTS_SHOWN = 8
+
+FOREIGN_FACT = (
+    "every sandbox process the run names behind it is outside the sample's process tree "
+    "({processes}, read from {entries}) and no static or code entry of the run supports it"
+)
+# What the question adds to the fact: what a keep needs, and what no answer does.
+FOREIGN_ASK = (
+    "{fact}. Keep or map it only if an entry of this run ties the act to the sample (a process it "
+    "started or injected, a service or task it installed), and name that entry in the "
+    "reason. This one is not published if you leave it out of the answer."
+)
+
+_PROCESS_LABEL = re.compile(
+    re.escape(PROCESS_ROOT).replace(re.escape("{pid}"), r"(\d+)(?: in task (.+))?")
+)
+_ITEM_UNSETTLED_OPENING = ITEM_UNSETTLED.split("{item}")[0]
+
+
+@dataclass(frozen=True, order=True)
+class _Actor:
+    """A process as a record names it: the detonation (``""`` for the first), its id, its task."""
+
+    detonation: str
+    pid: str
+    task: str = ""
+
+
+class SampleProcesses:
+    """The processes a run's sandbox listings hold, each with its image and its side."""
+
+    def __init__(self, ledger: Sequence[Any] | None, file_name: str = "", sha256: str = "") -> None:
+        from malspark.reporting.ledger_projection import dynamic_from_ledger
+        from malspark.schemas.sandbox_report import sample_process_trees
+
+        # A repeat holds a note, not an answer.
+        answered = [e for e in ledger or () if not getattr(e, "repeated_of", None)]
+        dynamic = dynamic_from_ledger(answered)
+        listings: dict[str, list[Any]] = {}
+        if dynamic is not None:
+            listings = {"": list(dynamic.process_tree), **dynamic.detonation_trees}
+        self._trees = {
+            name: sample_process_trees(list(nodes), file_name, sha256)
+            for name, nodes in listings.items()
+        }
+        self._images: dict[tuple[str, str, str], str] = {}
+        for name, nodes in listings.items():
+            stack = [(node, str(node.task or "")) for node in nodes]
+            while stack:
+                node, task = stack.pop()
+                self._images.setdefault((name, task, str(node.pid)), str(node.name or ""))
+                stack.extend((child, task) for child in node.children)
+
+    def listed(self, actor: _Actor) -> _Actor:
+        """``actor`` as its listing names it, its task included."""
+        trees = self._trees.get(actor.detonation)
+        key = trees.identities.resolve(actor.pid, actor.task or None) if trees else None
+        return actor if key is None else _Actor(actor.detonation, key.id, key.task)
+
+    def side(self, actor: _Actor) -> str:
+        """:data:`IN_THE_TREE`, :data:`OUTSIDE_THE_TREE`, or ``""`` where neither is settled."""
+        from malspark.schemas.sandbox_report import WRITER_IN_TREE
+
+        trees = self._trees.get(actor.detonation)
+        if trees is None:
+            return ""
+        task = actor.task or None
+        if trees.is_foreign(actor.pid, task):
+            return OUTSIDE_THE_TREE
+        return IN_THE_TREE if trees.place(actor.pid, task) == WRITER_IN_TREE else ""
+
+    def image(self, actor: _Actor) -> str:
+        """The process's image as its listing names it, cleaned and bounded, or ``""``."""
+        from malspark.pipeline.events import safe_finding_value
+        from malspark.schemas.sandbox_report import flow_image
+
+        held = self.listed(actor)
+        image = flow_image(self._images.get((held.detonation, held.task, held.pid), ""))
+        return safe_finding_value(image) if image else ""
+
+    def named(self, actor: _Actor, *, side: bool = True) -> str:
+        """``explorer.exe (sandbox process 104 in task t2, outside the sample's process tree)``."""
+        number = f"{actor.pid} in task {actor.task}" if actor.task else actor.pid
+        label = PROCESS_ROOT.format(pid=number)
+        where = self.side(actor) if side else ""
+        image = self.image(actor)
+        said = f"{label}, {where}" if where else label
+        return f"{image} ({said})" if image else said
+
+    def root_named(self, root: str) -> str:
+        """A process root with its image and side; ``""`` for a root that is no process.
+
+        The label states no detonation: where several list the number and do not
+        name it alike, the label stands as it is.
+        """
+        found = _PROCESS_LABEL.fullmatch(root)
+        if found is None:
+            return ""
+        said = {
+            self.named(actor)
+            for name in self._trees
+            if self.image(actor := _Actor(name, found[1], found[2] or "")) or self.side(actor)
+        }
+        return said.pop() if len(said) == 1 else root
+
+    def roots_said(self, line: str, roots: Sequence[str]) -> str:
+        """A question's roots line with each sandbox process named by its image and side.
+
+        The line names a single root itself; of several it gives the count, and
+        the processes among them follow it.
+        """
+        named = [said for root in roots if (said := self.root_named(root))]
+        if not line or not named:
+            return line
+        if len(roots) == 1:
+            return line.replace(roots[0], named[0], 1)
+        return f"{line}; its sandbox processes: {_listed(named, _ROOTS_SHOWN)}"
+
+
+def _listed(said: Sequence[str], shown: int) -> str:
+    """The first ``shown`` of ``said``, then how many more there are."""
+    more = len(said) - shown
+    return ", ".join(said[:shown]) + (f" and {more} more" if more > 0 else "")
+
+
+@dataclass
+class _Rows:
+    """What a set of signature indicator rows says of who acted."""
+
+    acting: dict[_Actor, None] = field(default_factory=dict)
+    # Each process acted on, with the processes that acted on it.
+    acted_on: dict[_Actor, dict[_Actor, None]] = field(default_factory=dict)
+    # Whether a row names an acting process the report does not settle.
+    unsettled: bool = False
+
+    def add(self, row: Mapping[str, Any], detonation: str) -> None:
+        from malspark.schemas.process_identity import indicator_processes
+
+        process = row.get("process")
+        if not isinstance(process, Mapping):
+            return
+        held = [
+            _Actor(detonation, str(one.get("id")), task) for one, task in indicator_processes(row)
+        ]
+        # The acting process comes first; where it is not settled, only the target is held.
+        if not indicator_processes({"process": process}):
+            self.unsettled = True
+            return
+        self.acting[held[0]] = None
+        for target in held[1:]:
+            self.acted_on.setdefault(target, {})[held[0]] = None
+
+
+@dataclass
+class _Behind:
+    """The processes behind one technique, the entries that name them, and what is unsettled."""
+
+    actors: dict[_Actor, None] = field(default_factory=dict)
+    entries: dict[str, None] = field(default_factory=dict)
+    unsettled: bool = False
+
+    def add(self, source: str, actors: Iterable[_Actor], unsettled: bool = False) -> None:
+        for actor in actors:
+            self.actors[actor] = None
+            self.entries[source] = None
+        self.unsettled = self.unsettled or unsettled
+
+
+class _SignatureRows:
+    """Every signature indicator row the run's answers hold, by signature and by source."""
+
+    def __init__(self, ledger: Iterable[Any]) -> None:
+        from malspark.analysis.detonation_reads import later_detonation_name
+        from malspark.core.declared_reading import kind_of
+        from malspark.schemas.sandbox_report import pid_text
+
+        self._pid = pid_text
+        self.by_signature: dict[tuple[str, str], _Rows] = {}
+        self.by_source: dict[str, _Rows] = {}
+        self.detonations: dict[str, str] = {}
+        for entry in ledger:
+            if getattr(entry, "ok", True) is False or getattr(entry, "repeated_of", None):
+                continue
+            data = getattr(entry, "structured", None)
+            if not isinstance(data, Mapping):
+                continue
+            eid = str(getattr(entry, "id", "") or "").strip().lower()
+            detonation = later_detonation_name(entry)
+            self.detonations[eid] = detonation
+            kind = kind_of(entry)
+            if kind == "sandbox_signatures":
+                for row in _mappings(data.get("indicators")):
+                    self._add(row, str(row.get("signature") or ""), detonation, eid)
+            elif kind == "sandbox_items":
+                for item in _mappings(data.get("items")):
+                    fields = item.get("fields")
+                    name = str(fields.get("name") or "") if isinstance(fields, Mapping) else ""
+                    for row in _mappings(item.get("indicators")):
+                        self._add(row, name, detonation, eid, str(item.get("id") or "").lower())
+
+    def _add(self, row: Mapping[str, Any], name: str, detonation: str, *sources: str) -> None:
+        self.by_signature.setdefault((detonation, signature_root(name)), _Rows()).add(
+            row, detonation
+        )
+        for source in sources:
+            self.by_source.setdefault(source, _Rows()).add(row, detonation)
+
+    def detonation_of(self, source: str) -> str:
+        from malspark.analysis.sandbox_sections import split_qualifier
+
+        return self.detonations.get(source) or split_qualifier(source)[0]
+
+    def behind(self, into: _Behind, source: str, roots: Iterable[str]) -> None:
+        """Adds who acted behind ``roots`` of ``source``.
+
+        A process root is the process itself, or, where the source's rows name
+        it only as the one acted on, the processes that acted on it. A
+        signature's name is the acting processes of its rows in the same
+        detonation.
+        """
+        detonation = self.detonation_of(source)
+        rows = self.by_source.get(source)
+        for root in roots:
+            process = _PROCESS_LABEL.fullmatch(root)
+            if process is None:
+                held = self.by_signature.get((detonation, root))
+                if held is not None:
+                    into.add(source, held.acting, held.unsettled)
+                continue
+            actor = _Actor(detonation, process[1], process[2] or "")
+            acting: list[_Actor] = []
+            if rows is not None and not any(_same(actor, one) for one in rows.acting):
+                acting = [
+                    by for on, held in rows.acted_on.items() if _same(actor, on) for by in held
+                ]
+            into.add(source, acting or [actor])
+
+
+def _same(named: _Actor, listed: _Actor) -> bool:
+    """Whether a root's process is an indicator row's: a root states a task only where it must."""
+    return (named.detonation, named.pid) == (listed.detonation, listed.pid) and (
+        not named.task or not listed.task or named.task == listed.task
+    )
+
+
+def _mappings(rows: Any) -> list[Mapping[str, Any]]:
+    return [row for row in rows if isinstance(row, Mapping)] if isinstance(rows, list) else []
+
+
+def _supports(reading: str, roots: Sequence[str], entry_roots: Sequence[str]) -> bool:
+    """Whether a source is code or an artefact of the file, a rule that matched either included."""
+    if reading == READING_CODE:
+        return True
+    if reading == READING_ARTEFACT:
+        return not roots or not all(is_run_root(root) for root in roots)
+    if reading == READING_RULE:
+        held = roots or entry_roots
+        return not held or not all(is_run_root(root) for root in held)
+    return False
+
+
+def foreign_techniques(
+    technique_ids: Iterable[str],
+    isr_reports: Mapping[str, Any] | None,
+    ledger: Sequence[Any] | None,
+    processes: SampleProcesses,
+    roots: Any,
+) -> dict[str, str]:
+    """``{technique id: the fact}`` for each foreign technique of ``technique_ids``.
+
+    The rows the analysts' statements pick out are read first; only a
+    technique whose statements place no process is read by the rows a tool
+    tagged with it, and the two are never pooled. ``roots`` is the run's
+    ``RunRoots``. Linear in the ledger and the statements.
+    """
+    from malspark.extractors.capability_matrix import technique_statements
+    from malspark.pipeline.validation import technique_absence_sources, technique_sources
+
+    entries = list(ledger or ())
+    reports = dict(isr_reports or {})
+    wanted = dict.fromkeys(str(tid).strip().upper() for tid in technique_ids)
+    if not entries or not wanted:
+        return {}
+    rows = _SignatureRows(entries)
+    said = technique_sources(reports, entries, roots, asserted=False)
+    every = technique_sources(reports, entries, roots)
+    absent = technique_absence_sources(reports, entries, roots)
+    cited: dict[str, list[tuple[str, list[str]]]] = {}
+    for tid, (_statements, held) in technique_statements(reports).items():
+        cited.setdefault(tid.strip().upper(), []).extend(held)
+    tagged = _tagged(roots, wanted)
+    found: dict[str, str] = {}
+    for tid in wanted:
+        denied = set(absent.get(tid, ()))
+        if any(
+            _supports(reading, placed, roots.of_entry(source).roots)
+            for source, (reading, placed) in every.get(tid, {}).items()
+            if source not in denied
+        ):
+            continue
+        behind = _Behind()
+        for source, (_reading, placed) in said.get(tid, {}).items():
+            if source not in denied:
+                rows.behind(behind, source, placed)
+        behind.unsettled = behind.unsettled or any(
+            _unsettled(reason)
+            for text, ids in cited.get(tid, ())
+            for reason in roots.of_statement(text, ids)[1]
+        )
+        if not behind.actors and not behind.unsettled:
+            for source, labels in tagged.get(tid, {}).items():
+                rows.behind(behind, source, labels)
+        if (
+            behind.actors
+            and not behind.unsettled
+            and all(processes.side(actor) == OUTSIDE_THE_TREE for actor in behind.actors)
+        ):
+            actors = dict.fromkeys(processes.listed(actor) for actor in behind.actors)
+            found[tid] = FOREIGN_FACT.format(
+                processes=_listed([processes.named(a, side=False) for a in actors], _SHOWN),
+                entries=_listed(list(behind.entries), _SHOWN),
+            )
+    return found
+
+
+def _tagged(roots: Any, wanted: Mapping[str, Any]) -> dict[str, dict[str, list[str]]]:
+    """Per technique, each entry with the run roots of its rows that a tool tagged with it."""
+    out: dict[str, dict[str, list[str]]] = {}
+    for eid, held in roots.entries.items():
+        for tid, labels in held.by_technique.items():
+            run = [root for root in held.ordered(labels) if is_run_root(root)]
+            if run and tid.upper() in wanted:
+                out.setdefault(tid.upper(), {})[eid] = run
+    return out
+
+
+def _unsettled(reason: str) -> bool:
+    """Whether a citation gave no root because the listing does not settle its process."""
+    return INDICATOR_UNSETTLED in reason or _ITEM_UNSETTLED_OPENING in reason

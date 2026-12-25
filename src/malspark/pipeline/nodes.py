@@ -8160,6 +8160,9 @@ def make_judge_node(
                             ),
                             # The run's calls, for each technique's evidence roots.
                             ledger=_ledger,
+                            # What the sample's process tree is found by, for
+                            # whose act each technique is.
+                            submitted=judge_facts_identity(state),
                         )
                     except Exception as _exc:  # noqa: BLE001 — an unasked question withholds nothing
                         logger.warning(
