@@ -1,0 +1,18 @@
+Malspark, a multi-agent malware analysis platform
+Copyright (c) 2026 Düzgün Küçük (https://github.com/Root0ne/Malspark)
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU Affero General Public License, version 3, as published by
+the Free Software Foundation. The text is in LICENSE.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE. See the GNU Affero General Public License for more details.
+
+The licence covers everything in this repository, the documentation and the
+images included, except the parts others publish: those keep their own terms and
+are listed in THIRD-PARTY-NOTICES.md.
+
+The licence grants no rights under trademark law in the name Malspark or the
+logo, except that they may stay in copies of this software and may be used to
+refer to it (section 7(e) of the licence).

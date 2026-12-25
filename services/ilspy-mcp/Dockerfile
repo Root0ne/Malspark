@@ -29,7 +29,7 @@ WORKDIR /app
 COPY cli-sidecar/requirements.txt ./
 RUN python3 -m venv /opt/venv && \
     /opt/venv/bin/pip install --no-cache-dir --require-hashes -r requirements.txt
-COPY cli-sidecar/cli_sidecar.py ilspy-mcp/server.py ./
+COPY cli-sidecar/LICENSE cli-sidecar/cli_sidecar.py ilspy-mcp/server.py ./
 
 ENV PATH=/opt/venv/bin:$PATH \
     PYTHONDONTWRITEBYTECODE=1 \

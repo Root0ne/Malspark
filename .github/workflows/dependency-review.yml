@@ -25,8 +25,9 @@ jobs:
         with:
           fail-on-severity: high
           comment-summary-in-pr: on-failure
-          # Strong copyleft would bind the distribution of a private
-          # deployment; a maintainer may allow one deliberately in a review.
+          # GPL-2.0-only and SSPL-1.0 code cannot be combined with Malspark's
+          # own licence, the GNU AGPL, version 3. GPL-3.0 and AGPL-3.0 code
+          # can; a maintainer allows one deliberately in a review.
           # LGPL is not listed: it permits use as a library, and two
           # dependencies carry it (sharp's libvips binaries behind Next.js
           # image optimisation, and cairosvg in the dev group).

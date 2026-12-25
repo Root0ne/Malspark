@@ -1,8 +1,9 @@
 # ── oletools MCP sidecar ────────────────────────────
-# oletools (BSD-2-Clause) and the shared MCP plumbing (../cli-sidecar), every
-# Python package pinned by hash in requirements.txt (oletools 0.60.2 and what
-# it needs, the MCP SDK at the versions ../cli-sidecar pins). Built with
-# services/ as the context (docker/docker-compose.yml, profile `oletools`).
+# oletools (BSD-2-Clause), pcodedmp, which olevba loads (GPL, version 3), and
+# the shared MCP plumbing (../cli-sidecar), every Python package pinned by hash
+# in requirements.txt (oletools 0.60.2 and what it needs, the MCP SDK at the
+# versions ../cli-sidecar pins). Built with services/ as the context
+# (docker/docker-compose.yml, profile `oletools`).
 # Keep oletools in requirements.txt in step with OLETOOLS_VERSION in
 # server.py, which the install hint names.
 #
@@ -16,7 +17,7 @@ FROM python:3.13-slim-trixie@sha256:57b29a7c050c4e679e4bea572e14b3965cf4b5839de2
 WORKDIR /app
 COPY oletools-mcp/requirements.txt ./
 RUN pip install --no-cache-dir --require-hashes --only-binary=:all: -r requirements.txt
-COPY cli-sidecar/cli_sidecar.py oletools-mcp/server.py oletools-mcp/ole_report.py ./
+COPY cli-sidecar/LICENSE cli-sidecar/cli_sidecar.py oletools-mcp/server.py oletools-mcp/ole_report.py ./
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

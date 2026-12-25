@@ -10,7 +10,7 @@
 [![CodeQL](https://github.com/Root0ne/Malspark/actions/workflows/codeql.yml/badge.svg)](https://github.com/Root0ne/Malspark/actions/workflows/codeql.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Root0ne/Malspark/badge)](https://scorecard.dev/viewer/?uri=github.com/Root0ne/Malspark)
 [![Python](https://img.shields.io/badge/python-3.13-blue)](https://www.python.org/)
-[![Licence](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
+[![Licence](https://img.shields.io/badge/licence-AGPL--3.0-blue)](LICENSE)
 
 Malspark is an open-source, self-hosted platform for malware analysis. You
 upload a sample, and a team of AI agents analyses it with real tools such as a
@@ -192,6 +192,25 @@ forms. Setup, configuration and operations are covered in the
 
 ## Licence
 
-MIT — see [LICENSE](LICENSE). The third-party rule sets Malspark can use carry
-their own licences and are not redistributed here; `make external` fetches
-them, licence files included.
+Malspark is open source under the [GNU Affero General Public License, version
+3](LICENSE). You may use it for any purpose, study it, change it and share it. In
+return:
+
+- whoever passes on Malspark, changed or not, passes on its source code too, under
+  the same licence;
+- whoever changes it and lets others use it over a network offers those users the
+  source code of that version.
+
+Running it unchanged, or changing it for yourself alone, obliges you to nothing. If
+others in your organisation use your changed version over a network, offer them its
+source code; you need not publish it to anyone else. The licence text decides, not
+this summary.
+
+The licence covers the documentation and the images too. The [third-party
+parts](THIRD-PARTY-NOTICES.md) of this repository keep their publishers' terms. The
+licence grants no trademark rights in the name Malspark or the logo, except that they
+may stay in copies of the software and may be used to refer to it
+([NOTICE](NOTICE)). Versions published under the MIT licence keep it.
+
+The third-party rule sets Malspark can use carry their own licences and are not
+redistributed here; `make external` fetches them, licence files included.
