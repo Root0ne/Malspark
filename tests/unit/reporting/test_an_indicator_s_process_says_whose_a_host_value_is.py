@@ -2,14 +2,14 @@
 
 An indicator that names a process and states a file, a key, a value of a key, a
 mutex or a digest is a record of that value. Where every such record names a
-process outside the sample's tree, or one the sandbox's mark alone names, the value is
-refused in the words any other record's refusal has, on every surface, and the
-judge is told of it. One record of a process of the tree lifts the refusal, and
-is never read as the statement that the tree wrote the value: an indicator is as
-often of a file opened as of one written. A value is read by its form, never by
-the sandbox's words, and each record is placed in its own detonation and task.
-Such a record takes nothing from a value the code passes to a call, or one a
-second source of the run records.
+process outside the sample's tree, the value is refused in the words any other
+record's refusal has, on every surface, and the judge is told of it. One record
+of a process of the tree lifts the refusal, and is never read as the statement
+that the tree wrote the value: an indicator is as often of a file opened as of
+one written. A value is read by its form, never by the sandbox's words, and each
+record is placed in its own detonation and task. Such a record takes nothing
+from a value the code passes to a call, or one a second source of the run
+records.
 
 Every value is synthetic.
 """
@@ -69,15 +69,16 @@ OUTSIDE = (
     "sample's process tree; a signature names it with that process, which does not say that the "
     "process wrote it"
 )
-SHELL, OWN, DISPUTED, UNLISTED = "40", "11", "50", "77"
+SHELL, OWN, FLAGGED, UNLISTED = "40", "11", "50", "77"
 
 
 def _tree() -> list[ProcessNode]:
-    child = ProcessNode(pid=11, ppid=10, name="child.exe", task="t1", marked=True)
+    child = ProcessNode(pid=11, ppid=10, name="child.exe", task="t1")
     return [
-        ProcessNode(pid=10, name=SAMPLE, task="t1", marked=True, children=[child]),
+        ProcessNode(pid=10, name=SAMPLE, task="t1", children=[child]),
         ProcessNode(pid=40, name="shell.exe", task="t1"),
-        ProcessNode(pid=50, name="host.exe", task="t1", marked=True),
+        # A stored row with the sandbox's own flag, which is read without it.
+        ProcessNode.model_validate({"pid": 50, "name": "host.exe", "task": "t1", "marked": True}),
     ]
 
 
@@ -164,24 +165,15 @@ class TestAValueAnotherProcessMadeIsRefused:
         assert publishes(_answer(_report(stated=[(kind, value)])))
         assert _answer(_report(record, stated=[(kind, value)])) == f"no: {OUTSIDE}"
 
-    def test_a_disputed_process_is_said_as_any_record_s_is(self) -> None:
-        said = _answer(_report(_record(AS_RECORDED, DISPUTED), stated=[("registry key", KEY)]))
-
-        assert said.startswith("no: the sandbox report says it was made by a process whose lineage")
-        assert "host.exe (procid 50)" in said
-
-    def test_a_process_that_runs_the_submitted_file_is_the_sample_s_without_the_mark(self) -> None:
-        tree = _tree()
-        tree[0].marked = tree[0].children[0].marked = False
-        dyn = {"process_tree": tree}
+    def test_the_sandbox_s_own_flag_makes_no_process_the_sample_s(self) -> None:
         stated = [("registry key", KEY)]
-        records = {who: _record(AS_RECORDED, who) for who in ("10", OWN, DISPUTED)}
+        records = {who: _record(AS_RECORDED, who) for who in ("10", OWN, FLAGGED)}
 
         for who in ("10", OWN):
-            assert publishes(_answer(_report(records[who], stated=stated, dyn=dyn)))
-            both = _report(records[who], records[DISPUTED], stated=stated, dyn=dyn)
-            assert publishes(_answer(both))
-        assert not publishes(_answer(_report(records[DISPUTED], stated=stated, dyn=dyn)))
+            assert publishes(_answer(_report(records[who], stated=stated)))
+            assert publishes(_answer(_report(records[who], records[FLAGGED], stated=stated)))
+        said = _answer(_report(records[FLAGGED], stated=stated))
+        assert said == f"no: {OUTSIDE.replace('process id 40', 'process id 50')}"
 
     def test_no_surface_carries_it(self) -> None:
         def _carried(report: MalwareReport) -> list[bool]:
@@ -398,13 +390,13 @@ class TestARecordTheListingDoesNotPlaceRefusesNothing:
         alone = _report(record, stated=stated, dyn={"process_tree": [*_tree(), second]})
         assert publishes(_answer(alone))
 
-        own = ProcessNode(pid=91, name=SAMPLE, task="t2", marked=True)
+        own = ProcessNode(pid=91, name=SAMPLE, task="t2")
         named = _report(record, stated=stated, dyn={"process_tree": [*_tree(), second, own]})
         assert "to a listed process outside the sample's" in _answer(named)
 
     def test_a_value_and_a_process_are_placed_by_one_rule(self) -> None:
         two = [
-            ProcessNode(pid=60, name=SAMPLE, task="t1", marked=True),
+            ProcessNode(pid=60, name=SAMPLE, task="t1"),
             ProcessNode(pid=60, name="other.exe", task="t1"),
             ProcessNode(pid=90, name="shell.exe", task="t2"),
         ]
@@ -441,7 +433,7 @@ class TestARecordTheListingDoesNotPlaceRefusesNothing:
 
     def test_each_record_is_placed_in_its_own_task_and_detonation(self) -> None:
         launched = [
-            ProcessNode(pid=40, name=SAMPLE, task="t1", marked=True),
+            ProcessNode(pid=40, name=SAMPLE, task="t1"),
             ProcessNode(pid=11, name="shell.exe", task="t1"),
         ]
         dyn = {"detonation_trees": {"d2": launched}}

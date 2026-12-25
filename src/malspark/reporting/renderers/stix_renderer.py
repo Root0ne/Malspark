@@ -4481,7 +4481,6 @@ class _Placer:
         self._trees: dict[str, ProcessTrees] = {}
         self._images: dict[str, dict[str, bool]] = {}
         self._indicators: dict[tuple[str, str, str, str], str | None] = {}
-        self._by_file: dict[str, set[tuple[str, str]]] = {}
 
     def unlisted(self, detonation: str) -> str:
         """``detonation`` where it is a further one whose tree lists no process, else ``""``."""
@@ -4516,9 +4515,8 @@ class _Placer:
         return _not_the_sample_s(record, self.tree(mark), did, self.unlisted(mark))
 
     def whose_indicator(self, record: Any, mark: str) -> str | None:
-        """Whose process an indicator's record names: ``""`` for one of the sample's tree
-        or one that runs the submitted file, the refusal for one outside the tree or one
-        the sandbox's mark alone names, ``None`` for any other.
+        """Whose process an indicator's record names: ``""`` for one of the sample's
+        tree, the refusal for one outside it, ``None`` for any other.
 
         The process is one the report's list holds under its own id, so a number
         that is also another process's guest pid is read by the process's own
@@ -4535,11 +4533,7 @@ class _Placer:
         return self._indicators[asked]
 
     def _whose(self, mark: str, number: str, guest: str, task: str) -> str | None:
-        from malspark.schemas.sandbox_report import (
-            WRITER_DISPUTED,
-            WRITER_IN_TREE,
-            WRITER_UNSETTLED,
-        )
+        from malspark.schemas.sandbox_report import WRITER_IN_TREE, WRITER_UNSETTLED
 
         trees = self.tree(mark)
         record = {"process_id": number, "task": task}
@@ -4550,33 +4544,10 @@ class _Placer:
         named = guest if "pid" in record else number
         if place == WRITER_IN_TREE:
             return ""
-        if place == WRITER_DISPUTED and self._runs_the_file(mark, named, task):
-            return ""
-        if place == WRITER_DISPUTED or trees.is_foreign(named, task or None):
+        if trees.is_foreign(named, task or None):
             why = self.why(record, mark, "named")
             return f"{why}; {_NAMED_BY_A_SIGNATURE}" if why else why
         return None
-
-    def _runs_the_file(self, mark: str, number: str, task: str) -> bool:
-        """Whether a disputed process runs the submitted file or descends from one that does.
-
-        Such a process is the sample's, whatever the sandbox's mark says of it;
-        one the mark alone names is not known to be.
-        """
-        from malspark.schemas.sandbox_report import LINEAGE_FILE, pid_text, process_placement
-
-        if mark not in self._by_file:
-            roots: dict[str, list[Any]] = {}
-            for node in self.listings.get(mark, []):
-                roots.setdefault(str(_field(node, "task") or ""), []).append(node)
-            self._by_file[mark] = {
-                (of_task, pid_text(_field(node, "pid")))
-                for of_task, held in roots.items()
-                for node, where in process_placement(held, self._named, self._sha256)
-                if where == LINEAGE_FILE
-            }
-        named = self.tree(mark).identities.resolve(number, task or None)
-        return named is not None and (named.task, named.id) in self._by_file[mark]
 
     def outside(self, record: Mapping[str, Any], mark: str) -> bool:
         """Whether every process ``record`` numbers is a listed one outside the tree.
@@ -4706,8 +4677,8 @@ def _with_the_indicators(
     say that it wrote it (``indicator_records``). One of a process of the
     sample's tree is enough to lift a refusal, and is never a write of the
     tree's. A value no other record holds is refused where every indicator of
-    it names a process outside the tree or one the sandbox's mark alone names, in
-    each detonation it was observed in; else it stays a value no record is of.
+    it names a process outside the tree in each detonation it was observed in;
+    else it stays a value no record is of.
     """
     whose: dict[tuple[str, str], list[str | None]] = {}
     for record in _field(_field(report, "dynamic"), "indicator_records") or []:
