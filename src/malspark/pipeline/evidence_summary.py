@@ -13,9 +13,10 @@ is the judge's decision, which is the judge's job.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
+from malspark.analysis.launch_ordered import launch_ordered
 from malspark.analysis.technique_ids import (
     TECHNIQUE_ID_EXACT_RE,
     api_capability_hits,
@@ -66,15 +67,19 @@ def asserting_labels(ledger: Sequence[Any] | None) -> dict[str, str]:
     return labels
 
 
-def asserted_techniques(entry: Any) -> set[str]:
+def asserted_techniques(
+    entry: Any, ordered: Mapping[str, Collection[str]] | None = None
+) -> set[str]:
     """Every technique id an asserting entry's answer names, where its tool declares them.
 
     An entry with no stored facts is read in the shapes the platform's own
     tools emit (:func:`_technique_ids`), as it always was. A row that states
     only processes outside the sample's tree raised it asserts none
-    (``technique_ids.asserts_of_the_sample``).
+    (``technique_ids.asserts_of_the_sample``), nor does a signature the launch
+    text of its detonation asked for (``ordered``: ``launch_ordered`` of the ledger).
     """
-    structured = rows_of_the_sample(getattr(entry, "structured", None))
+    asked = (ordered or {}).get(str(getattr(entry, "id", "") or "").strip().lower(), ())
+    structured = rows_of_the_sample(getattr(entry, "structured", None), asked)
     if read_by_name(entry):
         return _technique_ids(structured)
     facts = facts_of(entry)
@@ -201,13 +206,14 @@ def collect(
                 if tid not in refused:
                     add(tid, source, confidence)
 
+    ordered = launch_ordered(ledger)
     for entry in ledger or []:
         if asserting_source(entry) is None:
             continue
         tool = bare_name(getattr(entry, "tool", ""))
         # Sorted: the order rows are first added in is the order the judge's
         # credit question lists a parent's sources in.
-        for tid in sorted(asserted_techniques(entry)):
+        for tid in sorted(asserted_techniques(entry, ordered)):
             if tid not in invalid:
                 add(tid, tool, None)
 

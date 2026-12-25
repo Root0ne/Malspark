@@ -20003,6 +20003,7 @@ def technique_absence_sources(
     technique with none is left out. Empty without a ledger.
     """
     from malspark.analysis.evidence_roots import run_roots
+    from malspark.analysis.launch_ordered import launch_ordered
     from malspark.pipeline.evidence_summary import (
         asserted_techniques,
         asserting_source,
@@ -20048,10 +20049,11 @@ def technique_absence_sources(
                 if tid:
                     read(tid, said, cited, absences_of(finding))
     invalid = invalid_technique_ids(entries)
+    ordered = launch_ordered(entries)
     for entry in entries:
         if asserting_source(entry) is None or getattr(entry, "repeated_of", None):
             continue
-        for tid in asserted_techniques(entry):
+        for tid in asserted_techniques(entry, ordered):
             if tid not in invalid:
                 present.setdefault(tid, set()).add(str(getattr(entry, "id", "") or "").lower())
     out: dict[str, list[str]] = {}
@@ -20095,6 +20097,7 @@ def technique_sources(
         run_roots,
         stronger_reading,
     )
+    from malspark.analysis.launch_ordered import launch_ordered
     from malspark.pipeline.evidence_summary import (
         asserted_techniques,
         asserting_source,
@@ -20121,12 +20124,13 @@ def technique_sources(
                 into[source] = (reading, tuple(placed))
 
     invalid = invalid_technique_ids(entries)
+    ordered = launch_ordered(entries)
     # The techniques each asserting entry's own rows name.
     asserts: dict[str, set[str]] = {}
     for entry in entries:
         if asserting_source(entry) is not None:
             asserts[str(getattr(entry, "id", "") or "").lower()] = {
-                tid for tid in asserted_techniques(entry) if tid not in invalid
+                tid for tid in asserted_techniques(entry, ordered) if tid not in invalid
             }
 
     def cited_sources(
@@ -20191,7 +20195,7 @@ def technique_sources(
             continue
         if getattr(entry, "repeated_of", None):
             continue
-        for tid in asserted_techniques(entry):
+        for tid in asserted_techniques(entry, ordered):
             if tid not in invalid:
                 add(tid, roots.sources_of_assertion(str(getattr(entry, "id", "") or ""), tid))
     return out
@@ -20208,6 +20212,7 @@ def technique_roots(
     without a ledger.
     """
     from malspark.analysis.evidence_roots import RootCount, run_roots
+    from malspark.analysis.launch_ordered import launch_ordered
     from malspark.pipeline.evidence_summary import (
         asserted_techniques,
         asserting_source,
@@ -20243,12 +20248,13 @@ def technique_roots(
                 if tid:
                     out.setdefault(tid, RootCount()).add(*found.of_statement(said, cited))
     invalid = invalid_technique_ids(entries)
+    ordered = launch_ordered(entries)
     for entry in entries:
         if asserting_source(entry) is None:
             continue
         if getattr(entry, "repeated_of", None):
             continue
-        for tid in asserted_techniques(entry):
+        for tid in asserted_techniques(entry, ordered):
             if tid not in invalid:
                 out.setdefault(tid, RootCount()).add(
                     *found.of_assertion(str(getattr(entry, "id", "") or ""), tid)

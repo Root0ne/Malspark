@@ -92,6 +92,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from malspark.analysis.launch_ordered import launch_ordered
 from malspark.analysis.sandbox_sections import (
     NETWORK_KINDS,
     SECTION_OF_PREFIX,
@@ -581,10 +582,13 @@ class EntryRoots:
     # file offset (strings, YARA), ``address`` otherwise.
     coordinate: str = "address"
     by_technique: dict[str, set[str]] = field(default_factory=dict)
-    # The same of the rows only processes outside the sample's tree raised,
-    # which assert no technique of the sample (``asserts_of_the_sample``).
+    # The same of the rows that assert no technique of the sample
+    # (``asserts_of_the_sample``): only processes outside its tree raised them,
+    # or the detonation's launch text asked for them.
     by_technique_outside: dict[str, set[str]] = field(default_factory=dict)
     _outside_row: bool = field(default=False, repr=False)
+    # The signatures this entry's detonation was launched to raise (``launch_ordered``).
+    ordered_signatures: frozenset[str] = frozenset()
     # The techniques a row names that the row gives no root for, with why.
     unplaced: dict[str, str] = field(default_factory=dict)
     # The values of rows that give no root, with why.
@@ -601,7 +605,7 @@ class EntryRoots:
 
     def techniques_of(self, row: Any) -> set[str]:
         """The techniques ``row`` names, the roots added next being that row's."""
-        self._outside_row = not asserts_of_the_sample(row)
+        self._outside_row = not asserts_of_the_sample(row, self.ordered_signatures)
         return _row_techniques(row)
 
     def ordered(self, roots: set[str]) -> list[str]:
@@ -1950,6 +1954,7 @@ class RunRoots:
         self.layouts = layouts_of(entries, files)
         self.layout = self.layouts.get("") or Layout()
         joins = _joins(entries, files)
+        ordered = launch_ordered(entries)
         self._joins = joins
         self._pid_written = _pid_written()
         # The reasons a statement's or an assertion's reading gives where it
@@ -1986,6 +1991,7 @@ class RunRoots:
                 layout=self.layouts.get(file) or Layout(),
                 file=file,
                 by_program=id(entry) in files.by_program,
+                ordered_signatures=ordered.get(eid, frozenset()),
             )
             self.entries[eid] = _read_entry(entry, found, joins)
         for repeat, holder in repeat_holders(entries).items():

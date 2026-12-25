@@ -36,10 +36,12 @@ from typing import TYPE_CHECKING, Any
 
 from malspark.agents.output_shortening import BOOKKEEPING_KEY, our_key_in
 from malspark.analysis import behaviour_code
+from malspark.analysis.launch_ordered import ASKED_BY_THE_LAUNCH, launch_ordered
 from malspark.analysis.pcap_summary import conversation_line, summary_text
 from malspark.analysis.stated_absence import absences_of
 from malspark.analysis.technique_ids import (
     asserts_of_the_sample,
+    is_ordered,
     says_no_technique,
     sigma_technique_ids,
     technique_ids_in,
@@ -208,6 +210,8 @@ class _Sections:
         self._by_key: dict[str, EvidenceSection] = {}
         self._order: list[str] = []
         self._seen: dict[str, set[tuple[str, ...]]] = {}
+        # Per entry, the signatures its detonation's launch text asked for.
+        self.launch_ordered: dict[str, frozenset[str]] = {}
         # Where a merged row's index lives, per section, for the two kinds of
         # row whose identity is not the whole row: an indicator and a finding.
         self._merged: dict[str, dict[tuple[str, str], int]] = {}
@@ -1203,6 +1207,7 @@ def _sandbox_signatures(acc: _Sections, entry: LedgerEntry, data: dict[str, Any]
         # The processes the sandbox saw a hit in, likewise, once any signature
         # of the run names one.
         acc.add_column(table, SIGNATURE_PROCESSES_COLUMN)
+    asked = acc.launch_ordered.get(str(entry.id).strip().lower(), frozenset())
     for row, ids, pids in zip(rows, tagged, placed, strict=True):
         if not isinstance(row, dict):
             continue
@@ -1213,7 +1218,7 @@ def _sandbox_signatures(acc: _Sections, entry: LedgerEntry, data: dict[str, Any]
             "Name": _text(row.get("name")),
             "Severity": _text(row.get("severity")),
             "Description": _text(row.get("description")),
-            SIGNATURE_TECHNIQUES_COLUMN: _signature_techniques_cell(row, ids),
+            SIGNATURE_TECHNIQUES_COLUMN: _signature_techniques_cell(row, ids, asked),
             # A list the answer cut says so, and how many there are.
             SIGNATURE_PROCESSES_COLUMN: f"{processes}, … ({total} in all)" if cut else processes,
         }
@@ -1222,14 +1227,23 @@ def _sandbox_signatures(acc: _Sections, entry: LedgerEntry, data: dict[str, Any]
     acc.credit(table, entry)
 
 
-def _signature_techniques_cell(row: Mapping[str, Any], ids: list[str]) -> str:
-    """The techniques a signature is tagged with, and that another process raised it where so."""
+def _signature_techniques_cell(
+    row: Mapping[str, Any], ids: list[str], asked: frozenset[str]
+) -> str:
+    """The techniques a signature is tagged with, and why they are none of the sample's where so.
+
+    ``asked`` is the signatures the detonation's launch text asked for
+    (``launch_ordered``).
+    """
     from malspark.extractors.foreign_techniques import OUTSIDE_THE_TREE
 
     said = ", ".join(ids)
     if not said:
         return "-"
-    return said if asserts_of_the_sample(row) else f"{said} ({OUTSIDE_THE_TREE})"
+    why = [] if asserts_of_the_sample(row) else [OUTSIDE_THE_TREE]
+    if is_ordered(row, asked):
+        why.append(ASKED_BY_THE_LAUNCH)
+    return f"{said} ({'; '.join(why)})" if why else said
 
 
 # The columns the sandbox signature table names a signature's techniques and
@@ -2393,6 +2407,7 @@ def _build_sections(
 ) -> list[EvidenceSection]:
     """:func:`build_sections`, each answer read once (``core.undeclared_tools.code_parts_read``)."""
     acc = _Sections(merges)
+    acc.launch_ordered = launch_ordered(ledger)
 
     identity = acc.get("identity", "Sample identity", "kv", columns=["Field", "Value"])
     identity.source = "routing"
