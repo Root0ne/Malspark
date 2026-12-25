@@ -3313,6 +3313,16 @@ def brief_agent(agent: Any, state: AnalysisState, container: ServiceContainer) -
     # The job's packet captures, for the tool layer: with exactly one, a
     # capture argument is filled rather than asked for (``agents.tool_pinning``).
     agent._captures = job_captures(state)
+    agent._capture_of = job_capture_of(state)
+
+
+def job_capture_of(state: AnalysisState) -> dict[str, Any] | None:
+    """Whose capture the job's capture is, as the run kept it beside the capture's path."""
+    from malspark.analysis.pcap_summary import CAPTURE_OF_KEY, capture_of
+
+    report = state.get("sandbox_report")
+    network = report.get("network") if isinstance(report, dict) else None
+    return capture_of(network.get(CAPTURE_OF_KEY)) if isinstance(network, dict) else None
 
 
 def job_captures(state: AnalysisState) -> tuple[str, ...]:

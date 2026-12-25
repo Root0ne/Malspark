@@ -365,13 +365,16 @@ def platform_reads(container: Any, record: DetonationRecord, step: str) -> list[
     files, channels) and the report's section index, each recorded as the
     pack's entry (agent ``pipeline``, so every agent may cite it and the
     report reads it as the pack's), its answer carrying the detonation, the
-    launch and who asked (``DetonationRecord.stated``). Returned as ledger
+    launch and who asked (``DetonationRecord.stated``), and, for one made
+    through a generated launcher, which tasks ran the sample with the arguments
+    and the names the platform gave (``launch_facts``). Returned as ledger
     rows for the step's update, so a stored run holds them. ``[]`` for a
     detonation that returned no report.
     """
     from functools import partial
 
     from malspark.agents.evidence_recorder import EvidenceRecorder, result_text
+    from malspark.analysis.launch_facts import launch_facts
     from malspark.analysis.sandbox_sections import SECTIONS_TOOL, section_index
     from malspark.pipeline.triage_pack import _SANDBOX_VIEWS, PACK_SOURCE, PIPELINE
     from malspark.providers.sandbox_tools import read_view
@@ -402,7 +405,7 @@ def platform_reads(container: Any, record: DetonationRecord, step: str) -> list[
         ),
         (SECTIONS_TOOL, partial(section_index, report, record.normalised_by, record.name)),
     ]
-    stated = record.stated()
+    stated = {**record.stated(), **launch_facts(record)}
     for tool, call in reads:
         started, wall_clock = time.monotonic(), time.time()
         try:

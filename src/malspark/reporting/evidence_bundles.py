@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
+from malspark.analysis.launch_facts import given_names_facts
 from malspark.analysis.sandbox_sections import ItemIndex, split_qualifier
 from malspark.reporting import tool_kinds
 from malspark.reporting.dedupe import distinct_processes
@@ -804,6 +805,10 @@ PLATFORM_CITED_FACTS: frozenset[str] = frozenset(
 VALUE_HOLDERS_FACT = "entries_holding"
 
 
+# The fact naming the files of a launcher's archive, whose names are the platform's.
+PLATFORM_NAMES_FACT = "names_the_platform_gave"
+
+
 def binary_facts(report: MalwareReport) -> dict[str, Any]:
     """What the binary demonstrably *is*, straight from the parsers.
 
@@ -821,8 +826,9 @@ def binary_facts(report: MalwareReport) -> dict[str, Any]:
     it must not also remove the evidence that falsifies a wrong claim.
 
     Kept deliberately small so it does not crowd out the section's own
-    evidence: what the file is, what built it, whether it is signed, and the
-    DLLs it actually imports.
+    evidence: what the file is, what built it, whether it is signed, the
+    DLLs it actually imports, and, where a launcher's archive was submitted,
+    the names the platform gave the sample and the launch script in it.
     """
     identity = report.identity
     static = report.static
@@ -885,6 +891,11 @@ def binary_facts(report: MalwareReport) -> dict[str, Any]:
         # partial list is not known, so it is then stated only when present.
         if not partial or "mscoree.dll" in dlls:
             facts["imports_dotnet_runtime (mscoree.dll)"] = "mscoree.dll" in dlls
+    given = given_names_facts(report.platform_given_names)
+    if given:
+        # Every section reads claims on a detonation's rows, so each is told
+        # which names in them the platform's launcher gave.
+        facts[PLATFORM_NAMES_FACT] = given
     return facts
 
 

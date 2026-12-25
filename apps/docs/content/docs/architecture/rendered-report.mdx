@@ -506,7 +506,8 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   and a public address that sent to the peer is named with what it sent. A
   conversation with no internal end says so, and a record stored before the
   ends were named prints the peer's share as the peer's and keeps every other
-  line its writer stored. The capture entry holds the tool's answer and
+  line its writer stored. The capture entry holds the tool's answer and,
+  where the provider stated it, whose capture it is (`capture_of`), and
   nothing else. Where the pack is written with the run's reader
   (`triage_pack.pack_block`, `pack_row_heads`), its capture line adds to each
   conversation what the flow rows of the pack's own network view say of the
@@ -525,7 +526,10 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   conversation by conversation in order, each sentence without any list of
   processes, in every form; then, in order, each sentence whole
   (`stix_renderer.address_flow_words`), so a longer list never takes a
-  later conversation's words. A bounded pack is laid out at the sizes its lines have without
+  later conversation's words. The TLS names, or their count, take what room is
+  left after them. A capture of one task of several is compared with that
+  task's flow rows alone (`ledger_projection.OTHER_TASK_FLOW` for an address
+  only another task's rows hold). A bounded pack is laid out at the sizes its lines have without
   such words (the capture line's, the behaviour links' words on a value's
   process, said there as `process not attributed`, and on the start path):
   the entries shown, the trailer's count and every cut are that layout's at

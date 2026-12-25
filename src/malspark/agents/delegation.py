@@ -781,6 +781,7 @@ def _brief_callee(caller: Any, callee: Any, *, stage: str, round_index: int) -> 
     # The job's captures are the job's, whoever is asked: a callee's capture
     # tools read the same file its caller's would.
     callee._captures = tuple(getattr(caller, "_captures", ()) or ())
+    callee._capture_of = getattr(caller, "_capture_of", None)
 
 
 # What ``_brief_callee`` writes onto the callee, and so what is given back to
@@ -799,6 +800,7 @@ _BRIEFED_STATE = (
     "_path_by_server",
     "_path_by_provider",
     "_captures",
+    "_capture_of",
     "withheld_by_the_chain",
 )
 

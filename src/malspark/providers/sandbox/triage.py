@@ -786,6 +786,8 @@ class TriageSandboxProvider(SandboxProvider):
         # The sample ids this provider's own posts were answered with: only
         # such a submission carried the analysis time this provider asks.
         self._posted: set[str] = set()
+        # The task each fetched capture is of, and how many the sample had.
+        self._capture_of: dict[str, dict[str, Any]] = {}
 
     @classmethod
     def from_settings(cls, cfg: Settings) -> TriageSandboxProvider:
@@ -1587,6 +1589,9 @@ class TriageSandboxProvider(SandboxProvider):
             stream_to_file_capped(response, out, what="The Triage capture")
             return True
 
+        # One capture is fetched, the first behavioural task's: said with it.
+        self._capture_of[str(task_id)] = {"task": names[0], "tasks": len(names)}
+
         # Never a hard failure of the run: the network analyst falls back to
         # the structured ``network`` block alone, and the run says what it lost
         # (``ArtefactFetchFailed``). What is left of a capture nobody will read
@@ -1601,6 +1606,10 @@ class TriageSandboxProvider(SandboxProvider):
             interval=interval,
             client=http,
         )
+
+    def capture_of(self, task_id: str) -> dict[str, Any] | None:
+        """The behavioural task whose capture was fetched, and how many there were."""
+        return self._capture_of.get(str(task_id))
 
     async def probe(self) -> ProviderProbe:
         """List resources: the cheapest documented call that exercises URL and token."""

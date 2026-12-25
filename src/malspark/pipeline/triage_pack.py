@@ -141,10 +141,14 @@ from malspark.analysis.anti_analysis import (
     scan_kind,
 )
 from malspark.analysis.pcap_summary import (
+    CAPTURE_OF_KEY,
+    capture_of,
+    capture_of_words,
     conversation_line,
     endpoint,
     no_protocols,
     unread_said,
+    with_capture_of,
 )
 from malspark.analysis.technique_ids import technique_ids_in
 from malspark.core import cancellation, platform_sources
@@ -201,6 +205,7 @@ from malspark.schemas.evidence import (
 from malspark.schemas.sandbox_document import LINEAGE_KEY
 from malspark.schemas.sandbox_document import place as report_place
 from malspark.schemas.sandbox_report import (
+    LINEAGE_LAUNCHER,
     MEMORY_REGIONS_KEY,
     SAMPLE_TREE_KEY,
     dropped_split,
@@ -1575,14 +1580,19 @@ class _Pack:
     def _pcap_summary(self, step: PackStep) -> None:
         report = observed_report(self.inputs.sandbox_report)
         capture = _capture_path(report) if report else ""
-        if capture:
+        if report and capture:
+            whose = report["network"].get(CAPTURE_OF_KEY)
             # Recorded under the name the job's own sidecars resolve, never the
             # host path: the entry's arguments reach the evidence index a model
             # reads, and the network tools take this name back.
             self.record(
                 "pcap_summary",
                 {"pcap_path": staging.job_relative(capture)},
-                lambda: self.readers.read("pcap_summary", path=capture),
+                # Whose capture it is, where the provider said, stands in the answer.
+                lambda: with_capture_of(
+                    self.readers.read("pcap_summary", path=capture),
+                    whose,
+                ),
             )
 
     def _reputation(self, step: PackStep) -> None:
@@ -3425,9 +3435,11 @@ def render_pack(entries: list[LedgerEntry], max_chars: int, later_chars: int | N
     The platform's reads of a further detonation an agent asked for
     (``pipeline.detonations.platform_reads``) are pack entries too. The job's
     own entries are rendered first, in the whole of ``max_chars`` as they
-    would be alone; every later detonation's lines come after them, rendered
-    together in a room of their own of the same bound, so they never displace
-    a line of the job's own detonation. Each later detonation is named on at
+    would be alone, then a count of rule or command-line matches says, in the
+    room left, that it is of the job's own detonation; every later
+    detonation's lines come after them, rendered together in a room of their
+    own of the same bound, so they never displace a line of the job's own
+    detonation. Each later detonation is named on at
     least one line even where that passes the room (:func:`_later_lines`).
     Each such line says which detonation it is of and what it was
     launched with, and every item id it shows is qualified by the detonation
@@ -3445,7 +3457,7 @@ def render_pack(entries: list[LedgerEntry], max_chars: int, later_chars: int | N
     """
     first, later = _by_detonation(entries)
     if later:
-        own = render_pack(first, max_chars)
+        own = _own_counts_said(render_pack(first, max_chars), first, max_chars)
         # A later detonation's lines carry none of the words, at any room.
         token = _WORDS_ROOM.set(0)
         try:
@@ -3580,19 +3592,24 @@ def _mark_of(entry: Any, *, first: bool = False) -> str:
 
     ``detonation 2, launched with `<arguments>`: ``, and on the detonation's
     first line (``first``) the sentence that the launch text is shown escaped
-    (:data:`LAUNCH_SHOWN_ESCAPED`). The detonation is the one rule's
+    (:data:`LAUNCH_SHOWN_ESCAPED`), which tasks ran the sample with the
+    arguments and the names the platform gave (``launch_facts.launch_note``),
+    where the read holds them. The detonation is the one rule's
     (``detonation_reads.later_detonation_name``); the arguments are written as
     every surface writes them (``detonation_marks.launch_text``: one line,
     inert, cut).
     """
     from malspark.analysis.detonation_reads import later_detonation_name
+    from malspark.analysis.launch_facts import launch_note
     from malspark.reporting.detonation_marks import launch_text
 
     name = later_detonation_name(entry)
     if not name:
         return ""
     arguments = launch_text(entry.structured.get("launched_with"))
-    hint = f" {LAUNCH_SHOWN_ESCAPED.format(name=name)}" if first else ""
+    hint = (
+        f" {LAUNCH_SHOWN_ESCAPED.format(name=name)}{launch_note(entry.structured)}" if first else ""
+    )
     return f"detonation {name[1:]}, launched with `{arguments}`{hint}: "
 
 
@@ -4355,6 +4372,17 @@ _ADDRESS_FACTS: ContextVar[Callable[[Any], tuple[str, str]] | None] = ContextVar
 )
 
 
+def _capture_task(entries: Sequence[LedgerEntry]) -> str:
+    """The task the pack's capture is of, where its provider said; ``""`` else."""
+    for entry in entries:
+        renderer, data = _shown(entry)
+        if renderer == "capture_summary" and isinstance(data, dict):
+            held = capture_of(data.get(CAPTURE_OF_KEY))
+            if held is not None:
+                return str(held["task"])
+    return ""
+
+
 @contextmanager
 def _addresses_read(
     entries: Sequence[LedgerEntry], normalised_by: Sequence[str] | None | _Unstated
@@ -4364,7 +4392,8 @@ def _addresses_read(
     The words are computed where the pack line is written, from the pack's
     entries only (``ledger_projection.address_flow_facts``) with the run's
     reader ``normalised_by``, and handed to the capture's renderer
-    (:func:`_pcap`); no entry holds them. With no reader stated, or where the
+    (:func:`_pcap`); no entry holds them. A capture whose provider said it is
+    one task's is compared with that task's flows. With no reader stated, or where the
     entries hold no whole network view, there are none.
     """
     from malspark.reporting.ledger_projection import address_flow_facts
@@ -4372,7 +4401,9 @@ def _addresses_read(
     facts: Callable[[Any], tuple[str, str]] | None = None
     if not isinstance(normalised_by, _Unstated):
         try:
-            facts = address_flow_facts(list(entries), normalised_by=normalised_by)
+            facts = address_flow_facts(
+                list(entries), normalised_by=normalised_by, task=_capture_task(entries)
+            )
         except Exception as exc:  # noqa: BLE001 — the words must never cost the block
             logger.warning("pack: the network view's rows could not be read (%s).", exc)
     token = _ADDRESS_FACTS.set(facts)
@@ -5009,6 +5040,34 @@ def _capa_item(row: dict[str, Any]) -> str:
     return f"{rule} @ {' '.join(shown)}{more}"
 
 
+# Said beside a count read from the job's own detonation alone, in a pack that
+# shows a further one, and the renderers whose lines hold such a count.
+OF_THE_OWN_DETONATION = " of the job's own detonation"
+_COUNTED_RENDERERS = frozenset({"event_rules", "command_match"})
+_COUNTED = re.compile(r": \S+ hits over \S+ (?:events|command lines)")
+
+
+def _own_counts_said(text: str, entries: Sequence[LedgerEntry], max_chars: int) -> str:
+    """``text``, the job's own lines, each count of matches said to be of its own detonation.
+
+    Like the words a line gains from the rest of the pack, they take only the
+    room the laid-out block leaves: no line and no trailer gives way to them.
+    """
+    counted = {str(entry.id) for entry in entries if _shown(entry)[0] in _COUNTED_RENDERERS}
+    left = max_chars - len(text) if max_chars > 0 else None
+    lines = text.split("\n")
+    for at, line in enumerate(lines):
+        named = _LINE_ID.match(line)
+        if named is None or named.group(1) not in counted:
+            continue
+        found = _COUNTED.search(line)
+        if found is None or (left is not None and left < len(OF_THE_OWN_DETONATION)):
+            continue
+        lines[at] = f"{line[: found.end()]}{OF_THE_OWN_DETONATION}{line[found.end() :]}"
+        left = None if left is None else left - len(OF_THE_OWN_DETONATION)
+    return "\n".join(lines)
+
+
 def _sigma(data: dict[str, Any]) -> str:
     matches = [m for m in (data.get("matches") or []) if isinstance(m, dict)]
     names = [str(m.get("title") or m.get("rule") or "") for m in matches]
@@ -5176,11 +5235,32 @@ def _indicator(indicator: Any) -> str:
     return text
 
 
-def _signature_indicators(name: str, held: list[dict[str, Any]], left_out: Any) -> str:
-    """A signature's indicators as its entry holds them, with what the entry left out."""
+def _of_the_launcher(held: list[dict[str, Any]]) -> bool:
+    """Whether every indicator held names a process of the generated launcher as its source."""
+    return bool(held) and all(
+        isinstance(facts := item.get("process"), dict)
+        and facts.get(LINEAGE_KEY) == LINEAGE_LAUNCHER
+        for item in held
+    )
+
+
+# Beside a signature the line does not count: every process it names is the
+# launcher's the platform generated.
+LAUNCHER_S_SIGNATURE = "a signature of the platform's launcher, not in the count"
+
+
+def _signature_indicators(
+    name: str, held: list[dict[str, Any]], left_out: Any, launcher: bool = False
+) -> str:
+    """A signature's indicators as its entry holds them, with what the entry left out.
+
+    ``launcher``: the entry's rows, and so the line's count, hold no such
+    signature, and it is the generated launcher's.
+    """
     head = _detail().list_head
     shown = held if head is None else held[:head]
-    text = f"{_sample(name)}: " + " | ".join(_indicator(i) for i in shown)
+    whose = f" ({LAUNCHER_S_SIGNATURE})" if launcher else ""
+    text = f"{_sample(name)}{whose}: " + " | ".join(_indicator(i) for i in shown)
     if len(shown) < len(held):
         text += f" (+{len(held) - len(shown)} more held by this entry)"
     if isinstance(left_out, int) and not isinstance(left_out, bool) and left_out > 0:
@@ -5198,7 +5278,19 @@ def _indicator_groups(data: dict[str, Any]) -> list[str]:
     for rest in data.get("indicators_left_out") or []:
         if isinstance(rest, dict):
             left[str(rest.get("signature") or "")] = rest.get("left_out")
-    return [_signature_indicators(name, held, left.get(name)) for name, held in groups.items()]
+    rows = [row for row in data.get("signatures") or [] if isinstance(row, dict)]
+    counted = {str(row.get("name") or "") for row in rows}
+    # A page of the rows, or part of the indicators, does not settle whose it is.
+    whole = "next_offset" not in data
+    return [
+        _signature_indicators(
+            name,
+            held,
+            left.get(name),
+            whole and name not in counted and not left.get(name) and _of_the_launcher(held),
+        )
+        for name, held in groups.items()
+    ]
 
 
 # The room a signatures line's indicators take, past its count and names: none
@@ -5338,11 +5430,15 @@ def _pcap(
     conversation they say something of, as room allows after the
     conversations are chosen, and within the room the pack leaves its words
     (:data:`_WORDS_ROOM`): first each conversation's words that hold no list
-    of processes, in order, then each list in the room left, in order.
+    of processes, in order, then each list in the room left, in order, then
+    the TLS names the capture holds, or their count. The line begins with
+    whose capture it is, where the submission opened several tasks.
     """
+    of = _sample(capture_of_words(data.get(CAPTURE_OF_KEY)))
     if data.get("empty"):
         why = data.get("unread")
-        return f"no packet was read ({_sample(_one_line(str(why)))})" if why else "empty capture"
+        none = f"no packet was read ({_sample(_one_line(str(why)))})" if why else "empty capture"
+        return f"{of}: {none}" if of else none
     conversations = [row for row in (data.get("conversations") or []) if isinstance(row, dict)]
     if "packets_read" not in data:
         # An entry recorded before the summary carried its facts: its text,
@@ -5350,7 +5446,7 @@ def _pcap(
         text = " ".join(str(data.get("summary") or "recorded").split())
         return text if max_chars is None else _short(text, max_chars)
     protocols = data.get("protocols") or {}
-    head = (
+    head = (f"{of}: " if of else "") + (
         f"{_n(data.get('packets_read'))} of {_n(data.get('packets_in_capture'))} packets in the "
         f"capture read, {_n(data.get('bytes'))} bytes over "
         f"{float(data.get('duration_s') or 0.0):.1f}s; protocols: "
@@ -5367,8 +5463,9 @@ def _pcap(
 
     unread = unread_said(data)
     # With no conversation to read it from, a TLS name is the one thing that
-    # says where the traffic went.
-    names = data.get("sni") if not conversations and isinstance(data.get("sni"), dict) else None
+    # says where the traffic went; beside conversations it takes the room
+    # their words leave.
+    names = data.get("sni") if isinstance(data.get("sni"), dict) else None
     named = f"; TLS names {_sample_names(sorted(names))}" if names else ""
     # What is said in their place, the longest first, where they do not fit.
     shorter = [f"; {_n(len(names))} TLS names, listed in the entry", ""] if names else []
@@ -5380,13 +5477,13 @@ def _pcap(
         _two_passes(facts(row.get("dst")) if facts is not None else "") for row in conversations
     ]
 
-    def _line(shown: int, said: Sequence[str] = ()) -> str:
+    def _line(shown: int, said: Sequence[str] = (), tls: str = "") -> str:
         if not conversations:
             among = f" among the addresses read ({unread})" if unread else ""
             return f"{head}; no external conversations{among}{named}{tail}"
         total = len(conversations)
         counted = (
-            f"all {_n(total)} external conversations by volume"
+            f"all {_n(total)} external conversations{' of this capture' if of else ''} by volume"
             if shown >= total
             else (
                 f"{_n(shown)} of {_n(total)} external conversations by volume (the rest are "
@@ -5399,14 +5496,14 @@ def _pcap(
             for index, row in enumerate(conversations[:shown])
         )
         left = f"; {unread}" if data.get("addresses_unread") else ""
-        return f"{head}; {counted}" + (f": {rows}" if shown else "") + left + tail
+        return f"{head}; {counted}" + (f": {rows}" if shown else "") + tls + left + tail
 
     # The conversations are chosen without the words, by their own sizes: the
     # words never cost a conversation.
     low = len(conversations)
     line = _line(low)
     # The sample chooses the names and their length: they go before the counts.
-    while shorter and max_chars is not None and len(line) > max_chars:
+    while not conversations and shorter and max_chars is not None and len(line) > max_chars:
         named = shorter.pop(0)
         line = _line(low)
     if max_chars is not None and len(line) > max_chars:
@@ -5446,7 +5543,10 @@ def _pcap(
             break
         left = None if left is None else left - extra
         said[index] = whole
-    return _line(low, said) if any(said) else line
+    # Last the TLS names, whole or counted, in what room is still left.
+    beside = [named, *shorter[:1]] if conversations and names else []
+    tls = next((text for text in beside if left is None or len(text) <= left), "")
+    return _line(low, said, tls) if tls or any(said) else line
 
 
 def _two_passes(words: str | tuple[str, str]) -> tuple[str, str]:
@@ -7103,6 +7203,8 @@ def pack_row_heads(
         return {}
     with _viewing(entries), _addresses_read(entries, normalised_by):
         lines = _render_lines(list(entries), _HEAD_DETAIL)
+    if _by_detonation(entries)[1]:
+        lines = [_own_counts_said(line, [e], 0) for e, line in zip(entries, lines, strict=True)]
     # A later detonation's line says so, its ids qualified, as in the pack.
     return {
         str(entry.id).lower(): _marked_line(line, entry)

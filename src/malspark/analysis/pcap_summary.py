@@ -21,15 +21,17 @@ that cannot be read as a capture returns ``None``. The capture is read by
 from __future__ import annotations
 
 import ipaddress
+import json
 import math
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
 from malspark.analysis.capture_reader import Capture, Packet, ReadNotes
 from malspark.core.logger import logger
-from malspark.utils.written_forms import pack_escaped
+from malspark.utils.marked_cut import marked_cut
+from malspark.utils.written_forms import controls_written_out, pack_escaped
 
 # Beaconing: a destination contacted at least this many times with a stable
 # inter-arrival interval (coefficient of variation below the threshold) is a
@@ -608,6 +610,75 @@ def unread_said(facts: dict[str, Any]) -> str:
     return " and ".join(said)
 
 
+# Whose capture a capture is, where a submission opened several tasks: the task
+# and how many there were, as the provider that fetched it states it
+# (``SandboxProvider.capture_of``). On the report's network block, and on the
+# facts of an answer read from the capture.
+CAPTURE_OF_KEY = "capture_of"
+_TASK_CHARS = 80
+
+
+def capture_of(stated: Any) -> dict[str, Any] | None:
+    """What a provider states of its capture, as the run keeps it; ``None`` where it states none.
+
+    ``{"task": <name>, "tasks": <how many>}``: a name on one line, cut to a
+    bound, and a count of at least one. Anything else states nothing.
+    """
+    if not isinstance(stated, Mapping):
+        return None
+    task, tasks = stated.get("task"), stated.get("tasks")
+    if not isinstance(task, str) or not task.strip():
+        return None
+    if not isinstance(tasks, int) or isinstance(tasks, bool) or tasks < 1:
+        return None
+    return {"task": marked_cut(controls_written_out(task.strip()), _TASK_CHARS), "tasks": tasks}
+
+
+def capture_of_words(stated: Any) -> str:
+    """``capture of behavioral1, one of 2 tasks; the others' captures were not fetched``.
+
+    ``""`` where nothing is stated, or the submission opened one task.
+    """
+    held = capture_of(stated)
+    if held is None or held["tasks"] < 2:
+        return ""
+    return (
+        f"capture of {held['task']}, one of {held['tasks']} tasks; the others' captures were "
+        "not fetched"
+    )
+
+
+def with_capture_of(answer: Any, stated: Any) -> Any:
+    """An answer read from a capture, saying whose capture it is where that leaves tasks out.
+
+    A mapping holds it under :data:`CAPTURE_OF_KEY`, and its summary is written
+    again with it; a JSON object as text likewise; any other text ends with
+    the sentence. An error, and an answer of another shape, is as it was.
+    """
+    said = capture_of_words(stated)
+    if not said:
+        return answer
+    if isinstance(answer, dict):
+        if answer.get("error"):
+            return answer
+        out = {**answer, CAPTURE_OF_KEY: {**(capture_of(stated) or {}), "said": said}}
+        if out.get("summary") and "packets_read" in out and "conversations" in out:
+            out["summary"] = summary_text(out)
+        return out
+    if not isinstance(answer, str):
+        return answer
+    if answer.lstrip().startswith("{"):
+        try:
+            held = json.loads(answer)
+        except (ValueError, RecursionError):
+            held = None
+        if isinstance(held, dict):
+            if held.get("error"):
+                return answer
+            return json.dumps(with_capture_of(held, stated), ensure_ascii=False)
+    return f"{answer}\n{said[0].upper()}{said[1:]}."
+
+
 def conversation_line(row: dict[str, Any]) -> str:
     """One conversation as every surface writes it: its two ends and what each sent.
 
@@ -700,6 +771,9 @@ def summary_text(
         f"{float(facts.get('duration_s') or 0.0):.1f}s. Protocols: "
         + (", ".join(f"{k}={v}" for k, v in sorted(protocols.items())) or no_protocols(facts))
     )
+    of = capture_of_words(facts.get(CAPTURE_OF_KEY))
+    if of:
+        overview = f"{of[0].upper()}{of[1:]}. {overview}"
     conversations = facts.get("conversations") or []
     unread = unread_said(facts)
     sni = facts.get("sni") or {}
