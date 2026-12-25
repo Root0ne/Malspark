@@ -567,5 +567,35 @@ class TestWhatTheReaderIsTold:
     def test_the_judge_is_told_that_an_empty_run_is_not_benign(self) -> None:
         from malspark.agents.judge_agent import JUDGE_VERDICT_SYSTEM
 
-        assert "Benign is a finding, not a default" in JUDGE_VERDICT_SYSTEM
+        assert "Each verdict is a finding, and none is a default" in JUDGE_VERDICT_SYSTEM
         assert "an empty report is not a clean sample" in JUDGE_VERDICT_SYSTEM
+
+    def test_the_judge_is_told_what_suspicious_rests_on(self) -> None:
+        """An open point is a limit; Suspicious names something observed of the sample."""
+        from malspark.agents.judge_agent import JUDGE_VERDICT_SYSTEM, VERDICT_WORDS_RULE
+
+        assert JUDGE_VERDICT_SYSTEM.count(VERDICT_WORDS_RULE) == 1
+        assert (
+            "Suspicious: something observed of the sample points to malicious behaviour and is "
+            "not settled."
+        ) in VERDICT_WORDS_RULE
+        limits = VERDICT_WORDS_RULE.split("An open point is no such observation. ")[1]
+        limits = limits.split("are limits. State them, let them lower your confidence")[0]
+        for open_point in (
+            "A check nobody made",
+            "a path that was not run",
+            "an origin nobody confirmed",
+            "an oddity that says nothing about behaviour",
+            "activity the record does not tie to the sample",
+            "an ability or act that the program's own function explains",
+        ):
+            assert open_point in limits
+
+    def test_what_could_not_be_read_in_the_sample_is_no_limit(self) -> None:
+        """A packed layer is something observed of the sample, unlike a check nobody made."""
+        from malspark.agents.judge_agent import VERDICT_WORDS_RULE
+
+        assert (
+            "a packed layer or an encrypted payload, is an observation and not a limit"
+            in VERDICT_WORDS_RULE
+        )

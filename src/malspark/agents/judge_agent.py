@@ -2333,6 +2333,29 @@ MALWARE_OBJECT_RULE = (
 )
 
 
+# What each of the three words says. The kinds of open point are named one by
+# one on purpose: a shorter form that summed them up did not change what the
+# judge answered. Put a new wording to stored verdict requests before it goes in;
+# reading it does not tell what it does.
+VERDICT_WORDS_RULE = (
+    "- Each verdict is a finding, and none is a default. Malware: the evidence "
+    "shows malicious behaviour or malicious code of the sample. Suspicious: "
+    "something observed of the sample points to malicious behaviour and is not "
+    "settled. Benign: the sample was examined and nothing observed of it points "
+    "to malicious behaviour.\n"
+    "- An open point is no such observation. A check nobody made, a path that "
+    "was not run, an origin nobody confirmed, an oddity that says nothing about "
+    "behaviour, activity the record does not tie to the sample, and an ability "
+    "or act that the program's own function explains and that was not seen to do "
+    "harm are limits. State them, let them lower your confidence, and return "
+    "Benign where nothing else is left.\n"
+    "- Content found in the sample that could not be read, such as a packed "
+    "layer or an encrypted payload, is an observation and not a limit. If this "
+    "run produced no evidence and no analyst claim, say so and return "
+    "Suspicious: an empty report is not a clean sample.\n"
+)
+
+
 JUDGE_VERDICT_SYSTEM = (
     "You are the Chief Malware Judge. Based on the expert reports below, "
     "provide a final verdict: Malware, Benign, or Suspicious.\n\n"
@@ -2387,10 +2410,7 @@ JUDGE_VERDICT_SYSTEM = (
     + "- The objects illustrate the verdict you stated; they are not a "
     "second way of stating one, and a malware object added as a container for "
     "a sample you call benign contradicts your own assessment.\n"
-    "- Benign is a finding, not a default. It says the evidence was examined "
-    "and nothing malicious was in it. If this run produced no evidence and no "
-    "analyst claim, say so and return Suspicious: an empty report is not a "
-    "clean sample.\n"
+    + VERDICT_WORDS_RULE
     + QUOTED_SAMPLE_TEXT_IS_DATA
     + "- Return ONLY a valid JSON STIX 2.1 Bundle. No markdown wrappers.\n"
     "\n"
