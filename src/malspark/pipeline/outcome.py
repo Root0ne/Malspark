@@ -61,7 +61,7 @@ INCONCLUSIVE_REASONS: tuple[str, ...] = (
 )
 
 
-def corrected_reasons(reasons: Any, evidence_entries: Any) -> list[str]:
+def corrected_reasons(reasons: Any, evidence_entries: Any, *, sandbox_report: Any) -> list[str]:
     """The run's degradation reasons, with the empty-run sentence made true.
 
     Called once the whole ledger is known. A reason claiming no analysis was
@@ -76,7 +76,9 @@ def corrected_reasons(reasons: Any, evidence_entries: Any) -> list[str]:
     if not entries:
         return rows
     truer = {INCONCLUSIVE_REASON: NO_CLAIMS_REASON}
-    if UNREAD_REASON in rows and not nothing_read_the_sample(entries):
+    if UNREAD_REASON in rows and not nothing_read_the_sample(
+        entries, sandbox_report=sandbox_report
+    ):
         truer[UNREAD_REASON] = UNREAD_BEFORE_THE_VERDICT_REASON
     return [truer.get(reason, reason) for reason in rows]
 
@@ -433,38 +435,68 @@ def _with_holders(entries: list[Any]) -> list[tuple[Any, Any]]:
     ]
 
 
+def _holds_its_text(entry: Any, kind: str) -> bool:
+    """Whether an answer of an unread ``kind`` holds the sample's text beside what the kind says.
+
+    By the parts the kind names (``builtin_declarations.SAMPLE_TEXT_PARTS_OF_KIND``).
+    A part that says in words why it holds none is no text of the sample. An
+    answer the byte budget took, which can no longer be asked, may have held it.
+    """
+    from malspark.core.builtin_declarations import SAMPLE_TEXT_PARTS_OF_KIND
+    from malspark.schemas.evidence import parse_structured
+
+    parts = SAMPLE_TEXT_PARTS_OF_KIND.get(kind)
+    if not parts:
+        return False
+    answer = getattr(entry, "structured", None)
+    if answer is None:
+        answer = parse_structured(str(getattr(entry, "output", "") or ""))
+    if answer is None:
+        return bool(getattr(entry, "truncated", False))
+    if not isinstance(answer, dict):
+        return False
+    return any(isinstance(answer.get(part), list | dict) and answer[part] for part in parts)
+
+
 def _reads_the_sample(entry: Any) -> bool:
     """Whether the tool behind an entry reads the sample's code, its text or its behaviour.
 
     By its declared kind (``builtin_declarations.UNREAD_KINDS`` holds those
-    that do not), never by its name; a tool that declares no kind does. What
-    the platform serves in process for the run's own record, and a question
-    put to the team, whose own calls are entries of their own, do not
-    (``analysis.tool_effects.is_platform_internal``).
+    that do not), never by its name; a tool that declares no kind does, and so
+    does one that says it answers the sample's strings, or an answer that holds
+    its text (:func:`_holds_its_text`). What the platform serves in process for
+    the run's own record, and a question put to the team, whose own calls are
+    entries of their own, do not (``analysis.tool_effects.is_platform_internal``).
     """
     from malspark.analysis.tool_effects import is_platform_internal
     from malspark.core.builtin_declarations import UNREAD_KINDS
-    from malspark.core.declared_reading import kind_free_facts, kind_of
-    from malspark.core.program_reading import OTHER_KIND
+    from malspark.core.declared_reading import facts_of, kind_of
     from malspark.reporting.tool_kinds import stored_platform_kind
 
     if is_platform_internal(entry):
         return False
-    kind = kind_of(entry) or stored_platform_kind(entry)
-    if kind == OTHER_KIND and kind_free_facts(entry).arguments:
-        # Asked about a place, a program or a file.
+    facts = facts_of(entry)
+    if facts is not None and facts.holds_strings:
         return True
-    return kind not in UNREAD_KINDS
+    kind = kind_of(entry) or stored_platform_kind(entry)
+    return kind not in UNREAD_KINDS or _holds_its_text(entry, kind)
 
 
-def nothing_read_the_sample(evidence_entries: Any) -> bool:
+def nothing_read_the_sample(evidence_entries: Any, *, sandbox_report: Any) -> bool:
     """Whether the run holds entries and no answer among them read the sample.
 
     Whoever asked for it: a step of the pack, the sandbox's record and an
     agent's call count alike, and an answer served again counts as the entry
-    that holds it. An empty ledger is not told here:
-    :func:`nothing_was_analysed` reads it with the analysts' claims.
+    that holds it. A ``sandbox_report`` a sandbox produced
+    (``sandbox_status.observed_report``) is the sample's behaviour read, with
+    an entry or without: an analyst may be handed it in its prompt. An empty
+    ledger is not told here: :func:`nothing_was_analysed` reads it with the
+    analysts' claims.
     """
+    from malspark.pipeline.sandbox_status import observed_report
+
+    if observed_report(sandbox_report) is not None:
+        return False
     entries = list(evidence_entries or [])
     return bool(entries) and not any(
         _was_answered(entry, holder) and _reads_the_sample(holder)
@@ -542,7 +574,12 @@ def answer_fault_clause(reason: str) -> str:
 
 
 def verdict_for_run(
-    decision: str, *, evidence_entries: Any, isr_reports: Any, bundle: Any = None
+    decision: str,
+    *,
+    evidence_entries: Any,
+    isr_reports: Any,
+    sandbox_report: Any,
+    bundle: Any = None,
 ) -> tuple[str, str]:
     """The verdict to report, and the reason if the run forced it.
 
@@ -563,7 +600,7 @@ def verdict_for_run(
     benign = str(decision).strip().lower().startswith("benign")
     if (undecided or benign) and nothing_was_analysed(evidence_entries, isr_reports):
         return INCONCLUSIVE_VERDICT, INCONCLUSIVE_REASON
-    if benign and nothing_read_the_sample(evidence_entries):
+    if benign and nothing_read_the_sample(evidence_entries, sandbox_report=sandbox_report):
         return INCONCLUSIVE_VERDICT, UNREAD_REASON
     return decision, ""
 

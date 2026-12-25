@@ -708,7 +708,9 @@ class TestABenignOverASampleNothingRead:
             }
         )
 
-    def _judged(self, *answers: str) -> tuple[dict[str, Any], list[str]]:
+    def _judged(
+        self, *answers: str, sandbox_report: Any = None, events: list[str] | None = None
+    ) -> tuple[dict[str, Any], list[str]]:
         """The judge node over a run whose analyst claimed that nothing could be read."""
         left = list(answers)
         asked: list[str] = []
@@ -721,6 +723,8 @@ class TestABenignOverASampleNothingRead:
         container = _Container(EvidenceCounter())
         for _ in range(2):
             container._counter.next_id()
+        if events is not None:
+            container.event_sink = lambda _kind, payload: events.append(str(payload.get("text")))
         judge = container.get_judge_agent(role="judge")
         judge.llm = _LLM()
         judge.decide_techniques = AsyncMock(return_value=None)
@@ -750,7 +754,7 @@ class TestABenignOverASampleNothingRead:
             **_state([]),
             "evidence_ledger": [identity, failed],
             "isr_reports": {"static": AgentISR(agent_id="static", domain="static", claims=[claim])},
-            "sandbox_report": None,
+            "sandbox_report": sandbox_report,
         }
         return asyncio.run(make_judge_node(container)(state)), asked
 
@@ -797,3 +801,26 @@ class TestABenignOverASampleNothingRead:
         assert assessment["severity"]["rationale"] == said
         report = self._published(update)
         assert (report["verdict"], report["overall_confidence"]) == ("Suspicious", 0.8)
+
+    def test_a_sandbox_report_an_analyst_was_handed_is_its_behaviour_read(self) -> None:
+        benign = self._answer("Benign", "the detonation showed nothing, see ev_0001")
+        update, asked = self._judged(benign, sandbox_report={"signatures": []})
+
+        assert len(asked) == 1
+        assert update["final_decision"] == "Benign"
+        assert UNREAD_REASON not in update["degradation_reasons"]
+
+    def test_the_closing_event_credits_the_judge_with_its_own_confidence_alone(self) -> None:
+        benign = self._answer("Benign", "nothing was found, see ev_0001")
+        replaced: list[str] = []
+        self._judged(benign, benign, events=replaced)
+        kept: list[str] = []
+        self._judged(benign, self._answer("Suspicious", "nothing read the sample"), events=kept)
+
+        knowing = "set its confidence knowing it"
+        closing = next(text for text in replaced if text.startswith("Verdict: "))
+        assert UNREAD_REASON in closing
+        assert knowing not in closing
+        closing = next(text for text in kept if text.startswith("Verdict: "))
+        assert "Run flagged as degraded" in closing
+        assert knowing in closing

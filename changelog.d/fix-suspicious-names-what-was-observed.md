@@ -4,5 +4,5 @@
 
 ### Fixed
 
-- **A sample nothing read is never published as Benign.** A run whose answers say only which file it is, how it is laid out, who signed it or what a catalogue or a service holds has not examined the sample, whatever its analysts wrote. The judge is asked once about a Benign verdict over such a run, and one it keeps is published as Suspicious with the reason "inconclusive: nothing read the sample's code, its text or its behaviour".
+- **A run whose recorded answers did not read the sample is not published as Benign.** Where a run recorded answers and they say only which file it is, how it is laid out, who signed it or what a catalogue or a service holds, it has not examined the sample, whatever its analysts wrote. The judge is asked once about a Benign verdict over such a run, and one it keeps is published as Suspicious with the reason "inconclusive: nothing read the sample's code, its text or its behaviour".
 - **An inconclusive verdict carries no confidence.** Where the platform publishes Suspicious in place of a Benign over a run that examined nothing, the report no longer prints the confidence the judge gave to Benign.

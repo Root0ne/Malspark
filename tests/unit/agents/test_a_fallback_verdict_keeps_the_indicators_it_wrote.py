@@ -115,6 +115,7 @@ async def _fallback(verdict: str = "Malware") -> JudgeVerdict:
         },
         ledger_ids=["ev_0012"],
         evidence_corpus={C2_URL},
+        sandbox_report=None,
     )
 
 

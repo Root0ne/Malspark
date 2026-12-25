@@ -273,6 +273,7 @@ def _verdict(container: _Container, store: Any, seen: list[str]) -> Any:
             evidence_summary="",
             memory_store=store,
             current_sample_id=SHA,
+            sandbox_report=None,
         )
     )
     return judge

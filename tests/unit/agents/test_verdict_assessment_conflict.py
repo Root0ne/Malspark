@@ -191,7 +191,9 @@ class TestTheJudgeIsAskedOnce:
         judge.token_ledger = None
         judge.truncation_ledger = None
 
-        verdict = asyncio.run(judge.give_verdict(reports={"static": "nothing"}, history=[]))
+        verdict = asyncio.run(
+            judge.give_verdict(reports={"static": "nothing"}, history=[], sandbox_report=None)
+        )
 
         assert verdict.retries == 1
         assert verdict.fed_back.get(ASSESSMENT_CONFLICT_CODE) == 1

@@ -160,7 +160,11 @@ async def test_the_round_asks_about_an_id_the_job_never_issued(mode: str) -> Non
         judge.evidence_counter.next_id()
 
     verdict = await judge.give_verdict(
-        {"static": "loader injecting"}, [], evidence_corpus={"nothing"}, ledger_ids=["ev_0001"]
+        {"static": "loader injecting"},
+        [],
+        evidence_corpus={"nothing"},
+        ledger_ids=["ev_0001"],
+        sandbox_report=None,
     )
 
     found = [v for v in verdict.violations if v.code == UNISSUED_VERDICT_EVIDENCE_CODE]
@@ -178,7 +182,11 @@ async def test_a_judge_without_a_counter_is_not_asked() -> None:
     llm = _Llm(json.dumps(_bundle("injects code [ev_0099]")))
 
     verdict = await JudgeAgent(llm).give_verdict(  # type: ignore[arg-type]
-        {"static": "loader injecting"}, [], evidence_corpus={"nothing"}, ledger_ids=["ev_0001"]
+        {"static": "loader injecting"},
+        [],
+        evidence_corpus={"nothing"},
+        ledger_ids=["ev_0001"],
+        sandbox_report=None,
     )
 
     assert not [v for v in verdict.violations if v.code == UNISSUED_VERDICT_EVIDENCE_CODE]
@@ -213,6 +221,7 @@ async def test_the_count_is_read_when_the_verdict_is_checked(mode: str) -> None:
         [],
         evidence_corpus={"nothing"},
         ledger_ids=["ev_0001", "ev_0005"],
+        sandbox_report=None,
     )
 
     assert len(llm.calls) == 1

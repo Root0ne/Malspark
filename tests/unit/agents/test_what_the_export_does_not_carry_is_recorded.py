@@ -90,6 +90,7 @@ def _verdict() -> Any:
             history=[],
             evidence_corpus={"82.157.13.47"},
             ledger_ids=["ev_0001"],
+            sandbox_report=None,
         )
     )
 

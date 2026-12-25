@@ -333,6 +333,7 @@ class TestTheVerdictAsksOnce:
             history=[],
             evidence_corpus={f"host {NAME} and {TLS_ONLY} seen"},
             sandbox_facts=sandbox_facts_for_the_judge(_report(told=False).network),
+            sandbox_report=None,
         )
         return verdict, sent
 

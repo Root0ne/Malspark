@@ -156,7 +156,7 @@ class TestTheJudge:
         llm, ledger = _model("not a bundle"), TokenLedger()
         judge = _judge(llm, ledger)
 
-        asyncio.run(judge.give_verdict(reports={"static": "text"}, history=[]))
+        asyncio.run(judge.give_verdict(reports={"static": "text"}, history=[], sandbox_report=None))
 
         assert llm.asked, "the verdict asked the model"
         assert _calls(ledger, "judge") == len(llm.asked)
@@ -258,7 +258,11 @@ def test_the_ledger_is_the_sum_of_every_path(monkeypatch: pytest.MonkeyPatch) ->
     asyncio.run(
         _judge(model(), ledger, runs_on="mediator").mediate(reports={"static": "t"}, history=[])
     )
-    asyncio.run(_judge(model("x"), ledger).give_verdict(reports={"static": "t"}, history=[]))
+    asyncio.run(
+        _judge(model("x"), ledger).give_verdict(
+            reports={"static": "t"}, history=[], sandbox_report=None
+        )
+    )
     for cls, name in ((StaticAnalyst, "static"), (DynamicAnalyst, "dynamic")):
         agent = cls(llm=model("CLAIM: x\nEVIDENCE: e\nCONFIDENCE: 0.5\n---"), name=name)
         agent.token_ledger = ledger
@@ -373,7 +377,7 @@ class TestTheSlowModelPaths:
         ledger = TokenLedger()
         judge = _judge(llm, ledger)  # type: ignore[arg-type]
 
-        asyncio.run(judge.give_verdict(reports={"static": "text"}, history=[]))
+        asyncio.run(judge.give_verdict(reports={"static": "text"}, history=[], sandbox_report=None))
 
         assert _models(ledger, "judge") == {"openai/second": len(answering.asked)}
 

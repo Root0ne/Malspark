@@ -107,7 +107,12 @@ def _judge(*answers: str) -> JudgeAgent:
 def _verdict(judge: JudgeAgent) -> JudgeVerdict:
     """The judge's verdict in a run whose evidence holds every file the indicators name."""
     return asyncio.run(
-        judge.give_verdict(reports={"static": "it hollows"}, history=[], evidence_corpus={*FILES})
+        judge.give_verdict(
+            reports={"static": "it hollows"},
+            history=[],
+            evidence_corpus={*FILES},
+            sandbox_report=None,
+        )
     )
 
 

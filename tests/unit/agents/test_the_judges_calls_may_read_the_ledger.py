@@ -113,7 +113,12 @@ def _bundle_json() -> str:
 def _verdict(llm: Any, ledger: Any = LEDGER) -> tuple[Any, JudgeAgent]:
     judge = JudgeAgent(llm=llm)
     verdict = asyncio.run(
-        judge.give_verdict(reports={"network": "It loads a payload."}, history=[], ledger=ledger)
+        judge.give_verdict(
+            reports={"network": "It loads a payload."},
+            history=[],
+            ledger=ledger,
+            sandbox_report=None,
+        )
     )
     return verdict, judge
 
@@ -432,7 +437,11 @@ class TestTheReadsAreCounted:
         judge = JudgeAgent(llm=llm)
         judge._container = container
 
-        asyncio.run(judge.give_verdict(reports={"network": "x"}, history=[], ledger=LEDGER))
+        asyncio.run(
+            judge.give_verdict(
+                reports={"network": "x"}, history=[], ledger=LEDGER, sandbox_report=None
+            )
+        )
 
         record = ledger_reads_record(container)
         assert record == {"reads": 2, "by_call": {"verdict": 2}, "unfound": 1}
@@ -598,7 +607,11 @@ class TestAModelThatCannotBindRecordsNoReads:
         judge = JudgeAgent(llm=_ToolsFreeLlm(_bundle_json()))
         judge._container = container
 
-        asyncio.run(judge.give_verdict(reports={"network": "x"}, history=[], ledger=LEDGER))
+        asyncio.run(
+            judge.give_verdict(
+                reports={"network": "x"}, history=[], ledger=LEDGER, sandbox_report=None
+            )
+        )
 
         assert judge.read_degradations
         assert ledger_reads_record(container) is None
@@ -612,7 +625,11 @@ class TestAModelThatCannotBindRecordsNoReads:
         judge = JudgeAgent(llm=_ReadingLlm(_bundle_json()))
         judge._container = container
 
-        asyncio.run(judge.give_verdict(reports={"network": "x"}, history=[], ledger=LEDGER))
+        asyncio.run(
+            judge.give_verdict(
+                reports={"network": "x"}, history=[], ledger=LEDGER, sandbox_report=None
+            )
+        )
 
         assert ledger_reads_record(container) == {"reads": 0, "by_call": {}}
 

@@ -93,10 +93,10 @@ Two producers use it:
   signature is the usual one) and `verdict.unsupported_malware` for the entries
   that establish Malware (a reputation entry, a rule hit); either way the
   alternative offered is Suspicious with an inconclusive rationale, the judge
-  is asked once, and the second answer is kept as given. Where no answer of the
-  run read the sample's code, text or behaviour
-  (`pipeline.outcome.nothing_read_the_sample`, by the tools' declared kinds),
-  `verdict.unsupported_benign` is asked however many claims there are and
+  is asked once, and the second answer is kept as given. Where the run
+  holds answers, none of them read the sample's code, text or behaviour
+  (`pipeline.outcome.nothing_read_the_sample`, by the tools' declared kinds) and
+  no sandbox produced a report, `verdict.unsupported_benign` is asked however many claims there are and
   whatever the bundle cites, and a Benign the judge keeps is published as the
   inconclusive verdict with its own reason and no confidence. Every entry id the
   verdict names, in its assessment or any object, has to be one the job

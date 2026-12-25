@@ -156,6 +156,7 @@ class TestBothPromptsCarryIt:
                 history=[],
                 isr_reports=_isr(),
                 sample=SAMPLE,
+                sandbox_report=None,
             )
         )
 
@@ -448,6 +449,7 @@ class TestTheSampleSOwnIdentityIsGrounded:
                 isr_reports=_isr(claims=1),
                 evidence_corpus={"signing_info: valid"},
                 sample=SAMPLE,
+                sandbox_report=None,
             )
         )
 
@@ -618,6 +620,7 @@ class TestABenignVerdictWithNoAnalysisBehindIt:
                 history=[],
                 isr_reports=_isr(claims=0),
                 ledger_ids=["ev_0001", "ev_0002"],
+                sandbox_report=None,
             )
         )
 

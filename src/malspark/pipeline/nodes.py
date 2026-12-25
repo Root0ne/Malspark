@@ -8088,6 +8088,7 @@ def make_judge_node(
                 # The run's ledger, which the verdict call may read by id
                 # (``agents.ledger_reads``).
                 ledger=_ledger,
+                sandbox_report=state.get("sandbox_report"),
                 sandbox_facts=judge_sandbox_facts(
                     _ledger,
                     isr_reports,
@@ -8234,7 +8235,11 @@ def make_judge_node(
             # negative with a confidence number attached. Nor is a run whose
             # analysts claimed something and in which nothing read the sample.
             decision, _inconclusive = verdict_for_run(
-                decision, evidence_entries=_ledger, isr_reports=isr_reports, bundle=bundle
+                decision,
+                evidence_entries=_ledger,
+                isr_reports=isr_reports,
+                sandbox_report=state.get("sandbox_report"),
+                bundle=bundle,
             )
             if _inconclusive:
                 _degradation_reasons.append(_inconclusive)
@@ -8497,7 +8502,14 @@ def make_judge_node(
                     + (
                         " Run flagged as degraded — "
                         + "; ".join(_degradation_reasons)
-                        + ". The judge was told this and set its confidence knowing it."
+                        + "."
+                        # Not of a verdict published in place of the judge's:
+                        # the confidence it set was in the one it gave.
+                        + (
+                            ""
+                            if _inconclusive
+                            else " The judge was told this and set its confidence knowing it."
+                        )
                         if _degraded_mode
                         else f" {_corroborated} technique(s) corroborated by more than one source."
                     )
@@ -8933,7 +8945,12 @@ def make_report_node(
                 # stage read the ledger, so a run that carries them must not
                 # ship a report saying no analysis was performed.
                 degradation_reasons=with_reasons(
-                    corrected_reasons(state.get("degradation_reasons"), _ledger), _static_reasons
+                    corrected_reasons(
+                        state.get("degradation_reasons"),
+                        _ledger,
+                        sandbox_report=state.get("sandbox_report"),
+                    ),
+                    _static_reasons,
                 ),
                 operator_choices=list(state.get("operator_choices") or []),
                 # The routing minimum, which stands in for the identity block

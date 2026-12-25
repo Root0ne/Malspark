@@ -130,7 +130,12 @@ class TestTheJudgeAsksOnce:
         judge.truncation_ledger = None
 
         verdict = asyncio.run(
-            judge.give_verdict(reports={"static": "nothing"}, history=[], isr_reports=_examined())
+            judge.give_verdict(
+                reports={"static": "nothing"},
+                history=[],
+                isr_reports=_examined(),
+                sandbox_report=None,
+            )
         )
 
         assert verdict.retries == 1
@@ -159,7 +164,12 @@ class TestTheJudgeAsksOnce:
         judge.truncation_ledger = None
 
         verdict = asyncio.run(
-            judge.give_verdict(reports={"static": "nothing"}, history=[], isr_reports=_examined())
+            judge.give_verdict(
+                reports={"static": "nothing"},
+                history=[],
+                isr_reports=_examined(),
+                sandbox_report=None,
+            )
         )
 
         assert verdict.retries == 1

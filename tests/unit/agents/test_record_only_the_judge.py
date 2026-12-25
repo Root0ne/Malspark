@@ -96,7 +96,11 @@ class _Llm:
 
 async def _verdict(judge: JudgeAgent) -> JudgeVerdict:
     return await judge.give_verdict(
-        {"static": "loader injecting"}, [], evidence_corpus={"nothing"}, ledger_ids=["ev_0001"]
+        {"static": "loader injecting"},
+        [],
+        evidence_corpus={"nothing"},
+        ledger_ids=["ev_0001"],
+        sandbox_report=None,
     )
 
 

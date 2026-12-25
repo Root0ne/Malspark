@@ -116,6 +116,22 @@ class TestThePartialReport:
             MalwareReport.model_validate(dump)
         )
 
+    @pytest.mark.parametrize(("published", "confidence"), [("Suspicious", None), ("Benign", 0.8)])
+    def test_the_confidence_is_the_judge_s_in_the_verdict_it_stated(
+        self, container: ServiceContainer, published: str, confidence: float | None
+    ) -> None:
+        """One the platform published in place of the judge's Benign carries none."""
+        stated = {
+            "type": "bundle",
+            "objects": [],
+            "x_malspark_assessment": {"verdict": "Benign", "confidence": 0.8},
+        }
+        dump = partial_report(
+            _state(final_decision=published, stix_output=stated), container, note=NOTE
+        )
+        assert dump is not None
+        assert (dump["verdict"], dump["overall_confidence"]) == (published, confidence)
+
     def test_a_report_stopped_in_the_making_keeps_its_written_sections(
         self, container: ServiceContainer
     ) -> None:

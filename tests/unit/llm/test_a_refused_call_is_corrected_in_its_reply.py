@@ -284,7 +284,9 @@ class TestARetryThatNeverOfferedTheToolKeepsItsShape:
                 sent.append(list(messages))
                 return _a_call() if len(sent) == 1 else AIMessage(content=_bundle_json())
 
-        verdict = await JudgeAgent(llm=_Llm()).give_verdict(reports=REPORTS, history=[])  # type: ignore[arg-type]
+        verdict = await JudgeAgent(llm=_Llm()).give_verdict(
+            reports=REPORTS, history=[], sandbox_report=None
+        )  # type: ignore[arg-type]
         assert verdict.retries == 1 and verdict.violations == []
         assert _shapes(sent) == [[SystemMessage, HumanMessage], [SystemMessage, HumanMessage]]
         assert FEEDBACK_PREAMBLE in str(sent[1][-1].content)

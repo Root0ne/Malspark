@@ -114,6 +114,7 @@ async def _verdict(*answers: Any, judge: JudgeAgent | None = None) -> JudgeVerdi
         CLAIMS,
         evidence_corpus={"nothing"},
         ledger_ids=["ev_0001"],
+        sandbox_report=None,
     )
 
 
@@ -560,6 +561,7 @@ async def _published(first: Any, second: Any) -> str:
         CLAIMS,
         evidence_corpus={"seen.example"},
         ledger_ids=["ev_0001"],
+        sandbox_report=None,
     )
     assert len(llm.calls) == 2
     names = {getattr(o, "name", None) for o in verdict.bundle.objects}

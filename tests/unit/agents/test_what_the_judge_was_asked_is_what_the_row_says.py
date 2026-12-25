@@ -106,6 +106,7 @@ async def _verdict(*answers: AIMessage) -> list[Violation]:
         reports={"static": "It reads the host name."},
         history=[],
         technique_sources={"T1082": ["static"]},
+        sandbox_report=None,
     )
     return list(verdict.violations)
 

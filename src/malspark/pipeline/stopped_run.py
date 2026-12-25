@@ -431,7 +431,9 @@ def _deterministic_report(state: dict[str, Any], container: Any) -> dict[str, An
     fit_structures_to_budget(
         ledger, int(getattr(get_settings().reporting, "evidence_budget_bytes", 0) or 0)
     )
-    reasons = corrected_reasons(state.get("degradation_reasons"), ledger)
+    reasons = corrected_reasons(
+        state.get("degradation_reasons"), ledger, sandbox_report=state.get("sandbox_report")
+    )
     if unreadable_rows:
         logger.warning(
             "stopped run: %d evidence ledger row(s) could not be read for the report.",

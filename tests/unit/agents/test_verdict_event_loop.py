@@ -97,7 +97,9 @@ class TestTheVerdictRunsOnTheAgentLoop:
         judge.token_ledger = None
         judge.truncation_ledger = None
 
-        verdict = await judge.give_verdict(reports={"static": "nothing"}, history=[])
+        verdict = await judge.give_verdict(
+            reports={"static": "nothing"}, history=[], sandbox_report=None
+        )
 
         assert seen, "the verdict never called the model"
         assert all(loop is agent_loop for loop in seen)

@@ -107,6 +107,7 @@ async def _verdict(llm: _Llm) -> JudgeVerdict:
         history=[],
         isr_reports=CLAIMED,
         ledger_ids=["ev_0004", "ev_0010"],
+        sandbox_report=None,
     )
 
 
