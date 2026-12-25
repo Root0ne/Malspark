@@ -877,7 +877,7 @@ _ASKED_IN_TEXT = re.compile(
 # The same in the facts written as JSON: a row's list, up to its end or the text's, and
 # the line's words inside the summary's string, where a line end is an escaped one.
 _ASKED_IN_FACTS = re.compile(
-    r'"(?P<list>asked"\s*:\s*\[)(?:[^\]"]|"(?:[^"\\]|\\.)*+(?:"|\\?\Z))*+'
+    r'"(?P<list>asked"\s*:\s*\[)(?:[^\]"]|"(?:[^"\\]|\\[\s\S])*+(?:"|\\?\Z))*+'
     rf'|(?P<line>(?<!\\)\\n- \S+ (?:—|\\u2014) (?:[^"\\]|\\[^n])*?); '
     rf'(?:{re.escape(_ASKED_LEAD)}(?:[^"\\]|\\[^n])*+(?:\\\Z)?|{re.escape(ASKED_NONE)})',
     re.IGNORECASE,

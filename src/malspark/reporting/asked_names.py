@@ -46,6 +46,11 @@ def _is_facts(answer: str) -> bool:
     return answer.lstrip().startswith("{")
 
 
+def _is_printed(answer: str) -> bool:
+    """Whether an answer, or its beginning, is the printed summary, which opens with its heading."""
+    return answer.lstrip().startswith("#")
+
+
 def _unasked(text: str) -> str:
     return unasked_text(text, facts=_is_facts(text))
 
@@ -139,16 +144,18 @@ class _Corpus:
     def parts_of_entry(self, entry_id: str) -> tuple[str, ...]:
         """What was read of an entry as the texts it was handed, each without the names.
 
-        A page is read as a part of the answer it is a page of: that answer
-        says whether it is the facts, and its kind does where the corpus holds
-        none.
+        A page that begins the answer says itself what it is, as every text
+        does. A later one is a part of the answer whose beginning the corpus
+        holds; where it holds none (an answer that was not shown and is known
+        by a sentence that says so, or one it did not keep), the entry's kind
+        says what its tool answers with.
         """
         key = str(entry_id or "").strip()
         parts = read_parts_of_entry(self._corpus, key)
         if key not in self._facts:
             return parts
-        answer = self._held(key)
-        facts = _is_facts(answer) if answer else self._facts[key]
+        begun = self._held(key)
+        facts = _is_facts(begun) or (self._facts[key] and not _is_printed(begun))
         read: list[str] = []
         for part in parts:
             start = page_start(part)
@@ -156,7 +163,8 @@ class _Corpus:
                 read.append(_unasked(part))
                 continue
             line, _end, page = part.partition("\n")
-            read.append(f"{line}\n{unasked_text(page, facts=facts, begins=not start)}")
+            page = unasked_text(page, facts=facts, begins=False) if start else _unasked(page)
+            read.append(f"{line}\n{page}")
         return tuple(part for part in read if part)
 
     def pages_of(self, entry_id: str) -> str:

@@ -23,15 +23,17 @@ from typing import Any
 import pytest
 
 from malspark.agents._indicator_denylists import whole_value_in
+from malspark.agents.mcp_client import TRUNCATION_MARKER
 from malspark.agents.run_evidence_corpus import RunEvidenceCorpus, beside_key
 from malspark.agents.tool_answer_clearing import paged_answer
 from malspark.analysis.pcap_summary import summary_text
 from malspark.core.platform_sources import PACK_SOURCE
+from malspark.llm.context_window import no_room_sentence
 from malspark.reporting.builder import MalwareReportBuilder
 from malspark.reporting.renderers.layout import ANALYST, BUNDLE
 from malspark.reporting.renderers.markdown import MarkdownRenderer
 from malspark.reporting.renderers.stix_renderer import sandbox_facts_for_the_judge
-from malspark.schemas.evidence import LedgerEntry, build_entry
+from malspark.schemas.evidence import LedgerEntry, build_entry, not_shown_record
 from malspark.schemas.isr_models import AgentISR, Artifact
 from tests.linear_cost import assert_scales
 
@@ -83,6 +85,12 @@ def _entry(number: int, tool: str, output: Any, kind: str = "") -> LedgerEntry:
 def _capture(asked: list[dict[str, Any]] | None) -> LedgerEntry:
     facts = _facts(asked)
     return _entry(1, "pcap_summary", {"summary": summary_text(facts), "empty": False, **facts})
+
+
+def _capture_over_lines(asked: list[dict[str, Any]] | None) -> LedgerEntry:
+    """The capture's facts as a tool server writes them, spread over lines."""
+    facts = json.loads(_capture(asked).output)
+    return _entry(1, "pcap_summary", json.dumps(facts, ensure_ascii=False, indent=2), "pcap")
 
 
 def _capture_text(asked: list[dict[str, Any]] | None) -> LedgerEntry:
@@ -179,6 +187,13 @@ def _cut_and_paged(entry: LedgerEntry) -> tuple[LedgerEntry, Read]:
     return _blanked(entry), {entry.id: [entry.output[:120], *_pages(entry.output)]}
 
 
+def _unshown_and_paged(entry: LedgerEntry) -> tuple[LedgerEntry, Read]:
+    """An entry whose answer the conversation had no room for, then read page by page."""
+    unshown = {"output": not_shown_record(9_000), "structured": None, "truncated": True}
+    read = {entry.id: [no_room_sentence(9_000), *_pages(entry.output)]}
+    return entry.model_copy(update=unshown), read
+
+
 # The capture's entries as stored, and what the run read of the ones that are not stored whole.
 CAPTURES: dict[str, Callable[[list[dict[str, Any]] | None], list[tuple[LedgerEntry, Read]]]] = {
     "facts": lambda asked: [(_capture(asked), {})],
@@ -192,6 +207,9 @@ CAPTURES: dict[str, Callable[[list[dict[str, Any]] | None], list[tuple[LedgerEnt
     ],
     "paged-facts": lambda asked: [_cut_and_paged(_capture(asked))],
     "paged-text": lambda asked: [_cut_and_paged(_capture_text(asked))],
+    "unshown-facts": lambda asked: [_unshown_and_paged(_capture(asked))],
+    "unshown-facts-over-lines": lambda asked: [_unshown_and_paged(_capture_over_lines(asked))],
+    "unshown-text": lambda asked: [_unshown_and_paged(_capture_text(asked))],
 }
 
 
@@ -422,8 +440,15 @@ def test_the_text_without_the_names_is_the_text_of_a_row_that_lists_none() -> No
 
 # A capture whose texts are cut anywhere below. The second conversation asked for texts that
 # hold what the facts' JSON and the printed words are written with.
+QUOTED = "relay-epsilon-7f3c.top"
 HOSTILE = [
-    {"kind": "http", "method": "GET", "path": '/a"]},[{\\n- b\\', "host": 'x"; (', "count": 1},
+    {
+        "kind": "http",
+        "method": "GET",
+        "path": '/a"]},[{\\n- b\\',
+        "host": f'{QUOTED}"; (',
+        "count": 1,
+    },
     {"kind": "tls", "name": "relay-gamma-7f3c.top", "in_part": True, "count": 12},
 ]
 SEEN = {"8.8.8.8": 443, "8.8.4.4": 80, "9.9.9.9": 53}
@@ -442,7 +467,7 @@ def _long_capture() -> dict[str, Any]:
 
 
 # Values only the conversations' names and requests hold, and the ones the capture recorded.
-ONLY_ASKED = (NAME, TLS, ADDRESS, URL, PATH, "relay-gamma-7f3c.top")
+ONLY_ASKED = (NAME, TLS, ADDRESS, URL, PATH, "relay-gamma-7f3c.top", QUOTED)
 RECORDED = (*SEEN, "1.0.0.1", SNI)
 # How the answer is written: the facts on one line, spread over lines, and as printed.
 WRITTEN: dict[str, Callable[[], str]] = {
@@ -480,7 +505,8 @@ def test_a_text_cut_anywhere_holds_no_name_and_keeps_every_address(
     whole = whole.lower() if lowered else whole
     blank = _without_what_was_asked(whole)
     length = len(whole)
-    cuts = [(0, end) for end in range(1, length, 3)]
+    # Every third place, and each place right after a backslash: inside an escaped character.
+    cuts = [(0, end) for end in range(1, length) if end % 3 == 1 or whole[end - 1] == "\\"]
     cuts += [(start, length) for start in range(1, length, 3)]
     cuts += [(start, end) for start in range(1, length, 41) for end in range(start + 1, length, 59)]
     tool, kind = (
@@ -488,22 +514,33 @@ def test_a_text_cut_anywhere_holds_no_name_and_keeps_every_address(
     )
     entry = _blanked(_entry(1, tool, whole, kind))
     names = AskedNames([entry])
+    # What the run holds of the answer beside the part: its beginning, that it was not
+    # shown, or nothing.
+    begun, unshown = whole[:40], no_room_sentence(length)
     for start, end in cuts:
         piece = whole[start:end]
-        corpus = RunEvidenceCorpus(10**8)
-        corpus.remember("ev_0001", tool, whole[:end] if not start else whole[:40])
-        if start:
-            line = f"[read_evidence: bytes {start}-{end} of {length} of the stored answer]\n"
-            corpus.remember("ev_0001@1+", tool, line + piece)
-        read = names.corpus(corpus).text_of_entry("ev_0001")
-        held = [value for value in ONLY_ASKED if whole_value_in(value, read)]
-        assert not held, (start, end, held)
-        first = _FIRST_WHOLE[written.partition("-")[0]].search(piece)
-        begins = 0 if not start else first.start() if first else len(piece)
-        recorded = blank[start:end][begins:]
-        lost = [
-            value
-            for value in RECORDED
-            if whole_value_in(value, recorded) and not whole_value_in(value, read)
-        ]
-        assert not lost, (start, end, lost)
+        page_of_it = (
+            f"[read_evidence: bytes {start}-{end} of {length} of the stored answer]\n{piece}"
+        )
+        parts = [(answer, page_of_it) for answer in ((begun, unshown, "") if start else (unshown,))]
+        if not start:
+            parts += [(piece, ""), (piece + TRUNCATION_MARKER, "")]
+        for answer, page in parts:
+            if start and answer != begun and written == "text-of-a-tool-that-answers-facts":
+                # Without its beginning an answer is what its kind says: here, the facts.
+                continue
+            corpus = RunEvidenceCorpus(10**8)
+            corpus.remember("ev_0001", tool, answer)
+            corpus.remember("ev_0001@1+", tool, page)
+            read = names.corpus(corpus).text_of_entry("ev_0001")
+            held = [value for value in ONLY_ASKED if whole_value_in(value, read)]
+            assert not held, (start, end, answer[:40], held)
+            first = _FIRST_WHOLE[written.partition("-")[0]].search(piece)
+            begins = 0 if not start else first.start() if first else len(piece)
+            recorded = blank[start:end][begins:]
+            lost = [
+                value
+                for value in RECORDED
+                if whole_value_in(value, recorded) and not whole_value_in(value, read)
+            ]
+            assert not lost, (start, end, answer[:40], lost)
