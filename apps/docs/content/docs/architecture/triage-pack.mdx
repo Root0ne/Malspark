@@ -205,7 +205,13 @@ bytes. An API call is counted and never stated: Ghidra lists every call site of
 a broad list, a language runtime's own included (the MSVC runtime calls
 `IsDebuggerPresent` on its failure path), while capa leaves the library
 functions it recognises out and the catalogue line already reads the imports.
-The rest are counted once per place. A scan that
+The rest are counted once per place. Where a rule names a PEB read alone (`PEB access`,
+`access PEB ldr_data`), no match agrees with it, and no instruction in any
+executable section of an x64 file writes `GS:[0x60]`
+(`anti_analysis.no_peb_read_in`, which reads for every instruction form that
+could), the line says so beside the rule, names the places that read the TEB,
+and says that a read through a register alone is not checked. The rule's own
+line stays as it is. A scan that
 matched nothing says what it checks, never that the sample has no
 anti-analysis code. The provider hands the pack its scan — for Ghidra,
 switched on, over `http`, with the mirror the worker made for Ghidra — or the
@@ -830,7 +836,7 @@ The `measurement` baseline has no triage stage at all.
 **Every model reads it.** `triage_pack.render_pack` turns the entries into one
 line each — `[ev_0001] identity: pe windows, 4,486,656 bytes, …`,
 `[ev_0003] signature: none`, `[ev_0007] yara: 2 hits of 30 rules (…)`,
-`[ev_0008] capa: 6 capabilities (parse PE header @ 0x1a20 0x2b40, …), ATT&CK T1027, T1055 (rule-asserted)`,
+`[ev_0008] capa: 6 capabilities over 212 functions (parse PE header [T1129] @ 0x1a20 0x2b40, …); …; in brackets the ATT&CK ids that rule asserts`,
 `[ev_0014] resolved hashes: 2 values the file holds name Windows functions or modules (…); all 2 shown: 0x09ce0d4a = kernel32.dll/kernelbase.dll!VirtualAlloc [crc32_ascii] @ 0x1041 (in 0x1000); …`,
 `[ev_0015] decoded blobs: 1 texts decoded from the data sections by the platform's static schemes, nothing run (…); all 1 shown: "open the settings file"@0x3080 [xor8 key 0x9c] referred to at 0x1123 (in 0x1100)`,
 `[ev_0017] reputation: VirusTotal: 31 of 75 engines flag it as malicious, labels Filisto` — cut at
@@ -848,7 +854,11 @@ text — data, not instructions, ledger entries or the platform's findings. The
 capa line names each rule with the places it matched, as offsets from the image
 base capa analysed at (`va` or `file` when that is what capa gives, none
 for a rule that matched the file as a whole), so an agent that reads code goes
-to the routine a rule is about instead of finding it again. On the
+to the routine a rule is about instead of finding it again. The ATT&CK ids a rule asserts
+stand in brackets behind it, rules left out for room are counted with theirs,
+and the line says over how many functions the rules were matched where the
+answer lists them (library functions, which no rule is matched against, are not
+counted). On the
 reference loader it carries all 81 strings. Under
 the heading *Facts established before analysis (ledger ids in brackets; cite
 them)* the block leads every analyst's first human turn (analysis and

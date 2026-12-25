@@ -137,6 +137,7 @@ from malspark.analysis.anti_analysis import (
     AntiAnalysisScan,
     may_agree,
     rule_agrees,
+    rules_with_no_read,
     run_pass,
     scan_kind,
 )
@@ -4178,7 +4179,8 @@ def _novel_view(entry: LedgerEntry) -> LedgerEntry | None:
         rows = [r for r in data.get("stated") or [] if isinstance(r, dict)]
         new = [r for r in rows if not _rule_marks(r)]
         if not new:
-            return None
+            # A disagreement with a rule is on no other line either.
+            return entry if _no_peb_read(data) else None
         view = {**data, "stated": new, "also_stated": len(rows) - len(new)}
     elif renderer == directed_text.RENDERER:
         # No other line carries these phrases: every group is new.
@@ -5004,32 +5006,65 @@ def _yara(data: dict[str, Any]) -> str:
 
 
 def _capa(data: dict[str, Any]) -> str:
-    """capa's rules, each with where it matched, then the ATT&CK ids its rules assert.
+    """capa's rules, each with the ATT&CK ids it asserts and where it matched.
 
     A rule's addresses are what lets an agent that reads code go to the
     routine the rule is about rather than find it again; they are offsets
     from the image base, as the decoded strings' are, and a rule that matched
-    the file as a whole has none.
+    the file as a whole has none. An id stands behind the rule that asserts
+    it, and the rules left out for room are counted with theirs.
     """
     rows = [r for r in (data.get("capabilities") or []) if isinstance(r, dict)]
-    techniques: list[str] = []
-    for row in rows:
-        for found in technique_ids_in(row.get("attck")):
-            if found not in techniques:
-                techniques.append(found)
-    text = f"{len(rows)} capabilities"
-    if rows:
-        text += f" ({_names([_capa_item(r) for r in rows])})"
-        if any(r.get("addresses") for r in rows):
-            text += "; each rule @ the offsets from the image base where it matched"
-    if techniques:
-        text += f", ATT&CK {_names(techniques)} (rule-asserted)"
+    text = f"{len(rows)} capabilities{_over_functions(data)}"
+    if not rows:
+        return text
+    head = _detail().list_head
+    shown = rows if head is None else rows[:head]
+    items = [item for item in (_capa_item(r) for r in shown) if item.strip()]
+    text += f" ({', '.join(items)}{_rules_left_out(rows[len(shown) :])})"
+    if any(r.get("addresses") for r in rows):
+        text += "; each rule @ the offsets from the image base where it matched"
+    if any(technique_ids_in(r.get("attck")) for r in rows):
+        text += "; in brackets the ATT&CK ids that rule asserts"
     return text
 
 
+def _over_functions(data: dict[str, Any]) -> str:
+    """`` over N functions``: how many the rules were matched in, or ``""`` where unstated.
+
+    The function starts the answer lists, without those it names as library
+    code, which no rule is matched against.
+    """
+    starts = {str(start) for start in data.get("function_starts") or []}
+    named = data.get("library_functions")
+    library = {
+        str(row.get("address"))
+        for row in (named if isinstance(named, list) else [])
+        if isinstance(row, dict)
+    }
+    if not starts:
+        return ""
+    count = len(starts - library)
+    return f" over {_n(count)} function" + ("" if count == 1 else "s")
+
+
+def _rules_left_out(rows: list[dict[str, Any]]) -> str:
+    """`` (+3 more rules, with T1027, T1140)``: the rules with no room, and the ids they assert."""
+    if not rows:
+        return ""
+    ids = technique_ids_in([i for row in rows for i in technique_ids_in(row.get("attck"))])
+    if not ids:
+        return f" (+{len(rows)} more)"
+    noun = "rule" if len(rows) == 1 else "rules"
+    return f" (+{len(rows)} more {noun}, with {_names(ids)})"
+
+
 def _capa_item(row: dict[str, Any]) -> str:
-    """``rule @ 0x1a2b 0x3c4d``: a rule and where it matched, as many as the room gives."""
+    """``rule [T1027] @ 0x1a2b 0x3c4d``: a rule, its ids, and as many places as the room gives."""
     rule = str(row.get("rule") or "")
+    ids = technique_ids_in(row.get("attck"))
+    if ids:
+        rule = f"{rule} [{', '.join(ids)}]"
     addresses = [str(a) for a in (row.get("addresses") or []) if str(a).strip()]
     if not addresses:
         return rule
@@ -6342,7 +6377,10 @@ def _anti_analysis_with_capa(
     address. An exact TEB/PEB read (``beside_capa``) is stated only with such
     a rule in its function; without one it is counted. The mark is under
     ``mark`` (empty: the shipped rule matcher's name, which it has always
-    been stored under; ``_rules_mark``).
+    been stored under; ``_rules_mark``). A rule that says its function reads
+    the PEB, in an x64 file whose code writes no such read
+    (``anti_analysis.no_peb_read_in``), is named under ``no_peb_read`` when no
+    match agrees with it, beside the places that read the TEB.
     """
     if not isinstance(answer, dict) or ("stated" not in answer and "beside_capa" not in answer):
         return answer
@@ -6402,6 +6440,18 @@ def _anti_analysis_with_capa(
             counted += 1
     marked["stated"] = rows
     marked["not_stated"] = int(answer.get("not_stated") or 0) + counted
+    spans = marked.pop("no_peb_read_in", None)
+    agreed = {mark["rule"] for row in rows for mark in row.get(field_name) or []}
+    without = [
+        said for said in rules_with_no_read(capa_rows, spans or []) if said["rule"] not in agreed
+    ]
+    if without:
+        teb = [
+            str(row.get("offset"))
+            for row in answer.get("beside_capa") or []
+            if scan_kind(row) == "teb"
+        ]
+        marked["no_peb_read"] = {field_name: without, "teb_read_at": teb}
     return marked
 
 
@@ -6499,6 +6549,27 @@ def _anti_analysis_item(group: tuple[tuple[str, str], list[dict[str, Any]]]) -> 
     return f"{category}: {what} @ {said}{agrees}"
 
 
+def _no_peb_read(data: dict[str, Any]) -> str:
+    """The rules that say the code reads the PEB where the file's code writes no such read."""
+    held = data.get("no_peb_read")
+    if not isinstance(held, dict):
+        return ""
+    names = list(dict.fromkeys(f'"{mark.get("rule")}"' for mark in _rule_marks(held)))
+    if not names:
+        return ""
+    teb = _names(held.get("teb_read_at"))
+    unchecked = (
+        f"GS:[0x30], the TEB that points to it, is read at {teb}; a read through a register "
+        "alone is not checked"
+        if teb
+        else "a read through a register alone or through the TEB is not checked"
+    )
+    return (
+        f"; beside {_rules_named()}'s {_names(names)}: no instruction in this x64 file's code "
+        f"reads GS:[0x60], the PEB, by a written address ({unchecked})"
+    )
+
+
 # What an anti-analysis answer that names no provider calls the one that scanned.
 UNNAMED_SCANNER = "the static provider"
 
@@ -6543,10 +6614,11 @@ def _anti_analysis(data: dict[str, Any], max_chars: int | None = None) -> str:
         if returned < total
         else ""
     )
+    unread = _no_peb_read(data)
     if not rows:
         if not not_stated and not cut:
-            return f"no: {checks} matched nothing"
-        return f"no: nothing {checks} matched is stated as exact{rest}{cut}"
+            return f"no: {checks} matched nothing{unread}"
+        return f"no: nothing {checks} matched is stated as exact{rest}{cut}{unread}"
     grouped: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for row in rows:
         grouped.setdefault((str(row.get("category")), str(row.get("what"))), []).append(row)
@@ -6560,7 +6632,7 @@ def _anti_analysis(data: dict[str, Any], max_chars: int | None = None) -> str:
     )
     head = (
         f"{checks} matched, each as {name}'s category: what @ offsets (in function)"
-        f"{also_said}{rest}{cut}"
+        f"{also_said}{rest}{cut}{unread}"
     )
 
     def _line(shown: int) -> str:
@@ -6975,7 +7047,8 @@ def _declared_rules(entry: LedgerEntry) -> dict[str, Any] | None:
     ``address``, ``offset``, ``rva``, else its first declared place), with the
     technique ids the declaration says the row names when the tool declares
     that its techniques are asserted and the row does not state that only
-    processes outside the sample's tree raised it. A row with no readable name is left
+    processes outside the sample's tree raised it. The function starts it declares are the
+    functions it matched its rules in. A row with no readable name is left
     out. ``None`` for an answer whose declaration names no rows, or whose rows
     are none of them named objects (the generic line then shows it).
     """
@@ -7010,7 +7083,9 @@ def _declared_rules(entry: LedgerEntry) -> dict[str, Any] | None:
                 ),
             }
         )
-    return {"capabilities": rows} if rows or not raws else None
+    if raws and not rows:
+        return None
+    return {"capabilities": rows, "function_starts": _starts_of(facts, entry.structured)}
 
 
 # The renderers that also read an answer through its declared facts

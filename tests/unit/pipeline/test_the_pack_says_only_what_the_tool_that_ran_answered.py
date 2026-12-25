@@ -86,8 +86,8 @@ def _swapped(tmp_path: Path, *steps: dict[str, Any]) -> Any:
 @pytest.mark.usefixtures("settings")
 class TestASwappedMatchersLine:
     TWO_RULES = (
-        "RuleMatch: 2 capabilities (hash data with CRC32 @ 0x1200, contains a loop @ 0x1100); "
-        "each rule @ the offsets from the image base where it matched"
+        "RuleMatch: 2 capabilities over 3 functions (hash data with CRC32 @ 0x1200, "
+        "contains a loop @ 0x1100); each rule @ the offsets from the image base where it matched"
     )
 
     def test_its_declared_renderer_shows_its_rules_not_none(self, tmp_path: Path) -> None:
@@ -105,7 +105,9 @@ class TestASwappedMatchersLine:
         line = _line(result, match)
         assert line == f"[{match.id}] {self.TWO_RULES}"
         # The shipped line's shape: a count, each rule where it matched.
-        assert capa.split(": ", 1)[1].startswith("1 capabilities (hash data with CRC32 @ 0x1200)")
+        assert capa.split(": ", 1)[1].startswith(
+            "1 capabilities over 2 functions (hash data with CRC32 @ 0x1200)"
+        )
 
     def test_the_techniques_it_asserts_are_shown(self, settings: Settings, tmp_path: Path) -> None:
         from malspark.core import declared_reading
@@ -128,7 +130,7 @@ class TestASwappedMatchersLine:
         finally:
             declared_reading.forget()
         line = _line(result, _only(result, "match"))
-        assert line.endswith(", ATT&CK T1027 (rule-asserted)")
+        assert "(hash data with CRC32 [T1027] @ 0x1200, contains a loop @ 0x1100)" in line
 
     def test_an_answer_whose_declaration_names_no_rows_gets_the_generic_line(self) -> None:
         entry = LedgerEntry(
