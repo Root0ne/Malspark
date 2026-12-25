@@ -250,10 +250,10 @@ from malspark.schemas.evidence import (
 )
 from malspark.schemas.isr_models import (
     ABSENCE_TECHNIQUE_MARKER,
-    FAILED_CALLS_MARKER,
     AgentISR,
     ClaimEvidence,
     carried_note,
+    failed_calls_marker,
     open_question_line,
     retry_added_marker,
     revision_name,
@@ -3761,7 +3761,8 @@ def upstream_findings(
                 technique = f"{technique} — {ABSENCE_TECHNIQUE_MARKER}"
             reference = getattr(claim, "evidence_ref", "") or "—"
             if getattr(claim, "cites_only_failed_calls", False):
-                reference = f"{reference}, {FAILED_CALLS_MARKER}"
+                not_made = str(getattr(claim, "cited_calls_not_made", "") or "")
+                reference = f"{reference}, {failed_calls_marker([not_made])}"
             retried = getattr(claim, "added_by_retry_in_round", None)
             if isinstance(retried, int) and not isinstance(retried, bool):
                 reference = f"{reference}, {retry_added_marker(retried)}"

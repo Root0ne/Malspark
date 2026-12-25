@@ -4065,17 +4065,25 @@ def mark_claims_citing_only_failed_calls(
     is a ledger entry and every one of them failed: a claim citing no entry,
     one entry the ledger does not hold, any answered entry, a sandbox item
     (``net:3``, in its evidence or bracketed in its words) or any other
-    reference that is not an entry id is not flagged. Returns the label of
+    reference that is not an entry id is not flagged. An entry recording a call
+    nobody made (``triage_pack.was_not_made``) read nothing either, so it counts
+    as a failed one does, and the claim says how many of its entries are such
+    (``cited_calls_not_made``: all, some or none). Returns the label of
     each claim block flagged (``<agent> claim <n>``, numbered by block, each
     once), for the log line. Linear in
     the claims and the ledger.
     """
+    from malspark.pipeline.triage_pack import was_not_made
+
     failed: set[str] = set()
+    not_made: set[str] = set()
     answered: set[str] = set()
     for entry in ledger or ():
         ident = str(getattr(entry, "id", "") or "").lower()
         if ident:
             (answered if getattr(entry, "ok", True) else failed).add(ident)
+            if ident in failed and was_not_made(entry):
+                not_made.add(ident)
     failed -= answered
     flagged: list[str] = []
     named: set[str] = set()
@@ -4094,13 +4102,17 @@ def mark_claims_citing_only_failed_calls(
             cited = entry_ids_in(f"{text} {ref}")
             if cited and cited <= failed and hasattr(claim, "cites_only_failed_calls"):
                 claim.cites_only_failed_calls = True
+                claim.cited_calls_not_made = (
+                    "all" if cited <= not_made else "some" if cited & not_made else ""
+                )
                 label = f"{agent} claim {block + 1}"
                 if label not in named:
                     named.add(label)
                     flagged.append(label)
     if flagged:
         logger.info(
-            "validation: %d claim(s) cite only tool calls that failed, flagged: %s",
+            "validation: %d claim(s) cite only tool calls that failed or were not made, "
+            "flagged: %s",
             len(flagged),
             ", ".join(flagged),
         )

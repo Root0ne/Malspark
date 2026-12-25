@@ -80,14 +80,19 @@ decide.
    the run's ledger is known (the judge node,
    `validation.mark_claims_citing_only_failed_calls`): every reference its
    evidence names is an entry id and every entry it cites is a call the
-   ledger files as failed, so it rests on nothing the sample showed; a claim
+   ledger files as failed, one that broke or one nobody made (a lookup
+   withheld, a step without a server), so it rests on nothing the sample
+   showed; a claim
    that also names a sandbox item (`net:3`) or any other reference is not
    flagged
    (a tool's name is in its own error text, and grounding reads token
    overlap). It is kept as written and logged; the judge's summary, the
    upstream-findings block and, when every claim naming a technique is
    flagged, the ATT&CK table print "the claim cites only tool calls that
-   failed" beside it (`ClaimEvidence.cites_only_failed_calls`). Publication
+   failed" beside it (`ClaimEvidence.cites_only_failed_calls`), "…that were
+   not made" where no cited call was made, and "…that failed or were not made"
+   where both kinds are cited (`ClaimEvidence.cited_calls_not_made`; a claim
+   stored without it reads as failed). Publication
    is unchanged. The outcome every finding is published with in the
    conversation is the kept answer's: an analyst whose retry lost claims keeps
    its first answer, and the loop checks that answer again before it says what

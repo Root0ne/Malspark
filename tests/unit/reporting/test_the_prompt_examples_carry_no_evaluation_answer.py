@@ -353,12 +353,12 @@ from malspark.reporting.stated_host_values import host_kinds
 from malspark.schemas.evidence import LedgerEntry, build_entry, not_shown_record
 from malspark.schemas.isr_models import (
     ABSENCE_TECHNIQUE_MARKER,
-    FAILED_CALLS_MARKER,
     JUDGE_ONLY_TECHNIQUE_MARKER,
     JUDGE_UNCONFIRMED_TECHNIQUE_MARKER,
     AgentISR,
     ClaimEvidence,
     Finding,
+    failed_calls_marker,
     judge_and_findings_note,
     judge_dropped_reason,
     judge_kept_note,
@@ -1558,7 +1558,7 @@ PROMPTS: dict[str, str] = {
         8192, '{"type": "bundle", "objects": [{"type": "attack-pattern", "id": "a"}'
     ).message,
     "absence marker": ABSENCE_TECHNIQUE_MARKER,
-    "failed-calls marker": FAILED_CALLS_MARKER,
+    "failed-calls marker": " ".join(failed_calls_marker([kind]) for kind in ("", "all", "some")),
     "retry-added marker": retry_added_marker(2),
     "a later mediation's round notes on the claims": " ".join(
         [

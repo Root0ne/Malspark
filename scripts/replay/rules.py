@@ -964,6 +964,7 @@ def _in_force(run: _Run, agent: str, row: Mapping[str, Any]) -> dict[str, Any]:
         read.technique_id_valid = True
         read.kept_after_absence_question = False
         read.cites_only_failed_calls = False
+        read.cited_calls_not_made = ""
         claims.append(read)
     final = run.final_isrs.get(agent)
     findings = list(getattr(final, "findings", None) or [])
