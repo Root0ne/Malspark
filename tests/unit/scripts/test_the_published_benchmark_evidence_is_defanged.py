@@ -115,10 +115,18 @@ def test_an_address_of_an_overlay_network_is_defanged() -> None:
         ("q=%22.bad-host.top%22", "q=%22.bad-host[.]top%22"),
         ("content:&amp;quot;.bad-host.top", "content:&amp;quot;.bad-host[.]top"),
         ("content:&#34;.bad-host.top&#34;", "content:&#34;.bad-host[.]top&#34;"),
+        ("content:&#039;.bad-host.top&#039;", "content:&#039;.bad-host[.]top&#039;"),
+        ("content:&#034;.bad-host.top&#034;", "content:&#034;.bad-host[.]top&#034;"),
+        ("&ldquo;.bad-host.top&rdquo;", "&ldquo;.bad-host[.]top&rdquo;"),
+        ("&lsquo;.bad-host.top&rsquo;", "&lsquo;.bad-host[.]top&rsquo;"),
         ("\u201c.bad-host.top\u201d", "\u201c.bad-host[.]top\u201d"),
         # What a code span and a cell of a table become in the HTML copies.
         ("<code>.bad-host.top</code>", "<code>.bad-host[.]top</code>"),
         ("<td>.bad-host.top</td>", "<td>.bad-host[.]top</td>"),
+        ("<th>.bad-host.top</th>", "<th>.bad-host[.]top</th>"),
+        ("<li>.bad-host.top</li>", "<li>.bad-host[.]top</li>"),
+        ("<strong>.bad-host.top</strong>", "<strong>.bad-host[.]top</strong>"),
+        ("<em>.bad-host.top</em>", "<em>.bad-host[.]top</em>"),
         ("a cookie with Domain=.bad-host.top", "a cookie with Domain=.bad-host[.]top"),
     ],
 )
@@ -126,6 +134,18 @@ def test_a_host_behind_a_dot_of_its_own_is_defanged(text: str, public: str) -> N
     """So a detection rule and a certificate name a domain with everything below it."""
     assert clean(text) == public
     assert clean(public) == public
+
+
+def test_a_json_string_that_is_a_host_behind_its_dot_is_defanged() -> None:
+    """Its quotes are the file's and not part of the text a rule reads."""
+    made = Sanitiser({JOB: "<job>"}).json(
+        {"endswith": ".bad-host.top", "any": [".www.bad-host.top"], ".a.evil.de": ".data.rel.ro"}
+    )
+    assert made == {
+        "endswith": ".bad-host[.]top",
+        "any": [".www[.]bad-host[.]top"],
+        ".a[.]evil[.]de": ".data.rel.ro",
+    }
 
 
 def test_a_run_s_own_host_is_defanged_behind_a_dot_wherever_it_stands() -> None:
@@ -142,6 +162,7 @@ def test_an_address_of_an_overlay_network_is_defanged_behind_any_dot() -> None:
     assert clean("everything below .node.onion, (.a.node.i2p)") == (
         "everything below .node[.]onion, (.a[.]node[.]i2p)"
     )
+    assert clean("and so on...node.onion") == "and so on...node[.]onion"
 
 
 def test_a_section_of_a_program_is_no_host() -> None:
@@ -152,7 +173,7 @@ def test_a_section_of_a_program_is_no_host() -> None:
 
 def test_the_selectors_of_a_style_sheet_are_no_hosts() -> None:
     for text in (".card.name { color: red }", ".row.open,.note.info{margin:0}", "td>.a.name{}"):
-        assert clean(text) == text
+        assert clean(f"<style>\n{text}") == f"<style>\n{text}"
 
 
 def test_an_address_with_escaped_slashes_is_defanged() -> None:

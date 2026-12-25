@@ -387,12 +387,14 @@ _PLAIN_HOST = re.compile(
 # cookie write a domain with all that is below it behind a dot of its own
 # (``content:".evil.example"``, ``*.evil.example``, ``Domain=.evil.example``), and there it begins
 # after that dot: behind a quote, also one written out as text, a wildcard, an equals sign or the
-# tag of a code span or a cell. Elsewhere such a word is a style sheet's (``.card.name``).
+# tag of a code span or a cell, and at the start of a text, as in a JSON string, which is read
+# without its quotes. Elsewhere such a word is a style sheet's (``.card.name``).
 _OPENS = (
     r"[\"'`\u201c\u2018\u00ab*=]",
-    *("quot;", "apos;", "#x27;", "#x22;", "#39;", "#34;"),
+    *("quot;", "apos;", "ldquo;", "lsquo;"),
+    *("#x27;", "#x22;", "#39;", "#34;", "#039;", "#034;"),
     *(rf"2[27Aa]{_MARK}", rf"04[27]{_MARK}"),
-    *("<code>", "<td>", "<strong>"),
+    *("<code>", "<td>", "<th>", "<li>", "<strong>", "<em>", r"\A"),
 )
 _BEGINS = rf"(?:(?<![\w.\-])|{'|'.join(rf'(?<={opens}\.)' for opens in _OPENS)})"
 _DOMAIN = re.compile(
@@ -405,9 +407,10 @@ _UNDERSCORED = re.compile(
     r"(?![\w-]|\.[a-z0-9])",
     re.IGNORECASE,
 )
-# An address of an overlay network begins after any dot of its own: nothing else ends as it does.
+# An address of an overlay network begins after any dot of its own, also the last one of an
+# ellipsis: nothing else ends as it does.
 _OVERLAY = re.compile(
-    r"(?<![\w\-])(?<![\w.\-]\.)((?:[a-z0-9_-]+\.)+(?:"
+    r"(?<![\w\-])(?<![\w\-]\.)((?:[a-z0-9_-]+\.)+(?:"
     + "|".join(sorted(OVERLAY_NETWORKS))
     + r"))(?![\w-]|\.[a-z0-9])",
     re.IGNORECASE,
