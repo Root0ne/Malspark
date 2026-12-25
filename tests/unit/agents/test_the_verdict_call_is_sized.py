@@ -58,7 +58,11 @@ def _verdict(judge: JudgeAgent) -> list[dict[str, Any]]:
         seen.append(kwargs)
 
     with patch("malspark.llm.fallback.restart_models", _restart):
-        asyncio.run(judge.give_verdict(reports={"static": "It loads a payload."}, history=[]))
+        asyncio.run(
+            judge.give_verdict(
+                reports={"static": "It loads a payload."}, history=[], sandbox_report=None
+            )
+        )
     return seen
 
 

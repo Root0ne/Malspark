@@ -65,7 +65,11 @@ def _judged(container: Any, bundle: Any, *, analysed: bool = True, hashes: Any =
     """What the judge node decides and holds of a run that ended with ``bundle``."""
     decision = decide_from_bundle(bundle) if isinstance(bundle, Bundle) else "Suspicious"
     decision, _why = verdict_for_run(
-        decision, evidence_entries=[ANSWERED] if analysed else [], isr_reports={}, bundle=bundle
+        decision,
+        evidence_entries=[ANSWERED] if analysed else [],
+        isr_reports={},
+        bundle=bundle,
+        sandbox_report=None,
     )
     read = [("f1", "h1")] if hashes is None else hashes
     provider = SimpleNamespace(

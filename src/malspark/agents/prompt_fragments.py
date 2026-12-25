@@ -270,7 +270,7 @@ REPUTATION_LOOKUP_FRAGMENT = (
     "were given holds, and you cite what comes back with its evidence id like any other "
     "tool result. "
     "Weigh a reputation answer as one source: a reputation label is not the verdict, and "
-    "an unknown hash is not a clean sample."
+    "a hash no source knows, or that was not looked up, says nothing either way."
 )
 
 

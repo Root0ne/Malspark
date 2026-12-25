@@ -140,15 +140,16 @@
   },
   {
    "function": "malspark.reporting.renderers.stix_renderer:search_found",
-   "condition": "the fact after the refusal of a listed value, and of a value of another source or a judge's value that the search found: what the whole-value search read (and, for the run's ledger, that it sets apart an answer to a call whose arguments hold the value whole), then the entries it found the value in, or none, or none and the set-apart answers, named as the found ones are; where the search had nothing to read (no successful tool answer of the run, or no tool section the stored report keeps), that alone",
+   "condition": "the fact after the refusal of a listed value, and of a value of another source or a judge's value that the search found: what the whole-value search read (and, for the run's ledger, that it sets apart an answer to a call whose arguments hold the value whole), then the entries it found the value in, or none, or none and what was set apart (such answers, and what a capture's conversation asked its peer for), its entries named as the found ones are; where the search had nothing to read (no successful tool answer of the run, or no tool section the stored report keeps), that alone",
    "basis": [
-    "the report's tool_sightings and tool_queries for the value's key, or the stored report's kept tool sections",
+    "the report's tool_sightings, tool_queries and peers_asked for the value's key, or the stored report's kept tool sections",
     "the report's evidence index (an entry that did not fail and repeats no earlier one), or the stored report's tool sections, for whether the search read anything"
    ],
    "test": [
     "tests/unit/reporting/test_a_listing_s_refusal_says_what_the_search_found.py::TestTheBuiltInputs::test_the_search_clause_names_exactly_what_the_search_found",
     "tests/unit/reporting/test_a_listing_s_refusal_says_what_the_search_found.py::TestTheWords::test_a_call_s_answer_the_search_set_apart_is_named",
-    "tests/unit/reporting/test_a_listing_s_refusal_says_what_the_search_found.py::TestTheBuiltInputs::test_each_form_of_the_clause_is_true_of_its_input"
+    "tests/unit/reporting/test_a_listing_s_refusal_says_what_the_search_found.py::TestTheBuiltInputs::test_each_form_of_the_clause_is_true_of_its_input",
+    "tests/unit/reporting/test_what_a_peer_was_asked_for_decides_nothing.py::test_a_value_only_a_conversation_asked_for_is_said_to_be_that"
    ],
    "text_digest": "13d6365146333c89fe08d673c1d34372035b93d2bcef5cbd2bc413e25bed46f6"
   },
@@ -226,6 +227,30 @@
     "tests/unit/reporting/test_a_listing_s_refusal_says_what_the_search_found.py::TestTheBuiltInputs::test_each_form_of_the_clause_is_true_of_its_input"
    ],
    "text_digest": "cac7785b16e59d45efd5f164b2922086853085392468358908c447d1d770aa92"
+  },
+  {
+   "constant": "malspark.reporting.renderers.stix_renderer:ASKED_OF_A_PEER",
+   "condition": "in the fact after the refusal of a listed value, and in the refusal of a value only the judge names, where the search of the run's ledger found the value in no answer and a capture entry holds it among the names and requests its conversations carried: what holds it, before the entries that do",
+   "basis": [
+    "the report's peers_asked: reporting.asked_names.AskedNames.asked_for, the same search of the capture entries as stored"
+   ],
+   "test": "tests/unit/reporting/test_what_a_peer_was_asked_for_decides_nothing.py::test_a_value_only_a_conversation_asked_for_is_said_to_be_that",
+   "text_digest": "7b685ace60df52a3034db576e25151b369c8326f53523d261e02b51aaa075b53"
+  },
+  {
+   "function": "malspark.reporting.renderers.stix_renderer:judge_only_reason",
+   "condition": "the refusal of a value only the judge's indicator names, that no row holds and the whole-value search found in no tool answer: that no tool answer in this run holds it, or, for a report stored before the search was run for the judge's values, that no tool answer it keeps does; or that only what the search set apart holds it (an answer to a query for it, what a capture's conversation asked its peer for), by its entries",
+   "basis": [
+    "the judge's indicators (judge_value_answer: no row holds the value)",
+    "the report's tool_sightings, tool_queries and peers_asked for the value's key, or the stored report's kept tool sections"
+   ],
+   "test": [
+    "tests/unit/reporting/test_what_a_peer_was_asked_for_decides_nothing.py::test_a_value_only_a_conversation_asked_for_is_said_to_be_that",
+    "tests/unit/reporting/test_a_judge_value_is_searched_for_before_it_is_called_the_judge_s_alone.py::test_a_value_no_answer_holds_is_the_judge_s_alone",
+    "tests/unit/reporting/test_a_judge_value_is_searched_for_before_it_is_called_the_judge_s_alone.py::test_a_value_only_a_query_for_it_holds_says_so",
+    "tests/unit/reporting/test_a_judge_value_is_searched_for_before_it_is_called_the_judge_s_alone.py::test_a_stored_report_says_only_its_kept_sections_were_searched"
+   ],
+   "text_digest": "6987bac7f05e21015fb51218262d5778987ec7c0627f8fe3dbab488bc5c08929"
   },
   {
    "constant": "malspark.reporting.renderers.stix_renderer:SEARCH_READ_NO_ANSWER",

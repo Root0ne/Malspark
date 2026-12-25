@@ -667,6 +667,12 @@ _PAGE = re.compile(
 )
 
 
+def page_start(text: str) -> int | None:
+    """The byte of the stored answer a page begins at, off the line it opens with; else ``None``."""
+    page = _PAGE.match(text)
+    return int(page.group(1)) if page else None
+
+
 def same_page(text: str, shown: str) -> tuple[str, int]:
     """What two answers to one page call are compared by: where the page starts and in what, and its end.
 

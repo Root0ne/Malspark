@@ -144,13 +144,20 @@ the rule reads it, and a URL or a request whose host is an address takes that
 address's row, as the rule does. The pack's capture line says per conversation what the
 flow rows of the pack's network view say of the remote address: the process
 they name, a flow of the sample's process tree, or that no flow row holds the
-address. The words are computed for the line with the run's reader, never
+address, so that the record does not say which process made the traffic. It
+also names the TLS server names and HTTP/1 requests the conversation's own
+packets carried, as the client's own text. The pack's network line says how
+many of the view's rows name a process and how many of those name one of the
+sample's process tree, one outside it or one the report does not list, by the
+lineage the rows state; it says nothing of that where the view was not read
+whole or a row names a process and not whose it is. The words are computed for the line with the run's reader, never
 stored on the capture entry; a view not read whole says nothing of any
 address. The words never cost a pack entry, a conversation or a cut the pack
 would not make without them: a bounded pack is laid out at the sizes its lines
 have without them, and a line shown whole takes them in the room left. The TLS
 names the capture holds follow the conversations in what room is still left,
-or their count.
+or their count. The names and requests, the clause on what the record does not
+say and the network line's count come after all of these, so they push none out.
 
 A submission can open several tasks, and a provider may fetch the capture of
 one: Triage's is that of the first behavioural task. A provider can state whose
@@ -1251,8 +1258,9 @@ value's mark joins every row and every read that puts the value on the table;
 the Markdown and analyst reports say of a value "observed
 in detonation 2, launched with `<args>`", and of a technique its own words; the STIX export carries
 `x_malspark_observed_in` on each such indicator, with the same clause after its
-description, on the sample's `uses` edge to such a technique (each mark with its
-`signatures`, and the technique's words as the edge's description), on each
+description, on the sample's `uses` edge to such a technique where the bundle has
+a malware object (each mark with its `signatures`, and the technique's words as
+the edge's description), on each
 cyber-observable stating such a value and on the observed-data naming one; the
 `/iocs` feed serves it as `observed_in` on each such row; the MISP attributes say
 it in their comment, and the ATT&CK layer in a `sandbox signatures` metadata row

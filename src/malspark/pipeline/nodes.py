@@ -250,10 +250,10 @@ from malspark.schemas.evidence import (
 )
 from malspark.schemas.isr_models import (
     ABSENCE_TECHNIQUE_MARKER,
-    FAILED_CALLS_MARKER,
     AgentISR,
     ClaimEvidence,
     carried_note,
+    failed_calls_marker,
     open_question_line,
     retry_added_marker,
     revision_name,
@@ -1317,7 +1317,9 @@ def the_judge_stated_the_verdict(fallback: Mapping[str, Any] | None) -> bool:
     return not fallback or bool(fallback.get("stated"))
 
 
-def _overall_confidence(assessment: Any, *, judged: bool = True) -> float | None:
+def _overall_confidence(
+    assessment: Any, *, judged: bool = True, published: str | None = None
+) -> float | None:
     """The judge's confidence in the verdict the judge itself stated, or ``None``.
 
     One answer, because the verdict has one author. The judge decides the
@@ -1335,9 +1337,14 @@ def _overall_confidence(assessment: Any, *, judged: bool = True) -> float | None
     was real and it was about something else.
 
     ``judged`` is false when the judge never answered and the verdict is the
-    pipeline's own fallback, which nobody put a number on either.
+    pipeline's own fallback, which nobody put a number on either. ``published``
+    is the verdict the run publishes: where that is not the one the judge stated
+    (``outcome.verdict_for_run``), its number is about the other one.
     """
-    if not judged or normalise_verdict(getattr(assessment, "verdict", None)) is None:
+    stated = normalise_verdict(getattr(assessment, "verdict", None))
+    if not judged or stated is None:
+        return None
+    if published and normalise_verdict(published) != stated:
         return None
     declared = getattr(assessment, "confidence", None)
     if declared is None:
@@ -3761,7 +3768,8 @@ def upstream_findings(
                 technique = f"{technique} — {ABSENCE_TECHNIQUE_MARKER}"
             reference = getattr(claim, "evidence_ref", "") or "—"
             if getattr(claim, "cites_only_failed_calls", False):
-                reference = f"{reference}, {FAILED_CALLS_MARKER}"
+                not_made = str(getattr(claim, "cited_calls_not_made", "") or "")
+                reference = f"{reference}, {failed_calls_marker([not_made])}"
             retried = getattr(claim, "added_by_retry_in_round", None)
             if isinstance(retried, int) and not isinstance(retried, bool):
                 reference = f"{reference}, {retry_added_marker(retried)}"
@@ -8080,6 +8088,7 @@ def make_judge_node(
                 # The run's ledger, which the verdict call may read by id
                 # (``agents.ledger_reads``).
                 ledger=_ledger,
+                sandbox_report=state.get("sandbox_report"),
                 sandbox_facts=judge_sandbox_facts(
                     _ledger,
                     isr_reports,
@@ -8223,9 +8232,14 @@ def make_judge_node(
             # judge emitted no malware object because there was nothing to
             # emit one from -- no agent's call was answered and no analyst
             # claimed anything -- and reporting that as Benign is a false
-            # negative with a confidence number attached.
+            # negative with a confidence number attached. Nor is a run whose
+            # analysts claimed something and in which nothing read the sample.
             decision, _inconclusive = verdict_for_run(
-                decision, evidence_entries=_ledger, isr_reports=isr_reports, bundle=bundle
+                decision,
+                evidence_entries=_ledger,
+                isr_reports=isr_reports,
+                sandbox_report=state.get("sandbox_report"),
+                bundle=bundle,
             )
             if _inconclusive:
                 _degradation_reasons.append(_inconclusive)
@@ -8488,7 +8502,14 @@ def make_judge_node(
                     + (
                         " Run flagged as degraded — "
                         + "; ".join(_degradation_reasons)
-                        + ". The judge was told this and set its confidence knowing it."
+                        + "."
+                        # Not of a verdict published in place of the judge's:
+                        # the confidence it set was in the one it gave.
+                        + (
+                            ""
+                            if _inconclusive
+                            else " The judge was told this and set its confidence knowing it."
+                        )
                         if _degraded_mode
                         else f" {_corroborated} technique(s) corroborated by more than one source."
                     )
@@ -8773,7 +8794,9 @@ def make_report_node(
         # number on is published with none; see ``_overall_confidence``.
         _fallback = state.get("verdict_fallback") or None
         overall_confidence = _overall_confidence(
-            _bundle_assessment, judged=the_judge_stated_the_verdict(_fallback)
+            _bundle_assessment,
+            judged=the_judge_stated_the_verdict(_fallback),
+            published=state.get("final_decision"),
         )
 
         # A degraded run is not capped here. It is said to the judge in the
@@ -8922,7 +8945,12 @@ def make_report_node(
                 # stage read the ledger, so a run that carries them must not
                 # ship a report saying no analysis was performed.
                 degradation_reasons=with_reasons(
-                    corrected_reasons(state.get("degradation_reasons"), _ledger), _static_reasons
+                    corrected_reasons(
+                        state.get("degradation_reasons"),
+                        _ledger,
+                        sandbox_report=state.get("sandbox_report"),
+                    ),
+                    _static_reasons,
                 ),
                 operator_choices=list(state.get("operator_choices") or []),
                 # The routing minimum, which stands in for the identity block

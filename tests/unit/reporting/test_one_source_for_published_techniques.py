@@ -165,6 +165,8 @@ class TestTheBundleNamesWhatTheReportNames:
 
     def test_a_relationship_ties_it_to_the_sample(self) -> None:
         report = _report({"objects": []}, _isr(KNOWN))
+        # The sample's own object is minted where the verdict states malware.
+        report.verdict = "Malware"
         bundle = ExtendedSTIXRenderer().render(report)
 
         pattern = next(o for o in bundle.objects if getattr(o, "type", "") == "attack-pattern")

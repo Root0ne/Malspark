@@ -381,6 +381,7 @@ class TestTheJudgeRecordsWhatItsVerdictPromptShowed:
                 evidence_summary="",
                 memory_store=store,
                 current_sample_id=SHA,
+                sandbox_report=None,
             )
         )
 

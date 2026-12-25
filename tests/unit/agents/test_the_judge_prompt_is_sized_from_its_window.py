@@ -67,6 +67,7 @@ def _verdict(judge: JudgeAgent, history: list[Any] | None = None) -> None:
             history=history or [],
             isr_reports={},
             evidence_summary=SUMMARY,
+            sandbox_report=None,
         )
     )
 

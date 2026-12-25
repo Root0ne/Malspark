@@ -19,7 +19,7 @@ from __future__ import annotations
 import struct
 from pathlib import Path
 
-from malspark.analysis.pcap_summary import capture_facts, conversation_line, summary_text
+from malspark.analysis.pcap_summary import capture_facts, conversation_ends, summary_text
 
 HOST = b"\x0a\x00\x00\x02"  # the sandbox's guest, 10.0.0.2
 C2 = b"\x08\x08\x08\x08"
@@ -82,11 +82,12 @@ def test_a_periodic_tcp_callback_reads_as_a_beacon_by_its_connections(tmp_path: 
             "proto": "tcp",
             "callbacks": 6,
             "interval_s": 30.0,
+            "over_s": 150.0,
             "unit": "connection",
         }
     ]
     text = summary_text(facts)
-    assert "8.8.8.8:443/tcp — 6 connections opened, ~30.0s interval" in text
+    assert "8.8.8.8:443/tcp — 6 connections opened to it, ~30.0s apart, over 150.0s" in text
 
 
 def test_a_retransmitted_syn_is_one_connection(tmp_path: Path) -> None:
@@ -112,9 +113,16 @@ def test_a_regular_packet_beacon_answers_as_before(tmp_path: Path) -> None:
     records = [(10.0 * i, _udp(HOST, C2, 40000, 53, b"q")) for i in range(5)]
     beacons = _facts(tmp_path, records)["beacons"]
     assert beacons == [
-        {"dst": "8.8.8.8", "dport": 53, "proto": "udp", "callbacks": 5, "interval_s": 10.0}
+        {
+            "dst": "8.8.8.8",
+            "dport": 53,
+            "proto": "udp",
+            "callbacks": 5,
+            "interval_s": 10.0,
+            "over_s": 40.0,
+        }
     ]
-    assert "8.8.8.8:53/udp — 5 callbacks, ~10.0s interval" in summary_text(
+    assert "8.8.8.8:53/udp — 5 packets sent to it, ~10.0s apart, over 40.0s" in summary_text(
         _facts(tmp_path, records)
     )
 
@@ -140,9 +148,19 @@ def test_a_conversation_counts_the_packets_from_the_peer(tmp_path: Path) -> None
             "bytes_to_peer": sum(sent),
             "packets_from_peer": len(got),
             "bytes_from_peer": sum(got),
+            "asked": [
+                {
+                    "kind": "http",
+                    "method": "GET",
+                    "path": "/task",
+                    "host": "",
+                    "in_part": True,
+                    "count": 1,
+                }
+            ],
         }
     ]
-    line = conversation_line(facts["conversations"][0])
+    line = conversation_ends(facts["conversations"][0])
     assert line == (
         f"8.8.8.8:443/tcp — {len(records)} pkts, {sum(sent) + sum(got)} bytes: "
         f"10.0.0.2 sent {len(sent)} pkts, {sum(sent)} bytes; "
@@ -165,9 +183,10 @@ def test_a_one_way_conversation_answers_as_before(tmp_path: Path) -> None:
             "bytes_to_peer": 62,
             "packets_from_peer": 0,
             "bytes_from_peer": 0,
+            "asked": [],
         }
     ]
-    assert conversation_line(facts["conversations"][0]) == (
+    assert conversation_ends(facts["conversations"][0]) == (
         "8.8.8.8:9/udp — 2 pkts, 62 bytes: 10.0.0.2 sent 2 pkts, 62 bytes; 8.8.8.8 sent none"
     )
 
@@ -190,7 +209,7 @@ def test_a_flow_the_external_peer_opened_is_a_conversation(tmp_path: Path) -> No
             "inbound_only": True,
         }
     ]
-    assert conversation_line(facts["conversations"][0]).endswith(
+    assert conversation_ends(facts["conversations"][0]).endswith(
         ": 8.8.8.8 sent 3 pkts, 96 bytes to 10.0.0.2 (inbound only)"
     )
 
@@ -222,5 +241,12 @@ def test_the_replies_do_not_move_a_packet_beacon(tmp_path: Path) -> None:
         records.append((10.0 * i + 0.01, _udp(C2, HOST, 53, 40000, b"a")))
     beacons = _facts(tmp_path, records)["beacons"]
     assert beacons == [
-        {"dst": "8.8.8.8", "dport": 53, "proto": "udp", "callbacks": 5, "interval_s": 10.0}
+        {
+            "dst": "8.8.8.8",
+            "dport": 53,
+            "proto": "udp",
+            "callbacks": 5,
+            "interval_s": 10.0,
+            "over_s": 40.0,
+        }
     ]

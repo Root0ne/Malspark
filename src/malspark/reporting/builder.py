@@ -36,6 +36,7 @@ from malspark.pipeline.outcome import (
     INCONCLUSIVE_VERDICT,
     normalise_verdict,
 )
+from malspark.reporting.asked_names import AskedNames
 from malspark.reporting.dedupe import MergeTally, indicator_fingerprint, registry_record
 from malspark.reporting.ledger_projection import (
     analyst_listed_values,
@@ -208,6 +209,11 @@ class MalwareReportBuilder:
         # What the calls answered. A repeat the guard answered from an earlier
         # entry holds a note, not an answer, and is in the index alone.
         ledger = [e for e in self.evidence_ledger if not getattr(e, "repeated_of", None)]
+        # What decides a value's source, standing or publication reads a
+        # capture without the names and requests its conversations carried.
+        names = AskedNames(self.evidence_ledger)
+        deciding = names.ledger
+        deciding_corpus = names.corpus(self.evidence_corpus)
         identity = identity_from_ledger(
             ledger,
             sample_path=self.sample_path,
@@ -248,15 +254,12 @@ class MalwareReportBuilder:
         # said only when this search of the whole ledger found none.
         # The judge's indicator values too: a value it names and no row
         # publishes is said to be the judge's alone only after this search.
+        searched_for = [
+            *analyst_listed_values(self.isr_reports),
+            *((value.kind, value.value) for value in exported_indicator_values(self.stix_output)),
+        ]
         sightings, queries = tool_sightings(
-            ledger,
-            [
-                *analyst_listed_values(self.isr_reports),
-                *(
-                    (value.kind, value.value)
-                    for value in exported_indicator_values(self.stix_output)
-                ),
-            ],
+            [e for e in deciding if not getattr(e, "repeated_of", None)], searched_for
         )
         network = network_from_ledger(
             ledger,
@@ -341,6 +344,7 @@ class MalwareReportBuilder:
             code_constants=constants,
             tool_sightings=sightings,
             tool_queries=queries,
+            peers_asked=names.asked_for(sightings, searched_for),
             references=references,
         )
         # The sections the report is actually made of, and the index of the
@@ -384,16 +388,14 @@ class MalwareReportBuilder:
         # How each entry stands to the values asked as the file's text, read
         # entry by entry: the one record the IOC table, the feed and the
         # export decide a string row's second source from.
-        report.second_source_reads = second_source_reads(
-            report, self.evidence_ledger, self.evidence_corpus
-        )
+        report.second_source_reads = second_source_reads(report, deciding, deciding_corpus)
         # Each value a further detonation's launch text supplies, with the
         # entries that hold it beside the reads of the detonations launched
         # with it: what the publish rule asks before it publishes a value only
         # those detonations observed. Nothing on a run with one detonation.
         from malspark.reporting.launch_echo import launch_record
 
-        report.launch_values = launch_record(report, self.evidence_ledger, self.evidence_corpus)
+        report.launch_values = launch_record(report, deciding, deciding_corpus)
         # Each name the platform's launcher gave a member of an archive the run
         # submitted, with the entries that hold it beside the reads of the
         # detonations the archives were for: what the publish rule asks before
@@ -402,7 +404,7 @@ class MalwareReportBuilder:
         from malspark.reporting.platform_names import given_names_record
 
         report.platform_given_names = given_names_record(
-            report, self.evidence_ledger, self.evidence_corpus, self.sample_uploads
+            report, deciding, deciding_corpus, self.sample_uploads
         )
 
         # Deterministic front-matter, version history,
@@ -418,8 +420,8 @@ class MalwareReportBuilder:
             report.second_source_reads = reads_as_held(
                 report.second_source_reads,
                 _form_row_values(report),
-                self.evidence_ledger,
-                self.evidence_corpus,
+                deciding,
+                deciding_corpus,
             )
         # How many values only a cited entry of a tool that declares no kind
         # confirmed: such a tool is used at full strength, and the count says
@@ -959,10 +961,10 @@ def _build_consolidated_iocs(
         only_indicators_kwargs,
         path_names_a_file,
         publishes,
-        query_answers,
         recovered_by_words,
         recovered_entries,
         sandbox_host_kwargs,
+        set_apart,
         stated_verdict,
     )
     from malspark.reporting.renderers.stix_renderer import publish_answer as _publish_answer
@@ -1404,9 +1406,7 @@ def _build_consolidated_iocs(
                         listed_by=listed,
                         seen_in=sighted,
                         tool_search=searched,
-                        asked_in=""
-                        if sighted
-                        else query_answers(report, ioc_kind, value, as_found=True),
+                        asked_in="" if sighted else set_apart(report, ioc_kind, value),
                         judge_names_none=judge_names_none_of(report, ioc_kind, value),
                     ),
                     evidence=cited.split(","),

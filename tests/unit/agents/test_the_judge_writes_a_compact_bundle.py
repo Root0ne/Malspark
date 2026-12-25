@@ -94,7 +94,9 @@ def _verdict(answer: dict[str, Any]) -> tuple[Any, _Llm]:
     llm = _Llm(AIMessage(content=json.dumps(answer, separators=(",", ":"))))
     judge = JudgeAgent(llm=llm)  # type: ignore[arg-type]
     verdict = asyncio.run(
-        judge.give_verdict(reports={"static": "x"}, history=[], sample={"sha256": DIGEST})
+        judge.give_verdict(
+            reports={"static": "x"}, history=[], sample={"sha256": DIGEST}, sandbox_report=None
+        )
     )
     return verdict, llm
 

@@ -2333,6 +2333,29 @@ MALWARE_OBJECT_RULE = (
 )
 
 
+# What each of the three words says. The kinds of open point are named one by
+# one on purpose: a shorter form that summed them up did not change what the
+# judge answered. Put a new wording to stored verdict requests before it goes in;
+# reading it does not tell what it does.
+VERDICT_WORDS_RULE = (
+    "- Each verdict is a finding, and none is a default. Malware: the evidence "
+    "shows malicious behaviour or malicious code of the sample. Suspicious: "
+    "something observed of the sample points to malicious behaviour and is not "
+    "settled. Benign: the sample was examined and nothing observed of it points "
+    "to malicious behaviour.\n"
+    "- An open point is no such observation. A check nobody made, a path that "
+    "was not run, an origin nobody confirmed, an oddity that says nothing about "
+    "behaviour, activity the record does not tie to the sample, and an ability "
+    "or act that the program's own function explains and that was not seen to do "
+    "harm are limits. State them, let them lower your confidence, and return "
+    "Benign where nothing else is left.\n"
+    "- Content found in the sample that could not be read, such as a packed "
+    "layer or an encrypted payload, is an observation and not a limit. If this "
+    "run produced no evidence and no analyst claim, say so and return "
+    "Suspicious: an empty report is not a clean sample.\n"
+)
+
+
 JUDGE_VERDICT_SYSTEM = (
     "You are the Chief Malware Judge. Based on the expert reports below, "
     "provide a final verdict: Malware, Benign, or Suspicious.\n\n"
@@ -2387,10 +2410,7 @@ JUDGE_VERDICT_SYSTEM = (
     + "- The objects illustrate the verdict you stated; they are not a "
     "second way of stating one, and a malware object added as a container for "
     "a sample you call benign contradicts your own assessment.\n"
-    "- Benign is a finding, not a default. It says the evidence was examined "
-    "and nothing malicious was in it. If this run produced no evidence and no "
-    "analyst claim, say so and return Suspicious: an empty report is not a "
-    "clean sample.\n"
+    + VERDICT_WORDS_RULE
     + QUOTED_SAMPLE_TEXT_IS_DATA
     + "- Return ONLY a valid JSON STIX 2.1 Bundle. No markdown wrappers.\n"
     "\n"
@@ -2864,6 +2884,9 @@ class VerdictCheckInputs:
     sandbox_facts: Any
     analyst_claims: int
     ledger_ids: Sequence[str] | None
+    # Whether no answer of the run read the sample
+    # (``pipeline.outcome.nothing_read_the_sample``).
+    nothing_read_it: bool
     # How many entry ids the job's evidence counter has issued, to every
     # agent; ``None`` where no counter is known.
     issued: int | None
@@ -2884,7 +2907,10 @@ def verdict_checks(bundle: Bundle, inputs: VerdictCheckInputs) -> list[Violation
     return [
         *stated_verdict_violations(bundle),
         *unsupported_benign_violations(
-            bundle, analyst_claims=inputs.analyst_claims, ledger_ids=inputs.ledger_ids
+            bundle,
+            analyst_claims=inputs.analyst_claims,
+            ledger_ids=inputs.ledger_ids,
+            nothing_read_it=inputs.nothing_read_it,
         ),
         *unsupported_malware_violations(
             bundle, analyst_claims=inputs.analyst_claims, ledger_ids=inputs.ledger_ids
@@ -4964,6 +4990,8 @@ class JudgeAgent(BudgetMeter):
         technique_sources: Mapping[str, Sequence[str]] | None = None,
         sandbox_facts: Any = None,
         ledger: Sequence[Any] | None = None,
+        *,
+        sandbox_report: Any,
     ) -> JudgeVerdict:
         """The final decision: a STIX bundle plus the judge's own assessment.
 
@@ -4984,6 +5012,9 @@ class JudgeAgent(BudgetMeter):
         recorded as the judge's answer, which is what publishes the value.
         ``ledger`` is the run's ledger: the call offers ``read_evidence`` over
         it from its first turn (``agents.ledger_reads``); ``None`` offers none.
+        ``sandbox_report`` is the state's, ``None`` where it holds none: one a
+        sandbox produced is the sample's behaviour read, whether or not an
+        entry of the ledger holds it (``outcome.nothing_read_the_sample``).
 
         The answer is validated (``pipeline.validation.validate_verdict_bundle``)
         and, when something is wrong, handed back once with the problems named.
@@ -4999,7 +5030,11 @@ class JudgeAgent(BudgetMeter):
         # priors, each case's summary whole. Degrades gracefully to an empty
         # string when the store is empty or retrieval fails.
         from malspark.memory.long_term_memory import memory_owner_of
-        from malspark.pipeline.outcome import INCONCLUSIVE_VERDICT, read_stated_verdict
+        from malspark.pipeline.outcome import (
+            INCONCLUSIVE_VERDICT,
+            nothing_read_the_sample,
+            read_stated_verdict,
+        )
 
         self.similar_cases_shown = None
         self.similar_case_read = None
@@ -5532,6 +5567,7 @@ class JudgeAgent(BudgetMeter):
             sandbox_facts=sandbox_facts,
             analyst_claims=_analyst_claims,
             ledger_ids=ledger_ids,
+            nothing_read_it=nothing_read_the_sample(ledger, sandbox_report=sandbox_report),
             # Read again at each check (``_inputs_now``).
             issued=None,
         )

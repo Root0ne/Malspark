@@ -237,6 +237,7 @@ class TestTheJudgesPrompts:
                 isr_reports={},
                 facts_block=FACTS,
                 run_state=RUN_STATE,
+                sandbox_report=None,
             )
         )
         assert seen
@@ -246,7 +247,9 @@ class TestTheJudgesPrompts:
     def test_without_blocks_the_prompts_are_unchanged(self) -> None:
         seen: list[str] = []
         asyncio.run(
-            _judge(seen).give_verdict(reports={"static": "text"}, history=[], isr_reports={})
+            _judge(seen).give_verdict(
+                reports={"static": "text"}, history=[], isr_reports={}, sandbox_report=None
+            )
         )
         assert PACK_HEADING not in seen[0]
         assert RUN_STATE_BEGIN not in seen[0]

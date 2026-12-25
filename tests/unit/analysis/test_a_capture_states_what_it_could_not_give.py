@@ -122,7 +122,9 @@ def test_a_datagram_is_read_only_as_far_as_its_header_says(tmp_path: Path, netwo
 
     answer = network.extract_http(str(target))
 
-    assert answer.splitlines()[1:] == ["GET /declared HTTP/1.1 | Host: real.example"]
+    assert answer.splitlines()[1:] == [
+        "to 8.8.8.8:80/tcp: GET /declared HTTP/1.1 | Host: real.example"
+    ]
 
 
 def test_an_offloaded_segment_is_the_rest_of_its_frame(network: Any) -> None:
@@ -136,7 +138,7 @@ def test_an_offloaded_segment_is_the_rest_of_its_frame(network: Any) -> None:
     target.write_bytes(_pcap(frames))
 
     assert network.extract_http(str(target)).splitlines()[1:] == [
-        "GET /offloaded HTTP/1.1 | Host: tso.example"
+        "to 8.8.8.8:80/tcp: GET /offloaded HTTP/1.1 | Host: tso.example"
     ]
     assert network.extract_dns(str(target)).splitlines()[1:] == [
         "tso.example.",
@@ -238,5 +240,5 @@ def test_bytes_that_are_not_utf8_are_written_not_dropped(network: Any) -> None:
 
     assert network.extract_dns(str(target)).splitlines()[1:] == ["goo\\xffgle.com."]
     assert network.extract_http(str(target)).splitlines()[1:] == [
-        "GET /\\xfe HTTP/1.1 | Host: a\\xffb.example"
+        "to 8.8.8.8:80/tcp: GET /\\xfe HTTP/1.1 | Host: a\\xffb.example"
     ]

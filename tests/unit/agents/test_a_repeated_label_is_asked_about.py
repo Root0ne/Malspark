@@ -137,6 +137,7 @@ def _verdict(answer: dict) -> Any:
             history=[],
             evidence_corpus={"82.157.13.47", "gate.example.org"},
             ledger_ids=["ev_0001"],
+            sandbox_report=None,
         )
     )
 

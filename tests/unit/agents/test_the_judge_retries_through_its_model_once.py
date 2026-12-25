@@ -93,7 +93,9 @@ class TestNoJudgeCallIsWrappedAgain:
         judge = JudgeAgent(llm=model)
 
         with pytest.raises(openai.APIStatusError):
-            asyncio.run(judge.give_verdict(reports={"static": "nothing"}, history=[]))
+            asyncio.run(
+                judge.give_verdict(reports={"static": "nothing"}, history=[], sandbox_report=None)
+            )
 
         assert len(model.asked) == DEFAULT_ATTEMPTS
 
@@ -127,7 +129,9 @@ class TestARetryNamesTheCallItRetried:
         judge = JudgeAgent(llm=model)
 
         with pytest.raises(openai.APIStatusError):
-            asyncio.run(judge.give_verdict(reports={"static": "nothing"}, history=[]))
+            asyncio.run(
+                judge.give_verdict(reports={"static": "nothing"}, history=[], sandbox_report=None)
+            )
 
         rows = ledger.snapshot()["retries"]
         assert len(rows) == DEFAULT_ATTEMPTS - 1

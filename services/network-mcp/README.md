@@ -4,8 +4,11 @@ PCAP tooling over stdio MCP: DNS queries, conversation summaries and the
 protocol breakdown of a capture the sandbox produced.
 
 Four tools: `read_pcap_summary`, `extract_dns` and `extract_http` walk packets,
-and `pcap_summary` gives the whole-capture view — external conversations, TLS
-SNI destinations and detected beaconing — from `malspark.tools.pcap`.
+and `pcap_summary` gives the whole-capture view — external conversations with
+the TLS server names and HTTP/1 requests each carried, TLS SNI destinations and
+contacts at a regular interval — from `malspark.tools.pcap`. Each line of
+`extract_http` begins with the peer the request went to, as a conversation names
+it (`to 192.0.2.1:80/tcp: GET / HTTP/1.1 | Host: a.example`).
 
 Every one of them reads the whole capture as a stream, one packet in memory at
 a time (`malspark.analysis.pcap_summary.each_packet`), with Malspark's own

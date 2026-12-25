@@ -13,8 +13,9 @@ augments it with the richer SDO set required by downstream CTI tooling:
 The renderer is additive but for one set: the judge's attack-patterns are
 replaced by one per technique in ``report.ttp_mappings``, so the bundle names
 the techniques the report names, with stable ids and an ATT&CK reference on
-each. The export's own malware object, minted when the judge wrote none,
-carries the category and the types it names (:func:`with_category_types`).
+each. The export's own malware object, minted where the run states malware or a
+family and the judge wrote none (:func:`mints_malware_object`), carries the
+category and the types it names (:func:`with_category_types`).
 Everything else the judge emitted is preserved as-is; where its malware object
 lacks a type the category names, the report says so
 (``prose_decisions``). Producing this
@@ -1208,9 +1209,9 @@ class ExtendedSTIXRenderer:
         objects.append(identity)
 
         # 3) Locate the Malware object (created by judge or here as fallback).
-        #    A Benign verdict gets none: the fallback used to mint one on every
-        #    run, so the object a Benign export declines above was replaced by
-        #    an identical one two steps later.
+        #    One is minted only where the run says there is malware to name
+        #    (``mints_malware_object``); every other bundle is built without
+        #    one, and nothing in it refers to one.
         #    A malware object the export declined is stood in for by the sample's
         #    own, whatever other malware object the judge wrote: that one is not
         #    the declined one, and what the judge said of the declined one is
@@ -1219,45 +1220,10 @@ class ExtendedSTIXRenderer:
         # The family the run states (the judge's, else the sandbox's), or none
         # for a placeholder: "Unknown" is no family to export an object for.
         family = stated_family(report.attribution.family)
-        if malware_id is None and not benign:
-            from malspark.reporting.category_words import stated_none
-
-            # A category the judge states as none names no malware.
-            category = None if stated_none(report.malware_category) else report.malware_category
-            # The judge's own object named for the family stands for it: the
-            # sample's object is then a variant of it, never a second family.
-            family_id = _malware_named(objects, family) if family else None
-            own_family = family if family_id is None else None
-            malware_name = own_family or category or "unknown"
-            malware_obj = Malware(
-                name=str(malware_name),
-                description=f"Sample {report.identity.hashes.sha256}",
-                # Named for the family the run states, it stands for that
-                # family; named for a category or ``unknown``, for this sample.
-                is_family=bool(own_family),
-                malware_types=with_category_types(
-                    [report.malware_category] if report.malware_category else [],
-                    report.malware_category,
-                ),
-                # Named from the family, so the family's own citations are
-                # this object's; a name from the category or ``unknown`` has
-                # none in the record.
-                x_malspark_evidence_refs=(
-                    self._family_refs(report, ledger_order) if own_family else None
-                ),
-            )
-            objects.append(malware_obj)
-            malware_id = malware_obj.id
-            if own_family:
-                minted_family_id = malware_obj.id
-            if family_id is not None:
-                objects.append(
-                    Relationship(
-                        relationship_type="variant-of",
-                        source_ref=malware_id,
-                        target_ref=family_id,
-                    )
-                )
+        if malware_id is None and mints_malware_object(
+            report.verdict, family, stands_in=bool(stood_in)
+        ):
+            malware_id, minted_family_id = self._mint_malware(objects, report, family, ledger_order)
         elif malware_id is not None and family and _malware_named(objects, family) is None:
             # The judge's malware objects stand for this one sample, and the
             # run states a family: the family's own object is added beside
@@ -1397,7 +1363,7 @@ class ExtendedSTIXRenderer:
         # 8) Note wraps the executive summary; abstract is the verdict.
         #
         #    A STIX note is about something, and ``object_refs`` is required
-        #    and may not be empty. A Benign verdict has no malware object for
+        #    and may not be empty. A bundle with no malware object has none for
         #    it to be about, so it is about the object that stands for the
         #    sample instead — the indicator carrying the sample's own hash,
         #    which is in a band of its own and therefore cannot be capped out
@@ -1523,6 +1489,51 @@ class ExtendedSTIXRenderer:
                 report.tlp,
             ),
         )
+
+    def _mint_malware(
+        self,
+        objects: list[Any],
+        report: MalwareReport,
+        family: str,
+        ledger_order: Mapping[str, int],
+    ) -> tuple[str, str | None]:
+        """Add the export's own malware object for the sample to ``objects``.
+
+        Returns its id, and the same id again where the object is named for the
+        family, else ``None``.
+        """
+        from malspark.reporting.category_words import stated_none
+
+        # A category the judge states as none names no malware and no type of it.
+        category = None if stated_none(report.malware_category) else report.malware_category
+        # The judge's own object named for the family stands for it: the
+        # sample's object is then a variant of it, never a second family.
+        family_id = _malware_named(objects, family) if family else None
+        own_family = family if family_id is None else None
+        malware_obj = Malware(
+            name=str(own_family or category or "unknown"),
+            description=f"Sample {report.identity.hashes.sha256}",
+            # Named for the family the run states, it stands for that
+            # family; named for a category or ``unknown``, for this sample.
+            is_family=bool(own_family),
+            malware_types=with_category_types([category] if category else [], category),
+            # Named from the family, so the family's own citations are
+            # this object's; a name from the category or ``unknown`` has
+            # none in the record.
+            x_malspark_evidence_refs=(
+                self._family_refs(report, ledger_order) if own_family else None
+            ),
+        )
+        objects.append(malware_obj)
+        if family_id is not None:
+            objects.append(
+                Relationship(
+                    relationship_type="variant-of",
+                    source_ref=malware_obj.id,
+                    target_ref=family_id,
+                )
+            )
+        return malware_obj.id, malware_obj.id if own_family else None
 
     def _without_empty_references(self, objects: list[Any]) -> list[Any]:
         """``objects`` less every object whose required references are now empty."""
@@ -1655,6 +1666,20 @@ class ExtendedSTIXRenderer:
             if obj_type == "malware":
                 return getattr(obj, "id", None)
         return None
+
+
+def mints_malware_object(verdict: Any, family: str, *, stands_in: bool = False) -> bool:
+    """Whether the export writes a malware object of its own for the sample.
+
+    A malware object says the sample is malware, so it is written only where
+    the run says so: the verdict is Malware, or the run states a ``family``
+    (:func:`stated_family`). ``stands_in`` is true where the judge wrote a
+    malware object the export declines for a property the standard requires:
+    the export's own then carries what the judge said of it. A Benign verdict
+    has none whatever else is stated.
+    """
+    word = str(verdict or "").strip().lower()
+    return word != "benign" and (word == "malware" or bool(family) or stands_in)
 
 
 def _malware_named(objects: list[Any], family: str) -> str | None:
@@ -2342,7 +2367,7 @@ def _attack_patterns_for(
     catalogue check rejected already out of it. A technique the judge already
     related to the sample gets no second relationship — the judge's own carries
     its confidence and this one would carry none — and neither does one in a
-    bundle with no malware object, which a Benign verdict publishes. The
+    bundle with no malware object (:func:`mints_malware_object`). The
     relationship this export adds for a technique the judge was asked about and
     did not confirm carries that status as its description, the words its
     ATT&CK row prints (``isr_models.JUDGE_UNCONFIRMED_TECHNIQUE_MARKER``), so
@@ -3907,6 +3932,8 @@ SEARCH_OF_THE_REPORT = (
     "the publish rule's whole-value search of the tool sections this report keeps"
 )
 QUERY_ANSWERS_APART = "which sets apart an answer to a call whose arguments hold it"
+# What a capture's entry holds of a value that decides nothing (``reporting.asked_names``).
+ASKED_OF_A_PEER = "what a capture's conversation asked its peer for"
 # A search that read nothing gives no result: it says what it had to read.
 SEARCH_READ_NO_ANSWER = (
     "the publish rule's whole-value search read no successful tool answer of the run"
@@ -3919,16 +3946,16 @@ def search_found(seen_in: str, searched: str = SEARCHED_THE_RUN, asked_in: str =
 
     The entries it found the value in (``seen_in``, as
     :func:`listed_value_sightings` writes them), or none; where it found it in
-    none and set apart answers to calls whose arguments hold the value whole
-    (``asked_in``, :func:`query_answers`), those answers by name, written as
-    the found ones are. The search of the run's ledger says that it sets such
-    answers apart, so a list of the entries it found claims nothing of an
-    answer it set apart. It says what was searched and what the search gave,
-    never what the run or a tool holds: the search reads whole values in the
-    kept text of answers that did not fail. A search that had nothing to read
-    (``SEARCHED_NO_ANSWER``, ``SEARCHED_NO_SECTION``) gives no result and
-    says so; "found it in none" is said only where it read an answer or a
-    section.
+    none and set apart answers to calls whose arguments hold the value whole,
+    or what a capture's conversations asked their peers for (``asked_in``,
+    :func:`set_apart`), those by name, written as the found ones are. The
+    search of the run's ledger says that it sets such answers apart, so a list
+    of the entries it found claims nothing of an answer it set apart. It says
+    what was searched and what the search gave, never what the run or a tool
+    holds: the search reads whole values in the kept text of answers that did
+    not fail. A search that had nothing to read (``SEARCHED_NO_ANSWER``,
+    ``SEARCHED_NO_SECTION``) gives no result and says so; "found it in none"
+    is said only where it read an answer or a section.
     """
     if searched == SEARCHED_NO_ANSWER:
         return SEARCH_READ_NO_ANSWER
@@ -3979,15 +4006,26 @@ def listing_reason(
     )
 
 
-def judge_only_reason(searched: str = SEARCHED_THE_RUN, asked_in: str = "") -> PublishAnswer:
+def judge_only_reason(
+    searched: str = SEARCHED_THE_RUN, asked_in: str = "", peer_asked_in: str = ""
+) -> PublishAnswer:
     """The ``no:`` a judge value reads when no row and no tool answer holds it.
 
     "No tool answer in this run holds it" is said only after the whole-value
     search of every answer (``SEARCHED_THE_RUN``); a report stored before the
     search was run for the judge's values says only that no tool answer it
-    keeps holds it. An answer to a query for the value is named as that.
+    keeps holds it. An answer to a query for the value is named as that, and
+    so is a capture that holds it only among what a conversation asked its
+    peer for (``peer_asked_in``, :func:`peers_asked_in`).
     """
-    if asked_in:
+    if asked_in and peer_asked_in:
+        unseen = (
+            f"only the answer to a query for it ({asked_in}) and {ASKED_OF_A_PEER} "
+            f"({peer_asked_in}) hold it"
+        )
+    elif peer_asked_in:
+        unseen = f"only {ASKED_OF_A_PEER} holds it ({peer_asked_in})"
+    elif asked_in:
         unseen = f"only the answer to a query for it holds it ({asked_in})"
     elif searched == SEARCHED_THE_RUN:
         unseen = "no tool answer in this run holds it"
@@ -4131,7 +4169,7 @@ def _listing_kwargs(report: Any, kind: str, key: str, row: Any) -> dict[str, str
     if seen:
         said["seen_in"] = seen
     else:
-        asked = query_answers(report, kind, key, as_found=True)
+        asked = set_apart(report, kind, key)
         if asked:
             said["asked_in"] = asked
     return said
@@ -4144,14 +4182,40 @@ def query_answers(report: Any, kind: str, value: str, *, as_found: bool = False)
     found entries are (``ev_0004 (get_domain_report)``,
     :func:`listed_value_sightings`).
     """
+    return _recorded_entries(report, "tool_queries", kind, value, as_found=as_found)
+
+
+def peers_asked_in(report: Any, kind: str, value: str, *, as_found: bool = False) -> str:
+    """The captures that hold a value only among what their conversations asked their peers for.
+
+    Read off the report's ``peers_asked`` and written as :func:`query_answers`
+    writes the entries it names.
+    """
+    return _recorded_entries(report, "peers_asked", kind, value, as_found=as_found)
+
+
+def _recorded_entries(report: Any, field: str, kind: str, value: str, *, as_found: bool) -> str:
+    """The entries a report's map of values holds for one, by any key it may be held under."""
     from malspark.reporting.ledger_projection import sighting_keys
 
-    queried = _field(report, "tool_queries")
-    if not isinstance(queried, dict):
+    recorded = _field(report, field)
+    if not isinstance(recorded, dict):
         return ""
-    key = next((k for k in sighting_keys(kind, value) if k in queried), "")
+    key = next((k for k in sighting_keys(kind, value) if k in recorded), "")
     form = "{} ({})" if as_found else "{} {}"
-    return "; ".join(form.format(eid, tool) for eid, tool in queried.get(key) or [])
+    return "; ".join(form.format(eid, tool) for eid, tool in recorded.get(key) or [])
+
+
+def set_apart(report: Any, kind: str, value: str) -> str:
+    """What the search for a listed value found and set apart, as :func:`search_found` names it.
+
+    The answers to calls whose arguments hold it (:func:`query_answers`), then
+    the captures only whose conversations' names and requests do
+    (:func:`peers_asked_in`), each by its entries; ``""`` for neither.
+    """
+    queried = query_answers(report, kind, value, as_found=True)
+    asked = peers_asked_in(report, kind, value, as_found=True)
+    return "; ".join(filter(None, [queried, asked and f"{ASKED_OF_A_PEER} in {asked}"]))
 
 
 # What the rule says of a well-known benign name a published URL carries.
@@ -7351,8 +7415,14 @@ def judge_value_answer(
             sourced["seen_in"] = seen
         else:
             where = _searched_where(searched)
-            sourced["judge_only"] = judge_only_reason(
-                where, "" if where != SEARCHED_THE_RUN else query_answers(report, kind, text)
+            sourced["judge_only"] = (
+                judge_only_reason(
+                    where,
+                    query_answers(report, kind, text),
+                    peers_asked_in(report, kind, text),
+                )
+                if where == SEARCHED_THE_RUN
+                else judge_only_reason(where)
             )
     return publish_answer(
         kind,
@@ -8610,11 +8680,12 @@ def _entry_records(
     report: Any, entries: Sequence[Any]
 ) -> list[tuple[Any, str, str, str, dict[str, str]]]:
     """Each observing entry, its tool, its standing, its text that counts and the rest by why."""
+    from malspark.reporting.asked_names import without_asked
     from malspark.reporting.builder import evidence_index_row
 
     placer = _placer(report)
     out: list[tuple[Any, str, str, str, dict[str, str]]] = []
-    for entry in entries:
+    for entry in map(without_asked, entries):
         named = str(getattr(entry, "tool", "") or "")
         row = evidence_index_row(entry)
         if getattr(entry, "repeated_of", None) or _sweeps_the_strings(row, named):

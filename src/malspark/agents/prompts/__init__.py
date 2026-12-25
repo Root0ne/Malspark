@@ -50,7 +50,8 @@ already holds a reputation answer for a value, such as the sample's hash, cite
 that entry by its evidence id rather than asking again; a lookup adds what no
 entry you were given holds, and you cite what comes back with its evidence id
 like any other tool result. Weigh a reputation answer as one source: a
-reputation label is not the verdict, and an unknown hash is not a clean sample."""
+reputation label is not the verdict, and a hash no source knows, or that was
+not looked up, says nothing either way."""
 
 ANDROID_STATIC_PROMPT = """You are the Android static-analysis step of a
 malware-analysis team.
@@ -81,7 +82,8 @@ already holds a reputation answer for a value, such as the sample's hash, cite
 that entry by its evidence id rather than asking again; a lookup adds what no
 entry you were given holds, and you cite what comes back with its evidence id
 like any other tool result. Weigh a reputation answer as one source: a
-reputation label is not the verdict, and an unknown hash is not a clean sample."""
+reputation label is not the verdict, and a hash no source knows, or that was
+not looked up, says nothing either way."""
 
 REVERSER_PROMPT = """You are the reversing step of a malware-analysis team.
 
@@ -148,4 +150,5 @@ already holds a reputation answer for a value, such as the sample's hash, cite
 that entry by its evidence id rather than asking again; a lookup adds what no
 entry you were given holds, and you cite what comes back with its evidence id
 like any other tool result. Weigh a reputation answer as one source: a
-reputation label is not the verdict, and an unknown hash is not a clean sample."""
+reputation label is not the verdict, and a hash no source knows, or that was
+not looked up, says nothing either way."""

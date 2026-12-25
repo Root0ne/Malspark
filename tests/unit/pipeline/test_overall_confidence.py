@@ -96,6 +96,13 @@ class TestWhoDecides:
     def test_nothing_when_the_word_it_stated_cannot_be_read(self) -> None:
         assert _overall_confidence(JudgeAssessment(verdict="Malicious", confidence=0.95)) is None
 
+    def test_nothing_when_the_verdict_published_is_not_the_one_it_rated(self) -> None:
+        """A Benign over a run that examined nothing is published as the inconclusive verdict."""
+        assessment = JudgeAssessment(verdict="Benign", confidence=0.9)
+
+        assert _overall_confidence(assessment, published="Suspicious") is None
+        assert _overall_confidence(assessment, published="Benign") == 0.9
+
     def test_a_judge_confidence_of_zero_is_still_the_judge_speaking(self) -> None:
         assert _overall_confidence(JudgeAssessment(verdict="Benign", confidence=0.0)) == 0.0
 

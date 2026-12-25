@@ -23,7 +23,12 @@ from typing import Any
 
 import pytest
 
-from malspark.analysis.pcap_summary import capture_facts, conversation_line, summary_text
+from malspark.analysis.pcap_summary import (
+    capture_facts,
+    conversation_ends,
+    conversation_line,
+    summary_text,
+)
 
 GUEST = b"\x0a\x00\x00\x02"  # 10.0.0.2
 OTHER_GUEST = b"\x0a\x00\x00\x03"  # 10.0.0.3
@@ -104,8 +109,11 @@ def test_a_download_reads_as_the_peer_sending_to_the_guest(tmp_path: Path) -> No
         "bytes_to_peer": out_b,
         "packets_from_peer": in_p,
         "bytes_from_peer": in_b,
+        "asked": [
+            {"kind": "http", "method": "GET", "path": "/payload.bin", "host": "", "count": 1}
+        ],
     }
-    assert conversation_line(row) == (
+    assert conversation_ends(row) == (
         f"8.8.8.8:80/tcp — {out_p + in_p} pkts, {out_b + in_b} bytes: "
         f"10.0.0.2 sent {out_p} pkts, {out_b} bytes; 8.8.8.8 sent {in_p} pkts, {in_b} bytes"
     )
@@ -116,7 +124,7 @@ def test_a_flow_the_peer_alone_sent_says_the_other_way_carried_none(tmp_path: Pa
     row = _facts(tmp_path, records)["conversations"][0]
     assert row["inbound_only"] is True
     assert (row["packets_to_peer"], row["bytes_to_peer"]) == (0, 0)
-    assert conversation_line(row) == (
+    assert conversation_ends(row) == (
         "8.8.8.8:6000/udp — 3 pkts, 96 bytes: 8.8.8.8 sent 3 pkts, 96 bytes to 10.0.0.2 "
         "(inbound only)"
     )
@@ -126,7 +134,7 @@ def test_a_flow_the_guest_alone_sent_says_the_peer_sent_none(tmp_path: Path) -> 
     records = [(float(i), _udp(GUEST, PEER, 40000, 9, b"abc")) for i in range(2)]
     row = _facts(tmp_path, records)["conversations"][0]
     assert "inbound_only" not in row
-    assert conversation_line(row) == (
+    assert conversation_ends(row) == (
         "8.8.8.8:9/udp — 2 pkts, 62 bytes: 10.0.0.2 sent 2 pkts, 62 bytes; 8.8.8.8 sent none"
     )
 
@@ -144,7 +152,7 @@ def test_two_internal_ends_of_one_conversation_are_both_named(tmp_path: Path) ->
         ["10.0.0.3"],
     )
     # 10.0.0.2 only asked: the peer's direction names 10.0.0.3, the one it answered.
-    assert conversation_line(row) == (
+    assert conversation_ends(row) == (
         "8.8.8.8:53/udp — 3 pkts, 92 bytes: 10.0.0.2 and 10.0.0.3 sent 2 pkts, 58 bytes; "
         "8.8.8.8 sent 1 pkts, 34 bytes to 10.0.0.3"
     )
@@ -186,7 +194,7 @@ def test_a_capture_with_no_internal_end_says_so(tmp_path: Path) -> None:
     assert row["public_senders"] == ["1.2.3.4"]
     # The peer sent nothing: a public sender talking to it is no inbound-only flow.
     assert "inbound_only" not in row
-    assert conversation_line(row) == (
+    assert conversation_ends(row) == (
         "8.8.8.8:53/udp — 2 pkts, 58 bytes: no internal end in the capture; "
         "1.2.3.4 sent 2 pkts, 58 bytes"
     )
@@ -198,7 +206,7 @@ def test_a_public_sender_beside_the_guest_is_named_apart(tmp_path: Path) -> None
         (1.0, _udp(PUBLIC, PEER, 7000, 53, b"qq")),
     ]
     row = _facts(tmp_path, records)["conversations"][0]
-    assert conversation_line(row) == (
+    assert conversation_ends(row) == (
         "8.8.8.8:53/udp — 2 pkts, 59 bytes: 10.0.0.2 sent 1 pkts, 29 bytes; "
         "8.8.8.8 sent none to 10.0.0.2; 1.2.3.4 sent 1 pkts, 30 bytes"
     )
@@ -226,8 +234,8 @@ def _no_address_credited_with_traffic_it_did_not_send(
             and not ipaddress.ip_address(f[16:20]).is_global
         )
     ]
-    said = _SENT.findall(conversation_line(row))
-    assert said, conversation_line(row)
+    said = _SENT.findall(conversation_ends(row))
+    assert said, conversation_ends(row)
     for named, packets, size in said:
         senders = {bytes(int(x) for x in ip.split(".")) for ip in named.split(" and ")}
         assert all(any(f[12:16] == ip for f in ours) for ip in senders), (named, row)
@@ -241,7 +249,7 @@ def test_an_end_that_only_received_is_named_as_the_peer_s_receiver(tmp_path: Pat
         (1.0, _udp(PEER, OTHER_GUEST, 53, 1000, b"r" * 100)),
     ]
     row = _facts(tmp_path, records)["conversations"][0]
-    assert conversation_line(row) == (
+    assert conversation_ends(row) == (
         "8.8.8.8:53/udp — 2 pkts, 157 bytes: 10.0.0.2 sent 1 pkts, 29 bytes; "
         "8.8.8.8 sent 1 pkts, 128 bytes to 10.0.0.3"
     )
@@ -256,7 +264,7 @@ def test_a_broadcast_the_peer_sent_to_is_no_sender(tmp_path: Path) -> None:
         (0.0, _udp(PEER, broadcast, 68, 67, b"q")),
     ]
     (row,) = _facts(tmp_path, records)["conversations"]
-    assert conversation_line(row) == (
+    assert conversation_ends(row) == (
         "8.8.8.8:68/udp — 1 pkts, 29 bytes: 8.8.8.8 sent 1 pkts, 29 bytes to "
         "255.255.255.255 (inbound only)"
     )
@@ -272,7 +280,7 @@ def test_an_end_that_sent_nothing_beside_a_public_sender_is_said_to_send_nothing
     ]
     row = _facts(tmp_path, records)["conversations"][0]
     assert "inbound_only" not in row
-    assert conversation_line(row) == (
+    assert conversation_ends(row) == (
         "8.8.8.8:53/udp — 2 pkts, 61 bytes: 8.8.8.8 sent 1 pkts, 32 bytes to 10.0.0.2 "
         "(none back); 1.2.3.4 sent 1 pkts, 29 bytes"
     )
@@ -289,7 +297,7 @@ def test_the_peer_s_receiver_is_named_beside_a_public_sender(tmp_path: Path) -> 
         (0.3, _udp(PEER, PUBLIC, 53, 1000, b"r")),
     ]
     row = _facts(tmp_path, records)["conversations"][0]
-    assert conversation_line(row) == (
+    assert conversation_ends(row) == (
         "8.8.8.8:53/udp — 3 pkts, 87 bytes: 10.0.0.2 sent 1 pkts, 29 bytes; "
         "8.8.8.8 sent 1 pkts, 29 bytes to 10.0.0.2; 1.2.3.4 sent 1 pkts, 29 bytes"
     )
@@ -303,7 +311,7 @@ def test_a_direction_of_empty_packets_is_not_none() -> None:
         "internal": ["10.0.0.2"], "packets_to_peer": 1, "bytes_to_peer": 29,
         "packets_from_peer": 2, "bytes_from_peer": 0,
     }  # fmt: skip
-    assert conversation_line(row).endswith("; 8.8.8.8 sent 2 pkts, 0 bytes")
+    assert conversation_ends(row).endswith("; 8.8.8.8 sent 2 pkts, 0 bytes")
 
 
 # ------------------------------------------------------- no line says "host"
@@ -364,6 +372,14 @@ _OLD_SUMMARY = "\n".join(
         "beacon)",
     ]
 )
+# The same text with the contacts at a regular interval as they are written now.
+_OLD_SUMMARY_NOW = "\n".join(
+    [
+        *_OLD_SUMMARY.split("\n")[:-2],
+        "Contacts at a regular interval:",
+        "- 93.123.17.252:80/tcp — 12 connections opened to it, ~30.0s apart",
+    ]
+)
 
 
 def _old_record() -> dict[str, Any]:
@@ -421,13 +437,13 @@ def _section(record: dict[str, Any]) -> str:
 
 
 def test_an_old_record_s_line_gives_the_peer_s_share_as_the_peer_s() -> None:
-    assert [conversation_line(row) for row in _OLD_ROWS] == _OLD_LINES
+    assert [conversation_ends(row) for row in _OLD_ROWS] == _OLD_LINES
 
 
 def test_a_record_that_counted_only_toward_the_peer_says_nothing_of_what_it_sent() -> None:
     # Before the replies were counted, a row held the packets toward the peer
     # alone: the peer's packets were not read, so they are not "none".
-    line = conversation_line(_OLD_ROWS[2])
+    line = conversation_ends(_OLD_ROWS[2])
     assert re.search(r"8\.8\.8\.8 sent (\d|none)", line) is None
     assert "none" not in line
     assert line.endswith(
@@ -439,7 +455,7 @@ def test_a_rebuilt_record_differs_from_its_stored_text_only_in_its_flow_lines() 
     record = _old_record()
     rebuilt = summary_text(record)
     assert len(rebuilt.split("\n")) == len(_OLD_SUMMARY.split("\n"))
-    assert beside_the_flows(rebuilt) == beside_the_flows(_OLD_SUMMARY)
+    assert beside_the_flows(rebuilt) == beside_the_flows(_OLD_SUMMARY_NOW)
     flows = [line for line in rebuilt.split("\n") if line.startswith("- ") and " — " in line]
     assert flows[:3] == [f"- {line}" for line in _OLD_LINES]
 
@@ -450,7 +466,7 @@ def test_the_report_prints_an_old_record_truthfully() -> None:
     for line in _OLD_LINES:
         assert f"- {line}" in text
     # Its overview, TLS names and beacons are the lines the writer stored.
-    assert beside_the_flows(text) == beside_the_flows(_OLD_SUMMARY)
+    assert beside_the_flows(text) == beside_the_flows(_OLD_SUMMARY_NOW)
 
 
 def test_a_record_without_the_capture_s_counts_prints_its_stored_text() -> None:
@@ -474,11 +490,14 @@ def test_the_triage_pack_parts_its_conversations_by_a_mark_no_line_holds(tmp_pat
     pushed = [(1.0 + i, _udp(PEER, GUEST, 6000, 1, b"p")) for i in range(2)]
     records = [*_download(), *pushed, (5.0, _udp(PUBLIC, PEER, 7000, 53, b"q"))]
     facts = _facts(tmp_path, records)
-    lines = [conversation_line(row) for row in facts["conversations"]]
+    lines = [conversation_ends(row) for row in facts["conversations"]]
     assert len(lines) == 3
     assert not any("|" in line for line in lines)
-    rows = _pcap(facts).split(" by volume: ", 1)[1].rsplit("; contacts at a regular", 1)[0]
-    assert rows.split(" | ") == lines
+    listed = re.split(r" by volume(?: \([^)]*\))?: ", _pcap(facts), maxsplit=1)[1]
+    rows = listed.rsplit("; contacts at a regular", 1)[0]
+    assert [
+        row.partition("; sent to it")[0].partition("; no TLS name")[0] for row in rows.split(" | ")
+    ] == lines
 
 
 # ----------------------------------- a section over its cap leaves out flows
@@ -518,7 +537,7 @@ def test_a_section_over_its_cap_leaves_out_flows_and_says_how_many() -> None:
     assert len(text) <= _capture_cap()
     assert "Cut here" not in text
     shown = [line for line in text.split("\n") if line.startswith("- 198.51.")]
-    lines = [f"- {conversation_line(row)}" for row in record["conversations"]]
+    lines = [f"- {conversation_ends(row)}" for row in record["conversations"]]
     assert shown == lines[: len(shown)]
     assert 0 < len(shown) < 400
     assert f"External conversations ({len(shown)} of 400, by volume;" in text
@@ -530,7 +549,7 @@ def test_a_section_over_its_cap_leaves_out_flows_and_says_how_many() -> None:
     )
     # The overview, the TLS names and the beacons are never what is cut.
     kept = [line for line in beside_the_flows(text) if "more conversations not shown" not in line]
-    assert kept == beside_the_flows(_OLD_SUMMARY)
+    assert kept == beside_the_flows(_OLD_SUMMARY_NOW)
 
 
 def test_a_section_within_its_cap_lists_every_flow() -> None:
@@ -594,7 +613,7 @@ def _dev_line(row: dict[str, Any]) -> str:
 
 def _dev_text(facts: dict[str, Any]) -> str:
     """The summary as dev wrote it: the peer's share "from the host" after the totals."""
-    dev = {f"- {conversation_line(row)}": _dev_line(row) for row in facts["conversations"]}
+    dev = {f"- {conversation_ends(row)}": _dev_line(row) for row in facts["conversations"]}
     lines = []
     for line in summary_text(facts).split("\n"):
         if line.startswith("External conversations ("):
@@ -604,7 +623,7 @@ def _dev_text(facts: dict[str, Any]) -> str:
 
 
 def _every_block(facts: dict[str, Any], text: str) -> None:
-    assert _flows(text) == [f"- {conversation_line(row)}" for row in facts["conversations"]]
+    assert _flows(text) == [f"- {conversation_ends(row)}" for row in facts["conversations"]]
     assert f"External conversations (all {len(facts['conversations'])}, by volume;" in text
     assert beside_the_flows(text) == beside_the_flows(summary_text(facts))
     assert "not shown" not in text
@@ -642,7 +661,7 @@ def test_past_the_cap_the_flows_go_first_then_the_names_never_the_beacons() -> N
         names == [f"- {n} ({c} ClientHello)" for n, c in sorted(facts["sni"].items())][: len(names)]
     )
     assert _left_out("TLS names", 400 - len(names)) in text
-    beacons = [line for line in text.split("\n") if "likely C2 beacon" in line]
+    beacons = [line for line in text.split("\n") if line.endswith("s apart")]
     assert len(beacons) == 2
     overview = summary_text(facts).split("\n")[:2]
     assert text.split("\n")[:2] == overview
@@ -701,7 +720,7 @@ def test_the_old_form_is_measured_as_dev_wrote_it() -> None:
     ):
         assert _old_form_chars(facts, summary_text(facts)) == len(_dev_text(facts))
     record = _old_record()
-    assert _old_form_chars(record, summary_text(record)) == len(_OLD_SUMMARY)
+    assert _old_form_chars(record, summary_text(record)) == len(_OLD_SUMMARY_NOW)
 
 
 def test_a_capture_the_old_line_fitted_is_printed_whole_past_the_room() -> None:
@@ -738,7 +757,7 @@ def test_beacons_past_the_room_keep_those_of_the_heaviest_conversations() -> Non
     assert lines[:2] == summary_text(facts).split("\n")[:2]  # the overview is never cut
     assert _flows(text) == []
     assert _left_out("conversations", 3000) in text
-    shown = [line for line in lines if "likely C2 beacon" in line]
+    shown = [line for line in lines if line.endswith("s apart")]
     assert 0 < len(shown) < 3000
     assert _left_out("beacons", 3000 - len(shown)) in text
     # Those of the heaviest conversations, in the writer's order.
@@ -770,9 +789,7 @@ def test_beacons_all_left_out_are_not_said_to_be_none() -> None:
     facts = {**_short_facts(_outbound_only(2, 1)["conversations"]), "beacons": []}
     text = summary_text(facts, None, "", None, "", _left_out("beacons", 4))
     assert "No regular beaconing" not in text
-    assert text.endswith(
-        "Beaconing detected (periodic callbacks — strong C2 signal):\n" + _left_out("beacons", 4)
-    )
+    assert text.endswith("Contacts at a regular interval:\n" + _left_out("beacons", 4))
 
 
 def test_no_capture_summary_is_longer_than_its_bound() -> None:

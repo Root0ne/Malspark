@@ -240,7 +240,11 @@ def _verdict_prompt(history: list[Any]) -> str:
             return MagicMock(content='{"type": "bundle", "objects": []}')
 
     judge.llm = _Model()
-    asyncio.run(judge.give_verdict(reports={"static": "report"}, history=history, isr_reports={}))
+    asyncio.run(
+        judge.give_verdict(
+            reports={"static": "report"}, history=history, isr_reports={}, sandbox_report=None
+        )
+    )
     return seen[0]
 
 

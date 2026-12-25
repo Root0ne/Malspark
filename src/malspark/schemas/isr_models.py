@@ -13,7 +13,7 @@ Literature basis:
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import Any, Literal, get_args
 
 from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
@@ -34,6 +34,24 @@ ABSENCE_TECHNIQUE_MARKER = (
 # analyst stated them, and the note travels with them to the judge's summary
 # and the report's ATT&CK table.
 FAILED_CALLS_MARKER = "the claim cites only tool calls that failed"
+# The same note where the cited entries record calls nobody made (a lookup
+# withheld, a step without a server), and where they are of both kinds. Such a
+# claim rests on nothing the sample showed either, and no call of it broke.
+CALLS_NOT_MADE_MARKER = "the claim cites only tool calls that were not made"
+FAILED_OR_NOT_MADE_MARKER = "the claim cites only tool calls that failed or were not made"
+
+
+def failed_calls_marker(not_made: Iterable[str]) -> str:
+    """The note on claims flagged ``cites_only_failed_calls``, by what their calls were.
+
+    ``not_made`` is each claim's ``cited_calls_not_made``. One claim or several
+    (a technique's row) read by the one rule: every cited call was not made,
+    none was, or both kinds are among them.
+    """
+    kinds = set(not_made)
+    if kinds == {"all"}:
+        return CALLS_NOT_MADE_MARKER
+    return FAILED_OR_NOT_MADE_MARKER if kinds & {"all", "some"} else FAILED_CALLS_MARKER
 
 
 def retry_added_marker(revision_round: int) -> str:
@@ -362,6 +380,16 @@ class ClaimEvidence(BaseModel):
     cites_only_failed_calls: bool = Field(
         default=False,
         description="True when every entry the claim cites is a tool call that failed.",
+        exclude_if=lambda value: not value,
+    )
+    # Which of the entries a claim flagged above cites record a call that was
+    # never made (``pipeline.triage_pack.was_not_made``): all, some, or none
+    # (empty). The note beside the claim words it (:func:`failed_calls_marker`).
+    # Left out of the serialised claim when empty, so a claim stored without it
+    # reads the same.
+    cited_calls_not_made: Literal["", "some", "all"] = Field(
+        default="",
+        description="Whether all or some of the failed entries the claim cites were never made.",
         exclude_if=lambda value: not value,
     )
     # The revision round whose validation retry added this claim beside the
@@ -721,7 +749,11 @@ def claim_summary_line(
     if technique_line and not ids and claim.technique_line:
         tech = f" | TECHNIQUE: {claim.technique_line}"
     noted = f" {claim.heading_note}" if claim.heading_note else ""
-    failed = f" ({FAILED_CALLS_MARKER})" if claim.cites_only_failed_calls else ""
+    failed = (
+        f" ({failed_calls_marker([claim.cited_calls_not_made])})"
+        if claim.cites_only_failed_calls
+        else ""
+    )
     retried = (
         f" ({retry_added_marker(claim.added_by_retry_in_round)})"
         if claim.added_by_retry_in_round is not None

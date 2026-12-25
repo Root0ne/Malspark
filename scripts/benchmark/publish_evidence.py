@@ -51,7 +51,10 @@ the published copies from it, and does nothing else to them:
   dotted name, also with an underscore below its registered name, whose last
   label is a top-level domain in IANA's list
   (``tlds.list`` beside this file) or the ending of an overlay network
-  (:data:`OVERLAY_NETWORKS`) and not a common file extension; every
+  (:data:`OVERLAY_NETWORKS`) and not a common file extension, also behind the
+  dot a detection rule, a certificate or a cookie writes before it
+  (``".evil.example"``, ``*.evil.example``; that dot stays), but not the name of a
+  section of an ELF file (:data:`SECTIONS`); every
   domain, address and URL of the run's ``iocs.json`` and of its sandbox and
   capture records is defanged as well, whatever its ending. A hex run whose
   decoded bytes hold an indicator is replaced by the hex of the defanged text.
@@ -143,6 +146,9 @@ FILE_EXTENSIONS = frozenset(
 # Detection-rule keywords that end in a top-level domain (Suricata's
 # ``http.host`` buffer); a rule the report prints keeps them.
 RULE_KEYWORDS = frozenset({"http.host"})
+
+# Sections of an ELF file whose name, behind its dot, ends in a top-level domain.
+SECTIONS = frozenset({"data.rel.ro", "bss.rel.ro", "note.gnu.property", "text.hot"})
 
 # The run-folder records that hold network indicators, and the keys of a
 # sandbox or capture record whose values are an address or a host name.
@@ -377,14 +383,36 @@ _PLAIN_HOST = re.compile(
     r"(?:<redacted>@|\w[\w.%+:~!$=-]*@)?(?:[\w%${}*-]{1,64}\.){0,8}?[\w-]++(?:\.[\w-]++)++"
     r"(?!\+|\{\d|\*(?!\*|[.,;:!?]*\Z)|\[\^?\w-\w)"
 )
+# Where a host's name begins: not inside a longer name. A detection rule, a certificate and a
+# cookie write a domain with all that is below it behind a dot of its own
+# (``content:".evil.example"``, ``*.evil.example``, ``Domain=.evil.example``), and there it begins
+# after that dot: behind a quote, also one written out as text, a wildcard, an equals sign or the
+# tag of a code span or a cell, and at the start of a text, as in a JSON string, which is read
+# without its quotes. Elsewhere such a word is a style sheet's (``.card.name``).
+_OPENS = (
+    r"[\"'`\u201c\u2018\u00ab*=]",
+    *("quot;", "apos;", "ldquo;", "lsquo;"),
+    *("#x27;", "#x22;", "#39;", "#34;", "#039;", "#034;"),
+    *(rf"2[27Aa]{_MARK}", rf"04[27]{_MARK}"),
+    *("<code>", "<td>", "<th>", "<li>", "<strong>", "<em>", r"\A"),
+)
+_BEGINS = rf"(?:(?<![\w.\-])|{'|'.join(rf'(?<={opens}\.)' for opens in _OPENS)})"
 _DOMAIN = re.compile(
-    r"(?<![\w.\-])((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+([a-z]{2,24}|i2p))(?![\w-]|\.[a-z0-9])",
+    _BEGINS + r"((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+([a-z]{2,24}|i2p))(?![\w-]|\.[a-z0-9])",
     re.IGNORECASE,
 )
 # A host with an underscore below its registered name, which itself can hold none.
 _UNDERSCORED = re.compile(
-    r"(?<![\w.\-])(?=[\w.\-]*_)((?:[a-z0-9_-]+\.)+[a-z0-9-]+\.(?:[a-z]{2,24}|i2p))"
+    _BEGINS + r"(?=[\w.\-]*_)((?:[a-z0-9_-]+\.)+[a-z0-9-]+\.(?:[a-z]{2,24}|i2p))"
     r"(?![\w-]|\.[a-z0-9])",
+    re.IGNORECASE,
+)
+# An address of an overlay network begins after any dot of its own, also the last one of an
+# ellipsis: nothing else ends as it does.
+_OVERLAY = re.compile(
+    r"(?<![\w\-])(?<![\w\-]\.)((?:[a-z0-9_-]+\.)+(?:"
+    + "|".join(sorted(OVERLAY_NETWORKS))
+    + r"))(?![\w-]|\.[a-z0-9])",
     re.IGNORECASE,
 )
 _HEX = re.compile(r"(?<![0-9a-fA-F])(?:[0-9a-fA-F]{2}){12,}(?![0-9a-fA-F])")
@@ -581,7 +609,10 @@ class Sanitiser:
         )
         self.indicators = (
             re.compile(
-                r"(?<![\w.\-])(?:" + "|".join(map(re.escape, literals)) + r")(?![\w-]|\.\w)",
+                # A dot of its own may stand before one (see _BEGINS), wherever it is written.
+                r"(?<![\w\-])(?<![\w.\-]\.)(?:"
+                + "|".join(map(re.escape, literals))
+                + r")(?![\w-]|\.\w)",
                 re.IGNORECASE,
             )
             if literals
@@ -668,7 +699,7 @@ class Sanitiser:
         if self.indicators:
             text = self._sub("indicator", self.indicators, text, lambda m: _defang(m.group(0)))
         if names:
-            for pattern in (_DOMAIN, _UNDERSCORED):
+            for pattern in (_DOMAIN, _UNDERSCORED, _OVERLAY):
                 text = self._sub("host", pattern, text, self._defang_host)
         text = self._sub("indicator", _IPV6, text, self._defang_listed_ipv6)
         text = self._sub("ipv6", _IPV6, text, self._defang_ipv6)
@@ -722,7 +753,10 @@ class Sanitiser:
     @staticmethod
     def _defang_host(match: re.Match[str]) -> str:
         host = match.group(1)
-        return host.replace(".", "[.]") if is_host(host) else host
+        behind_a_dot = match.string.endswith(".", 0, match.start())
+        if not is_host(host) or (behind_a_dot and host.lower() in SECTIONS):
+            return host
+        return host.replace(".", "[.]")
 
     def _defang_listed_ipv6(self, match: re.Match[str]) -> str:
         found = match.group(0)

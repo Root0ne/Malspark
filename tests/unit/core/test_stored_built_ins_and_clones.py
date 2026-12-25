@@ -28,19 +28,29 @@ from malspark.core.config import (
     with_the_role_seed_tools,
 )
 
-# The reputation paragraph the seeded generic prompts end with, and the one
-# they ended with in the release before.
+# The reputation paragraph the seeded generic prompts end with, and the ones
+# they ended with in earlier releases, the latest first.
 _CURRENT_REPUTATION_PARAGRAPH = """\
 When a reputation tool is among your tools: where an entry you were given
 already holds a reputation answer for a value, such as the sample's hash, cite
 that entry by its evidence id rather than asking again; a lookup adds what no
 entry you were given holds, and you cite what comes back with its evidence id
 like any other tool result. Weigh a reputation answer as one source: a
-reputation label is not the verdict, and an unknown hash is not a clean sample."""
-_FORMER_REPUTATION_PARAGRAPH = """\
+reputation label is not the verdict, and a hash no source knows, or that was
+not looked up, says nothing either way."""
+_FORMER_REPUTATION_PARAGRAPHS = (
+    """\
+When a reputation tool is among your tools: where an entry you were given
+already holds a reputation answer for a value, such as the sample's hash, cite
+that entry by its evidence id rather than asking again; a lookup adds what no
+entry you were given holds, and you cite what comes back with its evidence id
+like any other tool result. Weigh a reputation answer as one source: a
+reputation label is not the verdict, and an unknown hash is not a clean sample.""",
+    """\
 When a reputation tool is among your tools, look the sample's hash up once and
 cite what comes back: a reputation label is one source and not the verdict, and
-an unknown hash is not a clean sample."""
+an unknown hash is not a clean sample.""",
+)
 
 
 def _servers(definition) -> list[str | None]:
@@ -118,9 +128,12 @@ class TestAFormerSeedPromptIsTheSeed:
     def test_every_seed_prompt_a_release_shipped_is_listed(self, key: str, digest: str) -> None:
         assert digest in FORMER_SEED_PROMPT_DIGESTS[key]
 
+    @pytest.mark.parametrize("paragraph", _FORMER_REPUTATION_PARAGRAPHS)
     @pytest.mark.parametrize("key", ["reverser", "triage", "android_static"])
-    def test_a_row_holding_the_former_reputation_rule_is_the_seed(self, key: str) -> None:
-        """The seed's prompt with its former reputation paragraph is read as the
+    def test_a_row_holding_a_former_reputation_rule_is_the_seed(
+        self, key: str, paragraph: str
+    ) -> None:
+        """The seed's prompt with a former reputation paragraph is read as the
         seed: the row keeps its key and runs the current text."""
         prompt = {
             "reverser": prompts.REVERSER_PROMPT,
@@ -128,7 +141,7 @@ class TestAFormerSeedPromptIsTheSeed:
             "android_static": prompts.ANDROID_STATIC_PROMPT,
         }[key]
         assert _CURRENT_REPUTATION_PARAGRAPH in prompt
-        former = prompt.replace(_CURRENT_REPUTATION_PARAGRAPH, _FORMER_REPUTATION_PARAGRAPH)
+        former = prompt.replace(_CURRENT_REPUTATION_PARAGRAPH, paragraph)
         assert hashlib.sha256(former.encode()).hexdigest() in FORMER_SEED_PROMPT_DIGESTS[key]
         row = Settings(_env_file=None).agents.definitions[key].model_dump(mode="json")
         row["prompt"] = former

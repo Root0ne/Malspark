@@ -89,7 +89,7 @@ async def _verdict(*answers: str, time_out: bool = False, monkeypatch: Any = Non
 
         monkeypatch.setattr(module, "run_on_agent_loop", _timeout)
     return await judge.give_verdict(
-        reports=REPORTS, history=[], isr_reports=SILENT, ledger_ids=LEDGER
+        reports=REPORTS, history=[], isr_reports=SILENT, ledger_ids=LEDGER, sandbox_report=None
     )
 
 
@@ -186,7 +186,9 @@ class TestWhatTheConversationIsTold:
         container = SimpleNamespace(event_sink=lambda kind, data: published.append((kind, data)))
         judge._container = container
 
-        await judge.give_verdict(reports=REPORTS, history=[], isr_reports=SILENT, ledger_ids=LEDGER)
+        await judge.give_verdict(
+            reports=REPORTS, history=[], isr_reports=SILENT, ledger_ids=LEDGER, sandbox_report=None
+        )
 
         rows = [data for kind, data in published if kind == "validation_feedback"]
         assert [row["state"] for row in rows if row["code"] == UNSUPPORTED_MALWARE_CODE] == [
@@ -207,7 +209,7 @@ class TestTheFeedAndTheSummaryAgree:
         )
 
         verdict = await judge.give_verdict(
-            reports=REPORTS, history=[], isr_reports=SILENT, ledger_ids=LEDGER
+            reports=REPORTS, history=[], isr_reports=SILENT, ledger_ids=LEDGER, sandbox_report=None
         )
 
         feed = {
@@ -245,6 +247,7 @@ class TestARunWithClaimsBehindItIsAskedNothing:
                 )
             },
             ledger_ids=LEDGER,
+            sandbox_report=None,
         )
 
         assert _codes(verdict) == ["verdict.not_json", VERDICT_FALLBACK_CODE]

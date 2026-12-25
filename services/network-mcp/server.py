@@ -9,7 +9,6 @@ HTTP behind its own token, from a container of its own (``MCP_BIND_ADDRESS``,
 
 import json
 import os
-import re
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -28,7 +27,7 @@ if __name__ == "__main__":
     warn_previous_environment()
 
 from malspark.analysis.capture_reader import Packet
-from malspark.analysis.pcap_summary import each_packet
+from malspark.analysis.pcap_summary import each_packet, endpoint, http_request_of
 from malspark.tools import children, readers, sidecar_needs, staging
 from malspark.tools.capabilities import CAPABILITIES_TOOL, ToolNeeds, answer_manifest, manifest
 from malspark.tools.declared_facts import NO_EFFECT, tool_declaration
@@ -325,37 +324,6 @@ def extract_dns(pcap_path: str, packet_limit: int | None = None) -> str:
         return _text_error(code_for_exception(e), f"{type(e).__name__}: {e}", "extract_dns")
 
 
-# A request line as HTTP/1.x writes it: a method token (any, not a fixed
-# list), a target, the version.
-# The target is whatever the sender wrote (it may hold a bare line feed).
-_REQUEST_LINE = re.compile(rb"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+ .* HTTP/1\.[01]$", re.DOTALL)
-
-
-def http_request_of(data: bytes) -> tuple[bytes, bytes] | None:
-    """The request line and Host header of an HTTP/1.x request at the start of ``data``.
-
-    Any method counts (PATCH, OPTIONS, CONNECT and a made-up one as much as
-    GET). The Host header is found by name, case-insensitively, with or
-    without the space after the colon, and only among the headers, never in a
-    body after the blank line. ``None`` when ``data`` does not start with a
-    request line; the host is the header line as sent, or ``b""`` when there is none.
-    """
-    head = data.split(b"\r\n\r\n", 1)[0]
-    lines = head.split(b"\r\n")
-    # The five methods always read are kept as read before, however the segment
-    # ends; any other method needs its whole request line.
-    if not (
-        data.startswith((b"GET ", b"POST ", b"PUT ", b"DELETE ", b"HEAD "))
-        or _REQUEST_LINE.match(lines[0])
-    ):
-        return None
-    for line in lines[1:]:
-        name, colon, value = line.partition(b":")
-        if colon and name.strip().lower() == b"host":
-            return lines[0], line
-    return lines[0], b""
-
-
 @children.off_the_loop(mcp.tool(**_DECLARED["extract_http"]), "extract_http")
 def extract_http(pcap_path: str, packet_limit: int | None = None) -> str:
     """Extract every HTTP request line and Host header; ``packet_limit`` reads fewer packets."""
@@ -363,28 +331,32 @@ def extract_http(pcap_path: str, packet_limit: int | None = None) -> str:
     if isinstance(capture, str):
         return capture
     try:
-        # Each distinct request once, in order of first appearance, with how
-        # many times it was sent; a repeat is counted, not written again.
-        requests: dict[tuple[bytes, bytes], list[Any]] = {}
+        # Each distinct request to each peer once, in order of first appearance,
+        # with how many times it was sent; a repeat is counted, not written again.
+        requests: dict[tuple[str, bytes, bytes], list[Any]] = {}
 
         unwritten: list[BaseException] = []
 
         def _visit(pkt: Packet) -> None:
             # The segment's payload as its IP header bounds it; trailing
             # link-layer bytes are not the sender's request.
-            data = pkt.tcp.data if pkt.tcp is not None else b""
+            if pkt.tcp is None:
+                return
+            data = pkt.tcp.data
             # The request line, and the Host header when there is one.
             found = http_request_of(data)
             if found is None:
                 return
             request, host = found
-            seen = requests.get((request, host))
+            # The peer as a conversation of the summary names it.
+            peer = endpoint({"dst": pkt.ip_dst, "dport": pkt.tcp.dport, "proto": "tcp"})
+            seen = requests.get((peer, request, host))
             if seen is not None:
                 seen[1] += 1
                 return
             line, written_host = _written(request, unwritten), _written(host, unwritten)
             if line is not None and written_host is not None:
-                requests[(request, host)] = [f"{line} | {written_host}", 1]
+                requests[(peer, request, host)] = [f"{line} | {written_host}", 1]
 
         read = each_packet(str(capture), _isolated(_visit, unwritten), packet_limit)
         for failure in unwritten:
@@ -392,10 +364,11 @@ def extract_http(pcap_path: str, packet_limit: int | None = None) -> str:
         head = f"{read.statement()}."
         if not requests:
             return f"{head} No HTTP requests in them."
-        # A request line begins with its method, so a count before it cannot be
-        # mistaken for the sender's text.
+        # The peer and the count stand before the sender's text, which therefore
+        # cannot be mistaken for them.
         written = [
-            text if count == 1 else f"{count} times: {text}" for text, count in requests.values()
+            f"to {peer}{f', {count} times' if count > 1 else ''}: {text}"
+            for (peer, _request, _host), (text, count) in requests.items()
         ]
         return "\n".join([head, *written])
     except Exception as e:  # noqa: BLE001 - a tool server answers, it does not raise

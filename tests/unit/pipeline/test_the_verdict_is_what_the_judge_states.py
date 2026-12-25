@@ -340,7 +340,9 @@ class TestAWordOutsideTheVocabulary:
         judge.token_ledger = None
         judge.truncation_ledger = None
 
-        verdict = asyncio.run(judge.give_verdict(reports={"static": "signed"}, history=[]))
+        verdict = asyncio.run(
+            judge.give_verdict(reports={"static": "signed"}, history=[], sandbox_report=None)
+        )
 
         assert verdict.retries == 1
         assert verdict.fed_back.get(UNRECOGNISED_VERDICT_CODE) == 1
@@ -414,7 +416,9 @@ class TestAVerdictThatIsNotText:
         judge.token_ledger = None
         judge.truncation_ledger = None
 
-        verdict = asyncio.run(judge.give_verdict(reports={"static": "signed"}, history=[]))
+        verdict = asyncio.run(
+            judge.give_verdict(reports={"static": "signed"}, history=[], sandbox_report=None)
+        )
 
         assert len(verdict.bundle.objects) == 1
         assert VERDICT_FALLBACK_CODE not in [v.code for v in verdict.violations]
@@ -566,7 +570,9 @@ class TestTheRecordedAnswerReplayedUnchanged:
         judge.token_ledger = None
         judge.truncation_ledger = None
 
-        verdict = asyncio.run(judge.give_verdict(reports={"static": "signed"}, history=[]))
+        verdict = asyncio.run(
+            judge.give_verdict(reports={"static": "signed"}, history=[], sandbox_report=None)
+        )
 
         assert (llm.calls, verdict.retries) == (2, 1)
         assert UNSTATED_VERDICT_CODE in [v.code for v in verdict.violations]

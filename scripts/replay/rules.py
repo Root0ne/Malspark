@@ -964,6 +964,7 @@ def _in_force(run: _Run, agent: str, row: Mapping[str, Any]) -> dict[str, Any]:
         read.technique_id_valid = True
         read.kept_after_absence_question = False
         read.cites_only_failed_calls = False
+        read.cited_calls_not_made = ""
         claims.append(read)
     final = run.final_isrs.get(agent)
     findings = list(getattr(final, "findings", None) or [])
@@ -1208,6 +1209,7 @@ def _judge(run: _Run, judged: _Judged) -> dict[str, Any]:
     from malspark.agents.judge_postprocess import build_evidence_corpus
     from malspark.pipeline.evidence_summary import collect as collect_technique_sources
     from malspark.pipeline.nodes import _tools_that_were_shortened, judge_sandbox_facts
+    from malspark.pipeline.outcome import nothing_read_the_sample
 
     run.name(
         "judge evidence",
@@ -1236,6 +1238,8 @@ def _judge(run: _Run, judged: _Judged) -> dict[str, Any]:
         sandbox_facts=judge_sandbox_facts(run.ledger, run.isrs, None, sample=dict(run.identity)),
         analyst_claims=claims,
         ledger_ids=ledger_ids,
+        # The stored record holds no sandbox report.
+        nothing_read_it=nothing_read_the_sample(_before_the_verdict(run), sandbox_report=None),
         issued=_issued(run),
     )
     asked = verdict_bundle_checks(
@@ -1486,7 +1490,9 @@ def _degradation(
     if grounding:
         place = len([r for r in before[:at] if not by_the_corpus(r)]) if at is not None else None
         grounded.insert(len(grounded) if place is None else place, grounding)
-    reasons = corrected_reasons([*grounded, *(r for r in decided if r not in grounded)], run.ledger)
+    reasons = corrected_reasons(
+        [*grounded, *(r for r in decided if r not in grounded)], run.ledger, sandbox_report=None
+    )
     facts = SampleFacts(
         file_type=str(run.identity.get("file_type") or ""),
         failures=tuple(run.ledger),
@@ -1598,7 +1604,11 @@ def _build(run: _Run, judged: _Judged, built: _Built) -> dict[str, Any]:
         else ""
     )
     decision, inconclusive = verdict_for_run(
-        decision, evidence_entries=run.ledger, isr_reports=run.isrs, bundle=bundle
+        decision,
+        evidence_entries=_before_the_verdict(run),
+        isr_reports=run.isrs,
+        sandbox_report=None,
+        bundle=bundle,
     )
     fallback = _verdict_fallback(bundle, decision, run.judge_codes)
 
@@ -1647,7 +1657,7 @@ def _build(run: _Run, judged: _Judged, built: _Built) -> dict[str, Any]:
         discussion_history=[],
         final_decision=decision,
         overall_confidence=_overall_confidence(
-            assessment, judged=the_judge_stated_the_verdict(fallback)
+            assessment, judged=the_judge_stated_the_verdict(fallback), published=decision
         ),
         judge_assessment=assessment,
         malware_category=getattr(assessment, "malware_category", None),

@@ -105,7 +105,7 @@ def test_n2_running_interval_statistics_read_a_beacon() -> None:
     stats = _Intervals()
     for i in range(6):
         stats.add(100.0 + 30.0 * i)
-    assert stats.beacon() == (6, pytest.approx(30.0))
+    assert stats.beacon() == (6, pytest.approx(30.0), pytest.approx(150.0))
     jitter = _Intervals()
     for at in (0.0, 3.0, 50.0, 52.0, 200.0, 201.0):
         jitter.add(at)
@@ -120,7 +120,7 @@ def test_an_out_of_order_conversation_reads_as_the_sorted_one_does() -> None:
         a.add(t)
     for t in shuffled:
         b.add(t)
-    assert b.beacon() == a.beacon() == (6, pytest.approx(30.0))
+    assert b.beacon() == a.beacon() == (6, pytest.approx(30.0), pytest.approx(150.0))
 
 
 @pytest.mark.parametrize("api", ["NtSetValueKey", "ZwSetValueKey", "zwsetvaluekey"])

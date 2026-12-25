@@ -126,6 +126,34 @@ force, the debate record and the evidence, and states:
 - the **family**, with its own confidence;
 - the **ATT&CK techniques** it publishes.
 
+Each of the three words is a finding, and none is a default:
+
+- **Malware**: the evidence shows malicious behaviour or malicious code of the
+  sample.
+- **Suspicious**: something observed of the sample points to malicious
+  behaviour and is not settled. Content of the sample that could not be read,
+  such as a packed layer or an encrypted payload, is such an observation.
+- **Benign**: the sample was examined and nothing observed of it points to
+  malicious behaviour.
+
+An open point is not a ground for Suspicious. The judge states as a limit, and
+lets it lower the confidence: a check nobody made, a path that was not run, an
+origin nobody confirmed, an oddity that says nothing about behaviour, activity
+the record does not tie to the sample, and an ability or act that the program's
+own function explains and that was not seen to do harm.
+
+A run that produced no evidence and no analyst claim is Suspicious, and the judge
+says so: an empty report is not a clean sample.
+
+Nor is a run Benign that recorded answers of which none read the sample,
+whatever its analysts wrote. Answers that say which file it is, how it is laid
+out, who signed it or what a catalogue or a service holds do not examine it; one
+that reads its code, its text or its behaviour does. So does the answer of a tool
+that declares no kind, whatever its name suggests, and a report a sandbox
+produced. A judge that answers Benign over such a run is asked once. If it keeps
+the word, the run publishes Suspicious with the reason, is marked degraded and
+publishes no confidence.
+
 The verdict is the judge's own words, and the code never derives one from a
 score. When the judge states no verdict it is asked once more. If it still
 states none, the objects of its bundle decide: a malware object reads as

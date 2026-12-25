@@ -75,7 +75,7 @@ _ENDS = (
 _BESIDES = "\nWritten in this answer besides its claims:\n"
 _TECHNIQUES = re.compile(r" \(((?:T\d{4}(?:\.\d{3})?(?: — [^,()]*)?(?:, )?)+)\)$")
 _MARKER = re.compile(
-    r" (?:\((?:the claim cites only tool calls that failed"
+    r" (?:\((?:the claim cites only tool calls that (?:failed(?: or were not made)?|were not made)"
     r"|added by a tool-less retry, round \d+"
     r"|carried forward[: ][^\n]*?)\)"
     rf"|{ROUND_NOTE_PATTERN})$"

@@ -2760,6 +2760,13 @@ class MalwareReport(BaseModel):
     # search that returns its own query. Not sightings; stated in the reason
     # so the report never says no tool saw a value an answer holds.
     tool_queries: dict[str, list[tuple[str, str]]] | None = None
+    # For the ones of them no answer holds: the capture entries that hold the
+    # value only among the names and requests a conversation's packets carried,
+    # the client's own text, which decide nothing (``reporting.asked_names``).
+    # Not sightings; stated as the queries are. Left out of the dump where none.
+    peers_asked: dict[str, list[tuple[str, str]]] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
     misp_attributes: list[dict[str, Any]] | None = None
 
     # --- References ---

@@ -284,6 +284,13 @@ another run of the same sample is a bundle of other ids. The technique
 objects and the producer's identity have one id across every report, and a
 `file` observable keeps the id the standard derives for it.
 
+The bundle holds a `malware` object where the judge wrote one, where the verdict
+is Malware, and where the run states a family; a Benign bundle holds none. A
+Suspicious run with neither an object of the judge's nor a family is exported
+without one: its techniques and indicators are in the bundle, related to no
+malware, and the evidence of each technique is in the report and in
+`/reports/{id}/mitre`.
+
 Every domain object and relationship names the report's TLP level in
 `object_marking_refs`, by the fixed id of its TLP 2.0 marking definition, and
 the bundle carries that definition. An indicator carries

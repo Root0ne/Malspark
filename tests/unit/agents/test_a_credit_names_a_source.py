@@ -155,6 +155,7 @@ def test_the_judge_is_asked_in_its_own_round() -> None:
             evidence_corpus={"x"},
             ledger_ids=["ev_0018"],
             technique_sources={"T1071": ["static"]},
+            sandbox_report=None,
         )
     )
 

@@ -94,6 +94,88 @@ def test_an_address_of_an_overlay_network_is_defanged() -> None:
     assert clean("ask node.i2p.") == "ask node[.]i2p."
 
 
+@pytest.mark.parametrize(
+    ("text", "public"),
+    [
+        (
+            'dotprefix; content:".bad-host.top"; endswith',
+            'dotprefix; content:".bad-host[.]top"; endswith',
+        ),
+        ("content:&quot;.bad-host.top&quot;", "content:&quot;.bad-host[.]top&quot;"),
+        ("content:&#x27;.bad-host.top&#x27;", "content:&#x27;.bad-host[.]top&#x27;"),
+        ("QueryName|endswith: '.a.evil.de'", "QueryName|endswith: '.a[.]evil[.]de'"),
+        ("a certificate for *.evil.de.", "a certificate for *.evil[.]de."),
+        ('content:".a_b.example.com"', 'content:".a_b[.]example[.]com"'),
+        (f'content:".{"a2" * 28}.onion"', f'content:".{"a2" * 28}[.]onion"'),
+        # The quote inside quoted text, written out as text or as another entity.
+        ('content:\\".bad-host.top\\"', 'content:\\".bad-host[.]top\\"'),
+        ("content:\\u0022.bad-host.top\\u0022", "content:\\u0022.bad-host[.]top\\u0022"),
+        ("content:\\x27.bad-host.top\\x27", "content:\\x27.bad-host[.]top\\x27"),
+        ("content:\\042.bad-host.top\\042", "content:\\042.bad-host[.]top\\042"),
+        ("q=%22.bad-host.top%22", "q=%22.bad-host[.]top%22"),
+        ("content:&amp;quot;.bad-host.top", "content:&amp;quot;.bad-host[.]top"),
+        ("content:&#34;.bad-host.top&#34;", "content:&#34;.bad-host[.]top&#34;"),
+        ("content:&#039;.bad-host.top&#039;", "content:&#039;.bad-host[.]top&#039;"),
+        ("content:&#034;.bad-host.top&#034;", "content:&#034;.bad-host[.]top&#034;"),
+        ("&ldquo;.bad-host.top&rdquo;", "&ldquo;.bad-host[.]top&rdquo;"),
+        ("&lsquo;.bad-host.top&rsquo;", "&lsquo;.bad-host[.]top&rsquo;"),
+        ("\u201c.bad-host.top\u201d", "\u201c.bad-host[.]top\u201d"),
+        # What a code span and a cell of a table become in the HTML copies.
+        ("<code>.bad-host.top</code>", "<code>.bad-host[.]top</code>"),
+        ("<td>.bad-host.top</td>", "<td>.bad-host[.]top</td>"),
+        ("<th>.bad-host.top</th>", "<th>.bad-host[.]top</th>"),
+        ("<li>.bad-host.top</li>", "<li>.bad-host[.]top</li>"),
+        ("<strong>.bad-host.top</strong>", "<strong>.bad-host[.]top</strong>"),
+        ("<em>.bad-host.top</em>", "<em>.bad-host[.]top</em>"),
+        ("a cookie with Domain=.bad-host.top", "a cookie with Domain=.bad-host[.]top"),
+    ],
+)
+def test_a_host_behind_a_dot_of_its_own_is_defanged(text: str, public: str) -> None:
+    """So a detection rule and a certificate name a domain with everything below it."""
+    assert clean(text) == public
+    assert clean(public) == public
+
+
+def test_a_json_string_that_is_a_host_behind_its_dot_is_defanged() -> None:
+    """Its quotes are the file's and not part of the text a rule reads."""
+    made = Sanitiser({JOB: "<job>"}).json(
+        {"endswith": ".bad-host.top", "any": [".www.bad-host.top"], ".a.evil.de": ".data.rel.ro"}
+    )
+    assert made == {
+        "endswith": ".bad-host[.]top",
+        "any": [".www[.]bad-host[.]top"],
+        ".a[.]evil[.]de": ".data.rel.ro",
+    }
+
+
+def test_a_run_s_own_host_is_defanged_behind_a_dot_wherever_it_stands() -> None:
+    listed = frozenset({"c2.internal-zone", "evil.de"})
+    assert clean("- .c2.internal-zone\n- .evil.de", listed) == "- .c2[.]internal-zone\n- .evil[.]de"
+    # Inside a longer name it is another host.
+    assert clean("x.c2.internal-zone ..c2.internal-zone", listed) == (
+        "x.c2.internal-zone ..c2.internal-zone"
+    )
+
+
+def test_an_address_of_an_overlay_network_is_defanged_behind_any_dot() -> None:
+    """No style sheet, file or program names anything that ends so."""
+    assert clean("everything below .node.onion, (.a.node.i2p)") == (
+        "everything below .node[.]onion, (.a[.]node[.]i2p)"
+    )
+    assert clean("and so on...node.onion") == "and so on...node[.]onion"
+
+
+def test_a_section_of_a_program_is_no_host() -> None:
+    for text in ("`.data.rel.ro`", '".note.gnu.property"', "<code>.data.rel.ro</code>"):
+        assert clean(text) == text
+    assert clean("x.data.rel.ro data.rel.ro") == "x[.]data[.]rel[.]ro data[.]rel[.]ro"
+
+
+def test_the_selectors_of_a_style_sheet_are_no_hosts() -> None:
+    for text in (".card.name { color: red }", ".row.open,.note.info{margin:0}", "td>.a.name{}"):
+        assert clean(f"<style>\n{text}") == f"<style>\n{text}"
+
+
 def test_an_address_with_escaped_slashes_is_defanged() -> None:
     assert clean('"u": "https:\\/\\/bad-host.top\\/x"') == '"u": "hxxps:\\/\\/bad-host[.]top\\/x"'
     assert clean("https:\\/\\/me:letters@bad-host.top\\/x") == (
@@ -714,6 +796,7 @@ def test_a_value_that_only_begins_like_code_is_redacted() -> None:
 @pytest.mark.parametrize(
     "unit",
     [
+        *('".a', "*.a_b.", '".onion.', "\\x22.a."),
         *("llm.", "llm.a-", 'api_key="', 'api_key=\\"', "A_KEY: ", "tokens: 1"),
         *(
             "api_key=\\x00",
@@ -971,7 +1054,10 @@ PUBLIC_IDS = frozenset(
     }
 )
 
-_NAME = re.compile(r"(?<![\w.\-\[\]])((?:[a-z0-9-]+\.)+([a-z]{2,24}))(?![\w-]|\.\w)", re.IGNORECASE)
+_NAME = re.compile(
+    r"(?:(?<![\w.\-\[\]])|(?<=[\"'`*;]\.))((?:[a-z0-9-]+\.)+([a-z]{2,24}))(?![\w-]|\.\w)",
+    re.IGNORECASE,
+)
 _LIVE_URL = re.compile(r"https?://([^/\s\"'<>\\)]+)", re.IGNORECASE)
 _ADDRESS = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.]*\d)")
 _RUN_TAG = re.compile(r"\b(?:haiku|run|local|hk)[ _-]?\d[\w-]*", re.IGNORECASE)
@@ -1006,6 +1092,7 @@ def live_urls(text: str) -> list[str]:
 def test_the_scan_catches_a_live_host_put_back() -> None:
     for host in ("evil.de", "c.pki.goog", "bad-host.top", "EVIL.COM", "evil.zip"):
         assert live_names(f'"dst": "{host}", text') == [host]
+        assert live_names(f'content:".{host}"; endswith') == [host]
     assert live_urls("GET https://evil.de/x") == ["https://evil.de"]
     assert _ADDRESS.findall("to 203.0.113.9.") == ["203.0.113.9"]
 

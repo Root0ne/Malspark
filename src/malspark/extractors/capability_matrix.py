@@ -55,11 +55,11 @@ from malspark.schemas.evidence import ENTRY_ID_RE, entry_ids_in
 from malspark.schemas.isr_models import (
     ABSENCE_TECHNIQUE_MARKER,
     CAPABILITY_NOTE_JOINER,
-    FAILED_CALLS_MARKER,
     JUDGE_ONLY_TECHNIQUE_MARKER,
     JUDGE_UNCONFIRMED_TECHNIQUE_MARKER,
     beside_note,
     carried_marker,
+    failed_calls_marker,
     judge_and_findings_note,
     judge_dropped_reason,
     judge_kept_note,
@@ -323,9 +323,10 @@ def build_capability_matrix(
                 judge_and_findings_note(on_findings) if on_findings else JUDGE_ONLY_TECHNIQUE_MARKER
             )
         if info.get("failed_only") and all(info["failed_only"]):
-            # Every analyst claim naming it cites only calls that failed.
-            # Published all the same: the analyst decided; the row says so.
-            notes.append(FAILED_CALLS_MARKER)
+            # Every analyst claim naming it cites only calls that failed or
+            # were not made. Published all the same: the analyst decided; the
+            # row says so, and which of the two they were.
+            notes.append(failed_calls_marker(info.get("calls_not_made") or []))
         retried = info.get("retry_unbacked") or []
         if retried and all(r is not None for r in retried):
             # Every analyst claim naming it was added by a tool-less retry and
@@ -855,6 +856,9 @@ def _collect_techniques(
                 # failed: a note on the row, and nothing else.
                 row.setdefault("failed_only", []).append(
                     bool(getattr(claim, "cites_only_failed_calls", False))
+                )
+                row.setdefault("calls_not_made", []).append(
+                    str(getattr(claim, "cited_calls_not_made", "") or "")
                 )
                 # Whether each claim naming it is one a tool-less retry added
                 # that nothing of its analyst's own calls backs, with its

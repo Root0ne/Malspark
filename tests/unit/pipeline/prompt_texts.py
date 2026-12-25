@@ -154,6 +154,7 @@ def judge_prompts() -> dict[str, list[str]]:
             isr_reports=state.debate_isrs(),
             evidence_summary=summarise(state.debate_isrs(), state.asserting_ledger()),
             technique_sources=state.technique_sources(),
+            sandbox_report=None,
         )
     )
     return {"mediation": mediator.sent, "verdict": judge.sent}

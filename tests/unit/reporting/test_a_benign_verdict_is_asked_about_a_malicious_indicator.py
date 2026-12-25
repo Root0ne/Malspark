@@ -198,6 +198,7 @@ def _ask(judge: Any) -> Any:
             evidence_corpus={VENDOR_DOMAIN},
             sample={"sha256": SAMPLE_SHA256},
             ledger_ids=["ev_0001"],
+            sandbox_report=None,
         )
     )
 

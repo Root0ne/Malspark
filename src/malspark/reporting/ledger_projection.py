@@ -215,6 +215,74 @@ def traffic_makers(row: Any) -> list[bool | tuple[str, str] | None]:
     return [traffic_maker(row)]
 
 
+def _names_a_process(row: Any) -> bool:
+    """Whether a traffic record names the process that made it, under any key a reader writes."""
+    if not isinstance(row, dict):
+        return False
+    extra, flows = row.get("extra"), row.get(TRAFFIC_FLOWS_KEY)
+    places = [row, extra, *(flows if isinstance(flows, list) else [])]
+    return any(
+        bool(pid_of(place.get(TRAFFIC_PROCESS_KEY)))
+        or bool(pid_of(place.get(STORED_TRAFFIC_PROCESS_FIELD)))
+        or bool(str(place.get(FLOW_PROCESS_KEY) or "").strip())
+        or isinstance(place.get(SAMPLE_TREE_KEY), bool)
+        for place in places
+        if isinstance(place, dict)
+    )
+
+
+class RowsByMaker(NamedTuple):
+    """How many rows of a network view name a process, and whose each is (:func:`rows_by_maker`)."""
+
+    rows: int
+    tree: int
+    outside: int
+    unlisted: int
+
+    @property
+    def named(self) -> int:
+        return self.tree + self.outside + self.unlisted
+
+
+def rows_by_maker(entry: LedgerEntry) -> RowsByMaker | None:
+    """The rows of one network view by the process they name, by the lineage they state.
+
+    Each row answers as the publish rule reads it (:func:`traffic_makers`): the
+    sample's tree where any flow it carries is, a process the report does not
+    list where one of them is, another lineage's otherwise. ``None`` where that
+    cannot be told: the answer is a part of the view (a page, a shortened or
+    truncated answer, rows the reader did not read), or a row names a process
+    and not whose it is.
+    """
+    from malspark.schemas.sandbox_document import NETWORK_KINDS
+
+    data = entry.structured
+    if (
+        not isinstance(data, dict)
+        or getattr(entry, "truncated", False)
+        or data.get("read_in_part")
+        or _view_paged(entry, data)
+    ):
+        return None
+    rows = tree = outside = unlisted = 0
+    for kind in NETWORK_KINDS:
+        held = data.get(kind)
+        for row in held if isinstance(held, list) else ():
+            rows += 1
+            if not _names_a_process(row):
+                continue
+            answers = traffic_makers(row)
+            if True in answers:
+                tree += 1
+            elif _flows_left_out(row) or None in answers:
+                return None
+            elif any(isinstance(answer, tuple) and answer[0] == "unlisted" for answer in answers):
+                unlisted += 1
+            else:
+                outside += 1
+    return RowsByMaker(rows, tree, outside, unlisted)
+
+
 def _acted_on_words(row: Mapping[str, Any]) -> str:
     """The sandbox's record of the sample's processes acting on the one a row names, as the words
     after its name (``ACTED_ON_KEY``); ``""`` where the row states none."""
@@ -3729,10 +3797,13 @@ def network_from_sandbox_report(
 
 # What the capture line says of a conversation's remote address beside it
 # (:func:`address_flow_facts`): a flow of the sample's process tree reached it,
-# or no flow row of the sandbox's network view holds it. Any other address
-# takes the publish rule's sentence (``stix_renderer.address_flow_reason``).
+# or no flow row of the sandbox's network view holds it, and so which process
+# made it is not recorded (left unsaid where any row of the view names the
+# address and a process with it). Any other address takes the publish rule's
+# sentence (``stix_renderer.address_flow_reason``).
 SAMPLE_TREE_FLOW = "the sandbox attributes a flow to it to the sample's process tree"
-NO_FLOW_ROW = "no flow row of the sandbox's network view holds it"
+NO_FLOW_ROW_HOLDS = "no flow row of the sandbox's network view holds it"
+NO_FLOW_ROW = f"{NO_FLOW_ROW_HOLDS}, so the record does not say which process made this traffic"
 # What follows those words for an address only another task's flows reached,
 # where the capture is one task's.
 OTHER_TASK_FLOW = "; that flow is of another task than the capture"
@@ -3750,7 +3821,8 @@ def address_flow_facts(
     said as the publish rule says its row
     (``stix_renderer.address_flow_words``: the sentence without any list of
     processes, and the whole sentence), or
-    :data:`SAMPLE_TREE_FLOW`; one no flow row holds is :data:`NO_FLOW_ROW`,
+    :data:`SAMPLE_TREE_FLOW`; one no flow row holds is :data:`NO_FLOW_ROW`
+    (first without what follows from it, :data:`NO_FLOW_ROW_HOLDS`),
     whatever a DNS answer or a host list holds. The words are the publish
     rule's, which reads every task's rows. ``task`` is the task the capture is
     of, where its provider said: it adds :data:`OTHER_TASK_FLOW` to the words
@@ -3762,6 +3834,7 @@ def address_flow_facts(
     view.
     """
     from malspark.reporting.renderers.stix_renderer import address_flow_words
+    from malspark.schemas.sandbox_document import NETWORK_KINDS
 
     reads = _payloads(ledger, "sandbox_network")
     views = _ledger_views(reads)
@@ -3783,6 +3856,19 @@ def address_flow_facts(
             for key, row in flows
             if not isinstance(row, dict) or row.get(PROCESS_TASK_KEY) in (None, "", task)
         }
+    # The addresses any row of the view names with a process beside them.
+    made = {
+        address_key(address)
+        for data, _whole in views
+        for kind in NETWORK_KINDS
+        for row in data.get(kind) or []
+        if _names_a_process(row)
+        for address in (
+            *(row.get(key) for key in ("dst", "ip", "address", "src")),
+            request_address(row),
+        )
+        if address
+    }
     network = network_from_ledger([entry for entry, _data in reads], normalised_by=normalised_by)
     rows = {ip.address: ip for ip in (network.ips if network else []) if ip.source == "sandbox"}
 
@@ -3792,7 +3878,7 @@ def address_flow_facts(
             return "", ""
         row = rows.get(key) if key in flowed else None
         if row is None:
-            return NO_FLOW_ROW, NO_FLOW_ROW
+            return NO_FLOW_ROW_HOLDS, NO_FLOW_ROW_HOLDS if key in made else NO_FLOW_ROW
         if row.sample_process_tree is True:
             first, whole = SAMPLE_TREE_FLOW, SAMPLE_TREE_FLOW
         else:

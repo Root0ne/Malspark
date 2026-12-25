@@ -558,6 +558,66 @@ MOVING_KINDS: dict[str, str] = {
     "detonation_request": "answers by the requests and detonations the job already holds",
 }
 
+# The kinds whose answer does not read the sample's code, its text or its
+# behaviour, each with what it says instead. A run that holds answers of these
+# kinds alone has not examined its sample, whatever its analysts wrote
+# (``pipeline.outcome.nothing_read_the_sample``). Every other kind reads the
+# sample, and so does a tool that declares none.
+#
+# Only kinds a declaration states: what the platform's shipped tools declare,
+# what an operator's block does, and what a reputation server's look-ups are
+# read as. A kind the platform reads off a tool's name
+# (``core.program_reading.program_kind``) never says what the tool did not do:
+# a name whose verb opens, checks or lists may well answer with code, so such a
+# tool counts as one that declares nothing. A kind both declared and read off a
+# name (``status``) is in doubt, and a kind in doubt is left out of here.
+UNREAD_KINDS: dict[str, str] = {
+    # Which file it is, how its container is laid out, who signed it.
+    "identity": "says which file it is",
+    "identification": "says which format, compiler or packer the file is of",
+    "signing": "says who signed the file",
+    "format_info": "says how the file's header lays it out",
+    "document_info": "says how the document is laid out",
+    "document_indicators": "says which parts the document has",
+    "archive_listing": "lists the archive's members",
+    "embedded_chunks": "says where the container's chunks lie",
+    "extracted_files": "lists the files the container holds",
+    "resource_listing": "lists the names of the resources",
+    "carve": "says where embedded files lie",
+    "unpack": "writes an unpacked copy of the file",
+    # The step a block names as the one that has its server analyse the program.
+    "analyse_sample": "has the server analyse the program",
+    # What a catalogue or a service holds.
+    "reference": "says what a catalogue holds",
+    "api_catalogue": "says what a catalogue holds of an API",
+    "called_api_catalogue": "says what a catalogue holds of an API",
+    "command_match": "says what a catalogue holds of a command line",
+    **{kind: "says what a reputation service holds" for kind in REPUTATION_KINDS},
+    "reputation_not_asked": "says why no reputation service was asked",
+    "indicator_report": "says what a service holds of an indicator",
+    "indicator_reputation": "says what a service holds of an indicator",
+    # How a server or a submission stands, and what it can do.
+    **{kind: says for kind, says in MOVING_KINDS.items() if kind != "status"},
+    "capabilities": "says which tools the server can run",
+    "sandbox_sections": "says how many items each part of a sandbox report has",
+    # Hands bytes between servers.
+    "sample_delivery": "hands the sample to a server",
+    "reader_delivery": "hands a reading to a server",
+    "artefact_delivery": "hands over an extracted file",
+    "staging_release": "removes a job's staged files",
+    # Works on what the call hands it.
+    "text_iocs": "reads the text the call hands it",
+    "calculator": "works out the expression the call hands it",
+}
+
+# The parts of an unread kind's answer that hold the sample's own text where the
+# call asked for it, by name at the top of the answer. An answer that holds one,
+# not empty, reads the sample; one of such a kind whose text the byte budget
+# took may have held it, and counts as one that did.
+SAMPLE_TEXT_PARTS_OF_KIND: dict[str, tuple[str, ...]] = {
+    "format_info": ("dex_strings",),
+}
+
 # The platform's own request capability, as two core vocabularies meet in it:
 # the reason an analyst gives for an open question
 # (``schemas.isr_models.OpenQuestionReason``), and the declared kind of the
@@ -716,6 +776,16 @@ STEPPED_KINDS: frozenset[str] = frozenset({"transform"})
 RECORD_PARTS_OF_KIND: dict[str, tuple[str, ...]] = {
     "sandbox_signatures": ("indicators",),
     "sandbox_items": ("items.*.indicators",),
+}
+
+# The kinds whose answer lists what a capture's conversations asked their peers
+# for (TLS server names, HTTP requests), and the parts of its facts that do;
+# the text the platform prints from those facts names them too. They are the
+# client's own text and decide nothing of a value (``reporting.asked_names``).
+# Paths as in ``RECORD_PARTS_OF_KIND``; none for a kind that answers text alone.
+ASKED_PARTS_OF_KIND: dict[str, tuple[str, ...]] = {
+    "pcap": ("conversations.*.asked", "conversations.*.asked_not_listed"),
+    "packet_overview": (),
 }
 
 # Which section builder of ``reporting.ledger_report._BUILDERS`` each kind is

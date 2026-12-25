@@ -13,18 +13,26 @@ the second reports Suspicious and says why.
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pytest
 
+from malspark.core.program_reading import program_facts
 from malspark.pipeline.outcome import (
     INCONCLUSIVE_REASON,
+    INCONCLUSIVE_REASONS,
+    UNREAD_BEFORE_THE_VERDICT_REASON,
+    UNREAD_REASON,
     absent_analysis_message,
+    corrected_reasons,
+    nothing_read_the_sample,
     nothing_was_analysed,
     verdict_for_run,
 )
-from malspark.schemas.evidence import build_entry
+from malspark.schemas.evidence import apply_budget, build_entry
 from malspark.schemas.isr_models import AgentISR, ClaimEvidence
+from malspark.schemas.sandbox_document import FIXTURE_KEY, SYNTHETIC_KEY
 
 
 def _isr(claims: int = 1) -> AgentISR:
@@ -55,7 +63,9 @@ def _entry(**over: Any) -> Any:
 
 class TestAnEmptyRunIsNeverBenign:
     def test_no_evidence_and_no_claims_is_inconclusive(self) -> None:
-        decision, reason = verdict_for_run("Benign", evidence_entries=[], isr_reports={})
+        decision, reason = verdict_for_run(
+            "Benign", evidence_entries=[], isr_reports={}, sandbox_report=None
+        )
 
         assert decision == "Suspicious"
         assert reason == INCONCLUSIVE_REASON
@@ -63,21 +73,26 @@ class TestAnEmptyRunIsNeverBenign:
     def test_a_claim_is_enough_to_leave_the_verdict_alone(self) -> None:
         """A judge that examined a claim and found nothing malicious meant it."""
         decision, reason = verdict_for_run(
-            "Benign", evidence_entries=[], isr_reports={"static": _isr()}
+            "Benign", evidence_entries=[], isr_reports={"static": _isr()}, sandbox_report=None
         )
 
         assert (decision, reason) == ("Benign", "")
 
     def test_a_tool_call_is_enough_on_its_own(self) -> None:
         decision, reason = verdict_for_run(
-            "Benign", evidence_entries=[_entry()], isr_reports={"static": _isr(claims=0)}
+            "Benign",
+            evidence_entries=[_entry()],
+            isr_reports={"static": _isr(claims=0)},
+            sandbox_report=None,
         )
 
         assert (decision, reason) == ("Benign", "")
 
     def test_every_other_verdict_passes_through_untouched(self) -> None:
         for verdict in ("Malware", "Suspicious"):
-            assert verdict_for_run(verdict, evidence_entries=[], isr_reports={}) == (verdict, "")
+            assert verdict_for_run(
+                verdict, evidence_entries=[], isr_reports={}, sandbox_report=None
+            ) == (verdict, "")
 
     def test_the_two_signals_are_read_together(self) -> None:
         assert nothing_was_analysed([], {}) is True
@@ -100,7 +115,9 @@ class TestWhatCountsAsAnExamination:
         ids=["the platform's own step", "a failed call", "an answer that says so", "not run"],
     )
     def test_a_benign_over_it_is_inconclusive(self, entry: Any) -> None:
-        decision, reason = verdict_for_run("Benign", evidence_entries=[entry], isr_reports={})
+        decision, reason = verdict_for_run(
+            "Benign", evidence_entries=[entry], isr_reports={}, sandbox_report=None
+        )
 
         assert (decision, reason) == ("Suspicious", INCONCLUSIVE_REASON)
         assert nothing_was_analysed([entry, _entry(entry_id="ev_0002", seq=2)], {}) is False
@@ -123,6 +140,274 @@ class TestWhatCountsAsAnExamination:
 
         assert nothing_was_analysed(failed, {}) is True
         assert nothing_was_analysed(self._served_again(), {}) is False
+
+
+def _of_kind(kind: str, n: int, **over: Any) -> Any:
+    """An answer of a tool that declares ``kind``; ``""`` for one that declares none."""
+    facts = {"v": 1, "kind": kind, **over.pop("facts", {})} if kind else None
+    fields = {
+        "entry_id": f"ev_{n:04d}",
+        "seq": n,
+        "tool": f"tool_{n}",
+        "server": "any",
+        "source": "mcp:any",
+        "output": "an answer",
+    }
+    entry = _entry(**{**fields, **over})
+    entry.facts = facts
+    return entry
+
+
+def _platform_s_own(n: int, tool: str) -> Any:
+    """An answer of a tool the platform serves in process: no server and no source."""
+    return _of_kind("", n, tool=tool, server=None, source=None)
+
+
+IDENTITY = [_of_kind("identity", 1, agent="pipeline", stage="triage_pack")]
+HEADER = [*IDENTITY, _of_kind("format_info", 2)]
+SIGNATURE = [*HEADER, _of_kind("signing", 3)]
+LOOKED_UP = [
+    *SIGNATURE,
+    _of_kind("reference", 4),
+    _of_kind("reputation", 5),
+    _platform_s_own(6, "read_evidence"),
+    _of_kind("calculator", 7),
+]
+UNREAD = {
+    "identity and hashes": IDENTITY,
+    "and the header": HEADER,
+    "and the signature": SIGNATURE,
+    "and look-ups, a stored-evidence read and calculations": LOOKED_UP,
+}
+
+
+class TestWhatReadsTheSample:
+    """Benign says the sample was examined, so something has to have read it."""
+
+    @pytest.mark.parametrize("ledger", UNREAD.values(), ids=UNREAD)
+    def test_which_file_it_is_and_what_others_hold_is_no_reading(self, ledger: list[Any]) -> None:
+        assert nothing_read_the_sample(ledger, sandbox_report=None) is True
+
+    @pytest.mark.parametrize(
+        "step",
+        [
+            _of_kind("strings", 9),
+            _of_kind("signature_rules", 9, agent="pipeline", stage="triage_pack"),
+            _of_kind("decompile", 9),
+            _of_kind("sandbox_processes", 9, source="sandbox", server=None),
+            _of_kind("", 9),
+            _of_kind("utility", 9),
+            _of_kind("text_iocs", 9, facts={"holds_strings": True}),
+        ],
+        ids=[
+            "strings",
+            "rules of the pack",
+            "code",
+            "the sandbox",
+            "an undeclared tool",
+            "a tool whose name says nothing",
+            "a tool that says it holds strings",
+        ],
+    )
+    def test_one_answer_that_reads_it_is_enough(self, step: Any) -> None:
+        assert nothing_read_the_sample([*LOOKED_UP, step], sandbox_report=None) is False
+
+    @pytest.mark.parametrize(
+        "over",
+        [
+            {"ok": False, "error": "the server went away"},
+            {"output": '{"error": "no such file"}'},
+            {"ok": False, "ran": False, "error": "not run: the budget was spent"},
+        ],
+        ids=["failed", "an answer that says so", "not run"],
+    )
+    def test_a_reading_step_with_no_answer_read_nothing(self, over: dict[str, Any]) -> None:
+        assert (
+            nothing_read_the_sample(
+                [*IDENTITY, _of_kind("strings", 9, **over)], sandbox_report=None
+            )
+            is True
+        )
+
+    def test_an_answer_served_again_counts_as_the_entry_that_holds_it(self) -> None:
+        def again(of: str) -> Any:
+            return _of_kind("", 9, output=f"Answered before as {of}.", repeated_of=of)
+
+        failed = _of_kind("strings", 2, output='{"error": "no such file"}')
+
+        assert nothing_read_the_sample([*HEADER, again("ev_0002")], sandbox_report=None) is True
+        assert (
+            nothing_read_the_sample([*IDENTITY, failed, again("ev_0002")], sandbox_report=None)
+            is True
+        )
+        assert (
+            nothing_read_the_sample([_of_kind("strings", 1), again("ev_0001")], sandbox_report=None)
+            is False
+        )
+
+    def test_a_question_to_the_team_is_not_a_reading_of_its_own(self) -> None:
+        asked = _of_kind("", 2, tool="ask_other", server="team", source=None)
+
+        assert nothing_read_the_sample([*IDENTITY, asked], sandbox_report=None) is True
+
+    def test_the_platform_s_own_server_is_read_by_the_kind_it_ships(self) -> None:
+        """An entry of it stored without a kind is no undeclared tool's."""
+        header = _of_kind("", 2, tool="pe_info", server="analysis", source="mcp:analysis")
+
+        assert nothing_read_the_sample([*IDENTITY, header], sandbox_report=None) is True
+
+    @pytest.mark.parametrize(
+        ("name", "arguments"),
+        [
+            ("pseudocode", ["function_name"]),
+            ("strings", []),
+            ("load_function_code", ["address"]),
+            ("load_bytes", ["offset", "length"]),
+            ("hexdump", ["offset", "length"]),
+            ("functions", []),
+            ("callgraph", ["roots"]),
+            ("export_c", ["function"]),
+            ("grep_code", ["pattern"]),
+            ("lookup_funcs", ["queries"]),
+            ("read_section", ["name"]),
+            ("read_segment_bytes", ["name"]),
+            ("dump_segment", ["name"]),
+            ("validate_loop", ["address"]),
+            ("server_disassemble", ["address"]),
+            ("convert_to_c", ["address"]),
+            ("get_import_callers", ["name"]),
+            ("get_export_code", ["name"]),
+        ],
+    )
+    def test_a_program_tool_nobody_declared_reads_it_whatever_its_name(
+        self, name: str, arguments: list[str]
+    ) -> None:
+        listed = {
+            "name": name,
+            "inputSchema": {"properties": {argument: {"type": "string"} for argument in arguments}},
+        }
+        facts = program_facts(listed)
+        assert facts is not None
+        entry = _of_kind("", 9, tool=name)
+        entry.facts = {"v": 1, **facts.model_dump(exclude_defaults=True)}
+
+        assert nothing_read_the_sample([*LOOKED_UP, entry], sandbox_report=None) is False
+
+    @pytest.mark.parametrize(
+        ("answer", "read"),
+        [
+            ({"package": "a.b", "dex_strings": ["a url", "a path"]}, True),
+            ({"package": "a.b", "dex_strings": []}, False),
+            ({"package": "a.b", "dex_strings": "no: the reader is not installed"}, False),
+            ({"package": "a.b"}, False),
+        ],
+        ids=["its strings", "none found", "not read", "not asked for"],
+    )
+    def test_a_header_answer_that_holds_its_text_reads_it(
+        self, answer: dict[str, Any], read: bool
+    ) -> None:
+        entry = _of_kind("format_info", 9, output=json.dumps(answer))
+
+        assert nothing_read_the_sample([*IDENTITY, entry], sandbox_report=None) is not read
+        # A kind with no such part holds none, whatever its answer names.
+        other = _of_kind("identity", 9, output=json.dumps(answer))
+        assert nothing_read_the_sample([*IDENTITY, other], sandbox_report=None) is True
+
+    def test_an_answer_the_budget_blanked_may_have_held_its_text(self) -> None:
+        def blanked(kind: str) -> Any:
+            entry = _of_kind(kind, 9, output=json.dumps({"dex_strings": ["a url"]}))
+            assert apply_budget([entry], 1)[0] == 1
+            return entry
+
+        header, signature = blanked("format_info"), blanked("signing")
+
+        assert nothing_read_the_sample([*IDENTITY, header], sandbox_report=None) is False
+        assert nothing_read_the_sample([*IDENTITY, signature], sandbox_report=None) is True
+
+    @pytest.mark.parametrize(
+        ("report", "read"),
+        [
+            (None, False),
+            ({SYNTHETIC_KEY: True}, False),
+            ({"signatures": []}, True),
+            ({FIXTURE_KEY: True, "signatures": []}, True),
+        ],
+        ids=["no report", "the stand-in", "a sandbox's", "a recorded one"],
+    )
+    def test_an_observed_sandbox_report_is_its_behaviour_read(
+        self, report: dict[str, Any] | None, read: bool
+    ) -> None:
+        """An analyst may be handed it in its prompt, with no entry of it."""
+        assert nothing_read_the_sample(LOOKED_UP, sandbox_report=report) is not read
+        verdict, _reason = verdict_for_run(
+            "Benign",
+            evidence_entries=LOOKED_UP,
+            isr_reports={"static": _isr()},
+            sandbox_report=report,
+        )
+        assert verdict == ("Benign" if read else "Suspicious")
+
+    def test_an_empty_ledger_is_the_empty_run_s_to_tell(self) -> None:
+        assert nothing_read_the_sample([], sandbox_report=None) is False
+
+
+class TestAnUnreadSampleIsNeverBenign:
+    def test_whatever_its_analysts_wrote_down(self) -> None:
+        decision = verdict_for_run(
+            "Benign",
+            evidence_entries=LOOKED_UP,
+            isr_reports={"static": _isr(claims=3)},
+            sandbox_report=None,
+        )
+
+        assert decision == ("Suspicious", UNREAD_REASON)
+        assert UNREAD_REASON.startswith("inconclusive: ")
+
+    def test_the_other_verdicts_pass_through_untouched(self) -> None:
+        for verdict in ("Malware", "Suspicious"):
+            assert verdict_for_run(
+                verdict,
+                evidence_entries=LOOKED_UP,
+                isr_reports={"static": _isr()},
+                sandbox_report=None,
+            ) == (verdict, "")
+
+    def test_a_run_that_did_no_more_than_open_keeps_its_own_reason(self) -> None:
+        assert verdict_for_run(
+            "Benign", evidence_entries=IDENTITY, isr_reports={}, sandbox_report=None
+        ) == (
+            "Suspicious",
+            INCONCLUSIVE_REASON,
+        )
+
+    def test_a_sample_read_after_the_verdict_is_told_so(self) -> None:
+        """The evidence-only static provider answers in the report stage."""
+        late = [*LOOKED_UP, _of_kind("capability_rules", 9, stage="report")]
+
+        assert corrected_reasons([UNREAD_REASON], LOOKED_UP, sandbox_report=None) == [UNREAD_REASON]
+        assert corrected_reasons([UNREAD_REASON], late, sandbox_report=None) == [
+            UNREAD_BEFORE_THE_VERDICT_REASON
+        ]
+        assert {UNREAD_REASON, UNREAD_BEFORE_THE_VERDICT_REASON} <= set(INCONCLUSIVE_REASONS)
+
+    @pytest.mark.parametrize("reason", [UNREAD_REASON, UNREAD_BEFORE_THE_VERDICT_REASON])
+    def test_the_report_and_its_exports_read_it_as_inconclusive(self, reason: str) -> None:
+        from malspark.reporting.builder import MalwareReportBuilder
+        from malspark.reporting.models import FileHashes, MalwareReport, SampleIdentity
+        from malspark.reporting.renderers.markdown import MarkdownRenderer
+
+        report = MalwareReportBuilder.apply_fallback_narrative(
+            MalwareReport(
+                identity=SampleIdentity(hashes=FileHashes(sha256="a" * 64), file_type="pe"),
+                verdict="Suspicious",
+                degraded_mode=True,
+                degradation_reasons=[reason],
+            )
+        )
+
+        rendered = MarkdownRenderer().render(report)
+        assert reason in rendered
+        assert "This analysis is inconclusive" in rendered
 
 
 class TestARunWithNoAnalysisAtAll:
@@ -217,14 +502,18 @@ class TestTheEvidenceTheVerdictStageCouldNotSee:
     def test_a_run_that_did_record_evidence_gets_the_narrower_sentence(self) -> None:
         from malspark.pipeline.outcome import NO_CLAIMS_REASON, corrected_reasons
 
-        corrected = corrected_reasons([INCONCLUSIVE_REASON, "analyst failures: static"], [object()])
+        corrected = corrected_reasons(
+            [INCONCLUSIVE_REASON, "analyst failures: static"], [object()], sandbox_report=None
+        )
 
         assert corrected == [NO_CLAIMS_REASON, "analyst failures: static"]
 
     def test_a_run_with_no_evidence_keeps_the_sentence_it_had(self) -> None:
         from malspark.pipeline.outcome import corrected_reasons
 
-        assert corrected_reasons([INCONCLUSIVE_REASON], []) == [INCONCLUSIVE_REASON]
+        assert corrected_reasons([INCONCLUSIVE_REASON], [], sandbox_report=None) == [
+            INCONCLUSIVE_REASON
+        ]
 
     def test_the_report_reads_either_sentence_as_inconclusive(self) -> None:
         from malspark.pipeline.outcome import NO_CLAIMS_REASON
@@ -567,5 +856,51 @@ class TestWhatTheReaderIsTold:
     def test_the_judge_is_told_that_an_empty_run_is_not_benign(self) -> None:
         from malspark.agents.judge_agent import JUDGE_VERDICT_SYSTEM
 
-        assert "Benign is a finding, not a default" in JUDGE_VERDICT_SYSTEM
-        assert "an empty report is not a clean sample" in JUDGE_VERDICT_SYSTEM
+        assert "Each verdict is a finding, and none is a default" in JUDGE_VERDICT_SYSTEM
+        assert (
+            "say so and return Suspicious: an empty report is not a clean sample"
+            in JUDGE_VERDICT_SYSTEM
+        )
+
+    def test_the_judge_is_told_what_malware_and_benign_rest_on(self) -> None:
+        from malspark.agents.judge_agent import VERDICT_WORDS_RULE
+
+        assert (
+            "Malware: the evidence shows malicious behaviour or malicious code of the sample."
+        ) in VERDICT_WORDS_RULE
+        assert (
+            "Benign: the sample was examined and nothing observed of it points to malicious "
+            "behaviour."
+        ) in VERDICT_WORDS_RULE
+
+    def test_the_judge_is_told_what_suspicious_rests_on(self) -> None:
+        """An open point is a limit; Suspicious names something observed of the sample."""
+        from malspark.agents.judge_agent import JUDGE_VERDICT_SYSTEM, VERDICT_WORDS_RULE
+
+        assert JUDGE_VERDICT_SYSTEM.count(VERDICT_WORDS_RULE) == 1
+        assert (
+            "Suspicious: something observed of the sample points to malicious behaviour and is "
+            "not settled."
+        ) in VERDICT_WORDS_RULE
+        limits = VERDICT_WORDS_RULE.split("An open point is no such observation. ")[1]
+        limits = limits.split("are limits. State them, let them lower your confidence")[0]
+        for open_point in (
+            "A check nobody made",
+            "a path that was not run",
+            "an origin nobody confirmed",
+            "an oddity that says nothing about behaviour",
+            "activity the record does not tie to the sample",
+            "an ability or act that the program's own function explains and that was not seen to "
+            "do harm",
+        ):
+            assert open_point in limits
+        assert "and return Benign where nothing else is left" in VERDICT_WORDS_RULE
+
+    def test_what_could_not_be_read_in_the_sample_is_no_limit(self) -> None:
+        """A packed layer is something observed of the sample, unlike a check nobody made."""
+        from malspark.agents.judge_agent import VERDICT_WORDS_RULE
+
+        assert (
+            "a packed layer or an encrypted payload, is an observation and not a limit"
+            in VERDICT_WORDS_RULE
+        )

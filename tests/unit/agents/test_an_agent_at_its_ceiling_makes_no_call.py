@@ -109,7 +109,7 @@ class TestAJudgeStoppedBeforeItsVerdict:
     @pytest.mark.asyncio
     async def test_the_verdict_is_the_pipeline_s_and_says_why(self) -> None:
         verdict = await JudgeAgent(llm=_Refuses()).give_verdict(  # type: ignore[arg-type]
-            reports={"static": "static findings"}, history=[]
+            reports={"static": "static findings"}, history=[], sandbox_report=None
         )
 
         assert verdict.bundle.x_malspark_fallback_verdict is not None
@@ -132,7 +132,7 @@ class TestAJudgeStoppedBeforeItsVerdict:
         container = _StoppedJudge(EvidenceCounter())
         verdict = asyncio.run(
             JudgeAgent(llm=_Refuses(said)).give_verdict(  # type: ignore[arg-type]
-                reports={"static": "static findings"}, history=[]
+                reports={"static": "static findings"}, history=[], sandbox_report=None
             )
         )
         judge = container.get_judge_agent(role="judge")

@@ -339,7 +339,9 @@ class TestWhatTheRoundDoesWithIt:
     def test_no_shape_costs_the_objects(self, assessment: dict[str, Any]) -> None:
         judge = _judge(_answer(assessment), _answer(_good()))
 
-        verdict = asyncio.run(judge.give_verdict(reports={"static": "it hollows"}, history=[]))
+        verdict = asyncio.run(
+            judge.give_verdict(reports={"static": "it hollows"}, history=[], sandbox_report=None)
+        )
 
         assert verdict.bundle.x_malspark_fallback_verdict is None
         assert len(verdict.bundle.objects) == len(_objects())
@@ -349,7 +351,9 @@ class TestWhatTheRoundDoesWithIt:
         bad = _with(confidence=85, severity="High")
         judge = _judge(_answer(bad), _answer(_good()))
 
-        verdict = asyncio.run(judge.give_verdict(reports={"static": "it hollows"}, history=[]))
+        verdict = asyncio.run(
+            judge.give_verdict(reports={"static": "it hollows"}, history=[], sandbox_report=None)
+        )
 
         assert verdict.retries == 1
         assert verdict.fed_back.get(ASSESSMENT_UNREADABLE_CODE) == 1
@@ -370,7 +374,9 @@ class TestWhatTheRoundDoesWithIt:
     def test_a_refused_leaf_is_asked_once(self, leaves: dict[str, Any], path: str) -> None:
         judge = _judge(_answer(_with(**leaves)), _answer(_good()))
 
-        verdict = asyncio.run(judge.give_verdict(reports={"static": "it hollows"}, history=[]))
+        verdict = asyncio.run(
+            judge.give_verdict(reports={"static": "it hollows"}, history=[], sandbox_report=None)
+        )
 
         assert verdict.retries == 1
         assert verdict.fed_back.get(ASSESSMENT_UNREADABLE_CODE) == 1
@@ -381,7 +387,9 @@ class TestWhatTheRoundDoesWithIt:
         bad = _with(confidence=85)
         judge = _judge(_answer(bad), _answer(bad))
 
-        verdict = asyncio.run(judge.give_verdict(reports={"static": "it hollows"}, history=[]))
+        verdict = asyncio.run(
+            judge.give_verdict(reports={"static": "it hollows"}, history=[], sandbox_report=None)
+        )
 
         assert len(verdict.bundle.objects) == len(_objects())
         assert verdict.bundle.x_malspark_assessment is not None
@@ -393,7 +401,9 @@ class TestWhatTheRoundDoesWithIt:
     def test_a_loose_reading_costs_no_retry(self) -> None:
         judge = _judge(_answer(_with(family="AsyncRAT")))
 
-        verdict = asyncio.run(judge.give_verdict(reports={"static": "it hollows"}, history=[]))
+        verdict = asyncio.run(
+            judge.give_verdict(reports={"static": "it hollows"}, history=[], sandbox_report=None)
+        )
 
         assert verdict.bundle.x_malspark_assessment is not None
         assert verdict.bundle.x_malspark_assessment.family is not None

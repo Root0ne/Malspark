@@ -349,9 +349,11 @@ class TestTheLines:
             ok=False,
             error="not run: no reputation server is enabled (virustotal, threatintel)",
         )
-        # A call the pipeline did not make is not a failure and is not called one.
-        assert render_pack([entry], 0).startswith(
-            "[ev_0001] reputation: not done (not run: no reputation"
+        # A call the pipeline did not make is not a failure and is not called one,
+        # and a lookup nobody made is no sign for or against the sample.
+        assert render_pack([entry], 0) == (
+            "[ev_0001] reputation: not done (not run: no reputation server is enabled "
+            "(virustotal, threatintel)); this says nothing about the sample"
         )
 
     def test_a_reputation_lookup_that_was_made_and_broke_says_failed(self) -> None:
@@ -362,8 +364,7 @@ class TestTheLines:
             error="TimeoutError: the server did not answer",
         )
         line = render_pack([entry], 0)
-        assert line.startswith("[ev_0001] reputation: failed (TimeoutError")
-        assert "not done" not in line
+        assert line == ("[ev_0001] reputation: failed (TimeoutError: the server did not answer)")
 
     def test_a_step_the_budget_stopped_is_not_done_either(self) -> None:
         entry = _entry(
@@ -372,7 +373,9 @@ class TestTheLines:
             ok=False,
             error="not run: the pack's budget of 1200 s was spent before this step",
         )
-        assert render_pack([entry], 0).startswith("[ev_0001] capa: not done (not run:")
+        line = render_pack([entry], 0)
+        assert line.startswith("[ev_0001] capa: not done (not run:")
+        assert "says nothing about the sample" not in line
 
     def test_a_tool_the_renderer_does_not_know_still_gets_its_line(self) -> None:
         entry = _entry("some_new_tool", {"rows": [1, 2]})

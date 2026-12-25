@@ -106,6 +106,7 @@ class TestWhatReachesThePrompt:
             reports=REPORTS,
             history=[],
             evidence_summary="EVIDENCE SUMMARY — T1055: 2 source(s) — static (0.90)",
+            sandbox_report=None,
         )
 
         assert "T1055: 2 source(s)" in _prompt_text(llm)
@@ -121,6 +122,7 @@ class TestWhatReachesThePrompt:
                 "RUN QUALITY — this analysis is degraded because no sandbox report. "
                 "Weigh your confidence accordingly."
             ),
+            sandbox_report=None,
         )
 
         prompt = _prompt_text(llm)
@@ -131,7 +133,7 @@ class TestWhatReachesThePrompt:
     async def test_the_prompt_asks_for_the_verdict_severity_category_and_family(self) -> None:
         judge, llm = _judge(_bundle_json())
 
-        await judge.give_verdict(reports=REPORTS, history=[])
+        await judge.give_verdict(reports=REPORTS, history=[], sandbox_report=None)
 
         prompt = _prompt_text(llm)
         assert "x_malspark_assessment" in prompt
@@ -145,7 +147,7 @@ class TestSeverityIsValidatedNotCorrected:
     async def test_a_rating_outside_the_enum_earns_one_retry(self) -> None:
         judge, llm = _judge(_bundle_json(severity="Catastrophic"), _bundle_json(severity="High"))
 
-        verdict = await judge.give_verdict(reports=REPORTS, history=[])
+        verdict = await judge.give_verdict(reports=REPORTS, history=[], sandbox_report=None)
 
         assert verdict.retries == 1
         assert verdict.violations == []
@@ -157,7 +159,7 @@ class TestSeverityIsValidatedNotCorrected:
     async def test_the_feedback_names_the_allowed_ratings(self) -> None:
         judge, llm = _judge(_bundle_json(severity="Catastrophic"), _bundle_json())
 
-        await judge.give_verdict(reports=REPORTS, history=[])
+        await judge.give_verdict(reports=REPORTS, history=[], sandbox_report=None)
 
         feedback = str(llm.calls[1][-1].content)
         assert feedback.startswith(FEEDBACK_PREAMBLE)
@@ -168,7 +170,7 @@ class TestSeverityIsValidatedNotCorrected:
     async def test_a_valid_rating_costs_no_retry(self) -> None:
         judge, llm = _judge(_bundle_json(severity="Medium"))
 
-        verdict = await judge.give_verdict(reports=REPORTS, history=[])
+        verdict = await judge.give_verdict(reports=REPORTS, history=[], sandbox_report=None)
 
         assert (verdict.retries, len(llm.calls)) == (0, 1)
 
@@ -182,7 +184,7 @@ class TestUngroundedIndicators:
         )
 
         verdict = await judge.give_verdict(
-            reports=REPORTS, history=[], evidence_corpus={"real.example"}
+            reports=REPORTS, history=[], evidence_corpus={"real.example"}, sandbox_report=None
         )
 
         assert verdict.retries == 1
@@ -197,7 +199,7 @@ class TestUngroundedIndicators:
         judge, _llm = _judge(stubborn, stubborn)
 
         verdict = await judge.give_verdict(
-            reports=REPORTS, history=[], evidence_corpus={"real.example"}
+            reports=REPORTS, history=[], evidence_corpus={"real.example"}, sandbox_report=None
         )
 
         # Dropped, because a STIX consumer has no way to read a caveat...
@@ -224,7 +226,7 @@ class TestUngroundedIndicators:
         stubborn = _bundle_json(indicators=["anything.example"])
         judge, llm = _judge(stubborn, stubborn)
 
-        verdict = await judge.give_verdict(reports=REPORTS, history=[])
+        verdict = await judge.give_verdict(reports=REPORTS, history=[], sandbox_report=None)
 
         assert (verdict.retries, len(llm.calls)) == (1, 2)
         assert [v.code for v in verdict.violations] == ["stix.ungrounded_indicator"]
@@ -242,7 +244,7 @@ class TestFamilyAttribution:
         naked = _bundle_json(family={"name": "AsyncRAT", "confidence": 0.6})
         judge, _llm = _judge(naked, naked)
 
-        verdict = await judge.give_verdict(reports=REPORTS, history=[])
+        verdict = await judge.give_verdict(reports=REPORTS, history=[], sandbox_report=None)
 
         assert [v.code for v in verdict.violations] == ["attribution.ungrounded_family"]
         assert verdict.bundle.x_malspark_assessment is not None
@@ -253,7 +255,7 @@ class TestFamilyAttribution:
     async def test_a_family_that_cites_evidence_passes(self) -> None:
         judge, _llm = _judge(_bundle_json(family={"name": "AsyncRAT", "evidence_ids": ["ev_0004"]}))
 
-        verdict = await judge.give_verdict(reports=REPORTS, history=[])
+        verdict = await judge.give_verdict(reports=REPORTS, history=[], sandbox_report=None)
 
         assert verdict.violations == []
 
@@ -277,6 +279,7 @@ class TestTheAnswerStillDegradesGracefully:
                     claims=[ClaimEvidence(claim="c", evidence_ref="e", confidence=0.5)],
                 )
             },
+            sandbox_report=None,
         )
 
         assert verdict.bundle.objects
@@ -306,7 +309,7 @@ class TestUnknownTechniqueIds:
             _bundle_json(attack_patterns=[_attack_pattern("T1055")]),
         )
 
-        verdict = await judge.give_verdict(reports=REPORTS, history=[])
+        verdict = await judge.give_verdict(reports=REPORTS, history=[], sandbox_report=None)
 
         assert verdict.retries == 1
         assert verdict.violations == []
@@ -318,7 +321,7 @@ class TestUnknownTechniqueIds:
     async def test_a_real_id_costs_no_retry(self) -> None:
         judge, llm = _judge(_bundle_json(attack_patterns=[_attack_pattern("T1055")]))
 
-        verdict = await judge.give_verdict(reports=REPORTS, history=[])
+        verdict = await judge.give_verdict(reports=REPORTS, history=[], sandbox_report=None)
 
         assert (verdict.retries, len(llm.calls)) == (0, 1)
 
@@ -331,7 +334,7 @@ class TestUnknownTechniqueIds:
         )
         judge, llm = _judge(answer, answer)
 
-        verdict = await judge.give_verdict(reports=REPORTS, history=[])
+        verdict = await judge.give_verdict(reports=REPORTS, history=[], sandbox_report=None)
 
         assert [v.code for v in verdict.violations] == ["attck.missing_id"]
         assert (verdict.retries, len(llm.calls)) == (1, 2)
@@ -343,7 +346,7 @@ class TestUnknownTechniqueIds:
         stubborn = _bundle_json(attack_patterns=[_attack_pattern("T7777")])
         judge, _llm = _judge(stubborn, stubborn)
 
-        verdict = await judge.give_verdict(reports=REPORTS, history=[])
+        verdict = await judge.give_verdict(reports=REPORTS, history=[], sandbox_report=None)
 
         assert [v.code for v in verdict.violations] == ["stix.unknown_technique"]
         assert any(getattr(o, "type", "") == "attack-pattern" for o in verdict.bundle.objects)
@@ -359,7 +362,7 @@ class TestAnAnswerThatIsNotABundle:
     async def test_garbage_is_asked_again_and_the_second_answer_is_kept(self) -> None:
         judge, llm = _judge("<tool_call>begin_of_header>", _bundle_json(severity="High"))
 
-        verdict = await judge.give_verdict(reports=REPORTS, history=[])
+        verdict = await judge.give_verdict(reports=REPORTS, history=[], sandbox_report=None)
 
         assert verdict.retries == 1
         assert verdict.violations == []
@@ -371,7 +374,7 @@ class TestAnAnswerThatIsNotABundle:
     async def test_the_feedback_asks_for_the_bundle_alone(self) -> None:
         judge, llm = _judge("<tool_call>begin_of_header>", _bundle_json())
 
-        await judge.give_verdict(reports=REPORTS, history=[])
+        await judge.give_verdict(reports=REPORTS, history=[], sandbox_report=None)
 
         feedback = str(llm.calls[1][-1].content)
         assert "verdict.not_json" in feedback
@@ -381,7 +384,7 @@ class TestAnAnswerThatIsNotABundle:
     async def test_garbage_twice_falls_back_and_says_so(self) -> None:
         judge, llm = _judge("<tool_call>begin_of_header>", "still not a bundle")
 
-        verdict = await judge.give_verdict(reports=REPORTS, history=[])
+        verdict = await judge.give_verdict(reports=REPORTS, history=[], sandbox_report=None)
 
         assert verdict.retries == 1
         assert len(llm.calls) == 2
@@ -415,7 +418,7 @@ class TestAnAnswerThatIsNotABundle:
 
         llm.ainvoke = _first_then_queue  # type: ignore[method-assign]
 
-        verdict = await judge.give_verdict(reports=REPORTS, history=[])
+        verdict = await judge.give_verdict(reports=REPORTS, history=[], sandbox_report=None)
 
         assert verdict.retries == 1
         assert verdict.violations == []
@@ -425,7 +428,7 @@ class TestAnAnswerThatIsNotABundle:
         from malspark.pipeline.validation import validation_metrics
 
         judge, _llm = _judge("not json", "not json either")
-        verdict = await judge.give_verdict(reports=REPORTS, history=[])
+        verdict = await judge.give_verdict(reports=REPORTS, history=[], sandbox_report=None)
 
         metrics = validation_metrics(verdict.retries, [("judge", v) for v in verdict.violations])
 
@@ -456,7 +459,7 @@ class TestAJudgeThatNeverAnswered:
         monkeypatch.setattr(module, "run_on_agent_loop", _timeout)
 
         judge, llm = _judge()
-        verdict = await judge.give_verdict(reports=REPORTS, history=[])
+        verdict = await judge.give_verdict(reports=REPORTS, history=[], sandbox_report=None)
 
         assert [v.code for v in verdict.violations] == [VERDICT_TIMEOUT_CODE]
         assert verdict.violations[0].message == VERDICT_TIMEOUT_REASON
@@ -474,7 +477,7 @@ class TestAJudgeThatNeverAnswered:
         monkeypatch.setattr(module, "run_on_agent_loop", _timeout)
 
         judge, _llm = _judge()
-        verdict = await judge.give_verdict(reports=REPORTS, history=[])
+        verdict = await judge.give_verdict(reports=REPORTS, history=[], sandbox_report=None)
 
         metrics = validation_metrics(
             verdict.retries, [("judge", v) for v in verdict.violations], verdict.fed_back

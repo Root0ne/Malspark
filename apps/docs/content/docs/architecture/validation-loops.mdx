@@ -93,7 +93,12 @@ Two producers use it:
   signature is the usual one) and `verdict.unsupported_malware` for the entries
   that establish Malware (a reputation entry, a rule hit); either way the
   alternative offered is Suspicious with an inconclusive rationale, the judge
-  is asked once, and the second answer is kept as given. Every entry id the
+  is asked once, and the second answer is kept as given. Where the run
+  holds answers, none of them read the sample's code, text or behaviour
+  (`pipeline.outcome.nothing_read_the_sample`, by the tools' declared kinds) and
+  no sandbox produced a report, `verdict.unsupported_benign` is asked however many claims there are and
+  whatever the bundle cites, and a Benign the judge keeps is published as the
+  inconclusive verdict with its own reason and no confidence. Every entry id the
   verdict names, in its assessment or any object, has to be one the job
   issued: an id past the count of the job's evidence counter, read when the
   bundle is checked as an analyst's answer reads it, is
@@ -570,8 +575,8 @@ Five rules follow from the statement:
   contradiction was raised and kept. The mirror — a Malware verdict beside an
   indicator typed `benign` — is not a contradiction and is not asked about: an
   indicator is a claim about the value it names, and a malicious sample may
-  touch something harmless. A summary
-  note then has no malware object to be about, so it refers to the indicator
+  touch something harmless. In a bundle with no malware object the summary
+  note has none to be about, so it refers to the indicator
   carrying the sample's own digests, which every verdict publishes; a
   bundle holding nothing the note could truthfully refer to emits no note, and
   the summary stays in the report where a reader reads it. STIX requires a
@@ -651,11 +656,24 @@ what the judge keeps is published as written. When the run states a family (the
 judge's, else the sandbox's; "Unknown", "none", "n/a" or empty is none) and
 no malware object is named for it, the export adds the family's object
 (`is_family: true`, the family's ledger ids) and relates the judge's object to
-it as `variant-of`; the platform's own object, minted when the judge wrote
-none, says `is_family: true` when it is named for the family.
+it as `variant-of`.
+
+The export writes a malware object of the platform's own only where the run
+states malware (`stix_renderer.mints_malware_object`): the judge wrote none and
+the verdict is Malware, or the run states a family under a verdict that is not
+Benign. It says `is_family: true` when it is named for the family, and else
+carries the category as its name; a category stated as none is neither its name
+nor one of its `malware_types`. A Suspicious run whose judge wrote no malware
+object and named no family, a run stopped before its verdict included, is
+exported without one: its techniques, indicators and note are published, no
+`uses` or `indicates` edge is added, and what those edges would carry of a
+technique (its ledger entries, its support note, the detonations it was
+observed in, that the judge did not confirm it) stands in the report, its
+evidence in `/reports/{id}/mitre` as well, and not in the bundle.
 
 A judge malware object the export declines for a property the standard
-requires does not take the judge's relationships with it. The platform's own
+requires does not take the judge's relationships with it. Under any verdict but
+Benign the platform's own
 sample object stands in for it, and every relationship that named it moves
 onto that object unchanged — confidence, basis and credits as the judge wrote
 them — so the technique the judge numbered is used by the export's malware
@@ -680,7 +698,7 @@ specific" is the judge's word that the value does not indicate the malware,
 and is not upgraded); one typed `benign`, which says it indicates no malware;
 and the sample's similarity digests ("Files like the sample": imphash, ssdeep,
 TLSH, `stix_renderer.sample_similarity_pattern`), which match files that are
-not the sample. A Benign export has no malware object and no such edge; the
+not the sample. An export with no malware object has no such edge; the
 judge's own bundle is never edited.
 
 The export names its producer in STIX's own vocabulary: one `identity` for this
