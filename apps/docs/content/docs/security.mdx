@@ -352,6 +352,12 @@ itself (`LANGSMITH_TRACING`, `LANGCHAIN_TRACING_V2` and their kin) is warned
 about at each job with the setting off, and the Disclosure block reads the
 effective state, so it says tracing is on.
 
+Leave tracing off while untrusted samples are analysed. While it is on, the
+tracing library writes prompts and tool answers, the sample's own strings among
+them, as JSON inside the worker, with a package (`orjson`) that has open
+advisories and no fixed release. With tracing off nothing of an analysis reaches
+that package.
+
 ## Provider plugins
 
 An installed package can add an LLM, static, sandbox or memory provider through

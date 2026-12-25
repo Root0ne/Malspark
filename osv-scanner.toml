@@ -9,3 +9,35 @@ reason = """diskcache 5.6.3 has no fixed release. It reaches Malspark only throu
 pysigma, which keeps its cache in a directory owned by the service user. Exploiting \
 the unsafe pickle load needs write access to that directory, which already means \
 code execution as that user. Revisit when diskcache or pysigma ships a fix."""
+
+[[IgnoredVulns]]
+id = "CVE-2026-120506"
+ignoreUntil = 2027-02-06
+reason = """orjson has no fixed release (3.13.0, the newest, is affected too). Malspark \
+does not import it. langsmith serialises with it only while tracing is on, which is off \
+by default; langgraph-sdk uses it only as a client of a LangGraph server, which Malspark \
+never is; FastAPI offers a response class with it that no route returns. The security \
+page says to leave tracing off while untrusted samples are analysed. Revisit when orjson \
+ships a fix."""
+
+[[IgnoredVulns]]
+id = "CVE-2026-111186"
+ignoreUntil = 2027-02-06
+reason = "orjson, as CVE-2026-120506."
+
+[[IgnoredVulns]]
+id = "CVE-2026-111182"
+ignoreUntil = 2027-02-06
+reason = "orjson, as CVE-2026-120506."
+
+[[IgnoredVulns]]
+id = "CVE-2026-111189"
+ignoreUntil = 2027-02-06
+reason = "orjson, as CVE-2026-120506."
+
+[[IgnoredVulns]]
+id = "CVE-2026-137940"
+ignoreUntil = 2027-02-06
+reason = """pillow 13.0.0 is the newest release and has no fix. The fault is in \
+ImageMath, which neither Malspark nor a package that brings pillow here (fastembed, \
+weasyprint, cairosvg) calls. Revisit when pillow ships a fix."""
