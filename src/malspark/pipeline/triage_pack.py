@@ -200,7 +200,7 @@ from malspark.schemas.evidence import (
 )
 from malspark.schemas.sandbox_document import LINEAGE_KEY
 from malspark.schemas.sandbox_document import place as report_place
-from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY, staged_words
+from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY, dumped_from_memory, staged_words
 from malspark.tools import (
     artefact_index,
     crypto_constants,
@@ -5240,7 +5240,14 @@ def _sandbox_signatures(data: dict[str, Any]) -> str:
 
 def _sandbox_dropped(data: dict[str, Any]) -> str:
     rows = data.get("dropped") or data.get("files") or []
-    return f"{data.get('total', len(rows))} files"
+    total = data.get("total", len(rows))
+    regions = data.get("memory_regions")
+    if not isinstance(regions, int):
+        # An answer that states no count is counted by the rows it lists.
+        regions = sum(isinstance(row, dict) and dumped_from_memory(row) for row in rows)
+    if not regions or not isinstance(total, int):
+        return f"{total} files"
+    return f"{total - regions} files and {regions} memory regions"
 
 
 def _sandbox_channels(data: dict[str, Any]) -> str:

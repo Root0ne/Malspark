@@ -731,6 +731,7 @@
         "pids": [
           "20768"
         ],
+        "sample_process_tree": true,
         "sha256": "710cc40bf10d7a602e604243b9d22b00e443bac3ff2e6f767ef56258f92fed30",
         "size": 207872,
         "type": "data"
@@ -745,6 +746,7 @@
         "pids": [
           "20768"
         ],
+        "sample_process_tree": true,
         "sha256": "89c0cd49fdc8f5124771326e0f47c776c06340db7579761dea88a30b10a630c8",
         "size": 11000,
         "type": "data"

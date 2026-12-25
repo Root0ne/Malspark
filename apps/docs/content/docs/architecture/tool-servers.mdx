@@ -56,7 +56,7 @@ The `dynamic` analyst's tools are the exception: its sandbox report is already
 in the worker's memory, so `ToolRef(kind="sandbox")` resolves to in-process
 tools over that report (`src/malspark/providers/sandbox_tools.py`) with no
 transport to open — the process tree, the network activity, the sandbox's own
-signatures, the files written, the registry keys touched, the API-call
+signatures, the files and memory regions it dumped, the registry keys touched, the API-call
 histogram, the mutexes held, the services and scheduled tasks arranged, the
 platform channels, and a bounded reader for any section the rest do not model.
 Each of them takes an optional `detonation` argument: empty (or `d1`) reads the

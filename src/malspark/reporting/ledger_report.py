@@ -1253,28 +1253,58 @@ SIGNATURE_PROCESSES_COLUMN = "Processes"
 
 
 def _sandbox_dropped(acc: _Sections, entry: LedgerEntry, data: dict[str, Any]) -> None:
-    rows = data.get("dropped")
-    if not isinstance(rows, list) or not rows:
+    from malspark.schemas.sandbox_report import dumped_from_memory, side_words
+
+    listed = data.get("dropped")
+    if not isinstance(listed, list) or not listed:
         return
-    table = acc.get(
-        "sandbox_dropped_files",
-        "Files written",
-        "table",
-        columns=["Name", "Path", "Size", "SHA-256"],
-    )
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        acc.add_row(
-            table,
-            [
-                _text(row.get("name")),
-                _text(row.get("path")),
-                _text(row.get("size")),
-                _text(row.get("sha256")),
-            ],
+    rows = [row for row in listed if isinstance(row, dict)]
+    regions = [row for row in rows if dumped_from_memory(row)]
+    if len(regions) < len(listed):
+        table = acc.get(
+            "sandbox_dropped_files",
+            "Files written",
+            "table",
+            columns=["Name", "Path", "Size", "SHA-256"],
         )
-    acc.credit(table, entry)
+        files = [row for row in rows if not dumped_from_memory(row)]
+        if any(side_words(row) for row in files):
+            # Whose each file is, once any file of the run says so.
+            acc.add_column(table, DROPPED_PROCESS_COLUMN)
+        for row in files:
+            cells = {
+                "Name": _text(row.get("name")),
+                "Path": _text(row.get("path")),
+                "Size": _text(row.get("size")),
+                "SHA-256": _text(row.get("sha256")),
+                DROPPED_PROCESS_COLUMN: _process_and_side(row),
+            }
+            acc.add_row(table, [cells.get(column, "-") for column in table.columns])
+        acc.credit(table, entry)
+    if regions:
+        table = acc.get(
+            "sandbox_memory_regions",
+            "Memory regions dumped",
+            "table",
+            columns=["Name", "Size", "Dumped from process"],
+        )
+        for row in regions:
+            acc.add_row(
+                table, [_text(row.get("name")), _text(row.get("size")), _process_and_side(row)]
+            )
+        acc.credit(table, entry)
+
+
+# The column the table of written files names each file's process and its side under.
+DROPPED_PROCESS_COLUMN = "Process"
+
+
+def _process_and_side(row: dict[str, Any]) -> str:
+    """The process a dropped-files row names, with its side where the row states it."""
+    from malspark.schemas.sandbox_report import side_words
+
+    named, side = _text(row.get("pids")), side_words(row)
+    return (f"{named} ({side})" if side else named) or "-"
 
 
 def _sandbox_registry(acc: _Sections, entry: LedgerEntry, data: dict[str, Any]) -> None:

@@ -2164,6 +2164,7 @@
         "pids": [
           "4552"
         ],
+        "sample_process_tree": true,
         "sha256": "10c911f3b846cff1892710f7c774ab749be08411e9d5d518c7048cbabd482c7f",
         "size": 31462,
         "type": "Composite Document File V2 Document, Cannot read section info"
@@ -2178,6 +2179,7 @@
         "pids": [
           "1192"
         ],
+        "sample_process_tree": true,
         "sha256": "292dc1144bdfb7e72d9995890378c0fe211091c2edac287a7afc000eeba5ad3f",
         "size": 31462,
         "type": "Composite Document File V2 Document, Cannot read section info"

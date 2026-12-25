@@ -603,6 +603,12 @@ class Reading:
     # such field of its own, and the generic fields are read
     # (:data:`DROPPED_WRITER_FIELDS`).
     dropped_writer_fields: tuple[str, ...] = ()
+    # The field and value a row of the dropped files' list states where it is
+    # a dumped memory region and no file, as the reader's source writes it;
+    # empty where the source's list holds files alone or its rows are not
+    # declared, and a row is a region only where it plainly is one
+    # (:func:`is_memory_region`).
+    dropped_region_marks: tuple[tuple[str, str], ...] = ()
     # Where a signature row states its indicators, as the reader's source
     # declares them (``schemas.signature_indicators``); ``None`` where the
     # source states none.
@@ -931,11 +937,13 @@ def _unbracketed(host: str) -> str:
     return host
 
 
-# The key a flow's row, a process's and a signature indicator's process state
-# their attribution under: ``True`` when the process (for a flow, the one that
-# made it) is the sample's or one it started, ``False`` when the report lists
-# that process and it is neither, and absent when the report does not say. A
-# platform fact, so it is right or it is not there.
+# The key a flow's row, a process's, a signature's, a signature indicator's
+# process and a dropped-files row state their attribution under: ``True`` when
+# the process (for a flow, the one that made it; for a dropped file, its
+# writer; for a memory region, the one it was dumped from) is the sample's or
+# one it started, ``False`` when the report lists that process and it is
+# neither, and absent when the report does not say. A platform fact, so it is
+# right or it is not there.
 SAMPLE_TREE_KEY = "sample_process_tree"
 # The image of the process outside the sample's tree that made a flow, on
 # the flow's row: which process reached the address, as the report names it.
@@ -1638,6 +1646,8 @@ def written_during_the_run(document: Any, reading: Reading | None) -> list[str] 
         held = held or reading is not None or bool(rows)
         for row in rows:
             if isinstance(row, Mapping):
+                if is_memory_region(row, reading):
+                    continue
                 out.extend(_dropped_paths(row))
                 out.extend(str(row[f]) for f in guest if isinstance(row.get(f), str) and row[f])
             elif isinstance(row, str) and row.strip():
@@ -2212,6 +2222,81 @@ def dropped_writer(row: Mapping[str, Any], reading: Reading | None) -> tuple[lis
     if not pids:
         return ([guest] if guest else []), ""
     return pids, (guest if guest not in pids else "")
+
+
+# What a row of the dropped files' list that is a dumped memory region states
+# under ``operation``, in the view's answer and in the report: the process it
+# names is the one whose memory was dumped, never a writer. A row that states
+# none is a written file.
+MEMORY_DUMP = "memory dump"
+# How a row says it is a region where no reader declares how its source does:
+# its kind, or a memory address or length on a row with neither path nor digest.
+REGION_KIND = "region"
+_REGION_FIELDS: tuple[str, ...] = ("addr", "address", "base_address", "length", "region_size")
+_DIGEST_FIELDS: tuple[str, ...] = ("sha256", "sha1", "md5", "sha512")
+_PATH_FIELDS: tuple[str, ...] = ("path", "filepath", "guest_paths")
+_WHOLE_PATH_RE = re.compile(r"[A-Za-z]:[\\/]|[\\/%]")
+
+
+def is_memory_region(row: Mapping[str, Any], reading: Reading | None) -> bool:
+    """Whether a row of the dropped files' list is a dumped memory region, no written file.
+
+    What the row's reader declares its source writes on one decides
+    (``Reading.dropped_region_marks``). Any other row is a region only where
+    it plainly is: it states neither a path nor a digest, and calls itself a
+    region or states a memory address or length.
+    """
+    declared = reading.dropped_region_marks if reading is not None else ()
+    if any(row.get(field) == value for field, value in declared):
+        return True
+    if any(row.get(key) for key in (*_DIGEST_FIELDS, *_PATH_FIELDS)):
+        return False
+    if _WHOLE_PATH_RE.match(str(row.get("name") or "")):
+        return False
+    return row.get("kind") == REGION_KIND or any(
+        row.get(key) not in (None, "") for key in _REGION_FIELDS
+    )
+
+
+def dumped_from_memory(row: Mapping[str, Any]) -> bool:
+    """Whether a row of the dropped-files view's answer is a memory region.
+
+    By what the view states (:data:`MEMORY_DUMP`); an answer stored before the
+    view stated it is read by what its row says of itself.
+    """
+    return row.get("operation") == MEMORY_DUMP or is_memory_region(row, None)
+
+
+def side_of_processes(trees: ProcessTrees, pids: Iterable[str], task: str = "") -> bool | None:
+    """Whether a record's processes are the sample's (:data:`SAMPLE_TREE_KEY`), ``None``: not said.
+
+    ``True`` where one of them is in the sample's tree, ``False`` where every
+    one is listed outside it in a task whose listing names a process of the
+    sample, ``None`` for anything the report does not settle.
+    """
+    named = list(pids)
+    places = [trees.place(pid, task or None) for pid in named]
+    if any(place not in (WRITER_IN_TREE, WRITER_OUTSIDE) for place in places):
+        return None
+    if WRITER_IN_TREE in places:
+        return True
+    tasks = {key.task for pid in named for key in trees.identities.keys(pid, task or None)}
+    if not tasks or not all(trees.by_task[one].reached for one in tasks):
+        return None
+    return False
+
+
+# How published text names the side a row states under :data:`SAMPLE_TREE_KEY`.
+SIDE_WORDS = {
+    True: "in the sample's process tree",
+    False: "outside the sample's process tree",
+}
+
+
+def side_words(row: Mapping[str, Any]) -> str:
+    """The words of the side ``row`` states for its process, ``""`` where it states none."""
+    side = row.get(SAMPLE_TREE_KEY)
+    return SIDE_WORDS[side] if isinstance(side, bool) else ""
 
 
 # What becomes of a written file the sample wrote that a member's facts touch
@@ -3384,7 +3469,8 @@ def triage_overview_to_sandbox_report(
             SandboxSignatureRow(
                 name=str(s.get("name") or ""),
                 description=str(s.get("desc") or s.get("name") or ""),
-                severity=_int(s.get("score")),
+                # The vendor's scale starts at 1: no score, or 0, is no severity.
+                severity=_int(s.get("score")) or None,
                 marks=_marks(s.get("indicators")),
                 ttp_tags=_as_str_list(s.get("ttp")),
                 pids=_triage_indicator_pids(s.get("indicators")),

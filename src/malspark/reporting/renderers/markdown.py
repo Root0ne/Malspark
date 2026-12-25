@@ -1355,6 +1355,7 @@ class MarkdownRenderer:
                             part
                             for part in (
                                 "dropped (sandbox)",
+                                dropped_by(op),
                                 _observed_cell(op.get("observed_in"), ctx),
                             )
                             if part
@@ -3808,12 +3809,14 @@ def _objects(count: int) -> str:
 
 def _sandbox_held(report: MalwareReport) -> list[str]:
     """What the report holds from a sandbox, as counts of its rows: the sandbox report's
-    processes, signatures, the rows of its dropped-files list and of its mutex list, any other
-    file-operation row and its registry rows, and the network rows the sandbox is the source
-    of. Each is counted as held, whichever process it names (T-780), and the rows of
-    ``file_operations`` by the list each was read from (``operation`` ``write`` or ``mutex``,
-    ``ledger_projection``): a row of the dropped-files list is no file operation the record
-    shows."""
+    processes, signatures, the rows of its dropped-files list (a memory region apart from a
+    file) and of its mutex list, any other file-operation row and its registry rows, and the
+    network rows the sandbox is the source of. Each is counted as held, whichever process it
+    names (T-780), and the rows of ``file_operations`` by what the projection recorded each
+    as (``operation`` ``write``, ``memory dump`` or ``mutex``, ``ledger_projection``): a row
+    of the dropped-files list is no file operation the record shows."""
+    from malspark.schemas.sandbox_report import MEMORY_DUMP
+
     out: list[str] = []
     dyn = report.dynamic
     if dyn is not None:
@@ -3829,13 +3832,15 @@ def _sandbox_held(report: MalwareReport) -> list[str]:
             )
 
         dropped, mutexes = operations("write"), operations("mutex")
+        regions = operations(MEMORY_DUMP)
         counted = (
             (processes(dyn.process_tree), "process", "processes"),
             (len(printed_signatures(dyn.sandbox_signatures)), "signature", "signatures"),
             (dropped, "row of its dropped-files list", "rows of its dropped-files list"),
+            (regions, "memory region it dumped", "memory regions it dumped"),
             (mutexes, "mutex name", "mutex names"),
             (
-                len(dyn.file_operations) - dropped - mutexes,
+                len(dyn.file_operations) - dropped - regions - mutexes,
                 "file-operation row",
                 "file-operation rows",
             ),
@@ -8782,6 +8787,14 @@ def _dropped_item(op: Mapping[str, Any]) -> str:
     """
     held = {k: v for k, v in op.items() if k != "path"} if op.get("name") else dict(op)
     return json.dumps(held, sort_keys=True, default=str)
+
+
+def dropped_by(op: Mapping[str, Any]) -> str:
+    """The side of the process that wrote a dropped file, ``""`` where the row states none."""
+    from malspark.schemas.sandbox_report import side_words
+
+    side = side_words(op)
+    return f"by a process {side}" if side else ""
 
 
 def dropped_files_left_out(dropped: Sequence[Mapping[str, Any]], shown: int) -> int:

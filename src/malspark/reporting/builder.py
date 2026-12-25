@@ -70,6 +70,7 @@ from malspark.reporting.technique_evidence import (
     technique_sandbox_items,
 )
 from malspark.schemas.judgement import SEVERITY_RATINGS
+from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY, side_words
 from malspark.tools.strings import URL_MAY_END_EARLIER
 
 if TYPE_CHECKING:
@@ -1160,7 +1161,9 @@ def _build_consolidated_iocs(
                 "path",
                 written_path,
                 "sandbox",
-                "written by the sample",
+                "written by the sample"
+                if op.get(SAMPLE_TREE_KEY) is not False
+                else f"written by a process {side_words(op)}",
                 published=_sandbox_host("path", written_path),
             )
     for s in strings:

@@ -58,6 +58,11 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   "No sandbox observation is recorded in this report." for a stored report that
   cannot say. The numbering is fixed, so a comment can cite §7 whichever
   sections a run filled.
+* **A dumped memory region is no written file.** The evidence index lists the
+  files of a sandbox's dropped-files list under "Files written" and its memory
+  regions under "Memory regions dumped", with the process each was dumped from.
+  The payloads and dropped files list the files alone. Where the sandbox's report settles it, a row says
+  whether its process is in the sample's process tree or outside it.
 * **A degraded run's first screen is one sentence.** The header builds it from
   the stage and agent records — the failed-analyst list, each analyst's
   recorded skip reason or no-data flag, its claim count — and the sandbox's

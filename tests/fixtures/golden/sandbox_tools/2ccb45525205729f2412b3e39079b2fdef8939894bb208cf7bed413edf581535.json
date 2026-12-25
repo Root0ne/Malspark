@@ -456,6 +456,7 @@
         "pids": [
           "3616"
         ],
+        "sample_process_tree": true,
         "sha256": "cc68aafee6c68966c06c7c70f431d26fe262e58f0211d4baa069b4778f5d4b8d",
         "size": 192512,
         "type": "PE32 executable (DLL) (GUI) Intel 80386, for MS Windows"

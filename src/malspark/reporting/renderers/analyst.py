@@ -101,6 +101,7 @@ from malspark.reporting.renderers.markdown import (
     _value_parts,
     _whole,
     confidence_word,
+    dropped_by,
     dropped_size_cell,
     inside_a_token_kept,
     is_carve_note,
@@ -2076,7 +2077,11 @@ class _Analyst:
                     _code_span(_whole(ctx.plain(named))),
                     dropped_size_cell(op),
                     _code_span(str(op.get("sha256")).lower()) if op.get("sha256") else "-",
-                    "in the sandbox's dropped-files list",
+                    "; ".join(
+                        part
+                        for part in ("in the sandbox's dropped-files list", dropped_by(op))
+                        if part
+                    ),
                 )
             )
         lines.extend(_left_out(len(carved), 10, "carved payloads"))

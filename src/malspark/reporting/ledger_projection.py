@@ -90,6 +90,7 @@ from malspark.schemas.sandbox_report import (
     LINEAGE_LAUNCHER,
     LINEAGE_LAUNCHER_UNSETTLED,
     LINEAGE_SAMPLE,
+    MEMORY_DUMP,
     PROCESS_TASK_KEY,
     PROCESS_UNLISTED_KEY,
     SAMPLE_TREE_KEY,
@@ -99,6 +100,7 @@ from malspark.schemas.sandbox_report import (
     TRAFFIC_FLOWS_LEFT_OUT_KEY,
     TRAFFIC_FLOWS_UNSETTLED_KEY,
     TRAFFIC_PROCESS_KEY,
+    dumped_from_memory,
     flow_row_read,
     reading_of_run,
     request_user_agent,
@@ -1506,12 +1508,13 @@ def dynamic_from_ledger(ledger: list[LedgerEntry]) -> DynamicBehavior | None:
                 _not_held(mutexes, held_rows, observed_mark(mutex_entry))
             )
 
-    # The files a further detonation saw written are rows marked with it; the
+    # A dumped memory region is no write, and its row says so. The files a
+    # further detonation saw written are rows marked with it; the
     # archive's members a generated launcher unpacked are listed apart in the
     # answer (``platform_files``) and are never read here.
     for dropped_entry, data in _payloads(ledger, "sandbox_dropped_files", detonations=True):
         dropped: list[dict[str, Any]] = [
-            {"operation": "write", **row}
+            {"operation": MEMORY_DUMP if dumped_from_memory(row) else "write", **row}
             for row in data.get("dropped") or []
             if isinstance(row, dict)
         ]

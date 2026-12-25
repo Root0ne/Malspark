@@ -54,13 +54,18 @@ from malspark.schemas.sandbox_report import (
     LINEAGE_LAUNCHER_UNSETTLED,
     LINEAGE_REASON_KEY,
     LINEAGE_SAMPLE,
+    MEMORY_DUMP,
     PROCESS_TASK_KEY,
     SAMPLE_TREE_KEY,
     STAGED_KEY,
     STAGED_NOTE_KEY,
+    ProcessTrees,
     dropped_size,
+    is_memory_region,
     process_lineage,
     reading_of_run,
+    sample_process_trees,
+    side_of_processes,
     staged_note,
     started_by_the_sandbox,
     tree_statements,
@@ -517,7 +522,8 @@ def _process_row(
         "call_count": len(_calls_of(proc)),
     }
     # The guest's own number for the process, where it is another than the
-    # report's id: the name a dropped file's row states its writer's under.
+    # report's id: a row of the dropped-files list can name its process (a
+    # file's writer, a memory region's own) by that number alone.
     guest = _guest_pid_at(proc, guest_fields)
     if guest and guest != pid_of(row["pid"]):
         row["guest_pid"] = guest
@@ -1375,7 +1381,13 @@ def sandbox_dropped_files(
     *,
     normalised_by: Sequence[str] | None = None,
 ) -> dict[str, Any]:
-    """Files the sample wrote, with the hashes the sandbox computed for them."""
+    """The files and memory regions the sandbox dumped while the sample ran, by any process.
+
+    Not the sample's files alone: each row names its process, and says whether
+    that process is in the sample's process tree where the report settles it.
+    A file's process is its writer; a memory region's row says it is a memory
+    dump, and its process is the one whose memory was dumped.
+    """
     if report is None or _no_sandbox_ran(report):
         return _no_report(report)
     dropped = place(report, "dropped_files")
@@ -1412,6 +1424,7 @@ def sandbox_dropped_files(
 
     page, meta = _page(dropped, offset, limit)
     if page:
+        trees = _trees_of(report, reading)
         for entry in page:
             if not isinstance(entry, dict):
                 continue
@@ -1422,13 +1435,15 @@ def sandbox_dropped_files(
                 "sha256": entry.get("sha256"),
                 "type": entry.get("type"),
             }
-            # What the row says the file is and where it came from, where it says.
+            # The sandbox's own labels for the row, where it gives them.
             for key in _DROPPED_FACT_KEYS:
                 if entry.get(key) not in (None, ""):
                     row[key] = entry[key]
-            # The processes the sandbox says wrote the file, where it says:
-            # which tree wrote it is what makes the file the sample's.
+            row.update(_memory_dump(entry, reading))
+            # The processes the sandbox names for the row, where it does, and
+            # their side: which tree wrote a file is what makes it the sample's.
             row.update(_writer(entry, reading))
+            row.update(_side(row, entry, trees))
             if entry.get(LINEAGE_KEY):
                 row[LINEAGE_KEY] = entry[LINEAGE_KEY]
                 if entry.get(LINEAGE_REASON_KEY):
@@ -1441,6 +1456,7 @@ def sandbox_dropped_files(
     answer: dict[str, Any] = {
         "dropped": rows,
         "total": len(dropped),
+        **_regions_counted(dropped, reading),
         **_rows_not_read(report, "dropped_files"),
         **meta,
     }
@@ -1452,6 +1468,7 @@ def sandbox_dropped_files(
                 "sha256": entry.get("sha256"),
                 LINEAGE_KEY: entry.get(LINEAGE_KEY),
                 LINEAGE_REASON_KEY: entry.get(LINEAGE_REASON_KEY) or "",
+                **_memory_dump(entry, reading),
                 # The process that wrote it, where the sandbox names one: a
                 # file the launcher's process wrote is listed with its writer.
                 **_writer(entry, reading),
@@ -1461,13 +1478,61 @@ def sandbox_dropped_files(
     return answer
 
 
-# What a dropped file's row states it is (a written file, a dumped region) and
-# where it came from, kept as the row states it.
+# The labels a sandbox puts on a dropped file's row, kept as the row states
+# them; what a label means is the sandbox's to say, and is not read here.
 _DROPPED_FACT_KEYS = ("kind", "origin")
 
 
+def _memory_dump(entry: dict[str, Any], reading: Any) -> dict[str, Any]:
+    """What a row that is a dumped memory region states of itself; ``{}`` for a file's."""
+    return {"operation": MEMORY_DUMP} if is_memory_region(entry, reading) else {}
+
+
+def _regions_counted(dropped: list[Any], reading: Any) -> dict[str, int]:
+    """How many of the whole list's rows are memory regions; ``{}`` where none is."""
+    count = sum(isinstance(row, dict) and is_memory_region(row, reading) for row in dropped)
+    return {"memory_regions": count} if count else {}
+
+
+def _trees_of(report: dict[str, Any], reading: Any) -> ProcessTrees:
+    """The sample's process tree in each task of the report's process list.
+
+    Each process stands where the process view states it
+    (:func:`_tree_statements`), so one list says one thing of a process.
+    """
+    held = place(report, "processes")
+    processes = held if isinstance(held, list) else []
+    fields = getattr(reading, "signature_indicators", None)
+    paths = fields.guest_pid if fields is not None else ()
+    rows = zip(
+        processes,
+        process_lineage(processes),
+        _tree_statements(report, processes),
+        strict=True,
+    )
+    nodes = [
+        {**node, SAMPLE_TREE_KEY: in_tree, "guest_pid": _guest_pid_at(proc, paths) or ""}
+        for proc, node, in_tree in rows
+        if isinstance(proc, dict)
+    ]
+    return sample_process_trees(nodes)
+
+
+def _side(row: dict[str, Any], entry: dict[str, Any], trees: ProcessTrees) -> dict[str, bool]:
+    """Whether the row's process is in the sample's tree; ``{}`` where that is not settled.
+
+    A row the launch record leaves unsettled is not placed by the listing.
+    """
+    if not row.get("pids") or entry.get(LINEAGE_KEY):
+        return {}
+    side = side_of_processes(trees, row["pids"], row.get("task") or "")
+    return {} if side is None else {SAMPLE_TREE_KEY: side}
+
+
 def _writer(entry: dict[str, Any], reading: Any) -> dict[str, Any]:
-    """The process a dropped-file record names as its writer: ``pids``, ``task``, ``guest_pid``.
+    """The process a dropped-file record names: ``pids``, ``task``, ``guest_pid``.
+
+    A file's writer; for a memory region, the process whose memory was dumped.
 
     The writer's ids are read from every field the job's reader declares
     holds one, else the generic fields
@@ -1650,7 +1715,7 @@ def sandbox_registry_ops(
     *,
     normalised_by: Sequence[str] | None = None,
 ) -> dict[str, Any]:
-    """Registry keys the sample touched, with the operation and the value written.
+    """Registry keys the recorded processes touched, with the operation and the value written.
 
     Two sources, because sandboxes fill them unevenly: the behaviour summary's
     key list, which says a key was touched and nothing else, and the registry
@@ -2073,7 +2138,7 @@ def sandbox_mutexes(
     *,
     normalised_by: Sequence[str] | None = None,
 ) -> dict[str, Any]:
-    """The named mutexes the sample created or opened.
+    """The named mutexes the recorded processes created or opened.
 
     A mutex name is often the one durable string a family carries across
     builds, which is why it gets a tool of its own rather than a filter over
@@ -2452,7 +2517,17 @@ def sandbox_tools(container: Any, agent: str | None = None) -> list[BaseTool]:
         )
 
     def _dropped_files(offset: int = 0, limit: int = 0, detonation: str = "") -> dict[str, Any]:
-        """List the files the sample wrote, with their hashes.
+        """List the files and memory regions the sandbox dumped while the sample ran.
+
+        By any process of the guest, not the sample alone. ``pids`` names a
+        row's process and ``sample_process_tree`` says whether it is in the
+        sample's process tree (true) or listed outside it (false); without it
+        the report does not settle that. A row with ``operation`` "memory dump"
+        is a memory region and no written file: its process is the one whose
+        memory was dumped. ``memory_regions`` counts them within ``total``.
+        Every other row is a file, with its hashes, and its process wrote it.
+        ``kind`` and ``origin`` are labels as the sandbox wrote them; it does
+        not explain them, so a label alone shows nothing.
 
         ``offset`` and ``limit`` ask for one page (0 = every row); a page that
         stops short names the next offset.
@@ -2470,7 +2545,9 @@ def sandbox_tools(container: Any, agent: str | None = None) -> list[BaseTool]:
         return _views("sandbox_channels", detonation, name, offset, limit)
 
     def _registry_ops(offset: int = 0, limit: int = 0, detonation: str = "") -> dict[str, Any]:
-        """List the registry keys the sample touched, with what it did to each.
+        """List the registry keys touched during the run, with what was done to each.
+
+        By any process the sandbox recorded; ``pids`` names them where it did.
 
         ``offset`` and ``limit`` ask for one page (0 = every row); a page that
         stops short names the next offset.
@@ -2492,7 +2569,9 @@ def sandbox_tools(container: Any, agent: str | None = None) -> list[BaseTool]:
         return _views("sandbox_api_calls", detonation, process or None, name or None, limit, offset)
 
     def _mutexes(offset: int = 0, limit: int = 0, detonation: str = "") -> dict[str, Any]:
-        """List the named mutexes the sample created or opened.
+        """List the named mutexes created or opened during the run.
+
+        By any process the sandbox recorded; ``pids`` names them where it did.
 
         ``offset`` and ``limit`` ask for one page (0 = every row); a page that
         stops short names the next offset.
