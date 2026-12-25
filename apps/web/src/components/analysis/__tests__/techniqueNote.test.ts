@@ -16,7 +16,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { techniqueWords } from "@/lib/detonationMarks";
+import { RAISED_OUTSIDE, techniqueWords } from "@/lib/detonationMarks";
 import type { ObservedIn } from "@/types/malware-report";
 import DetonationMark from "../DetonationMark";
 
@@ -106,5 +106,18 @@ describe("the ATT&CK tab's mark of a technique", () => {
     );
     expect(titleOf(html)).toBe(stored?.words);
     expect(stored?.words.startsWith("observed in ")).toBe(true);
+  });
+});
+
+describe("a signature raised outside the sample's process tree", () => {
+  const marks = (side?: boolean): ObservedIn[] => [
+    { detonation: "d1", signatures: [{ name: "Example change", technique_id: "T1490", sample_process_tree: side }] },
+  ];
+  const said = "in the job's own detonation, the sandbox signature `Example change` tags this technique";
+
+  it("says so where, and only where, the mark states it", () => {
+    expect(techniqueWords("T1490", marks(false))).toBe(`${said} (${RAISED_OUTSIDE})`);
+    expect(techniqueWords("T1490", marks(true))).toBe(said);
+    expect(techniqueWords("T1490", marks())).toBe(said);
   });
 });

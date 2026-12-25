@@ -94,6 +94,7 @@ from malspark.reporting.dedupe import (
     distinct_signatures,
     printed_signatures,
     registry_record,
+    side_of_hits,
     signature_identity_without_processes,
 )
 from malspark.reporting.defang import ProseDefanger, defang, inert_text
@@ -1519,12 +1520,14 @@ class MarkdownRenderer:
                     _divider(4),
                 ]
             )
-            # A hit the table prints once carries every detonation it was in.
+            # A hit the table prints once carries every detonation it was in,
+            # and the side its rows state together.
             marks: dict[tuple[Any, ...], list[Any]] = {}
+            hits: dict[tuple[Any, ...], list[SandboxSignature]] = {}
             for sig in dyn.sandbox_signatures:
-                marks.setdefault(signature_identity_without_processes(sig), []).extend(
-                    marks_of(sig)
-                )
+                key = signature_identity_without_processes(sig)
+                marks.setdefault(key, []).extend(marks_of(sig))
+                hits.setdefault(key, []).append(sig)
             lines.extend(
                 _signature_row(
                     sig,
@@ -1533,6 +1536,7 @@ class MarkdownRenderer:
                         ctx,
                     ),
                     ctx.plain,
+                    side_of_hits(hits[signature_identity_without_processes(sig)]),
                 )
                 for sig in signatures[:30]
             )
@@ -8952,14 +8956,24 @@ def _severity_cell(sig: SandboxSignature) -> Any:
 
 
 def _signature_row(
-    sig: SandboxSignature, observed: str = "", plain: Callable[[str], str] = _defanged_text
+    sig: SandboxSignature,
+    observed: str = "",
+    plain: Callable[[str], str] = _defanged_text,
+    side: bool | None = None,
 ) -> str:
-    """A sandbox signature's row: its name, techniques and description are the sandbox's text."""
+    """A sandbox signature's row: its name, techniques and description are the sandbox's text.
+
+    ``side`` is the side of the sample's process tree the row's hits state
+    together (``dedupe.side_of_hits``): its techniques say so where it is outside.
+    """
+    from malspark.reporting.detonation_marks import RAISED_OUTSIDE
 
     def value(text: str) -> str:
         return _inline_safe(text, pipes=False, plain=plain)
 
     ttps = ", ".join(value(tid) for tid in sig.technique_ids) if sig.technique_ids else "-"
+    if sig.technique_ids and side is False:
+        ttps += RAISED_OUTSIDE
     described = value(_whole(sig.description or "-"))
     if observed:
         described = f"{value(sig.description)}; {observed}" if sig.description else observed

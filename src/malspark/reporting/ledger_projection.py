@@ -1443,6 +1443,10 @@ def dynamic_from_ledger(ledger: list[LedgerEntry]) -> DynamicBehavior | None:
                     # Where the answer listed the first of them only, their
                     # count is kept beside them (``SandboxSignature.pids_total``).
                     pids_total=_cut_total(row.get("pids_total"), len(pids)),
+                    # Whose processes the hit is of, where the row says it.
+                    sample_process_tree=(
+                        side if isinstance(side := row.get(SAMPLE_TREE_KEY), bool) else None
+                    ),
                     # The further detonation it was observed in, where it was.
                     observed_in=list(later),
                 )

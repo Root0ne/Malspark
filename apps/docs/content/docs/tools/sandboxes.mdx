@@ -1238,7 +1238,9 @@ never that the behaviour was observed: "in detonation 2, launched with
 signature tags where it is not the technique's ("tags this technique's parent
 T1222", "tags this technique's sub-technique T1070.004", "tags T1562.001
 (revoked by ATT&CK in favour of this technique)"), and the job's own detonation
-too where its signatures tag it. A report stored before the signatures were
+too where its signatures tag it. A signature whose hits are all of processes
+outside the sample's process tree is told apart: "tags this technique (outside
+the sample's process tree)". A report stored before the signatures were
 recorded prints its technique marks as they were written.
 The evidence index marks each later detonation's read; the platform's read of
 the job's own detonation (a call of one of its sandbox source's readers, or the

@@ -25,6 +25,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 
 from malspark.analysis.technique_ids import ID_BODY
+from malspark.reporting.dedupe import side_of_hits
 from malspark.reporting.ledger_projection import (
     FIRST_DETONATION,
     marks_of,
@@ -35,9 +36,15 @@ from malspark.reporting.models import (
     ConsolidatedIOC,
     MalwareReport,
     ObservedIn,
+    SandboxSignature,
     TaggingSignature,
     TTPMapping,
 )
+from malspark.schemas.sandbox_report import SIDE_WORDS
+
+# What follows the techniques a signature tags where its hits are of processes
+# outside the sample's process tree, on every surface that says it.
+RAISED_OUTSIDE = f" ({SIDE_WORDS[False]})"
 
 
 def value_marks(report: MalwareReport) -> dict[tuple[str, str], list[ObservedIn]]:
@@ -191,7 +198,8 @@ def with_technique_marks(mappings: list[TTPMapping], report: MalwareReport) -> N
     Marked with every detonation one of whose signatures carries in its own
     technique ids the technique's id, a sub-technique's, its parent's, or an
     id ATT&CK revoked in favour of one of these (:func:`_tagging`); each mark
-    lists those signatures with the id each tags. The job's own detonation is
+    lists those signatures with the id each tags and the side of the sample's
+    process tree its hits there state. The job's own detonation is
     among them where its signatures tag it, and a mark is stated only where a
     further detonation is among them. The reads a technique cites and the
     items it names credit no detonation: a read of a detonation holds what
@@ -203,21 +211,26 @@ def with_technique_marks(mappings: list[TTPMapping], report: MalwareReport) -> N
         return
     for mapping in mappings:
         launches: dict[str, ObservedIn] = {}
-        tagging: dict[str, list[TaggingSignature]] = {}
+        tagging: dict[
+            str, dict[tuple[str, str, str | None], tuple[TaggingSignature, list[SandboxSignature]]]
+        ] = {}
         for signature in signatures:
             found = _tagging(mapping.technique_id, signature.name, signature.technique_ids)
             if found is None:
                 continue
             for mark in marks_of(signature):
                 launches.setdefault(mark.detonation, mark)
-                listed = tagging.setdefault(mark.detonation, [])
-                if found not in listed:
-                    listed.append(found)
+                listed = tagging.setdefault(mark.detonation, {})
+                key = (found.name, found.technique_id, found.revoked_by)
+                listed.setdefault(key, (found, []))[1].append(signature)
         mapping.observed_in = stated_marks(
             ObservedIn(
                 detonation=name,
                 launched_with=mark.launched_with,
-                signatures=tagging[name],
+                signatures=[
+                    found.model_copy(update={"sample_process_tree": side_of_hits(hits)})
+                    for found, hits in tagging[name].values()
+                ],
             )
             for name, mark in launches.items()
         )
@@ -308,7 +321,7 @@ def signatures_listed(marks: Sequence[ObservedIn] | Iterable[Any]) -> bool:
 
 def _tag_words(technique_id: str, signature: TaggingSignature, code: Callable[[str], str]) -> str:
     """What a signature's tag is to ``technique_id``: ``this technique``, ``this technique's
-    parent T1222``…
+    parent T1222``…, and that it was raised outside the sample's process tree where it was.
 
     An id of another form than ATT&CK's is written out as a launch text is
     and set as ``code`` sets it.
@@ -330,8 +343,8 @@ def _tag_words(technique_id: str, signature: TaggingSignature, code: Callable[[s
 
     said = _to(signature.technique_id)
     if signature.revoked_by:
-        return f"{said} (revoked by ATT&CK in favour of {_to(signature.revoked_by)})"
-    return said
+        said = f"{said} (revoked by ATT&CK in favour of {_to(signature.revoked_by)})"
+    return f"{said}{RAISED_OUTSIDE}" if signature.sample_process_tree is False else said
 
 
 def _listed(items: Sequence[str]) -> str:
@@ -351,12 +364,13 @@ def technique_words(
     so), each signature that tags the technique by name, and the id it tags
     where that is not the technique's (``this technique's sub-technique
     T1070.004``, ``this technique's parent T1222``, a revoked id said to be
-    revoked and in favour of what). It states what the sandbox tagged, never that the behaviour was
-    observed. A launch text and a signature name are written out as
-    :func:`launch_text` writes them and set as ``code`` sets them (a
-    one-backtick span where none is given). Marks stored before their
-    signatures were recorded keep the words they were written in
-    (:func:`observed_words`). ``""`` for no mark.
+    revoked and in favour of what). Signatures raised outside the sample's
+    process tree are told apart from the others, and said to be so. It states
+    what the sandbox tagged, never that the behaviour was observed. A launch
+    text and a signature name are written out as :func:`launch_text` writes
+    them and set as ``code`` sets them (a one-backtick span where none is
+    given). Marks stored before their signatures were recorded keep the words
+    they were written in (:func:`observed_words`). ``""`` for no mark.
     """
     held = [
         ObservedIn.model_validate(dict(mark)) if isinstance(mark, Mapping) else mark

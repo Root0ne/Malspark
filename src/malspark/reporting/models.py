@@ -368,6 +368,9 @@ class TaggingSignature(BaseModel):
     id among its own that credits the technique: the technique's, a
     sub-technique's, its parent's, or one the vendored ATT&CK table says was
     revoked in favour of one of these, which ``revoked_by`` then names.
+    ``sample_process_tree`` is the side the signature's hits in that
+    detonation state (``dedupe.side_of_hits``); ``None``, and left out of a
+    dump, where they state none.
     """
 
     model_config = _STRICT_CONFIG
@@ -375,6 +378,7 @@ class TaggingSignature(BaseModel):
     name: str
     technique_id: str
     revoked_by: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    sample_process_tree: bool | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class ObservedIn(BaseModel):
@@ -545,6 +549,10 @@ class SandboxSignature(BaseModel):
     # first of them (``sandbox_tools.SIGNATURE_PIDS_SHOWN``);
     # 0, and left out of the dump, where ``pids`` lists them all.
     pids_total: int = Field(default=0, exclude_if=lambda value: not value)
+    # Whether the hit is of a process of the sample's tree, where its row
+    # states it (``sandbox_report.SAMPLE_TREE_KEY``). ``None``, and left out of
+    # the dump, where the row does not say.
+    sample_process_tree: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     # The detonations the hit was observed in (``ObservedIn``).
     observed_in: list[ObservedIn] = _observed_in()
 

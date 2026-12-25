@@ -806,6 +806,14 @@ class _RegistryWrite:
     run: bool = False
 
 
+def _written_words(op: Mapping[str, Any]) -> str:
+    """Who wrote a file, as its row states it; where the row does not say, only that it was."""
+    if op.get(SAMPLE_TREE_KEY) is True:
+        return "written by the sample"
+    side = side_words(op)
+    return f"written by a process {side}" if side else "written during the run"
+
+
 def build_consolidated_iocs(
     report: MalwareReport, *, word: Callable[[str], str] = str
 ) -> list[ConsolidatedIOC]:
@@ -1161,9 +1169,7 @@ def _build_consolidated_iocs(
                 "path",
                 written_path,
                 "sandbox",
-                "written by the sample"
-                if op.get(SAMPLE_TREE_KEY) is not False
-                else f"written by a process {side_words(op)}",
+                _written_words(op),
                 published=_sandbox_host("path", written_path),
             )
     for s in strings:

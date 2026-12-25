@@ -16,7 +16,7 @@ import { hasSection, sectionsForTab } from "@/components/analysis/reportSections
 import { dynamicAnalystClaims } from "@/components/analysis/dynamicClaims";
 import AnalystFindings from "@/components/analysis/AnalystFindings";
 import DetonationMark from "@/components/analysis/DetonationMark";
-import { observedParts, writtenText } from "@/lib/detonationMarks";
+import { observedParts, RAISED_OUTSIDE, writtenText } from "@/lib/detonationMarks";
 import {
   processGroups,
   seenInText,
@@ -389,6 +389,9 @@ function SeverityGroups({
                       {row.signature.technique_ids.slice(1).map((tid) => (
                         <Tag key={tid}>{tid}</Tag>
                       ))}
+                      {row.signature.sample_process_tree === false && row.signature.technique_ids.length > 0 && (
+                        <span>· raised {RAISED_OUTSIDE}</span>
+                      )}
                       {row.signature.marks.length > 0 && (
                         <span>
                           · {row.signature.marks.length} evidence mark{row.signature.marks.length === 1 ? "" : "s"}

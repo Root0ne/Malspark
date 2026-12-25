@@ -264,6 +264,92 @@
    "words": "in detonation 2, launched with `--example-flag on`, the sandbox signature `Example odd tag` tags `T1486.[x](y)` (revoked by ATT&CK in favour of this technique)"
   },
   {
+   "title": "a signature raised outside the tree",
+   "technique_id": "T1490",
+   "observed_in": [
+    {
+     "detonation": "d2",
+     "launched_with": "--example-flag on",
+     "signatures": [
+      {
+       "name": "Example signature alpha",
+       "technique_id": "T1490",
+       "sample_process_tree": false
+      }
+     ]
+    }
+   ],
+   "words": "in detonation 2, launched with `--example-flag on`, the sandbox signature `Example signature alpha` tags this technique (outside the sample's process tree)"
+  },
+  {
+   "title": "a signature raised in the tree",
+   "technique_id": "T1490",
+   "observed_in": [
+    {
+     "detonation": "d2",
+     "launched_with": "--example-flag on",
+     "signatures": [
+      {
+       "name": "Example signature alpha",
+       "technique_id": "T1490",
+       "sample_process_tree": true
+      }
+     ]
+    }
+   ],
+   "words": "in detonation 2, launched with `--example-flag on`, the sandbox signature `Example signature alpha` tags this technique"
+  },
+  {
+   "title": "signatures raised on both sides",
+   "technique_id": "T1490",
+   "observed_in": [
+    {
+     "detonation": "d2",
+     "launched_with": "--example-flag on",
+     "signatures": [
+      {
+       "name": "Example signature alpha",
+       "technique_id": "T1490",
+       "sample_process_tree": false
+      },
+      {
+       "name": "Example signature beta",
+       "technique_id": "T1490",
+       "sample_process_tree": true
+      },
+      {
+       "name": "Example signature gamma",
+       "technique_id": "T1490",
+       "sample_process_tree": false
+      },
+      {
+       "name": "Example signature delta",
+       "technique_id": "T1490"
+      }
+     ]
+    }
+   ],
+   "words": "in detonation 2, launched with `--example-flag on`, the sandbox signatures `Example signature alpha` and `Example signature gamma` tag this technique (outside the sample's process tree) and the sandbox signatures `Example signature beta` and `Example signature delta` tag this technique"
+  },
+  {
+   "title": "a parent's tag raised outside the tree",
+   "technique_id": "T1222.001",
+   "observed_in": [
+    {
+     "detonation": "d2",
+     "launched_with": "--example-flag on",
+     "signatures": [
+      {
+       "name": "Example access change",
+       "technique_id": "T1222",
+       "sample_process_tree": false
+      }
+     ]
+    }
+   ],
+   "words": "in detonation 2, launched with `--example-flag on`, the sandbox signature `Example access change` tags this technique's parent T1222 (outside the sample's process tree)"
+  },
+  {
    "title": "a mark stored before its signatures",
    "technique_id": "T1486",
    "observed_in": [

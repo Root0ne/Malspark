@@ -443,7 +443,8 @@ EVIDENCE_NOTE_PROPERTY = "x_malspark_evidence_note"
 # (``reporting.detonation_marks``); on a ``uses`` edge each also lists, as
 # ``signatures``, the detonation's sandbox signatures that tag the technique,
 # each ``{"name": …, "technique_id": …}`` with ``revoked_by`` where the id it
-# tags was revoked. Absent where only the job's own did.
+# tags was revoked and ``sample_process_tree`` where its hits say whether they
+# are of the sample's process tree. Absent where only the job's own did.
 OBSERVED_IN_PROPERTY = "x_malspark_observed_in"
 
 
