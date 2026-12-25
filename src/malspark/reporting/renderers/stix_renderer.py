@@ -13,8 +13,9 @@ augments it with the richer SDO set required by downstream CTI tooling:
 The renderer is additive but for one set: the judge's attack-patterns are
 replaced by one per technique in ``report.ttp_mappings``, so the bundle names
 the techniques the report names, with stable ids and an ATT&CK reference on
-each. The export's own malware object, minted when the judge wrote none,
-carries the category and the types it names (:func:`with_category_types`).
+each. The export's own malware object, minted where the run states malware or a
+family and the judge wrote none (:func:`mints_malware_object`), carries the
+category and the types it names (:func:`with_category_types`).
 Everything else the judge emitted is preserved as-is; where its malware object
 lacks a type the category names, the report says so
 (``prose_decisions``). Producing this
@@ -1208,9 +1209,9 @@ class ExtendedSTIXRenderer:
         objects.append(identity)
 
         # 3) Locate the Malware object (created by judge or here as fallback).
-        #    A Benign verdict gets none: the fallback used to mint one on every
-        #    run, so the object a Benign export declines above was replaced by
-        #    an identical one two steps later.
+        #    One is minted only where the run says there is malware to name
+        #    (``mints_malware_object``); every other bundle is built without
+        #    one, and nothing in it refers to one.
         #    A malware object the export declined is stood in for by the sample's
         #    own, whatever other malware object the judge wrote: that one is not
         #    the declined one, and what the judge said of the declined one is
@@ -1219,45 +1220,10 @@ class ExtendedSTIXRenderer:
         # The family the run states (the judge's, else the sandbox's), or none
         # for a placeholder: "Unknown" is no family to export an object for.
         family = stated_family(report.attribution.family)
-        if malware_id is None and not benign:
-            from malspark.reporting.category_words import stated_none
-
-            # A category the judge states as none names no malware.
-            category = None if stated_none(report.malware_category) else report.malware_category
-            # The judge's own object named for the family stands for it: the
-            # sample's object is then a variant of it, never a second family.
-            family_id = _malware_named(objects, family) if family else None
-            own_family = family if family_id is None else None
-            malware_name = own_family or category or "unknown"
-            malware_obj = Malware(
-                name=str(malware_name),
-                description=f"Sample {report.identity.hashes.sha256}",
-                # Named for the family the run states, it stands for that
-                # family; named for a category or ``unknown``, for this sample.
-                is_family=bool(own_family),
-                malware_types=with_category_types(
-                    [report.malware_category] if report.malware_category else [],
-                    report.malware_category,
-                ),
-                # Named from the family, so the family's own citations are
-                # this object's; a name from the category or ``unknown`` has
-                # none in the record.
-                x_malspark_evidence_refs=(
-                    self._family_refs(report, ledger_order) if own_family else None
-                ),
-            )
-            objects.append(malware_obj)
-            malware_id = malware_obj.id
-            if own_family:
-                minted_family_id = malware_obj.id
-            if family_id is not None:
-                objects.append(
-                    Relationship(
-                        relationship_type="variant-of",
-                        source_ref=malware_id,
-                        target_ref=family_id,
-                    )
-                )
+        if malware_id is None and mints_malware_object(
+            report.verdict, family, stands_in=bool(stood_in)
+        ):
+            malware_id, minted_family_id = self._mint_malware(objects, report, family, ledger_order)
         elif malware_id is not None and family and _malware_named(objects, family) is None:
             # The judge's malware objects stand for this one sample, and the
             # run states a family: the family's own object is added beside
@@ -1397,7 +1363,7 @@ class ExtendedSTIXRenderer:
         # 8) Note wraps the executive summary; abstract is the verdict.
         #
         #    A STIX note is about something, and ``object_refs`` is required
-        #    and may not be empty. A Benign verdict has no malware object for
+        #    and may not be empty. A bundle with no malware object has none for
         #    it to be about, so it is about the object that stands for the
         #    sample instead — the indicator carrying the sample's own hash,
         #    which is in a band of its own and therefore cannot be capped out
@@ -1523,6 +1489,51 @@ class ExtendedSTIXRenderer:
                 report.tlp,
             ),
         )
+
+    def _mint_malware(
+        self,
+        objects: list[Any],
+        report: MalwareReport,
+        family: str,
+        ledger_order: Mapping[str, int],
+    ) -> tuple[str, str | None]:
+        """Add the export's own malware object for the sample to ``objects``.
+
+        Returns its id, and the same id again where the object is named for the
+        family, else ``None``.
+        """
+        from malspark.reporting.category_words import stated_none
+
+        # A category the judge states as none names no malware and no type of it.
+        category = None if stated_none(report.malware_category) else report.malware_category
+        # The judge's own object named for the family stands for it: the
+        # sample's object is then a variant of it, never a second family.
+        family_id = _malware_named(objects, family) if family else None
+        own_family = family if family_id is None else None
+        malware_obj = Malware(
+            name=str(own_family or category or "unknown"),
+            description=f"Sample {report.identity.hashes.sha256}",
+            # Named for the family the run states, it stands for that
+            # family; named for a category or ``unknown``, for this sample.
+            is_family=bool(own_family),
+            malware_types=with_category_types([category] if category else [], category),
+            # Named from the family, so the family's own citations are
+            # this object's; a name from the category or ``unknown`` has
+            # none in the record.
+            x_malspark_evidence_refs=(
+                self._family_refs(report, ledger_order) if own_family else None
+            ),
+        )
+        objects.append(malware_obj)
+        if family_id is not None:
+            objects.append(
+                Relationship(
+                    relationship_type="variant-of",
+                    source_ref=malware_obj.id,
+                    target_ref=family_id,
+                )
+            )
+        return malware_obj.id, malware_obj.id if own_family else None
 
     def _without_empty_references(self, objects: list[Any]) -> list[Any]:
         """``objects`` less every object whose required references are now empty."""
@@ -1655,6 +1666,20 @@ class ExtendedSTIXRenderer:
             if obj_type == "malware":
                 return getattr(obj, "id", None)
         return None
+
+
+def mints_malware_object(verdict: Any, family: str, *, stands_in: bool = False) -> bool:
+    """Whether the export writes a malware object of its own for the sample.
+
+    A malware object says the sample is malware, so it is written only where
+    the run says so: the verdict is Malware, or the run states a ``family``
+    (:func:`stated_family`). ``stands_in`` is true where the judge wrote a
+    malware object the export declines for a property the standard requires:
+    the export's own then carries what the judge said of it. A Benign verdict
+    has none whatever else is stated.
+    """
+    word = str(verdict or "").strip().lower()
+    return word != "benign" and (word == "malware" or bool(family) or stands_in)
 
 
 def _malware_named(objects: list[Any], family: str) -> str | None:
@@ -2342,7 +2367,7 @@ def _attack_patterns_for(
     catalogue check rejected already out of it. A technique the judge already
     related to the sample gets no second relationship — the judge's own carries
     its confidence and this one would carry none — and neither does one in a
-    bundle with no malware object, which a Benign verdict publishes. The
+    bundle with no malware object (:func:`mints_malware_object`). The
     relationship this export adds for a technique the judge was asked about and
     did not confirm carries that status as its description, the words its
     ATT&CK row prints (``isr_models.JUDGE_UNCONFIRMED_TECHNIQUE_MARKER``), so
