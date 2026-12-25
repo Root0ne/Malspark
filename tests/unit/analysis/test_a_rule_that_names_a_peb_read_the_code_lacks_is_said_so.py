@@ -11,7 +11,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from tests.linear_cost import assert_scales_grown
+from tests.linear_cost import assert_ratio, assert_scales_grown
 from tests.unit.tools.synthetic_pe import TEXT_RVA, SyntheticPE
 
 from malspark.analysis import anti_analysis
@@ -53,13 +53,16 @@ class TestTheLine:
         line = triage_pack._anti_analysis(marked)
         assert "no_peb_read_in" not in marked
         assert '"PEB access", "access PEB ldr_data": no instruction in this x64' in line
-        assert line.endswith("(a read through a register alone or through the TEB is not checked)")
+        assert line.endswith(
+            "(a read through the TEB, one whose address a register completes, or one in code "
+            "unpacked at run time is not checked)"
+        )
 
     def test_the_places_that_read_the_teb_are_named(self) -> None:
         marked = _marked(_image({0x110: GS_TEB}), [PEB_RULE])
         assert triage_pack._anti_analysis(marked).endswith(
-            f"{SAID} (GS:[0x30], the TEB that points to it, is read at 0x1110; a read through a "
-            "register alone is not checked)"
+            f"{SAID} (GS:[0x30], the TEB that points to it, is read at 0x1110; a read whose "
+            "address a register completes, or one in code unpacked at run time, is not checked)"
         )
 
     def test_a_rule_a_read_agrees_with_is_not_named(self) -> None:
@@ -135,3 +138,13 @@ class TestWhenNothingCanBeSaid:
     @pytest.mark.parametrize("unit", [b"\x65", b"\x65\x66", b"\x65\x48\x8b\x40"])
     def test_the_reading_stays_linear(self, unit: bytes) -> None:
         assert_scales_grown(lambda n: unit * n, 20_000, anti_analysis._GS_60.search)
+
+    def test_a_run_of_the_prefix_costs_what_one_prefix_costs(self) -> None:
+        """Each GS byte of a section full of them is one start, not a run to read again."""
+        run, single = b"\x65" * 800_000, b"\x65\x90" * 400_000
+        search = anti_analysis._GS_60.search
+        assert_ratio(lambda: search(single), lambda: search(run), 6, what="a run of prefixes")
+
+    def test_a_repeated_prefix_is_still_read(self) -> None:
+        read = bytes.fromhex("65 65 64 65 48 8b 04 25 60 00 00 00")
+        assert no_peb_read_in(_image({0x20: read})) == []

@@ -455,9 +455,11 @@ def gs_reads(image: Any) -> list[dict[str, Any]]:
 # and a ModRM (with a SIB byte where it asks for one) whose displacement is
 # 0x60 in one byte or four, or a ``moffs`` form. Wider than ``_GS_READ`` on
 # purpose: it is read for an absence, so bytes that only look like such an
-# instruction count as one.
+# instruction count as one. The run of other prefixes holds no second GS prefix:
+# a search from the last of several finds the same instruction, and a section
+# full of that byte is read once.
 _GS_60 = re.compile(
-    rb"\x65[\x26\x2e\x36\x3e\x64-\x67\xf0\xf2\xf3]{0,13}(?:"
+    rb"\x65[\x26\x2e\x36\x3e\x64\x66\x67\xf0\xf2\xf3]{0,13}(?:"
     rb"[\x40-\x4f]?[\xa0-\xa3]\x60\x00\x00\x00"
     rb"|(?:[\x40-\x4f]?(?:\x0f[\x38\x3a].|\x0f."
     rb"|[\x00-\x03\x08-\x0b\x10-\x13\x18-\x1b\x20-\x23\x28-\x2b\x30-\x33\x38-\x3b\x63\x69\x6b"
@@ -480,8 +482,9 @@ def no_peb_read_in(image: Any) -> list[list[int]]:
     in any of them can be an instruction through GS with 0x60 as its address
     (``_GS_60``). ``[]`` when one can be, for another machine, for no image, or
     where a section's bytes are not all in the file: nothing can then be said
-    of an absence. A read whose address a register alone holds writes no
-    number and is not covered; the line that states the absence says so.
+    of an absence. A read whose address a register completes writes another
+    number or none, and code unpacked at run time is not in the file: neither
+    is covered, and the line that states the absence says so.
     """
     if image is None or getattr(image, "machine", 0) != _AMD64_MACHINE:
         return []

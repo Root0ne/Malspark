@@ -6559,10 +6559,11 @@ def _no_peb_read(data: dict[str, Any]) -> str:
         return ""
     teb = _names(held.get("teb_read_at"))
     unchecked = (
-        f"GS:[0x30], the TEB that points to it, is read at {teb}; a read through a register "
-        "alone is not checked"
+        f"GS:[0x30], the TEB that points to it, is read at {teb}; a read whose address a "
+        "register completes, or one in code unpacked at run time, is not checked"
         if teb
-        else "a read through a register alone or through the TEB is not checked"
+        else "a read through the TEB, one whose address a register completes, or one in code "
+        "unpacked at run time is not checked"
     )
     return (
         f"; beside {_rules_named()}'s {_names(names)}: no instruction in this x64 file's code "

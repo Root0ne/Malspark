@@ -102,6 +102,22 @@ ONE_NAME = [
     (b"VMware", "environment_names"),
     (b"Windows Defender Anti-Virus", "environment_names"),
     (b"vbaProject.bin", "scripted_runtime_markers"),
+    (b"_readme.txt", "words_of_an_attack"),
+    (b"RECOVERY_KEY", "words_of_an_attack"),
+    (b"WDigest", "words_of_an_attack"),
+    (b"Kerberos ticket", "words_of_an_attack"),
+    (b"IEX(", "words_of_an_attack"),
+    (b"steganography", "words_of_an_attack"),
+    (b"covert channel", "words_of_an_attack"),
+    (b"DNS tunnel", "words_of_an_attack"),
+    (b"ICMP tunnel", "words_of_an_attack"),
+    (b"domain fronting", "words_of_an_attack"),
+    (b"default password", "words_of_an_attack"),
+    (b"admin:admin", "words_of_an_attack"),
+    (b"password123", "words_of_an_attack"),
+    (b"brute force", "words_of_an_attack"),
+    (b"credential stuffing", "words_of_an_attack"),
+    (b"pass the hash", "words_of_an_attack"),
 ]
 
 
@@ -127,18 +143,35 @@ class TestOneCommonNameIsANote:
             b"sideload a package",
             b"Kerberos ticket",
             b"javascript:void(0)",
+            b"SetThreadContext\x00ReadProcessMemory",
         ],
     )
     def test_an_ordinary_word_asserts_nothing(self, engine: str, held: bytes) -> None:
         assert _asserted(b"\x00" + held + b"\x00") == {}
+
+    def test_a_context_write_beside_a_memory_write_is_no_hollowing(self, engine: str) -> None:
+        """The pair of every debugger: no image is unmapped, no process created."""
+        fired = _fired(b"SetThreadContext\x00WriteProcessMemory\x00")
+        assert "process_hollowing" not in fired
+        assert "process_memory_apis" in fired
+
+    def test_the_notes_say_what_a_name_does_not_show(self) -> None:
+        said = {r.id: r.description for r in YaraLayer.from_default_rules()._rules}
+        assert "names alone are not injection" in said["process_memory_apis"]
+        assert "not what the file does" in said["words_of_an_attack"]
 
 
 TWO_NAMES = [
     (b"VirtualAllocEx\x00WriteProcessMemory", "process_injection_apis"),
     (b"NtWriteVirtualMemory\x00RtlCreateUserThread", "process_injection_apis"),
     (b"NtUnmapViewOfSection\x00SetThreadContext", "process_hollowing"),
+    (
+        b"NtUnmapViewOfSection\x00NtWriteVirtualMemory\x00NtSetContextThread",
+        "process_hollowing",
+    ),
     (b"RunPE\x00", "process_hollowing"),
     (b"powershell.exe -nop", "powershell_execution"),
+    (b'"C:\\powershell.exe" -w hidden', "powershell_execution"),
     (b"powershell.exe\x00IEX(", "powershell_execution"),
     (b"cmd /c start x", "cmd_execution"),
     (b"wscript.exe\x00JScript", "js_execution"),
@@ -146,8 +179,12 @@ TWO_NAMES = [
     (b"SbieDll.dll", "sandbox_evasion"),
     (b"\x00.MPRESS1\x00", "software_packing"),
     (b"bitsadmin /transfer job", "tool_transfer"),
+    (b"bitsadmin.exe /transfer job", "tool_transfer"),
+    (b"mshta.exe javascript:close()", "mshta_abuse"),
+    (b'mshta.exe "http://host/a"', "mshta_abuse"),
     (b"regsvr32.exe\x00scrobj.dll", "regsvr32_abuse"),
     (b"schtasks /create /tn x", "scheduled_task"),
+    (b'"C:\\schtasks.exe" /create /tn x', "scheduled_task"),
     (b"default password\x00admin:admin", "valid_accounts"),
 ]
 
@@ -158,7 +195,15 @@ class TestTheArtefactOrTwoNamesAssert:
         assert _asserted(held + b"\x00").get(rule)
 
     def test_injection_asks_for_what_the_api_catalogue_asks_for(self) -> None:
-        """The same set and the same number of names, so the two never disagree."""
+        """The same number of names of the same set, but for one name of hollowing.
+
+        ``SetThreadContext`` with ``WriteProcessMemory`` is what a debugger
+        has: it writes a breakpoint and a register. The catalogue reads those
+        two from an import table; a string scan reads them in any text of the
+        file, so its rule leaves the memory write out and takes the native
+        name of the context write.
+        """
+        instead = {"process_hollowing": ({"WriteProcessMemory"}, {"NtSetContextThread"})}
         catalogue = json.loads((ROOT / "data/api_attck_map_v1.json").read_text(encoding="utf-8"))
         rules = {r.id: r for r in YaraLayer.from_default_rules()._rules}
         for technique, rule in (
@@ -172,7 +217,9 @@ class TestTheArtefactOrTwoNamesAssert:
                 for name in entry["apis"]
                 if not any(name != other and name.startswith(other) for other in entry["apis"])
             }
-            assert set(rules[rule].several_of) == names
+            left_out, taken = instead.get(rule, (set(), set()))
+            assert left_out <= names and not taken & names
+            assert set(rules[rule].several_of) == names - left_out | taken
             assert entry["min_apis"] == SEVERAL
 
     def test_no_two_names_of_a_set_are_found_in_one(self) -> None:
@@ -180,6 +227,21 @@ class TestTheArtefactOrTwoNamesAssert:
             for name in rule.several_of:
                 others = [o for o in rule.several_of if o != name]
                 assert not any(o.lower() in name.lower() for o in others), (rule.id, name)
+
+    @pytest.mark.parametrize(
+        "names", [["Same", "Same"], ["Same", "same"], ["Alpha", "AlphaEx"], ["xBETA", "b", "Beta"]]
+    )
+    def test_a_set_in_which_one_name_holds_another_is_refused(
+        self, engine: str, names: list[str], tmp_path: Path
+    ) -> None:
+        with pytest.raises(ValueError, match="several_of"):
+            YaraTTPRule.from_dict({"id": "r", "several_of": names})
+        # The file's other rules are kept, as beside any malformed rule.
+        held = [{"id": "bad", "several_of": names}, {"id": "good", "several_of": ["One", "Two"]}]
+        rules = tmp_path / "rules.yaml"
+        rules.write_text(json.dumps({"rules": held}), encoding="utf-8")
+        layer = YaraLayer.from_yaml(rules)
+        assert [m.rule_id for m in layer.scan(b"AlphaEx same xbeta one two")] == ["good"]
 
 
 def test_a_string_that_did_not_count_is_not_listed(engine: str, tmp_path: Path) -> None:

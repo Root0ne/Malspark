@@ -27,8 +27,9 @@ Rule file format (YAML):
         patterns: ["VirtualAllocEx", "WriteProcessMemory"]
 
 A rule may also carry ``all_of`` (strings that fire only together),
-``several_of`` (names that fire two at a time) and ``word_end`` (each string
-has to end where no letter or digit follows): see :class:`YaraTTPRule`.
+``several_of`` (names that fire two at a time, none of them part of another)
+and ``word_end`` (each string has to end where no letter or digit follows):
+see :class:`YaraTTPRule`.
 
 Rule set source: data/yara_ttp_rules.yaml, or ``MALSPARK_YARA_RULES_DIR``.
 
@@ -99,7 +100,8 @@ class YaraTTPRule:
     # `lsass.exe` is in every process lister; the pair is the technique.
     all_of: tuple[str, ...] = ()
     # Names an ordinary program carries one of: ``SEVERAL`` different ones
-    # together are one more way to fire.
+    # together are one more way to fire. No name may hold another of them,
+    # ignoring case: one string in the file would then count as two.
     several_of: tuple[str, ...] = ()
     # Whether each string of the rule has to end where it ends: no ASCII
     # letter or digit follows it. ``.locked`` is an extension, ``.lockedInt``
@@ -140,6 +142,10 @@ class YaraTTPRule:
         patterns = tuple(str(p) for p in data.get("patterns", []))
         all_of = tuple(str(p) for p in data.get("all_of", []))
         several_of = tuple(str(p) for p in data.get("several_of", []))
+        lowered = [name.lower() for name in several_of]
+        for at, name in enumerate(lowered):
+            if any(name in other for other in lowered[:at] + lowered[at + 1 :]):
+                raise ValueError(f"several_of: {several_of[at]!r} is part of another of its names")
         word_end = data.get("word_end", False)
         if not isinstance(word_end, bool):
             raise ValueError("word_end is true or false")

@@ -29,7 +29,7 @@ rules:
   # A string note for any one of the names: a debugger, a profiler and a
   # language runtime that pre-empts its own threads carry them too.
   - id: process_memory_apis
-    description: "Process-memory and thread-context APIs are present (one name is not injection)"
+    description: "Process-memory and thread-context APIs are present (names alone are not injection)"
     platform: ["windows"]
     patterns:
       - "VirtualAllocEx"
@@ -51,13 +51,39 @@ rules:
     patterns:
       - "RunPE"
       - "Process Hollowing"
-    # The API catalogue's set for T1055.012.
+    # The API catalogue's set for T1055.012, but for `WriteProcessMemory`: with
+    # `SetThreadContext` it is what a debugger has. The native name of the
+    # context write stands in its place.
     several_of:
       - "NtUnmapViewOfSection"
       - "ZwUnmapViewOfSection"
       - "SetThreadContext"
-      - "WriteProcessMemory"
+      - "NtSetContextThread"
       - "CreateProcessInternalW"
+
+  # A string note for a word of an attack that stands alone. Malware holds it,
+  # and so does the scanner, the password checker or the manual that names the
+  # attack: which of them the file is, the word does not say.
+  - id: words_of_an_attack
+    description: "Words found in malware and in the tools that look for it are present (a word, not what the file does)"
+    platform: ["any"]
+    patterns:
+      - "_readme.txt"
+      - "RECOVERY_KEY"
+      - "WDigest"
+      - "Kerberos ticket"
+      - "IEX("
+      - "steganography"
+      - "covert channel"
+      - "DNS tunnel"
+      - "ICMP tunnel"
+      - "domain fronting"
+      - "default password"
+      - "admin:admin"
+      - "password123"
+      - "brute force"
+      - "credential stuffing"
+      - "pass the hash"
 
   # T1547.001 - Registry Run Keys
   #
@@ -85,6 +111,7 @@ rules:
     # The interpreter with an argument, or its code; its bare name is a note.
     patterns:
       - "powershell.exe -"
+      - 'powershell.exe" -'
       - "powershell -enc"
       - "powershell -ep bypass"
       - "Invoke-Expression"
@@ -354,6 +381,7 @@ rules:
     patterns:
       - "certutil -urlcache"
       - "bitsadmin /transfer"
+      - "bitsadmin.exe /transfer"
     several_of:
       - "bitsadmin"
       - "mshta"
@@ -381,6 +409,8 @@ rules:
     patterns:
       - "mshta http"
       - "mshta.exe http"
+      - 'mshta.exe "http'
+      - "mshta.exe javascript:"
     several_of:
       - "mshta.exe"
       - "vbscript:"
@@ -472,6 +502,7 @@ rules:
     # The creation of a task, not `at \`, which any sentence can hold.
     patterns:
       - "schtasks.exe /create"
+      - 'schtasks.exe" /create'
       - "schtasks /create"
       - "CreateScheduledTask"
     several_of:

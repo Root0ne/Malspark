@@ -210,7 +210,8 @@ The rest are counted once per place. Where a rule names a PEB read alone (`PEB a
 executable section of an x64 file writes `GS:[0x60]`
 (`anti_analysis.no_peb_read_in`, which reads for every instruction form that
 could), the line says so beside the rule, names the places that read the TEB,
-and says that a read through a register alone is not checked. The rule's own
+and says that a read whose address a register completes, or one in code
+unpacked at run time, is not checked. The rule's own
 line stays as it is. A scan that
 matched nothing says what it checks, never that the sample has no
 anti-analysis code. The provider hands the pack its scan — for Ghidra,
