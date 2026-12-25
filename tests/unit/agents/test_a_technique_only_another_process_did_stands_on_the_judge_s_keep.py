@@ -275,8 +275,7 @@ class TestWhichTechniqueIsAskedAbout:
             "the analysts' statements that name it point only to processes outside the sample's "
             f"process tree ({SHELL}; its entries: ev_0002), and no static or code entry could be "
             "read as supporting it under this id; but a row tagged with it in ev_0002 names "
-            "child.exe (sandbox process 87), in the sample's process tree: if that row shows the "
-            "act, keep it and name that entry"
+            "child.exe (sandbox process 87), in the sample's process tree"
         )
         assert _asked(FOREIGN, said)[TID].foreign.startswith(
             f"every sandbox process {STATED} {FACT} ({SHELL}; "
@@ -293,7 +292,7 @@ class TestWhichTechniqueIsAskedAbout:
         assert (
             "; but rows tagged with it in ev_0003, ev_0004, ev_0005 and 2 more name c.exe "
             "(sandbox process 200), c.exe (sandbox process 201), c.exe (sandbox process 202) and "
-            "2 more, in the sample's process tree: if those rows show the act, keep it"
+            "2 more, in the sample's process tree"
         ) in fact
 
     def test_each_statement_is_read_for_the_process_it_names(self) -> None:

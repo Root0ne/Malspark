@@ -56,7 +56,7 @@ TAGGED_IN_THE_TREE_FACT = (
     "the analysts' statements that name it point only to processes outside the sample's process "
     "tree ({processes}; its entries: {entries}), and no static or code entry could be read as "
     "supporting it under this id{acts}; but {rows} tagged with it in {own_entries} {names} {own}, "
-    "in the sample's process tree: if {those} the act, keep it and name that entry"
+    "in the sample's process tree"
 )
 # Added where a process of the tree acted on one of those outside it, by any
 # signature of the same detonation; and what the acts past the limit are counted as.
@@ -66,9 +66,10 @@ ACTED_ON_BY_THE_TREE = (
 MORE_ACTS = "; and {more} more such {acts}"
 # What the question adds to the fact: what a keep needs, and what no answer does.
 FOREIGN_ASK = (
-    "{fact}. Keep or map it only if an entry of this run ties the act to the sample (a process it "
-    "started or injected, a service or task it installed), and name that entry in the "
-    "reason. This one is not published if you leave it out of the answer."
+    "{fact}. Keep or map it only if an entry of this run ties the act to the sample (a row that "
+    "names a process of the sample's tree as doing it, a process the sample started or injected, a "
+    "service or task it installed), and name that entry in the reason. This one is not published "
+    "if you leave it out of the answer."
 )
 
 _PROCESS_LABEL = re.compile(
@@ -489,7 +490,6 @@ def foreign_techniques(
                     names="names" if one else "name",
                     own=_listed([processes.named(a, side=False) for a in own], _SHOWN),
                     own_entries=_listed(list(held_in), _SHOWN),
-                    those="that row shows" if one else "those rows show",
                 )
             else:
                 found[tid] = FOREIGN_FACT.format(**said_of, read=read)
