@@ -29,8 +29,9 @@ def launch_ordered(ledger: Iterable[Any] | None) -> dict[str, frozenset[str]]:
     answer lists every indicator the report states for it, each names a process,
     and the launch text holds the whole command line of every process they name,
     acting or acted on. A process no listing of that detonation gives a command
-    line is not supplied, nor is anything where no listed process was started
-    with the launch text: the listing does not show that it reached the sample.
+    line, or one that names a program alone, is not supplied. Neither is
+    anything where no listed process was started with the launch text: the
+    listing does not show that it reached the sample.
     ``{}`` for a run without a further detonation. Linear in the answers.
     """
     from malspark.analysis.detonation_reads import later_detonation_name
@@ -58,16 +59,20 @@ def _ordered(entries: list[Any]) -> frozenset[str]:
 
     launch = str(entries[0].structured["launched_with"])
     commands: dict[_Process, set[str]] = {}
+    every: set[str] = set()
     for entry in entries:
         if kind_of(entry) == "sandbox_processes":
             for row in _mappings(entry.structured.get("processes")):
                 process = (str(row.get("task") or ""), str(row.get("pid")))
-                commands.setdefault(process, set()).add(launch_form(row.get("command_line")))
-    every = frozenset(command for held in commands.values() for command in held if command)
+                command = launch_form(row.get("command_line"))
+                every.add(command)
+                commands.setdefault(process, set()).add(
+                    "" if _names_only_a_program(command, launch_form(row.get("name"))) else command
+                )
     started_with = f" {launch_form(launch)}"
     if not any(command.endswith(started_with) for command in every):
         return frozenset()
-    supplied = _supplied(launch, every)
+    supplied = _supplied(launch, frozenset(every))
     found: set[str] = set()
     for entry in entries:
         if kind_of(entry) != "sandbox_signatures":
@@ -91,6 +96,20 @@ def _supplied(launch: str, commands: frozenset[str]) -> frozenset[str]:
     return frozenset(launch_values(launch, commands.__contains__))
 
 
+def _names_only_a_program(command: str, image: str) -> bool:
+    """Whether a folded command line is a program's name or path alone, its arguments none.
+
+    A launch text holds such a name as a part of a longer command or as a value
+    it gives, and orders no command by it. ``image`` tells an unquoted path with
+    a space from a program with an argument.
+    """
+    from malspark.reporting.stated_host_values import _arguments
+
+    if len(_arguments(command)) < 2:
+        return True
+    return bool(image) and f"\\{command}".endswith(f"\\{image}")
+
+
 def _whole_signatures(data: Mapping[str, Any]) -> dict[str, list[Mapping[str, Any]]]:
     """Each signature whose every indicator the answer lists, with them."""
     stated = data.get("indicators_stated")
@@ -102,8 +121,14 @@ def _whole_signatures(data: Mapping[str, Any]) -> dict[str, list[Mapping[str, An
     return {
         name: rows
         for name, rows in held.items()
-        if stated.get(name) == sum(int(row.get("times") or 1) for row in rows)
+        if stated.get(name) == sum(_times(row) for row in rows)
     }
+
+
+def _times(row: Mapping[str, Any]) -> float:
+    """How many indicators a row stands for; no number equal to any count where it does not say."""
+    times = row.get("times", 1)
+    return times if type(times) is int and times > 0 else float("nan")
 
 
 def _processes(row: Mapping[str, Any]) -> list[_Process]:

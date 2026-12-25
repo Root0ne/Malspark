@@ -53,6 +53,7 @@ def _ledger(
     launch: str | None = LAUNCH,
     *more: dict[str, Any],
     command: str = "cmd.exe /c echo probe",
+    image: str = "cmd.exe",
     stated: int | None = None,
     started_with: str | None = None,
 ) -> list[LedgerEntry]:
@@ -65,7 +66,7 @@ def _ledger(
             {
                 "processes": [
                     {"pid": 86, "task": "t1", "command_line": f"{SAMPLE} {given or ''}"},
-                    {"pid": 87, "task": "t1", "ppid": 86, "command_line": command},
+                    {"pid": 87, "task": "t1", "ppid": 86, "name": image, "command_line": command},
                     {"pid": 88, "task": "t1", "ppid": 86, "command_line": "cmd.exe /c whoami"},
                 ]
             },
@@ -144,6 +145,26 @@ def test_the_job_s_own_detonation_is_never_touched() -> None:
 @pytest.mark.parametrize("launch", [r"--password x1 --path C:\work", "-quiet"])
 def test_a_launch_text_without_a_command_supplies_none(launch: str) -> None:
     assert _asserted(_ledger(launch)) == {TID, OWN}
+
+
+@pytest.mark.parametrize(
+    ("launch", "command", "image"),
+    [
+        (LAUNCH, "cmd.exe", r"C:\Windows\cmd.exe"),
+        (r"--path C:\work\doc.exe", r"C:\work\doc.exe", r"C:\work\doc.exe"),
+        (r'--path "C:\my work\doc.exe"', r'"C:\my work\doc.exe"', r"C:\my work\doc.exe"),
+        (r'--path "C:\my work\doc.exe"', r"C:\my work\doc.exe", r"C:\my work\doc.exe"),
+        (r"--path C:\my work\doc.exe", r"C:\my work\doc.exe", "doc.exe"),
+    ],
+)
+def test_a_program_named_alone_is_no_ordered_command(launch: str, command: str, image: str) -> None:
+    # The launch text names the program as a part or a value; it orders no command of it.
+    assert _asserted(_ledger(launch, command=command, image=image)) == {TID, OWN}
+
+
+@pytest.mark.parametrize("times", ["two", 1.5, True, 0, None])
+def test_a_count_that_is_no_number_keeps_the_signature(times: Any) -> None:
+    assert _asserted(_ledger(LAUNCH, _row(SHELL, "87", times=times))) == {TID, OWN}
 
 
 def test_a_longer_command_than_the_launch_wrote_is_the_sample_s() -> None:
