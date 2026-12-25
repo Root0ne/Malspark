@@ -1209,6 +1209,7 @@ def _judge(run: _Run, judged: _Judged) -> dict[str, Any]:
     from malspark.agents.judge_postprocess import build_evidence_corpus
     from malspark.pipeline.evidence_summary import collect as collect_technique_sources
     from malspark.pipeline.nodes import _tools_that_were_shortened, judge_sandbox_facts
+    from malspark.pipeline.outcome import nothing_read_the_sample
 
     run.name(
         "judge evidence",
@@ -1237,6 +1238,7 @@ def _judge(run: _Run, judged: _Judged) -> dict[str, Any]:
         sandbox_facts=judge_sandbox_facts(run.ledger, run.isrs, None, sample=dict(run.identity)),
         analyst_claims=claims,
         ledger_ids=ledger_ids,
+        nothing_read_it=nothing_read_the_sample(_before_the_verdict(run)),
         issued=_issued(run),
     )
     asked = verdict_bundle_checks(
@@ -1599,7 +1601,7 @@ def _build(run: _Run, judged: _Judged, built: _Built) -> dict[str, Any]:
         else ""
     )
     decision, inconclusive = verdict_for_run(
-        decision, evidence_entries=run.ledger, isr_reports=run.isrs, bundle=bundle
+        decision, evidence_entries=_before_the_verdict(run), isr_reports=run.isrs, bundle=bundle
     )
     fallback = _verdict_fallback(bundle, decision, run.judge_codes)
 
@@ -1648,7 +1650,7 @@ def _build(run: _Run, judged: _Judged, built: _Built) -> dict[str, Any]:
         discussion_history=[],
         final_decision=decision,
         overall_confidence=_overall_confidence(
-            assessment, judged=the_judge_stated_the_verdict(fallback)
+            assessment, judged=the_judge_stated_the_verdict(fallback), published=decision
         ),
         judge_assessment=assessment,
         malware_category=getattr(assessment, "malware_category", None),

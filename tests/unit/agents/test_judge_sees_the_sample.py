@@ -22,6 +22,7 @@ from malspark.agents.judge_agent import (
 )
 from malspark.pipeline.outcome import INCONCLUSIVE_VERDICT, decide_from_bundle
 from malspark.pipeline.validation import (
+    UNREAD_BENIGN_QUESTION,
     UNSTATED_VERDICT_CODE,
     UNSUPPORTED_BENIGN_CODE,
     sample_identity_values,
@@ -556,6 +557,45 @@ class TestABenignVerdictWithNoAnalysisBehindIt:
         )
 
         assert unsupported_benign_violations(bundle, analyst_claims=0, ledger_ids=["ev_0001"]) == []
+
+    def test_benign_over_a_sample_nothing_read_is_asked_whatever_it_cites(self) -> None:
+        bundle = self._benign(note="The hashes and the type are known, read from ev_0001.")
+
+        for claims in (0, 3):
+            (found,) = unsupported_benign_violations(
+                bundle, analyst_claims=claims, ledger_ids=["ev_0001"], nothing_read_it=True
+            )
+            assert found.code == UNSUPPORTED_BENIGN_CODE
+            assert found.message == UNREAD_BENIGN_QUESTION
+        assert (
+            unsupported_benign_violations(
+                bundle, analyst_claims=3, ledger_ids=["ev_0001"], nothing_read_it=False
+            )
+            == []
+        )
+
+    def test_a_run_with_no_claim_and_no_citation_keeps_its_own_question(self) -> None:
+        asked = [
+            unsupported_benign_violations(
+                self._benign(), analyst_claims=0, ledger_ids=["ev_0001"], nothing_read_it=unread
+            )
+            for unread in (True, False)
+        ]
+
+        assert asked[0] == asked[1]
+        assert "no analyst made a single claim" in asked[0][0].message
+
+    def test_no_other_verdict_is_asked_whether_the_sample_was_read(self) -> None:
+        for verdict in ("Suspicious", "Malware"):
+            assert (
+                unsupported_benign_violations(
+                    self._benign(verdict=verdict),
+                    analyst_claims=3,
+                    ledger_ids=["ev_0001"],
+                    nothing_read_it=True,
+                )
+                == []
+            )
 
     @staticmethod
     def _judged(answer: str) -> Any:

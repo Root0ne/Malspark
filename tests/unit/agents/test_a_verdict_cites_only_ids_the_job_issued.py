@@ -115,6 +115,7 @@ class TestTheVerdictCheck:
             sandbox_facts=None,
             analyst_claims=1,
             ledger_ids=["ev_0001"],
+            nothing_read_it=False,
             issued=3,
         )
         found = verdict_checks(Bundle.model_validate(_bundle("[ev_0099]")), inputs)

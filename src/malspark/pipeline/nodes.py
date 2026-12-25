@@ -1317,7 +1317,9 @@ def the_judge_stated_the_verdict(fallback: Mapping[str, Any] | None) -> bool:
     return not fallback or bool(fallback.get("stated"))
 
 
-def _overall_confidence(assessment: Any, *, judged: bool = True) -> float | None:
+def _overall_confidence(
+    assessment: Any, *, judged: bool = True, published: str | None = None
+) -> float | None:
     """The judge's confidence in the verdict the judge itself stated, or ``None``.
 
     One answer, because the verdict has one author. The judge decides the
@@ -1335,9 +1337,14 @@ def _overall_confidence(assessment: Any, *, judged: bool = True) -> float | None
     was real and it was about something else.
 
     ``judged`` is false when the judge never answered and the verdict is the
-    pipeline's own fallback, which nobody put a number on either.
+    pipeline's own fallback, which nobody put a number on either. ``published``
+    is the verdict the run publishes: where that is not the one the judge stated
+    (``outcome.verdict_for_run``), its number is about the other one.
     """
-    if not judged or normalise_verdict(getattr(assessment, "verdict", None)) is None:
+    stated = normalise_verdict(getattr(assessment, "verdict", None))
+    if not judged or stated is None:
+        return None
+    if published and normalise_verdict(published) != stated:
         return None
     declared = getattr(assessment, "confidence", None)
     if declared is None:
@@ -8224,7 +8231,8 @@ def make_judge_node(
             # judge emitted no malware object because there was nothing to
             # emit one from -- no agent's call was answered and no analyst
             # claimed anything -- and reporting that as Benign is a false
-            # negative with a confidence number attached.
+            # negative with a confidence number attached. Nor is a run whose
+            # analysts claimed something and in which nothing read the sample.
             decision, _inconclusive = verdict_for_run(
                 decision, evidence_entries=_ledger, isr_reports=isr_reports, bundle=bundle
             )
@@ -8774,7 +8782,9 @@ def make_report_node(
         # number on is published with none; see ``_overall_confidence``.
         _fallback = state.get("verdict_fallback") or None
         overall_confidence = _overall_confidence(
-            _bundle_assessment, judged=the_judge_stated_the_verdict(_fallback)
+            _bundle_assessment,
+            judged=the_judge_stated_the_verdict(_fallback),
+            published=state.get("final_decision"),
         )
 
         # A degraded run is not capped here. It is said to the judge in the

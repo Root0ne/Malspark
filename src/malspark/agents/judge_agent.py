@@ -2884,6 +2884,9 @@ class VerdictCheckInputs:
     sandbox_facts: Any
     analyst_claims: int
     ledger_ids: Sequence[str] | None
+    # Whether no answer of the run read the sample
+    # (``pipeline.outcome.nothing_read_the_sample``).
+    nothing_read_it: bool
     # How many entry ids the job's evidence counter has issued, to every
     # agent; ``None`` where no counter is known.
     issued: int | None
@@ -2904,7 +2907,10 @@ def verdict_checks(bundle: Bundle, inputs: VerdictCheckInputs) -> list[Violation
     return [
         *stated_verdict_violations(bundle),
         *unsupported_benign_violations(
-            bundle, analyst_claims=inputs.analyst_claims, ledger_ids=inputs.ledger_ids
+            bundle,
+            analyst_claims=inputs.analyst_claims,
+            ledger_ids=inputs.ledger_ids,
+            nothing_read_it=inputs.nothing_read_it,
         ),
         *unsupported_malware_violations(
             bundle, analyst_claims=inputs.analyst_claims, ledger_ids=inputs.ledger_ids
@@ -5019,7 +5025,11 @@ class JudgeAgent(BudgetMeter):
         # priors, each case's summary whole. Degrades gracefully to an empty
         # string when the store is empty or retrieval fails.
         from malspark.memory.long_term_memory import memory_owner_of
-        from malspark.pipeline.outcome import INCONCLUSIVE_VERDICT, read_stated_verdict
+        from malspark.pipeline.outcome import (
+            INCONCLUSIVE_VERDICT,
+            nothing_read_the_sample,
+            read_stated_verdict,
+        )
 
         self.similar_cases_shown = None
         self.similar_case_read = None
@@ -5552,6 +5562,7 @@ class JudgeAgent(BudgetMeter):
             sandbox_facts=sandbox_facts,
             analyst_claims=_analyst_claims,
             ledger_ids=ledger_ids,
+            nothing_read_it=nothing_read_the_sample(ledger),
             # Read again at each check (``_inputs_now``).
             issued=None,
         )

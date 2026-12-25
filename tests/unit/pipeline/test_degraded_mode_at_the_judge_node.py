@@ -9,9 +9,10 @@ the assertion has to survive them: this fixture neutralises each one.
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -27,8 +28,8 @@ from malspark.agents.judge_agent import (
 from malspark.core.token_ledger import TokenLedger
 from malspark.core.truncation_ledger import TruncationLedger
 from malspark.pipeline.nodes import make_judge_node
-from malspark.pipeline.outcome import INCONCLUSIVE_REASON
-from malspark.pipeline.validation import Violation
+from malspark.pipeline.outcome import INCONCLUSIVE_REASON, UNREAD_REASON
+from malspark.pipeline.validation import UNREAD_BENIGN_QUESTION, Violation
 from malspark.providers.sample_open import UNCOVERED, withheld_unpinned
 from malspark.schemas.evidence import EvidenceCounter, build_entry, format_entry_id
 from malspark.schemas.isr_models import AgentISR, ClaimEvidence
@@ -688,3 +689,111 @@ class TestTheVerdictSaysWhoGaveIt:
         update = self._judged(stated_bundle("Benign"), [refused])
 
         assert "the job's spend ceiling refused the call" in update["degradation_reasons"]
+
+
+class TestABenignOverASampleNothingRead:
+    """The judge is asked once, and a Benign it keeps is published as the inconclusive verdict."""
+
+    @staticmethod
+    def _answer(verdict: str, rationale: str) -> str:
+        return json.dumps(
+            {
+                "type": "bundle",
+                "objects": [],
+                "x_malspark_assessment": {
+                    "verdict": verdict,
+                    "confidence": 0.8,
+                    "severity": {"rating": "Informational", "rationale": rationale},
+                },
+            }
+        )
+
+    def _judged(self, *answers: str) -> tuple[dict[str, Any], list[str]]:
+        """The judge node over a run whose analyst claimed that nothing could be read."""
+        left = list(answers)
+        asked: list[str] = []
+
+        class _LLM:
+            async def ainvoke(self, turns: Any) -> Any:
+                asked.append(str(turns))
+                return MagicMock(content=left.pop(0))
+
+        container = _Container(EvidenceCounter())
+        for _ in range(2):
+            container._counter.next_id()
+        judge = container.get_judge_agent(role="judge")
+        judge.llm = _LLM()
+        judge.decide_techniques = AsyncMock(return_value=None)
+        identity, failed = (
+            build_entry(
+                entry_id=format_entry_id(n),
+                seq=n,
+                agent=agent,
+                tool=tool,
+                args={},
+                server="analysis",
+                source=source,
+                output=output,
+                stage="analysis",
+            )
+            for n, agent, tool, source, output in (
+                (1, "pipeline", "hashes", "pack", '{"sha256": "00"}'),
+                (2, "static", "strings", "mcp:analysis", '{"error": "no such file"}'),
+            )
+        )
+        claim = ClaimEvidence(
+            claim="Nothing of the sample could be read; its hashes are known",
+            evidence_ref="[ev_0001] hashes",
+            confidence=0.9,
+        )
+        state = {
+            **_state([]),
+            "evidence_ledger": [identity, failed],
+            "isr_reports": {"static": AgentISR(agent_id="static", domain="static", claims=[claim])},
+            "sandbox_report": None,
+        }
+        return asyncio.run(make_judge_node(container)(state)), asked
+
+    @staticmethod
+    def _published(update: dict[str, Any]) -> dict[str, Any]:
+        """The report the report node builds of what the judge node handed on."""
+        from malspark.pipeline.nodes import make_report_node
+        from tests.unit.pipeline.test_a_fallback_verdict_assesses_nothing import (
+            _report_container,
+            _report_state,
+        )
+
+        report = asyncio.run(
+            make_report_node(_report_container())({**_report_state(None), **update})
+        )
+        assert report.get("report_error") is None
+        return report["malware_report"]
+
+    def test_a_benign_it_keeps_is_published_as_inconclusive_with_no_confidence(self) -> None:
+        benign = self._answer("Benign", "nothing was found, see ev_0001")
+        update, asked = self._judged(benign, benign)
+
+        assert len(asked) == 2
+        assert UNREAD_BENIGN_QUESTION[:60] in asked[1]
+        assert update["final_decision"] == "Suspicious"
+        assert update["degraded_mode"] is True
+        assert UNREAD_REASON in update["degradation_reasons"]
+        report = self._published(update)
+        assert report["verdict"] == "Suspicious"
+        assert report["overall_confidence"] is None
+        assert UNREAD_REASON in report["degradation_reasons"]
+
+    def test_a_judge_that_gives_way_keeps_its_own_verdict_and_words(self) -> None:
+        said = "The run was inconclusive because nothing read the sample."
+        update, asked = self._judged(
+            self._answer("Benign", "nothing was found, see ev_0001"),
+            self._answer("Suspicious", said),
+        )
+
+        assert len(asked) == 2
+        assert update["final_decision"] == "Suspicious"
+        assert UNREAD_REASON not in update["degradation_reasons"]
+        assessment = update["stix_output"]["x_malspark_assessment"]
+        assert assessment["severity"]["rationale"] == said
+        report = self._published(update)
+        assert (report["verdict"], report["overall_confidence"]) == ("Suspicious", 0.8)

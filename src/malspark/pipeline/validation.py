@@ -17017,11 +17017,29 @@ def _malware_object_index(bundle: Any) -> int | None:
     return None
 
 
+# A Benign verdict that nothing the run holds can stand behind: no analyst made
+# a claim and the bundle cites no entry of the run, or no answer of the run
+# read the sample, whatever is claimed and cited.
 UNSUPPORTED_BENIGN_CODE = "verdict.unsupported_benign"
+# The judge's question for a Benign over a run in which nothing read the sample
+# (``outcome.nothing_read_the_sample``), whatever the analysts claimed and the
+# bundle cites: no entry of such a run can establish it, so none is asked for.
+UNREAD_BENIGN_QUESTION = (
+    "This verdict is Benign and nothing in this run read the sample. The answers the run "
+    "holds say at most which file it is, how it is laid out, who signed it and what a "
+    "catalogue or a service holds; none of them read its code, its text or its behaviour. "
+    "Benign says that the sample was examined, and no claim or citation can say that here. "
+    "Return Suspicious and say in the rationale that the run was inconclusive because "
+    "nothing read the sample."
+)
 
 
 def unsupported_benign_violations(
-    bundle: Any, *, analyst_claims: int, ledger_ids: Sequence[str] | None = None
+    bundle: Any,
+    *,
+    analyst_claims: int,
+    ledger_ids: Sequence[str] | None = None,
+    nothing_read_it: bool = False,
 ) -> list[Violation]:
     """Whether a Benign verdict on a run with no analysis cites anything.
 
@@ -17041,11 +17059,21 @@ def unsupported_benign_violations(
     is whether the verdict points at the run's own evidence; grading that
     evidence is the judge's, and a validator that ranked it would be making the
     call it is here to ask for.
+
+    ``nothing_read_it`` says that no answer of the run read the sample
+    (``outcome.nothing_read_the_sample``). Such a run cannot establish Benign,
+    whatever its analysts claimed and the bundle cites, so the judge is asked
+    all the same, for the other verdict alone.
     """
     from malspark.pipeline.outcome import decide_from_bundle
 
-    if analyst_claims > 0 or decide_from_bundle(bundle) != "Benign":
+    if decide_from_bundle(bundle) != "Benign":
         return []
+    unread = [
+        Violation(code=UNSUPPORTED_BENIGN_CODE, message=UNREAD_BENIGN_QUESTION, path="objects")
+    ]
+    if analyst_claims > 0:
+        return unread if nothing_read_it else []
     known = {str(entry).strip().lower() for entry in (ledger_ids or []) if str(entry).strip()}
     # A run with nothing recorded has nothing to cite, and ``verdict_for_run``
     # already calls it inconclusive: the retry could not be satisfied and could
@@ -17058,7 +17086,7 @@ def unsupported_benign_violations(
         logger.debug("validation: the bundle could not be read for citations (%s).", exc)
         text = ""
     if entry_ids_in(text) & known:
-        return []
+        return unread if nothing_read_it else []
     listed = ", ".join(sorted(known)[:3])
     return [
         Violation(

@@ -41,8 +41,24 @@ INCONCLUSIVE_VERDICT = "Suspicious"
 # it; only the sentence is corrected to what actually happened.
 NO_CLAIMS_REASON = "inconclusive: no analyst claim was made"
 
-# Both readings of an inconclusive run, for the readers that treat them alike.
-INCONCLUSIVE_REASONS: tuple[str, ...] = (INCONCLUSIVE_REASON, NO_CLAIMS_REASON)
+# A Benign over a run in which no answer read the sample
+# (:func:`nothing_read_the_sample`), whatever its analysts claimed: Benign says
+# the sample was examined.
+UNREAD_REASON = "inconclusive: nothing read the sample's code, its text or its behaviour"
+
+# The same verdict where the report stage's own passes read the sample after
+# it: the verdict stays, and the sentence says when it was given.
+UNREAD_BEFORE_THE_VERDICT_REASON = (
+    "inconclusive: nothing had read the sample when the verdict was given"
+)
+
+# Every reading of an inconclusive run, for the readers that treat them alike.
+INCONCLUSIVE_REASONS: tuple[str, ...] = (
+    INCONCLUSIVE_REASON,
+    NO_CLAIMS_REASON,
+    UNREAD_REASON,
+    UNREAD_BEFORE_THE_VERDICT_REASON,
+)
 
 
 def corrected_reasons(reasons: Any, evidence_entries: Any) -> list[str]:
@@ -51,12 +67,18 @@ def corrected_reasons(reasons: Any, evidence_entries: Any) -> list[str]:
     Called once the whole ledger is known. A reason claiming no analysis was
     performed, on a run that turns out to carry evidence entries, becomes the
     narrower claim that no analyst claimed anything -- which is what was
-    actually observed and what the verdict was drawn from.
+    actually observed and what the verdict was drawn from. One claiming that
+    nothing read the sample, on a run whose later entries did, becomes the
+    claim that nothing had when the verdict was given.
     """
     rows = [str(reason) for reason in (reasons or [])]
-    if not list(evidence_entries or []):
+    entries = list(evidence_entries or [])
+    if not entries:
         return rows
-    return [NO_CLAIMS_REASON if reason == INCONCLUSIVE_REASON else reason for reason in rows]
+    truer = {INCONCLUSIVE_REASON: NO_CLAIMS_REASON}
+    if UNREAD_REASON in rows and not nothing_read_the_sample(entries):
+        truer[UNREAD_REASON] = UNREAD_BEFORE_THE_VERDICT_REASON
+    return [truer.get(reason, reason) for reason in rows]
 
 
 # How ``judge_node`` records a judge that raised rather than answered.
@@ -379,17 +401,75 @@ def _an_agent_was_answered(entry: Any, holder: Any) -> bool:
     answer served again is one the agent asked for, and ``holder``, the entry
     that holds it (the entry itself for a call that ran), says whether it is
     a failure. It reads who asked and whether an answer came, not what was
-    asked: no declaration says that an answer is reference knowledge and not
-    about the sample, so a catalogue look-up counts.
+    asked, so a catalogue look-up counts; whether an answer read the sample is
+    :func:`nothing_read_the_sample`'s to say.
     """
     from malspark.core.platform_sources import PIPELINE_AGENT
-    from malspark.pipeline.validation import _answer_failed
-    from malspark.schemas.evidence import is_guard_answer
 
     agent = str(getattr(entry, "agent", "") or "").strip()
     if not agent or agent == PIPELINE_AGENT or getattr(entry, "pack_step", None) is not None:
         return False
+    return _was_answered(entry, holder)
+
+
+def _was_answered(entry: Any, holder: Any) -> bool:
+    """Whether an entry holds an answer: no failure, no step never run, no guard's refusal."""
+    from malspark.pipeline.validation import _answer_failed
+    from malspark.schemas.evidence import is_guard_answer
+
     return not (is_guard_answer(entry) or _answer_failed(entry) or _answer_failed(holder))
+
+
+def _with_holders(entries: list[Any]) -> list[tuple[Any, Any]]:
+    """Each entry with the one that holds its answer: itself, or the one it was served from."""
+    from malspark.schemas.evidence import repeat_holders
+
+    ids = [str(getattr(entry, "id", "") or "").strip().lower() for entry in entries]
+    by_id = dict(zip(ids, entries, strict=True))
+    holders = repeat_holders(entries)
+    return [
+        (entry, by_id.get(holders[own], entry) if own in holders else entry)
+        for own, entry in zip(ids, entries, strict=True)
+    ]
+
+
+def _reads_the_sample(entry: Any) -> bool:
+    """Whether the tool behind an entry reads the sample's code, its text or its behaviour.
+
+    By its declared kind (``builtin_declarations.UNREAD_KINDS`` holds those
+    that do not), never by its name; a tool that declares no kind does. What
+    the platform serves in process for the run's own record, and a question
+    put to the team, whose own calls are entries of their own, do not
+    (``analysis.tool_effects.is_platform_internal``).
+    """
+    from malspark.analysis.tool_effects import is_platform_internal
+    from malspark.core.builtin_declarations import UNREAD_KINDS
+    from malspark.core.declared_reading import kind_free_facts, kind_of
+    from malspark.core.program_reading import OTHER_KIND
+    from malspark.reporting.tool_kinds import stored_platform_kind
+
+    if is_platform_internal(entry):
+        return False
+    kind = kind_of(entry) or stored_platform_kind(entry)
+    if kind == OTHER_KIND and kind_free_facts(entry).arguments:
+        # Asked about a place, a program or a file.
+        return True
+    return kind not in UNREAD_KINDS
+
+
+def nothing_read_the_sample(evidence_entries: Any) -> bool:
+    """Whether the run holds entries and no answer among them read the sample.
+
+    Whoever asked for it: a step of the pack, the sandbox's record and an
+    agent's call count alike, and an answer served again counts as the entry
+    that holds it. An empty ledger is not told here:
+    :func:`nothing_was_analysed` reads it with the analysts' claims.
+    """
+    entries = list(evidence_entries or [])
+    return bool(entries) and not any(
+        _was_answered(entry, holder) and _reads_the_sample(holder)
+        for entry, holder in _with_holders(entries)
+    )
 
 
 def nothing_was_analysed(evidence_entries: Any, isr_reports: Any) -> bool:
@@ -402,14 +482,7 @@ def nothing_was_analysed(evidence_entries: Any, isr_reports: Any) -> bool:
     the platform files on every run before an agent is asked is an opening
     step and no examination (:func:`_an_agent_was_answered`).
     """
-    from malspark.schemas.evidence import repeat_holders
-
-    entries = list(evidence_entries or [])
-    ids = [str(getattr(entry, "id", "") or "").strip().lower() for entry in entries]
-    by_id = dict(zip(ids, entries, strict=True))
-    holders = repeat_holders(entries)
-    for own, entry in zip(ids, entries, strict=True):
-        holder = by_id.get(holders[own], entry) if own in holders else entry
+    for entry, holder in _with_holders(list(evidence_entries or [])):
         if _an_agent_was_answered(entry, holder):
             return False
     values = isr_reports.values() if hasattr(isr_reports, "values") else (isr_reports or ())
@@ -477,18 +550,21 @@ def verdict_for_run(
     exists to prevent: the bundle is empty because nothing was examined, not
     because something was examined and found clean. A ``bundle`` that states no
     verdict and whose objects decide none gives the same reason over such a run.
-    Every other verdict is the judge's and passes through untouched, reason
-    empty.
+    A Benign over a run in which nothing read the sample
+    (:func:`nothing_read_the_sample`) has examined nothing either, whatever its
+    analysts claimed, and gives a reason of its own. Every other verdict is the
+    judge's and passes through untouched, reason empty.
     """
     undecided = (
         bundle is not None
         and verdict_reading(bundle) == VERDICT_READ_UNSTATED
         and not _decided_by_the_objects(bundle)
     )
-    if (undecided or str(decision).strip().lower().startswith("benign")) and nothing_was_analysed(
-        evidence_entries, isr_reports
-    ):
+    benign = str(decision).strip().lower().startswith("benign")
+    if (undecided or benign) and nothing_was_analysed(evidence_entries, isr_reports):
         return INCONCLUSIVE_VERDICT, INCONCLUSIVE_REASON
+    if benign and nothing_read_the_sample(evidence_entries):
+        return INCONCLUSIVE_VERDICT, UNREAD_REASON
     return decision, ""
 
 

@@ -1182,7 +1182,7 @@ No comment names its meaning; the message at `malspark.pipeline.validation:state
 
 ### `verdict.unsupported_benign`
 
-No comment names its meaning; the message at `malspark.pipeline.validation:unsupported_benign_violations` reads: "This verdict is Benign and no analyst made a single claim about the sample, so nothing examined it. Benign is a finding and needs evidence: cite the ledger entry that establishes it — a valid signature from signing_info is the usual one — or return Suspicious and say in the rationale that the run was inconclusive. The entries this run recorded include \<listed>."
+A Benign verdict that nothing the run holds can stand behind: no analyst made a claim and the bundle cites no entry of the run, or no answer of the run read the sample, whatever is claimed and cited.
 
 - **Raised at** `malspark.pipeline.validation:unsupported_benign_violations`
 - **Constant** `malspark.pipeline.validation:UNSUPPORTED_BENIGN_CODE`

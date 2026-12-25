@@ -469,7 +469,9 @@ def _deterministic_report(state: dict[str, Any], container: Any) -> dict[str, An
         ],
         final_decision=str(state.get("final_decision") or ""),
         overall_confidence=nodes._overall_confidence(
-            assessment, judged=nodes.the_judge_stated_the_verdict(fallback)
+            assessment,
+            judged=nodes.the_judge_stated_the_verdict(fallback),
+            published=state.get("final_decision"),
         )
         if judge_ran(state)
         else None,
