@@ -7961,7 +7961,9 @@ def make_judge_node(
             # run could examine: it is not a degradation reason, and the
             # validation findings show each such claim to a reader whether or
             # not the judge then keeps the technique.
-            _ungrounded_note = ungrounded_technique_note(state.get("validation_findings"))
+            _ungrounded_note = ungrounded_technique_note(
+                state.get("validation_findings"), _corroboration
+            )
             # A run whose grounding could not search its own whole record says
             # so as a run fact. Every absence it stated is a note, and an
             # operator reading the verdict should know that before reading the

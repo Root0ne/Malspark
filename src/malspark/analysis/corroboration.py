@@ -233,6 +233,19 @@ _KIND_ORDER = ("artefact", "report", "unplaced")
 NO_BEHAVIOUR_SOURCE = "no sandbox observation, code listing or rule match stands behind it"
 
 
+def behind_it(kinds: Mapping[str, int] | None) -> str:
+    """The clause on what stands behind a technique with no behaviour source.
+
+    ``NO_BEHAVIOUR_SOURCE`` where every source was placed. A source that was
+    not (``unplaced``) is one whose place could not be read, never one that
+    shows nothing: with any, the clause says that instead.
+    """
+    unplaced = int((kinds or {}).get("unplaced") or 0)
+    if unplaced <= 0:
+        return NO_BEHAVIOUR_SOURCE
+    return f"no root could be read from {unplaced} of them, so what they show is not counted"
+
+
 def support_label(support: str) -> str:
     """The words a published technique's support is named by: ``capability, not observed``."""
     if support == "capability":
@@ -269,12 +282,13 @@ def support_sentence(
     """One sentence on a technique no source of which is behaviour, or ``""``.
 
     It names the label, counts its sources by kind and says that no sandbox
-    observation, code listing or rule match stands behind it: the facts the
-    judge, the report models, the ATT&CK table and the export are told alike.
+    observation, code listing or rule match stands behind it, or from how many
+    no root could be read (:func:`behind_it`): the facts the judge, the report
+    models, the ATT&CK table and the export are told alike.
     ``absent``: how many of the total are cited only to state an absence
     (:func:`sources_phrase`).
     """
     label = support_label(support)
     if not label:
         return ""
-    return f"{label}: {sources_phrase(kinds, total, absent)}; {NO_BEHAVIOUR_SOURCE}"
+    return f"{label}: {sources_phrase(kinds, total, absent)}; {behind_it(kinds)}"

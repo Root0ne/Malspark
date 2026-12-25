@@ -35,7 +35,9 @@ _FINDINGS = {
         }
     ]
 }
-_NOTE = "technique claims citing no evidence from this run: T1048"
+_CLAIM = "1 claim of static naming T1048 cites no evidence from this run"
+# With the run's corroboration rows, as the judge node hands them over.
+_NOTE = f"{_CLAIM} (nothing else in the run cites any for T1048)"
 
 
 def _state(signatures: list[dict[str, str]] | None = None) -> dict[str, Any]:
@@ -131,4 +133,5 @@ class TestTheRunQualityParagraph:
         assert run_quality_note(["a reason"], degraded=True).endswith("not only in its prose.")
 
     def test_the_note_wording_is_the_validation_module_s(self) -> None:
-        assert ungrounded_technique_note(_FINDINGS) == _NOTE
+        assert ungrounded_technique_note(_FINDINGS) == _CLAIM
+        assert ungrounded_technique_note(_FINDINGS, {"T1048": {"sources": []}}) == _NOTE

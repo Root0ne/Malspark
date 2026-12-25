@@ -298,7 +298,8 @@ def support_note(mapping: Any) -> str:
 
     ``published as capability, not observed: 3 sources: …; no sandbox
     observation, code listing or rule match stands behind it`` (or ``as not
-    observed``), from ``corroboration.support_sentence``; ``""`` for any other.
+    observed``, or from how many no root could be read), from
+    ``corroboration.support_sentence``; ``""`` for any other.
     """
     from malspark.analysis.corroboration import support_sentence
 

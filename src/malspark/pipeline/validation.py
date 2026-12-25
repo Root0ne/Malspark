@@ -3797,31 +3797,58 @@ FUNCTION_QUESTION_ASK = (
 )
 
 
-def ungrounded_technique_note(findings: Any) -> str:
+def ungrounded_technique_note(findings: Any, traced: Mapping[str, Any] | None = None) -> str:
     """What the judge is told about technique claims that cite nothing.
 
     Read off the unresolved rows rather than recomputed: these are the claims
-    an analyst was already asked about and kept, and the judge weighing them
-    is entitled to know which of the techniques in front of it nothing in the
-    run establishes. Empty when there are none, which is the usual case.
+    an analyst was already asked about and kept. Each is a fact about that
+    analyst's claims and not about the technique, so the note names the analyst
+    and how many of its claims it is, and, with the run's corroboration rows
+    (:func:`corroboration`), whether anything else in the run cites evidence
+    for the technique. Empty when there are none, which is the usual case.
     """
-    rows: list[Any] = []
+    from malspark.reporting.technique_evidence import technique_absence_ids
+
+    rows: list[tuple[str, Any]] = []
     if isinstance(findings, dict):
-        for entries in findings.values():
-            rows.extend(entries or [])
+        for agent, entries in findings.items():
+            rows.extend((str(agent), row) for row in entries or [])
     else:
-        rows.extend(findings or [])
-    named: list[str] = []
-    for row in rows:
+        rows.extend(("", row) for row in findings or [])
+    # Per technique and analyst, how many of its claims.
+    named: dict[tuple[str, str], int] = {}
+    for holder, row in rows:
         data = row if isinstance(row, dict) else getattr(row, "__dict__", {}) or {}
         if str(data.get("code") or "") != UNGROUNDED_TECHNIQUE_CODE:
             continue
         match = TECHNIQUE_WORD_RE.search(str(data.get("message") or ""))
-        if match and match.group(0) not in named:
-            named.append(match.group(0))
-    if not named:
-        return ""
-    return "technique claims citing no evidence from this run: " + ", ".join(named)
+        if match:
+            # A row handed up from an agent that was asked by another is about
+            # the claim of the last agent of its route.
+            route = [step for step in str(data.get("route") or "").split(ROUTE_SEPARATOR) if step]
+            agent = route[-1] if route else str(data.get("agent") or "") or holder
+            key = (match.group(0), agent)
+            named[key] = named.get(key, 0) + 1
+    said: list[str] = []
+    for (tid, agent), count in named.items():
+        whose = f" of {agent}" if agent else ""
+        line = (
+            f"{count} claim{'' if count == 1 else 's'}{whose} naming {tid} "
+            f"cite{'s' if count == 1 else ''} no evidence from this run"
+        )
+        held = (traced or {}).get(tid)
+        if isinstance(held, Mapping) and isinstance(held.get("sources"), list):
+            absent = {i.lower() for i in technique_absence_ids(held)}
+            cited = sum(1 for source in held["sources"] if str(source).lower() not in absent)
+            if cited:
+                line += (
+                    f" (other claims or rule matches for {tid} rest on {cited} "
+                    f"source{'' if cited == 1 else 's'})"
+                )
+            elif not absent:
+                line += f" (nothing else in the run cites any for {tid})"
+        said.append(line)
+    return "; ".join(said)
 
 
 VALIDITY_CODE = "attck.unknown_id"

@@ -7506,10 +7506,11 @@ def support_words(support: str, kinds: Any, sources: int, named: int, listed: st
     ``as a capability, not observed (…)`` or ``as not observed (…)``: its
     sources counted by kind (each one ledger entry or sandbox item however
     many analysts cite it), that no sandbox observation, code listing or rule
-    match stands behind it, and how many analyst layers named it.
+    match stands behind it or from how many no root could be read, and how many
+    analyst layers named it.
     """
     from malspark.analysis.corroboration import (
-        NO_BEHAVIOUR_SOURCE,
+        behind_it,
         sources_phrase,
         support_label,
     )
@@ -7517,7 +7518,7 @@ def support_words(support: str, kinds: Any, sources: int, named: int, listed: st
     label = support_label(support)
     if not label:
         return ""
-    parts = [f"{sources_phrase(kinds, sources)}; {NO_BEHAVIOUR_SOURCE}"]
+    parts = [f"{sources_phrase(kinds, sources)}; {behind_it(kinds)}"]
     if named:
         parts.append(
             f"named by {named} analyst layer{'' if named == 1 else 's'}, counted as the "

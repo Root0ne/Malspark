@@ -2,7 +2,7 @@
  "entries": [
   {
    "constant": "malspark.analysis.corroboration:NO_BEHAVIOUR_SOURCE",
-   "condition": "closes the support sentence and the ATT&CK table's status words of a technique whose support is capability or unobserved; prints in the ATT&CK table's status words, the export's support note on the uses relationship, and the lines the judge and the report models read",
+   "condition": "closes the support sentence and the ATT&CK table's status words of a technique whose support is capability or unobserved and whose every source was placed; prints in the ATT&CK table's status words, the export's support note on the uses relationship, and the lines the judge and the report models read",
    "basis": ["the corroboration row's and TTPMapping's support"],
    "test": [
     "tests/unit/analysis/test_corroboration_names_a_technique_s_sources_and_support_in_words.py::TestTheSentenceOnATechniqueNoSourceOfWhichIsBehaviour::test_the_export_and_the_models_are_told_the_label_the_kinds_and_the_clause",
@@ -16,6 +16,16 @@
    "basis": ["source_kinds"],
    "test": "tests/unit/analysis/test_corroboration_names_a_technique_s_sources_and_support_in_words.py::TestTheSourcesAreCountedByKind::test_each_kind_is_named_once_in_its_order_singular_or_plural",
    "text_digest": "b871572a84902cf7b3f41b5023b86be909e18ed5b60304b427c492d2515bbf70"
+  },
+  {
+   "function": "malspark.analysis.corroboration:behind_it",
+   "condition": "closes the same sentence and status words: NO_BEHAVIOUR_SOURCE where no source of the technique is unplaced, otherwise from how many of them no root could be read; prints in the ATT&CK table's status words, the export's support note on the uses relationship, and the lines the judge and the report models read",
+   "basis": ["source_kinds"],
+   "test": [
+    "tests/unit/pipeline/test_the_judge_reads_the_claim_each_source_holds_now.py::TestASourceThatWasNotPlacedIsNotSaidToShowNothing::test_the_judge_and_the_table_say_no_root_could_be_read",
+    "tests/unit/pipeline/test_the_judge_reads_the_claim_each_source_holds_now.py::TestASourceThatWasNotPlacedIsNotSaidToShowNothing::test_with_every_source_placed_the_clause_stands"
+   ],
+   "text_digest": "88dcad5f2b854b2612077282e80669eff9ad922b251ea59f7ad45e1fa8ad861c"
   },
   {
    "function": "malspark.analysis.corroboration:rule_match_only",
