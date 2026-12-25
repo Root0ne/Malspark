@@ -175,6 +175,7 @@ from malspark.core.pack_steps import (
 from malspark.core.reputation import (
     ReputationRecord,
     counts_line,
+    is_lookup,
     is_lookup_entry,
     reputation_of,
 )
@@ -188,6 +189,7 @@ from malspark.pipeline.sandbox_status import (
     sandbox_status,
 )
 from malspark.providers import sandbox_tools
+from malspark.schemas.answer_completeness import cut_note
 from malspark.schemas.evidence import (
     ENTRY_ID_AFTER_ESCAPE_RE,
     ENTRY_ID_JOIN_RE,
@@ -248,6 +250,7 @@ __all__ = [
     "renderer_of",
     "room_beside",
     "run_pack",
+    "standing_reasons",
 ]
 
 # The agent and server every in-process entry of the pack is recorded under.
@@ -421,6 +424,7 @@ def is_pack_reason(reason: str) -> bool:
 
 
 _DEGRADED_RE = re.compile(r"^triage\.(?P<tool>.+)_degraded$")
+_FAILED_RE = re.compile(r"^triage\..+_failed$")
 
 
 def degrades_run(reason: str, facts: Any = None, not_configured: Iterable[str] = ()) -> bool:
@@ -476,6 +480,57 @@ def run_is_degraded(
         for reason in reasons or []
         if str(reason) not in noted
     )
+
+
+def standing_reasons(reasons: Iterable[Any] | None, ledger: Iterable[Any]) -> list[str]:
+    """The pack's ``reasons`` less each failure a later equal call of the run made good.
+
+    A failed step's reason goes only when every failed call of the pack behind
+    it was redone (``reporting.redone_calls``, the map the run summary's
+    ``evidence.redone`` lists it by) by the server that failed, with an answer
+    that says something: what the step was to establish is on the record then,
+    and the run lost nothing. A reason no failed entry of the pack stands
+    behind stays, and so does every other one. Never raises.
+    """
+    held = [str(reason) for reason in reasons or []]
+    if not any(_FAILED_RE.match(reason) for reason in held):
+        return held
+    try:
+        from malspark.reporting.redone_calls import redone_failures
+
+        entries = sorted(ledger, key=lambda entry: entry.seq)
+        failed = [
+            entry
+            for entry in entries
+            if entry.agent == PIPELINE
+            and not (entry.ok or entry.repeated_of or _was_not_made(entry))
+        ]
+        redone: set[str] = set()
+        for server in {entry.server for entry in failed}:
+            own = [e for e in entries if e.server == server and not (e.ok and _says_nothing(e))]
+            redone.update(row["entry_id"] for row in redone_failures(own))
+        made_good: dict[str, bool] = {}
+        for entry in failed:
+            reason = failure_reason(_failed_step(entry))
+            made_good[reason] = made_good.get(reason, True) and entry.id in redone
+    except Exception as exc:  # noqa: BLE001 — a redo that could not be read redoes nothing
+        logger.warning("triage pack: redone failures were not read (%s).", type(exc).__name__)
+        return held
+    return [reason for reason in held if not made_good.get(reason, False)]
+
+
+def _says_nothing(entry: LedgerEntry) -> bool:
+    """Whether an answer is blank, or an empty JSON value and nothing else."""
+    said = (entry.output or "").strip()
+    if not said:
+        return not entry.structured
+    return len(said) < 16 and "".join(said.split()) in {"{}", "[]", "null", '""'}
+
+
+def _failed_step(entry: LedgerEntry) -> str:
+    """The name a failed pack entry's reason gives it: its tool's, or the reputation step's."""
+    step = (entry.pack_step or {}).get("id")
+    return REPUTATION_STEP if step == REPUTATION_STEP else entry.tool
 
 
 def reason_sentence(reason: str) -> str:
@@ -673,6 +728,12 @@ class ServerAnswer:
     structured_content: dict[str, Any] | None = None
     # What the answer holds beside ``output``, its own text (``agents.answer_blocks``).
     beside: Beside = NOTHING_BESIDE
+    # What the tool-output guardrail did to it (``context_window.CallAnswer``):
+    # the characters it cut, the length of an answer none of which was handed
+    # over, and the answer as the tool gave it.
+    cut: int | None = None
+    not_shown: int | None = None
+    whole: str | None = None
     # The files the call's answer named as written (the step's ``outputs``)
     # that the job's artefact store took in, each as an entry names it
     # (``Artefact.record``), and each it did not, with why.
@@ -1295,6 +1356,9 @@ class _Pack:
         values: Mapping[str, str] | None = None,
     ) -> None:
         """One server call's entry, with the files it read and wrote kept for its stamp."""
+        # A reputation lookup's entry holds the counts it read, whichever step
+        # asked it, and is filed without what the guardrail cut around them.
+        lookup = step is not None and is_lookup(_server_facts(step))
         entry = self.recorder.record(
             tool=answer.tool,
             args=answer.args,
@@ -1307,6 +1371,9 @@ class _Pack:
             duration_ms=answer.duration_ms,
             structured_content=answer.structured_content,
             beside=answer.beside,
+            cut=None if lookup else answer.cut,
+            not_shown=None if lookup else answer.not_shown,
+            whole=None if lookup else answer.whole,
             declared_name=called,
         )
         # A call that was never made is an absence, as a lookup with no
@@ -2569,11 +2636,11 @@ def _pack_facts(step: PackStep) -> ToolFacts | None:
 
 
 def _server_facts(step: PackStep) -> ToolFacts | None:
-    """What a server step's tool declares now (its server's block): read for scheduling alone.
+    """What a server step's tool declares now (its server's block), as its call is made.
 
-    A live declaration, read where nothing persisted depends on it beyond the
-    schedule this run states (``core.declared_reading``); ``None`` when it
-    cannot be read.
+    A live declaration, read for the schedule this run states and for whether
+    the step is a reputation lookup (``core.declared_reading``); ``None`` when
+    it cannot be read.
     """
     from malspark.core.declared_reading import declarations
 
@@ -4333,6 +4400,9 @@ def _line_of(entry: LedgerEntry) -> str:
     shown, data = _shown(entry)
     render = _RENDERERS.get(shown)
     answer = reputation_of(entry) if lookup else None
+    # Before the answer: a line too long for its room is cut at its end. The
+    # lookup's line states its counts alone.
+    partial = "" if lookup else cut_note(entry)
     if answer is not None:
         return f"[{entry.id}] {REPUTATION_STEP}: {_reputation_facts(entry, answer)}"
     if getattr(entry, "truncated", False) and not entry.output:
@@ -4343,9 +4413,9 @@ def _line_of(entry: LedgerEntry) -> str:
         # sample's: on one line, cut, its ids written out, as any sample text.
         declared = _declared_rows(entry)
         said = _sample(" ".join(read_text(entry).split()))
-        return f"[{entry.id}] {label}: {declared or said or 'recorded'}"
+        return f"[{entry.id}] {label}: {partial}{declared or said or 'recorded'}"
     try:
-        return f"[{entry.id}] {label}: {render(_guarded(data))}"
+        return f"[{entry.id}] {label}: {partial}{render(_guarded(data))}"
     except Exception as exc:  # noqa: BLE001 — a renderer must never cost the block
         logger.warning("pack line for %s could not be rendered (%s).", entry.tool, exc)
         # Not "recorded": that reads as an answer with nothing to say.
@@ -4813,7 +4883,7 @@ def _strings(data: dict[str, Any]) -> str:
 
 def _iocs(data: dict[str, Any]) -> str:
     rows = [r for r in (data.get("iocs") or []) if isinstance(r, dict)]
-    left_out = _addresses_left_out(data)
+    left_out = _addresses_left_out(data) + _file_names_said(data)
     if not rows:
         return f"none{left_out}"
     counts: dict[str, int] = {}
@@ -4844,6 +4914,26 @@ def _addresses_left_out(data: dict[str, Any]) -> str:
         listed = f" ({head}{values})" if values else ""
         said.append(f"{_n(row.get('count'))} dotted quads{listed} because {row.get('why')}")
     return f"; not listed as addresses: {'; '.join(said)}" if said else ""
+
+
+def _file_names_said(data: dict[str, Any]) -> str:
+    """The domain-shaped names that are or may be a file's: which, whether listed, and why."""
+    text = ""
+    for key, head in (
+        ("file_names_left_out", "not listed as domains"),
+        ("may_be_file_names", "listed as domains and maybe file names"),
+    ):
+        said = []
+        for row in data.get(key) or []:
+            if not isinstance(row, dict):
+                continue
+            values = _sample_names(row.get("values"))
+            first = f"the first {_n(row['listed'])}: " if row.get("listed") else ""
+            listed = f" ({first}{values})" if values else ""
+            said.append(f"{_n(row.get('count'))}{listed}: {row.get('why')}")
+        if said:
+            text += f"; {head}: {'; '.join(said)}"
+    return text
 
 
 def _yara(data: dict[str, Any]) -> str:

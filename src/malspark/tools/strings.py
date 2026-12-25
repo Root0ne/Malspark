@@ -113,6 +113,21 @@ LONGER_RUN_LEFT_OUT = (
     "it stands in a longer run of numbers, as in an object identifier or a longer version; it may "
     "still be an address, with a port after it"
 )
+# What an answer says of a domain-shaped name a file's name may be: the one it
+# leaves out, and the ones it lists as domains all the same.
+FILE_PATH_LEFT_OUT = (
+    "each stands at the end of a file path, as a file's name does, and nowhere else; it may "
+    "still be a host"
+)
+ALSO_IN_A_FILE_PATH = (
+    "each is listed as a domain because it stands alone, and it stands at the end of a file "
+    "path too, as a file's name does"
+)
+MAY_BE_A_FILE_NAME = (
+    "each is listed as a domain, and nothing beside it says that it is one: its two-letter "
+    "ending is a country's and may be a file's extension, and no scheme, port or path marks it "
+    "as a host"
+)
 # How many of the addresses left out for one reason an answer lists: a file can
 # hold millions of such values, and the count beside them is the whole count.
 ADDRESSES_LISTED = 64
@@ -269,7 +284,11 @@ def _iter_strings(blob: bytes) -> Iterator[str]:
 
 
 def iter_string_iocs(
-    blob: bytes, *, cuts: bool = False, left_out: dict[str, str] | None = None
+    blob: bytes,
+    *,
+    cuts: bool = False,
+    left_out: dict[str, str] | None = None,
+    file_names: dict[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     """Scan binary strings for typed indicators of compromise.
 
@@ -285,10 +304,15 @@ def iter_string_iocs(
     reading of the sample), never for a tool's answer, which reads as it did.
     ``left_out`` is filled with each address the scan read and did not list,
     and why (:func:`address_reading`); one listed elsewhere in the blob is not
-    in it.
+    in it. ``file_names`` is filled with each name that may be a file's and what
+    is said of it: one that stands only as a file in a path, which is then not
+    listed, and one listed as a domain that no place in the blob writes as a
+    host (:func:`_stands_as`). It is for an answer that hands those names over
+    beside the rows; without it every name of a domain's shape is listed.
     """
     iocs: list[dict[str, Any]] = []
     rows: dict[tuple[str, str], dict[str, Any]] = {}
+    stood: dict[str, tuple[str, set[str]]] | None = None if file_names is None else {}
 
     def _add(
         kind: str, decoded: str, notes: str | None = None, *, floor: int = 0, cut: str = ""
@@ -333,7 +357,7 @@ def iter_string_iocs(
             _add("email", match.decode("ascii", errors="ignore"))
         for match in _MUTEX_RE.findall(text.encode("ascii", errors="ignore")):
             _add("mutex", match.decode("ascii", errors="ignore"))
-        for candidate in _domains_in(named.decode("ascii")):
+        for candidate in _domains_in(named.decode("ascii"), stood):
             # `c2.ru` is five characters: a name of a two-character first label
             # with a digit in it is held to the host reader's own floor.
             short = two_character_label_with_a_digit(candidate.split(".", 1)[0])
@@ -348,12 +372,21 @@ def iter_string_iocs(
             _add("domain", hit, notes="tor_hidden_service")
 
     # After the sweep, so every row it gives keeps its place.
-    for host in _short_hosts(blob):
+    for host in _short_hosts(blob, stood):
         _add("domain", host, floor=_SHORT_RUN_LENGTH)
 
     if left_out:
         for ip in [ip for ip in left_out if ("ip", ip) in rows]:
             del left_out[ip]
+    if file_names is not None and stood is not None:
+        for key, (name, places) in stood.items():
+            if ("domain", key) not in rows:
+                if places == {_AS_A_FILE}:
+                    file_names[name] = FILE_PATH_LEFT_OUT
+            elif _AS_A_HOST not in places:
+                file_names[name] = (
+                    ALSO_IN_A_FILE_PATH if _AS_A_FILE in places else MAY_BE_A_FILE_NAME
+                )
     return iocs
 
 
@@ -427,7 +460,9 @@ def stands_as_a_token(value: str, text: str, starts: Iterable[int]) -> bool:
     return any(not cut for cut in token_cuts(text, spans))
 
 
-def _short_hosts(blob: bytes) -> Iterator[str]:
+def _short_hosts(
+    blob: bytes, stood: dict[str, tuple[str, set[str]]] | None = None
+) -> Iterator[str]:
     """The five-character runs that are each a host as a whole, ASCII then UTF-16LE.
 
     Each distinct run is asked of ``_short_host`` once, in the order it
@@ -435,12 +470,12 @@ def _short_hosts(blob: bytes) -> Iterator[str]:
     """
     for pattern, width in ((_SHORT_HOST_RE, 1), (_SHORT_WIDE_HOST_RE, 2)):
         for run in dict.fromkeys(pattern.findall(blob)):
-            host = _short_host(run[::width].decode("ascii"))
+            host = _short_host(run[::width].decode("ascii"), stood)
             if host:
                 yield host
 
 
-def _short_host(run: str) -> str:
+def _short_host(run: str, stood: dict[str, tuple[str, set[str]]] | None = None) -> str:
     """The run when the whole of it is a host with a two-character first label, else ``""``.
 
     The shape `c2.ru` has: a two-character first label with a digit and a
@@ -450,10 +485,10 @@ def _short_host(run: str) -> str:
     """
     if not two_character_label_with_a_digit(run.split(".", 1)[0]):
         return ""
-    return run if _domains_in(run) == [run] else ""
+    return run if _domains_in(run, stood) == [run] else ""
 
 
-def _domains_in(text: str) -> list[str]:
+def _domains_in(text: str, stood: dict[str, tuple[str, set[str]]] | None = None) -> list[str]:
     """The hostnames in one printable run, fragments of each other removed.
 
     Which of two names is the fragment is a question about where they sit, not
@@ -466,12 +501,22 @@ def _domains_in(text: str) -> list[str]:
     same run, cut somewhere other than a label boundary — `rosoft.com` inside
     `microsoft.com`. A parent at a label boundary is a name in its own right,
     so `sectigo.com` under `crl.sectigo.com` stays.
+
+    ``stood`` is filled with how each name stands in the run
+    (:func:`_stands_as`), under its lower-case spelling with the first one
+    written; only then is a name that stands as a file left out of the answer.
     """
     found: list[tuple[int, int, str]] = []
     for match in _DOMAIN_RE.finditer(text.encode("ascii", errors="ignore")):
         candidate = match.group().decode("ascii", errors="ignore")
-        if _reads_as_domain(text, match.start(), match.end()):
-            found.append((match.start(), match.end(), candidate))
+        if not _reads_as_domain(text, match.start(), match.end()):
+            continue
+        if stood is not None:
+            place = _stands_as(text, match.start(), match.end())
+            stood.setdefault(candidate.lower(), (candidate, set()))[1].add(place)
+            if place == _AS_A_FILE:
+                continue
+        found.append((match.start(), match.end(), candidate))
     # Spans that do not overlap, as ``finditer`` yields them, nest nowhere:
     # checked in one pass, so a run of many names is not compared pairwise.
     if all(found[index][1] <= found[index + 1][0] for index in range(len(found) - 1)):
@@ -940,6 +985,48 @@ _HOST_AFTER_RE = re.compile(r":[1-9][0-9]{1,4}(?![0-9])|/(?![/*=0-9])")
 _HOST_LOOK_BACK = 264
 
 
+# How a name stands in its text (:func:`_stands_as`).
+_AS_A_HOST, _AS_A_FILE, _ALONE = "host", "file", "alone"
+# What a path does not run across, looking back from its last part.
+_PATH_BREAK_RE = re.compile(r"[\s\"'`<>|,;=()\[\]{}]")
+_SEPARATORS_RE = re.compile(r"[/\\]+")
+# A line and a column after a file's name (``:12:5``), where a host has a port.
+_LINE_AND_COLUMN_RE = re.compile(r":[0-9]+:[0-9]")
+
+
+def _stands_as(text: str, start: int, end: int) -> str:
+    """How the domain-shaped name at ``start`` stands: as a host, as a file, or alone.
+
+    A country's two-letter ending is also a file's extension (``build.pl``),
+    and no list says which one a name wears, so the text around it is read. It
+    is a file's name as the last part of a path; a path whose first part is a
+    host's name (``cdn.example/main.rs``) or that a scheme opens is a URL, which
+    decides nothing. It is a host behind a scheme, ``Host:`` or the two
+    separators that open a network path, and, outside a path, before a port or
+    a path of its own; a number after the last part of a path is read as a line
+    of that file (``src/main.rs:120``), though it may be a port. Two labels with
+    none of these stand alone. Every other ending, and a longer name outside a
+    path, is read by its shape as before: a host.
+    """
+    name = text[start:end]
+    if len(name.rsplit(".", 1)[1]) != 2:
+        return _AS_A_HOST
+    before = text[max(0, start - _HOST_LOOK_BACK) : start]
+    if _HOST_BEFORE_RE.search(before):
+        return _AS_A_HOST
+    lead = _PATH_BREAK_RE.split(before)[-1]
+    ends_a_path = lead.endswith(("/", "\\")) and text[end : end + 1] not in ("/", "\\")
+    if ends_a_path and lead.strip("/\\") and "://" not in lead:
+        first = _SEPARATORS_RE.split(lead)[0].split(":", 1)[0]
+        if not _looks_like_domain(first) and not _IP_RE.fullmatch(first.encode("ascii", "ignore")):
+            return _AS_A_FILE
+    if lead in ("//", "\\\\"):
+        return _AS_A_HOST
+    if _HOST_AFTER_RE.match(text, end) and not _LINE_AND_COLUMN_RE.match(text, end):
+        return _AS_A_HOST
+    return _ALONE if name.count(".") == 1 else _AS_A_HOST
+
+
 def _reads_as_domain(text: str, start: int, end: int) -> bool:
     """Whether the match of ``_DOMAIN_RE`` at ``start`` is listed as a domain.
 
@@ -1288,27 +1375,43 @@ def _ioc_answer(blob: bytes, kinds: list[str] | None) -> dict[str, Any]:
     ``addresses_left_out`` is there only where the scan left one out, so an
     answer without it left none. ``count`` is the whole count; ``values`` holds
     the first ``ADDRESSES_LISTED``, and ``listed`` says so where there are more.
+    ``file_names_left_out`` gives the domain-shaped names that stand only as a
+    file in a path the same way, and ``may_be_file_names`` the ones the rows
+    list as domains that may be a file's name.
     """
     left_out: dict[str, str] = {}
-    rows = iter_string_iocs(blob, left_out=left_out)
+    file_names: dict[str, str] = {}
+    rows = iter_string_iocs(blob, left_out=left_out, file_names=file_names)
     keep = {str(k).strip().lower() for k in kinds} if kinds else None
     if keep is not None:
         rows = [row for row in rows if row["kind"] in keep]
     answer: dict[str, Any] = {"iocs": rows, "kinds": sorted({row["kind"] for row in rows})}
     if left_out and (keep is None or "ip" in keep):
-        by_why: dict[str, list[str]] = {}
-        for ip, why in left_out.items():
-            by_why.setdefault(why, []).append(ip)
-        answer["addresses_left_out"] = [
-            {
-                "why": why,
-                "count": len(values),
-                "values": values[:ADDRESSES_LISTED],
-                **({"listed": ADDRESSES_LISTED} if len(values) > ADDRESSES_LISTED else {}),
-            }
-            for why, values in by_why.items()
-        ]
+        answer["addresses_left_out"] = _by_why(left_out)
+    if keep is None or "domain" in keep:
+        unlisted = {n: why for n, why in file_names.items() if why == FILE_PATH_LEFT_OUT}
+        listed = {n: why for n, why in file_names.items() if why != FILE_PATH_LEFT_OUT}
+        if unlisted:
+            answer["file_names_left_out"] = _by_why(unlisted)
+        if listed:
+            answer["may_be_file_names"] = _by_why(listed)
     return answer
+
+
+def _by_why(said: dict[str, str]) -> list[dict[str, Any]]:
+    """The values of ``said`` grouped by what is said of them, each group counted whole."""
+    by_why: dict[str, list[str]] = {}
+    for value, why in said.items():
+        by_why.setdefault(why, []).append(value)
+    return [
+        {
+            "why": why,
+            "count": len(values),
+            "values": values[:ADDRESSES_LISTED],
+            **({"listed": ADDRESSES_LISTED} if len(values) > ADDRESSES_LISTED else {}),
+        }
+        for why, values in by_why.items()
+    ]
 
 
 def iocs_from_file(path: str, kinds: list[str] | None = None) -> dict[str, Any]:

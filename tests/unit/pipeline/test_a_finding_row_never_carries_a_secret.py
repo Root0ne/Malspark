@@ -366,7 +366,9 @@ CODE_OWNED: dict[tuple[str, str], frozenset[str]] = {
     ("pipeline/validation.py", "unsupported_malware_violations"): frozenset({"listed"}),
     # The pipeline's own pick of which evidence id to show, and the
     # catalogue's own nearest technique ids to the one the analyst wrote.
-    ("pipeline/validation.py", "validate_isr"): frozenset({"shown", "suggestions"}),
+    # ``said`` holds each item id through the helper, and the unissued ids as
+    # ``entry_ids_said`` words them.
+    ("pipeline/validation.py", "validate_isr"): frozenset({"shown", "suggestions", "said"}),
     # The gate's own score, the threshold it was compared with, and the
     # catalogue rows it ranked — numbers and this codebase's own rows.
     ("pipeline/validation.py", "_weak_alignment"): frozenset(
@@ -384,6 +386,11 @@ CODE_OWNED: dict[tuple[str, str], frozenset[str]] = {
     ("pipeline/validation.py", "repeated_item_violations"): frozenset({"named"}),
     # The unissued ids joined by ``_named_ids`` in the same way.
     ("pipeline/validation.py", "unissued_sentence"): frozenset({"named"}),
+    # The two places a claim block writes an id, in this module's own words.
+    ("pipeline/validation.py", "_NeverIssued.entry_ids_said"): frozenset({"place"}),
+    # Sentences of this module around entry and item ids, all of them joined by
+    # ``_named_ids``.
+    ("pipeline/validation.py", "unissued_evidence_violation"): frozenset({"said"}),
     # The evidence ids the answer was shown, each one matched as ``ev_`` and
     # digits before this function joins them. The cited item itself is the
     # producer's and is wrapped where it is quoted.
@@ -514,6 +521,7 @@ MESSAGE_BUILDERS: frozenset[str] = frozenset(
         # The cited ids a job never issued, each through the helper, and the
         # span of ids the job's own counter issued.
         "unissued_sentence",
+        "entry_ids_said",
         # A wrong-entry question: the search, its spellings and what it found,
         # each value and id through the helper.
         "_wrong_entry_message",

@@ -416,6 +416,58 @@ def nothing_was_analysed(evidence_entries: Any, isr_reports: Any) -> bool:
     return not any(getattr(isr, "claims", None) for isr in values)
 
 
+# What a degraded run's header says of a judge whose answer or turn went wrong:
+# how the reason for it opens, and the clause for it. The reasons whose own
+# words are the clause are told by ``agents.judge_agent``'s constants.
+_ANSWER_FAULTS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"judge failed \("), "the judge failed and the verdict is not its own"),
+    (
+        re.compile(r"the judge stated the verdict "),
+        "the judge stated its verdict in a word that could not be read as one",
+    ),
+    (re.compile(re.escape(UNSTATED_VERDICT_OPENING)), UNSTATED_VERDICT_OPENING),
+    (
+        re.compile(r"The agent judge reached its "),
+        "the judge was stopped at its own spend ceiling",
+    ),
+)
+
+
+def answer_fault_clause(reason: str) -> str:
+    """What ``reason`` says went wrong with the judge's answer, as one clause, or ``""``.
+
+    Such a reason costs the run no evidence, so the header names the fault and
+    does not say the run had less of it. Never a word of the judge's own text.
+    """
+    from malspark.agents.judge_agent import (
+        VERDICT_FALLBACK_REASON,
+        VERDICT_RETRY_FAILED_NOTHING_REASON,
+        VERDICT_RETRY_FAILED_REASON,
+        VERDICT_RETRY_FAILED_TEXT_REASON,
+        VERDICT_RETRY_UNSENT_REASON,
+        VERDICT_TIMEOUT_REASON,
+    )
+    from malspark.agents.judge_postprocess import ASSESSMENT_UNREADABLE_REASON
+
+    said = str(reason or "")
+    if said.startswith(VERDICT_FALLBACK_REASON):
+        return "the judge's answer could not be read as the bundle it was asked for"
+    if said.startswith(VERDICT_RETRY_UNSENT_REASON):
+        return "the judge was not asked again about its first answer"
+    if said.startswith(VERDICT_RETRY_FAILED_TEXT_REASON):
+        # The verdict alone: what else that answer stated may not be published.
+        return "the judge's retry failed and the verdict its first answer stated was kept"
+    for own in (
+        VERDICT_RETRY_FAILED_REASON,
+        VERDICT_RETRY_FAILED_NOTHING_REASON,
+        VERDICT_TIMEOUT_REASON,
+        ASSESSMENT_UNREADABLE_REASON,
+    ):
+        if said.startswith(own):
+            return own
+    return next((clause for opening, clause in _ANSWER_FAULTS if opening.match(said)), "")
+
+
 def verdict_for_run(
     decision: str, *, evidence_entries: Any, isr_reports: Any, bundle: Any = None
 ) -> tuple[str, str]:

@@ -1,12 +1,13 @@
-"""Every id on a claim's EVIDENCE line is one the job issued.
+"""Every id a claim writes, on its EVIDENCE line or in its sentence, is one the job issued.
 
 The job's evidence counter issues ``ev_0001`` up to its count, to every agent
 of the job; an id past that count names no entry at all. A claim citing one is
 asked once (``isr.unissued_evidence``), whether or not it names a technique and
 whatever else its line cites. The check reads the job's issued ids, never the
 analyst's own citable list: an analyst citing another analyst's real entry is
-citing the run's evidence. Item ids (``proc:9``, ``d2/proc:84``) and ids the
-claim sentence names outside its EVIDENCE line are not read.
+citing the run's evidence. An id in the sentence is read the same way and is
+still no citation. A sandbox item id (``proc:9``) is asked about where the
+sandbox report it names an item of is known.
 
 Every sentence and id here is made up for the test.
 """
@@ -21,6 +22,7 @@ import pytest
 from langchain_core.messages import AIMessage
 
 from malspark.agents.base_agent import BaseAnalyst
+from malspark.analysis.sandbox_sections import ItemIndex
 from malspark.pipeline.validation import (
     UNGROUNDED_TECHNIQUE_CODE,
     UNISSUED_EVIDENCE_CODE,
@@ -90,13 +92,35 @@ class TestTheClaimCheck:
         # ev_0007 is not among this analyst's citable ids, and the job issued it.
         assert _found(_claim("[ev_0007]")) == []
 
-    def test_item_ids_are_not_read(self) -> None:
+    def test_item_ids_are_not_read_without_a_report(self) -> None:
         assert _unissued(_found(_claim("[proc:9], [d2/proc:84], [ev_0002]"))) == []
 
-    def test_an_id_in_the_claim_sentence_is_not_read(self) -> None:
-        claim = _claim("[ev_0002]", text="as ev_9999 does not show, it reads a file")
+    def test_an_id_in_the_claim_sentence_is_asked_as_one_on_the_line_is(self) -> None:
+        claim = _claim("[ev_0002]", text="it reads a file, as EV_9999 shows")
 
-        assert _unissued(_found(claim)) == []
+        (found,) = _found(claim)
+
+        assert found.code == UNISSUED_EVIDENCE_CODE
+        assert found.path == "static.claims[0]"
+        assert found.subject == "ev_9999"
+        assert "The claim sentence names ev_9999, which this run never issued" in found.message
+        assert "EVIDENCE names" not in found.message
+        assert found.message.endswith("if it is a value of the sample, leave it and say so.")
+
+    def test_an_issued_id_in_the_claim_sentence_is_not_asked(self) -> None:
+        assert _found(_claim("[ev_0002]", text="unlike ev_0007, it reads a file")) == []
+
+    def test_an_id_on_the_line_and_in_the_sentence_is_named_once(self) -> None:
+        (found,) = _found(_claim("[ev_0002], [ev_9999]", text="ev_9999 shows it reads a file"))
+
+        assert found.message.count("ev_9999") == 1
+        assert "The claim sentence" not in found.message
+
+    def test_different_ids_on_the_line_and_in_the_sentence_are_one_question(self) -> None:
+        (found,) = _found(_claim("[ev_0002], [ev_9998]", text="ev_9999 shows it reads a file"))
+
+        assert "EVIDENCE names ev_9998, " in found.message
+        assert "The claim sentence names ev_9999, " in found.message
 
     def test_each_end_of_a_range_is_read(self) -> None:
         (found,) = _unissued(_found(_claim("ev_0005-ev_0012"), issued=10))
@@ -148,6 +172,75 @@ class TestATechniqueClaimCitingOnlyUnissuedIds:
         found = _found(_claim("[ev_0007], [ev_9999]", technique="T1055"))
 
         assert sorted(v.code for v in found) == [UNGROUNDED_TECHNIQUE_CODE, UNISSUED_EVIDENCE_CODE]
+
+    def test_an_unissued_id_in_the_sentence_joins_that_question(self) -> None:
+        (found,) = _found(_claim("[ev_9998]", technique="T1055", text="ev_9999 shows it"))
+
+        assert found.code == UNGROUNDED_TECHNIQUE_CODE
+        assert "EVIDENCE names ev_9998, " in found.message
+        assert "The claim sentence names ev_9999, " in found.message
+
+    def test_an_id_in_the_sentence_is_no_citation(self) -> None:
+        (issued,) = _found(_claim("an import", technique="T1055", text="ev_0002 shows it"))
+        (never,) = _found(_claim("an import", technique="T1055", text="ev_9999 shows it"))
+
+        assert issued.code == never.code == UNGROUNDED_TECHNIQUE_CODE
+        assert "The claim sentence" not in issued.message
+        assert "The claim sentence names ev_9999, " in never.message
+
+
+class TestSandboxItemIds:
+    ITEMS = ItemIndex({"files": 3}, later={"d2": ItemIndex({"files": 1})})
+
+    def _asked(self, claim: Any, items: ItemIndex | None = ITEMS) -> list[Violation]:
+        return validate_isr(_isr(claim), ledger_ids=["ev_0002"], issued=10, items=items)
+
+    @pytest.mark.parametrize(
+        ("evidence", "text"),
+        [
+            ("[ev_0002], [file:9]", "it reads a file"),
+            ("[ev_0002]", "it reads a file [file:9]"),
+            ("[ev_0002], [file:9]", "it reads a file [file:9]"),
+        ],
+    )
+    def test_an_item_the_report_does_not_hold_is_asked_once(self, evidence: str, text: str) -> None:
+        (found,) = self._asked(_claim(evidence, text=text))
+
+        assert found.code == UNISSUED_EVIDENCE_CODE
+        assert found.subject == "file:9"
+        assert found.message.count("file:9") == 1
+        assert "sandbox report" in found.message
+
+    def test_an_item_of_a_later_detonation_is_named_with_it(self) -> None:
+        items = ItemIndex({"files": 3}, later={"d2": ItemIndex({"files": 9})})
+
+        (found,) = self._asked(_claim("[ev_0002], [file:7]"), items)
+        (nowhere,) = self._asked(_claim("[ev_0002], [file:12]"), items)
+
+        assert "written with its name: d2/file:7." in found.message
+        assert "detonation" not in nowhere.message
+
+    @pytest.mark.parametrize("item", ["file:3", "d2/file:1"])
+    def test_an_item_the_report_holds_is_not_asked(self, item: str) -> None:
+        assert self._asked(_claim(f"[ev_0002], [{item}]", text=f"it reads a file [{item}]")) == []
+
+    def test_an_item_of_a_report_not_known_here_is_not_asked(self) -> None:
+        claim = _claim("[ev_0002], [d3/file:9]")
+
+        assert self._asked(claim) == []
+        assert self._asked(_claim("[ev_0002], [file:9]"), None) == []
+        only_later = ItemIndex(later={"d2": ItemIndex({"files": 1})})
+        assert self._asked(_claim("[ev_0002], [file:9]"), only_later) == []
+
+    def test_a_value_shaped_like_an_item_in_prose_is_not_read(self) -> None:
+        assert self._asked(_claim("[ev_0002]", text="it opens file:9 in a loop")) == []
+
+    def test_an_ungrounded_technique_names_the_item_in_its_own_question(self) -> None:
+        (found,) = self._asked(_claim("[file:9]", technique="T1055", text="it injects [file:8]"))
+
+        assert found.code == UNGROUNDED_TECHNIQUE_CODE
+        assert "[file:9] is not an item" in found.message
+        assert "[file:8] is not an item" in found.message
 
 
 # ---------------------------------------------------------------------------

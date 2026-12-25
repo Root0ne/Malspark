@@ -1426,8 +1426,20 @@ def _decided_by_the_corpus() -> Callable[[str], bool]:
     return lambda reason: bool(opening) and reason.startswith(opening)
 
 
+def _before_the_verdict(run: _Run) -> list[Any]:
+    """The ledger as the judge node read it: the entries written before the verdict stage's."""
+    stages = (run.stored.run_summary or {}).get("stages") or []
+    late = {"verdict", "report"}
+    late |= {str(s.get("key")) for s in stages if isinstance(s, Mapping) and s.get("kind") in late}
+    first = min((entry.seq for entry in run.ledger if entry.stage in late), default=None)
+    return [entry for entry in run.ledger if first is None or entry.seq < first]
+
+
 def _degradation(
-    run: _Run, stored: Mapping[str, Any], decided: Sequence[str], grounding: str = ""
+    run: _Run,
+    stored: Mapping[str, Any],
+    decided: Sequence[str],
+    grounding: str = "",
 ) -> tuple[list[str], list[str], bool]:
     """The report's degradation reasons, the operator's choices and whether the run is degraded.
 
@@ -1440,14 +1452,20 @@ def _degradation(
     (``run_is_degraded``), the verdict's reasons making it degraded as the
     judge node's do; a stored degraded report with no reason stays degraded.
     A stored reason that is the operator's choice (``pipeline.operator_choice``)
-    is moved to the choices, as the judge node now lists it, and named.
+    is moved to the choices, as the judge node now lists it, and named; one of
+    the pack that a later equal call made good before the verdict is left out,
+    and named.
     """
     from malspark.pipeline.nodes import informational_reasons
     from malspark.pipeline.operator_choice import SampleFacts, split_operator_choices
     from malspark.pipeline.outcome import corrected_reasons
-    from malspark.pipeline.triage_pack import run_is_degraded
+    from malspark.pipeline.triage_pack import run_is_degraded, standing_reasons
 
-    stored_reasons, moved = split_operator_choices(stored.get("degradation_reasons") or [])
+    # As the judge node: a pack failure a later equal call made good is no loss.
+    written = [str(reason) for reason in stored.get("degradation_reasons") or []]
+    standing = standing_reasons(written, _before_the_verdict(run))
+    made_good = len(written) - len(standing)
+    stored_reasons, moved = split_operator_choices(standing)
     choices = list(dict.fromkeys([*(str(r) for r in stored.get("operator_choices") or []), *moved]))
     by_the_verdict = _decided_by_the_verdict()
     by_the_corpus = _decided_by_the_corpus()
@@ -1470,7 +1488,7 @@ def _degradation(
         grounded, informational=informational_reasons(run.isrs, grounded), facts=facts
     )
     degraded = degraded or bool(decided)
-    if stored.get("degraded_mode") and not stored_reasons and not moved:
+    if stored.get("degraded_mode") and not written:
         degraded = True
         run.name("report", "the stored report is degraded and states no reason: it stays degraded")
     run.degradation = {
@@ -1478,7 +1496,15 @@ def _degradation(
         "stored_decided_again": len(stored_reasons) - len(kept),
         "kept_as_stored": len(kept),
         **({"moved_to_choices": len(moved)} if moved else {}),
+        **({"made_good": made_good} if made_good else {}),
     }
+    if made_good:
+        run.name(
+            "report",
+            f"{made_good} stored degradation reason(s) are a triage pack failure a later equal "
+            "call of the run made good: the run lost nothing by it, so it is no reason of the "
+            "report and stays in the run summary's record as redone",
+        )
     if moved:
         run.name(
             "report",

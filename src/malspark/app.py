@@ -13,7 +13,7 @@ The run() method returns a result dict containing:
 from __future__ import annotations
 
 import asyncio
-import functools
+import math
 import time
 from pathlib import Path
 from typing import Any, cast
@@ -676,14 +676,7 @@ class MalsparkApp:
                     upload_record(provider.id, submitted=False, host=host, launch=launch)
                 )
             stage = "submitting the sample"
-            if options:
-                task_id = await asyncio.to_thread(
-                    functools.partial(provider.submit, str(path), options=options)
-                )
-            else:
-                # The call a run without launch arguments has always made, so
-                # a provider written before ``options`` existed takes it as it did.
-                task_id = await asyncio.to_thread(provider.submit, str(path))
+            task_id = await asyncio.to_thread(self._submit_sample, provider, str(path), options)
             record.submit_returned = True
             # A launcher's built archive (about the sample's size) is let go
             # once it is sent; the record keeps its digests and text.
@@ -855,6 +848,22 @@ class MalsparkApp:
             logger.error("Sandbox submission failed: %s", said)
             self._sandbox_failed(f"{stage}: {said or type(exc).__name__}", record)
             return None
+
+    def _submit_sample(self, provider: Any, path: str, options: Any) -> Any:
+        """``provider.submit`` under the job's cancellation; run in a worker thread.
+
+        A cancel ends a wait before the sample is posted again, and no post
+        follows it. No deadline: the job's sandbox time starts once the sample
+        is submitted.
+        """
+        from malspark.providers.sandbox.triage import fetch_budget
+
+        with fetch_budget(self._fetch_bounds(math.inf)):
+            if options:
+                return provider.submit(path, options=options)
+            # The call a run without launch arguments has always made, so a
+            # provider written before ``options`` existed takes it as it did.
+            return provider.submit(path)
 
     def _fetch_run(self, provider: Any, task_id: str, deadline: float) -> Any:
         """``provider.fetch`` under the job's bounds, as :meth:`_fetch_capture`'s are."""

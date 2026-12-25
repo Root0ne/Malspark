@@ -452,10 +452,21 @@ def _filter_tool_outputs(
     A batch's answer is not one of them: its functions are shown once each,
     run-wide (:func:`function_table`), and only what is embedded beside it
     is an item here. ``output`` is an answer's own text, and the text embedded
-    beside it a key of its own, held only where there is one.
+    beside it a key of its own, held only where there is one. ``entry`` is the
+    ledger entry the answer is, ``""`` where ``index`` names none for it, and
+    is there only where an ``index`` was handed. A repeat's is the entry that
+    holds its answer, which is the one to cite.
     """
+    from malspark.schemas.evidence import repeat_holders
+
     if not technical_evidence:
         return []
+    holders = repeat_holders((index or {}).values())
+
+    def _entry(output: dict[str, Any], rows: dict[str, Any]) -> str:
+        entry_id = _indexed_entry(output, rows)
+        return holders.get(entry_id, entry_id)
+
     picked: list[dict[str, str]] = []
     for outputs in technical_evidence.values():
         for o in outputs or []:
@@ -469,6 +480,7 @@ def _filter_tool_outputs(
                     {
                         "tool": name,
                         "symbol": str(o.get("symbol") or ""),
+                        **({"entry": _entry(o, index)} if index is not None else {}),
                         # Whole: the composer shares the section's window
                         # among the answers it shows (``ReportComposer._item_chars``).
                         "output": "" if batch else str(o.get("output") or ""),
@@ -1055,6 +1067,7 @@ def _bundle_for(
     # analyst claims to go on, and that is the same failure mode as the
     # conclusion's.
     claims = _filter_claims(all_claims, _SECTION_CLAIM_KEYWORDS.get(section, ()))
+    facts = _technical_facts(section, report)
     return _with_functions(
         section,
         {
@@ -1063,7 +1076,8 @@ def _bundle_for(
                 tech_ev, section, cited_entry_ids(claims), _index_of(report)
             ),
             "binary": base,
-            "facts": _technical_facts(section, report),
+            "facts": facts,
+            "fact_sources": _fact_sources(facts, report, tech_ev),
         },
         report,
         tech_ev,
@@ -1873,6 +1887,132 @@ def _profile_counts(static: Any, *categories: str) -> dict[str, dict[str, int]]:
         if caps or getattr(static, evidence_ids, None):
             facts[fact] = scoped({category: int(caps.get(category, 0)) for category in categories})
     return facts
+
+
+# The facts measured in the file, each with the member of a format reading that
+# holds it: the entries behind one are the readings that hold that member.
+_FORMAT_FACT_MEMBERS: dict[str, tuple[str, ...]] = {
+    "packer_matches": ("packer_signatures",),
+    "packer_hint": ("packer_signatures",),
+    "packer_detected": ("packer_signatures",),
+    "high_entropy_sections": ("sections",),
+    "static_import_count": ("imports", "delay_imports"),
+}
+# The facts that list technique ids, each id with entries of its own.
+_TECHNIQUE_FACTS = frozenset({"discovery_techniques", "evasion_techniques"})
+# The other facts of these sections that no entry is recorded for.
+_UNTRACED_FACTS = frozenset({"obfuscation_indicators", "persistence_mechanisms"})
+
+
+def _fact_sources(
+    facts: dict[str, Any],
+    report: MalwareReport,
+    technical_evidence: dict[str, list[dict[str, Any]]] | None,
+) -> dict[str, list[str] | dict[str, list[str]]]:
+    """The entries each measured fact of a section was read from, by the fact's key.
+
+    A fact of technique ids maps each id to its own entries. An empty list is a
+    fact whose entry the report cannot name, and the section is told so. A fact
+    that holds its own citations, or that says who listed it, is not in the map.
+    """
+    static = report.static
+    sources: dict[str, list[str] | dict[str, list[str]]] = {}
+    for key, value in facts.items():
+        if key == IMPORT_TABLE_PROFILE_FACT:
+            sources[key] = list(static.api_capabilities_evidence_ids) if static else []
+        elif key == RESOLVED_PROFILE_FACT:
+            sources[key] = list(static.api_capabilities_resolved_evidence_ids) if static else []
+        elif key in _TECHNIQUE_FACTS:
+            sources[key] = {
+                technique: _technique_entries(technique, report, technical_evidence)
+                for technique in value
+            }
+        elif key in _FORMAT_FACT_MEMBERS:
+            sources[key] = _format_entries(
+                _FORMAT_FACT_MEMBERS[key],
+                report,
+                technical_evidence,
+                filled=key in ("packer_matches", "packer_hint"),
+            )
+        elif key == "strings_typed_as_indicators_count":
+            rows = static.interesting_strings if static else []
+            sources[key] = list(dict.fromkeys(row.entry for row in rows if row.entry))
+        elif key in _UNTRACED_FACTS or key.startswith("sandbox_called_"):
+            sources[key] = []
+    return sources
+
+
+def _format_entries(
+    members: tuple[str, ...],
+    report: MalwareReport,
+    technical_evidence: dict[str, list[dict[str, Any]]] | None,
+    *,
+    filled: bool,
+) -> list[str]:
+    """The entries whose format reading holds one of ``members`` (``filled``: with a row in it).
+
+    Read from the captured answers, as the projection reads the ledger's
+    (``ledger_projection.static_from_ledger``), which reads these facts from
+    format readings alone: the run's only one is the entry, whether or not its
+    answer was captured; of several, an answer that does not read as JSON names
+    nothing.
+    """
+    from malspark.schemas.evidence import parse_structured
+
+    index = _index_of(report)
+    readings = [
+        row.id
+        for row in report.evidence_index
+        if row.ok and not row.repeated_of and tool_kinds.kind_of(row) == "format_info"
+    ]
+    if len(readings) == 1:
+        return readings
+    found: dict[str, None] = {}
+    for outputs in (technical_evidence or {}).values():
+        for output in outputs or []:
+            if output.get("ok") is False or tool_kinds.kind_of(output) != "format_info":
+                continue
+            entry_id = _indexed_entry(output, index)
+            data = parse_structured(str(output.get("output") or "")) if entry_id else None
+            if not isinstance(data, dict) or data.get("error"):
+                continue
+            if any(
+                isinstance(data.get(member), list) and (data[member] or not filled)
+                for member in members
+            ):
+                found[entry_id] = None
+    return sorted(found, key=list(index).index)
+
+
+def _technique_entries(
+    technique: str,
+    report: MalwareReport,
+    technical_evidence: dict[str, list[dict[str, Any]]] | None,
+) -> list[str]:
+    """The entries whose rules matched ``technique``: each hit's own, or its tool's.
+
+    A hit that records no entry is of the answered entries of its kind and
+    source; of several, only the ones whose answer holds the id are named.
+    """
+    index = _index_of(report)
+    answers = {
+        entry_id: str(output.get("output") or "")
+        for outputs in (technical_evidence or {}).values()
+        for output in outputs or []
+        if (entry_id := _indexed_entry(output, index))
+    }
+    found: dict[str, None] = {}
+    for hit in report.static.api_technique_hits if report.static else []:
+        if str(hit.get("technique_id")) != technique:
+            continue
+        if hit.get("evidence_id"):
+            found[str(hit["evidence_id"])] = None
+            continue
+        rows = [row.id for row in report.evidence_index if tool_kinds.may_have_hit(row, hit)]
+        if len(rows) > 1:
+            rows = [i for i in rows if technique in answers.get(i, "")]
+        found.update(dict.fromkeys(rows))
+    return list(found)
 
 
 def _technical_facts(section: str, report: MalwareReport) -> dict[str, Any]:

@@ -146,8 +146,11 @@ RESOURCES_PATH = "/resources"
 _BACKOFF_FACTOR = 1.5
 _MAX_INTERVAL_SECONDS = 60.0
 
-# A submission whose response never arrived is reconciled against the
-# caller's own recent samples before anything is posted a second time.
+# The statuses a gateway answers a submission with in the service's place: they
+# do not say whether the service took the file.
+_GATEWAY_STATUSES = frozenset({502, 503, 504})
+# A submission answered with one of them, or not at all, is reconciled against
+# the caller's own recent samples before anything is posted a second time.
 _RECONCILE_LIMIT = 20
 # How much earlier than the post a submission may be dated, on the sandbox's own
 # clock, and still be taken for the one just posted.
@@ -616,6 +619,23 @@ def with_fetch_retries(
     raise AssertionError("unreachable")  # pragma: no cover
 
 
+class _SubmitUnanswered(ProviderError):
+    """A post of the sample whose outcome is not known: no answer, or a gateway's own.
+
+    ``what`` is why, for the log, and ``retry_after`` the wait the answer asked
+    for, in seconds, where it asked for one. ``sent`` is false where no
+    connection was made, so that the file cannot have been taken.
+    """
+
+    def __init__(
+        self, message: str, what: str, *, retry_after: float | None = None, sent: bool = True
+    ) -> None:
+        super().__init__(message)
+        self.what = what
+        self.retry_after = retry_after
+        self.sent = sent
+
+
 def fetch_report(
     attempt: Callable[[], Any],
     *,
@@ -957,6 +977,45 @@ class TriageSandboxProvider(SandboxProvider):
             return None
         return when if when.tzinfo else when.replace(tzinfo=UTC)
 
+    def _owned_samples(self, headers: dict[str, str]) -> tuple[httpx.Response, list[Any]]:
+        """The account's newest samples as listed, with the answer that listed them.
+
+        Asked again after a transient failure as an artefact is
+        (:func:`with_fetch_retries`); one that lasts raises
+        :class:`ArtefactFetchFailed`, never an empty list.
+        """
+        http = self._get_http()
+
+        def once() -> tuple[httpx.Response, list[Any]]:
+            response = http.get(
+                OWNED_SAMPLES_PATH,
+                params={"subset": "owned", "limit": _RECONCILE_LIMIT},
+                headers={**headers, "Cache-Control": "no-cache"},
+            )
+            if response.status_code >= 400:
+                raise status_failure(response)
+            try:
+                body = response.json()
+            except ValueError:
+                body = None
+            # ``"data": null`` is a list written as holding nothing.
+            rows = body.get("data", "") if isinstance(body, dict) else ""
+            if rows is None:
+                rows = []
+            if not isinstance(rows, list):
+                raise ArtefactAttemptFailed("no list of samples", transient=False)
+            return response, rows
+
+        listed: tuple[httpx.Response, list[Any]] = with_fetch_retries(
+            once,
+            artefact="list of owned samples",
+            what="Triage submission",
+            sleep=self._sleep,
+            interval=float(self._cfg.poll_interval_seconds),
+            client=http,
+        )
+        return listed
+
     def _find_owned_sample_since(
         self, sha256: str, headers: dict[str, str], posted_at: datetime
     ) -> str | None:
@@ -965,35 +1024,18 @@ class TriageSandboxProvider(SandboxProvider):
         A match counts that was submitted at or after ``posted_at`` (less
         :data:`_RECONCILE_CLOCK_SECONDS`), as the sandbox's own clock reads it
         (:meth:`_clock_ahead`), and that no other post was answered with.
-        Answers ``None`` for anything uncertain — an unreachable listing, an
-        error status, a body in another shape, more than one such match, one
+        Answers ``None`` for anything uncertain — more than one such match, one
         with no readable time that no post was answered with, another post of
         the same file in flight in this process — because a wrong id here would
         attach a run to another detonation of the same file, made with other
-        options; one detonation more costs less.
+        options; one detonation more costs less. A listing that could not be
+        read says nothing of the post and raises (:meth:`_owned_samples`).
 
         What stays undetectable: a single match that another process or the
         operator submitted after ``posted_at``, or that an earlier dropped post
         of this one left behind then, while this post made none.
         """
-        try:
-            response = self._get_http().get(
-                OWNED_SAMPLES_PATH,
-                params={"subset": "owned", "limit": _RECONCILE_LIMIT},
-                headers={**headers, "Cache-Control": "no-cache"},
-            )
-        except httpx.HTTPError as exc:
-            logger.warning("Triage: could not list owned samples to reconcile: %s", exc)
-            return None
-        if response.status_code >= 400:
-            return None
-        try:
-            body = response.json()
-        except ValueError:
-            return None
-        rows = body.get("data") if isinstance(body, dict) else None
-        if not isinstance(rows, list):
-            return None
+        response, rows = self._owned_samples(headers)
         # Read after the listing: a post that ended since has left its id.
         with _POSTS_LOCK:
             if _IN_FLIGHT[sha256] > 1:
@@ -1094,37 +1136,76 @@ class TriageSandboxProvider(SandboxProvider):
         options: SubmissionOptions | None,
         sha256: str,
     ) -> str:
+        """The sample id of one submission of the file, posted at most twice.
+
+        A post nothing answered for (:class:`_SubmitUnanswered`) can have been
+        accepted in full, so its sample is looked up first: one found is gone
+        on with and leaves no orphan behind. Where there is none the file is
+        posted once more; where the lookup of a file that may have been sent
+        failed, or the job was cancelled, it is not. Any other failure is left
+        exactly as it is: a 401 or a 400 means the request itself was refused.
+        """
         posted_at = self._now_utc()
         try:
-            response = self._post_sample(path, headers, built)
-        except httpx.TransportError as exc:
-            # The upload can have been accepted in full and only the response
-            # dropped — live run S6: the sample was on Triage, reported,
-            # while the run treated the submission as failed and lost its
-            # sandbox data. Look for it before posting the same file again,
-            # so a reconciled submission leaves no orphan behind. An HTTP
-            # status is a different matter and is never retried: a 401 or a
-            # 400 means the request itself was refused.
-            logger.warning("Triage: submit response was dropped (%s); reconciling.", exc)
-            existing = self._find_owned_sample_since(sha256, headers, posted_at)
-            if existing:
-                _answered(existing)
-                logger.info("Triage: the dropped submission is sample %s; reusing it.", existing)
-                return existing
-            self._sleep(_SUBMIT_RETRY_DELAY_SECONDS)
-            try:
-                response = self._post_sample(path, headers, built)
-            except httpx.TransportError:
-                raise ProviderError(f"Triage submit failed: {exc}") from exc
-            # Anything else the retry raises is left exactly as it is: only a
-            # dropped transport is this path's business, and rewriting an
-            # unrelated failure into "Triage submit failed" would hide it.
-        self._raise_for_status(
-            response,
-            "submit",
-            self._submit_settings_said(self._submission_json(path, built)),
-            mask=self._masking(options, built),
+            return self._post_once(path, headers, built, options)
+        except _SubmitUnanswered as exc:
+            first = exc
+        existing = self._sample_of_the_unanswered(first, sha256, headers, posted_at)
+        if existing:
+            return existing
+        self._stop_a_cancelled_submit(first)
+        try:
+            return self._post_once(path, headers, built, options)
+        except _SubmitUnanswered as exc:
+            second = _SubmitUnanswered(
+                f"{first}; posted once more: {exc}",
+                exc.what,
+                retry_after=exc.retry_after,
+                sent=first.sent or exc.sent,
+            )
+            second.__cause__ = exc
+        # A file no post sent has no sample to look up.
+        existing = (
+            self._sample_of_the_unanswered(second, sha256, headers, posted_at)
+            if second.sent
+            else None
         )
+        if existing:
+            return existing
+        raise second
+
+    def _post_once(
+        self,
+        path: Path,
+        headers: dict[str, str],
+        built: BuiltLauncher | None,
+        options: SubmissionOptions | None,
+    ) -> str:
+        """The sample id one post is answered with; :class:`_SubmitUnanswered` where none says."""
+        try:
+            response = self._post_sample(path, headers, built)
+        except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+            raise _SubmitUnanswered(
+                f"Triage submit failed: the service could not be reached ({exc})",
+                str(exc),
+                sent=False,
+            ) from exc
+        except httpx.TransportError as exc:
+            raise _SubmitUnanswered(f"Triage submit failed: {exc}", str(exc)) from exc
+        try:
+            self._raise_for_status(
+                response,
+                "submit",
+                self._submit_settings_said(self._submission_json(path, built)),
+                mask=self._masking(options, built),
+            )
+        except ProviderError as exc:
+            if response.status_code not in _GATEWAY_STATUSES:
+                raise
+            failure = status_failure(response)
+            raise _SubmitUnanswered(
+                str(exc), failure.cause, retry_after=failure.retry_after
+            ) from exc
         data = response.json()
         sample_id = data.get("id")
         if not sample_id:
@@ -1132,6 +1213,54 @@ class TriageSandboxProvider(SandboxProvider):
         self._posted.add(str(sample_id))
         _answered(str(sample_id))
         return str(sample_id)
+
+    def _sample_of_the_unanswered(
+        self, lost: _SubmitUnanswered, sha256: str, headers: dict[str, str], posted_at: datetime
+    ) -> str | None:
+        """The sample the post behind ``lost`` made, or ``None`` where none is known to be it.
+
+        Looked up after a wait (:meth:`_wait_after`), so that a sample listed a
+        little late is found. Raises where the samples could not be listed and
+        the file may have been sent: whether it was taken is then not known,
+        and posting it again could detonate it twice.
+        """
+        logger.warning("Triage: submit was not answered (%s); reconciling.", lost.what)
+        self._wait_after(lost)
+        try:
+            existing = self._find_owned_sample_since(sha256, headers, posted_at)
+        except ArtefactFetchFailed as exc:
+            if not lost.sent:
+                return None
+            raise ProviderError(
+                f"{lost}; the account's samples could not be listed ({exc.cause}), so whether "
+                "Triage took the file is unknown, and it is not posted again"
+            ) from exc
+        if existing:
+            _answered(existing)
+            logger.info("Triage: the unanswered submission is sample %s; reusing it.", existing)
+        return existing
+
+    def _wait_after(self, lost: _SubmitUnanswered) -> None:
+        """Wait after an unanswered post, as long as a ``Retry-After`` asks within the poll's cap.
+
+        Under a :class:`FetchBudget` the job's cancel ends the wait, and raises.
+        """
+        budget = _FETCH_BUDGET.get()
+        asked = lost.retry_after
+        delay = _SUBMIT_RETRY_DELAY_SECONDS
+        if asked is not None and asked > delay:
+            delay = min(asked, _MAX_INTERVAL_SECONDS)
+        (budget.sleep if budget is not None else self._sleep)(delay)
+        self._stop_a_cancelled_submit(lost)
+
+    @staticmethod
+    def _stop_a_cancelled_submit(lost: _SubmitUnanswered) -> None:
+        """Raise once the job is cancelled: no post follows the one behind ``lost``."""
+        budget = _FETCH_BUDGET.get()
+        if budget is not None and budget.cancelled():
+            raise ProviderError(
+                f"{lost}; the job was cancelled, and the file is not posted again"
+            ) from lost
 
     def wait_for_completion(
         self,

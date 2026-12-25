@@ -1505,3 +1505,64 @@ def test_a_job_named_twice_is_exported_once(
     written = export_jobs([job_id, job_id.upper()], tmp_path, database_url="postgresql://x/y")
     assert asked == [[job_id]]
     assert [path for path, _cleared in written] == [tmp_path / job_id]
+
+
+def _decided_again(
+    stored: list[str], ledger: list[Any], decided: list[str]
+) -> tuple[list[str], bool, list[str]]:
+    from scripts.replay.rules import _degradation
+
+    named: list[str] = []
+    run = SimpleNamespace(
+        ledger=ledger,
+        isrs={},
+        identity={"file_type": "pe"},
+        stored=SimpleNamespace(run_summary={"stages": [{"key": "ruling", "kind": "verdict"}]}),
+        name=lambda _part, why: named.append(why),
+    )
+    held = {"degradation_reasons": stored, "degraded_mode": True}
+    reasons, _choices, degraded = _degradation(run, held, decided)  # type: ignore[arg-type]
+    return reasons, degraded, named
+
+
+def test_a_stored_pack_failure_a_later_call_made_good_is_left_out_and_named() -> None:
+    from malspark.schemas.evidence import LedgerEntry
+
+    def _call(seq: int, agent: str, ok: bool, stage: str = "analysis") -> LedgerEntry:
+        return LedgerEntry(
+            id=f"ev_{seq:04d}",
+            seq=seq,
+            agent=agent,
+            stage=stage,
+            tool="unpack",
+            args={"depth": 2},
+            ok=ok,
+            output='{"files": []}' if ok else "timed out",
+            error=None if ok else "timed out",
+        )
+
+    failed, redone = _call(1, "pipeline", False), _call(2, "static", True)
+    stored = ["triage.unpack_failed"]
+
+    reasons, degraded, named = _decided_again(stored, [failed, redone], [])
+    assert (reasons, degraded) == ([], False)
+    assert any(why.startswith("1 stored degradation reason(s) are a triage pack") for why in named)
+
+    reasons, degraded, _named = _decided_again(stored, [failed], [])
+    assert (reasons, degraded) == (stored, True)
+
+    # The judge node reads the ledger before the verdict's own calls and later ones.
+    for stage in ("ruling", "report"):
+        late = [failed, _call(2, "judge", True, stage), _call(3, "static", True)]
+        assert _decided_again(stored, late, [])[:2] == (stored, True)
+
+
+def test_a_fallback_and_its_failed_retry_mark_the_run_as_in_the_judge_node() -> None:
+    from malspark.agents.judge_agent import (
+        VERDICT_FALLBACK_REASON,
+        VERDICT_RETRY_FAILED_TEXT_REASON,
+    )
+
+    stored, decided = [VERDICT_RETRY_FAILED_TEXT_REASON], [VERDICT_FALLBACK_REASON]
+    assert _decided_again(stored, [], decided)[:2] == ([*stored, *decided], True)
+    assert _decided_again([], [], decided)[:2] == (decided, True)

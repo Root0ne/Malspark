@@ -3033,12 +3033,33 @@ class _NameFact:
     addresses: frozenset[int] = frozenset()
 
 
+def _no_call_listed(name: str, names: Any, said: Sequence[str]) -> tuple[str, str]:
+    """What is stated of an API no routine is listed calling, and the clause printed of it.
+
+    Both speak for what the index lists: of an index read in part, the routines it lists;
+    with no index read, only that is said: a listing may still show the call."""
+    also = f"; {'; '.join(said)}" if said else ""
+    if not names.index_entry:
+        return (
+            f"{quoted_value(name)}: no function index was read, so none lists whether a routine "
+            f"calls it{also}",
+            "no function index was read, so none lists whether a routine calls "
+            f"{_sample_text(name)}",
+        )
+    part = "" if names.index_whole else " among the routines it lists"
+    return (
+        f"{quoted_value(name)}: the function index ({names.index_entry}) lists no call to it"
+        f"{part}{also}",
+        f"the function index lists no call to {_sample_text(name)}{part}",
+    )
+
+
 def _api_fact(
     key: str, names: Any, listed: dict[int, tuple[str, ...]], entries: dict[str, Any]
 ) -> _NameFact | None:
     """What the ledger holds of an API: the routines the index lists calling it and through
-    which slot, with the call lines of the listed ones; else that it lists no call, and
-    where the API is resolved or imported."""
+    which slot, with the call lines of the listed ones; else that it lists no call
+    (:func:`_no_call_listed`), and where the API is resolved or imported."""
     from malspark.agents.function_map import address_spellings
 
     held = names.apis.get(key)
@@ -3095,12 +3116,7 @@ def _api_fact(
             )
         if held.imported:
             said.append(f"{', '.join(sorted(_ids(held.imported)))} list it imported")
-        head = (
-            f"{quoted_value(held.name)}: the function index ({index}) lists no call to it"
-            + ("" if names.index_whole else " among the routines it lists")
-            + (f"; {'; '.join(said)}" if said else "")
-        )
-        qualifier = f"the function index lists no call to {_sample_text(held.name)}"
+        head, qualifier = _no_call_listed(held.name, names, said)
         sources.update(held.resolved)
         sources.update(held.imported)
     text = "; ".join([head, *listings])

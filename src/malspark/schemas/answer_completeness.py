@@ -122,6 +122,8 @@ _OFFSET_ARGUMENT = "offset"
 
 # The fixed words every line starts with.
 COMPLETENESS_PREFIX = "Completeness: "
+# What every line says of the part that is missing.
+UNKNOWN_NOT_ABSENT = "Anything not shown here is unknown, not absent"
 
 
 def _norm(name: str) -> str:
@@ -463,6 +465,25 @@ def _bounded(
     return None
 
 
+def _left_out(cut: int) -> str:
+    """The words for what the platform cut from an answer."""
+    return (
+        f"the platform left out {cut:,} characters of this answer to fit the room for a tool answer"
+    )
+
+
+def cut_note(entry: Any) -> str:
+    """The words before an entry's answer shown in one line where the platform cut it, or ``""``.
+
+    The line under an agent's own answer says the same (:func:`completeness_line`);
+    here nothing is asked again, so no argument is named.
+    """
+    cut = platform_cut(entry)
+    if not cut:
+        return ""
+    return f"({COMPLETENESS_PREFIX}{_left_out(cut)}. {UNKNOWN_NOT_ABSENT}.) "
+
+
 def _parts(
     reading: AnswerReading, bounded: tuple[str, int] | None, cut: int
 ) -> tuple[list[str], bool]:
@@ -470,10 +491,7 @@ def _parts(
     parts: list[str] = []
     top = False
     if cut and not reading.shortened:
-        parts.append(
-            f"the platform left out {cut:,} characters of this answer to fit the room for "
-            "a tool answer"
-        )
+        parts.append(_left_out(cut))
         top = True
     if reading.malformed:
         return parts, top
@@ -556,10 +574,7 @@ def completeness_line(
         how = f"read further with {named}"
     else:
         how = "no argument of this tool pages that part"
-    return (
-        f"\n\n{COMPLETENESS_PREFIX}" + "; ".join(parts) + ". Anything not shown here is unknown, "
-        f"not absent; {how}."
-    )
+    return f"\n\n{COMPLETENESS_PREFIX}" + "; ".join(parts) + f". {UNKNOWN_NOT_ABSENT}; {how}."
 
 
 def cut_line_room(chars_in: int, narrowing: Sequence[str] = ()) -> int:

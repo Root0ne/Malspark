@@ -1795,3 +1795,40 @@ def test_an_unset_file_argument_reads_the_sample(unset: str) -> None:
     ]
     names = run_names(ledger, ledger_facts(ledger).image_bases)
     assert names.exports["spare"].address == BASE + 0x9000
+
+
+def _ledger_fact(entries: list[LedgerEntry], name: str) -> Any:
+    """The ledger's fact the round is shown for a sentence denying a call to ``name``."""
+    passages = passages_of(_report(f"No routine calls {name}."), entries=entries)
+    (fact,) = [p for p in passages if p.kind == FACT and p.id.startswith("ledger.")]
+    return fact
+
+
+def test_an_absence_over_a_whole_index_is_stated_of_the_index() -> None:
+    fact = _ledger_fact(_ledger(), RESOLVED_ONLY)
+    assert fact.qualifier == f"the function index lists no call to {RESOLVED_ONLY}"
+    assert "among the routines it lists" not in fact.text
+
+
+def test_an_absence_over_a_part_of_an_index_is_stated_of_the_routines_it_lists() -> None:
+    whole = _index()
+    data = json.loads(whole.output)
+    # An index that does not say what the routines outside its rows call.
+    del data["other_callees"]
+    entries = [*_ledger()[:-1], whole.model_copy(update={"output": json.dumps(data)})]
+    fact = _ledger_fact(entries, RESOLVED_ONLY)
+    said = f"the function index lists no call to {RESOLVED_ONLY} among the routines it lists"
+    assert fact.qualifier == said
+    assert "lists no call to it among the routines it lists" in fact.text
+
+
+def test_no_absence_is_stated_where_no_function_index_was_read() -> None:
+    imports = LedgerEntry(
+        id="ev_0104", tool="file_header", structured={"imports": [{"function": CALLED}]}
+    )
+    fact = _ledger_fact([*_ledger()[:3], imports, _ledger()[4]], CALLED)
+    said = f"no function index was read, so none lists whether a routine calls {CALLED}"
+    assert fact.qualifier == said
+    assert "lists no call" not in fact.text
+    assert "ev_0104 list it imported" in fact.text
+    assert fact.cites == frozenset({"ev_0104"})

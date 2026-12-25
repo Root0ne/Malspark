@@ -298,6 +298,39 @@ def _was_cut(answer: Any, cap: int | None) -> bool:
 _ASSESSMENT_KEY = '"x_malspark_assessment"'
 
 
+# A bundle that says what it is inside a JSON string, its quotes escaped once.
+_ESCAPED_BUNDLE = '\\"bundle\\"'
+
+
+def unescaped_bundle(text: str) -> str:
+    """``text`` with the bundle it holds as a JSON string written plain, else ``text`` itself.
+
+    Only where the whole answer, a code fence around it taken off, is that one
+    string: it is taken off the bundle, one level and no more, and what is left
+    is read as the same answer written plain. A string under a property or
+    beside anything else, or one that is not one bundle as written, stays the
+    text it is. Linear in ``text``.
+    """
+    import json
+
+    if _ESCAPED_BUNDLE not in text:
+        return text
+    body = text.strip()
+    if body.startswith("```") and body.endswith("```"):
+        body = body[3:-3].removeprefix("json").strip()
+    try:
+        outer = json.loads(body)
+        held = json.loads(outer) if isinstance(outer, str) else None
+    except (ValueError, RecursionError):
+        return text
+    return outer if isinstance(held, dict) and held.get("type") == "bundle" else text
+
+
+def _verdict_text(answer: Any) -> str:
+    """The text of a verdict answer, a bundle it holds as an escaped string written plain."""
+    return unescaped_bundle(_answer_text(answer))
+
+
 def stated_assessment_in(
     text: str, notes: list[Any] | None = None, *, readable: bool = True
 ) -> Any | None:
@@ -324,6 +357,7 @@ def stated_assessment_in(
     from malspark.schemas.judgement import read_assessment
     from malspark.utils.json_cleaner import extract_json, safe_parse_json
 
+    text = unescaped_bundle(text)
     at = text.rfind(_ASSESSMENT_KEY)
     while at >= 0:
         found = _assessment_at(text, at, json, extract_json, safe_parse_json)
@@ -396,6 +430,7 @@ def stated_indicators_in(text: str) -> list[dict[str, Any]]:
     """
     import json
 
+    text = unescaped_bundle(text)
     starts = list(_BUNDLE_START_RE.finditer(text))
     if not starts:
         return []
@@ -562,7 +597,7 @@ def _is_not_json(answer: Any) -> bool:
     """
     from malspark.utils.json_cleaner import safe_parse_json
 
-    text = _answer_text(answer).strip()
+    text = _verdict_text(answer).strip()
     if not text:
         return True
     return not isinstance(safe_parse_json(text), dict)
@@ -690,6 +725,28 @@ def verdict_line_in(text: str) -> str | None:
     return known.pop() if len(known) == 1 else None
 
 
+def _leaves_of(value: Any) -> list[Any]:
+    """``value``, or every value its lists and objects hold at any depth."""
+    held, leaves = [value], []
+    for item in held:
+        if isinstance(item, (list, dict)):
+            held.extend(item.values() if isinstance(item, dict) else item)
+        else:
+            leaves.append(item)
+    return leaves
+
+
+def _holds_no_object(value: Any) -> bool:
+    """Whether ``value`` is lists all the way down to its leaves."""
+    held = [value]
+    for item in held:
+        if isinstance(item, dict):
+            return False
+        if isinstance(item, list):
+            held.extend(item)
+    return True
+
+
 @dataclass(frozen=True)
 class JudgeAnswer:
     """What one of the judge's two answers is and states, for the choice between them.
@@ -701,6 +758,7 @@ class JudgeAnswer:
     ``assessment`` the closed assessment an answer that is no bundle states it
     in, ``unreadable`` the word its JSON writes for a verdict where nobody can
     read it (one written in place of the assessment too, whichever word it is),
+    ``no_word`` what it writes in that place that holds no word at all (a number),
     ``unread`` the rows of that assessment's leaves that could not be read,
     ``read`` the verdict the text fallback reads out of an answer that is no
     bundle (``JudgeAgent._read_from_text``), and ``text`` that answer's.
@@ -710,16 +768,20 @@ class JudgeAnswer:
     stated: str | None = None
     assessment: Any | None = None
     unreadable: str = ""
+    no_word: str = ""
     unread: tuple[Violation, ...] = ()
     read: str | None = None
     text: str = ""
 
     def said_unreadably(self) -> str:
-        """What a row says this answer does with its ``unreadable`` word."""
+        """What a row says this answer does with its ``unreadable`` word, or its ``no_word``."""
         from malspark.pipeline.outcome import normalise_verdict
         from malspark.schemas.judgement import VERDICT_VALUES
         from malspark.schemas.stix_models import ASSESSMENT_PROPERTY
 
+        if not self.unreadable:
+            number = safe_finding_value(self.no_word)
+            return f"writes {number} where {ASSESSMENT_PROPERTY} takes an object"
         word = repr(safe_finding_value(self.unreadable))
         if normalise_verdict(self.unreadable) is not None:
             return f"writes {word} where {ASSESSMENT_PROPERTY} takes an object"
@@ -5243,7 +5305,7 @@ class JudgeAgent(BudgetMeter):
                 if giver is not None and giver.stated is not None:
                     where_from = "in the judge's first answer, which was no whole bundle"
                     row = self._put_verdict(last, giver.stated, where_from, giver.assessment)
-                    if after.unreadable:
+                    if after.unreadable or after.no_word:
                         # The word this bundle writes itself is not lost under the
                         # verdict put over it.
                         own = safe_finding_value(
@@ -5287,7 +5349,7 @@ class JudgeAgent(BudgetMeter):
                 failure = f"{how}: {ceiling_said}"
             elif timed_out:
                 failure = "it did not answer within its budget"
-            elif after.unreadable:
+            elif after.unreadable or after.no_word:
                 failure = f"it {after.said_unreadably()}"
             elif after.kind == "unanswered":
                 failure = "it answered with no text"
@@ -5407,9 +5469,10 @@ class JudgeAgent(BudgetMeter):
                     unreadable=""
                     if own.recognised is not None
                     else own.written or self._word_for_an_assessment(data),
+                    no_word=self._no_word_for_an_assessment(data),
                 )
             else:
-                said = self._no_bundle(_answer_text(answer), data)
+                said = self._no_bundle(_verdict_text(answer), data)
             # The relocation, or the one reading of a mistyped assessment leaf,
             # is done and nothing is left to ask about, so it is published as
             # settled and counted where the round's other codes
@@ -6087,7 +6150,7 @@ class JudgeAgent(BudgetMeter):
         belong to the round rather than to this method, and because an answer
         that ends in the text fallback has nothing to record.
         """
-        raw = _answer_text(answer)
+        raw = _verdict_text(answer)
 
         from malspark.utils.json_cleaner import safe_parse_json
 
@@ -6379,6 +6442,7 @@ class JudgeAgent(BudgetMeter):
             stated=stated,
             assessment=assessment,
             unreadable=unreadable,
+            no_word=cls._no_word_for_an_assessment(data or {}),
             unread=tuple(v for v in assessment_rows(notes) if v.code == ASSESSMENT_UNREADABLE_CODE),
             read=stated if assessment is not None else cls._read_from_text(text),
             text=text,
@@ -6388,10 +6452,13 @@ class JudgeAgent(BudgetMeter):
     def _word_for_an_assessment(data: Mapping[str, Any]) -> str:
         """The word ``data`` writes in place of an assessment that is no object, or ``""``.
 
-        Only text is a word: a string, or a list that holds one. A list of one
-        string is that string, as ``read_assessment`` reads a list of one item.
+        Only text is a word: a string, or a list that holds one. A list whose
+        only text is one of the known verdicts, beside its confidence or in a
+        list of its own, is that verdict; one that holds two different texts, or
+        a true or false that may take the word back, is written out whole, since
+        what the judge meant cannot be read.
         """
-        from malspark.pipeline.outcome import written_verdict_text
+        from malspark.pipeline.outcome import normalise_verdict, written_verdict_text
         from malspark.schemas.judgement import read_assessment
         from malspark.schemas.stix_models import ASSESSMENT_PROPERTY
 
@@ -6400,13 +6467,36 @@ class JudgeAgent(BudgetMeter):
             return ""
         if isinstance(written, list) and len(written) == 1 and isinstance(written[0], str):
             written = written[0]
-        held = [written]
-        for value in held:
-            if isinstance(value, (list, dict)):
-                held.extend(value.values() if isinstance(value, dict) else value)
-        if not any(isinstance(value, str) and written_verdict_text(value) for value in held):
+        leaves = _leaves_of(written)
+        texts = [leaf for leaf in leaves if isinstance(leaf, str) and written_verdict_text(leaf)]
+        if not texts:
             return ""
+        words = {normalise_verdict(text) for text in texts}
+        single = len(words) == 1 and not any(isinstance(leaf, bool) for leaf in leaves)
+        if isinstance(written, list) and single and _holds_no_object(written):
+            word = words.pop()
+            if word is not None:
+                return word
         return written_verdict_text(written)
+
+    @staticmethod
+    def _no_word_for_an_assessment(data: Mapping[str, Any]) -> str:
+        """What ``data`` writes in place of an assessment where that is numbers alone, or ``""``."""
+        from malspark.pipeline.outcome import written_verdict_text
+        from malspark.schemas.judgement import read_assessment
+        from malspark.schemas.stix_models import ASSESSMENT_PROPERTY
+
+        written = data.get(ASSESSMENT_PROPERTY)
+        if isinstance(written, dict) or read_assessment(written)[0] is not None:
+            return ""
+        leaves = _leaves_of(written)
+        if any(isinstance(leaf, str) and written_verdict_text(leaf) for leaf in leaves):
+            return ""
+        return (
+            written_verdict_text(written)
+            if any(isinstance(leaf, (int, float)) for leaf in leaves)
+            else ""
+        )
 
     @staticmethod
     def _read_from_text(text: str) -> str | None:

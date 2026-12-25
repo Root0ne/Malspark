@@ -4131,6 +4131,22 @@ def lost_tools_sentence(report: MalwareReport, ctx: _Context) -> str:
     return f"The run went without {'; '.join(said)}." if said else ""
 
 
+def _answer_faults(report: MalwareReport) -> list[str]:
+    """What went wrong with the judge's answer, clause by clause, where that is among the reasons.
+
+    Said in place of a loss of evidence, which such a fault is not. Where the
+    run recorded anything else, a last clause says so. Empty when no reason is
+    one of these (``outcome.answer_fault_clause``).
+    """
+    from malspark.pipeline.outcome import answer_fault_clause
+
+    said = [answer_fault_clause(reason) for reason in report.degradation_reasons]
+    faults = list(dict.fromkeys(clause for clause in said if clause))
+    if faults and not all(said):
+        faults.append("this run recorded other limitations")
+    return faults
+
+
 def _degraded_sentence(report: MalwareReport, ctx: _Context) -> str:
     """The header's one sentence about a degraded run, built from what ran.
 
@@ -4138,7 +4154,8 @@ def _degraded_sentence(report: MalwareReport, ctx: _Context) -> str:
     the reasons only the bare name of each tool the run went without: the
     reasons are the operator's, carry codes and install commands, and are
     listed whole in the limitations section, which the sentence names by its
-    rendered number.
+    rendered number. A run that lost none of these says what went wrong with
+    the judge's answer, where that is why (:func:`_answer_faults`).
     """
     from malspark.pipeline.operator_choice import facts_from_record, lost_tools
 
@@ -4160,6 +4177,7 @@ def _degraded_sentence(report: MalwareReport, ctx: _Context) -> str:
     lost = lost_tools(report.degradation_reasons, facts)
     if lost:
         parts.append(f"the run went without {_joined(lost)}")
+    parts = parts or _answer_faults(report)
     if not parts:
         parts.append("this run had less evidence than a full analysis")
     said = _joined(parts)

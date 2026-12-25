@@ -2998,18 +2998,44 @@ _TRIAGE_TASK_PARTS: tuple[tuple[str, type, tuple[str, ...]], ...] = (
     ("network", dict, (*_TRIAGE_FLOW_FILLS, *_TRIAGE_REQUEST_FILLS)),
     ("network.flows", list, _TRIAGE_FLOW_FILLS),
     ("network.requests", list, _TRIAGE_REQUEST_FILLS),
+    ("extracted", list, ("extracted",)),
 )
+# The same of the overview.
+_TRIAGE_OVERVIEW_PARTS: tuple[tuple[str, type, tuple[str, ...]], ...] = (
+    ("signatures", list, ("signatures",)),
+    ("extracted", list, ("extracted",)),
+)
+# The lists whose rows that are no object are counted, not only left out.
+_TRIAGE_COUNTED_LISTS: frozenset[str] = frozenset({"signatures", "extracted"})
 
 
-def _triage_unread_parts(task: dict[str, Any]) -> Iterator[tuple[str, tuple[str, ...]]]:
-    """Each part of a task report that holds another kind of value than its own, and what it
-    would have filled. A part that is missing, or holds nothing, is none."""
-    for path, kind, fields in _TRIAGE_TASK_PARTS:
+def _triage_unread_parts(
+    body: dict[str, Any], parts: tuple[tuple[str, type, tuple[str, ...]], ...], of: str
+) -> Iterator[tuple[dict[str, str], tuple[str, ...]]]:
+    """What of ``body``'s ``parts`` was not read, one record each, and what it would have filled.
+
+    A part that holds another kind of value than its own, and the rows of a
+    counted list (:data:`_TRIAGE_COUNTED_LISTS`) that are no object. A part
+    or a row that is missing, or holds nothing, is none. ``of`` names the body.
+    """
+    for path, kind, fields in parts:
         *above, name = path.split(".")
-        block = task.get(above[0]) if above else task
+        block = body.get(above[0]) if above else body
         value = block.get(name) if isinstance(block, dict) else None
-        if value is not None and not isinstance(value, kind):
-            yield name, fields
+        if value is None:
+            continue
+        artefact = f"{name} of {of}"
+        if not isinstance(value, kind):
+            said = f"{artefact} not read: the report holds another kind of value in its place"
+        elif name in _TRIAGE_COUNTED_LISTS:
+            held = [row for row in _list(value) if row is not None]
+            lost = len(held) - len(_rows(held))
+            if not lost:
+                continue
+            said = f"{artefact}: {lost} of {len(held)} rows not read (not an object)"
+        else:
+            continue
+        yield {"artefact": artefact, "reason": said, "statement": said}, fields
 
 
 def name_unavailable(report: SandboxReport, fields: Iterable[str]) -> None:
@@ -3087,20 +3113,16 @@ def triage_overview_to_sandbox_report(
     channels: dict[str, Any] = {}
     unread_parts: list[dict[str, str]] = []
     unread_fields: set[str] = set()
+    for record, fields in _triage_unread_parts(overview, _TRIAGE_OVERVIEW_PARTS, "the overview"):
+        unread_parts.append(record)
+        unread_fields.update(fields)
     for task_name, task in (task_reports or {}).items():
         if not isinstance(task, dict):
             continue
         tasks_read += 1
-        for part, fields in _triage_unread_parts(task):
-            artefact = f"{part} of {task_report_name(str(task_name))}"
-            said = "not read: the report holds another kind of value in its place"
-            unread_parts.append(
-                {
-                    "artefact": artefact,
-                    "reason": f"{artefact} {said}",
-                    "statement": f"{artefact} {said}",
-                }
-            )
+        of = task_report_name(str(task_name))
+        for record, fields in _triage_unread_parts(task, _TRIAGE_TASK_PARTS, of):
+            unread_parts.append(record)
             unread_fields.update(fields)
         # The task report's blocks with no place of their own (its signatures
         # with their per-process indicators, the task, the errors, ...), kept

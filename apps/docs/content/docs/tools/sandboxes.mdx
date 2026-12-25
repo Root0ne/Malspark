@@ -29,12 +29,22 @@ out. A task report still not answered, larger than is read, or no usable JSON
 is a degradation of the run that names the task, and the parts only that
 report fills are named `unavailable`, not empty.
 
-A submission whose answer was lost is taken up again only as the one sample
+A submission to Triage whose answer was lost, by a dropped connection or a
+gateway's HTTP 502, 503 or 504, is looked up in the account's own samples,
+after two seconds or the `Retry-After` the answer named, up to a minute,
+before anything is sent again. It is taken up only as the one sample
 of the file submitted after it was sent, by the sandbox's own clock, and never
-one another job of the process already holds. Where more than one sample fits,
-one carries no readable time, or another job of the process is submitting the
-same file, the file is submitted again. A task id is sent as the sandbox wrote
-it, percent-encoded.
+one another job of the process already holds. Where no sample fits, more than
+one does, one carries no readable time, or another job of the process is
+submitting the same file, the file is submitted once more. Where the samples
+cannot be listed, nothing is sent again, and the failure says that whether
+Triage took the file is unknown; only a file no connection was made for is
+still submitted once more. Any other HTTP error ends the submission at
+once. A task id is sent as the sandbox wrote it, percent-encoded.
+
+A `signatures` or `extracted` list of a Triage report that holds another kind
+of value, or rows that are no object, is stated as a degradation of the run,
+with the number of rows not read.
 
 For a REST sandbox read through a mapping, a call is placed under its process
 by the id as written. A call whose id is missing, unreadable or shared by two

@@ -71,8 +71,7 @@ from malspark.core.pack_servers import (  # noqa: F401 - re-read by tests as nod
 )
 from malspark.core.spend import SpendCeilingStop
 from malspark.llm.context_window import (
-    NOTHING_BESIDE,
-    Beside,
+    CallAnswer,
     answering_for,
     current_agent,
     tokens_for_chars,
@@ -223,6 +222,7 @@ from malspark.pipeline.triage_pack import (
     rules_already_recorded,
     run_is_degraded,
     run_pack,
+    standing_reasons,
 )
 from malspark.pipeline.validation import (
     VALIDITY_CODE,
@@ -2135,8 +2135,9 @@ def _server_step_call(container: ServiceContainer, artefacts: Any = None) -> Any
             ok: bool = True,
             made: bool = True,
             files: Any = None,
-            beside: Beside = NOTHING_BESIDE,
+            answered: CallAnswer | None = None,
         ) -> Any:
+            held_back = answered or CallAnswer()
             said = output if made or ok else f"{NOT_RUN_PREFIX} {output}"
             wrote, not_taken = files or ((), ())
             return ServerAnswer(
@@ -2148,7 +2149,10 @@ def _server_step_call(container: ServiceContainer, artefacts: Any = None) -> Any
                 error=None if ok else said,
                 started_at=wall_clock,
                 duration_ms=int((time.monotonic() - started) * 1000),
-                beside=beside,
+                beside=held_back.beside,
+                cut=held_back.cut,
+                not_shown=held_back.not_shown,
+                whole=held_back.whole,
                 wrote=tuple(wrote),
                 not_taken=tuple(not_taken),
             )
@@ -2216,7 +2220,7 @@ def _server_step_call(container: ServiceContainer, artefacts: Any = None) -> Any
         # reputation lookup's answer is.
         return answer(
             output,
-            beside=answered.beside,
+            answered=answered,
             files=artefact_store.take_in_outputs(
                 artefacts, container, server, configured, step.outputs, output, budget
             ),
@@ -7764,9 +7768,11 @@ def make_judge_node(
             # here, for the run summary; the prompt below gets them as
             # sentences.
             _triage_facts = dict(state.get("triage_facts") or {})
-            _degradation_reasons = [
-                str(reason) for reason in (_triage_facts.get("degradation_reasons") or [])
-            ]
+            # A failure a later equal call made good cost the run nothing: it
+            # stays in the record as redone (``evidence.redone``).
+            _degradation_reasons = standing_reasons(
+                _triage_facts.get("degradation_reasons"), _ledger
+            )
             # The previous guard required
             # ``_technique_count > 0`` and so silently *missed* the most
             # degraded outcome of all — a run with zero corroboration AND

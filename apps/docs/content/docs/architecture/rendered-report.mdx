@@ -64,11 +64,15 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   state: "The static analyst failed, the dynamic and network analysts were
   skipped (no sandbox fixture for this sample) and the sandbox recorded nothing
   for this sample; the verdict above is tentative. See §13 for what this run
-  could not examine." It never prints a reason code or an operator's install
-  command. §13 lists every degradation reason verbatim, with its remedy
-  where the reason carries one, and prints each analyst's state under *What
-  ran*. A run that is not degraded but recorded limitations points to §13 in
-  one line. §3 does not claim consensus among analysts that claimed nothing.
+  could not examine." Where the run lost no stage, sandbox or tool and what went
+  wrong was the judge's answer — a retry that failed, a part of its assessment
+  that could not be read, a verdict word that is none — the sentence names that
+  and does not say the run had less evidence. The sentence never prints a reason code
+  or an operator's install command. §13 lists every degradation reason
+  verbatim, with its remedy where the reason carries one, and prints each
+  analyst's state under *What ran*. A run that is not degraded but recorded
+  limitations points to §13 in one line. §3 does not claim consensus among
+  analysts that claimed nothing.
 * **Every number printed has an owner.** A technique confidence prints with its
   producer ("high confidence, 0.92, stated by the judge"), read from
   `CapabilityCell.confidence_source`, which the matrix sets to the source of the

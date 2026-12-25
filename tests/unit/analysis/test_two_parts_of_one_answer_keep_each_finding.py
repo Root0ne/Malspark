@@ -187,3 +187,48 @@ def test_a_later_part_joins_the_claim_it_is_one_with() -> None:
         "no match in [ev_0001]",
         "[ev_0002]; NOT IN: [ev_0003]; also [ev_0004]; NOT IN: [ev_0005]",
     ]
+
+
+@pytest.mark.parametrize(
+    ("denying", "plain"),
+    [
+        ("no write was observed in [ev_0003]", "[ev_0002]"),
+        ("[ev_0002]; no write was observed in [ev_0003]", "[ev_0002]"),
+        ("[ev_0002]; the write is unobserved in [ev_0003]", "[ev_0002], [ev_0004]"),
+        ("`not found` in [ev_0003]", "string at 0x4010 [ev_0002]"),
+        # Cited for what is there by one part and for what is not by the other.
+        ("no write was observed in [ev_0003]", "[ev_0003]"),
+        ("no match in [ev_0003]", "no match in [ev_0002]"),
+    ],
+)
+@pytest.mark.parametrize("denying_first", [True, False])
+@pytest.mark.parametrize("denying_confidence", [0.9, 0.5])
+def test_a_line_that_denies_in_words_keeps_its_words_beside_a_silent_one(
+    denying: str, plain: str, denying_first: bool, denying_confidence: float
+) -> None:
+    text = "The strings are encoded."
+    parts = [_isr(_claim(text, denying, confidence=denying_confidence)), _isr(_claim(text, plain))]
+
+    merged = merge_chunk_isrs(parts if denying_first else parts[::-1])
+
+    assert {c.evidence_ref for c in merged.claims} == {denying, plain}
+
+
+def test_two_lines_that_deny_of_the_same_entries_are_one_claim() -> None:
+    text = "The strings are encoded."
+    first = _claim(text, "no match in [ev_0003]", confidence=0.9)
+    second = _claim(text, "nothing was observed in [ev_0003]", confidence=0.6)
+
+    (claim,) = merge_chunk_isrs([_isr(first), _isr(second)]).claims
+
+    assert claim.evidence_ref == first.evidence_ref
+
+
+def test_a_sentence_that_denies_joins_the_ids_of_two_silent_lines() -> None:
+    text = "The sample does not encode its strings."
+
+    parts = [_isr(_claim(text, "[ev_0001]")), _isr(_claim(text, "[ev_0002]"))]
+
+    (claim,) = merge_chunk_isrs(parts).claims
+
+    assert claim.evidence_ref == "[ev_0001], [ev_0002]"
