@@ -295,6 +295,14 @@ class TestWhichTechniqueIsAskedAbout:
             "2 more, in the sample's process tree"
         ) in fact
 
+    def test_a_tagged_row_is_named_in_the_entry_that_tags_it(self) -> None:
+        # The first entry lists the signature's row with no technique beside it.
+        first = _acts(SIGNATURE, _row(87), eid="ev_0002")
+        ledger = [_listing(), first, _signatures(_row(104), _row(87), eid="ev_0003")]
+        said = _isrs("explorer.exe (pid 104) sets it", "[ev_0003]")
+
+        assert "a row tagged with it in ev_0003 names" in _asked(ledger, said)[TID].foreign
+
     def test_each_statement_is_read_for_the_process_it_names(self) -> None:
         # The second statement's words hold a negation of something else.
         ledger = [_listing(), _signatures(_row(104), _row(110), _row(87))]
@@ -309,6 +317,22 @@ class TestWhichTechniqueIsAskedAbout:
             f"({SHELL}, services.exe (sandbox process 110); its entries: ev_0002)"
             in other[TID].foreign
         )
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "The child sets a value explorer.exe (pid 104) reads; no prompt was shown",
+            "The setting was not seen from explorer.exe (pid 104); the sample sets it",
+        ],
+    )
+    def test_a_negation_alone_is_not_read_over_a_tagged_row_of_the_tree(self, text: str) -> None:
+        tagged = [_listing(), _signatures(_row(104), _row(87))]
+
+        assert TID not in _asked(tagged, _isrs(text))
+        # Beside a statement that says who acted, and where no tagged row names the tree's own.
+        both = _claims(("explorer.exe (pid 104) sets it", "[ev_0002]"), (text, "[ev_0002]"))
+        assert "but a row tagged with it" in _asked(tagged, both)[TID].foreign
+        assert FACT in _asked(FOREIGN, _isrs(text))[TID].foreign
 
     def test_an_entry_a_statement_marks_as_not_holding_it_names_no_process(self) -> None:
         ledger = [_listing(), _signatures(_row(104), _row(87))]

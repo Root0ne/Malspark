@@ -234,6 +234,13 @@ class _Behind:
             self.entries[source] = None
         self.unsettled = self.unsettled or unsettled
 
+    def join(self, other: _Behind) -> None:
+        """Adds what ``other`` holds after what is held."""
+        for actor, entry in other.actors.items():
+            self.actors.setdefault(actor, entry)
+        self.entries.update(other.entries)
+        self.unsettled = self.unsettled or other.unsettled
+
 
 class _SignatureRows:
     """Every signature indicator row the run's answers hold, by signature and by source."""
@@ -245,6 +252,8 @@ class _SignatureRows:
 
         self.by_signature: dict[tuple[str, str], _Rows] = {}
         self.by_source: dict[str, _Rows] = {}
+        # The entry of a source that itself lists a row of a signature naming an acting process.
+        self.listed: dict[tuple[str, str, _Actor], str] = {}
         self.detonations: dict[str, str] = {}
         # Each process acted on: the signature and the process that acted, once
         # each, with the first entry whose row says so.
@@ -281,11 +290,12 @@ class _SignatureRows:
         for on, acting in one.acted_on.items():
             for by in acting:
                 self.acts.setdefault(on, {}).setdefault((name, by), sources[0])
-        self.by_signature.setdefault((detonation, signature_root(name)), _Rows()).add(
-            row, detonation, sources[0]
-        )
+        root = signature_root(name)
+        self.by_signature.setdefault((detonation, root), _Rows()).add(row, detonation, sources[0])
         for source in sources:
             self.by_source.setdefault(source, _Rows()).add(row, detonation, sources[0])
+            for by in one.acting:
+                self.listed[source, root, by] = sources[0]
 
     def detonation_of(self, source: str) -> str:
         from malspark.analysis.sandbox_sections import split_qualifier
@@ -298,7 +308,8 @@ class _SignatureRows:
         A process root is the process itself, or, where the source's rows name
         it only as the one acted on, the processes that acted on it. A
         signature's name is the acting processes of its rows in the same
-        detonation.
+        detonation, each with the source's own entry where that lists such a
+        row and else with the first that does.
         """
         detonation = self.detonation_of(source)
         rows = self.by_source.get(source)
@@ -307,7 +318,11 @@ class _SignatureRows:
             if process is None:
                 held = self.by_signature.get((detonation, root))
                 if held is not None:
-                    into.add(source, held.acting, held.unsettled)
+                    acted = {
+                        by: self.listed.get((source, root, by), entry)
+                        for by, entry in held.acting.items()
+                    }
+                    into.add(source, acted, held.unsettled)
                 continue
             actor = _Actor(detonation, process[1], process[2] or "")
             acting: list[_Actor] = []
@@ -421,7 +436,10 @@ def foreign_techniques(
 
     The rows the analysts' statements pick out are read first; only a
     technique whose statements place no process is read by the rows a tool
-    tagged with it, and the two are never pooled. ``roots`` is the run's
+    tagged with it, and the two are never pooled. A statement whose words hold
+    a negation may speak of something else than the act, so where only such
+    statements place a process, each of them outside the tree, a tagged row
+    that names one of the tree is read instead. ``roots`` is the run's
     ``RunRoots``. Linear in the ledger and the statements.
     """
     from malspark.pipeline.validation import technique_absence_sources, technique_sources
@@ -455,13 +473,21 @@ def foreign_techniques(
                 rows.behind(behind, source, placed)
         # Each statement is read on its own too: the merged reading leaves out
         # the rows of one whose words hold a negation.
+        alone = _Behind()
         for text, ids, absent_here in cited.get(tid, ()):
             for source, (_reading, placed) in roots.sources_of_statement(text, ids).items():
                 if source not in denied and source not in absent_here:
-                    rows.behind(behind, source, placed)
+                    rows.behind(alone, source, placed)
             behind.unsettled = behind.unsettled or any(
                 _unsettled(reason) for reason in roots.of_statement(text, ids)[1]
             )
+        if (
+            behind.actors
+            or alone.unsettled
+            or any(processes.side(actor) != OUTSIDE_THE_TREE for actor in alone.actors)
+            or not any(processes.side(actor) == IN_THE_TREE for actor in tags.actors)
+        ):
+            behind.join(alone)
         read = READ_FROM_STATEMENTS
         own: dict[_Actor, str] = {}
         if not behind.actors and not behind.unsettled:
