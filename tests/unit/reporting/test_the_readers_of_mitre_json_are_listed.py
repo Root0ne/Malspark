@@ -49,6 +49,7 @@ READERS = {
     # Scripts: scoring, publishing, auditing and replaying the stored runs.
     "scripts/benchmark/provenance.py": "collects the evidence ids of each row",
     "scripts/benchmark/publish_evidence.py": "copies a run's mitre.json",
+    "scripts/benchmark/publish_series.py": "counts the rows of each run",
     "scripts/audit/surfaces.py": "technique id to name",
     "scripts/replay/render_surfaces.py": "renders and compares /mitre",
     # The platform's package: the words' writer, which reads neither the column nor /mitre.
