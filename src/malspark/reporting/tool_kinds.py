@@ -369,6 +369,20 @@ def hit_of_kind(hit: Mapping[str, Any], kind: str) -> bool:
     return str(hit.get("source") or "") in stored_hit_sources(kind)
 
 
+def hit_source(entry: Any, facts: ToolFacts) -> str:
+    """The source a technique hit read from ``entry`` records: the one its tool declares, else its
+    declared name."""
+    return facts.source or declared_name(entry)
+
+
+def may_have_hit(row: Any, hit: Mapping[str, Any]) -> bool:
+    """Whether an index row is an answered entry of the kind and source a technique hit records."""
+    facts = facts_of(row)
+    if not row.ok or row.repeated_of or facts is None or not facts.kind:
+        return False
+    return hit_of_kind(hit, facts.kind) and str(hit.get("source") or "") == hit_source(row, facts)
+
+
 def stored_hit_sources(kind: str) -> set[str]:
     """The names a stored report's technique hits of ``kind`` were recorded under."""
     return set(legacy.HIT_SOURCES.get(kind, ()))

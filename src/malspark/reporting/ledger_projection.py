@@ -884,7 +884,7 @@ def static_from_ledger(ledger: list[LedgerEntry]) -> StaticAnalysis | None:
         facts = tool_kinds.facts_of(entry)
         if facts is None:
             continue
-        hit_source = facts.source or tool_kinds.declared_name(entry)
+        hit_source = tool_kinds.hit_source(entry, facts)
         for row in select(data, facts.rows):
             if not isinstance(row, dict):
                 continue

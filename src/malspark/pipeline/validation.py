@@ -826,7 +826,7 @@ class _NeverIssued(NamedTuple):
     later: list[str]
     issued: int
 
-    def said(self) -> str:
+    def entry_ids_said(self) -> str:
         """Where the block writes its entry ids, and that the run never issued them."""
         places = (("EVIDENCE", self.line), ("The claim sentence", self.sentence))
         return " ".join(
@@ -870,7 +870,7 @@ def _never_issued(claim: Any, issued: int | None, items: ItemIndex | None) -> _N
 
 def unissued_evidence_violation(never: _NeverIssued, *, path: str) -> Violation:
     """The question for a claim block that names ids the run never issued."""
-    said = [never.said()] if never.line or never.sentence else []
+    said = [never.entry_ids_said()] if never.line or never.sentence else []
     if never.items:
         said.append(
             f"The claim cites {_named_ids(never.items)}; this run's sandbox reports hold no "
@@ -1653,7 +1653,7 @@ def validate_isr(
                 else ""
             )
             if folded and (never.line or never.sentence):
-                said += f" {never.said()}"
+                said += f" {never.entry_ids_said()}"
             violations.append(
                 Violation(
                     code=UNGROUNDED_TECHNIQUE_CODE,

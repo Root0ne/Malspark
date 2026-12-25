@@ -2008,20 +2008,11 @@ def _technique_entries(
         if hit.get("evidence_id"):
             found[str(hit["evidence_id"])] = None
             continue
-        rows = [row.id for row in report.evidence_index if _may_have_hit(row, hit)]
+        rows = [row.id for row in report.evidence_index if tool_kinds.may_have_hit(row, hit)]
         if len(rows) > 1:
             rows = [i for i in rows if technique in answers.get(i, "")]
         found.update(dict.fromkeys(rows))
     return list(found)
-
-
-def _may_have_hit(row: Any, hit: dict[str, Any]) -> bool:
-    """Whether an index row is an answered entry of the kind and source a rule hit records."""
-    facts = tool_kinds.facts_of(row)
-    if not row.ok or row.repeated_of or facts is None or not facts.kind:
-        return False
-    source = facts.source or tool_kinds.declared_name(row)
-    return tool_kinds.hit_of_kind(hit, facts.kind) and source == str(hit.get("source") or "")
 
 
 def _technical_facts(section: str, report: MalwareReport) -> dict[str, Any]:
