@@ -14,7 +14,6 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from time import process_time
 
 import pytest
 from scripts.benchmark.publish_evidence import (
@@ -39,6 +38,7 @@ from tests.credential_shapes import (
     prefixed_key,
     standard_base64_key,
 )
+from tests.linear_cost import assert_scales_grown
 
 JOB = "11111111-2222-4333-8444-555555555555"
 OLD = PREVIOUS_NAME
@@ -728,32 +728,23 @@ def test_a_value_that_only_begins_like_code_is_redacted() -> None:
 def test_the_time_to_read_a_text_grows_with_its_length(
     table: tuple[re.Pattern[str], ...], unit: str
 ) -> None:
-    """Eight times the text may cost thirty times as much, where a square costs sixty-four."""
-
-    def cost(length: int) -> float:
-        text = (unit * length)[:length]
-        taken = []
-        for _ in range(3):
-            began = process_time()
-            Sanitiser({}).reading(table).text(text)
-            taken.append(process_time() - began)
-        return min(taken)
-
-    assert cost(32_000) <= 30 * cost(4_000)
+    """Eight times the text costs far less than sixty-four times as much, a square's ratio."""
+    assert_scales_grown(
+        lambda length: (unit * length)[:length],
+        4_000,
+        lambda text: Sanitiser({}).reading(table).text(text),
+        most=16_000,
+    )
 
 
 @pytest.mark.parametrize("unit", ["\\", "\\x", "\\u0022", "%22", "&quot", "\\\\'", "%25"])
 def test_the_time_to_undo_a_text_grows_with_its_length(unit: str) -> None:
-    def cost(length: int) -> float:
-        text = (unit * length)[:length]
-        taken = []
-        for _ in range(3):
-            began = process_time()
-            undone(text, nested=True)
-            taken.append(process_time() - began)
-        return min(taken)
-
-    assert cost(320_000) <= 30 * cost(40_000)
+    assert_scales_grown(
+        lambda length: (unit * length)[:length],
+        40_000,
+        lambda text: undone(text, nested=True),
+        most=160_000,
+    )
 
 
 @pytest.mark.parametrize(

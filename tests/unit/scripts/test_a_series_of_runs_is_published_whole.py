@@ -15,7 +15,7 @@ import os
 import tarfile
 from collections.abc import Callable
 from html import escape
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from time import process_time
 from typing import Any
 from urllib.parse import quote
@@ -318,7 +318,7 @@ def test_a_run_that_lacks_a_file_or_a_folder_in_use_is_refused(
         ("job.json", b"[]"),
         ("usage.json", b'{"spend": [1]}'),
         ("mitre.json", b'{"techniques": 1}'),
-        ("events.json", b"[" * 200_000),
+        pytest.param("events.json", b"[" * 200_000, id="events.json-nested too deep"),
     ],
 )
 def test_a_record_that_cannot_be_read_is_refused_before_anything_is_written(
@@ -495,7 +495,7 @@ SECRET = lowercase_body(24)
 def test_what_is_written_out_is_replaced_or_refused_and_its_look_alike_stays(
     tmp_path: Path, two_runs: list[dict[str, str]], monkeypatch: pytest.MonkeyPatch, way: str
 ) -> None:
-    monkeypatch.setattr(Path, "home", lambda: Path("/home/someone"))
+    monkeypatch.setattr(Path, "home", lambda: PurePosixPath("/home/someone"))
 
     def write(text: str) -> str:
         return "".join(c if c.isalnum() else WRITTEN[way](c) for c in text)
