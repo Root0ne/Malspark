@@ -662,9 +662,9 @@ nor one of its `malware_types`. A Suspicious run whose judge wrote no malware
 object and named no family, a run stopped before its verdict included, is
 exported without one: its techniques, indicators and note are published, no
 `uses` or `indicates` edge is added, and what those edges would carry of a
-technique (its ledger entries, its support note, that the judge did not confirm
-it) stands in the report, its evidence in `/reports/{id}/mitre` as well, and
-not in the bundle.
+technique (its ledger entries, its support note, the detonations it was
+observed in, that the judge did not confirm it) stands in the report, its
+evidence in `/reports/{id}/mitre` as well, and not in the bundle.
 
 A judge malware object the export declines for a property the standard
 requires does not take the judge's relationships with it. Under any verdict but

@@ -1251,8 +1251,9 @@ value's mark joins every row and every read that puts the value on the table;
 the Markdown and analyst reports say of a value "observed
 in detonation 2, launched with `<args>`", and of a technique its own words; the STIX export carries
 `x_malspark_observed_in` on each such indicator, with the same clause after its
-description, on the sample's `uses` edge to such a technique (each mark with its
-`signatures`, and the technique's words as the edge's description), on each
+description, on the sample's `uses` edge to such a technique where the bundle has
+a malware object (each mark with its `signatures`, and the technique's words as
+the edge's description), on each
 cyber-observable stating such a value and on the observed-data naming one; the
 `/iocs` feed serves it as `observed_in` on each such row; the MISP attributes say
 it in their comment, and the ATT&CK layer in a `sandbox signatures` metadata row
