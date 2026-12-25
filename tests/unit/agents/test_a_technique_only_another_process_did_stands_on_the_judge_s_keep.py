@@ -473,6 +473,10 @@ class TestASignatureWhoseRowsTheAnswerLeavesOut:
             f'"{SIGNATURE}"; its entries: ev_0002) and no static or code entry could be read as '
             "supporting it under this id"
         )
+        # The same where the answer had no room for the counts.
+        bare = _stated({SIGNATURE: False})
+        del bare.structured["indicators_stated"]
+        assert _asked([_listing(), bare])[TID].foreign == question.foreign
 
     @pytest.mark.parametrize(
         "sides",
@@ -594,11 +598,14 @@ class TestASignatureWhoseRowsTheAnswerLeavesOut:
 
     def test_a_tagged_signature_of_the_tree_is_said_beside_a_statement_s_own(self) -> None:
         # The claim picks the shell; two more tagged signatures are the tree's, one of which lists
-        # its process.
+        # its process among other rows.
         sides: dict[str, bool | None] = {SIGNATURE: False, "Sets a value": True, "Adds a key": True}
-        key = {**_row(87), "signature": "Adds a key"}
+        answer = _stated(sides, _row(104), {**_row(87), "signature": "Adds a key"})
+        answer.structured["indicators_left_out"].append(
+            {"signature": "Adds a key", "left_out": 7, "offset": 1}
+        )
 
-        fact = _asked([_listing(), _stated(sides, _row(104), key)], _isrs(SHELL_SETS_IT))[TID]
+        fact = _asked([_listing(), answer], _isrs(SHELL_SETS_IT))[TID]
 
         assert fact.foreign == (
             "the analysts' statements that name it point only to processes outside the sample's "
@@ -619,17 +626,25 @@ class TestASignatureWhoseRowsTheAnswerLeavesOut:
             f'but a row tagged with it in {tells} names a process of the signature "Sets a value"'
         ) in fact[TID].foreign
 
-    def test_a_negation_alone_is_not_read_over_a_tagged_signature_of_the_tree(self) -> None:
+    def test_a_negation_alone_is_read_unless_a_tagged_row_lists_the_tree_acting(self) -> None:
         said = f"{SHELL_SETS_IT}; no prompt was shown"
         sides: dict[str, bool | None] = {SIGNATURE: False, "Adds a key": False}
         others = [_listing(), _stated(sides, _row(104))]
-        both = [_listing(), _stated({**sides, "Sets a value": True}, _row(104))]
+        sides["Sets a value"] = True
+        acting = {**_row(87), "signature": "Sets a value"}
+        states = [_listing(), _stated(sides, _row(104))]
+        lists = [_listing(), _stated(sides, _row(104), acting)]
         named = _claims(('"Adds a key" was raised', "[ev_0002]"), (said, "[ev_0002]"))
 
         assert FACT in _asked(others, _isrs(said))[TID].foreign
-        assert TID not in _asked(both, _isrs(said))
-        # Nor where another statement names a signature that lists no process.
-        assert TID not in _asked(both, named)
+        # Also where another statement names a signature that lists no process.
+        for claims in (_isrs(said), named):
+            assert TID not in _asked(lists, claims)
+            # The row alone does not say whether the one of the tree acted.
+            assert (
+                "but a row tagged with it in ev_0002 names a process of the signature "
+                '"Sets a value", in the sample\'s process tree'
+            ) in _asked(states, claims)[TID].foreign
 
     def test_a_statement_with_a_negation_is_read_for_the_signature_it_names(self) -> None:
         sides: dict[str, bool | None] = {
@@ -645,6 +660,41 @@ class TestASignatureWhoseRowsTheAnswerLeavesOut:
         assert (
             f'({SHELL}, every process of the signature "Adds a key"; its entries: ev_0002)'
         ) in _asked([_listing(), _stated(sides, _row(104))], said)[TID].foreign
+
+    @pytest.mark.parametrize("left", [0, 7])
+    def test_a_process_of_the_tree_that_was_only_acted_on_did_nothing(self, left: int) -> None:
+        # The shell acted on the child, so the row names a process of the tree.
+        answer = _stated({SIGNATURE: True}, _row(104, target=87))
+        if left:
+            answer.structured["indicators_left_out"] = [
+                {"signature": SIGNATURE, "left_out": left, "offset": 1}
+            ]
+        ledger = [_listing(), answer]
+
+        for said in (SHELL_SETS_IT, f"{SHELL_SETS_IT}; no prompt was shown"):
+            fact = _asked(ledger, _isrs(said))[TID].foreign
+            assert FACT in fact and "but a row" not in fact
+        assert TID not in _asked(ledger)
+
+    def test_where_every_row_is_listed_they_say_all_it_names(self) -> None:
+        # The report settles no process that acted in the second row.
+        nameless = {**_row(None, target=87), "process": {"name": "a.exe"}}
+        whole = _stated({SIGNATURE: True}, _row(104), nameless)
+        target = _row(None, target=110)
+        said = _isrs(f"{SHELL_SETS_IT}; no prompt was shown")
+
+        assert "but a row" not in _asked([_listing(), whole], said)[TID].foreign
+        # Nothing acted in a row that only names what was acted on.
+        assert TID not in _asked([_listing(), _stated({SIGNATURE: False}, target)])
+
+    def test_an_answer_that_lists_every_row_settles_what_another_left_out(self) -> None:
+        first = _stated({SIGNATURE: False, "Sets a value": None})
+        later = _stated(
+            {"Sets a value": None}, {**_row(None), "signature": "Sets a value"}, eid="ev_0003"
+        )
+
+        assert TID not in _asked([_listing(), first])
+        assert FACT in _asked([_listing(), first, later])[TID].foreign
 
     def test_a_statement_places_only_a_process_an_answer_lists(self) -> None:
         # One that only names a signature says which one was raised, not that it stands for the

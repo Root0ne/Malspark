@@ -12,10 +12,11 @@ Nothing is guessed: a process the listing does not settle or does not list is
 not outside, and neither is any process of a task whose listing names no
 process of the sample. A signature's own row states the side of every process
 its indicators name, read from the whole report; an answer lists of those
-indicators only what its room holds, so where it lists none of a tagged
-signature's, the row's statement is what places its processes. That statement
-alone is no reading of a technique beside a signature that states no side and
-has indicators left out: one of them may name a process that is not settled.
+indicators only what its room holds, so where it leaves some of a tagged
+signature's out and lists no acting process of it, the row's statement is what
+places its processes. That statement alone is no reading of a technique beside
+a signature that states no side and has indicators left out: one of them may
+name a process that is not settled.
 """
 
 from __future__ import annotations
@@ -251,11 +252,11 @@ class _Behind:
     actors: dict[_Actor, str] = field(default_factory=dict)
     entries: dict[str, None] = field(default_factory=dict)
     unsettled: bool = False
-    # Each signature whose row states every process it names outside the tree and
-    # of which no answer lists one.
+    # Each signature with indicators left out whose row states every process it
+    # names outside the tree and of which no answer lists an acting one.
     outside: dict[_Signature, None] = field(default_factory=dict)
-    # Each signature whose row states a process it names in the tree, with the
-    # entry of that row.
+    # Each signature with indicators left out whose row states a process it
+    # names, acting or acted on, in the tree, with the entry of that row.
     inside: dict[_Signature, str] = field(default_factory=dict)
     # Whether a signature states no side of the processes no answer lists.
     untold: bool = False
@@ -294,8 +295,10 @@ class _SignatureRows:
         # not this or any answer lists them: its name, whether one is in the
         # tree, and the first entry that says so.
         self.stated: dict[_Signature, tuple[str, bool, str]] = {}
-        # The signatures that state no side while an answer leaves indicators of them out.
+        # The signatures whose own row states no side.
         self.untold: set[_Signature] = set()
+        # The signatures an answer lists every indicator of: what those rows name is all they name.
+        self.whole: set[_Signature] = set()
         self.by_source: dict[str, _Rows] = {}
         # The entry of a source that itself lists a row of a signature naming an acting process.
         self.listed: dict[tuple[str, str, _Actor], str] = {}
@@ -319,9 +322,10 @@ class _SignatureRows:
                     in_tree = row.get(SAMPLE_TREE_KEY)
                     name = str(row.get("name") or "").strip()
                     key = (detonation, signature_root(name))
+                    if left_out is not None and key[1] not in left_out:
+                        self.whole.add(key)
                     if not isinstance(in_tree, bool):
-                        if left_out is None or key[1] in left_out:
-                            self.untold.add(key)
+                        self.untold.add(key)
                         continue
                     held = self.stated.get(key)
                     if held is None or (in_tree and not held[1]):
@@ -371,8 +375,8 @@ class _SignatureRows:
         it only as the one acted on, the processes that acted on it. A
         signature's name is the acting processes of its rows in the same
         detonation, each with the source's own entry where that lists such a
-        row and else with the first that does; where no answer lists one, it is
-        what the signature's own row states of them.
+        row and else with the first that does; where no answer lists one, nor
+        every indicator of it, it is what the signature's own row states of them.
         """
         detonation = self.detonation_of(source)
         rows = self.by_source.get(source)
@@ -387,6 +391,8 @@ class _SignatureRows:
                         for by, entry in held.acting.items()
                     }
                     into.add(source, acted, held.unsettled)
+                if key in self.whole:
+                    continue
                 _name, in_tree, entry = self.stated.get(key, ("", None, ""))
                 if in_tree:
                     into.inside[key] = entry
@@ -467,15 +473,17 @@ def _left_out(data: Mapping[str, Any]) -> set[str] | None:
 def _of_the_tree(tags: _Behind, rows: _SignatureRows, processes: SampleProcesses) -> dict[str, str]:
     """What the tagged rows place in the sample's tree, each with the entry that says it.
 
-    The processes they name, then each signature whose own row states that it
-    names one of the tree, where no answer lists that one as acting.
+    The processes they name as acting, then each signature with indicators
+    left out whose own row states that it names one of the tree, where no
+    listed row names that one, as acting or as acted on.
     """
     own: dict[str, str] = {}
     for actor, entry in tags.actors.items():
         if processes.side(actor) == IN_THE_TREE:
             own.setdefault(processes.named(processes.listed(actor), side=False), entry)
     for key, entry in tags.inside.items():
-        if not any(processes.side(by) == IN_THE_TREE for by in rows.by_signature[key].acting):
+        held = rows.by_signature[key]
+        if not any(processes.side(one) == IN_THE_TREE for one in (*held.acting, *held.acted_on)):
             own.setdefault(rows.named(key, "a"), entry)
     return own
 
@@ -544,9 +552,10 @@ def foreign_techniques(
     tagged with it, and the two are never pooled. A statement whose words hold
     a negation may speak of something else than the act, so where only such
     statements place a process, each of them outside the tree, a tagged row
-    that names one of the tree is read instead. A statement places only a
-    process that an answer lists: one that names a signature whose own row
-    alone states a side is read by the tagged rows, like one that places none.
+    that lists one of the tree as acting is read instead. A statement places
+    only a process that an answer lists: one that names a signature whose own
+    row alone states a side is read by the tagged rows, like one that places
+    none.
     ``roots`` is the run's ``RunRoots``. Linear in the ledger and the statements.
     """
     from malspark.pipeline.validation import technique_absence_sources, technique_sources
@@ -598,7 +607,7 @@ def foreign_techniques(
             behind.actors
             or alone.unsettled
             or any(processes.side(actor) != OUTSIDE_THE_TREE for actor in alone.actors)
-            or not own
+            or not any(processes.side(actor) == IN_THE_TREE for actor in tags.actors)
         ):
             behind.join(alone)
         read = READ_FROM_STATEMENTS
