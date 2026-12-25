@@ -97,6 +97,18 @@ describe("the Behaviour tab's signatures", () => {
     }
   });
 
+  it("lists a signature once whose hits in two detonations state different sides", () => {
+    const hit = { ...sig("Example change", 8), technique_ids: ["T1490"] };
+    render([
+      { ...hit, sample_process_tree: false },
+      { ...hit, sample_process_tree: true, observed_in: [{ detonation: "d2", launched_with: "--example on" }] },
+    ]);
+    expect(mount.querySelectorAll('[aria-label="Sandbox signatures"] li')).toHaveLength(1);
+    expect(mount.textContent).toContain("1 signature");
+    expect(mount.textContent).toContain("detonation 2");
+    expect(mount.textContent).not.toContain("raised outside");
+  });
+
   it("lists by severity by default, and per process on asking, the severities one level down", () => {
     render([
       sig("inject", 8, ["2100"]),

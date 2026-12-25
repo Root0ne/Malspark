@@ -9,6 +9,7 @@
  */
 
 import type { JobDTO, ReportDetailDTO } from "@/lib/api";
+import { listedSignatures } from "@/components/analysis/behaviourView";
 import { decisionOf } from "@/components/analysis/indicators";
 import { runSignatureScale, signatureScore } from "@/lib/severity";
 import { jobStopNote } from "@/lib/runFailure";
@@ -100,7 +101,7 @@ export function tabCounts(mr: MalwareReport | null | undefined): Record<Analysis
   const net = mr.network;
   return {
     overview: null,
-    behaviour: (mr.dynamic?.sandbox_signatures?.length ?? 0) + techniqueIds(mr).length,
+    behaviour: listedSignatures(mr.dynamic?.sandbox_signatures).length + techniqueIds(mr).length,
     network: net ? net.domains.length + net.ips.length + net.urls.length : null,
     static: mr.static ? mr.static.interesting_strings.length + mr.static.imports.length : null,
     indicators: (mr.consolidated_iocs?.length ?? 0) + (mr.detection_signatures?.length ?? 0),
@@ -398,7 +399,7 @@ export function kpis(mr: MalwareReport | null | undefined): Kpi[] {
   if (!mr) return [];
   const hasTechniques = Array.isArray(mr.ttp_mappings) || Array.isArray(mr.capability_matrix);
   return [
-    { key: "signatures", label: "Behaviour signatures", value: mr.dynamic ? mr.dynamic.sandbox_signatures.length : null, tab: "behaviour" },
+    { key: "signatures", label: "Behaviour signatures", value: mr.dynamic ? listedSignatures(mr.dynamic.sandbox_signatures).length : null, tab: "behaviour" },
     { key: "techniques", label: "ATT&CK techniques", value: hasTechniques ? techniqueIds(mr).length : null, tab: "behaviour" },
     { key: "iocs", label: "Indicators", value: mr.consolidated_iocs ? mr.consolidated_iocs.length : null, tab: "indicators" },
     { key: "network", label: "Published network indicators", value: publishedNetworkIndicators(mr), tab: "network" },
@@ -543,7 +544,7 @@ export function findingRows(mr: MalwareReport | null | undefined): FindingRow[] 
   if (!mr) return [];
   const scale = runSignatureScale(mr.run_summary);
   const rows: FindingRow[] = [];
-  (mr.dynamic?.sandbox_signatures ?? []).forEach((s, i) => {
+  listedSignatures(mr.dynamic?.sandbox_signatures).forEach((s, i) => {
     rows.push({
       id: `sig-${i}`,
       severity: signatureScore(s.severity, scale).rung,

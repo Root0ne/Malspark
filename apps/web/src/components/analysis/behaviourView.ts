@@ -17,7 +17,8 @@
  * sandbox, a family or a technique by name.
  */
 
-import type { MalwareReport, ProcessNode, SandboxSignature, SeverityRating } from "@/types/malware-report";
+import type { MalwareReport, ObservedIn, ProcessNode, SandboxSignature, SeverityRating } from "@/types/malware-report";
+import { FIRST_DETONATION } from "@/lib/detonationMarks";
 import { SEVERITY_LADDER, signatureScore, type SignatureScale } from "@/lib/severity";
 import { parseTechniques } from "./capabilityHeatmap";
 
@@ -78,6 +79,54 @@ export function viewKeeps(
   if (view === "all") return true;
   const tactic = VIEW_TACTIC[view];
   return techniqueIds.some((id) => techniqueUnder(id, tactic, tactics));
+}
+
+/** A signature row by everything it states but the detonations that observed it and its side. */
+function rowKey(signature: SandboxSignature): string {
+  const rest = Object.entries(signature).filter(([field]) => field !== "observed_in" && field !== "sample_process_tree");
+  return JSON.stringify(rest.sort(([a], [b]) => (a < b ? -1 : 1)));
+}
+
+/** One row for the hits of one signature: every detonation of them, and the side they state together. */
+function oneRow(hits: readonly SandboxSignature[]): SandboxSignature {
+  const marks = new Map<string, ObservedIn>();
+  for (const hit of hits) {
+    for (const mark of hit.observed_in?.length ? hit.observed_in : [{ detonation: FIRST_DETONATION }]) {
+      if (!marks.has(mark.detonation)) marks.set(mark.detonation, mark);
+    }
+  }
+  const row = { ...hits[0] };
+  delete row.observed_in;
+  delete row.sample_process_tree;
+  if ([...marks.keys()].some((name) => name !== FIRST_DETONATION)) {
+    const ordinal = (mark: ObservedIn) => Number(mark.detonation.slice(1)) || 0;
+    row.observed_in = [...marks.values()].sort((a, b) => ordinal(a) - ordinal(b));
+  }
+  if (hits.some((hit) => hit.sample_process_tree === true)) row.sample_process_tree = true;
+  else if (hits.every((hit) => hit.sample_process_tree === false)) row.sample_process_tree = false;
+  return row;
+}
+
+/**
+ * The report's sandbox signatures as the console lists and counts them.
+ *
+ * The report stores a signature once per side of the sample's process tree
+ * its hits state, because a technique's mark says each detonation's own. Rows
+ * that differ in nothing else but the detonations that observed them are one
+ * here, as they are in the report's own table, so the tab, the tiles, the
+ * findings and the list never count a signature otherwise than the report
+ * does. The one row says "in the tree" where any hit is, "outside" only where
+ * each is (`dedupe.side_of_hits`).
+ */
+export function listedSignatures(signatures: readonly SandboxSignature[] | null | undefined): SandboxSignature[] {
+  const hits = new Map<string, SandboxSignature[]>();
+  for (const s of signatures ?? []) {
+    const key = rowKey(s);
+    const same = hits.get(key);
+    if (same) same.push(s);
+    else hits.set(key, [s]);
+  }
+  return [...hits.values()].map((same) => (same.length === 1 ? same[0] : oneRow(same)));
 }
 
 export interface SignatureRow {

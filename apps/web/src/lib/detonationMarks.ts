@@ -33,7 +33,7 @@ export const LAUNCH_TEXT_CHARS = 200;
 const CUT_MARK = "…";
 
 /** The job's own detonation, as a mark names it (`ledger_projection.FIRST_DETONATION`). */
-const FIRST_DETONATION = "d1";
+export const FIRST_DETONATION = "d1";
 
 /** A further detonation's name in the one form the report reads (`sandbox_sections.QUALIFIER_RE`). */
 const LATER_DETONATION_RE = /^d(?:[2-9]|[1-9]\p{Nd}{1,2})$/iu;
