@@ -250,9 +250,11 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   the publish rule's `no:` and the IOC table's context name them. A flow row
   an earlier run stored as disputed between the flag and the file
   (`lineage_disputed`) is read by the same rule: the sample's where the file
-  named its process, outside the tree where the flag alone did; a stored
-  process row's `marked` is read only where the platform's launch record gave
-  it. Where the task's signatures record a process of the tree acting on
+  named its process, outside the tree where the flag alone did. A stored
+  process's `marked` is read as `sample_process_tree: true` in a detonation the
+  run's upload record says the platform started from its launcher
+  (`launch_launcher`), where the launch record gave it, and is not read in any
+  other. Where the task's signatures record a process of the tree acting on
   that outside process (an indicator with a source in the tree and that process
   as its target: a write into its memory, a thread created in it), the row
   states it (`acted_on_by`: the process and the signature's name) and the

@@ -438,10 +438,73 @@ class ProcessNode(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def _without_the_sandbox_s_flag(cls, value: Any) -> Any:
-        """A node stored with ``marked``, read without it: it may hold the sandbox's own flag."""
+        """A node stored with ``marked``, read without it: it may hold the sandbox's own flag.
+
+        A report that states which of its detonations the platform launched
+        reads the ones those trees hold first (:func:`_launch_marks_read`).
+        """
         if isinstance(value, dict) and "marked" in value:
             return {key: held for key, held in value.items() if key != "marked"}
         return value
+
+
+def _launch_marks_read(report: dict[str, Any]) -> dict[str, Any]:
+    """A stored report whose launched detonations' ``marked`` processes state their place.
+
+    In a detonation the platform started from a launcher of its own (an
+    upload record of the run holds the launcher's record), a process row was
+    marked by that record alone, never by the sandbox's flag: ``marked`` there
+    is ``sample_process_tree: true``, whatever name the member was given. The
+    job's own detonation's tree is ``process_tree``, a further one's its entry
+    of ``detonation_trees``. The report itself is left as it came.
+    """
+    dynamic = report.get("dynamic")
+    if not isinstance(dynamic, dict):
+        return report
+    from malspark.reporting.ledger_projection import FIRST_DETONATION
+    from malspark.reporting.platform_names import uploads_of
+
+    launched = {
+        str(upload.get("detonation") or "") or FIRST_DETONATION
+        for upload in uploads_of(report.get("run_summary"))
+        if isinstance(upload.get("launch_launcher"), dict)
+    }
+    if not launched:
+        return report
+    read = dict(dynamic)
+    if FIRST_DETONATION in launched:
+        read["process_tree"] = _marks_stated(dynamic.get("process_tree"))
+    trees = dynamic.get("detonation_trees")
+    if isinstance(trees, dict):
+        read["detonation_trees"] = {
+            name: _marks_stated(nodes) if name in launched else nodes
+            for name, nodes in trees.items()
+        }
+    return {**report, "dynamic": read}
+
+
+def _marks_stated(nodes: Any) -> Any:
+    """A stored tree's nodes, each ``marked`` one stating it is in the sample's tree."""
+    if not isinstance(nodes, list):
+        return nodes
+    out: list[Any] = []
+    # (a stored node's list, the list its reading is written to)
+    pending: list[tuple[list[Any], list[Any]]] = [(nodes, out)]
+    while pending:
+        held, into = pending.pop()
+        for node in held:
+            if not isinstance(node, dict):
+                into.append(node)
+                continue
+            node = dict(node)
+            if node.pop("marked", None) is True:
+                node.setdefault("sample_process_tree", True)
+            if isinstance(node.get("children"), list):
+                children: list[Any] = []
+                pending.append((node["children"], children))
+                node["children"] = children
+            into.append(node)
+    return out
 
 
 class RegistryMod(BaseModel):
@@ -2463,6 +2526,12 @@ class MalwareReport(BaseModel):
     """
 
     model_config = _PERMISSIVE_CONFIG
+
+    @model_validator(mode="before")
+    @classmethod
+    def _launched_processes_state_their_place(cls, value: Any) -> Any:
+        """A stored report's launched processes, read by the launch (:func:`_launch_marks_read`)."""
+        return _launch_marks_read(value) if isinstance(value, dict) else value
 
     schema_version: Literal["1.0"] = "1.0"
     generated_at: datetime = Field(default_factory=get_utcnow)

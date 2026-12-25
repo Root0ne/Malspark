@@ -228,3 +228,69 @@ class TestTheProjectionKeepsEachDetonationSProcessesApart:
         said = sandbox_host_kwargs(report, "hash", FIRST_DIGEST)
         assert "no process list of detonation d2" in said["unattributed"]
         assert said["kept_by"] == ""
+
+
+class TestAStoredReportOfALaunchedDetonation:
+    """A stored process's ``marked`` is read where the platform's launch record gave it."""
+
+    MEMBER = "C:\\Temp\\member.exe"
+
+    def _stored(self, *launched: str) -> MalwareReport:
+        """A report as an earlier run stored it: the member runs under another name."""
+        member = {"pid": 12, "ppid": 10, "name": self.MEMBER, "task": "t1", "marked": True}
+        child = {"pid": 13, "ppid": 12, "name": "cmd.exe", "task": "t1", "marked": True}
+        launcher = {"pid": 10, "name": HOST_IMAGE, "task": "t1"}
+        shell = {"pid": 20, "name": "C:\\Windows\\explorer.exe", "task": "t1"}
+        tree = [{**launcher, "children": [{**member, "children": [child]}]}, shell]
+        document = _report(_write(SECOND_DIGEST, "13", D2)).model_dump(mode="json")
+        document["dynamic"]["process_tree"] = tree
+        document["dynamic"]["detonation_trees"] = {"d2": tree}
+        document["run_summary"] = {
+            "disclosure": {
+                "uploads": [
+                    {
+                        **({} if name == "d1" else {"detonation": name}),
+                        "launch_launcher": {"sample_member": "member.exe"},
+                    }
+                    for name in launched
+                ]
+            }
+        }
+        return MalwareReport.model_validate(document)
+
+    @staticmethod
+    def _places(nodes: list[ProcessNode]) -> dict[int, bool | None]:
+        out: dict[int, bool | None] = {}
+        for node in nodes:
+            out[node.pid] = node.sample_process_tree
+            out |= TestAStoredReportOfALaunchedDetonation._places(node.children)
+        return out
+
+    def test_the_member_s_child_made_the_record(self) -> None:
+        said = sandbox_host_kwargs(self._stored("d2"), "hash", SECOND_DIGEST)
+        assert "unattributed" not in said
+        assert said["kept_by"] == "the judge's indicator"
+
+    @pytest.mark.parametrize("launched", [("d2",), ("d1",), ("d1", "d2"), ()])
+    def test_only_the_launched_detonation_s_marks_are_read(self, launched: tuple[str, ...]) -> None:
+        dynamic = self._stored(*launched).dynamic
+        assert dynamic is not None
+        read = {10: None, 12: True, 13: True, 20: None}
+        unread = dict.fromkeys(read)
+        assert self._places(dynamic.process_tree) == (read if "d1" in launched else unread)
+        assert self._places(dynamic.detonation_trees["d2"]) == (
+            read if "d2" in launched else unread
+        )
+
+    def test_the_launcher_s_and_the_desktop_s_records_are_still_outside(self) -> None:
+        report = self._stored("d2")
+        assert report.dynamic is not None
+        for pid in ("10", "20"):
+            report.dynamic.file_operations = [_write(SECOND_DIGEST, pid, D2)]
+            said = sandbox_host_kwargs(report, "hash", SECOND_DIGEST)
+            assert "outside the sample's process tree" in said["unattributed"]
+
+    def test_a_stored_document_is_left_as_it_came_and_reads_the_same_again(self) -> None:
+        once = self._stored("d1", "d2")
+        document = once.model_dump(mode="json")
+        assert MalwareReport.model_validate(document).model_dump(mode="json") == document
