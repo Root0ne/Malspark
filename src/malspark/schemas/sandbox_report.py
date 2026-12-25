@@ -2267,6 +2267,18 @@ def dumped_from_memory(row: Mapping[str, Any]) -> bool:
     return row.get("operation") == MEMORY_DUMP or is_memory_region(row, None)
 
 
+def dropped_words(files: int, regions: int, launcher: int) -> str:
+    """How a line counts the dropped files' list: files, memory regions, the launcher's rows.
+
+    The rows of the platform's launcher are of either kind and never the
+    run's own, so they are counted apart as what the list holds more.
+    """
+    words = f"{files} files"
+    if regions:
+        words += f" and {regions} memory regions"
+    return f"{words}, and {launcher} more of the platform's launcher" if launcher else words
+
+
 def side_of_processes(trees: ProcessTrees, pids: Iterable[str], task: str = "") -> bool | None:
     """Whether a record's processes are the sample's (:data:`SAMPLE_TREE_KEY`), ``None``: not said.
 

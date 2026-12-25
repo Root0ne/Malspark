@@ -1461,6 +1461,7 @@ def sandbox_dropped_files(
         **meta,
     }
     if platform:
+        answer["platform_files_total"] = len(platform)
         answer["platform_files"] = [
             {
                 "name": entry.get("name") or entry.get("filepath") or "",

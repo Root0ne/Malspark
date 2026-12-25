@@ -200,7 +200,12 @@ from malspark.schemas.evidence import (
 )
 from malspark.schemas.sandbox_document import LINEAGE_KEY
 from malspark.schemas.sandbox_document import place as report_place
-from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY, dumped_from_memory, staged_words
+from malspark.schemas.sandbox_report import (
+    SAMPLE_TREE_KEY,
+    dropped_words,
+    dumped_from_memory,
+    staged_words,
+)
 from malspark.tools import (
     artefact_index,
     crypto_constants,
@@ -5245,9 +5250,10 @@ def _sandbox_dropped(data: dict[str, Any]) -> str:
     if not isinstance(regions, int):
         # An answer that states no count is counted by the rows it lists.
         regions = sum(isinstance(row, dict) and dumped_from_memory(row) for row in rows)
-    if not regions or not isinstance(total, int):
+    if not isinstance(total, int):
         return f"{total} files"
-    return f"{total - regions} files and {regions} memory regions"
+    launcher = data.get("platform_files_total", len(data.get("platform_files") or []))
+    return dropped_words(total - regions, regions, launcher)
 
 
 def _sandbox_channels(data: dict[str, Any]) -> str:
@@ -5283,6 +5289,11 @@ def _sandbox_sections(data: dict[str, Any]) -> str:
         elif name == "processes":
             forms = sandbox_sections.process_id_forms(row)
             parts.append(f"{named} {count} ({_names(forms)})" if forms else f"{named} {count}")
+        elif launcher := row.get("platform_files"):
+            regions = row.get("memory_regions") or 0
+            words = dropped_words(count - launcher - regions, regions, launcher)
+            ids = f"{prefix}:1" if count == 1 else f"{prefix}:1 to {prefix}:{count}"
+            parts.append(f"{named} {count} ({ids}): {words}")
         elif count == 1:
             parts.append(f"{named} 1 ({prefix}:1)")
         else:
