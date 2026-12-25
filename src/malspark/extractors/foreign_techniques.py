@@ -12,10 +12,10 @@ Nothing is guessed: a process the listing does not settle or does not list is
 not outside, and neither is any process of a task whose listing names no
 process of the sample. A signature's own row states the side of every process
 its indicators name, read from the whole report; an answer lists of those
-indicators only what its room holds, so where it lists none of a signature's,
-the row's statement is what places its processes. That statement alone is no
-reading of a technique beside a signature that states no side and has
-indicators left out: one of them may name a process that is not settled.
+indicators only what its room holds, so where it lists none of a tagged
+signature's, the row's statement is what places its processes. That statement
+alone is no reading of a technique beside a signature that states no side and
+has indicators left out: one of them may name a process that is not settled.
 """
 
 from __future__ import annotations
@@ -69,6 +69,7 @@ ACTED_ON_BY_THE_TREE = (
     "; a row of {signature} in {entry} names {by}, in the sample's process tree, as acting on {on}"
 )
 MORE_ACTS = "; and {more} more such {acts}"
+MORE_PERHAPS = "; and {more} more {acts} on a process that may be one of those"
 # A signature's processes where its own row states their side and no answer lists
 # one: all of them outside the tree, or one of them in it.
 PROCESSES_OF = "{which} process of {signature}{detonation}"
@@ -428,11 +429,12 @@ def _acts_said(
     What ``acted_on`` holds of a process is said after each act on it.
     """
     said: list[str] = []
-    count = 0
+    left = {"": 0, PERHAPS_ONE: 0}
     for on, more_of_it in acted_on.items():
         held = acts.get(on, {})
-        count += len(held)
-        for (name, by), entry in islice(held.items(), _SHOWN - len(said)):
+        shown = min(len(held), _SHOWN - len(said))
+        left[more_of_it] += len(held) - shown
+        for (name, by), entry in islice(held.items(), shown):
             said.append(
                 ACTED_ON_BY_THE_TREE.format(
                     signature=_signature_said(name),
@@ -442,9 +444,9 @@ def _acts_said(
                 )
                 + more_of_it
             )
-    more = count - len(said)
-    if more:
-        said.append(MORE_ACTS.format(more=more, acts="act" if more == 1 else "acts"))
+    for form, more in zip((MORE_ACTS, MORE_PERHAPS), left.values(), strict=True):
+        if more:
+            said.append(form.format(more=more, acts="act" if more == 1 else "acts"))
     return "".join(said)
 
 
@@ -542,8 +544,10 @@ def foreign_techniques(
     tagged with it, and the two are never pooled. A statement whose words hold
     a negation may speak of something else than the act, so where only such
     statements place a process, each of them outside the tree, a tagged row
-    that names one of the tree is read instead. ``roots`` is the run's
-    ``RunRoots``. Linear in the ledger and the statements.
+    that names one of the tree is read instead. A statement places only a
+    process that an answer lists: one that names a signature whose own row
+    alone states a side is read by the tagged rows, like one that places none.
+    ``roots`` is the run's ``RunRoots``. Linear in the ledger and the statements.
     """
     from malspark.pipeline.validation import technique_absence_sources, technique_sources
 
@@ -591,14 +595,14 @@ def foreign_techniques(
             )
         own = _of_the_tree(tags, rows, processes)
         if (
-            behind.placed
+            behind.actors
             or alone.unsettled
             or any(processes.side(actor) != OUTSIDE_THE_TREE for actor in alone.actors)
             or not own
         ):
             behind.join(alone)
         read = READ_FROM_STATEMENTS
-        if not behind.placed and not behind.unsettled:
+        if not behind.actors and not behind.unsettled:
             tags.untold = tags.untold or behind.untold
             behind, read, own = tags, READ_FROM_TAGS, {}
         if (
