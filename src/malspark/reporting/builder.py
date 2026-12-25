@@ -1057,8 +1057,8 @@ def _build_consolidated_iocs(
         )
         if not judge_s and not publishes(answer):
             return answer
-        # No second source makes a value the sample's whose every record names
-        # another process: it is asked as the export asks the judge's.
+        # A value signatures' indicators alone hold, each of another process, and
+        # no second source records is asked as the export asks the judge's.
         whose = only_indicators_kwargs(report, kind, value)
         if not whose:
             return answer

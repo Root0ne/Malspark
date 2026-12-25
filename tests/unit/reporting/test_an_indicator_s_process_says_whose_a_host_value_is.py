@@ -8,6 +8,8 @@ judge is told of it. One record of a process of the tree lifts the refusal, and
 is never read as the statement that the tree wrote the value: an indicator is as
 often of a file opened as of one written. A value is read by its form, never by
 the sandbox's words, and each record is placed in its own detonation and task.
+Such a record takes nothing from a value the code passes to a call, or one a
+second source of the run records.
 
 Every value is synthetic.
 """
@@ -21,6 +23,7 @@ import pytest
 
 from malspark.providers.sandbox_tools import sandbox_signatures
 from malspark.reporting.builder import build_consolidated_iocs
+from malspark.reporting.call_bindings import BoundValue
 from malspark.reporting.detection_signatures import build_detection_rules
 from malspark.reporting.indicator_records import host_value_in
 from malspark.reporting.ledger_projection import dynamic_from_ledger
@@ -35,6 +38,7 @@ from malspark.reporting.models import (
     ProcessNode,
     RegistryMod,
     SampleIdentity,
+    SecondSourceRead,
     StaticAnalysis,
     StringIOC,
     TechnicalAnalysis,
@@ -53,7 +57,8 @@ from malspark.reporting.renderers.stix_renderer import (
 )
 from malspark.reporting.stated_host_values import identifier_answers
 from malspark.schemas.evidence import LedgerEntry, build_entry
-from tests.linear_cost import assert_scales, assert_scales_grown
+from malspark.schemas.sandbox_report import sample_process_trees
+from tests.linear_cost import assert_scales, assert_scales_grown, assert_under
 
 SAMPLE = "sample.exe"
 KEY = "HKEY_CURRENT_USER\\Software\\ExampleVendor7731\\Components"
@@ -61,7 +66,8 @@ AS_RECORDED = "\\REGISTRY\\USER\\S-1-5-21-1-2-3-1000\\Software\\ExampleVendor773
 FILE = "C:\\ProgramData\\ExampleVendor7731\\state.dat"
 OUTSIDE = (
     "the publish rule matched process id 40 of task t1 to a listed process outside the "
-    "sample's process tree"
+    "sample's process tree; a signature names it with that process, which does not say that the "
+    "process wrote it"
 )
 SHELL, OWN, DISPUTED, UNLISTED = "40", "11", "50", "77"
 
@@ -197,21 +203,96 @@ class TestAValueAnotherProcessMadeIsRefused:
         refused = _report(_record(AS_RECORDED, SHELL), _record(FILE, SHELL, "path"), stated=stated)
         assert _carried(refused) == [False] * 4
 
-    def test_a_string_of_the_file_with_a_second_source_is_refused_too(self) -> None:
-        def _row(*records: IndicatorRecord) -> str:
-            report = _report(
-                *records,
-                static=StaticAnalysis(interesting_strings=[StringIOC(value=FILE, kind="path")]),
-                dyn={
-                    "notable_apis": [
-                        {"api": "WriteFile", "process": "child.exe", "arguments": FILE}
-                    ]
-                },
-            )
-            return next(str(row.published) for row in report.consolidated_iocs if row.value == FILE)
+    def test_the_judge_s_string_row_is_asked_as_the_export_asks_it(self) -> None:
+        report = _report(
+            _record(FILE, SHELL, "path"),
+            static=StaticAnalysis(interesting_strings=[StringIOC(value=FILE, kind="path")]),
+            judge_indicators=[JudgeIndicator(kind="path", value=FILE)],
+        )
+        row = next(row for row in report.consolidated_iocs if row.value == FILE)
 
-        assert publishes(_row())
-        assert _row(_record(FILE, SHELL, "path")) == f"no: {OUTSIDE}"
+        assert str(row.published).startswith(f"no: {OUTSIDE}")
+        said = judge_value_answer(report, "path", FILE, corroborating_values(report))
+        assert str(row.published) == str(said)
+
+
+class TestAnotherWayTheRunHoldsItStands:
+    """An indicator of another process takes nothing from what else holds the value."""
+
+    ARGUMENTS = {"api": "WriteFile", "arguments": FILE}
+
+    def _answers(self, *records: IndicatorRecord, **over: Any) -> list[str]:
+        report = _report(
+            *records,
+            stated=[("file path", FILE)],
+            static=StaticAnalysis(interesting_strings=[StringIOC(value=FILE, kind="path")]),
+            **over,
+        )
+        rows = [str(row.published) for row in report.consolidated_iocs if row.value == FILE]
+        judge_s = [
+            str(judge_value_answer(report, "path", named, corroborating_values(report)))
+            for named in (FILE, "state.dat")
+        ]
+        return [*rows, _answer(report), *judge_s]
+
+    def test_a_call_of_the_tree_s(self) -> None:
+        opened = _record(FILE, SHELL, "path")
+        own = {"notable_apis": [{**self.ARGUMENTS, "process": "child.exe"}]}
+        other = {"notable_apis": [{**self.ARGUMENTS, "process": "shell.exe"}]}
+
+        said = self._answers(opened, dyn=own)
+        assert len(said) >= 4
+        assert all(publishes(one) for one in said)
+        assert not any(publishes(one) for one in self._answers(opened, dyn=other))
+
+    def test_a_binding_of_the_code_s(self) -> None:
+        bound = BoundValue(
+            kind="path",
+            value=FILE,
+            role="file",
+            entry="ev_0002",
+            api="CreateFileW",
+            call_at="0x401000",
+            argument=1,
+            imported_as="CreateFileW",
+        )
+
+        said = self._answers(_record(FILE, SHELL, "path"), bound_values=[bound])
+
+        assert all(publishes(one) for one in said[:-1])
+
+    def test_a_cited_entry(self) -> None:
+        report = _report(_record(FILE, SHELL, "path"), stated=[("file path", FILE)])
+        assert not publishes(_answer(report))
+
+        report.second_source_reads = [
+            SecondSourceRead(
+                entry="ev_0002", tool="a", standing="observes", cited=True, holds=[FILE.lower()]
+            )
+        ]
+
+        assert publishes(_answer(report))
+
+    def test_the_judge_is_told_of_no_refusal_the_rule_does_not_make(self) -> None:
+        def _told(process: str, cited: tuple[str, ...]) -> str:
+            dynamic = _report(_record(FILE, SHELL, "path")).dynamic
+            entry = _entry([_indicator(FILE, process, description="File created")])
+            ask = sandbox_facts_for_the_judge(
+                None, dynamic, sample={"file_name": SAMPLE}, ledger=[entry], cited=cited
+            )
+            return str(ask("path", FILE))
+
+        assert _told(OWN, ("ev_0001",)) == ""
+        assert _told(OWN, ()) == OUTSIDE
+        assert _told(SHELL, ("ev_0001",)) == OUTSIDE
+
+    def test_a_write_another_process_made_is_refused_as_it_was(self) -> None:
+        write = {"operation": "write", "path": FILE, "pids": ["40"], "task": "t1"}
+        own = [{**self.ARGUMENTS, "process": "child.exe"}]
+
+        said = self._answers(dyn={"file_operations": [write], "notable_apis": own})
+
+        assert not publishes(said[-2])
 
 
 class TestTheJudgeIsToldOfIt:
@@ -307,6 +388,43 @@ class TestARecordTheListingDoesNotPlaceRefusesNothing:
         )
 
         assert publishes(_answer(report))
+
+    @pytest.mark.parametrize("task", ["t2", ""])
+    def test_a_listing_of_its_own_task_that_names_none(self, task: str) -> None:
+        stated = [("registry key", KEY)]
+        second = ProcessNode(pid=90, name="shell.exe", task="t2")
+        record = _record(AS_RECORDED, "90", task=task)
+
+        alone = _report(record, stated=stated, dyn={"process_tree": [*_tree(), second]})
+        assert publishes(_answer(alone))
+
+        own = ProcessNode(pid=91, name=SAMPLE, task="t2", marked=True)
+        named = _report(record, stated=stated, dyn={"process_tree": [*_tree(), second, own]})
+        assert "to a listed process outside the sample's" in _answer(named)
+
+    def test_a_value_and_a_process_are_placed_by_one_rule(self) -> None:
+        two = [
+            ProcessNode(pid=60, name=SAMPLE, task="t1", marked=True),
+            ProcessNode(pid=60, name="other.exe", task="t1"),
+            ProcessNode(pid=90, name="shell.exe", task="t2"),
+        ]
+        dyn = {"process_tree": [*_tree(), *two]}
+        trees = sample_process_trees(dyn["process_tree"], SAMPLE)
+        asked = {(SHELL, "t1"): True, (UNLISTED, "t1"): False, ("60", "t1"): False}
+        asked |= {("90", "t2"): False, (OWN, "t1"): False}
+
+        for (process, task), foreign in asked.items():
+            record = _record(AS_RECORDED, process, task=task)
+            said = _answer(_report(record, stated=[("registry key", KEY)], dyn=dyn))
+            assert trees.is_foreign(process, task) is foreign
+            assert publishes(said) is not foreign
+
+    def test_a_sample_listed_without_a_pid_is_named(self) -> None:
+        listing = [ProcessNode(pid=0, name=SAMPLE, task="t1"), *_tree()[1:2]]
+        stated = [("registry key", KEY)]
+        report = _report(_record(AS_RECORDED, SHELL), stated=stated, dyn={"process_tree": listing})
+
+        assert _answer(report) == f"no: {OUTSIDE}"
 
     def test_an_id_that_is_another_process_s_guest_pid_is_read_by_its_own(self) -> None:
         tree = _tree()
@@ -464,5 +582,7 @@ class TestTheCostIsLinear:
 
     @pytest.mark.parametrize("unit", [" = ", "C:\\", "\\", " /", "a ", "\\??\\C:\\", "HKLM\\"])
     def test_of_reading_a_form(self, unit: str) -> None:
-        assert_scales_grown(lambda size: f"C:\\{unit * size}x", 40_000, host_value_in)
-        assert_scales_grown(lambda size: f"HKLM\\{unit * size}x", 40_000, host_value_in)
+        assert_scales_grown(lambda size: f"C:\\{unit * size}x", 100_000, host_value_in)
+        # A key's form is read so fast that a ratio measures the memory it is copied through.
+        key = f"HKLM\\{unit * 1_000_000}x"
+        assert_under(lambda: host_value_in(key), 0.5)

@@ -3727,9 +3727,13 @@ def sandbox_facts_for_the_judge(
                 if not _host_value_could_publish(kind, value):
                     return ""
                 why = _host_fact(host_index, kind, value)
+                if why and _by_indicators_alone(facts, kind, value):
+                    # Not refused where a record that counts holds the value.
+                    said = _mentioned_in_the_run(facts, entries, claimed, kind, value)
+                    return "" if said is None else why
                 if why is not None:
                     return why
-                return _mentioned_in_the_run(facts, entries, claimed, kind, value)
+                return _mentioned_in_the_run(facts, entries, claimed, kind, value) or ""
             finally:
                 _READING.reset(token)
         except Exception as exc:  # noqa: BLE001 — a fact not read asks nothing
@@ -4355,7 +4359,7 @@ def _not_the_sample_s(record: Any, trees: ProcessTrees, did: str, unlisted: str 
 
 def _names_the_sample(trees: ProcessTrees) -> bool:
     """Whether a listing names any process of the sample, or one that may be its."""
-    return any(tree.pids or tree.unsettled or tree.disputed for tree in trees.by_task.values())
+    return any(tree.names or tree.pids or tree.unsettled for tree in trees.by_task.values())
 
 
 def _host_findings(records: list[Any], trees: ProcessTrees, unlisted: str = "") -> list[str]:
@@ -4519,7 +4523,8 @@ class _Placer:
         The process is one the report's list holds under its own id, so a number
         that is also another process's guest pid is read by the process's own
         guest pid. A process the listing does not hold, or does not settle, is
-        placed nowhere, and nothing is outside a tree the listing does not name.
+        placed nowhere, and nothing is outside a tree the listing of its own task
+        does not name.
         """
         number, guest, task = (
             str(_field(record, name) or "") for name in ("process_id", "guest_pid", "task")
@@ -4533,7 +4538,6 @@ class _Placer:
         from malspark.schemas.sandbox_report import (
             WRITER_DISPUTED,
             WRITER_IN_TREE,
-            WRITER_OUTSIDE,
             WRITER_UNSETTLED,
         )
 
@@ -4543,14 +4547,14 @@ class _Placer:
         if place == WRITER_UNSETTLED and guest:
             record = {"pid": guest, "task": task}
             place = trees.place(guest, task or None)
+        named = guest if "pid" in record else number
         if place == WRITER_IN_TREE:
             return ""
-        if place == WRITER_DISPUTED and self._runs_the_file(
-            mark, guest if "pid" in record else number, task
-        ):
+        if place == WRITER_DISPUTED and self._runs_the_file(mark, named, task):
             return ""
-        if place == WRITER_DISPUTED or (place == WRITER_OUTSIDE and _names_the_sample(trees)):
-            return self.why(record, mark, "named")
+        if place == WRITER_DISPUTED or trees.is_foreign(named, task or None):
+            why = self.why(record, mark, "named")
+            return f"{why}; {_NAMED_BY_A_SIGNATURE}" if why else why
         return None
 
     def _runs_the_file(self, mark: str, number: str, task: str) -> bool:
@@ -4661,6 +4665,13 @@ def _last_component(path: Any) -> str:
 # The kind a sandbox's path is also looked up under by its last component, for
 # a judge's indicator that names a file by its name alone.
 _FILE_NAME = "file name"
+
+
+# What an indicator's refusal says of its record: it is as often of a value
+# opened as of one written.
+_NAMED_BY_A_SIGNATURE = (
+    "a signature names it with that process, which does not say that the process wrote it"
+)
 
 
 class _HostRecords(NamedTuple):
@@ -4862,7 +4873,8 @@ def sandbox_host_kwargs(
     (:func:`_the_judge_s_keep`). The sandbox's own record of the value is never
     its second source. ``by_name`` asks a file named by its name alone, as a
     judge's indicator may, of every recorded file of that name
-    (:func:`_host_fact`).
+    (:func:`_host_fact`). A value signatures' indicators alone refuse is not
+    refused where the run holds it by another way (:func:`_held_another_way`).
     """
     if kind not in HOST_KINDS:
         return {}
@@ -4871,6 +4883,8 @@ def sandbox_host_kwargs(
     index = _sandbox_host_index(report)
     why = _host_fact(index, kind, value) if by_name else index.get((kind, key))
     if why is None:
+        return {}
+    if _by_indicators_alone(report, kind, value) and _held_another_way(report, kind, value):
         return {}
     kept = kept_kwargs(report, kind, key)
     its_key = ""
@@ -4890,6 +4904,28 @@ def sandbox_host_kwargs(
             return {**said, "kept_by": "", "untold": why}
     what = "its key" if its_key else "it"
     return _the_judge_s_keep(report, kind, key, said, what=what, its_key=its_key)
+
+
+def _by_indicators_alone(report: Any, kind: str, value: str) -> bool:
+    """Whether the records of signatures' indicators alone refuse a value, as
+    :func:`_host_fact` finds its record."""
+    records = _host_records(report)
+    key = (kind, _value_key(kind, value))
+    if key not in records.why and kind == "path":
+        key = (_FILE_NAME, value.strip().lower())
+    return key in records.only_indicators
+
+
+def _held_another_way(report: Any, kind: str, value: str) -> bool:
+    """Whether the code passes a value to a call, or a second source of the run records it.
+
+    An indicator of another process says that the process met the value, not
+    that it made it, so it takes nothing from either.
+    """
+    if bound_kwargs(report, kind, value):
+        return True
+    record: SecondSources = _memo(report, "record", lambda: _corroborating_values(report))
+    return bool(second_source(value, record, path=kind == "path"))
 
 
 def writes_of_the_sample_s_tree(report: Any, kind: str, value: str) -> bool:
@@ -8544,10 +8580,10 @@ def mentioned_kwargs(report: Any, kind: str, value: str, corroborating: Any) -> 
 
 def _mentioned_in_the_run(
     report: Any, entries: Sequence[Any], cited: Collection[str], kind: str, value: str
-) -> str:
+) -> str | None:
     """:func:`_only_mentioned` read before the report exists, from the run's own entries.
 
-    ``""`` where a record that counts holds the value: it needs no keep against
+    ``None`` where a record that counts holds the value: it needs no keep against
     a fact. An entry counts as it does once the report is built, where its kind
     does and a claim cites it (``cited``); one no claim cites is named with
     that, and the value is asked about.
@@ -8561,7 +8597,7 @@ def _mentioned_in_the_run(
         return ""
     record: SecondSources = _memo(report, "record", lambda: _corroborating_values(report))
     if second_source(text, record, path=path):
-        return ""
+        return None
     holds_it = whole_path_in if path else whole_value_in
     spellings = hive_spellings(text)
     low = frozenset({text.lower()})
@@ -8587,7 +8623,7 @@ def _mentioned_in_the_run(
             if _echoed(entry):
                 continue
             if entry_id in cited:
-                return ""
+                return None
             reads.append((entry_id, tool, standing, False, low))
             continue
         found = [why for why, held in left.items() if _held(held)]

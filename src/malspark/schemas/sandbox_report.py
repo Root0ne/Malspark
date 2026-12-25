@@ -1269,6 +1269,17 @@ class ProcessTrees:
             return WRITER_UNSETTLED
         return WRITER_IN_TREE if key.id in tree.pids else WRITER_OUTSIDE
 
+    def is_foreign(self, pid: Any, task: str | None = None) -> bool:
+        """Whether ``pid`` is ``WRITER_OUTSIDE`` a tree that names a process of the sample.
+
+        A task whose listing names none of the sample's places nothing outside it.
+        """
+        if self.place(pid, task) != WRITER_OUTSIDE:
+            return False
+        (key,) = self.identities.keys(pid, task)
+        tree = self.by_task[key.task]
+        return bool(tree.names or tree.pids or tree.unsettled)
+
     def disputed(self, pid: Any, task: str | None = None) -> str:
         """The process ``pid`` names where :meth:`place` finds it ``WRITER_DISPUTED``.
 
