@@ -147,6 +147,7 @@
         "type": "PE32 executable (GUI) Intel 80386, for MS Windows"
       }
     ],
+    "memory_regions": 0,
     "total": 1
   },
   "sandbox_mutexes": {

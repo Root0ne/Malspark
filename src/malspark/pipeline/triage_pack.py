@@ -201,9 +201,12 @@ from malspark.schemas.evidence import (
 from malspark.schemas.sandbox_document import LINEAGE_KEY
 from malspark.schemas.sandbox_document import place as report_place
 from malspark.schemas.sandbox_report import (
+    MEMORY_REGIONS_KEY,
     SAMPLE_TREE_KEY,
+    dropped_split,
     dropped_words,
     dumped_from_memory,
+    reading_of_run,
     staged_words,
 )
 from malspark.tools import (
@@ -2127,6 +2130,7 @@ class _Pack:
                 listed_formats=listed,
                 room=self.inputs.pack_chars or None,
                 readers=self.readers,
+                normalised_by=self.inputs.sandbox_normalised_by,
             ),
         )
 
@@ -2980,9 +2984,16 @@ def _read_member_names(
 
 
 def _read_dropped(
-    read: _DirectedRead, report: dict[str, Any] | None, deadline: float | None
+    read: _DirectedRead,
+    report: dict[str, Any] | None,
+    deadline: float | None,
+    normalised_by: Sequence[str] | None = None,
 ) -> None:
-    """Every string the sandbox report holds about the files it saw dropped, with its path."""
+    """Every string the sandbox report holds about the files it saw dropped, with its path.
+
+    Every row of the list is read; the list is counted as the dropped-files
+    line counts it (``dropped_split``), by the run's reader ``normalised_by``.
+    """
     if report is None:
         return
     dropped = report_place(report, "dropped_files")
@@ -2995,10 +3006,13 @@ def _read_dropped(
         directed_text.TextItem(text, DROPPED_SOURCE, f"/dropped_files{path}")
         for path, text in directed_text.strings_in(dropped)
     ]
-    read.scanned.append({"source": DROPPED_SOURCE, "files": len(dropped), "texts": len(items)})
+    files, regions, launcher = dropped_split(dropped, reading_of_run(normalised_by))
+    read.scanned.append({"source": DROPPED_SOURCE, "files": files, "texts": len(items)})
     if dropped:
         read.not_read(
-            f"the {len(dropped)} dropped files' bytes",
+            f"the bytes of the dropped-files list ({dropped_words(files, regions, launcher)})"
+            if regions or launcher
+            else f"the {files} dropped files' bytes",
             "the sandbox report holds what its reader kept of them, read here, not the files",
         )
     directed_text.scan_items_into(read.groups, items, deadline)
@@ -3026,6 +3040,7 @@ def directed_text_answer(
     listed_formats: frozenset[str] = frozenset(),
     room: int | None = None,
     readers: SampleReaders | None = None,
+    normalised_by: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """The directed-text pass's answer over everything the pack can hand it, in order.
 
@@ -3052,7 +3067,7 @@ def directed_text_answer(
         ),
         ("recovered texts", lambda: _read_recovered(read, entries, whole_rows, deadline)),
         ("archive member names", lambda: _read_member_names(read, entries, deadline)),
-        (DROPPED_SOURCE, lambda: _read_dropped(read, report, deadline)),
+        (DROPPED_SOURCE, lambda: _read_dropped(read, report, deadline, normalised_by)),
     ]
     partial = ""
     for index, (name, run) in enumerate(steps):
@@ -5246,10 +5261,10 @@ def _sandbox_signatures(data: dict[str, Any]) -> str:
 def _sandbox_dropped(data: dict[str, Any]) -> str:
     rows = data.get("dropped") or data.get("files") or []
     total = data.get("total", len(rows))
-    regions = data.get("memory_regions")
+    regions = data.get(MEMORY_REGIONS_KEY)
     if not isinstance(regions, int):
         # An answer that states no count is counted by the rows it lists.
-        regions = sum(isinstance(row, dict) and dumped_from_memory(row) for row in rows)
+        regions = sum(isinstance(row, dict) and dumped_from_memory(row, data) for row in rows)
     if not isinstance(total, int):
         return f"{total} files"
     launcher = data.get("platform_files_total", len(data.get("platform_files") or []))
@@ -5290,7 +5305,7 @@ def _sandbox_sections(data: dict[str, Any]) -> str:
             forms = sandbox_sections.process_id_forms(row)
             parts.append(f"{named} {count} ({_names(forms)})" if forms else f"{named} {count}")
         elif launcher := row.get("platform_files"):
-            regions = row.get("memory_regions") or 0
+            regions = row.get(MEMORY_REGIONS_KEY) or 0
             words = dropped_words(count - launcher - regions, regions, launcher)
             ids = f"{prefix}:1" if count == 1 else f"{prefix}:1 to {prefix}:{count}"
             parts.append(f"{named} {count} ({ids}): {words}")

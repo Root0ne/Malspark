@@ -55,12 +55,14 @@ from malspark.schemas.sandbox_report import (
     LINEAGE_REASON_KEY,
     LINEAGE_SAMPLE,
     MEMORY_DUMP,
+    MEMORY_REGIONS_KEY,
     PROCESS_TASK_KEY,
     SAMPLE_TREE_KEY,
     STAGED_KEY,
     STAGED_NOTE_KEY,
     ProcessTrees,
     dropped_size,
+    dropped_split,
     is_memory_region,
     process_lineage,
     reading_of_run,
@@ -1490,9 +1492,13 @@ def _memory_dump(entry: dict[str, Any], reading: Any) -> dict[str, Any]:
 
 
 def _regions_counted(dropped: list[Any], reading: Any) -> dict[str, int]:
-    """How many of the whole list's rows are memory regions; ``{}`` where none is."""
-    count = sum(isinstance(row, dict) and is_memory_region(row, reading) for row in dropped)
-    return {"memory_regions": count} if count else {}
+    """How many of the whole list's rows are memory regions, 0 included.
+
+    Stated in every answer: a reader of one that does knows a row without
+    ``operation`` for a file (``sandbox_report.dumped_from_memory``).
+    """
+    _files, regions, _launcher = dropped_split(dropped, reading)
+    return {MEMORY_REGIONS_KEY: regions}
 
 
 def _trees_of(report: dict[str, Any], reading: Any) -> ProcessTrees:

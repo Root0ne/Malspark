@@ -1660,6 +1660,7 @@
         "type": "data"
       }
     ],
+    "memory_regions": 0,
     "total": 4
   },
   "sandbox_mutexes": {

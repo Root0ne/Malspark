@@ -1514,7 +1514,7 @@ def dynamic_from_ledger(ledger: list[LedgerEntry]) -> DynamicBehavior | None:
     # answer (``platform_files``) and are never read here.
     for dropped_entry, data in _payloads(ledger, "sandbox_dropped_files", detonations=True):
         dropped: list[dict[str, Any]] = [
-            {"operation": MEMORY_DUMP if dumped_from_memory(row) else "write", **row}
+            {"operation": MEMORY_DUMP if dumped_from_memory(row, data) else "write", **row}
             for row in data.get("dropped") or []
             if isinstance(row, dict)
         ]

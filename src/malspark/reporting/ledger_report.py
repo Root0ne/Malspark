@@ -1259,7 +1259,7 @@ def _sandbox_dropped(acc: _Sections, entry: LedgerEntry, data: dict[str, Any]) -
     if not isinstance(listed, list) or not listed:
         return
     rows = [row for row in listed if isinstance(row, dict)]
-    regions = [row for row in rows if dumped_from_memory(row)]
+    regions = [row for row in rows if dumped_from_memory(row, data)]
     if len(regions) < len(listed):
         table = acc.get(
             "sandbox_dropped_files",
@@ -1267,7 +1267,7 @@ def _sandbox_dropped(acc: _Sections, entry: LedgerEntry, data: dict[str, Any]) -
             "table",
             columns=["Name", "Path", "Size", "SHA-256"],
         )
-        files = [row for row in rows if not dumped_from_memory(row)]
+        files = [row for row in rows if not dumped_from_memory(row, data)]
         if any(side_words(row) for row in files):
             # Whose each file is, once any file of the run says so.
             acc.add_column(table, DROPPED_PROCESS_COLUMN)

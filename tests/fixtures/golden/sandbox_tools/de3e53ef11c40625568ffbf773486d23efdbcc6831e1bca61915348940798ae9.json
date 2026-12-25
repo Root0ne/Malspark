@@ -1532,6 +1532,7 @@
         "type": "Composite Document File V2 Document, Little Endian, Os: Windows, Version 10.0, MSI Installer, Last Printed: Fri Dec 11 11:47:44 2009, Create Time/Date: Fri Dec 11 11:47:44 2009, Last Saved Time/Date: Fri Sep 18 14:06:51 2020, Security: 0, Code page: 1252, Revision Number: {41D83E77-F9AF-46E8-97CB-1868BC47750F}, Number of Words: 0, Subject: driver_booster_setup, Author: driver_booster_setup, Name of Creating Application: Advanced Installer 18.2 build de2bf547, Template: ;1033, Comments: This installer database contains the logic and data required to install driver_booster_setup., Title: Installation Database, Keywords: Installer, MSI, Database, Number of Pages: 200"
       }
     ],
+    "memory_regions": 0,
     "total": 6
   },
   "sandbox_mutexes": {

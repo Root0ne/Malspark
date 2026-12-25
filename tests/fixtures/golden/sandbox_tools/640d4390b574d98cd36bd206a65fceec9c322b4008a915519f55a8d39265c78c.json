@@ -1530,6 +1530,7 @@
         "type": "ASCII text, with CRLF line terminators"
       }
     ],
+    "memory_regions": 0,
     "total": 15
   },
   "sandbox_mutexes": {

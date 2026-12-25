@@ -240,12 +240,12 @@ region states `operation` `memory dump`, `memory_regions` counts them within
 a file, and its process the writer. The reader declares how its source marks a
 region (`Reading.dropped_region_marks`: a Triage row's `kind` `region`). A row
 of a source that declares nothing is a region only where it states neither a
-path nor a digest and calls itself a region or states a memory address or
-length. The report lists the regions in a table of their own, never under the
+path nor a digest and calls itself a region or states a memory address or a
+region's size. The report lists the regions in a table of their own, never under the
 written files, the payloads or the dropped files. The rows of the platform's own
-launcher are listed apart (`platform_files`); the pack's dropped-files line and
-its section index both count them apart ("0 files, and 13 more of the platform's
-launcher"). Each row states
+launcher are listed apart (`platform_files`); the pack's dropped-files line,
+its section index and its directed-text step count them apart in the same words
+("0 files, and 13 more rows left by the platform's own launcher"). Each row states
 `sample_process_tree`: `true` when its process is in the sample's process tree,
 `false` when the report lists it outside that tree, and nothing where the
 report does not settle it. The `kind` and `origin` a row keeps are the

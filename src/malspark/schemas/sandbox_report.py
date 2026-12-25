@@ -2230,9 +2230,10 @@ def dropped_writer(row: Mapping[str, Any], reading: Reading | None) -> tuple[lis
 # none is a written file.
 MEMORY_DUMP = "memory dump"
 # How a row says it is a region where no reader declares how its source does:
-# its kind, or a memory address or length on a row with neither path nor digest.
+# its kind, or a memory address or a region's size, on a row with neither path
+# nor digest. A plain length says nothing of memory: a file has one too.
 REGION_KIND = "region"
-_REGION_FIELDS: tuple[str, ...] = ("addr", "address", "base_address", "length", "region_size")
+_REGION_FIELDS: tuple[str, ...] = ("addr", "address", "base_address", "region_size")
 _DIGEST_FIELDS: tuple[str, ...] = ("sha256", "sha1", "md5", "sha512")
 _PATH_FIELDS: tuple[str, ...] = ("path", "filepath", "guest_paths")
 _WHOLE_PATH_RE = re.compile(r"[A-Za-z]:[\\/]|[\\/%]")
@@ -2244,7 +2245,7 @@ def is_memory_region(row: Mapping[str, Any], reading: Reading | None) -> bool:
     What the row's reader declares its source writes on one decides
     (``Reading.dropped_region_marks``). Any other row is a region only where
     it plainly is: it states neither a path nor a digest, and calls itself a
-    region or states a memory address or length.
+    region or states a memory address or a region's size.
     """
     declared = reading.dropped_region_marks if reading is not None else ()
     if any(row.get(field) == value for field, value in declared):
@@ -2258,13 +2259,39 @@ def is_memory_region(row: Mapping[str, Any], reading: Reading | None) -> bool:
     )
 
 
-def dumped_from_memory(row: Mapping[str, Any]) -> bool:
-    """Whether a row of the dropped-files view's answer is a memory region.
+# How many of the listed rows are memory regions, in the dropped-files view's
+# answer and in the section index; an answer without it was written before the
+# view said which rows are.
+MEMORY_REGIONS_KEY = "memory_regions"
 
-    By what the view states (:data:`MEMORY_DUMP`); an answer stored before the
-    view stated it is read by what its row says of itself.
+
+def dumped_from_memory(row: Mapping[str, Any], answer: Mapping[str, Any]) -> bool:
+    """Whether a row of ``answer``, the dropped-files view's, is a memory region.
+
+    By what the view states (:data:`MEMORY_DUMP`); a row of an answer stored
+    before the view stated it (no :data:`MEMORY_REGIONS_KEY`) is read by what
+    it says of itself.
     """
-    return row.get("operation") == MEMORY_DUMP or is_memory_region(row, None)
+    if row.get("operation") == MEMORY_DUMP:
+        return True
+    return MEMORY_REGIONS_KEY not in answer and is_memory_region(row, None)
+
+
+def dropped_split(rows: Iterable[Any], reading: Reading | None) -> tuple[int, int, int]:
+    """The dropped files' list counted: files, memory regions, the launcher's rows.
+
+    The launcher's are the rows the launch record gives to the platform's own
+    launcher, of either kind; every other row is a file or a region.
+    """
+    files = regions = launcher = 0
+    for row in rows:
+        if isinstance(row, Mapping) and row.get(LINEAGE_KEY) == LINEAGE_LAUNCHER:
+            launcher += 1
+        elif isinstance(row, Mapping) and is_memory_region(row, reading):
+            regions += 1
+        else:
+            files += 1
+    return files, regions, launcher
 
 
 def dropped_words(files: int, regions: int, launcher: int) -> str:
@@ -2276,7 +2303,9 @@ def dropped_words(files: int, regions: int, launcher: int) -> str:
     words = f"{files} files"
     if regions:
         words += f" and {regions} memory regions"
-    return f"{words}, and {launcher} more of the platform's launcher" if launcher else words
+    if launcher:
+        words += f", and {launcher} more rows left by the platform's own launcher"
+    return words
 
 
 def side_of_processes(trees: ProcessTrees, pids: Iterable[str], task: str = "") -> bool | None:

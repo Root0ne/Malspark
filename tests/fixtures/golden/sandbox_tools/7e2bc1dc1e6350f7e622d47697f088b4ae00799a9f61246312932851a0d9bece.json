@@ -2385,6 +2385,7 @@
         "type": "data"
       }
     ],
+    "memory_regions": 0,
     "total": 2
   },
   "sandbox_mutexes": {

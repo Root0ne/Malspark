@@ -1785,6 +1785,7 @@
         "type": "data"
       }
     ],
+    "memory_regions": 0,
     "total": 1
   },
   "sandbox_mutexes": {

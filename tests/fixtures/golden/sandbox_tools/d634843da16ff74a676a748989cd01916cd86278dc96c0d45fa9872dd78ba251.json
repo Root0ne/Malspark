@@ -2524,6 +2524,7 @@
         "type": "SQLite Rollback Journal"
       }
     ],
+    "memory_regions": 0,
     "total": 16
   },
   "sandbox_mutexes": {

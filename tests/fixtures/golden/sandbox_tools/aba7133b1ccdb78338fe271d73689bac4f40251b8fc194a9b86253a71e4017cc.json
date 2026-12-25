@@ -1889,6 +1889,7 @@
         "type": "ASCII text, with no line terminators"
       }
     ],
+    "memory_regions": 0,
     "total": 2
   },
   "sandbox_mutexes": {

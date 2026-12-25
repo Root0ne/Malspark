@@ -2520,6 +2520,7 @@
         "type": "MS Windows icon resource - 1 icon, 32x32, 32 colors"
       }
     ],
+    "memory_regions": 0,
     "total": 12
   },
   "sandbox_mutexes": {

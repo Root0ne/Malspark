@@ -2290,6 +2290,7 @@
         "type": "ASCII text, with CR, LF line terminators"
       }
     ],
+    "memory_regions": 0,
     "total": 1
   },
   "sandbox_mutexes": {

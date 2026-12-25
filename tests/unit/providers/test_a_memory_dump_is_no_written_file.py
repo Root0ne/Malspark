@@ -3,7 +3,7 @@
 A row is a written file only where the sandbox lists a file. A dumped memory region is a
 memory dump: the reader of the report's format says which rows are regions
 (``Reading.dropped_region_marks``), and a row of a format that says nothing is one where it
-plainly is (neither path nor digest, and a memory address or length). Each row says whether
+plainly is (neither path nor digest, and a memory address or a region's size). Each row says whether
 its process is in the sample's process tree, where the report settles it. A signature the
 sandbox scored nowhere has no severity.
 
@@ -144,8 +144,8 @@ class TestTheViewSaysWhatEachRowIs:
 
         assert (answer["total"], answer["memory_regions"]) == (4, 2)
 
-    def test_an_answer_of_files_alone_counts_no_region(self) -> None:
-        assert "memory_regions" not in _answer(_document(rows=ROWS[:2]))
+    def test_an_answer_of_files_alone_says_that_it_holds_no_region(self) -> None:
+        assert _answer(_document(rows=ROWS[:2]))["memory_regions"] == 0
 
     def test_a_region_keeps_its_name_size_and_process(self) -> None:
         region = _answer()["dropped"][2]
@@ -160,7 +160,7 @@ class TestTheRowsOfASandboxNobodyDeclared:
         [
             {"name": "dump-1", "addr": 4096},
             {"name": "dump-1", "address": "0x1000", "size": 10},
-            {"name": "dump-1", "length": 8192},
+            {"name": "dump-1", "region_size": 8192},
             {"name": "dump-1", "kind": "region"},
         ],
     )
@@ -174,6 +174,7 @@ class TestTheRowsOfASandboxNobodyDeclared:
         [
             {"name": "a.dat"},
             {"name": "a.dat", "size": 10},
+            {"name": "a.dat", "length": 10},
             {"name": "a.dat", "path": "C:\\a.dat", "length": 10},
             {"name": "C:\\a.dat", "length": 10},
             {"name": "a.dat", "md5": "d" * 32, "addr": 4096},
@@ -183,6 +184,20 @@ class TestTheRowsOfASandboxNobodyDeclared:
         (answer,) = sandbox_dropped_files({"dropped_files": [row]})["dropped"]
 
         assert "operation" not in answer
+
+    @pytest.mark.parametrize("fact", [{"md5": "d" * 32}, {"path": "C:\\a.dat"}])
+    def test_every_reader_of_the_answer_reads_a_row_as_the_view_did(
+        self, fact: dict[str, Any]
+    ) -> None:
+        answer = sandbox_dropped_files({"dropped_files": [{"kind": "region", **fact}]})
+        dynamic = dynamic_from_ledger(_ledger(answer))
+        sections = {s.key for s in build_sections(_ledger(answer))}
+
+        assert "operation" not in answer["dropped"][0]
+        assert _sandbox_dropped(answer) == "1 files"
+        assert dynamic is not None
+        assert [op["operation"] for op in dynamic.file_operations] == ["write"]
+        assert "sandbox_memory_regions" not in sections
 
     def test_what_the_reader_declares_decides(self) -> None:
         reading = required_reader("triage").reading("tasks")

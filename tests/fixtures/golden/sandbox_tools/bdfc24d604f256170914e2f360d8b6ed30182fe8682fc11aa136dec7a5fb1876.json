@@ -1570,6 +1570,7 @@
         "type": "XML 1.0 document, ASCII text, with CRLF line terminators"
       }
     ],
+    "memory_regions": 0,
     "total": 2
   },
   "sandbox_mutexes": {

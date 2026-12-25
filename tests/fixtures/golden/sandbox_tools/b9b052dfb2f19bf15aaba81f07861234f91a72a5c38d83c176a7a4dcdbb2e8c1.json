@@ -2433,6 +2433,7 @@
         "type": "Unicode text, UTF-16, little-endian text, with CRLF line terminators"
       }
     ],
+    "memory_regions": 0,
     "total": 5
   },
   "sandbox_mutexes": {

@@ -590,6 +590,7 @@
         "type": "data"
       }
     ],
+    "memory_regions": 0,
     "total": 11
   },
   "sandbox_mutexes": {

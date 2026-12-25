@@ -2185,6 +2185,7 @@
         "type": "Composite Document File V2 Document, Cannot read section info"
       }
     ],
+    "memory_regions": 0,
     "total": 2
   },
   "sandbox_mutexes": {
