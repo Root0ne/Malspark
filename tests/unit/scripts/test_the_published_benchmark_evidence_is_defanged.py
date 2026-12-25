@@ -14,20 +14,31 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from time import process_time
 
 import pytest
 from scripts.benchmark.publish_evidence import (
+    ALL_SECRETS,
     JSON_FILES,
     OUT,
+    SECRETS_OF_THE_OPERATOR,
     TEXT_FILES,
     Sanitiser,
     layout,
     publish,
     run_indicators,
+    server_ids,
+    undone,
 )
 
 from malspark.core.previous_name import PREVIOUS_NAME
-from tests.credential_shapes import lowercase_body
+from tests.credential_shapes import (
+    jwt,
+    lowercase_body,
+    password,
+    prefixed_key,
+    standard_base64_key,
+)
 
 JOB = "11111111-2222-4333-8444-555555555555"
 OLD = PREVIOUS_NAME
@@ -51,6 +62,20 @@ def test_an_indicator_url_is_defanged_and_a_reference_link_is_not() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("text", "public"),
+    [
+        ("find http://|https://, here", "find hxxp://|hxxps://, here"),
+        ("http://,https://evil.example.com/x", "hxxp://,hxxps://evil[.]example[.]com/x"),
+        ("http://HTTPS://evil.example.com", "hxxp://hxxpS://evil[.]example[.]com"),
+    ],
+)
+def test_an_address_that_follows_another_at_once_is_defanged_too(text: str, public: str) -> None:
+    """One pass is enough: the copy read again holds nothing a rule would still replace."""
+    assert clean(text) == public
+    assert clean(public) == public
+
+
 def test_a_host_under_any_delegated_top_level_domain_is_defanged() -> None:
     assert clean('content:"bad-host.top"; dns') == 'content:"bad-host[.]top"; dns'
     assert clean("Host: c.pki.goog\n") == "Host: c[.]pki[.]goog\n"
@@ -58,6 +83,83 @@ def test_a_host_under_any_delegated_top_level_domain_is_defanged() -> None:
         "the sandbox at tria[.]ge, then evil[.]de."
     )
     assert clean("resolved 192.0.2.10.") == "resolved 192[.]0[.]2[.]10."
+
+
+def test_an_address_of_an_overlay_network_is_defanged() -> None:
+    """No list of IANA's names these endings, and a run may list the address in another form."""
+    name = "abcdefghijklmnopqrstuvwxyz234567" + "abcdefghijklmnopqrstuvwx"
+    assert clean(f"write to {name}.onion or http://{name}.ONION/x") == (
+        f"write to {name}[.]onion or hxxp://{name}[.]ONION/x"
+    )
+    assert clean("ask node.i2p.") == "ask node[.]i2p."
+
+
+def test_an_address_with_escaped_slashes_is_defanged() -> None:
+    assert clean('"u": "https:\\/\\/bad-host.top\\/x"') == '"u": "hxxps:\\/\\/bad-host[.]top\\/x"'
+    assert clean("https:\\/\\/me:letters@bad-host.top\\/x") == (
+        "hxxps:\\/\\/<redacted>@bad-host[.]top\\/x"
+    )
+
+
+@pytest.mark.parametrize("scheme", ["http", "https"])
+@pytest.mark.parametrize(
+    ("after", "public"),
+    [
+        ("evil.pl?id=1", "evil[.]pl?id=1"),
+        ("evil.sh,x", "evil[.]sh,x"),
+        ("evil.zip;x", "evil[.]zip;x"),
+        ("evil.py#x", "evil[.]py#x"),
+        ("evil.pl|x", "evil[.]pl|x"),
+        ("evil.internal-zone%2Fx", "evil[.]internal-zone%2Fx"),
+        ("evil.pl...", "evil[.]pl[.][.][.]"),
+        ("evil.pl** x", "evil[.]pl** x"),
+        ("evil.pl(x", "evil[.]pl(x"),
+        ("evil.pl[1]", "evil[.]pl[1]"),
+        ("evil.pl:8080\\/x", "evil[.]pl:8080\\/x"),
+        ("user@evil.pl\\/x", "user@evil[.]pl\\/x"),
+        ("user:pass@evil.pl?x", "user:pass@evil[.]pl?x"),
+        ("evil.pl{path}", "evil[.]pl{path}"),
+        ("evil.pl*.", "evil[.]pl*[.]"),
+        ("*.evil.com\\/*", "*[.]evil[.]com\\/*"),
+        ("*.evil.zz\\/*", "*[.]evil[.]zz\\/*"),
+        ("{id}.evil.pl\\/gate", "{id}[.]evil[.]pl\\/gate"),
+        ("%s.evil.sh", "%s[.]evil[.]sh"),
+        ("cdn-%s.evil.pl\\/gate", "cdn-%s[.]evil[.]pl\\/gate"),
+        ("$host.evil.pl\\/", "$host[.]evil[.]pl\\/"),
+    ],
+)
+def test_what_follows_the_host_of_an_address_with_escaped_slashes_does_not_hide_it(
+    scheme: str, after: str, public: str
+) -> None:
+    copy = f"{scheme.replace('tt', 'xx')}:\\/\\/{public}"
+    assert clean(f"{scheme}:\\/\\/{after}") == copy
+    assert clean(copy) == copy
+
+
+def test_an_address_with_escaped_slashes_that_follows_another_is_defanged_too() -> None:
+    assert clean("http:\\/\\/evil.pl,https:\\/\\/bad.sh") == (
+        "hxxp:\\/\\/evil[.]pl,hxxps:\\/\\/bad[.]sh"
+    )
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        r"/^http:\/\/[a-z0-9]+\.php/",
+        r'pcre:"/http:\/\/(\d+\.){3}\d+/U"',
+        r"/\brun\d+\b/",
+        r"https:\/\/.*",
+        r"http:\/\/[a-z]+\.",
+        r"/http:\/\/.{4,40}\/gate/",
+        r"/https:\/\/[a-z0-9.-]+\/gate/",
+        r"/http:\/\/www.gate[0-9]+\.php/",
+        r"/http:\/\/a.b+\/|https:\/\/.*/",
+        r"http:\/\/%d.%d.%d.%d",
+        r"/http:\/\/.{4,40}\.[a-z]{2,6}\//",
+    ],
+)
+def test_a_rule_that_looks_for_any_address_keeps_its_words(rule: str) -> None:
+    assert clean(rule) == rule
 
 
 def test_a_file_name_a_label_and_a_rule_keyword_are_not_hosts() -> None:
@@ -76,6 +178,14 @@ def test_a_file_name_a_label_and_a_rule_keyword_are_not_hosts() -> None:
         assert clean(text) == text
     # Already defanged text is left as it is.
     assert clean("ocsp[.]digicert[.]com") == "ocsp[.]digicert[.]com"
+
+
+def test_a_host_with_an_underscore_is_defanged() -> None:
+    assert clean("asked a_b.example.com.") == "asked a_b[.]example[.]com."
+    assert clean('"a_b.bin.DATA"') == '"a_b[.]bin[.]DATA"'
+    # A registered name holds no underscore, and a file is no host.
+    for text in ("x_y.name", "a_b.c.dll", "an_object.field"):
+        assert clean(text) == text
 
 
 def test_the_run_s_own_indicators_are_defanged_whatever_their_ending() -> None:
@@ -126,10 +236,59 @@ def test_ids_run_tags_and_the_former_name_are_replaced() -> None:
     assert clean("local_18 = 0; model claude-haiku-5-5") == "local_18 = 0; model claude-haiku-5-5"
 
 
+def test_the_ids_a_sandbox_gave_its_detonations_are_replaced(tmp_path: Path) -> None:
+    """A number is a counter, a word a state, a word with a short number a machine and a bare
+    digest that of the file; none names a submission."""
+    environment = {"task_id": "260102-ab12cd34ef", "task_ids": {"/sample/id": "S-77aa88bb"}}
+    summary = {
+        "environment": {"detonations": [environment, {"task_id": "not reported"}]},
+        "detonations": [
+            {"task_id": "123456789"},
+            {"task_id": "uploaded", "task_ids": None},
+            {"task_id": "windows10", "task_ids": {"a": "sandbox-1", "b": "ab" * 32, "c": 7}},
+            {"task_id": "260102-ab12cd34ef/behavioral1"},
+        ],
+    }
+    expected = {"260102-ab12cd34ef": "<detonation>", "S-77aa88bb": "<detonation>"}
+    (tmp_path / "run-summary.json").write_text(json.dumps(summary), encoding="utf-8")
+    assert server_ids(tmp_path) == expected
+    (tmp_path / "run-summary.json").unlink()
+    report = json.dumps({"run_summary": summary})
+    (tmp_path / "report.json").write_text(report, encoding="utf-8")
+    assert server_ids(tmp_path) == expected
+    rules = Sanitiser(expected)
+    assert rules.text("job 260102-ab12cd34ef ran") == "job <detonation> ran"
+    assert rules.text("<p>S-77aa88bb</p>", html=True) == "<p>&lt;detonation&gt;</p>"
+
+
+def test_an_id_is_replaced_whole_and_only_as_a_word() -> None:
+    short, long = "260102-ab12cd34ef", "260102-ab12cd34ef-b1"
+    for ids in ((short, long), (long, short)):
+        rules = Sanitiser(dict.fromkeys(ids, "<detonation>"))
+        assert rules.text(f"{long}, {short}_1.pcap") == "<detonation>, <detonation>_1.pcap"
+    assert Sanitiser({"a1b2c3d": "<detonation>"}).text("9a1b2c3d4") == "9a1b2c3d4"
+
+
 def test_a_credential_shaped_value_is_redacted() -> None:
     token = lowercase_body(40)
     assert token not in clean(f"Authorization: Bearer {token}")
     assert clean(f"api_key={token}") == "api_key=<redacted>"
+
+
+def test_the_constant_name_of_a_windows_privilege_is_no_credential() -> None:
+    for text in (
+        "Token: SeBackupPrivilege",
+        '"token": "SeInteractiveLogonRight"',
+        "Token: SeDebugPrivilege.",
+    ):
+        assert clean(text) == text
+
+
+@pytest.mark.parametrize("joined", ["", ".", "-", "_", "/", "="])
+def test_a_value_that_only_begins_or_reads_like_a_privilege_is_redacted(joined: str) -> None:
+    body = lowercase_body(24)
+    assert clean(f"Token: SeBackupPrivilege{joined}{body}") == "Token: <redacted>"
+    assert clean(f"password: se{body}right") == "password: <redacted>"
 
 
 def test_an_html_copy_writes_its_placeholders_escaped() -> None:
@@ -272,6 +431,476 @@ def test_a_run_folder_is_published_whole(tmp_path: Path) -> None:
         "tlp": "CLEAR",
         "markdown": "**TLP:CLEAR**",
     }
+
+
+# --- Credentials, in what the run says of the sample and in its own records --
+
+SHORT = password(8)
+ODD = f"p@{password(5)}!x"
+PEM = "-----{} RSA PRIVATE " + "KEY-----"
+SERVICE_SECRETS = [
+    (f"QDRANT_API_KEY={SHORT}", SHORT),
+    (f"auth_token={SHORT}", SHORT),
+    (f"X_TOKEN={SHORT}", SHORT),
+    (f"DB_PASSWORD={ODD}", ODD),
+    (f"llm.openai.password={SHORT}", SHORT),
+    (f"secret_key={SHORT}", SHORT),
+    (f"aws_secret_access_key = {standard_base64_key()}", standard_base64_key()),
+    (f"'apiKey': '{ODD}'", ODD),
+    (f"--api-key {SHORT}", SHORT),
+    (f'\\"api_key\\": \\"{ODD}\\"', ODD),
+    (f"&quot;api_key&quot;: &quot;{SHORT}&quot;", SHORT),
+    (f"Authorization: Basic {SHORT}", SHORT),
+    (f'Authorization: Digest username="a", response="{SHORT}"', SHORT),
+    (f"ftp://user:{ODD}@host/x", ODD),
+    (f"see {jwt()} here", jwt()),
+    ("\n".join((PEM.format("BEGIN"), lowercase_body(64), SHORT, PEM.format("END"))), SHORT),
+    (f"OPENAI_KEY={SHORT}", SHORT),
+    (f"api_keys: {SHORT}", SHORT),
+    *((f"see {key} here", key) for key in map(prefixed_key, ("hf_", "xoxb-", "xoxp-", "glpat-"))),
+]
+OTHER_SECRETS = [
+    (f"passwd={SHORT}", SHORT),
+    (f"pwd={SHORT}", SHORT),
+    (f"--password {SHORT}", SHORT),
+    ('--password "two words"', "two words"),
+    (f"password: {ODD}", ODD),
+    ("password: letters\nnext: 1", "letters"),
+    (f"dbPassword={SHORT}", SHORT),
+    (f"token={SHORT}", SHORT),
+    (f"Cookie: a=1; session={SHORT}", SHORT),
+    (f"Bearer {SHORT}", SHORT),
+    *((f"{name}={SHORT}", SHORT) for name in ("tokens", "secrets", "passwords", "credentials")),
+    ("password=123456", "123456"),
+]
+NO_SECRETS = [
+    "--password PASS",
+    "--password <pass>",
+    "the `--password` option to run",
+    "use --password to unlock it",
+    "the password is asked for",
+    "password: the note says it",
+    "password: ***",
+    "password=$PASS",
+    "password=os.environ[1]",
+    "token = next(rows)",
+    "if token == other",
+    "max_tokens=4096",
+    "Authorization: required",
+    "basic authentication",
+    PEM.format("BEGIN") + " is what the rule looks for",
+    "first_token: 123456",
+    "tokens: 12,345/20,000",
+    '{"total_tokens":123456,"token":0.123456789012345678,"tokens":[12345,678],"n":1}',
+    "x, PublicKeyToken=" + "0123456789abcdef",
+    "AES_KEY = " + SHORT,
+]
+# Rules that look for the name of a secret: the quote after it ends a string.
+RULES = [
+    '$a = "access_token=" ascii wide',
+    '$a = "x&access_token=" ascii wide $b = "id="',
+    'content:"api_key="; http_uri; content:"id=";',
+    "CommandLine|contains: ['--api-key ', 'x api_key=', 'id=']",
+    "condition: 1 of api_key_* and not 'client_secret=' or 'x'",
+    '{"rule": "$a = \\"access_token=\\" ascii\\n$b = \\"id=\\" wide"}',
+    "$a = &quot;access_token=&quot; ascii wide $b = &quot;id=&quot;",
+    '$p = "C:\\\\" $a = "access_token=" ascii $b = "id="',
+    'access_token="',
+    "$r = /api_key=/ nocase",
+    'pcre:"/api_key=/U"; http_uri;',
+    "/api_key=[a-z0-9]{32}/",
+    "/access_token=[^&]+&/",
+    r"/api_key=(\w+)&id=\d/",
+    "/client_secret=.{8,40}/",
+    '$r = /api_key="/ ascii wide',
+]
+# What a decompiler and a sandbox write after such a name.
+CODE = [
+    "api_key = param_1",
+    "access_token=%s&id=%d",
+    "api_key={key}&id={id}",
+    "access_token=" + "\0" * 8,
+    "access_token=" + "\\x00" * 8,
+    "access_token=" + "\\u0000" * 4,
+    "access_token=" + "\u200b" * 8,
+    "access_key=local_58;",
+    "client_secret = uVar12;",
+    "api_key=\nGetModuleFileNameFromHandle",
+    "secret_key = FUN_140001000(param_1);",
+    "api_key = PTR_FUN_140001000;",
+    "secret_key = *(undefined8 *)(param_1 + 8);",
+    "access_key = param_1->field_8;",
+    "access_token: impersonation",
+    "access_token: 0x3e7",
+    "Token: 0x00000000000003e7",
+    '"access_token": "0x3e7"',
+    "secret_key: X25519",
+    "AccessKey: HKEY_LOCAL_MACHINE\\Software\\Key1",
+    '"AccessKey": "HKEY_LOCAL_MACHINE\\\\Software\\\\Key1"',
+]
+
+
+def of_the_sample(value: object) -> object:
+    """``value`` as the report, the ledger and the exports are read."""
+    rules = Sanitiser({}).reading(SECRETS_OF_THE_OPERATOR)
+    return rules.text(value) if isinstance(value, str) else rules.json(value)
+
+
+@pytest.mark.parametrize(("text", "secret"), SERVICE_SECRETS)
+def test_a_credential_of_the_operator_is_redacted_everywhere(text: str, secret: str) -> None:
+    for public in (clean(text), str(of_the_sample(text))):
+        assert secret not in public
+        assert "<redacted>" in public
+        assert clean(public) == of_the_sample(public) == public
+
+
+@pytest.mark.parametrize(
+    "assignment",
+    [
+        'const apiKey =\n  "{}";',
+        "api_key =\n    '{}'",
+        'token =\n  "{}"',
+        'process.env.API_KEY =\n "{}"',
+        'var cookie =\r\n\t"{}"',
+    ],
+)
+def test_a_credential_on_the_line_after_its_name_is_redacted(assignment: str) -> None:
+    """A long assignment is broken after its ``=``; the value is quoted there."""
+    secret = password(24)
+    for public in (
+        clean(assignment.format(secret)),
+        str(of_the_sample(assignment.format(secret))),
+    ):
+        assert public == assignment.format("<redacted>")
+
+
+@pytest.mark.parametrize(("text", "secret"), OTHER_SECRETS)
+def test_a_password_the_sample_asks_for_stays_in_what_is_said_of_it(text: str, secret: str) -> None:
+    """In the run's own records and in documents the same words are a credential."""
+    assert secret not in clean(text)
+    assert clean(clean(text)) == clean(text)
+    assert of_the_sample(text) == text
+
+
+# What text quoted twice, or percent-encoded, holds in front of a word: a line end, a tab, a
+# character by its number. Each ends in a letter or a digit.
+ESCAPES = (
+    *("\\n", "\\\\n", "\\r\\n", "\\t", "\\x22", "\\u0026", "\\\\u201c"),
+    *("\\U0000000a", "\\012", "\\000"),
+    *("%26", "%0A", "%2526", "%25250A", "%u0026", "`n", "`r`n"),
+)
+
+
+@pytest.mark.parametrize("escape", ESCAPES)
+def test_a_word_after_an_escape_is_found_as_after_a_space(escape: str) -> None:
+    indicators = frozenset({"c2.internal-zone", "2001:db8::7"})
+    for text, public in (
+        ("https://bad-host.top/x", "hxxps://bad-host[.]top/x"),
+        ("http://c2.internal-zone/x", "hxxp://c2[.]internal-zone/x"),
+        ("c2.internal-zone", "c2[.]internal-zone"),
+        ("a_b.example.com", "a_b[.]example[.]com"),
+        ("198.51.100.7", "198[.]51[.]100[.]7"),
+        ("2001:db8::7", "2001[:]db8[:][:]7"),
+        ("/home/someone/abc.exe", "abc.exe"),
+        ("run97", "<run>"),
+        (JOB, "<job>"),
+    ):
+        for before in (" ", escape):
+            assert clean(f"x{before}{text} y", indicators) == f"x{before}{public} y"
+    for text, secret in SERVICE_SECRETS:
+        assert secret not in clean(f"x{escape}{text}")
+        assert secret not in str(of_the_sample(f"x{escape}{text}"))
+    for text, secret in OTHER_SECRETS:
+        assert secret not in clean(f"x{escape}{text}") or secret == "letters"
+
+
+def test_a_word_is_found_with_the_letter_an_escape_would_take() -> None:
+    """``\\run97`` may be a line end before ``un97``, and a folder."""
+    assert clean("C:\\tmp\\run97\\x") == "C:\\tmp\\<run>\\x"
+    assert clean("\\\\nas.example.com\\x") == "\\\\nas[.]example[.]com\\x"
+    assert "letters" not in clean("\\token=letters")
+    assert Sanitiser({}, words=("rental",)).text("\\\\pc\\rental") == "\\\\pc\\<redacted>"
+
+
+def test_a_slash_written_out_begins_no_local_path() -> None:
+    assert clean("https://w3.org/a%2F/home/page/index") == "https://w3.org/a%2F/home/page/index"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "api_key%3D{}",
+        "x%26access_token%3D{}",
+        "client_secret%253d{}",
+        "access_token\\u003d{}",
+        "api_key\\x3a{}",
+        "Bearer%20{}",
+    ],
+)
+def test_a_credential_after_a_separator_written_out_is_redacted(text: str) -> None:
+    secret = lowercase_body(24)
+    for public in (clean(text.format(secret)), str(of_the_sample(text.format(secret)))):
+        assert public == text.format("<redacted>")
+
+
+def test_what_is_written_out_is_undone() -> None:
+    for text, plain in (
+        ("evil\\x2eexample%2Ecom", "evil.example.com"),
+        ("a%252525252Eb", "a.b"),
+        ("&amp;amp;#46;", "."),
+        ("\\u0041\\101\\U00000041%41%u0041", "AAAAA"),
+        ("a\\nb`tc\\0d", "a\nb\tc d"),
+        ("a\\x00b%00c\\u200bd\\U0010ffffe\\x07f", "a b c d e f"),
+        ('\\/\\"\\\\n', '/"\\n'),
+        ("\\ud800\\U00110000", "\ufffd\ufffd"),
+        ("%2525", "%"),
+        ("50% of C:\\bin", "50% of C:\\bin"),
+    ):
+        assert undone(text) == plain
+
+
+def test_a_quote_written_out_stays_one_level_below_the_string_it_stands_in() -> None:
+    for text, plain in (
+        ('"a \\"b\\""', '"a \\"b\\""'),
+        ('"a \\u0022b%22&quot;&amp;#34;\\x22\\042"', r'"a \"b\\\\"\\"\\"\"\""'),
+        ('\\"a \\\\u0022b', '\\"a \\\\\\"b'),
+        ("\\u0027%2527&apos;&#39;", r"\'\\\\'\\'\\'"),
+        ("C:\\\\x \\/ \\x41", "C:\\x / A"),
+    ):
+        assert undone(text, nested=True) == plain
+        assert undone(plain, nested=True) == plain
+
+
+def test_a_line_that_is_only_a_name_and_its_value_is_found_in_quoted_text() -> None:
+    for end in ("\\n", "\\\\r\\\\n"):
+        quoted = f"a{end}password: letters{end}b"
+        assert clean(quoted) == f"a{end}password: <redacted>{end}b"
+        assert of_the_sample(quoted) == quoted
+
+
+@pytest.mark.parametrize("text", NO_SECRETS)
+def test_a_word_a_placeholder_and_code_are_no_credentials(text: str) -> None:
+    assert clean(text) == text
+    assert of_the_sample(text) == text
+
+
+@pytest.mark.parametrize("text", RULES)
+def test_a_rule_that_looks_for_the_name_of_a_secret_still_compiles(text: str) -> None:
+    assert clean(text) == text
+    assert of_the_sample(text) == text
+
+
+def test_a_credential_beside_a_rule_or_an_apostrophe_is_redacted() -> None:
+    for before in ('$a = "access_token=" ', "the users' and the host's ", '$p = "C:\\\\" '):
+        for quote in ('"', "'"):
+            text = f"{before}api_key: {quote}{SHORT}{quote}"
+            for public in (clean(text), of_the_sample(text)):
+                assert public == f"{before}api_key: {quote}<redacted>{quote}"
+
+
+@pytest.mark.parametrize("text", CODE)
+def test_code_and_token_facts_are_no_credentials(text: str) -> None:
+    assert of_the_sample(text) == text
+    beside = f"{text}\nsecret_key = {SHORT}"
+    assert of_the_sample(beside) == f"{text}\nsecret_key = <redacted>"
+
+
+def test_a_value_that_only_begins_like_code_is_redacted() -> None:
+    for begins in ("param_1", "0x3e7", "FUN_1400"):
+        assert of_the_sample(f"api_key={begins}{ODD}") == "api_key=<redacted>"
+
+
+@pytest.mark.parametrize("table", [SECRETS_OF_THE_OPERATOR, ALL_SECRETS])
+@pytest.mark.parametrize(
+    "unit",
+    [
+        *("llm.", "llm.a-", 'api_key="', 'api_key=\\"', "A_KEY: ", "tokens: 1"),
+        *(
+            "api_key=\\x00",
+            "api_key=\0",
+            "api_key=[a",
+            "http:\\/\\/a.b",
+            "http:\\/",
+            "https:\\/\\/a:b",
+        ),
+    ],
+)
+def test_the_time_to_read_a_text_grows_with_its_length(
+    table: tuple[re.Pattern[str], ...], unit: str
+) -> None:
+    """Eight times the text may cost thirty times as much, where a square costs sixty-four."""
+
+    def cost(length: int) -> float:
+        text = (unit * length)[:length]
+        taken = []
+        for _ in range(3):
+            began = process_time()
+            Sanitiser({}).reading(table).text(text)
+            taken.append(process_time() - began)
+        return min(taken)
+
+    assert cost(32_000) <= 30 * cost(4_000)
+
+
+@pytest.mark.parametrize("unit", ["\\", "\\x", "\\u0022", "%22", "&quot", "\\\\'", "%25"])
+def test_the_time_to_undo_a_text_grows_with_its_length(unit: str) -> None:
+    def cost(length: int) -> float:
+        text = (unit * length)[:length]
+        taken = []
+        for _ in range(3):
+            began = process_time()
+            undone(text, nested=True)
+            taken.append(process_time() - began)
+        return min(taken)
+
+    assert cost(320_000) <= 30 * cost(40_000)
+
+
+@pytest.mark.parametrize(
+    "name", ["api_key", "password", "token", "secret", "cookie", "authorization", "x.auth_token"]
+)
+def test_a_json_field_named_as_a_secret_loses_its_value(name: str) -> None:
+    assert Sanitiser({}).json({name: SHORT, "n": [{name: [ODD]}]}) == {
+        name: "<redacted>",
+        "n": [{name: ["<redacted>"]}],
+    }
+    for held in ("***", "", None, 7, "<redacted>"):
+        assert Sanitiser({}).json({name: held}) == {name: held}
+
+
+@pytest.mark.parametrize(
+    "name", ["api_keys", "tokens", "secrets", "passwords", "credentials", "api_key", "OPENAI_KEY"]
+)
+def test_every_string_below_a_field_named_as_a_secret_is_redacted(name: str) -> None:
+    held = {name: {"a": SHORT, "b": [{"value": ODD, "n": 123456}], "c": "***", "d": None}}
+    assert Sanitiser({}).json({"x": [held]}) == {
+        "x": [{name: {"a": "<redacted>", "b": [{"value": "<redacted>", "n": 123456}]} | REST}]
+    }
+    assert Sanitiser({}).json({name: SHORT}) == {name: "<redacted>"}
+
+
+REST = {"c": "***", "d": None}
+
+
+def test_a_number_is_a_secret_only_under_the_name_of_a_password() -> None:
+    for name in ("db_pass", "pwd", "passphrase", "secret", "password"):
+        assert Sanitiser({}).json({name: 123456}) == {name: "<redacted>"}
+    for name in ("token", "first_token", "tokens", "api_key", "cookie"):
+        assert Sanitiser({}).json({name: 123456}) == {name: 123456}
+
+
+def test_a_cost_record_stays_as_it_is() -> None:
+    counts = {"input_tokens": 123456, "output_tokens": 23456, "total_tokens": 146912}
+    said = "The run used 146,912 tokens in 12 calls."
+    agent = counts | {"cached_input_tokens": 0, "llm_calls": 12, "models": {"some/model-1": 12}}
+    record = {
+        "calls": 12,
+        "tokens": counts | {"per_agent": {"judge": agent}, "sentence": said},
+        "all": {"tokens": said},
+        "completion_tokens": 23456,
+        "first_token": 123456,
+        "last_token": 12345.678,
+        "spend": {"spent_usd": 1.25, "by_model": [{"model": "some/model-1", "tokens": 146912}]},
+    }
+    rules = Sanitiser({})
+    assert rules.json(record) == record
+    for indent in (None, 1):
+        text = json.dumps(record, indent=indent)
+        assert rules.text(text) == text
+    assert not rules.counts
+    # A credential in such a sentence still goes.
+    assert rules.json({"tokens": [f"{said} api_key={SHORT}"]}) == {
+        "tokens": [f"{said} api_key=<redacted>"]
+    }
+    library = {"PublicKeyToken": "0123456789abcdef"}
+    assert rules.json(library) == library
+
+
+def test_a_json_field_about_the_sample_keeps_its_password() -> None:
+    held = {"password": SHORT, "token": "SeDebugPrivilege", "key": SHORT, "max_tokens": 4096}
+    assert of_the_sample(held) == held
+    assert of_the_sample({"api_key": SHORT}) == {"api_key": "<redacted>"}
+    # The run summary inside a report is still a record of the run.
+    assert of_the_sample({"run_summary": {"password": SHORT}}) == {
+        "run_summary": {"password": "<redacted>"}
+    }
+
+
+def test_the_value_after_an_option_in_a_list_is_redacted() -> None:
+    assert Sanitiser({}).json(["x", "--password", SHORT]) == ["x", "--password", "<redacted>"]
+
+
+def test_the_digest_a_run_summary_records_of_a_setting_stays() -> None:
+    digest = "ab" * 32
+    summary = {"efficiency": {"fingerprint": {"parts": {"settings": {"google_api_key": digest}}}}}
+    assert Sanitiser({}).run_summary(summary) == summary
+    assert Sanitiser({}).run_summary({"google_api_key": digest}) == {"google_api_key": "<redacted>"}
+
+
+def test_a_settings_snapshot_shows_only_values_that_say_nothing_of_the_machine() -> None:
+    shown = {
+        "a.name": None,
+        "a.on": True,
+        "a.size": 7,
+        "a.model": "some-model_4.5",
+        "a.kinds": ["pe", "elf"],
+        "a.api_key": "***",
+    }
+    hidden = {
+        "b.url": "http://inner:8080/x",
+        "b.host": "db.example.com",
+        "b.zone": "db.odd-zone",
+        "b.address": "192.0.2.7",
+        "b.note": "two words",
+        "b.long": "a" * 65,
+        "b.job": JOB,
+        "b.list": ["pe", "db.example.com"],
+        "b.map": {"a": 1},
+    }
+    rules = Sanitiser({JOB: "<job>"})
+    copy = rules.run_summary({"settings_snapshot": shown | hidden | {"c.api_key": SHORT}})
+    assert copy["settings_snapshot"] == (
+        shown | dict.fromkeys(hidden, "<not shown>") | {"c.api_key": "<redacted>"}
+    )
+    again = rules.fresh()
+    assert again.run_summary(copy) == copy
+    assert not again.counts
+
+
+def test_two_keys_with_the_same_placeholder_both_stay() -> None:
+    assert Sanitiser({}).json({"run1": 1, "run2": 2, "run3": 3}) == {
+        "<run>": 1,
+        "<run> 2": 2,
+        "<run> 3": 3,
+    }
+    assert Sanitiser({}).json({"<run> 2": 2}) == {"<run> 2": 2}
+
+
+def test_an_ipv6_address_opens_nothing() -> None:
+    listed = frozenset({"2001:DB8:0::1", "[2001:db8::2]:443"})
+    assert clean("asked 2001:db8::1, then 2001:db8::2: no", listed) == (
+        "asked 2001[:]db8[:][:]1, then 2001[:]db8[:][:]2[:] no"
+    )
+    assert clean("http://[2001:db8::1]:80/ ws://[::1]/") == (
+        "hxxp://[2001[:]db8[:][:]1]:80/ ws://[[:][:]1]/"
+    )
+    public = clean("asked 2001:db8:1:2::3.")
+    assert public == "asked 2001[:]db8[:]1[:]2[:][:]3."
+    assert clean(public) == public
+
+
+def test_a_time_a_hardware_address_and_code_are_no_ipv6_address() -> None:
+    for text in ("12:30:45", "aa:bb:cc:dd:ee:ff", "00:11:22:33:44:55:66:77", "a::b", "std::add"):
+        assert clean(text, frozenset({"::", "2001:db8::1"})) == text
+
+
+def test_an_ipv6_address_of_a_network_record_is_an_indicator(tmp_path: Path) -> None:
+    entry = {
+        "facts": {"kind": "pcap"},
+        "structured": [{"dst": "2001:db8::1"}, {"src": "[2001:db8::2]:443"}, {"dst": "a:b"}],
+    }
+    (tmp_path / "evidence.json").write_text(json.dumps({"items": [entry]}), encoding="utf-8")
+    assert run_indicators(tmp_path) == {"2001:db8::1", "2001:db8::2"}
 
 
 # --- The published copies, scanned apart from the sanitiser ------------------
