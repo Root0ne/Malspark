@@ -252,12 +252,16 @@ def test_a_stored_disputed_row_names_the_only_sandbox_that_marked_one() -> None:
     assert "which Triage marks as the sample's" in said
 
 
-def test_a_stored_flow_marked_orig_is_read_as_marked() -> None:
+def test_a_stored_disputed_flow_is_placed_by_the_submitted_file() -> None:
+    # The flag alone named the first two: outside the tree. The submitted file
+    # named the third: the sample's.
     from malspark.reporting.ledger_projection import network_from_ledger
 
     answer = {
         "tcp": [
             {"dst": "192.0.2.9", "procid": 5, "lineage_disputed": "orig", "process": "x.exe"},
+            {"dst": "192.0.2.8", "procid": 6, "lineage_disputed": "marked", "process": "y.exe"},
+            {"dst": "192.0.2.7", "procid": 7, "lineage_disputed": "file", "process": "z.exe"},
         ]
     }
     entry = build_entry(
@@ -271,9 +275,46 @@ def test_a_stored_flow_marked_orig_is_read_as_marked() -> None:
     )
     network = network_from_ledger([entry])
     assert network is not None
-    (ip,) = [ip for ip in network.ips if ip.address == "192.0.2.9"]
-    assert ip.marked_only_processes == ["x.exe (procid 5)"]
-    assert ip.marked_by is None
+    held = {ip.address: ip for ip in network.ips}
+    assert {address: ip.sample_process_tree for address, ip in held.items()} == {
+        "192.0.2.9": False,
+        "192.0.2.8": False,
+        "192.0.2.7": True,
+    }
+    assert held["192.0.2.9"].outside_processes == ["x.exe (procid 5)"]
+    assert held["192.0.2.8"].outside_processes == ["y.exe (procid 6)"]
+    assert not any(ip.marked_only_processes or ip.file_only_processes for ip in network.ips)
+
+
+def test_a_stored_process_row_s_flag_is_not_read_and_its_launch_lineage_is() -> None:
+    from malspark.reporting.ledger_projection import dynamic_from_ledger
+
+    rows = [
+        {"pid": 5, "name": "explorer.exe", "marked": True},
+        {"pid": 6, "name": "sample.exe", "marked": True, "platform_lineage": "sample"},
+        {"pid": 7, "name": "powershell.exe", "platform_lineage": "launcher"},
+        {"pid": 8, "name": "svchost.exe", "sample_process_tree": False},
+    ]
+    entry = build_entry(
+        entry_id="ev_0001",
+        seq=1,
+        agent="dynamic",
+        tool="sandbox_processes",
+        args={},
+        server=None,
+        output=json.dumps({"processes": rows}),
+    )
+    dynamic = dynamic_from_ledger([entry])
+    assert dynamic is not None
+    assert [node.sample_process_tree for node in dynamic.process_tree] == [None, True, False, False]
+
+
+def test_a_node_stored_with_the_sandbox_s_flag_reads_without_it() -> None:
+    from malspark.reporting.models import ProcessNode
+
+    node = ProcessNode.model_validate({"pid": 5, "name": "explorer.exe", "marked": True})
+    assert node.sample_process_tree is None
+    assert not {"marked", "sample_process_tree"} & set(node.model_dump())
 
 
 # ---------------------------------------------------------------------------

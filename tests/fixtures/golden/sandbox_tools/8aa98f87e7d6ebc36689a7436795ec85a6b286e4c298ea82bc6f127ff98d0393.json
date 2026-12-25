@@ -3146,6 +3146,7 @@
         "name": "8aa98f87e7d6ebc36689.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       },
       {
@@ -3154,7 +3155,8 @@
         "first_seen": "2026-08-11 00:07:10,678",
         "name": "8aa98f87e7d6ebc36689.exe",
         "pid": null,
-        "ppid": 3560
+        "ppid": 3560,
+        "sample_process_tree": true
       }
     ],
     "staged_by_sandbox_note": "The row marked staged_by_sandbox is the first process that runs the submitted file, started by no process that runs it, at a path the report does not show written during the run: the sandbox started the submitted file from there.",

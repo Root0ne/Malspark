@@ -3360,6 +3360,7 @@
         "name": "dcd86f777408e7767b91.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       }
     ],

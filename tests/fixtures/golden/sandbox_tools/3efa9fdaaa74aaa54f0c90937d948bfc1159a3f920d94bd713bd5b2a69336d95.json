@@ -4568,6 +4568,7 @@
         "name": "3efa9fdaaa74aaa54f0c.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       },
       {
@@ -4576,7 +4577,8 @@
         "first_seen": "2026-07-25 17:53:26,713",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 14292,
@@ -4584,7 +4586,8 @@
         "first_seen": "2026-07-25 17:53:29,699",
         "name": "explorer.exe",
         "pid": null,
-        "ppid": 2484
+        "ppid": 2484,
+        "sample_process_tree": false
       },
       {
         "call_count": 3197,
@@ -4592,7 +4595,8 @@
         "first_seen": "2026-07-25 17:53:59,668",
         "name": "wermgr.exe",
         "pid": null,
-        "ppid": 956
+        "ppid": 956,
+        "sample_process_tree": false
       },
       {
         "call_count": 15,
@@ -4600,7 +4604,8 @@
         "first_seen": "2026-07-25 17:53:59,777",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 800,
@@ -4608,7 +4613,8 @@
         "first_seen": "2026-07-25 17:54:05,933",
         "name": "skotes.exe",
         "pid": null,
-        "ppid": 2204
+        "ppid": 2204,
+        "sample_process_tree": true
       },
       {
         "call_count": 563,
@@ -4616,7 +4622,8 @@
         "first_seen": "2026-07-25 17:55:26,847",
         "name": "skotes.exe",
         "pid": null,
-        "ppid": 956
+        "ppid": 956,
+        "sample_process_tree": false
       }
     ],
     "staged_by_sandbox_note": "The row marked staged_by_sandbox is the first process that runs the submitted file, started by no process that runs it, at a path the report does not show written during the run: the sandbox started the submitted file from there.",

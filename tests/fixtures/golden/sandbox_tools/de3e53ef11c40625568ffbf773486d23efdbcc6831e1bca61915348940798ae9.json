@@ -3910,7 +3910,8 @@
         "first_seen": "2026-07-25 17:55:19,390",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 0,
@@ -3918,7 +3919,8 @@
         "first_seen": "2026-07-25 17:55:30,770",
         "name": "wermgr.exe",
         "pid": null,
-        "ppid": 956
+        "ppid": 956,
+        "sample_process_tree": false
       },
       {
         "call_count": 11272,
@@ -3927,6 +3929,7 @@
         "name": "de3e53ef11c40625568f.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       },
       {
@@ -3935,7 +3938,8 @@
         "first_seen": "2026-08-13 19:38:16,822",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 1430,
@@ -3943,7 +3947,8 @@
         "first_seen": "2026-08-13 19:39:33,190",
         "name": "msiexec.exe",
         "pid": null,
-        "ppid": 988
+        "ppid": 988,
+        "sample_process_tree": true
       },
       {
         "call_count": 159,
@@ -3951,7 +3956,8 @@
         "first_seen": "2026-08-13 19:40:29,538",
         "name": "WmiPrvSE.exe",
         "pid": null,
-        "ppid": 816
+        "ppid": 816,
+        "sample_process_tree": false
       },
       {
         "call_count": 55,
@@ -3959,7 +3965,8 @@
         "first_seen": "2026-08-13 19:40:30,736",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       }
     ],
     "staged_by_sandbox_note": "The row marked staged_by_sandbox is the first process that runs the submitted file, started by no process that runs it, at a path the report does not show written during the run: the sandbox started the submitted file from there.",

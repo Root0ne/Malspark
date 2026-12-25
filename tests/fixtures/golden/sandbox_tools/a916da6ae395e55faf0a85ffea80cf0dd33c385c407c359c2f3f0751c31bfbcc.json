@@ -2780,6 +2780,7 @@
         "name": "a916da6ae395e55faf0a.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       }
     ],

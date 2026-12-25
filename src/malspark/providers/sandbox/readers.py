@@ -637,8 +637,6 @@ class TriageReportReader(ReportReader):
             source_format=self.id,
             task_reports=context.get("task_reports"),
             task_id=task_id,
-            # A disputed lineage row names its sandbox as the matched format declares it.
-            marked_by=self.name_for_text(fmt) if fmt is not None else "",
         )
         self._mark_unread(report, list(context.get("unread") or ()))
         return self._scaled(report, fmt)

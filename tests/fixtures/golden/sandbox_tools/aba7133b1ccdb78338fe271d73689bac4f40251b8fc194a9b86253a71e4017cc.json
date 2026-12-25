@@ -4368,7 +4368,8 @@
         "first_seen": "2026-07-25 17:53:31,787",
         "name": "powershell.exe",
         "pid": null,
-        "ppid": 4308
+        "ppid": 4308,
+        "sample_process_tree": true
       },
       {
         "call_count": 864,
@@ -4376,7 +4377,8 @@
         "first_seen": "2026-07-25 17:53:33,770",
         "name": "dllhost.exe",
         "pid": null,
-        "ppid": 816
+        "ppid": 816,
+        "sample_process_tree": false
       },
       {
         "call_count": 1022,
@@ -4384,7 +4386,8 @@
         "first_seen": "2026-07-25 17:53:38,841",
         "name": "dllhost.exe",
         "pid": null,
-        "ppid": 816
+        "ppid": 816,
+        "sample_process_tree": false
       },
       {
         "call_count": 2,
@@ -4392,7 +4395,8 @@
         "first_seen": "2026-07-25 17:54:49,149",
         "name": "TiWorker.exe",
         "pid": null,
-        "ppid": 816
+        "ppid": 816,
+        "sample_process_tree": false
       },
       {
         "call_count": 67,
@@ -4400,7 +4404,8 @@
         "first_seen": "2026-07-25 17:55:42,475",
         "name": "WmiPrvSE.exe",
         "pid": null,
-        "ppid": 816
+        "ppid": 816,
+        "sample_process_tree": false
       },
       {
         "call_count": 9907,
@@ -4409,6 +4414,7 @@
         "name": "aba7133b1ccdb78338fe.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       },
       {
@@ -4417,7 +4423,8 @@
         "first_seen": "2026-08-13 18:58:25,032",
         "name": "explorer.exe",
         "pid": null,
-        "ppid": 2484
+        "ppid": 2484,
+        "sample_process_tree": false
       },
       {
         "call_count": 8932,
@@ -4425,7 +4432,8 @@
         "first_seen": "2026-08-13 18:58:54,326",
         "name": "powershell.exe",
         "pid": null,
-        "ppid": 3676
+        "ppid": 3676,
+        "sample_process_tree": true
       },
       {
         "call_count": 93,
@@ -4433,7 +4441,8 @@
         "first_seen": "2026-08-13 18:58:59,409",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       }
     ],
     "staged_by_sandbox_note": "The row marked staged_by_sandbox is the first process that runs the submitted file, started by no process that runs it, at a path the report does not show written during the run: the sandbox started the submitted file from there.",

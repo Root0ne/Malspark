@@ -90,8 +90,8 @@ class TestTheTreeIsReadPerTask:
     def test_each_task_has_its_own_tree(self) -> None:
         trees = sample_process_trees(_two_tasks(), SAMPLE)
 
-        assert trees.by_task["t1"].pids == {"87"}
-        assert trees.by_task["t2"].pids == {"89"}
+        assert trees.by_task["t1"].pids == {"85", "87"}
+        assert trees.by_task["t2"].pids == {"87", "89"}
 
     def test_a_listing_with_no_task_is_one_tree_as_it_was(self) -> None:
         roots = [_node(10, SAMPLE, 1, children=[_node(11, "cmd.exe", 10)])]
@@ -168,12 +168,9 @@ class TestTheWriterIsOneProcess:
             f"read {EVERY_GUEST} of task t1"
         )
 
-    def test_a_disputed_writer_is_unattributed_and_named(self) -> None:
-        # 85 runs the submitted file and carries no mark: the two facts disagree.
-        assert _fact(_two_tasks(), pids=["85"], task="t1") == (
-            "the sandbox report says it was made by a process whose lineage the report's "
-            f"two facts dispute ({SAMPLE} (procid 85))"
-        )
+    def test_the_sample_s_own_process_without_the_flag_is_the_sample_s(self) -> None:
+        # 85 runs the submitted file and carries no flag: the file decides.
+        assert _fact(_two_tasks(), pids=["85"], task="t1") == ""
 
 
 class TestTheTreeTheReportIsBuiltFromKeepsTheIdentity:

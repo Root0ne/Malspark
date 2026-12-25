@@ -584,32 +584,33 @@ class TestTheLauncherAttributionIsReadPerDetonation:
 
     def _report(self, *, launched: bool) -> dict[str, Any]:
         from malspark.schemas.sandbox_document import LAUNCH_KEY
-        from malspark.schemas.sandbox_report import LINEAGE_MARKED_STORED
 
         report: dict[str, Any] = {
+            "target": {"name": "sample.exe"},
             "behavior": {
                 "processes": [
-                    # A wrapper the sandbox marked as the sample's.
-                    {"pid": 9, "process_name": "cmd.exe", "extra": {LINEAGE_MARKED_STORED: True}},
+                    # A wrapper that carries the sandbox's own flag.
+                    {"pid": 9, "process_name": "cmd.exe", "extra": {"orig": True}},
                     {"pid": 2, "process_name": "sample.exe"},
                 ]
-            }
+            },
         }
         if launched:
             report[LAUNCH_KEY] = dict(self.LAUNCHED)
         return report
 
-    def test_the_sandbox_s_sample_mark_is_set_aside_in_a_launcher_run(self) -> None:
+    def test_a_launcher_run_with_no_lineage_states_no_process_s_place(self) -> None:
         from malspark.providers.sandbox_tools import sandbox_processes
 
         rows = sandbox_processes(self._report(launched=True))["processes"]
-        assert not any(row.get("marked") for row in rows)
+        assert not any("sample_process_tree" in row or "marked" in row for row in rows)
 
-    def test_a_bare_run_keeps_the_sandbox_s_sample_mark(self) -> None:
+    def test_a_bare_run_places_each_process_by_the_submitted_file(self) -> None:
         from malspark.providers.sandbox_tools import sandbox_processes
 
         rows = sandbox_processes(self._report(launched=False))["processes"]
-        assert [row.get("marked") for row in rows] == [True, None]
+        assert [row["sample_process_tree"] for row in rows] == [False, True]
+        assert not any("marked" in row for row in rows)
 
     def test_the_statement_follows_the_attribution_mark(self) -> None:
         from malspark.pipeline import sandbox_status as status

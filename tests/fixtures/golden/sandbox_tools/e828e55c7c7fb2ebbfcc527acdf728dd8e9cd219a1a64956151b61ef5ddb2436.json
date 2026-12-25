@@ -3570,7 +3570,8 @@
         "first_seen": "2026-07-25 17:54:01,327",
         "name": "schtasks.exe",
         "pid": null,
-        "ppid": 2988
+        "ppid": 2988,
+        "sample_process_tree": true
       },
       {
         "call_count": 225,
@@ -3578,7 +3579,8 @@
         "first_seen": "2026-07-25 17:54:02,077",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 26187,
@@ -3587,6 +3589,7 @@
         "name": "e828e55c7c7fb2ebbfcc.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       }
     ],

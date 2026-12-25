@@ -18,12 +18,12 @@ const names = (rows: ProcessRow[]) =>
 const TREE: ProcessNode[] = [
   node(4, "System", [
     node(400, "services.exe", [node(500, "svchost.exe", [node(510, "dllhost.exe")]), node(600, "spoolsv.exe")]),
-    node(700, "explorer.exe", [node(1024, "invoice.exe", [node(1180, "cmd.exe")], { marked: true })]),
+    node(700, "explorer.exe", [node(1024, "invoice.exe", [node(1180, "cmd.exe")], { sample_process_tree: true })]),
   ]),
 ];
 
 describe("the sample's path through the process tree (T-465)", () => {
-  it("opens the path to a marked process and what it started, and folds the rest", () => {
+  it("opens the path to a process of the sample's tree and what it started, and folds the rest", () => {
     expect(names(processRows(TREE, new Map(), CLOSED))).toEqual([
       "System",
       "  explorer.exe",
@@ -33,9 +33,9 @@ describe("the sample's path through the process tree (T-465)", () => {
     ]);
   });
 
-  it("flags a process by its mark, by an injection, or by a pid another field ties to it", () => {
+  it("flags a process by the sample's tree, by an injection, or by a pid another field ties to it", () => {
     const rows = processRows(
-      [node(1, "a", [node(2, "b", [], { injected_into: [9] }), node(3, "c"), node(5, "d")])],
+      [node(1, "a", [node(2, "b", [], { injected_into: [9] }), node(3, "c"), node(5, "d", [], { sample_process_tree: false })])],
       new Map([[3, ["made a DNS query"]]]),
       CLOSED,
     ).filter((r): r is Extract<ProcessRow, { kind: "process" }> => r.kind === "process");
@@ -46,6 +46,8 @@ describe("the sample's path through the process tree (T-465)", () => {
     ]);
     expect(rows[1].reasons).toEqual(["injects into 9"]);
     expect(rows[2].reasons).toEqual(["made a DNS query"]);
+    const [own] = processRows([node(7, "e", [], { sample_process_tree: true })], new Map(), CLOSED);
+    expect(own.kind === "process" && own.reasons).toEqual(["in the sample's process tree"]);
   });
 
   it("opens a fold, and the processes it held arrive closed", () => {

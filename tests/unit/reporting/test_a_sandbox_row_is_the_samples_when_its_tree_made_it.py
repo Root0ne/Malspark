@@ -88,10 +88,10 @@ class TestTheNormalisedFlowSaysWhichProcessMadeIt:
 
         assert "sample_process_tree" not in report.network.tcp[0]
 
-    def test_a_mark_and_a_file_name_that_disagree_state_nothing(self) -> None:
+    def test_the_file_name_decides_whatever_process_is_flagged(self) -> None:
+        # The sandbox's flag is no lineage: x.exe carries it and is not the submission.
         processes = [
             {"procid": 5, "procid_parent": 0, "image": "x.exe", "orig": True},
-            # Named like the submission, and not the process Triage marked.
             {"procid": 6, "procid_parent": 0, "image": "invoice.exe", "cmd": "invoice.exe"},
             {"procid": 7, "procid_parent": 0, "image": "svchost.exe", "cmd": "svchost.exe"},
         ]
@@ -105,51 +105,15 @@ class TestTheNormalisedFlowSaysWhichProcessMadeIt:
         )
 
         rows = report.network.tcp
-        assert [row.get("sample_process_tree") for row in rows] == [None, None, False]
-        assert [row.get("lineage_disputed") for row in rows] == ["marked", "file", None]
-        # Only a marked row names the sandbox whose mark it is.
-        assert [row.get("lineage_marked_by") for row in rows] == ["Triage", None, None]
+        assert [row.get("sample_process_tree") for row in rows] == [False, True, False]
+        assert not any("lineage_disputed" in row for row in rows)
 
-    def test_a_marked_row_names_the_sandbox_as_the_matched_format_declares_it(self) -> None:
-        processes = [
-            {"procid": 5, "procid_parent": 0, "image": "x.exe", "orig": True},
-            {"procid": 6, "procid_parent": 0, "image": "invoice.exe", "cmd": "invoice.exe"},
-        ]
-        overview = {"sample": {"id": "t1", "target": "invoice.exe", "sha256": "a" * 64}}
-        task = {
-            "processes": processes,
-            "network": {"flows": [{"proto": "tcp", "dst": f"{DOC}:443", "procid": 5}]},
-        }
-        report = triage_overview_to_sandbox_report(
-            overview,
-            provider="triage",
-            source_format="triage",
-            task_reports={"behavioral1": task},
-            marked_by="AcmeBox",
-        )
-        assert report.network.tcp[0]["lineage_marked_by"] == "AcmeBox"
+    def test_a_flag_alone_states_nothing(self) -> None:
+        processes = [{"procid": 5, "procid_parent": 0, "image": "x.exe", "orig": True}]
+        report = _triage(processes, [{"proto": "tcp", "dst": f"{DOC}:443", "procid": 5}])
 
-    def test_with_no_matched_format_the_reading_formats_declared_name_marks_the_row(
-        self, monkeypatch: Any
-    ) -> None:
-        from malspark.schemas import sandbox_report
-
-        named = {"triage": "Triage", "acme": "AcmeBox"}
-        monkeypatch.setattr(sandbox_report, "reader_display_name", lambda reader: named[reader])
-        processes = [
-            {"procid": 5, "procid_parent": 0, "image": "x.exe", "orig": True},
-            {"procid": 6, "procid_parent": 0, "image": "invoice.exe", "cmd": "invoice.exe"},
-        ]
-        overview = {"sample": {"id": "t1", "target": "invoice.exe", "sha256": "a" * 64}}
-        task = {
-            "processes": processes,
-            "network": {"flows": [{"proto": "tcp", "dst": f"{DOC}:443", "procid": 5}]},
-        }
-        report = triage_overview_to_sandbox_report(
-            overview, provider="p", source_format="acme", task_reports={"behavioral1": task}
-        )
-        assert report.source_format == "acme" and report.provider == "p"
-        assert report.network.tcp[0]["lineage_marked_by"] == "AcmeBox"
+        assert "sample_process_tree" not in report.network.tcp[0]
+        assert "sample_process_tree" not in report.processes[0].extra
 
     def test_neither_reader_function_assumes_its_format_or_its_provider(self) -> None:
         import inspect
@@ -170,7 +134,7 @@ class TestTheNormalisedFlowSaysWhichProcessMadeIt:
         report = reader.read(overview, provider="triage", task_reports={})
         assert report.source_format == reader.id
 
-    def test_a_mark_and_a_file_name_that_agree_are_the_sample(self) -> None:
+    def test_a_flagged_process_the_file_names_is_the_sample(self) -> None:
         processes = [
             {"procid": 5, "procid_parent": 0, "image": "invoice.exe", "orig": True},
             {"procid": 6, "procid_parent": 5, "image": "cmd.exe", "cmd": "cmd.exe /c ver"},

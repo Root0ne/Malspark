@@ -4089,7 +4089,8 @@
         "first_seen": "2026-07-25 17:53:30,707",
         "name": "services.exe",
         "pid": null,
-        "ppid": 488
+        "ppid": 488,
+        "sample_process_tree": false
       },
       {
         "call_count": 0,
@@ -4097,7 +4098,8 @@
         "first_seen": "2026-07-25 17:53:47,849",
         "name": "TextInputHost.exe",
         "pid": null,
-        "ppid": 816
+        "ppid": 816,
+        "sample_process_tree": false
       },
       {
         "call_count": 851,
@@ -4105,7 +4107,8 @@
         "first_seen": "2026-07-25 17:54:55,781",
         "name": "VSSVC.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 690,
@@ -4113,7 +4116,8 @@
         "first_seen": "2026-07-25 17:55:03,476",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 14546,
@@ -4121,7 +4125,8 @@
         "first_seen": "2026-07-25 17:55:30,284",
         "name": "mousocoreworker.exe",
         "pid": null,
-        "ppid": 816
+        "ppid": 816,
+        "sample_process_tree": false
       },
       {
         "call_count": 310,
@@ -4130,6 +4135,7 @@
         "name": "cc6f82015fc2e26a65da.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       },
       {
@@ -4138,7 +4144,8 @@
         "first_seen": "2026-08-13 23:19:40,297",
         "name": "Fondue.exe",
         "pid": null,
-        "ppid": 2680
+        "ppid": 2680,
+        "sample_process_tree": true
       },
       {
         "call_count": 65,
@@ -4146,7 +4153,8 @@
         "first_seen": "2026-08-13 23:19:46,081",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 1789,
@@ -4154,7 +4162,8 @@
         "first_seen": "2026-08-13 23:19:49,420",
         "name": "Fondue.exe",
         "pid": null,
-        "ppid": 3716
+        "ppid": 3716,
+        "sample_process_tree": true
       },
       {
         "call_count": 1154,
@@ -4162,7 +4171,8 @@
         "first_seen": "2026-08-13 23:20:04,169",
         "name": "OptionalFeatures.EXE",
         "pid": null,
-        "ppid": 5316
+        "ppid": 5316,
+        "sample_process_tree": true
       }
     ],
     "staged_by_sandbox_note": "The row marked staged_by_sandbox is the first process that runs the submitted file, started by no process that runs it, at a path the report does not show written during the run: the sandbox started the submitted file from there.",

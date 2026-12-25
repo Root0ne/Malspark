@@ -4449,7 +4449,8 @@
         "first_seen": "2026-07-25 17:55:05,538",
         "name": "WmiPrvSE.exe",
         "pid": null,
-        "ppid": 816
+        "ppid": 816,
+        "sample_process_tree": false
       },
       {
         "call_count": 753,
@@ -4457,7 +4458,8 @@
         "first_seen": "2026-07-25 17:55:08,902",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 862,
@@ -4465,7 +4467,8 @@
         "first_seen": "2026-07-25 17:55:25,663",
         "name": "dllhost.exe",
         "pid": null,
-        "ppid": 816
+        "ppid": 816,
+        "sample_process_tree": false
       },
       {
         "call_count": 0,
@@ -4473,7 +4476,8 @@
         "first_seen": "2026-07-25 17:55:44,404",
         "name": "TiWorker.exe",
         "pid": null,
-        "ppid": 816
+        "ppid": 816,
+        "sample_process_tree": false
       },
       {
         "call_count": 0,
@@ -4481,7 +4485,8 @@
         "first_seen": "2026-07-25 17:55:44,442",
         "name": "TextInputHost.exe",
         "pid": null,
-        "ppid": 816
+        "ppid": 816,
+        "sample_process_tree": false
       },
       {
         "call_count": 29684,
@@ -4490,6 +4495,7 @@
         "name": "a06d2f622eb4e0403f8a.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       },
       {
@@ -4498,7 +4504,8 @@
         "first_seen": "2026-08-13 23:37:14,453",
         "name": "explorer.exe",
         "pid": null,
-        "ppid": 2484
+        "ppid": 2484,
+        "sample_process_tree": false
       },
       {
         "call_count": 111,
@@ -4506,7 +4513,8 @@
         "first_seen": "2026-08-13 23:37:23,103",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 11177,
@@ -4514,7 +4522,8 @@
         "first_seen": "2026-08-13 23:37:48,125",
         "name": "TextInputHost.exe",
         "pid": null,
-        "ppid": 816
+        "ppid": 816,
+        "sample_process_tree": false
       }
     ],
     "staged_by_sandbox_note": "The row marked staged_by_sandbox is the first process that runs the submitted file, started by no process that runs it, at a path the report does not show written during the run: the sandbox started the submitted file from there.",

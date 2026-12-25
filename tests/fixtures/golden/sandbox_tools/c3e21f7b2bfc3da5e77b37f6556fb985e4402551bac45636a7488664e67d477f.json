@@ -3660,6 +3660,7 @@
         "name": "c3e21f7b2bfc3da5e77b.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       },
       {
@@ -3668,7 +3669,8 @@
         "first_seen": "2026-08-10 21:47:25,090",
         "name": "WinHost32.exe",
         "pid": null,
-        "ppid": 4116
+        "ppid": 4116,
+        "sample_process_tree": true
       },
       {
         "call_count": 236,
@@ -3676,7 +3678,8 @@
         "first_seen": "2026-08-10 21:47:26,695",
         "name": "cmd.exe",
         "pid": null,
-        "ppid": 4116
+        "ppid": 4116,
+        "sample_process_tree": true
       }
     ],
     "staged_by_sandbox_note": "The row marked staged_by_sandbox is the first process that runs the submitted file, started by no process that runs it, at a path the report does not show written during the run: the sandbox started the submitted file from there.",

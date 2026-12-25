@@ -117,12 +117,8 @@ from malspark.schemas.isr_models import (
 )
 from malspark.schemas.judgement import indicator_type_for, publication_for
 from malspark.schemas.sandbox_report import (
-    LINEAGE_FILE,
-    LINEAGE_MARKED,
     LINEAGE_STORED_MARKED_BY,
-    PLACED_IN_TREE,
     PLACED_OUTSIDE,
-    PLACED_UNSETTLED,
     PLACED_UNSTATED,
     PROCESS_TASK_KEY,
     SAMPLE_TREE_KEY,
@@ -136,7 +132,6 @@ from malspark.schemas.stix_models import (
     EVIDENCE_NOTE_PROPERTY,
     EVIDENCE_REFS_PROPERTY,
     KNOWN_KILL_CHAINS,
-    LINEAGE_DISPUTED_PROPERTY,
     OBSERVED_IN_PROPERTY,
     PROPERTY_NOT_CARRIED_CODE,
     SAMPLE_TREE_PROPERTY,
@@ -9538,37 +9533,19 @@ def _lineage_marks(
 
     By process identity, the properties its observable carries, read per
     listed process (:func:`process_placement`), never per pid: a process
-    outside the tree carries :data:`SAMPLE_TREE_PROPERTY` ``false``; one the
-    two lineage facts disagree about is disputed and says which fact alone
-    names it as the sample's (:data:`LINEAGE_DISPUTED_PROPERTY`), as the
-    report's network rows say it of a flow's process. A process that stands
-    in two places takes the answer nearest the sample's tree. A process of
-    the tree carries nothing, nor does a reading of a tree process's pid
-    that records no lineage of its own, nor every process of a listing neither
-    fact names any process in: it says nothing either way.
+    outside the tree carries :data:`SAMPLE_TREE_PROPERTY` ``false``. A process
+    that stands in two places takes the answer nearest the sample's tree. A
+    process of the tree carries nothing, nor does a reading of a tree
+    process's pid that records no lineage of its own, nor every process of a
+    listing that names no process of the sample: it says nothing either way.
     """
-    # 0: the tree's; 1: disputed, with the fact alone naming it; 2: outside.
-    rank = {
-        PLACED_IN_TREE: 0,
-        PLACED_UNSETTLED: 0,
-        LINEAGE_MARKED: 1,
-        LINEAGE_FILE: 1,
-        PLACED_OUTSIDE: 2,
-    }
-    placed: dict[tuple[int, int, str, str], tuple[int, str]] = {}
+    outside: dict[tuple[int, int, str, str], bool] = {}
     for node, where in process_placement(roots, file_name, sha256):
         if where == PLACED_UNSTATED:
             return {}
-        state = (rank[where], where if rank[where] == 1 else "")
         key = process_identity(node)
-        placed[key] = min(placed.get(key, state), state)
-    marks: dict[tuple[int, int, str, str], dict[str, Any]] = {}
-    for key, (level, which) in placed.items():
-        if level == 2:
-            marks[key] = {SAMPLE_TREE_PROPERTY: False}
-        elif level == 1:
-            marks[key] = {LINEAGE_DISPUTED_PROPERTY: which}
-    return marks
+        outside[key] = outside.get(key, True) and where == PLACED_OUTSIDE
+    return {key: {SAMPLE_TREE_PROPERTY: False} for key, held in outside.items() if held}
 
 
 def _processes_to_observables(
@@ -9592,7 +9569,7 @@ def _processes_to_observables(
     A process the sample's lineage rule leaves out of the sample's tree is
     kept, with its place in the tree, and carries what the rule says of it
     (``marks``, :func:`_lineage_marks`): the sandbox watched it, and it is not
-    the sample's, or its lineage is disputed.
+    the sample's.
     """
     out: list[File | Process | Directory] = []
     images: dict[str, File] = {}

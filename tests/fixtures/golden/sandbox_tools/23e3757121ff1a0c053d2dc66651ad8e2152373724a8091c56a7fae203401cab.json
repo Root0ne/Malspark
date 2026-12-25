@@ -3502,7 +3502,8 @@
         "first_seen": "2026-07-25 17:53:16,583",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 467,
@@ -3510,7 +3511,8 @@
         "first_seen": "2026-07-25 17:53:19,732",
         "name": "cmd.exe",
         "pid": null,
-        "ppid": 4344
+        "ppid": 4344,
+        "sample_process_tree": true
       },
       {
         "call_count": 1301,
@@ -3519,6 +3521,7 @@
         "name": "23e3757121ff1a0c053d.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       },
       {
@@ -3527,7 +3530,8 @@
         "first_seen": "2026-08-10 22:02:38,574",
         "name": "23e3757121ff1a0c053d.exe",
         "pid": null,
-        "ppid": 1148
+        "ppid": 1148,
+        "sample_process_tree": true
       }
     ],
     "staged_by_sandbox_note": "The row marked staged_by_sandbox is the first process that runs the submitted file, started by no process that runs it, at a path the report does not show written during the run: the sandbox started the submitted file from there.",

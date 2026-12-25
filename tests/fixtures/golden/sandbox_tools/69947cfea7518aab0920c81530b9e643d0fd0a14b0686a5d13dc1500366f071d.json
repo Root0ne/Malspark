@@ -3291,7 +3291,8 @@
         "first_seen": "2026-07-25 17:53:27,573",
         "name": "WerFault.exe",
         "pid": null,
-        "ppid": 2608
+        "ppid": 2608,
+        "sample_process_tree": true
       },
       {
         "call_count": 99,
@@ -3300,6 +3301,7 @@
         "name": "69947cfea7518aab0920.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       }
     ],

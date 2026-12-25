@@ -3184,7 +3184,8 @@
         "first_seen": "2026-08-10 23:25:58,770",
         "name": "bf158ab1720e6a0da531.exe",
         "pid": null,
-        "ppid": 2508
+        "ppid": 2508,
+        "sample_process_tree": true
       }
     ],
     "total": 1

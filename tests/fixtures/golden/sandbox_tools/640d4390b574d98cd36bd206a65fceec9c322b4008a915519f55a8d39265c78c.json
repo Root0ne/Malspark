@@ -4122,7 +4122,8 @@
         "first_seen": "2026-07-25 17:54:27,691",
         "name": "640d4390b574d98cd36b.exe",
         "pid": null,
-        "ppid": 2684
+        "ppid": 2684,
+        "sample_process_tree": true
       },
       {
         "call_count": 11972,
@@ -4130,7 +4131,8 @@
         "first_seen": "2026-07-25 17:54:46,497",
         "name": "WerFault.exe",
         "pid": null,
-        "ppid": 6800
+        "ppid": 6800,
+        "sample_process_tree": true
       },
       {
         "call_count": 25528,
@@ -4139,6 +4141,7 @@
         "name": "640d4390b574d98cd36b.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       }
     ],

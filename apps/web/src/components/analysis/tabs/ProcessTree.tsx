@@ -123,7 +123,9 @@ export function ProcessDetail({ row }: { row: Extract<ProcessRow, { kind: "proce
           ? row.reasons.join("; ")
           : row.onPath
             ? "Started by, or the parent of, a process the report ties to the sample"
-            : "Not on the sample's path"}
+            : n.sample_process_tree === false
+              ? "Outside the sample's process tree"
+              : "Not on the sample's path"}
       </Pair>
     </dl>
   );

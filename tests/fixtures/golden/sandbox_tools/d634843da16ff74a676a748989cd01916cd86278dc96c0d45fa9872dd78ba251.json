@@ -4881,7 +4881,8 @@
         "first_seen": "2026-07-25 17:53:02,778",
         "name": "TextInputHost.exe",
         "pid": null,
-        "ppid": 816
+        "ppid": 816,
+        "sample_process_tree": false
       },
       {
         "call_count": 55,
@@ -4889,7 +4890,8 @@
         "first_seen": "2026-07-25 17:53:21,374",
         "name": "services.exe",
         "pid": null,
-        "ppid": 488
+        "ppid": 488,
+        "sample_process_tree": false
       },
       {
         "call_count": 38120,
@@ -4897,7 +4899,8 @@
         "first_seen": "2026-07-25 17:54:24,239",
         "name": "mousocoreworker.exe",
         "pid": null,
-        "ppid": 816
+        "ppid": 816,
+        "sample_process_tree": false
       },
       {
         "call_count": 178,
@@ -4905,7 +4908,8 @@
         "first_seen": "2026-07-25 17:54:43,196",
         "name": "WmiPrvSE.exe",
         "pid": null,
-        "ppid": 816
+        "ppid": 816,
+        "sample_process_tree": false
       },
       {
         "call_count": 115,
@@ -4913,7 +4917,8 @@
         "first_seen": "2026-07-25 17:54:43,415",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 785,
@@ -4921,7 +4926,8 @@
         "first_seen": "2026-07-25 17:55:02,614",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 4442,
@@ -4929,7 +4935,8 @@
         "first_seen": "2026-07-25 17:55:09,754",
         "name": "wpscloudsvr.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 9904,
@@ -4937,7 +4944,8 @@
         "first_seen": "2026-07-25 17:55:16,798",
         "name": "ksomisc.exe",
         "pid": null,
-        "ppid": 6944
+        "ppid": 6944,
+        "sample_process_tree": false
       },
       {
         "call_count": 4452,
@@ -4945,7 +4953,8 @@
         "first_seen": "2026-07-25 17:55:28,207",
         "name": "wpscloudsvr.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 138,
@@ -4953,7 +4962,8 @@
         "first_seen": "2026-07-25 17:55:33,937",
         "name": "DynamicDependencyLifetimeManagerShadow.exe",
         "pid": null,
-        "ppid": 1832
+        "ppid": 1832,
+        "sample_process_tree": false
       },
       {
         "call_count": 6360,
@@ -4961,7 +4971,8 @@
         "first_seen": "2026-07-25 17:55:34,140",
         "name": "ksomisc.exe",
         "pid": null,
-        "ppid": 9056
+        "ppid": 9056,
+        "sample_process_tree": false
       },
       {
         "call_count": 799,
@@ -4969,7 +4980,8 @@
         "first_seen": "2026-07-25 17:55:35,296",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 270,
@@ -4977,7 +4989,8 @@
         "first_seen": "2026-07-25 17:55:39,447",
         "name": "regsvr32.exe",
         "pid": null,
-        "ppid": 8152
+        "ppid": 8152,
+        "sample_process_tree": false
       },
       {
         "call_count": 40,
@@ -4985,7 +4998,8 @@
         "first_seen": "2026-07-25 17:55:44,473",
         "name": "DynamicDependencyLifetimeManagerShadow.exe",
         "pid": null,
-        "ppid": 10016
+        "ppid": 10016,
+        "sample_process_tree": false
       },
       {
         "call_count": 309,
@@ -4994,6 +5008,7 @@
         "name": "d634843da16ff74a676a.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       },
       {
@@ -5002,7 +5017,8 @@
         "first_seen": "2026-08-10 23:05:13,622",
         "name": "Fondue.exe",
         "pid": null,
-        "ppid": 5104
+        "ppid": 5104,
+        "sample_process_tree": true
       },
       {
         "call_count": 831,
@@ -5010,7 +5026,8 @@
         "first_seen": "2026-08-10 23:05:18,514",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 1343,
@@ -5018,7 +5035,8 @@
         "first_seen": "2026-08-10 23:05:22,556",
         "name": "Fondue.exe",
         "pid": null,
-        "ppid": 312
+        "ppid": 312,
+        "sample_process_tree": true
       }
     ],
     "staged_by_sandbox_note": "The row marked staged_by_sandbox is the first process that runs the submitted file, started by no process that runs it, at a path the report does not show written during the run: the sandbox started the submitted file from there.",

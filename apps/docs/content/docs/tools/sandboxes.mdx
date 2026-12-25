@@ -105,7 +105,7 @@ is a path the system itself ships, asked of the platform's one catalogue of
 shipped paths (`data/host_benign_locations_v1.json`, read by
 `stated_host_values.shipped_match`, the path whole), is never the place; a
 row that states no folder and whose name the system ships cannot be told and
-is not marked either. The sandbox's own mark of the sample's processes is not
+is not marked either. The sandbox's own flag on a process is not
 read: it stands on the sample's children and the desktop's processes, not on
 the process the sandbox started. A path the report shows written during the run (the files it collected
 and its file-write operations, each part where the reader declares it fills
@@ -157,7 +157,7 @@ arrangement: its document is the report itself, key for key and in order, with
 the four blocks CAPE names otherwise under the document's words in the same
 place (`CAPE` is `extracted`, `procdump` is `procdumps`, `procmemory` is
 `memory`, `suricata` is `ids`). A stored document that holds these blocks under CAPE's words is read under them: a block missing under the document's word is read under CAPE's. A Triage report keeps its target's other
-digests, each process's guest pid and parent and the sample mark, each
+digests, each process's guest pid and parent and its `orig` flag, each
 signature's tags and label, what Triage extracted (overview and task reports),
 the overview's analysis, task and target blocks, each flow's and request's
 other fields under `extra` (source, times, bytes, the name and TLS facts, every
@@ -306,8 +306,12 @@ report and task with the facts the process view gives it: its `id` (the
 report's process id), the guest's pid (`guest_pid`) where the reader declares
 where a process row holds it and it is another number (Triage: the row's
 `extra.pid`, so an entry reads `cmd.exe`, process id 86, pid 3444), its
-`image`, its `platform_lineage` in a launcher run, or `marked` where the
-sandbox marks it as the sample's; an id the task does not list is stated
+`image`, its `platform_lineage` in a launcher run, and `sample_process_tree`:
+`true` in the sample's process tree, `false` for a listed process outside it,
+left out where the report does not say (the pack's line writes "in" or
+"outside the sample's process tree"). The process view's rows state the same
+key. The tree is read from the submitted file, never from a sandbox's own flag
+([how](/docs/architecture/rendered-report/)); an id the task does not list is stated
 `not_listed`, one listed more than once, or in more than one task by an
 indicator naming none, `not_settled`, and a field holding a value that cannot
 be an id states no process and is kept among the values. Beside them, the
@@ -585,7 +589,7 @@ route read the declaration, never a format's name:
 | `reader` | The id of the registered report reader that reads the format into the neutral report: `cape2`, `cuckoo`, `triage`, `generic` or one an operator registers ([report readers](#report-readers-are-registered)), or empty for a format no reader reads yet. An upload of a format whose reader is not registered is refused (422) with a message saying so. |
 | `mapping` | For a format read by the JSONPath mapping reader (`generic`): where each part of its reports sits, in the shape of `sandbox.rest.mapping` (channels, `field_names`, `channels`, `places`). Each path is checked when the setting is saved. Absent, the format reads through `sandbox.rest.mapping`. A format that declares a mapping must name a reader that reads one; otherwise its upload is refused in words. |
 | `signature_scale` | What a signature's severity number means: `{name, rungs}`, the rung of the severity ladder (Informational, Low, Medium, High, Critical) each score from 1 up names. Absent where the format documents no scale. |
-| `display_name` | The name published text gives the sandbox whose report this is, such as the sentence that says a process the sandbox marks as the sample's is disputed (`Triage`, `CAPE`, `Cuckoo` for the built-ins); empty uses the format's `name`. |
+| `display_name` | The name published text gives the sandbox whose report this is, such as the sentence a report stored while the sandbox's own flag was read as a lineage carries (`Triage`, `CAPE`, `Cuckoo` for the built-ins); empty uses the format's `name`. |
 
 Field paths are the tool declarations' JSON-pointer-like paths (`/` keys and
 `*` for every item), read in time linear in the report. `**` (any depth) is

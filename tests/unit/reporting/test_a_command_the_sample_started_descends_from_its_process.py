@@ -85,15 +85,15 @@ class TestWhichCommandIsTheSamples:
         assert [node.pid for node in started] == [101, 102]
         assert [node.pid for node in others] == [95]
 
-    def test_a_marked_root_no_file_names_keeps_its_children(self) -> None:
-        # A renamed or staged copy the sandbox marks, its name and digest unmatched:
-        # the mark is then the one lineage fact, and its children are its own.
+    def test_a_root_stated_to_be_the_sample_s_keeps_its_children(self) -> None:
+        # A member of a submitted archive, its name and digest unmatched: the row
+        # states its place, read from the whole report, and its children are its own.
         renamed = ProcessNode(
             pid=70,
             ppid=4,
             name="C:\\Users\\a\\AppData\\Local\\Temp\\inner.exe",
             command_line="inner.exe",
-            marked=True,
+            sample_process_tree=True,
             children=[_child(71, 70, "cmd.exe /c whoami")],
         )
         report = _report(renamed)

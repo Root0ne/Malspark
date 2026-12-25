@@ -6,8 +6,8 @@
  * A tree of three hundred benign system processes with the sample's two
  * children somewhere in it read as a wall; a reader had to find the sample
  * before reading what it did. Which processes matter is read from the report
- * rather than from process names: a process is flagged when the sandbox marks
- * it as the sample's (`marked`), when it injects into another, or when another
+ * rather than from process names: a process is flagged when it is in the
+ * sample's process tree, when it injects into another, or when another
  * part of the report ties a behaviour to its pid (a DNS query, a registry
  * write). A flagged process, every ancestor of it and every process it started
  * are the path; the path is open, and the processes beside it fold into one
@@ -32,7 +32,7 @@ export type ProcessRow =
       onPath: boolean;
       hasChildren: boolean;
       open: boolean;
-      /** The words saying why it is flagged ("marked by the sandbox", …). */
+      /** The words saying why it is flagged ("in the sample's process tree", …). */
       reasons: string[];
     }
   | {
@@ -79,7 +79,7 @@ export function behaviourPids(mr: MalwareReport | null | undefined): Map<number,
 /** Why one process is flagged, or nothing when it is not. */
 export function flagReasons(node: ProcessNode, tied: ReadonlyMap<number, string[]>): string[] {
   const reasons: string[] = [];
-  if (node.marked) reasons.push("marked as the sample's by the sandbox");
+  if (node.sample_process_tree) reasons.push("in the sample's process tree");
   if ((node.injected_into ?? []).length > 0) {
     reasons.push(`injects into ${node.injected_into.join(", ")}`);
   }

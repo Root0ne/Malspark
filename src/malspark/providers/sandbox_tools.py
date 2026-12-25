@@ -52,10 +52,10 @@ from malspark.schemas.sandbox_report import (
     LINEAGE_KEY,
     LINEAGE_LAUNCHER,
     LINEAGE_LAUNCHER_UNSETTLED,
-    LINEAGE_MARKED_STORED,
     LINEAGE_REASON_KEY,
     LINEAGE_SAMPLE,
     PROCESS_TASK_KEY,
+    SAMPLE_TREE_KEY,
     STAGED_KEY,
     STAGED_NOTE_KEY,
     dropped_size,
@@ -63,6 +63,7 @@ from malspark.schemas.sandbox_report import (
     reading_of_run,
     staged_note,
     started_by_the_sandbox,
+    tree_statements,
     written_during_the_run,
 )
 from malspark.schemas.signature_indicators import (
@@ -389,13 +390,16 @@ def sandbox_processes(
     # In a report a generated launcher's run produced, the sandbox's own
     # "this is the sample" mark points at the picked script or a wrapper,
     # never at the sample: it is set aside, and only the launch lineage says.
-    launched = _launcher_attributed(report, processes)
     # Every process's row; the place the sandbox started the submitted file
     # from is read from the report's own processes (each row read the one way
     # the document reads a process row, never the rows printed here), over
     # the whole listing whichever page is asked for, and the row of the same
     # process marked.
-    built = [_process_row(proc, launched) if isinstance(proc, dict) else None for proc in processes]
+    stated = _tree_statements(report, processes)
+    built = [
+        _process_row(proc, in_tree) if isinstance(proc, dict) else None
+        for proc, in_tree in zip(processes, stated, strict=True)
+    ]
     marked = started_positions(report, normalised_by)
     staged = {id(row) for position, row in enumerate(built) if position in marked}
     page, meta = _page(built, offset, limit)
@@ -489,8 +493,8 @@ def _not_a_list(value: Any) -> bool:
     return value is not None and not isinstance(value, list)
 
 
-def _process_row(proc: dict[str, Any], launched: bool) -> dict[str, Any]:
-    """One process's row of the view; ``launched``: a generated launcher's run."""
+def _process_row(proc: dict[str, Any], in_tree: bool | None) -> dict[str, Any]:
+    """One process's row of the view; ``in_tree``: where the report places it, where it says."""
     row = {
         "pid": proc.get("pid"),
         "ppid": proc.get("ppid") or proc.get("parent_id"),
@@ -503,11 +507,8 @@ def _process_row(proc: dict[str, Any], launched: bool) -> dict[str, Any]:
         # No count: a zero would say the process made none.
         del row["call_count"]
         row["absent"] = ["calls"]
-    # The sandbox's own mark that the process is the sample's, where the
-    # record carries one: one of the two lineage facts. Where the run
-    # submitted a generated launcher, the lineage the launch record gives
-    # (``sandbox_report.attribute_the_launcher``) is stated and decides it: a
-    # launcher's process is never the sample's.
+    # Where the run submitted a generated launcher, the lineage the launch
+    # record gives (``sandbox_report.attribute_the_launcher``).
     lineage = _launch_lineage(proc)
     if lineage:
         row[LINEAGE_KEY] = lineage
@@ -516,17 +517,46 @@ def _process_row(proc: dict[str, Any], launched: bool) -> dict[str, Any]:
     task = _task_of(proc)
     if task:
         row["task"] = task
-    if _is_marked(proc, launched):
-        row["marked"] = True
+    # Whether the process is in the sample's process tree, left out where the
+    # report does not say.
+    if in_tree is not None:
+        row[SAMPLE_TREE_KEY] = in_tree
     return row
 
 
-def _is_marked(proc: dict[str, Any], launched: bool) -> bool:
-    """Whether a process is marked as the sample's: by the launch lineage, else by the sandbox."""
-    lineage = _launch_lineage(proc)
-    return lineage == LINEAGE_SAMPLE or (
-        not launched and not lineage and _marked_as_the_sample(proc)
-    )
+def _tree_statements(report: dict[str, Any], processes: list[Any]) -> list[bool | None]:
+    """Whether each listed process is in the sample's process tree; ``None`` where not said.
+
+    What the rows state (``SAMPLE_TREE_KEY``, on a row's ``extra``) where the
+    report's reader or the launch record's reading stated it; the launch
+    lineage alone in a document kept before the rows stated it. In any other
+    report the same rule is read from the listing itself, each task on its
+    own (``sandbox_report.tree_statements``), by the name and digest the
+    target states. A generated launcher's run whose rows state no lineage says
+    nothing: which process is the launcher's is not known.
+    """
+    rows = [proc if isinstance(proc, dict) else {} for proc in processes]
+    extras = [row["extra"] if isinstance(row.get("extra"), dict) else {} for row in rows]
+    held = [extra.get(SAMPLE_TREE_KEY) for extra in extras]
+    launched = _launcher_attributed(report, processes)
+    if launched and not any(_launch_lineage(row) for row in rows):
+        return [None] * len(rows)
+    if any(isinstance(one, bool) for one in held):
+        return [one if isinstance(one, bool) else None for one in held]
+    if launched:
+        said = {LINEAGE_SAMPLE: True, LINEAGE_LAUNCHER: False}
+        return [said.get(_launch_lineage(row)) for row in rows]
+    by_task: dict[str, list[int]] = {}
+    lineage = process_lineage(processes)
+    for position, node in enumerate(lineage):
+        if node:
+            by_task.setdefault(node["task"], []).append(position)
+    out: list[bool | None] = [None] * len(processes)
+    for positions in by_task.values():
+        placed = tree_statements([lineage[at] for at in positions], *_submitted(report))
+        for at, in_tree in zip(positions, placed, strict=True):
+            out[at] = in_tree
+    return out
 
 
 def _task_of(proc: dict[str, Any]) -> str:
@@ -562,14 +592,6 @@ def _launch_lineage(proc: dict[str, Any]) -> str:
         str(value)
         if value in (LINEAGE_LAUNCHER, LINEAGE_LAUNCHER_UNSETTLED, LINEAGE_SAMPLE)
         else ""
-    )
-
-
-def _marked_as_the_sample(proc: dict[str, Any]) -> bool:
-    """Whether a process record carries the sandbox's mark that it is the sample's."""
-    extra = proc.get("extra")
-    return proc.get(LINEAGE_MARKED_STORED) is True or (
-        isinstance(extra, dict) and extra.get(LINEAGE_MARKED_STORED) is True
     )
 
 
@@ -748,10 +770,11 @@ class SignatureIndicators:
     in its task. Every process an indicator names is resolved to the process
     row of the same report and task, with the facts the process view states
     for it (its image, the guest's pid where the reader declares where a row
-    holds it, its launch lineage or the sandbox's mark); an id the task does
-    not list is stated as not listed, and one listed more than once is stated
-    as such, never dropped. Equal indicators of one task are listed once with
-    their count (``times``). A name's indicators are in one order: those
+    holds it, its launch lineage, whether it is in the sample's process tree);
+    an id the task does not list is stated as not listed, and one listed more
+    than once is stated as such, never dropped. Equal indicators of one task
+    are listed once with their count (``times``). A name's indicators are in
+    one order: those
     naming a process pairing (the acting and the target process) first, then
     those naming one process, then the rest, each group in the report's
     order. Every text is the report's and is written out
@@ -773,7 +796,8 @@ class SignatureIndicators:
         self._names: list[str] = []
         self._task_only: list[str] = []
         self._resolved: dict[str, tuple[list[dict[str, Any]], list[int]]] = {}
-        self._launched = False
+        # What the report states of each process row's place, by the row.
+        self._in_tree: dict[int, bool | None] = {}
         if self.fields is None or not isinstance(report, dict):
             self.fields = None
             return
@@ -794,7 +818,10 @@ class SignatureIndicators:
             if key is not None:
                 self._rows.setdefault(key, []).append(proc)
         self._listing = {key.task for key in self._rows}
-        self._launched = _launcher_attributed(report, processes)
+        self._in_tree = {
+            id(proc): in_tree
+            for proc, in_tree in zip(processes, _tree_statements(report, processes), strict=True)
+        }
         fields = self.fields
         named: dict[str, None] = {}
         signatures = place(report, "signatures")
@@ -876,10 +903,9 @@ class SignatureIndicators:
         lineage = _launch_lineage(proc)
         if lineage:
             out[LINEAGE_KEY] = lineage
-        if lineage == LINEAGE_SAMPLE or (
-            not self._launched and not lineage and _marked_as_the_sample(proc)
-        ):
-            out["marked"] = True
+        in_tree = self._in_tree.get(id(proc))
+        if in_tree is not None:
+            out[SAMPLE_TREE_KEY] = in_tree
         return out
 
     def _guest_pid(self, proc: dict[str, Any]) -> str | None:

@@ -302,6 +302,7 @@
         "name": "synthetic.exe",
         "pid": null,
         "ppid": 900,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       },
       {
@@ -310,7 +311,8 @@
         "first_seen": "2000-01-01 00:00:02,000",
         "name": "second.exe",
         "pid": null,
-        "ppid": 1000
+        "ppid": 1000,
+        "sample_process_tree": true
       }
     ],
     "staged_by_sandbox_note": "The row marked staged_by_sandbox is the first process that runs the submitted file, started by no process that runs it, at a path the report does not show written during the run: the sandbox started the submitted file from there.",

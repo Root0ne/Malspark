@@ -763,11 +763,10 @@ class Process(_Observable):
 # leaves out of the sample's tree (``reporting.renderers.stix_renderer``), as
 # the report's network rows say it of a flow's process: ``false`` under
 # ``SAMPLE_TREE_PROPERTY`` for one outside the tree
-# (``sandbox_report.SAMPLE_TREE_KEY``), and under ``LINEAGE_DISPUTED_PROPERTY``
-# the one fact that alone names a disputed one as the sample's (``marked`` or
-# ``file``, ``sandbox_report.LINEAGE_DISPUTED_KEY``). A process of the tree
-# carries neither. The platform's own: a judge's object never carries them
-# (``judge_postprocess.PLATFORM_ONLY_PROPERTIES``).
+# (``sandbox_report.SAMPLE_TREE_KEY``). A process of the tree carries nothing.
+# ``LINEAGE_DISPUTED_PROPERTY`` stands only in a bundle exported while a
+# process could be disputed. The platform's own: a judge's object never
+# carries either (``judge_postprocess.PLATFORM_ONLY_PROPERTIES``).
 SAMPLE_TREE_PROPERTY = "x_malspark_sample_process_tree"
 LINEAGE_DISPUTED_PROPERTY = "x_malspark_lineage_disputed"
 

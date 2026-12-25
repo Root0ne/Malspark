@@ -5209,7 +5209,8 @@
         "first_seen": "2026-07-25 17:52:41,683",
         "name": "._cache_000b535ab2a4fec86e2d.exe",
         "pid": null,
-        "ppid": 3612
+        "ppid": 3612,
+        "sample_process_tree": true
       },
       {
         "call_count": 7168,
@@ -5217,7 +5218,8 @@
         "first_seen": "2026-07-25 17:52:42,882",
         "name": "Synaptics.exe",
         "pid": null,
-        "ppid": 3612
+        "ppid": 3612,
+        "sample_process_tree": true
       },
       {
         "call_count": 5244,
@@ -5225,7 +5227,8 @@
         "first_seen": "2026-07-25 17:52:52,456",
         "name": "._cache_._cache_000b535ab2a4fec86e2d.exe",
         "pid": null,
-        "ppid": 5156
+        "ppid": 5156,
+        "sample_process_tree": true
       },
       {
         "call_count": 3876,
@@ -5233,7 +5236,8 @@
         "first_seen": "2026-07-25 17:53:05,279",
         "name": "icsys.icn.exe",
         "pid": null,
-        "ppid": 6376
+        "ppid": 6376,
+        "sample_process_tree": true
       },
       {
         "call_count": 23780,
@@ -5241,7 +5245,8 @@
         "first_seen": "2026-07-25 17:53:07,359",
         "name": "explorer.exe",
         "pid": null,
-        "ppid": 7100
+        "ppid": 7100,
+        "sample_process_tree": true
       },
       {
         "call_count": 1030,
@@ -5249,7 +5254,8 @@
         "first_seen": "2026-07-25 17:53:08,400",
         "name": "spoolsv.exe",
         "pid": null,
-        "ppid": 7744
+        "ppid": 7744,
+        "sample_process_tree": true
       },
       {
         "call_count": 23190,
@@ -5257,7 +5263,8 @@
         "first_seen": "2026-07-25 17:53:09,806",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 3832
+        "ppid": 3832,
+        "sample_process_tree": true
       },
       {
         "call_count": 591,
@@ -5265,7 +5272,8 @@
         "first_seen": "2026-07-25 17:53:11,525",
         "name": "spoolsv.exe",
         "pid": null,
-        "ppid": 8596
+        "ppid": 8596,
+        "sample_process_tree": true
       },
       {
         "call_count": 12700,
@@ -5273,7 +5281,8 @@
         "first_seen": "2026-07-25 17:53:12,410",
         "name": "explorer.exe",
         "pid": null,
-        "ppid": 2484
+        "ppid": 2484,
+        "sample_process_tree": false
       },
       {
         "call_count": 18895,
@@ -5282,6 +5291,7 @@
         "name": "000b535ab2a4fec86e2d.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       },
       {
@@ -5290,7 +5300,8 @@
         "first_seen": "2026-08-13 18:52:14,275",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       }
     ],
     "staged_by_sandbox_note": "The row marked staged_by_sandbox is the first process that runs the submitted file, started by no process that runs it, at a path the report does not show written during the run: the sandbox started the submitted file from there.",

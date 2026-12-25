@@ -3276,7 +3276,8 @@
         "first_seen": "2026-08-13 19:31:59,737",
         "name": "9b0dbc01aa6c7f30a59e.exe",
         "pid": null,
-        "ppid": 2508
+        "ppid": 2508,
+        "sample_process_tree": true
       },
       {
         "call_count": 43,
@@ -3284,7 +3285,8 @@
         "first_seen": "2026-08-13 19:32:11,144",
         "name": "9b0dbc01aa6c7f30a59e.exe",
         "pid": null,
-        "ppid": 4008
+        "ppid": 4008,
+        "sample_process_tree": true
       }
     ],
     "total": 2

@@ -14,7 +14,12 @@ from typing import Any
 from malspark.providers.sandbox.readers import required_reader
 from malspark.providers.sandbox_tools import read_view, sandbox_processes
 from malspark.schemas.sandbox_document import sandbox_document
-from malspark.schemas.sandbox_report import STAGED_KEY, STAGED_NOTE, STAGED_NOTE_KEY
+from malspark.schemas.sandbox_report import (
+    SAMPLE_TREE_KEY,
+    STAGED_KEY,
+    STAGED_NOTE,
+    STAGED_NOTE_KEY,
+)
 
 DIGEST = "c" * 64
 TEMP = "C:\\Users\\u\\AppData\\Local\\Temp"
@@ -125,7 +130,8 @@ class TestNothingElseChanges:
     def test_the_marked_row_keeps_every_field_it_had(self) -> None:
         marked = sandbox_processes(_triage())["processes"][0]
         plain = sandbox_processes(_triage(f"{TEMP}\\a8f3k2.exe"))["processes"][0]
-        assert set(marked) - set(plain) == {STAGED_KEY}
+        # The renamed file names no process, so that listing states no tree.
+        assert set(marked) - set(plain) == {STAGED_KEY, SAMPLE_TREE_KEY}
 
     def test_a_page_without_the_row_carries_no_sentence(self) -> None:
         answer = sandbox_processes(_triage(), offset=1, limit=2)

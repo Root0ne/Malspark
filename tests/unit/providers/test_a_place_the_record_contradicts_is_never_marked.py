@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 from malspark.providers.sandbox_tools import read_view, sandbox_processes
-from malspark.schemas.sandbox_report import STAGED_KEY, STAGED_NOTE_KEY
+from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY, STAGED_KEY, STAGED_NOTE_KEY
 
 DIGEST = "d" * 64
 STAGED = f"C:\\Users\\u\\AppData\\Local\\Temp\\{DIGEST}.exe"
@@ -109,10 +109,11 @@ class TestNothingMarkedSaysNothing:
         written = sandbox_processes(_report(processes, (INSTALLED,)))
         assert _marked(written) == []
         assert STAGED_NOTE_KEY not in written
-        # The rows are the rows the view gives where nothing qualifies at all.
+        # The rows are the rows the view gives where nothing qualifies at all,
+        # but for the tree the file's own process gives the listing.
         plain = sandbox_processes(_report([_process(10, 4, renamed), _process(11, 10, SVCHOST)]))
         assert [set(row) for row in written["processes"]] == [
-            set(row) for row in plain["processes"]
+            {*row, SAMPLE_TREE_KEY} for row in plain["processes"]
         ]
         assert set(written) == set(plain)
 

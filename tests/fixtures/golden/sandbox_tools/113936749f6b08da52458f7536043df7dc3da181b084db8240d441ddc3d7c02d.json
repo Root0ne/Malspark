@@ -3896,7 +3896,8 @@
         "first_seen": "2026-07-25 17:53:03,611",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 2823,
@@ -3904,7 +3905,8 @@
         "first_seen": "2026-07-25 17:53:12,894",
         "name": "msdcsc.exe",
         "pid": null,
-        "ppid": 4380
+        "ppid": 4380,
+        "sample_process_tree": true
       },
       {
         "call_count": 1299,
@@ -3912,7 +3914,8 @@
         "first_seen": "2026-07-25 17:53:13,588",
         "name": "notepad.exe",
         "pid": null,
-        "ppid": 5900
+        "ppid": 5900,
+        "sample_process_tree": true
       },
       {
         "call_count": 1183,
@@ -3920,7 +3923,8 @@
         "first_seen": "2026-07-25 17:55:11,931",
         "name": "TiWorker.exe",
         "pid": null,
-        "ppid": 816
+        "ppid": 816,
+        "sample_process_tree": false
       },
       {
         "call_count": 2564,
@@ -3929,6 +3933,7 @@
         "name": "113936749f6b08da5245.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       },
       {
@@ -3937,7 +3942,8 @@
         "first_seen": "2026-08-10 21:12:04,592",
         "name": "notepad.exe",
         "pid": null,
-        "ppid": 4380
+        "ppid": 4380,
+        "sample_process_tree": true
       }
     ],
     "staged_by_sandbox_note": "The row marked staged_by_sandbox is the first process that runs the submitted file, started by no process that runs it, at a path the report does not show written during the run: the sandbox started the submitted file from there.",

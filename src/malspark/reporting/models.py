@@ -416,10 +416,11 @@ class ProcessNode(BaseModel):
     ppid: int = 0
     name: str = ""
     command_line: str = ""
-    # Whether the sandbox marks the process as the sample's: one of the two
-    # lineage facts the sample's process tree is read from. Left out of the
-    # dump when not marked, as on a report stored before the field existed.
-    marked: bool = Field(default=False, exclude_if=lambda value: not value)
+    # Whether the process is in the sample's process tree, as the process view
+    # states it (``sandbox_report.SAMPLE_TREE_KEY``). ``None``, and left out of
+    # the dump, where the report does not say, as on a report stored before
+    # the field existed.
+    sample_process_tree: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     children: list[ProcessNode] = Field(default_factory=list)
     injected_into: list[int] = Field(default_factory=list)
     # The task the report lists the process in, where it holds several whose
@@ -433,6 +434,14 @@ class ProcessNode(BaseModel):
     # its path is the sandbox's, not the sample's doing. Left out of the dump
     # when not marked, as on a report stored before the field existed.
     staged_by_sandbox: bool = Field(default=False, exclude_if=lambda value: not value)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _without_the_sandbox_s_flag(cls, value: Any) -> Any:
+        """A node stored with ``marked``, read without it: it may hold the sandbox's own flag."""
+        if isinstance(value, dict) and "marked" in value:
+            return {key: held for key, held in value.items() if key != "marked"}
+        return value
 
 
 class RegistryMod(BaseModel):
@@ -784,10 +793,11 @@ class NetworkIP(BaseModel):
     # to it, as ``<image> (procid N)``: what the publish rule names when it
     # refuses the row. Empty when the report names none.
     outside_processes: list[str] = Field(default_factory=list)
-    # The processes the two lineage facts disagree about that made flows to
-    # it, as ``<image> (procid N)``: the ones only the sandbox's own mark names
-    # as the sample's, and the ones only the submitted file's own process tree
-    # does. Their flows state no attribution, and the publish rule says why.
+    # On a row stored while the sandbox's own flag was read as a lineage: the
+    # processes that made flows to it and that the flag alone, or the
+    # submitted file's own process tree alone, named as the sample's, as
+    # ``<image> (procid N)``. The publish rule says why such a row states no
+    # attribution; a row built now fills neither list.
     marked_only_processes: list[str] = Field(default_factory=list)
     file_only_processes: list[str] = Field(default_factory=list)
     # The name the sandbox whose mark ``marked_only_processes`` are declares

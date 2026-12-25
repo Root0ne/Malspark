@@ -53,7 +53,7 @@ test.describe("Behaviour", () => {
           process_tree: [
             proc(4, "System", [
               proc(400, "services.exe", [proc(500, "svchost.exe"), proc(600, "spoolsv.exe")]),
-              proc(700, "explorer.exe", [proc(1024, "invoice_scan.exe", [proc(1180, "cmd.exe")], { marked: true })]),
+              proc(700, "explorer.exe", [proc(1024, "invoice_scan.exe", [proc(1180, "cmd.exe")], { sample_process_tree: true })]),
             ]),
           ],
         },
@@ -72,7 +72,7 @@ test.describe("Behaviour", () => {
     await opener.click();
     const drawer = page.getByRole("dialog", { name: "invoice_scan.exe (1024)" });
     await expect(drawer).toContainText("invoice_scan.exe --run");
-    await expect(drawer).toContainText("marked as the sample's by the sandbox");
+    await expect(drawer).toContainText("in the sample's process tree");
     await page.keyboard.press("Escape");
     await expect(drawer).toHaveCount(0);
     await expect(opener).toBeFocused();

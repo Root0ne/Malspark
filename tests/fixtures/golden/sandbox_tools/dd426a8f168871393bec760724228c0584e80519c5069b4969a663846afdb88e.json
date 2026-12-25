@@ -2786,6 +2786,7 @@
         "name": "dd426a8f168871393bec.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       }
     ],

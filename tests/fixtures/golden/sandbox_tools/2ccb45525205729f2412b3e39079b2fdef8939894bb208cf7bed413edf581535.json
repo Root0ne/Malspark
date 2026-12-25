@@ -2479,6 +2479,7 @@
         "name": "2ccb45525205729f2412.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       }
     ],

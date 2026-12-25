@@ -3057,6 +3057,7 @@
         "name": "001628993305ca95ed6f.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       },
       {
@@ -3065,7 +3066,8 @@
         "first_seen": "2026-08-13 22:15:14,290",
         "name": "look2.exe",
         "pid": null,
-        "ppid": 1044
+        "ppid": 1044,
+        "sample_process_tree": true
       }
     ],
     "staged_by_sandbox_note": "The row marked staged_by_sandbox is the first process that runs the submitted file, started by no process that runs it, at a path the report does not show written during the run: the sandbox started the submitted file from there.",

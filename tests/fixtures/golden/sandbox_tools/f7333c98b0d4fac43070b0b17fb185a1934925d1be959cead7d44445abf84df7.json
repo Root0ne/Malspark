@@ -3761,7 +3761,8 @@
         "first_seen": "2026-07-25 17:53:01,337",
         "name": "OptionalFeatures.EXE",
         "pid": null,
-        "ppid": 5104
+        "ppid": 5104,
+        "sample_process_tree": true
       },
       {
         "call_count": 221,
@@ -3769,7 +3770,8 @@
         "first_seen": "2026-07-25 17:53:13,547",
         "name": "WmiPrvSE.exe",
         "pid": null,
-        "ppid": 816
+        "ppid": 816,
+        "sample_process_tree": false
       },
       {
         "call_count": 121,
@@ -3777,7 +3779,8 @@
         "first_seen": "2026-07-25 17:53:13,859",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 15507,
@@ -3785,7 +3788,8 @@
         "first_seen": "2026-07-25 17:55:30,023",
         "name": "mousocoreworker.exe",
         "pid": null,
-        "ppid": 816
+        "ppid": 816,
+        "sample_process_tree": false
       },
       {
         "call_count": 304,
@@ -3794,6 +3798,7 @@
         "name": "f7333c98b0d4fac43070.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       },
       {
@@ -3802,7 +3807,8 @@
         "first_seen": "2026-08-10 22:08:22,216",
         "name": "Fondue.exe",
         "pid": null,
-        "ppid": 4308
+        "ppid": 4308,
+        "sample_process_tree": true
       },
       {
         "call_count": 57,
@@ -3810,7 +3816,8 @@
         "first_seen": "2026-08-10 22:08:29,019",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 1674,
@@ -3818,7 +3825,8 @@
         "first_seen": "2026-08-10 22:08:32,703",
         "name": "Fondue.exe",
         "pid": null,
-        "ppid": 744
+        "ppid": 744,
+        "sample_process_tree": true
       }
     ],
     "staged_by_sandbox_note": "The row marked staged_by_sandbox is the first process that runs the submitted file, started by no process that runs it, at a path the report does not show written during the run: the sandbox started the submitted file from there.",

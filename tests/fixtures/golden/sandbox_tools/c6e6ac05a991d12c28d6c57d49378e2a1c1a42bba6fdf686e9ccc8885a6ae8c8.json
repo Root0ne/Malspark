@@ -3742,7 +3742,8 @@
         "first_seen": "2026-07-25 17:55:12,492",
         "name": "WmiPrvSE.exe",
         "pid": null,
-        "ppid": 816
+        "ppid": 816,
+        "sample_process_tree": false
       },
       {
         "call_count": 109,
@@ -3750,7 +3751,8 @@
         "first_seen": "2026-07-25 17:55:13,743",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 302,
@@ -3759,6 +3761,7 @@
         "name": "c6e6ac05a991d12c28d6.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       },
       {
@@ -3767,7 +3770,8 @@
         "first_seen": "2026-08-10 22:25:56,267",
         "name": "Fondue.exe",
         "pid": null,
-        "ppid": 4280
+        "ppid": 4280,
+        "sample_process_tree": true
       },
       {
         "call_count": 33,
@@ -3775,7 +3779,8 @@
         "first_seen": "2026-08-10 22:26:01,979",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 1486,
@@ -3783,7 +3788,8 @@
         "first_seen": "2026-08-10 22:26:05,743",
         "name": "Fondue.exe",
         "pid": null,
-        "ppid": 2684
+        "ppid": 2684,
+        "sample_process_tree": true
       },
       {
         "call_count": 25,
@@ -3791,7 +3797,8 @@
         "first_seen": "2026-08-10 22:26:45,768",
         "name": "services.exe",
         "pid": null,
-        "ppid": 488
+        "ppid": 488,
+        "sample_process_tree": false
       }
     ],
     "staged_by_sandbox_note": "The row marked staged_by_sandbox is the first process that runs the submitted file, started by no process that runs it, at a path the report does not show written during the run: the sandbox started the submitted file from there.",

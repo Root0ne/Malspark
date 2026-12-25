@@ -4518,7 +4518,8 @@
         "first_seen": "2026-07-25 17:53:04,668",
         "name": "1aab32f769ba3b4e2c65.exe",
         "pid": null,
-        "ppid": 424
+        "ppid": 424,
+        "sample_process_tree": true
       },
       {
         "call_count": 6958,
@@ -4526,7 +4527,8 @@
         "first_seen": "2026-07-25 17:53:10,141",
         "name": "RegSvcs.exe",
         "pid": null,
-        "ppid": 4384
+        "ppid": 4384,
+        "sample_process_tree": true
       },
       {
         "call_count": 797,
@@ -4534,7 +4536,8 @@
         "first_seen": "2026-07-25 17:53:34,358",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 374,
@@ -4542,7 +4545,8 @@
         "first_seen": "2026-07-25 17:53:36,794",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 1131,
@@ -4550,7 +4554,8 @@
         "first_seen": "2026-07-25 17:55:18,513",
         "name": "dllhost.exe",
         "pid": null,
-        "ppid": 816
+        "ppid": 816,
+        "sample_process_tree": false
       },
       {
         "call_count": 772,
@@ -4559,6 +4564,7 @@
         "name": "1aab32f769ba3b4e2c65.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       }
     ],

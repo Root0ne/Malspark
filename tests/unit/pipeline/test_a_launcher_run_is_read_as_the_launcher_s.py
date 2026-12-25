@@ -188,8 +188,9 @@ class TestTheReaderKeepsTheLauncherApart:
         assert launcher_flow[SAMPLE_TREE_KEY] is False
         assert launcher_flow[LINEAGE_KEY] == "launcher"
         assert launcher_flow[FLOW_PROCESS_KEY] == "powershell.exe"
-        # Before: the sandbox's mark on the script host put every flow in the tree.
-        unread = _report()
+        # Read with no launch record, the member the task ran is the submitted
+        # file, and every flow is of the tree the script host heads.
+        unread = _report(task={**_task(), "task": {"target": "launch.ps1"}})
         assert all(row.get(SAMPLE_TREE_KEY) is True for row in unread.network.tcp)
 
     def test_a_signature_of_the_launcher_alone_is_kept_out_of_the_sample_s_channels(
@@ -209,9 +210,16 @@ class TestTheReaderKeepsTheLauncherApart:
     def test_the_process_view_never_marks_a_launcher_process_as_the_sample_s(self) -> None:
         rows = sandbox_processes(sandbox_document(_attributed()))["processes"]
         by_pid = {row["pid"]: row for row in rows}
-        assert by_pid[1][LINEAGE_KEY] == "launcher" and "marked" not in by_pid[1]
-        assert by_pid[4][LINEAGE_KEY] == "launcher" and "marked" not in by_pid[4]
-        assert by_pid[2]["marked"] is True and by_pid[3]["marked"] is True
+        assert by_pid[1][LINEAGE_KEY] == by_pid[4][LINEAGE_KEY] == "launcher"
+        assert {pid: row[SAMPLE_TREE_KEY] for pid, row in by_pid.items()} == {
+            1: False,
+            4: False,
+            2: True,
+            3: True,
+        }
+        # The same with the task's own target, the launcher script, stated.
+        stated = _attributed(task={**_task(), "task": {"target": "launch.ps1"}})
+        assert sandbox_processes(sandbox_document(stated))["processes"] == rows
         # The rule every surface places a process by now roots the tree at the
         # sample, whatever name the job gave it.
         tree = sample_process_tree(rows, "Evil.exe", INTAKE)

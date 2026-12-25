@@ -3330,7 +3330,8 @@
         "first_seen": "2026-07-25 17:52:54,840",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 1704
+        "ppid": 1704,
+        "sample_process_tree": true
       },
       {
         "call_count": 925,
@@ -3338,7 +3339,8 @@
         "first_seen": "2026-07-25 17:52:57,517",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 4108
+        "ppid": 4108,
+        "sample_process_tree": true
       },
       {
         "call_count": 911,
@@ -3346,7 +3348,8 @@
         "first_seen": "2026-07-25 17:52:59,373",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 5324
+        "ppid": 5324,
+        "sample_process_tree": true
       },
       {
         "call_count": 949,
@@ -3354,7 +3357,8 @@
         "first_seen": "2026-07-25 17:53:01,443",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 5716
+        "ppid": 5716,
+        "sample_process_tree": true
       },
       {
         "call_count": 933,
@@ -3362,7 +3366,8 @@
         "first_seen": "2026-07-25 17:53:05,913",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 6124
+        "ppid": 6124,
+        "sample_process_tree": true
       },
       {
         "call_count": 935,
@@ -3370,7 +3375,8 @@
         "first_seen": "2026-07-25 17:53:08,590",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 6692
+        "ppid": 6692,
+        "sample_process_tree": true
       },
       {
         "call_count": 932,
@@ -3378,7 +3384,8 @@
         "first_seen": "2026-07-25 17:53:11,781",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 3784
+        "ppid": 3784,
+        "sample_process_tree": true
       },
       {
         "call_count": 935,
@@ -3386,7 +3393,8 @@
         "first_seen": "2026-07-25 17:53:15,338",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 7360
+        "ppid": 7360,
+        "sample_process_tree": true
       },
       {
         "call_count": 927,
@@ -3394,7 +3402,8 @@
         "first_seen": "2026-07-25 17:53:21,392",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 7768
+        "ppid": 7768,
+        "sample_process_tree": true
       },
       {
         "call_count": 937,
@@ -3402,7 +3411,8 @@
         "first_seen": "2026-07-25 17:53:23,798",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 7636
+        "ppid": 7636,
+        "sample_process_tree": true
       },
       {
         "call_count": 926,
@@ -3410,7 +3420,8 @@
         "first_seen": "2026-07-25 17:53:28,485",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 7980
+        "ppid": 7980,
+        "sample_process_tree": true
       },
       {
         "call_count": 947,
@@ -3418,7 +3429,8 @@
         "first_seen": "2026-07-25 17:53:31,631",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 768
+        "ppid": 768,
+        "sample_process_tree": true
       },
       {
         "call_count": 937,
@@ -3426,7 +3438,8 @@
         "first_seen": "2026-07-25 17:53:35,097",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 8316
+        "ppid": 8316,
+        "sample_process_tree": true
       },
       {
         "call_count": 941,
@@ -3434,7 +3447,8 @@
         "first_seen": "2026-07-25 17:53:39,050",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 8964
+        "ppid": 8964,
+        "sample_process_tree": true
       },
       {
         "call_count": 931,
@@ -3442,7 +3456,8 @@
         "first_seen": "2026-07-25 17:53:42,300",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 9200
+        "ppid": 9200,
+        "sample_process_tree": true
       },
       {
         "call_count": 934,
@@ -3450,7 +3465,8 @@
         "first_seen": "2026-07-25 17:53:44,644",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 9520
+        "ppid": 9520,
+        "sample_process_tree": true
       },
       {
         "call_count": 940,
@@ -3458,7 +3474,8 @@
         "first_seen": "2026-07-25 17:53:49,077",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 9892
+        "ppid": 9892,
+        "sample_process_tree": true
       },
       {
         "call_count": 930,
@@ -3466,7 +3483,8 @@
         "first_seen": "2026-07-25 17:53:56,163",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 9572
+        "ppid": 9572,
+        "sample_process_tree": true
       },
       {
         "call_count": 940,
@@ -3474,7 +3492,8 @@
         "first_seen": "2026-07-25 17:53:59,110",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 10508
+        "ppid": 10508,
+        "sample_process_tree": true
       },
       {
         "call_count": 933,
@@ -3482,7 +3501,8 @@
         "first_seen": "2026-07-25 17:54:02,217",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 10896
+        "ppid": 10896,
+        "sample_process_tree": true
       },
       {
         "call_count": 927,
@@ -3490,7 +3510,8 @@
         "first_seen": "2026-07-25 17:54:05,230",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 4632
+        "ppid": 4632,
+        "sample_process_tree": true
       },
       {
         "call_count": 949,
@@ -3498,7 +3519,8 @@
         "first_seen": "2026-07-25 17:54:08,058",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 10956
+        "ppid": 10956,
+        "sample_process_tree": true
       },
       {
         "call_count": 940,
@@ -3506,7 +3528,8 @@
         "first_seen": "2026-07-25 17:54:11,868",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 11476
+        "ppid": 11476,
+        "sample_process_tree": true
       },
       {
         "call_count": 932,
@@ -3514,7 +3537,8 @@
         "first_seen": "2026-07-25 17:54:15,247",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 12016
+        "ppid": 12016,
+        "sample_process_tree": true
       },
       {
         "call_count": 944,
@@ -3522,7 +3546,8 @@
         "first_seen": "2026-07-25 17:54:19,390",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 11572
+        "ppid": 11572,
+        "sample_process_tree": true
       },
       {
         "call_count": 937,
@@ -3530,7 +3555,8 @@
         "first_seen": "2026-07-25 17:54:22,310",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 12292
+        "ppid": 12292,
+        "sample_process_tree": true
       },
       {
         "call_count": 933,
@@ -3538,7 +3564,8 @@
         "first_seen": "2026-07-25 17:54:24,997",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 12656
+        "ppid": 12656,
+        "sample_process_tree": true
       },
       {
         "call_count": 930,
@@ -3546,7 +3573,8 @@
         "first_seen": "2026-07-25 17:54:27,997",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 13008
+        "ppid": 13008,
+        "sample_process_tree": true
       },
       {
         "call_count": 932,
@@ -3554,7 +3582,8 @@
         "first_seen": "2026-07-25 17:54:31,971",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 12680
+        "ppid": 12680,
+        "sample_process_tree": true
       },
       {
         "call_count": 945,
@@ -3562,7 +3591,8 @@
         "first_seen": "2026-07-25 17:54:37,174",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 13536
+        "ppid": 13536,
+        "sample_process_tree": true
       },
       {
         "call_count": 924,
@@ -3570,7 +3600,8 @@
         "first_seen": "2026-07-25 17:54:40,799",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 13984
+        "ppid": 13984,
+        "sample_process_tree": true
       },
       {
         "call_count": 930,
@@ -3578,7 +3609,8 @@
         "first_seen": "2026-07-25 17:54:44,471",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 4748
+        "ppid": 4748,
+        "sample_process_tree": true
       },
       {
         "call_count": 913,
@@ -3586,7 +3618,8 @@
         "first_seen": "2026-07-25 17:54:48,049",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 1132
+        "ppid": 1132,
+        "sample_process_tree": true
       },
       {
         "call_count": 931,
@@ -3594,7 +3627,8 @@
         "first_seen": "2026-07-25 17:54:51,392",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 14684
+        "ppid": 14684,
+        "sample_process_tree": true
       },
       {
         "call_count": 927,
@@ -3602,7 +3636,8 @@
         "first_seen": "2026-07-25 17:54:53,817",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 15128
+        "ppid": 15128,
+        "sample_process_tree": true
       },
       {
         "call_count": 949,
@@ -3610,7 +3645,8 @@
         "first_seen": "2026-07-25 17:54:56,692",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 6984
+        "ppid": 6984,
+        "sample_process_tree": true
       },
       {
         "call_count": 929,
@@ -3618,7 +3654,8 @@
         "first_seen": "2026-07-25 17:54:59,395",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 15460
+        "ppid": 15460,
+        "sample_process_tree": true
       },
       {
         "call_count": 914,
@@ -3626,7 +3663,8 @@
         "first_seen": "2026-07-25 17:55:01,692",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 15812
+        "ppid": 15812,
+        "sample_process_tree": true
       },
       {
         "call_count": 951,
@@ -3634,7 +3672,8 @@
         "first_seen": "2026-07-25 17:55:04,192",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 16160
+        "ppid": 16160,
+        "sample_process_tree": true
       },
       {
         "call_count": 945,
@@ -3642,7 +3681,8 @@
         "first_seen": "2026-07-25 17:55:06,521",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 16036
+        "ppid": 16036,
+        "sample_process_tree": true
       },
       {
         "call_count": 932,
@@ -3650,7 +3690,8 @@
         "first_seen": "2026-07-25 17:55:08,957",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 16664
+        "ppid": 16664,
+        "sample_process_tree": true
       },
       {
         "call_count": 959,
@@ -3658,7 +3699,8 @@
         "first_seen": "2026-07-25 17:55:11,660",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 17016
+        "ppid": 17016,
+        "sample_process_tree": true
       },
       {
         "call_count": 949,
@@ -3666,7 +3708,8 @@
         "first_seen": "2026-07-25 17:55:14,145",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 17364
+        "ppid": 17364,
+        "sample_process_tree": true
       },
       {
         "call_count": 925,
@@ -3674,7 +3717,8 @@
         "first_seen": "2026-07-25 17:55:16,957",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 17452
+        "ppid": 17452,
+        "sample_process_tree": true
       },
       {
         "call_count": 933,
@@ -3682,7 +3726,8 @@
         "first_seen": "2026-07-25 17:55:20,051",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 17804
+        "ppid": 17804,
+        "sample_process_tree": true
       },
       {
         "call_count": 941,
@@ -3690,7 +3735,8 @@
         "first_seen": "2026-07-25 17:55:22,426",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 18176
+        "ppid": 18176,
+        "sample_process_tree": true
       },
       {
         "call_count": 937,
@@ -3698,7 +3744,8 @@
         "first_seen": "2026-07-25 17:55:25,222",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 17824
+        "ppid": 17824,
+        "sample_process_tree": true
       },
       {
         "call_count": 944,
@@ -3706,7 +3753,8 @@
         "first_seen": "2026-07-25 17:55:27,863",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 18600
+        "ppid": 18600,
+        "sample_process_tree": true
       },
       {
         "call_count": 936,
@@ -3714,7 +3762,8 @@
         "first_seen": "2026-07-25 17:55:30,754",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 18972
+        "ppid": 18972,
+        "sample_process_tree": true
       },
       {
         "call_count": 921,
@@ -3722,7 +3771,8 @@
         "first_seen": "2026-07-25 17:55:33,457",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 19324
+        "ppid": 19324,
+        "sample_process_tree": true
       },
       {
         "call_count": 939,
@@ -3730,7 +3780,8 @@
         "first_seen": "2026-07-25 17:55:36,269",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 19480
+        "ppid": 19480,
+        "sample_process_tree": true
       },
       {
         "call_count": 927,
@@ -3738,7 +3789,8 @@
         "first_seen": "2026-07-25 17:55:39,097",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 19924
+        "ppid": 19924,
+        "sample_process_tree": true
       },
       {
         "call_count": 943,
@@ -3746,7 +3798,8 @@
         "first_seen": "2026-07-25 17:55:41,722",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 20312
+        "ppid": 20312,
+        "sample_process_tree": true
       },
       {
         "call_count": 801,
@@ -3754,7 +3807,8 @@
         "first_seen": "2026-07-25 17:55:44,425",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 20344
+        "ppid": 20344,
+        "sample_process_tree": true
       },
       {
         "call_count": 935,
@@ -3763,6 +3817,7 @@
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       },
       {
@@ -3771,7 +3826,8 @@
         "first_seen": "2026-08-13 20:17:38,563",
         "name": "a9b8879292fbf7bd63b7.exe",
         "pid": null,
-        "ppid": 4648
+        "ppid": 4648,
+        "sample_process_tree": true
       }
     ],
     "staged_by_sandbox_note": "The row marked staged_by_sandbox is the first process that runs the submitted file, started by no process that runs it, at a path the report does not show written during the run: the sandbox started the submitted file from there.",

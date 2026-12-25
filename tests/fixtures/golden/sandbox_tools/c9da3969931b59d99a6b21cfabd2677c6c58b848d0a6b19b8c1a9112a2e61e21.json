@@ -4148,7 +4148,8 @@
         "first_seen": "2026-07-25 17:53:12,800",
         "name": "cmd.exe",
         "pid": null,
-        "ppid": 5600
+        "ppid": 5600,
+        "sample_process_tree": true
       },
       {
         "call_count": 228,
@@ -4156,7 +4157,8 @@
         "first_seen": "2026-07-25 17:53:14,730",
         "name": "cmd.exe",
         "pid": null,
-        "ppid": 5600
+        "ppid": 5600,
+        "sample_process_tree": true
       },
       {
         "call_count": 312,
@@ -4164,7 +4166,8 @@
         "first_seen": "2026-07-25 17:53:16,398",
         "name": "INST.exe",
         "pid": null,
-        "ppid": 5088
+        "ppid": 5088,
+        "sample_process_tree": true
       },
       {
         "call_count": 883,
@@ -4172,7 +4175,8 @@
         "first_seen": "2026-07-25 17:53:17,874",
         "name": "Fondue.exe",
         "pid": null,
-        "ppid": 5956
+        "ppid": 5956,
+        "sample_process_tree": true
       },
       {
         "call_count": 1113,
@@ -4180,7 +4184,8 @@
         "first_seen": "2026-07-25 17:53:22,760",
         "name": "Fondue.exe",
         "pid": null,
-        "ppid": 6188
+        "ppid": 6188,
+        "sample_process_tree": true
       },
       {
         "call_count": 3013,
@@ -4189,6 +4194,7 @@
         "name": "c9da3969931b59d99a6b.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       },
       {
@@ -4197,7 +4203,8 @@
         "first_seen": "2026-08-13 21:39:15,051",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 901,
@@ -4205,7 +4212,8 @@
         "first_seen": "2026-08-13 21:39:18,217",
         "name": "final986987.exe",
         "pid": null,
-        "ppid": 3200
+        "ppid": 3200,
+        "sample_process_tree": true
       },
       {
         "call_count": 1436,
@@ -4213,7 +4221,8 @@
         "first_seen": "2026-08-13 21:39:20,373",
         "name": "final986987.exe",
         "pid": null,
-        "ppid": 5240
+        "ppid": 5240,
+        "sample_process_tree": true
       }
     ],
     "staged_by_sandbox_note": "The row marked staged_by_sandbox is the first process that runs the submitted file, started by no process that runs it, at a path the report does not show written during the run: the sandbox started the submitted file from there.",

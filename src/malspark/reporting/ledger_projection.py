@@ -87,13 +87,9 @@ from malspark.schemas.sandbox_report import (
     ACTED_ON_KEY,
     ACTED_ON_MORE_KEY,
     FLOW_PROCESS_KEY,
-    LINEAGE_DISPUTED_KEY,
-    LINEAGE_FILE,
     LINEAGE_LAUNCHER,
     LINEAGE_LAUNCHER_UNSETTLED,
-    LINEAGE_MARKED,
-    LINEAGE_MARKED_BY_KEY,
-    LINEAGE_MARKED_STORED,
+    LINEAGE_SAMPLE,
     PROCESS_TASK_KEY,
     PROCESS_UNLISTED_KEY,
     SAMPLE_TREE_KEY,
@@ -103,6 +99,7 @@ from malspark.schemas.sandbox_report import (
     TRAFFIC_FLOWS_LEFT_OUT_KEY,
     TRAFFIC_FLOWS_UNSETTLED_KEY,
     TRAFFIC_PROCESS_KEY,
+    flow_row_read,
     reading_of_run,
     request_user_agent,
     section_id,
@@ -120,9 +117,6 @@ if TYPE_CHECKING:
 # passing.
 _IDENTITY_KINDS = ("identity", "signing")
 
-# Beside an address's disputed lineage facts: the sandboxes whose mark they are.
-_MARKED_BY = "marked_by"
-
 # The lists of a sandbox network view whose rows are flows: each names the
 # address it reached and what the sandbox says of the process that made it.
 FLOW_ROWS = ("tcp", "udp")
@@ -133,8 +127,8 @@ def traffic_maker(row: Any) -> bool | tuple[str, str] | None:
 
     ``True`` for a process of the sample's tree; ``(kind, process)`` for a
     named process of another lineage (``TrafficMakers``: ``launcher``,
-    ``outside``, ``disputed``, ``unlisted``), the process as ``<image>
-    (procid N)`` or ``procid N``; ``None`` where the record names no process
+    ``outside``, ``unlisted``), the process as ``<image> (procid N)`` or
+    ``procid N``; ``None`` where the record names no process
     or names one whose lineage it does not state. A flow's or an HTTP
     request's row states these on itself, a DNS request's under its
     ``extra``; the process by the one key every reader writes it under
@@ -146,6 +140,7 @@ def traffic_maker(row: Any) -> bool | tuple[str, str] | None:
     extra = row.get("extra")
     if TRAFFIC_PROCESS_KEY not in row and SAMPLE_TREE_KEY not in row and isinstance(extra, dict):
         held = extra
+    held = flow_row_read(held)
     if held.get(SAMPLE_TREE_KEY) is True:
         return True
     procid = pid_of(held.get(TRAFFIC_PROCESS_KEY))
@@ -157,8 +152,6 @@ def traffic_maker(row: Any) -> bool | tuple[str, str] | None:
         return ("launcher", named)
     if held.get(SAMPLE_TREE_KEY) is False:
         return ("outside", named + _acted_on_words(held))
-    if held.get(LINEAGE_DISPUTED_KEY):
-        return ("disputed", named)
     if held.get(PROCESS_UNLISTED_KEY) is True:
         return ("unlisted", named)
     return None
@@ -1583,6 +1576,19 @@ def _registry_operation(value: Any) -> str:
     return operation if operation in _REGISTRY_OPERATIONS else "query"
 
 
+def _stated_in_tree(row: Mapping[str, Any]) -> bool | None:
+    """Whether a process row states its process is in the sample's tree; ``None``: not said.
+
+    A row stored before it stated so says it by its launch lineage. Its
+    ``marked`` with no such lineage was the sandbox's own flag, which is no
+    lineage: not read.
+    """
+    stated = row.get(SAMPLE_TREE_KEY)
+    if isinstance(stated, bool):
+        return stated
+    return {LINEAGE_SAMPLE: True, LINEAGE_LAUNCHER: False}.get(str(row.get(LINEAGE_KEY) or ""))
+
+
 def _process_nodes(data: dict[str, Any]) -> list[ProcessNode]:
     """The processes one process view's answer lists, as the report's nodes."""
     return [
@@ -1591,7 +1597,7 @@ def _process_nodes(data: dict[str, Any]) -> list[ProcessNode]:
             ppid=_int(row.get("ppid")),
             name=str(row.get("name") or ""),
             command_line=str(row.get("command_line") or ""),
-            marked=row.get("marked") is True,
+            sample_process_tree=_stated_in_tree(row),
             task=str(row.get("task") or ""),
             staged_by_sandbox=row.get(STAGED_KEY) is True,
         )
@@ -1883,7 +1889,6 @@ def network_from_ledger(
     unsettled: dict[str, list[str]] = {}
     only_unsettled: dict[str, list[bool]] = {}
     # And the processes the two lineage facts disagree about, by which fact names them.
-    disputed: dict[str, dict[str, list[str]]] = {}
     host_facts: dict[str, dict[str, Any]] = {}
     # What each record of a name's, a URL's and an address's traffic says of
     # the process that made it (:func:`traffic_maker`).
@@ -2034,6 +2039,7 @@ def network_from_ledger(
                 address = address_key(_first_str(row, "dst", "ip", "address"))
                 _add("ip", address, "sandbox")
                 if isinstance(row, dict) and address:
+                    row = flow_row_read(row)
                     _made("ip", address, traffic_maker(row), whole)
                     flow_tally.add(index, address, row)
                     stated = row.get(SAMPLE_TREE_KEY)
@@ -2054,20 +2060,6 @@ def network_from_ledger(
                         named = _flow_process_named(row, image)
                         if named not in unsettled.setdefault(address, []):
                             unsettled[address].append(named)
-                    which = str(row.get(LINEAGE_DISPUTED_KEY) or "")
-                    if which == LINEAGE_MARKED_STORED:
-                        which = LINEAGE_MARKED
-                    if which in (LINEAGE_MARKED, LINEAGE_FILE) and image:
-                        named = _flow_process_named(row, image)
-                        held = disputed.setdefault(address, {})
-                        facts = held.setdefault(which, [])
-                        if named not in facts:
-                            facts.append(named)
-                        marker = str(row.get(LINEAGE_MARKED_BY_KEY) or "").strip()
-                        if which == LINEAGE_MARKED and marker:
-                            markers = held.setdefault(_MARKED_BY, [])
-                            if marker not in markers:
-                                markers.append(marker)
         for row in data.get("http") or []:
             host = _first_str(row, "host", "hostname")
             _add("domain", host, "sandbox")
@@ -2180,7 +2172,7 @@ def network_from_ledger(
             domain.source == "sandbox" and key in tls_names and key not in resolved
         )
 
-    _state_sandbox_facts(network, attributed, host_facts, outside, disputed)
+    _state_sandbox_facts(network, attributed, host_facts, outside)
     for domain in network.domains:
         if domain.source == "sandbox":
             # A name's own HTTP records, the DNS records that name their own
@@ -3089,15 +3081,13 @@ def _state_sandbox_facts(
     attributed: dict[str, list[bool | None]],
     host_facts: dict[str, dict[str, Any]],
     outside: dict[str, list[str]] | None = None,
-    disputed: dict[str, dict[str, list[str]]] | None = None,
 ) -> None:
     """Each address's process attribution, resolver fact and AS, as the sandbox recorded them.
 
     Attributed to the sample's tree when any flow to it came from the tree; to
     another process when every flow the report attributes did, and then the
     processes the report names for those flows are stated; unattributed when
-    the report attributes none, and then the processes the two lineage
-    facts disagree about are stated. A fact the report does not state stays
+    the report attributes none. A fact the report does not state stays
     ``None``.
     """
     from malspark.extractors.network_extractor import is_public_resolver
@@ -3109,13 +3099,6 @@ def _state_sandbox_facts(
         elif answers and all(answer is False for answer in answers):
             ip.sample_process_tree = False
             ip.outside_processes = list((outside or {}).get(ip.address) or [])
-        if ip.sample_process_tree is not True:
-            facts = (disputed or {}).get(ip.address) or {}
-            ip.marked_only_processes = list(facts.get(LINEAGE_MARKED) or [])
-            ip.file_only_processes = list(facts.get(LINEAGE_FILE) or [])
-            markers = facts.get(_MARKED_BY) or []
-            if ip.marked_only_processes and markers:
-                ip.marked_by = ", ".join(markers)
         ip.public_resolver = is_public_resolver(ip.address)
         facts = host_facts.get(ip.address, {})
         if facts.get("asn") and not ip.asn:
@@ -3248,7 +3231,7 @@ class _FlowTally:
     Each row is read as the projection reads it: its answer
     (:func:`traffic_maker`), which a page demotes to naming none, and the
     lists the projection names a row's process in by its image (outside the
-    tree, a script host naming the launcher, the disputed lineage facts). A
+    tree, a script host naming the launcher). A
     process is keyed by its detonation, task and numbers (by its image only
     where it holds no number and the rule placed it under a kind or its row
     marks it outside the tree, whatever the view), its image taken from the
@@ -3342,6 +3325,7 @@ class _FlowTally:
 
     def add(self, index: int, address: str, row: dict[str, Any]) -> None:
         """One flow row to ``address`` of the view ``index``."""
+        row = flow_row_read(row)
         view = self.views[index]
         answer = traffic_maker(row)
         if answer is True:
@@ -3352,14 +3336,11 @@ class _FlowTally:
         # A flow's row states its process on itself (:func:`traffic_maker`).
         held = row
         listed = str(row.get(FLOW_PROCESS_KEY) or "").strip()
-        which = str(row.get(LINEAGE_DISPUTED_KEY) or "")
         kind = answer[0] if isinstance(answer, tuple) else ""
         if not kind and row.get(SAMPLE_TREE_KEY) is False and view.whole:
             kind = "outside"
         elif not kind and listed and row.get(LINEAGE_KEY) == LINEAGE_LAUNCHER_UNSETTLED:
             kind = "launcher_unsettled"
-        elif not kind and listed and which in (LINEAGE_MARKED, LINEAGE_FILE, LINEAGE_MARKED_STORED):
-            kind = "disputed"
         ids: list[tuple[str, str]] = []
         for name in self.fields:
             number = pid_of(held.get(name))

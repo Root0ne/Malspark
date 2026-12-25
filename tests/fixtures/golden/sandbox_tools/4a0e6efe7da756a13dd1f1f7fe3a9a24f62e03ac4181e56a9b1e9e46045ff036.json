@@ -3969,7 +3969,8 @@
         "first_seen": "2026-08-13 21:44:01,661",
         "name": "4a0e6efe7da756a13dd1.exe",
         "pid": null,
-        "ppid": 2508
+        "ppid": 2508,
+        "sample_process_tree": true
       },
       {
         "call_count": 927,
@@ -3977,7 +3978,8 @@
         "first_seen": "2026-08-13 21:44:03,201",
         "name": "Fondue.exe",
         "pid": null,
-        "ppid": 4540
+        "ppid": 4540,
+        "sample_process_tree": true
       },
       {
         "call_count": 88,
@@ -3985,7 +3987,8 @@
         "first_seen": "2026-08-13 21:44:04,176",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 1716,
@@ -3993,7 +3996,8 @@
         "first_seen": "2026-08-13 21:44:06,413",
         "name": "Fondue.exe",
         "pid": null,
-        "ppid": 6124
+        "ppid": 6124,
+        "sample_process_tree": true
       },
       {
         "call_count": 2235,
@@ -4001,7 +4005,8 @@
         "first_seen": "2026-08-13 21:45:12,294",
         "name": "OptionalFeatures.EXE",
         "pid": null,
-        "ppid": 2712
+        "ppid": 2712,
+        "sample_process_tree": true
       },
       {
         "call_count": 876,
@@ -4009,7 +4014,8 @@
         "first_seen": "2026-08-13 21:46:05,270",
         "name": "dllhost.exe",
         "pid": null,
-        "ppid": 816
+        "ppid": 816,
+        "sample_process_tree": false
       }
     ],
     "total": 6

@@ -4325,7 +4325,8 @@
         "first_seen": "2026-07-25 17:53:41,041",
         "name": "explorer.exe",
         "pid": null,
-        "ppid": 2484
+        "ppid": 2484,
+        "sample_process_tree": false
       },
       {
         "call_count": 82,
@@ -4333,7 +4334,8 @@
         "first_seen": "2026-07-25 17:53:50,202",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 26,
@@ -4341,7 +4343,8 @@
         "first_seen": "2026-07-25 17:54:24,981",
         "name": "services.exe",
         "pid": null,
-        "ppid": 488
+        "ppid": 488,
+        "sample_process_tree": false
       },
       {
         "call_count": 1127,
@@ -4349,7 +4352,8 @@
         "first_seen": "2026-07-25 17:54:50,494",
         "name": "dllhost.exe",
         "pid": null,
-        "ppid": 816
+        "ppid": 816,
+        "sample_process_tree": false
       },
       {
         "call_count": 228,
@@ -4357,7 +4361,8 @@
         "first_seen": "2026-07-25 17:55:13,163",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 166,
@@ -4365,7 +4370,8 @@
         "first_seen": "2026-07-25 17:55:13,163",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 3427,
@@ -4374,6 +4380,7 @@
         "name": "b09a8639b204d9529a66.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       }
     ],

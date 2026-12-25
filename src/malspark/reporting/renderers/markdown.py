@@ -7978,12 +7978,10 @@ def started_by_the_sample(report: MalwareReport) -> tuple[list[ProcessNode], lis
     A process the sample started is one of the sample's process tree whose
     parent is one too, by the rule the export attributes a process by
     (``sandbox_report.sample_process_tree``): the processes that run the
-    submitted file and the processes the sandbox marks, each with what
-    descends from them; where both facts name processes, only a process both
-    reach. So a desktop process the sandbox marks under a root that runs none
-    of the sample (explorer.exe under sihost.exe) is no command the sample
-    started, and a renamed copy the sandbox marks keeps its own. The second
-    list is every other process below a root with a command line.
+    submitted file, each with what descends from it. So a desktop process
+    under a root that runs none of the sample (explorer.exe under sihost.exe)
+    is no command the sample started, whatever flag the sandbox gives it. The
+    second list is every other process below a root with a command line.
 
     Each process is placed as the export places it
     (``sandbox_report.process_placement``): by its own place in the listing,

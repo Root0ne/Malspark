@@ -200,7 +200,7 @@ from malspark.schemas.evidence import (
 )
 from malspark.schemas.sandbox_document import LINEAGE_KEY
 from malspark.schemas.sandbox_document import place as report_place
-from malspark.schemas.sandbox_report import staged_words
+from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY, staged_words
 from malspark.tools import (
     artefact_index,
     crypto_constants,
@@ -5123,8 +5123,9 @@ def _indicator_process(facts: Any) -> str:
     for key in (LINEAGE_KEY, "not_settled"):
         if facts.get(key):
             notes.append(_sample(facts[key]))
-    if facts.get("marked") is True:
-        notes.append("marked as the sample's")
+    in_tree = facts.get(SAMPLE_TREE_KEY)
+    if isinstance(in_tree, bool):
+        notes.append(f"{'in' if in_tree else 'outside'} the sample's process tree")
     if facts.get("not_listed") is True:
         notes.append("not listed")
     image = _sample(facts.get("image"), path=True) if facts.get("image") else ""

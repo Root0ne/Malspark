@@ -3931,6 +3931,7 @@
         "name": "43b1ea9d28fbd3c57dd5.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       },
       {
@@ -3939,7 +3940,8 @@
         "first_seen": "2026-07-25 17:53:19,221",
         "name": "43b1ea9d28fbd3c57dd5.exe",
         "pid": null,
-        "ppid": 2424
+        "ppid": 2424,
+        "sample_process_tree": true
       },
       {
         "call_count": 12089,
@@ -3947,7 +3949,8 @@
         "first_seen": "2026-07-25 17:53:26,139",
         "name": "WerFault.exe",
         "pid": null,
-        "ppid": 4812
+        "ppid": 4812,
+        "sample_process_tree": true
       }
     ],
     "staged_by_sandbox_note": "The row marked staged_by_sandbox is the first process that runs the submitted file, started by no process that runs it, at a path the report does not show written during the run: the sandbox started the submitted file from there.",

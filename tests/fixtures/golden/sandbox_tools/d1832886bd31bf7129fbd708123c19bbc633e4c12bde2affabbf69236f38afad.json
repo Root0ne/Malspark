@@ -5085,7 +5085,8 @@
         "first_seen": "2026-07-25 17:52:55,543",
         "name": "TextInputHost.exe",
         "pid": null,
-        "ppid": 816
+        "ppid": 816,
+        "sample_process_tree": false
       },
       {
         "call_count": 82,
@@ -5093,7 +5094,8 @@
         "first_seen": "2026-07-25 17:53:17,425",
         "name": "services.exe",
         "pid": null,
-        "ppid": 488
+        "ppid": 488,
+        "sample_process_tree": false
       },
       {
         "call_count": 166,
@@ -5101,7 +5103,8 @@
         "first_seen": "2026-07-25 17:54:49,854",
         "name": "WmiPrvSE.exe",
         "pid": null,
-        "ppid": 816
+        "ppid": 816,
+        "sample_process_tree": false
       },
       {
         "call_count": 129,
@@ -5109,7 +5112,8 @@
         "first_seen": "2026-07-25 17:54:50,153",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 4436,
@@ -5117,7 +5121,8 @@
         "first_seen": "2026-07-25 17:55:04,219",
         "name": "wpscloudsvr.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 8774,
@@ -5125,7 +5130,8 @@
         "first_seen": "2026-07-25 17:55:05,132",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 9921,
@@ -5133,7 +5139,8 @@
         "first_seen": "2026-07-25 17:55:09,041",
         "name": "ksomisc.exe",
         "pid": null,
-        "ppid": 6788
+        "ppid": 6788,
+        "sample_process_tree": false
       },
       {
         "call_count": 4439,
@@ -5141,7 +5148,8 @@
         "first_seen": "2026-07-25 17:55:09,828",
         "name": "wpscloudsvr.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 10039,
@@ -5149,7 +5157,8 @@
         "first_seen": "2026-07-25 17:55:16,602",
         "name": "ksomisc.exe",
         "pid": null,
-        "ppid": 3552
+        "ppid": 3552,
+        "sample_process_tree": false
       },
       {
         "call_count": 268,
@@ -5157,7 +5166,8 @@
         "first_seen": "2026-07-25 17:55:29,079",
         "name": "regsvr32.exe",
         "pid": null,
-        "ppid": 5184
+        "ppid": 5184,
+        "sample_process_tree": false
       },
       {
         "call_count": 990,
@@ -5165,7 +5175,8 @@
         "first_seen": "2026-07-25 17:55:32,565",
         "name": "regsvr32.exe",
         "pid": null,
-        "ppid": 7172
+        "ppid": 7172,
+        "sample_process_tree": false
       },
       {
         "call_count": 14767,
@@ -5173,7 +5184,8 @@
         "first_seen": "2026-07-25 17:55:33,074",
         "name": "mousocoreworker.exe",
         "pid": null,
-        "ppid": 816
+        "ppid": 816,
+        "sample_process_tree": false
       },
       {
         "call_count": 986,
@@ -5181,7 +5193,8 @@
         "first_seen": "2026-07-25 17:55:41,143",
         "name": "regsvr32.exe",
         "pid": null,
-        "ppid": 7172
+        "ppid": 7172,
+        "sample_process_tree": false
       },
       {
         "call_count": 0,
@@ -5189,7 +5202,8 @@
         "first_seen": "2026-07-25 17:55:46,906",
         "name": "regsvr32.exe",
         "pid": null,
-        "ppid": 7172
+        "ppid": 7172,
+        "sample_process_tree": false
       },
       {
         "call_count": 4187,
@@ -5198,6 +5212,7 @@
         "name": "d1832886bd31bf7129fb.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       },
       {
@@ -5206,7 +5221,8 @@
         "first_seen": "2026-08-13 21:04:06,351",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       }
     ],
     "staged_by_sandbox_note": "The row marked staged_by_sandbox is the first process that runs the submitted file, started by no process that runs it, at a path the report does not show written during the run: the sandbox started the submitted file from there.",
