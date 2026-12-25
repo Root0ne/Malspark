@@ -100,6 +100,7 @@ from malspark.analysis.sandbox_sections import (
     is_item_id,
     item_index_of,
 )
+from malspark.analysis.technique_ids import asserts_of_the_sample
 from malspark.core.declared_reading import (
     facts_of,
     kind_of,
@@ -580,6 +581,10 @@ class EntryRoots:
     # file offset (strings, YARA), ``address`` otherwise.
     coordinate: str = "address"
     by_technique: dict[str, set[str]] = field(default_factory=dict)
+    # The same of the rows only processes outside the sample's tree raised,
+    # which assert no technique of the sample (``asserts_of_the_sample``).
+    by_technique_outside: dict[str, set[str]] = field(default_factory=dict)
+    _outside_row: bool = field(default=False, repr=False)
     # The techniques a row names that the row gives no root for, with why.
     unplaced: dict[str, str] = field(default_factory=dict)
     # The values of rows that give no root, with why.
@@ -593,6 +598,11 @@ class EntryRoots:
     file: str = ""
     # Placed by its server's last named program rather than by a path.
     by_program: bool = False
+
+    def techniques_of(self, row: Any) -> set[str]:
+        """The techniques ``row`` names, the roots added next being that row's."""
+        self._outside_row = not asserts_of_the_sample(row)
+        return _row_techniques(row)
 
     def ordered(self, roots: set[str]) -> list[str]:
         """``roots`` in the order this entry holds them."""
@@ -631,7 +641,8 @@ class EntryRoots:
                 self.by_word.setdefault(folded, set()).add(root)
                 self.by_name.setdefault(str(word).strip(), set()).add(root)
         for tid in techniques:
-            self.by_technique.setdefault(tid, set()).add(root)
+            held = self.by_technique_outside if self._outside_row else self.by_technique
+            held.setdefault(tid, set()).add(root)
 
     def unplace(
         self,
@@ -651,7 +662,8 @@ class EntryRoots:
             if folded:
                 self.unplaced_values.setdefault(folded, reason)
         for tid in techniques:
-            self.unplaced.setdefault(tid, reason)
+            if not self._outside_row:
+                self.unplaced.setdefault(tid, reason)
         self.first_reason = self.first_reason or alone or reason
 
 
@@ -1563,7 +1575,7 @@ def _read_declared_rows(found: EntryRoots, facts: Any, data: Any, tool: str, joi
         if not isinstance(row, Mapping):
             continue
         values = [v for path in facts.values.values() for v in _flat(select(row, path))]
-        tids = _row_techniques(row)
+        tids = found.techniques_of(row)
         placed = False
         for name, path in facts.places.items():
             for value in _flat(select(row, path)):
@@ -1765,7 +1777,7 @@ def _read_entry(entry: Any, found: EntryRoots, joins: _Joins) -> EntryRoots:
                     _place(found, rva, words=names)
     elif branch == "capability_rules":
         for row in _rows(data, "capabilities"):
-            tids = _row_techniques(row)
+            tids = found.techniques_of(row)
             rule = (row.get("rule"),)
             placed = False
             for address in row.get("addresses") or []:
@@ -1817,7 +1829,7 @@ def _read_entry(entry: Any, found: EntryRoots, joins: _Joins) -> EntryRoots:
             command = (
                 str(fields.get("CommandLine") or "").strip() if isinstance(fields, Mapping) else ""
             )
-            _command_root(found, command, joins, _row_techniques(row))
+            _command_root(found, command, joins, found.techniques_of(row))
     elif branch == "command_match":
         tids = _row_techniques(data)
         for command in args.get("command_lines") or []:
@@ -1829,7 +1841,7 @@ def _read_entry(entry: Any, found: EntryRoots, joins: _Joins) -> EntryRoots:
                 found.add(
                     signature_root(name),
                     values=(name,),
-                    techniques=_row_techniques(row),
+                    techniques=found.techniques_of(row),
                 )
         for path in _indicator_paths(entry):
             _indicator_roots(found, held_at_path(data, path), joins)
@@ -1861,7 +1873,7 @@ def _read_entry(entry: Any, found: EntryRoots, joins: _Joins) -> EntryRoots:
     elif branch == "signature_rules":
         found.coordinate = "offset"
         for row in _rows(data, "matches"):
-            tids = _row_techniques(row)
+            tids = found.techniques_of(row)
             rule = (row.get("rule"),)
             offsets = 0
             for hit in _rows(row, "strings"):

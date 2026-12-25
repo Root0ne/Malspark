@@ -169,7 +169,8 @@ class _Rows:
     acting: dict[_Actor, None] = field(default_factory=dict)
     # Each process acted on, with the processes that acted on it.
     acted_on: dict[_Actor, dict[_Actor, None]] = field(default_factory=dict)
-    # Whether a row names an acting process the report does not settle.
+    # Whether a row names an acting process the report does not settle, or the
+    # signature states that a process of the tree raised it.
     unsettled: bool = False
 
     def add(self, row: Mapping[str, Any], detonation: str) -> None:
@@ -211,9 +212,8 @@ class _SignatureRows:
     def __init__(self, ledger: Iterable[Any]) -> None:
         from malspark.analysis.detonation_reads import later_detonation_name
         from malspark.core.declared_reading import kind_of
-        from malspark.schemas.sandbox_report import pid_text
+        from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY
 
-        self._pid = pid_text
         self.by_signature: dict[tuple[str, str], _Rows] = {}
         self.by_source: dict[str, _Rows] = {}
         self.detonations: dict[str, str] = {}
@@ -228,6 +228,12 @@ class _SignatureRows:
             self.detonations[eid] = detonation
             kind = kind_of(entry)
             if kind == "sandbox_signatures":
+                for row in _mappings(data.get("signatures")):
+                    if row.get(SAMPLE_TREE_KEY) is True:
+                        # A process of the tree raised it, whether or not this
+                        # answer lists the row that says so.
+                        name = signature_root(row.get("name"))
+                        self.by_signature.setdefault((detonation, name), _Rows()).unsettled = True
                 for row in _mappings(data.get("indicators")):
                     self._add(row, str(row.get("signature") or ""), detonation, eid)
             elif kind == "sandbox_items":
@@ -366,10 +372,11 @@ def _tagged(roots: Any, wanted: Mapping[str, Any]) -> dict[str, dict[str, list[s
     """Per technique, each entry with the run roots of its rows that a tool tagged with it."""
     out: dict[str, dict[str, list[str]]] = {}
     for eid, held in roots.entries.items():
-        for tid, labels in held.by_technique.items():
-            run = [root for root in held.ordered(labels) if is_run_root(root)]
-            if run and tid.upper() in wanted:
-                out.setdefault(tid.upper(), {})[eid] = run
+        for by_technique in (held.by_technique, held.by_technique_outside):
+            for tid, labels in by_technique.items():
+                run = [root for root in held.ordered(labels) if is_run_root(root)]
+                if run and tid.upper() in wanted:
+                    out.setdefault(tid.upper(), {}).setdefault(eid, []).extend(run)
     return out
 
 

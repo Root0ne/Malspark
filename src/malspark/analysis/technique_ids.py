@@ -312,3 +312,37 @@ def _strings(value: Any) -> Iterable[str]:
         for item in value:
             if isinstance(item, str):
                 yield item
+
+
+# How deep in an answer a row that states whose act it is is looked for.
+_ROW_DEPTH = 6
+
+
+def asserts_of_the_sample(row: Any) -> bool:
+    """Whether the techniques a row of an asserting tool names are said of the sample.
+
+    A row that states only processes outside the sample's process tree raised
+    it (``sandbox_report.SAMPLE_TREE_KEY`` is ``False``) names them of another
+    process, whatever the tool. A row that states the tree's, or nothing, is
+    read as the tool declares it.
+    """
+    from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY
+
+    return not (isinstance(row, Mapping) and row.get(SAMPLE_TREE_KEY) is False)
+
+
+def rows_of_the_sample(data: Any, depth: int = 0) -> Any:
+    """``data`` without its rows that assert nothing of the sample (:func:`asserts_of_the_sample`).
+
+    The object itself where it holds none. Linear in the answer.
+    """
+    if depth > _ROW_DEPTH:
+        return data
+    if isinstance(data, Mapping):
+        held = {key: rows_of_the_sample(value, depth + 1) for key, value in data.items()}
+        return held if any(held[key] is not data[key] for key in held) else data
+    if isinstance(data, list):
+        kept = [rows_of_the_sample(row, depth + 1) for row in data if asserts_of_the_sample(row)]
+        same = len(kept) == len(data) and all(a is b for a, b in zip(kept, data, strict=True))
+        return data if same else kept
+    return data

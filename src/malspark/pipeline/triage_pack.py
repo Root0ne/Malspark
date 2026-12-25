@@ -6840,10 +6840,12 @@ def _declared_rules(entry: LedgerEntry) -> dict[str, Any] | None:
     :func:`_row_named`, placed at its declared ``addresses`` (else
     ``address``, ``offset``, ``rva``, else its first declared place), with the
     technique ids the declaration says the row names when the tool declares
-    that its techniques are asserted. A row with no readable name is left
+    that its techniques are asserted and the row does not state that only
+    processes outside the sample's tree raised it. A row with no readable name is left
     out. ``None`` for an answer whose declaration names no rows, or whose rows
     are none of them named objects (the generic line then shows it).
     """
+    from malspark.analysis.technique_ids import asserts_of_the_sample
     from malspark.reporting.tool_kinds import row_technique_ids
 
     facts = facts_of(entry)
@@ -6867,7 +6869,11 @@ def _declared_rules(entry: LedgerEntry) -> dict[str, Any] | None:
                 # A third-party matcher's row may be named by its text, the sample's words.
                 "rule": _sample(rule),
                 "addresses": _flat(select(row, facts.places[place])) if place else [],
-                "attck": row_technique_ids(row, facts) if facts.asserts_techniques else [],
+                "attck": (
+                    row_technique_ids(row, facts)
+                    if facts.asserts_techniques and asserts_of_the_sample(row)
+                    else []
+                ),
             }
         )
     return {"capabilities": rows} if rows or not raws else None

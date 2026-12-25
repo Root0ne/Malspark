@@ -19,7 +19,9 @@ from typing import Any
 from malspark.analysis.technique_ids import (
     TECHNIQUE_ID_EXACT_RE,
     api_capability_hits,
+    asserts_of_the_sample,
     ids_in_field,
+    rows_of_the_sample,
     sigma_technique_ids,
     technique_ids_in,
 )
@@ -68,9 +70,11 @@ def asserted_techniques(entry: Any) -> set[str]:
     """Every technique id an asserting entry's answer names, where its tool declares them.
 
     An entry with no stored facts is read in the shapes the platform's own
-    tools emit (:func:`_technique_ids`), as it always was.
+    tools emit (:func:`_technique_ids`), as it always was. A row that states
+    only processes outside the sample's tree raised it asserts none
+    (``technique_ids.asserts_of_the_sample``).
     """
-    structured = getattr(entry, "structured", None)
+    structured = rows_of_the_sample(getattr(entry, "structured", None))
     if read_by_name(entry):
         return _technique_ids(structured)
     facts = facts_of(entry)
@@ -245,7 +249,7 @@ def yara_rule_strings(ledger: Sequence[Any] | None) -> dict[str, list[dict[str, 
         structured = getattr(entry, "structured", None)
         matches = structured.get("matches") if isinstance(structured, dict) else None
         for match in matches or []:
-            if not isinstance(match, dict):
+            if not isinstance(match, dict) or not asserts_of_the_sample(match):
                 continue
             raw_meta = match.get("meta")
             meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}

@@ -4217,7 +4217,7 @@ it:
 | key | meaning |
 | :-- | :-- |
 | `kind` | what kind of fact the answer is (required) |
-| `asserts_techniques` | the tool's technique id is a statement about this sample (a rule that matched it); needs `techniques` |
+| `asserts_techniques` | the tool's technique id is a statement about this sample (a rule that matched it); needs `techniques`. A row that carries `sample_process_tree: false` (only processes outside the sample's process tree raised it) asserts none |
 | `source` | the name a corroboration row gives an asserting tool (`capa`, `yara`, `sigma` …) |
 | `long_running` | the tool's work grows with the sample and has no wall clock of its own |
 | `timeout_seconds` | the budget the tool itself keeps, where it has one |

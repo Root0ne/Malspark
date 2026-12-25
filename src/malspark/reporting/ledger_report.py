@@ -39,6 +39,7 @@ from malspark.analysis import behaviour_code
 from malspark.analysis.pcap_summary import conversation_line, summary_text
 from malspark.analysis.stated_absence import absences_of
 from malspark.analysis.technique_ids import (
+    asserts_of_the_sample,
     says_no_technique,
     sigma_technique_ids,
     technique_ids_in,
@@ -1212,13 +1213,23 @@ def _sandbox_signatures(acc: _Sections, entry: LedgerEntry, data: dict[str, Any]
             "Name": _text(row.get("name")),
             "Severity": _text(row.get("severity")),
             "Description": _text(row.get("description")),
-            SIGNATURE_TECHNIQUES_COLUMN: ", ".join(ids) or "-",
+            SIGNATURE_TECHNIQUES_COLUMN: _signature_techniques_cell(row, ids),
             # A list the answer cut says so, and how many there are.
             SIGNATURE_PROCESSES_COLUMN: f"{processes}, … ({total} in all)" if cut else processes,
         }
         # In the order the table holds its columns, which an earlier call set.
         acc.add_row(table, [cells.get(column, "-") for column in table.columns])
     acc.credit(table, entry)
+
+
+def _signature_techniques_cell(row: Mapping[str, Any], ids: list[str]) -> str:
+    """The techniques a signature is tagged with, and that another process raised it where so."""
+    from malspark.extractors.foreign_techniques import OUTSIDE_THE_TREE
+
+    said = ", ".join(ids)
+    if not said:
+        return "-"
+    return said if asserts_of_the_sample(row) else f"{said} ({OUTSIDE_THE_TREE})"
 
 
 # The columns the sandbox signature table names a signature's techniques and
