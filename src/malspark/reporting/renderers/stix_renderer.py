@@ -4384,7 +4384,7 @@ def _host_findings(records: list[Any], trees: ProcessTrees, unlisted: str = "") 
         WRITER_UNSETTLED,
     )
 
-    groups: dict[tuple[str, str, str, str], list[str]] = {}
+    groups: dict[tuple[str, str, str, str, bool], list[str]] = {}
     for record in records:
         if not isinstance(record, dict):
             continue
@@ -4397,11 +4397,13 @@ def _host_findings(records: list[Any], trees: ProcessTrees, unlisted: str = "") 
                     continue
                 place = trees.place(pid, task or None)
                 who = trees.disputed(pid, task or None) if place == WRITER_DISPUTED else ""
-                held = groups.setdefault((place, who, _PID_FIELD_WORDS[key], task), [])
+                # Whether the listing of the process's own task names the sample.
+                foreign = trees.is_foreign(pid, task or None)
+                held = groups.setdefault((place, who, _PID_FIELD_WORDS[key], task, foreign), [])
                 if pid not in held:
                     held.append(pid)
     found: list[str] = []
-    for (place, who, field, task), pids in groups.items():
+    for (place, who, field, task, foreign), pids in groups.items():
         one = len(pids) == 1
         numbers = f"{field}{'' if one else 's'} {' and '.join(pids)}"
         of_task = f" of task {task}" if task else ""
@@ -4429,7 +4431,7 @@ def _host_findings(records: list[Any], trees: ProcessTrees, unlisted: str = "") 
             found.append(HOST_FOUND_IN_TREE.format(numbers=numbers, which=which))
         elif place == WRITER_OUTSIDE:
             which = "a listed process" if one else "listed processes"
-            said = HOST_FOUND_OUTSIDE if _names_the_sample(trees) else HOST_FOUND_NO_SAMPLE
+            said = HOST_FOUND_OUTSIDE if foreign else HOST_FOUND_NO_SAMPLE
             found.append(said.format(numbers=numbers, which=which))
         elif place == WRITER_DISPUTED:
             found.append(HOST_FOUND_DISPUTED.format(numbers=numbers, who=who or "a process"))
