@@ -92,6 +92,24 @@ def _signatures(*rows: dict[str, Any], eid: str = "ev_0002") -> LedgerEntry:
     )
 
 
+def _stated(
+    sides: dict[str, bool | None],
+    *rows: dict[str, Any],
+    eid: str = "ev_0002",
+    tid: str = "T1112",
+) -> LedgerEntry:
+    """An answer whose signatures state their side, listing ``rows`` and leaving out the rest."""
+    signatures: list[dict[str, Any]] = []
+    for name, side in sides.items():
+        signatures.append({"name": name, "technique_ids": [tid]})
+        if side is not None:
+            signatures[-1]["sample_process_tree"] = side
+    listed = {row["signature"] for row in rows}
+    left = [{"signature": name, "left_out": 7, "offset": 0} for name in sides if name not in listed]
+    data = {"signatures": signatures, "indicators": list(rows), "indicators_left_out": left}
+    return _entry(eid, "sandbox_signatures", data)
+
+
 def _isrs(text: str = "", ref: str = "[ev_0002]") -> dict[str, AgentISR]:
     if not text:
         return {}
@@ -401,6 +419,94 @@ class TestWhichTechniqueIsAskedAbout:
         assert judge_questions(_bundle(TID).model_dump(), {}, ledger=FOREIGN) == ([], {})
 
 
+class TestASignatureWhoseRowsTheAnswerLeavesOut:
+    """An answer lists a part of the indicators; each signature's row states the side of all."""
+
+    def test_its_own_row_places_its_processes(self) -> None:
+        # The room went to the rows of another signature.
+        other = [{**_row(87, target=110), "signature": "Writes"} for _n in range(3)]
+        ledger = [_listing(), _stated({SIGNATURE: False}, *other)]
+
+        question = _asked(ledger)[TID]
+
+        assert question.kind == "foreign"
+        assert question.foreign == (
+            f"every sandbox process {TAGGED} {FACT} (every process of the signature "
+            f'"{SIGNATURE}"; its entries: ev_0002) and no static or code entry could be read as '
+            "supporting it under this id"
+        )
+
+    @pytest.mark.parametrize(
+        "sides",
+        [
+            pytest.param({SIGNATURE: True}, id="one of the tree"),
+            pytest.param({SIGNATURE: None}, id="no side stated"),
+            pytest.param({SIGNATURE: False, "Sets a value": True}, id="another one of the tree"),
+        ],
+    )
+    def test_one_that_does_not_state_it_is_not_asked(self, sides: dict[str, bool | None]) -> None:
+        assert TID not in _asked([_listing(), _stated(sides)])
+
+    def test_one_of_the_tree_in_another_detonation_clears_it(self) -> None:
+        first = [_listing(), _stated({SIGNATURE: False})]
+        further = _further(_stated({SIGNATURE: True}), "ev_0004")
+
+        assert FACT in _asked(first)[TID].foreign
+        assert TID not in _asked([*first, _further(_listing(), "ev_0003"), further])
+
+    def test_it_is_named_after_the_processes_that_are_listed(self) -> None:
+        ledger = [
+            _listing(),
+            _stated({SIGNATURE: False, "Sets a value": False}, _row(104)),
+            _further(_listing(), "ev_0003"),
+            _further(_stated({SIGNATURE: False}), "ev_0004"),
+        ]
+
+        assert (
+            f'({SHELL}, every process of the signature "Sets a value", every process of the '
+            f'signature "{SIGNATURE}" in detonation 2; its entries: ev_0002, ev_0004)'
+        ) in _asked(ledger)[TID].foreign
+
+    def test_an_answer_that_lists_its_rows_later_names_the_process(self) -> None:
+        page = _entry("ev_0003", "sandbox_signatures", {"indicators": [_row(104)]})
+
+        fact = _asked([_listing(), _stated({SIGNATURE: False}), page])[TID].foreign
+
+        assert f"({SHELL}; its entries: ev_0002)" in fact
+
+    def test_a_tagged_signature_of_the_tree_is_said_beside_a_statement_s_own(self) -> None:
+        # The claim points to the signature only others raised; two more tagged ones are the tree's,
+        # one of which lists its process.
+        sides: dict[str, bool | None] = {SIGNATURE: False, "Sets a value": True, "Adds a key": True}
+        ledger = [_listing(), _stated(sides, {**_row(87), "signature": "Adds a key"})]
+        said = _isrs(f'"{SIGNATURE}" was raised')
+
+        fact = _asked(ledger, said)[TID].foreign
+
+        assert fact == (
+            "the analysts' statements that name it point only to processes outside the sample's "
+            f'process tree (every process of the signature "{SIGNATURE}"; its entries: ev_0002), '
+            "and no static or code entry could be read as supporting it under this id; but rows "
+            "tagged with it in ev_0002 name child.exe (sandbox process 87), a process of the "
+            'signature "Sets a value", in the sample\'s process tree'
+        )
+
+    def test_a_negation_alone_is_not_read_over_a_tagged_signature_of_the_tree(self) -> None:
+        said = _isrs(f'"{SIGNATURE}" was raised; no prompt was shown')
+
+        assert TID not in _asked(
+            [_listing(), _stated({SIGNATURE: False, "Sets a value": True})], said
+        )
+        assert FACT in _asked([_listing(), _stated({SIGNATURE: False})], said)[TID].foreign
+
+    def test_a_name_as_the_report_gives_it_is_cleaned_and_bounded(self) -> None:
+        name = f"Changes\n a   setting {'and one more ' * 500}"
+
+        fact = _asked([_listing(), _stated({name: False})])[TID].foreign
+
+        assert 'of the signature "Changes a setting and one more' in fact and len(fact) < 1000
+
+
 class TestTheRootsLine:
     def _line(self, text: str, ledger: list[LedgerEntry]) -> str:
         return str(_asked(ledger, _isrs(text), carried=())[TID].roots)
@@ -593,6 +699,14 @@ def test_the_reading_is_linear_in_the_ledger() -> None:
     def build(size: int) -> list[LedgerEntry]:
         rows = [_row(104, description=f"value {n}") for n in range(20)]
         return [_listing(), *(_signatures(*rows, eid=f"ev_{n + 2:04d}") for n in range(size))]
+
+    assert_scales_grown(build, 20, lambda ledger: _asked(ledger))
+
+
+def test_the_reading_is_linear_in_the_signatures_that_state_their_side() -> None:
+    def build(size: int) -> list[LedgerEntry]:
+        sides: dict[str, bool | None] = {f"Signature {n}": n % 2 == 0 for n in range(size)}
+        return [_listing(), _stated(sides)]
 
     assert_scales_grown(build, 20, lambda ledger: _asked(ledger))
 
