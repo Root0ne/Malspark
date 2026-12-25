@@ -315,7 +315,11 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   declares where a process row holds it), an id the task does not list
   stated as not listed, equal indicators listed once with their count, every
   text cut to its bound with what was cut counted and written out. The view's
-  rows are the rows an answer without indicators gives, byte for byte; only
+  rows are the rows an answer without indicators gives, with one key more,
+  `sample_process_tree`: true where a process the signature's indicators name,
+  acting or acted on, is in the sample's process tree, false where every one is
+  listed outside it, absent where they name none, or where the report does not
+  settle one of them and none is in the tree. Only
   in the room every row leaves within one budget for the whole answer
   (`SIGNATURE_ANSWER_CHARS`, never more than the model's copy of the answer
   holds whole) follow the counts per signature (`indicators_stated`), then

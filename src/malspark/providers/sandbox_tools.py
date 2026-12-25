@@ -396,8 +396,10 @@ def sandbox_processes(
     # the whole listing whichever page is asked for, and the row of the same
     # process marked.
     stated = _tree_statements(report, processes)
+    indicators = getattr(_reading(normalised_by), "signature_indicators", None)
+    guest_fields = indicators.guest_pid if indicators is not None else ()
     built = [
-        _process_row(proc, in_tree) if isinstance(proc, dict) else None
+        _process_row(proc, in_tree, guest_fields) if isinstance(proc, dict) else None
         for proc, in_tree in zip(processes, stated, strict=True)
     ]
     marked = started_positions(report, normalised_by)
@@ -493,8 +495,21 @@ def _not_a_list(value: Any) -> bool:
     return value is not None and not isinstance(value, list)
 
 
-def _process_row(proc: dict[str, Any], in_tree: bool | None) -> dict[str, Any]:
-    """One process's row of the view; ``in_tree``: where the report places it, where it says."""
+def _guest_pid_at(proc: dict[str, Any], paths: Sequence[str]) -> str | None:
+    """The guest's pid a process row states at the first of ``paths`` that holds one."""
+    from malspark.schemas.signature_indicators import held_at
+
+    return next((pid for path in paths if (pid := pid_of(held_at(proc, path)))), None)
+
+
+def _process_row(
+    proc: dict[str, Any], in_tree: bool | None, guest_fields: Sequence[str] = ()
+) -> dict[str, Any]:
+    """One process's row of the view; ``in_tree``: where the report places it, where it says.
+
+    ``guest_fields``: where the reader declares a process row holds the
+    guest's pid (``IndicatorFields.guest_pid``).
+    """
     row = {
         "pid": proc.get("pid"),
         "ppid": proc.get("ppid") or proc.get("parent_id"),
@@ -503,6 +518,11 @@ def _process_row(proc: dict[str, Any], in_tree: bool | None) -> dict[str, Any]:
         "first_seen": proc.get("first_seen"),
         "call_count": len(_calls_of(proc)),
     }
+    # The guest's own number for the process, where it is another than the
+    # report's id: the name a dropped file's row states its writer's under.
+    guest = _guest_pid_at(proc, guest_fields)
+    if guest and guest != pid_of(row["pid"]):
+        row["guest_pid"] = guest
     if _not_a_list(proc.get("calls")):
         # No count: a zero would say the process made none.
         del row["call_count"]
@@ -798,6 +818,8 @@ class SignatureIndicators:
         self._resolved: dict[str, tuple[list[dict[str, Any]], list[int]]] = {}
         # What the report states of each process row's place, by the row.
         self._in_tree: dict[int, bool | None] = {}
+        # What each signature's name states of its processes, read once.
+        self._named_in_tree: dict[str, bool | None] = {}
         if self.fields is None or not isinstance(report, dict):
             self.fields = None
             return
@@ -910,10 +932,7 @@ class SignatureIndicators:
 
     def _guest_pid(self, proc: dict[str, Any]) -> str | None:
         """The guest's pid a process row states, where the reader declares where; else ``None``."""
-        from malspark.schemas.signature_indicators import held_at
-
-        paths = self.fields.guest_pid if self.fields is not None else ()
-        return next((pid for path in paths if (pid := pid_of(held_at(proc, path)))), None)
+        return _guest_pid_at(proc, self.fields.guest_pid if self.fields is not None else ())
 
     def process_ids_of_guest(self, pid: str) -> list[str]:
         """The report's process ids of the processes whose guest's pid is ``pid``."""
@@ -1028,6 +1047,28 @@ class SignatureIndicators:
             for key in (PROCESS, TARGET)
             if isinstance(one.get(key), dict)
         }
+
+    def in_tree(self, name: str) -> bool | None:
+        """Whether a process ``name``'s indicators name is in the sample's process tree.
+
+        ``True`` where one of them, acting or acted on, is; ``False`` where
+        every one is listed outside it; ``None`` where they name none, or
+        where the report does not settle one of them and none is in the tree.
+        Read once per name.
+        """
+        if name in self._named_in_tree:
+            return self._named_in_tree[name]
+        from malspark.schemas.signature_indicators import PROCESS, TARGET
+
+        places = {
+            one[key].get(SAMPLE_TREE_KEY)
+            for one in self.resolved(name)[0]
+            for key in (PROCESS, TARGET)
+            if isinstance(one.get(key), dict)
+        }
+        said = True if True in places else False if places == {False} else None
+        self._named_in_tree[name] = said
+        return said
 
     def holds_text(self, name: str, needle: str) -> bool:
         """Whether one of ``name``'s indicators, as the entry states it, holds ``needle``."""
@@ -1246,7 +1287,9 @@ def sandbox_signatures(
     room the rows leave within ``room`` characters for the whole answer
     (``SIGNATURE_ANSWER_CHARS`` unless the caller holds a smaller one), and
     only there (:func:`_with_indicators`): the rows are the rows an answer
-    without indicators gives, so no row is left out for them. A call naming a
+    without indicators gives, so no row is left out for them. A row states
+    itself only whether a process its indicators name is in the sample's
+    process tree (:meth:`SignatureIndicators.in_tree`). A call naming a
     ``signature``, a ``process`` id or a text it ``contains`` answers the
     matching indicators instead, one page from ``offset``
     (:func:`_indicator_page`).
@@ -1302,10 +1345,15 @@ def sandbox_signatures(
                     row["pids_total"] = len(pids)
                     pids = pids[:SIGNATURE_PIDS_SHOWN]
                 row["pids"] = pids
-            # The row is the row it always was: what the hit's indicators say
-            # follows every row, where the room allows (:func:`_with_indicators`).
+            # Whether the hit is of the sample's processes, by those its
+            # indicators name, on the row whether or not the room holds them.
+            # What else they say follows every row, where the room allows
+            # (:func:`_with_indicators`).
             if indicators is not None and indicators.stated(_signature_name(sig)):
                 named[_signature_name(sig)] = None
+                in_tree = indicators.in_tree(_signature_name(sig))
+                if in_tree is not None:
+                    row[SAMPLE_TREE_KEY] = in_tree
             rows.append(row)
     answer: dict[str, Any] = {
         "signatures": rows,

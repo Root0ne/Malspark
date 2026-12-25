@@ -8638,6 +8638,9 @@ def _recorded_text(
     from malspark.analysis.detonation_reads import later_detonation_name
 
     watches = kind in _WATCHING_KINDS
+    # A signature's row states the tree of the processes its indicators name,
+    # one of them enough: each is placed by its own number here.
+    signatures = kind == "sandbox_signatures"
     structured = getattr(entry, "structured", None)
     args = getattr(entry, "args", None)
     said, beside = _read_answer(entry, corpus)
@@ -8679,7 +8682,10 @@ def _recorded_text(
             value, counts = stack.pop()
             if isinstance(value, Mapping):
                 if not isinstance(counts, str):
-                    stated = _row_is_the_sample_s(value, placer, marks, watches)
+                    row = value
+                    if signatures and SAMPLE_TREE_KEY in value:
+                        row = {key: item for key, item in value.items() if key != SAMPLE_TREE_KEY}
+                    stated = _row_is_the_sample_s(row, placer, marks, watches)
                     counts = counts if stated is None else stated
                     if watches and _only_looked(value):
                         counts = LEFT_ACT

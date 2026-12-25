@@ -567,6 +567,9 @@ class TestASignatureOnlyATaskReportLists:
     def test_it_is_counted_after_the_overview_s_own_and_the_rows_are_the_base_rows(self) -> None:
         document = self._document()
         answer = sandbox_signatures(document, normalised_by=TRIAGE)
+        # Where its processes stand is the one thing a row states of its indicators.
+        for row in answer["signatures"]:
+            row.pop("sample_process_tree", None)
         assert json.dumps(answer["signatures"]) == json.dumps(
             sandbox_signatures(document)["signatures"]
         )

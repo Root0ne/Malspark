@@ -1,8 +1,9 @@
 """The signature view keeps its rows, adds indicators only in the room they leave, and pages them.
 
 Each row of the view (``sandbox_signatures``) is the row an answer without
-indicators gives, byte for byte, so the model never sees fewer signatures for
-them. Only where every row fits within one budget for the whole answer
+indicators gives, byte for byte, but for the one key that says whether a process
+its indicators name is in the sample's process tree. Only where every row fits
+within one budget for the whole answer
 (``SIGNATURE_ANSWER_CHARS``, and never more than the model's copy of the
 answer holds whole) does anything follow: ``indicators_stated`` maps each
 signature to how many indicators the report states, then ``indicators`` lists
@@ -241,6 +242,8 @@ class TestTheLiveReport:
 
         document = sandbox_document(_read())
         answer = sandbox_signatures(document, normalised_by=TRIAGE)
+        # The row states its processes' place itself, so that is all that differs.
+        assert [row.pop("sample_process_tree", None) for row in answer["signatures"]].count(True)
         assert json.dumps(answer["signatures"]) == json.dumps(
             sandbox_signatures(document)["signatures"]
         )

@@ -11,16 +11,22 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from malspark.pipeline.triage_pack import _indicator
+from malspark.pipeline.triage_pack import _indicator, _sandbox_signatures
 from malspark.providers.sandbox.readers import required_reader
 from malspark.providers.sandbox_tools import sandbox_processes, sandbox_signatures
 from malspark.reporting.ledger_projection import traffic_maker
 from malspark.reporting.models import DynamicBehavior, ProcessNode, RegistryMod
-from malspark.reporting.renderers.stix_renderer import sandbox_facts_for_the_judge
+from malspark.reporting.renderers.stix_renderer import (
+    _Placer,
+    _recorded_text,
+    sandbox_facts_for_the_judge,
+)
+from malspark.schemas.evidence import LedgerEntry
 from malspark.schemas.sandbox_document import sandbox_document
 from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY, SandboxReport
 
@@ -229,3 +235,81 @@ def test_a_report_whose_reader_states_nothing_is_placed_by_its_own_listing() -> 
     report = required_reader("cape2").read(raw, provider="cape", task_id="1")
     rows = sandbox_processes(sandbox_document(report))["processes"]
     assert [row[SAMPLE_TREE_KEY] for row in rows] == [True, True, False]
+
+
+class TestASignatureS:
+    """A signature's row says whether a process its indicators name is in the sample's tree."""
+
+    @staticmethod
+    def _row(indicators: list[dict[str, Any]], **asked: Any) -> dict[str, Any]:
+        task = {
+            **_task(set()),
+            "signatures": [{"name": "Writes to memory", "indicators": indicators}],
+        }
+        document = sandbox_document(_read(task))
+        (row,) = sandbox_signatures(document, normalised_by=READ_BY, **asked)["signatures"]
+        return row
+
+    @pytest.mark.parametrize(
+        ("indicators", "place"),
+        [
+            pytest.param([{"procid": OWN}], True, id="its-own"),
+            pytest.param([{"procid": DESKTOP}], False, id="only-another"),
+            pytest.param([{"procid": DESKTOP}, {"procid": CHILD}], True, id="one-of-two"),
+            pytest.param([{"procid": DESKTOP, "procid_target": OWN}], True, id="acted-on"),
+            pytest.param([{"procid": DESKTOP}, {"procid": 999}], None, id="one-not-listed"),
+            pytest.param([{"procid": OWN}, {"procid": 999}], True, id="its-own-and-one-not-listed"),
+            pytest.param([{"description": "a file"}], None, id="names-none"),
+        ],
+    )
+    def test_it_is_stated_from_the_processes_named(
+        self, indicators: list[dict[str, Any]], place: bool | None
+    ) -> None:
+        assert self._row(indicators).get(SAMPLE_TREE_KEY) is place
+        # The row states it where the answer's room holds no indicator too.
+        assert self._row(indicators, room=10).get(SAMPLE_TREE_KEY) is place
+
+    def test_the_pack_s_line_names_the_one_outside(self) -> None:
+        rows = [
+            {"name": "Outside", SAMPLE_TREE_KEY: False},
+            {"name": "Inside", SAMPLE_TREE_KEY: True},
+            {"name": "Unsaid"},
+        ]
+        assert _sandbox_signatures({"signatures": rows}) == (
+            "3 signatures (Outside (outside the sample's process tree), Inside, Unsaid)"
+        )
+
+    @pytest.mark.parametrize("place", [True, False])
+    def test_it_places_no_text_of_the_row_for_a_second_source(self, place: bool) -> None:
+        # The row's word is of one of its processes; each is placed by its number.
+        def read(row: dict[str, Any]) -> Any:
+            entry = LedgerEntry(
+                id="ev_0001",
+                seq=1,
+                tool="sandbox_signatures",
+                agent="pipeline",
+                source="pack",
+                structured={"signatures": [row]},
+            )
+            report = SimpleNamespace(dynamic=DynamicBehavior(process_tree=[]), identity=None)
+            counted, left = _recorded_text(entry, None, _Placer(report), "sandbox_signatures")
+            return counted.replace(f"\n{SAMPLE_TREE_KEY}", ""), left
+
+        row = {"name": "Hit", "description": "writes cfg.dat"}
+        assert read({**row, SAMPLE_TREE_KEY: place}) == read(row)
+
+
+class TestTheGuestSNumber:
+    def test_a_process_row_gives_it_beside_the_report_s_id(self) -> None:
+        document = sandbox_document(_read(_task(set())))
+        rows = sandbox_processes(document, normalised_by=READ_BY)["processes"]
+        assert {row["pid"]: row["guest_pid"] for row in rows} == {
+            pid: str(pid + 4000) for pid in (OWN, CHILD, DESKTOP)
+        }
+
+    def test_the_same_number_is_given_once(self) -> None:
+        task = _task(set())
+        for proc in task["processes"]:
+            proc["pid"] = proc["procid"]
+        rows = sandbox_processes(sandbox_document(_read(task)), normalised_by=READ_BY)["processes"]
+        assert not any("guest_pid" in row for row in rows)

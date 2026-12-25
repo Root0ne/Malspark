@@ -310,7 +310,8 @@ where a process row holds it and it is another number (Triage: the row's
 `true` in the sample's process tree, `false` for a listed process outside it,
 left out where the report does not say (the pack's line writes "in" or
 "outside the sample's process tree"). The process view's rows state the same
-key. The tree is read from the submitted file, never from a sandbox's own flag
+key, and the guest's pid as `guest_pid` by the same declaration, where it is
+another number than the report's process id. The tree is read from the submitted file, never from a sandbox's own flag
 ([how](/docs/architecture/rendered-report/)); an id the task does not list is stated
 `not_listed`, one listed more than once, or in more than one task by an
 indicator naming none, `not_settled`, and a field holding a value that cannot
@@ -324,9 +325,14 @@ most 8 values are kept, and what was cut is counted on the indicator
 written out: control and direction characters as escapes, a ledger id so that
 it cites nothing; the signature's name, the task and the image too.
 
-The answer's rows are the rows an answer without indicators gives, byte for
-byte, so the model's copy never shows fewer signatures for them at any call
-limit. Everything the indicators add comes after every row, in the room the
+The answer's rows are the rows an answer without indicators gives, but for one
+key: a signature's row states `sample_process_tree` itself, whether or not the
+room holds its indicators. It is `true` where at least one process they name,
+acting or acted on, is in the sample's process tree, `false` where they name
+at least one and every one is listed outside it (the pack's line then says
+"outside the sample's process tree" beside the name), and left out where they
+name none or the report does not settle one of them and none is in the tree.
+Everything else the indicators add comes after every row, in the room the
 rows leave within one budget for the whole answer (`SIGNATURE_ANSWER_CHARS`,
 24,000 characters, and never more than the model's copy of the answer holds
 whole under the job's limit for the call); where the rows alone do not leave

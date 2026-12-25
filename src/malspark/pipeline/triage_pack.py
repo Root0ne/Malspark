@@ -5227,6 +5227,12 @@ def _sandbox_signatures(data: dict[str, Any]) -> str:
     """The signatures' count and names, then each one's indicators in the room it is given."""
     rows = [r for r in (data.get("signatures") or []) if isinstance(r, dict)]
     names = [str(r.get("name") or "") for r in rows]
+    names = [
+        f"{name} (outside the sample's process tree)"
+        if name and r.get(SAMPLE_TREE_KEY) is False
+        else name
+        for name, r in zip(names, rows, strict=True)
+    ]
     text = f"{len(rows)} signatures"
     text = f"{text} ({_names(names)})" if names else text
     return text + _indicators_suffix(data, _INDICATOR_ROOM.get())
