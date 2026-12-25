@@ -18,7 +18,7 @@ import pytest
 
 from malspark.pipeline.triage_pack import _indicator, _sandbox_signatures
 from malspark.providers.sandbox.readers import required_reader
-from malspark.providers.sandbox_tools import sandbox_processes, sandbox_signatures
+from malspark.providers.sandbox_tools import sandbox_processes, sandbox_signatures, sandbox_tools
 from malspark.reporting.ledger_projection import traffic_maker
 from malspark.reporting.models import DynamicBehavior, ProcessNode, RegistryMod
 from malspark.reporting.renderers.stix_renderer import (
@@ -313,3 +313,41 @@ class TestTheGuestSNumber:
             proc["pid"] = proc["procid"]
         rows = sandbox_processes(sandbox_document(_read(task)), normalised_by=READ_BY)["processes"]
         assert not any("guest_pid" in row for row in rows)
+
+
+@pytest.mark.parametrize(
+    ("target", "image", "command"),
+    [
+        ("Invoice 2024.docx", "WINWORD.EXE", '"C:\\Office\\WINWORD.EXE" /n "{path}" /o ""'),
+        ("my script.js", "wscript.exe", 'wscript.exe "{path}"'),
+        ("my invoice.dll", "rundll32.exe", 'rundll32.exe "{path}",#1'),
+    ],
+)
+def test_a_name_with_a_space_is_run_by_the_program_that_opens_it(
+    target: str, image: str, command: str
+) -> None:
+    task = _task(set())
+    task["processes"][0]["image"] = f"C:\\Windows\\{image}"
+    task["processes"][0]["cmd"] = command.format(path=f"C:\\Users\\Admin\\My Files\\{target}")
+    report = _read(task, target=target)
+    assert _stated(sandbox_document(report)) == {OWN: True, CHILD: True, DESKTOP: False}
+
+
+def test_a_child_of_a_reused_pid_is_not_said_to_be_another_s() -> None:
+    task = _task(set())
+    child_of_child = {"procid": 12, "procid_parent": CHILD, "image": "C:\\Windows\\whoami.exe"}
+    reused = {"procid": OWN, "procid_parent": 6, "image": "C:\\Windows\\sihost.exe"}
+    task["processes"] += [child_of_child, reused]
+    report = _read(task)
+    listed = sandbox_processes(sandbox_document(report), normalised_by=READ_BY)["processes"]
+    # The sample's own, its child, the desktop, the grandchild, the second carrier.
+    assert [row.get(SAMPLE_TREE_KEY) for row in listed] == [True, None, False, None, False]
+    flows = {row["procid"]: row.get(SAMPLE_TREE_KEY) for row in report.network.tcp}
+    assert flows == {OWN: None, CHILD: None, DESKTOP: False}
+
+
+def test_the_tools_say_what_the_statement_means() -> None:
+    container = SimpleNamespace(sandbox_report=None)
+    said = {tool.name: " ".join(tool.description.split()) for tool in sandbox_tools(container)}
+    assert "left out where the report does not say" in said["sandbox_processes"]
+    assert "others may be outside it, and each indicator says which" in said["sandbox_signatures"]

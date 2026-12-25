@@ -1015,9 +1015,11 @@ def _named_files(proc: dict[str, Any]) -> set[str]:
 
     Whole file names, never slices: a command line's first word and every
     comma- or space-separated path in it (``rundll32.exe <dll>,#1`` runs the
-    DLL), each cut to its file name.
+    DLL), a path in double quotes with its spaces too
+    (:func:`command_line_paths`), each cut to its file name.
     """
     names = {_basename(str(proc.get("image") or ""))}
+    names.update(_basename(word) for word in command_line_paths(proc.get("cmd")))
     for token in re.split(r"[\s,]+", str(proc.get("cmd") or "")):
         cleaned = token.strip().strip('"').strip("'")
         if cleaned:
@@ -1061,7 +1063,8 @@ class SampleTree:
 
     ``pids`` and ``names`` (lower case) of its processes; ``unsettled`` the
     pids whose attribution the listing does not settle: one more than one
-    listed process carries with lineages that differ. A record naming an
+    listed process carries with lineages that differ, and one of a process
+    whose parent chain stops at such a pid. A record naming an
     unsettled pid is unattributed. ``reached`` is every pid a listed process
     of the tree carries, a pid another listed process also carries outside it
     included: a process read by its place in the listing, not a record read
@@ -1101,6 +1104,10 @@ class _Placed:
     runs: frozenset[int] = frozenset()
     by_file: frozenset[int] = frozenset()
     parents: tuple[int | None, ...] = ()
+    # The processes outside the tree whose parent chain stops at a pid several
+    # listed processes carry, one of them of the tree: the sample's or not,
+    # the listing does not say.
+    unsure: frozenset[int] = frozenset()
 
 
 def _placed(roots: list[Any], file_name: str, sha256: str) -> _Placed:
@@ -1167,7 +1174,10 @@ def _placed(roots: list[Any], file_name: str, sha256: str) -> _Placed:
     # What the rows state was read from the whole report, the target of the
     # task included, so it stands before the listing's own reading.
     stated = _reach({i for i, row in enumerate(nodes) if row[6] is True})
-    tree = (stated or by_file) - {i for i, row in enumerate(nodes) if row[6] is False}
+    said_outside = {i for i, row in enumerate(nodes) if row[6] is False}
+    tree = (stated or by_file) - said_outside
+    reused = {pid for pid, held in by_pid.items() if len(held) > 1 and tree.intersection(held)}
+    unsure = _reach({i for i, row in enumerate(nodes) if row[2] in reused}) if reused else set()
     return _Placed(
         nodes=[(row[0], row[1], row[4]) for row in nodes],
         tree=tree,
@@ -1175,6 +1185,7 @@ def _placed(roots: list[Any], file_name: str, sha256: str) -> _Placed:
         runs=frozenset(i for i, row in enumerate(nodes) if row[5]),
         by_file=frozenset(by_file),
         parents=tuple(_parent_of(i) for i in range(len(nodes))),
+        unsure=frozenset(unsure - tree - said_outside),
     )
 
 
@@ -1190,7 +1201,8 @@ def sample_process_tree(roots: list[Any], file_name: str = "", sha256: str = "")
     anything under it, whatever the listing calls a root; where no process
     runs the file, nothing is stated of any.
     A parent pid more than one listed process carries is no link: the chain
-    stops there. A process that records no parent pid, listed under one that
+    stops there, and where one of them is of the tree the process is unsettled,
+    neither the sample's nor another's. A process that records no parent pid, listed under one that
     records no pid either, descends from that one by its place in the listing.
     One rule for every surface that attributes a process: the export's host
     values and the report's table of the commands the sample started.
@@ -1202,6 +1214,7 @@ def sample_process_tree(roots: list[Any], file_name: str = "", sha256: str = "")
         if pid:
             by_pid.setdefault(pid, []).append(index)
     unsettled = {pid for pid, listed in by_pid.items() if len({i in tree for i in listed}) > 1}
+    unsettled |= {nodes[i][1] for i in placed.unsure if nodes[i][1]}
     return SampleTree(
         pids=frozenset(nodes[i][1] for i in tree if nodes[i][1]) - unsettled,
         names=frozenset(n for n in (nodes[i][2].strip().lower() for i in tree) if n),
@@ -1312,6 +1325,8 @@ PLACED_UNSTATED = ""
 # records no lineage of its own (no parent pid, listed as a root) and names the
 # same image as that process, or none: another reading of that process, so not
 # placed. A reading that names another image is another process, outside.
+# Nor is one whose parent chain stops at a pid two listed processes carry, one
+# of them of the tree.
 PLACED_UNSETTLED = "unsettled"
 
 _QUOTED = re.compile(r'"([^"]*)"')
@@ -1344,6 +1359,8 @@ def process_placement(
     that records no lineage of its own and carries a pid a process of the
     tree carries, naming the same image as that process or none, is a reading
     of it (``PLACED_UNSETTLED``); one naming another image is another process.
+    Unsettled too is a process whose parent chain stops at a pid several
+    listed processes carry, one of them of the tree.
     """
     placed = _placed(roots, file_name, sha256)
     tree_images: dict[str, set[str]] = {}
@@ -1356,6 +1373,8 @@ def process_placement(
             where = PLACED_UNSTATED
         elif index in placed.tree:
             where = PLACED_IN_TREE
+        elif index in placed.unsure:
+            where = PLACED_UNSETTLED
         elif (
             index not in placed.linked
             and pid in tree_images

@@ -28,7 +28,7 @@ from malspark.analysis.sandbox_sections import ItemIndex, split_qualifier
 from malspark.reporting import tool_kinds
 from malspark.reporting.dedupe import distinct_processes
 from malspark.reporting.models import MalwareReport, is_open_question_section
-from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY, section_id
+from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY, flow_row_read, section_id
 from malspark.tools.strings import URL_MAY_END_EARLIER
 
 # Section keys the Composer authors. Kept as plain strings (not an enum) so the
@@ -1249,7 +1249,7 @@ def sandbox_item_observation(
         # A row that states its own attribution is read by it; else the run's rule.
         found = read_item(text) if callable(read_item) else None
         fields = found.get("fields") if isinstance(found, dict) else None
-        stated = fields.get(SAMPLE_TREE_KEY) if isinstance(fields, dict) else None
+        stated = flow_row_read(fields).get(SAMPLE_TREE_KEY) if isinstance(fields, dict) else None
         return stated if isinstance(stated, bool) else sample_flow
 
     return observed

@@ -233,7 +233,10 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   that run a file whose name equals the submitted name or is the sample's
   digest with an extension — equal, never contained, so a guest's
   `MicrosoftEdgeUpdate.exe` is not a sample submitted as `update.exe` — and
-  every process whose `procid_parent` chain reaches one. The name and digest
+  every process whose `procid_parent` chain reaches one. A path in double
+  quotes on a command line is read whole, spaces and all; where a chain stops
+  at an id several listed processes carry, one of them the sample's, nothing is
+  stated of the process. The name and digest
   the task's own report states for its target are read beside the sample's:
   of a submitted archive the sandbox runs a member, under the member's name.
   Where no process runs either, nothing is stated of any process. The flag

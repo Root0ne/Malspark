@@ -1888,7 +1888,7 @@ def network_from_ledger(
     # address, and whether each flow to it is one of theirs.
     unsettled: dict[str, list[str]] = {}
     only_unsettled: dict[str, list[bool]] = {}
-    # And the processes the two lineage facts disagree about, by which fact names them.
+    # And the network owner and the country the host rows state for each address.
     host_facts: dict[str, dict[str, Any]] = {}
     # What each record of a name's, a URL's and an address's traffic says of
     # the process that made it (:func:`traffic_maker`).

@@ -387,14 +387,12 @@ def sandbox_processes(
         report, "processes", normalised_by=normalised_by
     ):
         return _absent("processes")
-    # In a report a generated launcher's run produced, the sandbox's own
-    # "this is the sample" mark points at the picked script or a wrapper,
-    # never at the sample: it is set aside, and only the launch lineage says.
     # Every process's row; the place the sandbox started the submitted file
     # from is read from the report's own processes (each row read the one way
     # the document reads a process row, never the rows printed here), over
     # the whole listing whichever page is asked for, and the row of the same
-    # process marked.
+    # process marked. Whose each process is, the rows' statement says
+    # (:func:`_tree_statements`), never a flag of the sandbox's own.
     stated = _tree_statements(report, processes)
     indicators = getattr(_reading(normalised_by), "signature_indicators", None)
     guest_fields = indicators.guest_pid if indicators is not None else ()
@@ -2402,6 +2400,8 @@ def sandbox_tools(container: Any, agent: str | None = None) -> list[BaseTool]:
         """List the processes the sandbox observed, with their command lines.
 
         A row marked ``staged_by_sandbox`` is where the sandbox started the submitted file from.
+        ``sample_process_tree``: true in the sample's process tree, false
+        outside it, left out where the report does not say.
 
         ``offset`` and ``limit`` ask for one page (0 = every row); a page that
         stops short names the next offset.
@@ -2428,7 +2428,10 @@ def sandbox_tools(container: Any, agent: str | None = None) -> list[BaseTool]:
 
         ``offset`` and ``limit`` ask for one page (0 = every row); a page that
         stops short names the next offset. A signature's indicators say which
-        process did what to which. Where the answer has room after every row,
+        process did what to which. On a signature's row ``sample_process_tree``
+        is true where at least one process its indicators name is in the
+        sample's process tree; others may be outside it, and each indicator
+        says which. False: every one is outside. Where the answer has room after every row,
         ``indicators_stated`` maps each signature to how many the report
         states, as many indicators as fit follow in ``indicators``, and
         ``indicators_left_out`` says how many of each signature's are not

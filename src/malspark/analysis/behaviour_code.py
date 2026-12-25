@@ -68,7 +68,7 @@ from malspark.analysis.sandbox_sections import Sections
 from malspark.extractors.network_extractor import host_form
 from malspark.reporting.dedupe import canonical_path, canonical_value, indicator_fingerprint
 from malspark.schemas.sandbox_document import dns_row_name, joined_url
-from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY, STAGED_KEY
+from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY, STAGED_KEY, flow_row_read
 
 TOOL = "behaviour_code_links"
 KIND = "behaviour_code_links"
@@ -352,7 +352,7 @@ def _network_values(
 def _sample_tree(item: Mapping[str, Any]) -> bool | None:
     """Whether the sandbox attributes a network row to the sample's tree; ``None``: not said."""
     fields = item.get("fields")
-    stated = fields.get(SAMPLE_TREE_KEY) if isinstance(fields, Mapping) else None
+    stated = flow_row_read(fields).get(SAMPLE_TREE_KEY) if isinstance(fields, dict) else None
     return stated if isinstance(stated, bool) else None
 
 
