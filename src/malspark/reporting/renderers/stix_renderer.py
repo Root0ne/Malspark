@@ -4742,9 +4742,9 @@ def _host_records(report: Any) -> _HostRecords:
     record is the job's own detonation's. A report that carries no
     ``detonation_trees`` places every record in the job's own, as it was
     written. In a launched
-    detonation the launcher is not the sample: neither the submitted file nor
-    the sandbox's mark names it, so a record of its process is placed outside
-    the sample's tree. A written path is also held under its last component
+    detonation the launcher is not the sample: the platform's launch record
+    says which process is the launcher's, so a record of its process is placed
+    outside the sample's tree. A written path is also held under its last component
     (:data:`_FILE_NAME`), over every record of a file of that name. The
     indicators of signatures are read last (:func:`_with_the_indicators`).
     """
