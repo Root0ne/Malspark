@@ -39,9 +39,20 @@ _SHOWN = 3
 # How many processes a roots line of several roots names before it counts the rest.
 _ROOTS_SHOWN = 8
 
+# Said of what could be read, never of the whole run: a source that gives no
+# process, or no place in the file, is not read, and code cited under another id
+# is not this one's.
 FOREIGN_FACT = (
-    "every sandbox process the run names behind it is outside the sample's process tree "
-    "({processes}, read from {entries}) and no static or code entry of the run supports it"
+    "every sandbox process {read} is outside the sample's process tree "
+    "({processes}; its entries: {entries}) and no static or code entry could be read as "
+    "supporting it under this id"
+)
+# Which rows placed the processes: the ones the statements pick out, or the tagged ones.
+READ_FROM_STATEMENTS = "that could be read as acting behind it from the analysts' statements"
+READ_FROM_TAGS = "that could be read as acting in the rows tagged with it"
+# Added where the statements placed them and a tagged row names one of the tree.
+TAGGED_IN_THE_TREE = (
+    "; {rows} tagged with it also {names} {processes}, in the sample's process tree"
 )
 # What the question adds to the fact: what a keep needs, and what no answer does.
 FOREIGN_ASK = (
@@ -343,7 +354,9 @@ def foreign_techniques(
             if source not in denied
         ):
             continue
-        behind = _Behind()
+        behind, tags = _Behind(), _Behind()
+        for source, labels in tagged.get(tid, {}).items():
+            rows.behind(tags, source, labels)
         for source, (_reading, placed) in said.get(tid, {}).items():
             if source not in denied:
                 rows.behind(behind, source, placed)
@@ -352,18 +365,32 @@ def foreign_techniques(
             for text, ids in cited.get(tid, ())
             for reason in roots.of_statement(text, ids)[1]
         )
+        read, also = READ_FROM_STATEMENTS, ""
         if not behind.actors and not behind.unsettled:
-            for source, labels in tagged.get(tid, {}).items():
-                rows.behind(behind, source, labels)
+            behind, read = tags, READ_FROM_TAGS
+        else:
+            own = dict.fromkeys(
+                processes.listed(a) for a in tags.actors if processes.side(a) == IN_THE_TREE
+            )
+            if own:
+                also = TAGGED_IN_THE_TREE.format(
+                    rows="a row" if len(own) == 1 else "rows",
+                    names="names" if len(own) == 1 else "name",
+                    processes=_listed([processes.named(a, side=False) for a in own], _SHOWN),
+                )
         if (
             behind.actors
             and not behind.unsettled
             and all(processes.side(actor) == OUTSIDE_THE_TREE for actor in behind.actors)
         ):
             actors = dict.fromkeys(processes.listed(actor) for actor in behind.actors)
-            found[tid] = FOREIGN_FACT.format(
-                processes=_listed([processes.named(a, side=False) for a in actors], _SHOWN),
-                entries=_listed(list(behind.entries), _SHOWN),
+            found[tid] = (
+                FOREIGN_FACT.format(
+                    read=read,
+                    processes=_listed([processes.named(a, side=False) for a in actors], _SHOWN),
+                    entries=_listed(list(behind.entries), _SHOWN),
+                )
+                + also
             )
     return found
 

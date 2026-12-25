@@ -18,7 +18,12 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from malspark.agents.judge_agent import JudgeAgent, technique_question_text
+from malspark.agents.judge_agent import (
+    TECHNIQUE_ANSWER_FORM,
+    TECHNIQUE_QUESTION_FOREIGN_NOTE,
+    JudgeAgent,
+    technique_question_text,
+)
 from malspark.extractors.capability_matrix import build_capability_matrix, judge_questions
 from malspark.pipeline.feedback_mode import NOT_ASKED_IN_RECORD_ONLY
 from malspark.reporting.models import FileHashes, MalwareReport, SampleIdentity
@@ -40,6 +45,8 @@ TID = "T1112"  # Modify Registry
 SIGNATURE = "Changes a shell setting"
 FACT = "is outside the sample's process tree"
 SHELL = "explorer.exe (sandbox process 104)"
+STATED = "that could be read as acting behind it from the analysts' statements"
+TAGGED = "that could be read as acting in the rows tagged with it"
 
 
 def _entry(eid: str, tool: str, structured: Any, **kwargs: Any) -> LedgerEntry:
@@ -142,10 +149,18 @@ class TestWhichTechniqueIsAskedAbout:
 
         assert question.kind == "foreign"
         assert FACT in question.foreign
-        assert f"{SHELL}, read from ev_0002" in question.foreign
+        assert f"({SHELL}; its entries: ev_0002)" in question.foreign
         text = technique_question_text([question])
-        assert "whose act: every sandbox process the run names behind it" in text
+        assert f"whose act: every sandbox process {TAGGED} {FACT}" in text
         assert "not published if you leave it out" in text
+
+    def test_the_answer_s_form_does_not_say_otherwise_than_the_technique_s_line(self) -> None:
+        with_it = technique_question_text([_asked(FOREIGN)[TID]])
+        without = technique_question_text(judge_questions({}, _others())[0])
+
+        assert "you leave out, unless its own line says otherwise, is reported as it" in with_it
+        assert "you leave out is reported" not in with_it
+        assert without.endswith(TECHNIQUE_ANSWER_FORM)
 
     def test_one_an_analyst_claimed_carries_the_fact_on_its_own_question(self) -> None:
         isrs = _isrs("explorer.exe (pid 104) sets a shell value")
@@ -221,9 +236,26 @@ class TestWhichTechniqueIsAskedAbout:
     def test_the_statements_rows_are_read_before_the_tagged_ones(self) -> None:
         # The tag's rows name a process of the tree too; the claim cites the other's.
         ledger = [_listing(), _signatures(_row(104), _row(87))]
+        said = _isrs("explorer.exe (pid 104) sets it")
 
-        assert FACT in _asked(ledger, _isrs("explorer.exe (pid 104) sets it"))[TID].foreign
+        fact = _asked(ledger, said)[TID].foreign
+
+        assert fact.startswith(f"every sandbox process {STATED} {FACT} ({SHELL}; ")
+        assert fact.endswith(
+            "; a row tagged with it also names child.exe (sandbox process 87), in the sample's "
+            "process tree"
+        )
+        assert "also names" not in _asked(FOREIGN, said)[TID].foreign
         assert TID not in _asked(ledger, _isrs("the child (pid 87) sets it"))
+
+    def test_the_fact_speaks_only_of_what_could_be_read(self) -> None:
+        # The claim cites a static entry too, whose rows give no place in the file.
+        static = _entry("ev_0003", "strings", {"strings": [{"text": "one"}, {"text": "two"}]})
+        isrs = _isrs("explorer.exe (pid 104) sets a shell value", "[ev_0002] [ev_0003]")
+
+        assert _asked([*FOREIGN, static], isrs)[TID].foreign.endswith(
+            "and no static or code entry could be read as supporting it under this id"
+        )
 
     def test_a_process_the_sample_acted_on_is_read_as_the_sample_s_act(self) -> None:
         ledger = [_listing(), _signatures(_row(87, target=104))]
@@ -279,9 +311,11 @@ class _Llm:
     def __init__(self, answer: str | Exception) -> None:
         self.answer = answer
         self.calls = 0
+        self.system = ""
 
-    async def ainvoke(self, _messages: list[Any]) -> Any:
+    async def ainvoke(self, messages: list[Any]) -> Any:
         self.calls += 1
+        self.system = str(messages[0].content)
         if isinstance(self.answer, Exception):
             raise self.answer
         return MagicMock(content=self.answer)
@@ -359,6 +393,13 @@ class TestWhatTheAnswerDecides:
         assert published == EVERYWHERE
         assert "kept by the judge when asked (ev_0001 installs the service)" in cell.note
         assert FACT in cell.note
+
+    def test_the_system_text_says_what_the_line_is_only_where_one_is_shown(self) -> None:
+        _review_, shown = _review(f"{TID}: keep: read")
+        _review_, other = _review(f"{OTHER}: keep: read", ledger=None)
+
+        assert shown.system.endswith(TECHNIQUE_QUESTION_FOREIGN_NOTE)
+        assert other.system and TECHNIQUE_QUESTION_FOREIGN_NOTE not in other.system
 
     def test_a_drop_publishes_it_nowhere(self) -> None:
         review, _ = _review(f"{TID}: drop: the shell did it\n{OTHER}: keep: read")

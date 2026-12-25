@@ -12,7 +12,8 @@ here:
   abstained (``FamilyAttribution.family_source``) is no family of the judge's;
 - each technique published (``ttp_mappings``), and each the judge dropped, which the
   capability matrix keeps out of that list with the judge's reason in its own words
-  (``CapabilityCell.not_published``, ``isr_models.judge_dropped_reason``). The judge's
+  (``CapabilityCell.not_published``, ``isr_models.judge_dropped_reason``), or was asked about
+  and did not answer where only its keep publishes it (``judge_not_answered_reason``). The judge's
   technique answer itself (``x_malspark_technique_review``) is read once, where the matrix
   is built, and kept by no other stored record; a technique the judge declined to map
   was carried by nothing and has no row.
@@ -25,7 +26,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from malspark.schemas.isr_models import is_judge_dropped
+from malspark.schemas.isr_models import is_judge_dropped, is_judge_not_answered
 
 if TYPE_CHECKING:
     from malspark.reporting.models import MalwareReport
@@ -33,13 +34,14 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class DecidedTechnique:
-    """One technique the decision speaks of: published, or dropped with the judge's words."""
+    """One technique the decision speaks of: published, or not, with the record's words."""
 
     technique_id: str
     # The catalogue's own name, else the record's.
     name: str
     published: bool
-    # A dropped technique's record, the judge's reason in its own words; "" when published.
+    # A dropped technique's record, the judge's reason in its own words, or that the judge
+    # gave no answer; "" when published.
     said: str = ""
 
 
@@ -81,7 +83,9 @@ def judge_decision(report: MalwareReport) -> JudgeDecision:
         )
     for cell in report.capability_matrix:
         tid = str(cell.technique_id or "").strip().upper()
-        if not tid or tid in seen or not is_judge_dropped(cell.not_published):
+        if not tid or tid in seen:
+            continue
+        if not (is_judge_dropped(cell.not_published) or is_judge_not_answered(cell.not_published)):
             continue
         seen.add(tid)
         techniques.append(

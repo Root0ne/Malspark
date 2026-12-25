@@ -1546,6 +1546,15 @@ TECHNIQUE_ANSWER_FORM = (
     "you leave out is reported as it would be without this question, marked as not "
     "confirmed by you."
 )
+# The same where a technique's own line says that leaving it out withholds it.
+TECHNIQUE_ANSWER_FORM_BY_LINE = TECHNIQUE_ANSWER_FORM.replace(
+    "you leave out is reported", "you leave out, unless its own line says otherwise, is reported"
+)
+# Said after the system text only when the question lists such a technique.
+TECHNIQUE_QUESTION_FOREIGN_NOTE = (
+    " A technique with a line on whose act it is, carried by your bundle or not, is asked "
+    "about for what that line says."
+)
 # Said after the system text, and after the answer's form, only when the
 # question lists a technique an agent checked or a tool's answer named that
 # nothing carries (``capability_matrix.checked_technique_questions``): a
@@ -1871,7 +1880,8 @@ def technique_question_text(
             if marks:
                 heading += " — " + "; ".join(marks)
             lines.append(f"{heading}\n{fenced(entry_id, entry.text)}")
-    form = TECHNIQUE_ANSWER_FORM
+    by_line = any(getattr(question, "foreign", "") for question in questions)
+    form = TECHNIQUE_ANSWER_FORM_BY_LINE if by_line else TECHNIQUE_ANSWER_FORM
     if any(question.kind == "checked" for question in questions):
         form += "\n" + TECHNIQUE_MAP_FORM
     return "\n".join(lines) + "\n\n" + form
@@ -5833,6 +5843,8 @@ class JudgeAgent(BudgetMeter):
         # Sized with the sentence about checked techniques while any is listed;
         # said only where one is still asked once the window has had its say.
         system = system_head + (TECHNIQUE_QUESTION_CHECKED_NOTE if checked else "")
+        if any(q.foreign for q in questions):
+            system += TECHNIQUE_QUESTION_FOREIGN_NOTE
         room = self._question_room(
             len(system) + len(empty_head) + len(bare) + _NOTICE_ROOM,
             int(cap or 0),
@@ -5924,6 +5936,8 @@ class JudgeAgent(BudgetMeter):
             1 for why in not_asked.values() if why in (CHECKED_CAP_REASON, CHECKED_WINDOW_REASON)
         )
         system = system_head + (TECHNIQUE_QUESTION_CHECKED_NOTE if checked else "")
+        if any(q.foreign for q in questions):
+            system += TECHNIQUE_QUESTION_FOREIGN_NOTE
         # The technique cards are reference beside the claims: they go in only
         # where the window has room left after the reports and the evidence,
         # so they never shorten either.

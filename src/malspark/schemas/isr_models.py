@@ -276,6 +276,11 @@ def is_judge_dropped(not_published: str) -> bool:
     )
 
 
+def is_judge_not_answered(not_published: str) -> bool:
+    """Whether a matrix row's ``not_published`` is :func:`judge_not_answered_reason`'s."""
+    return str(not_published or "").strip().startswith(JUDGE_NOT_ANSWERED_MARKER)
+
+
 def judge_kept_note(reason: str) -> str:
     """The note on a technique the judge kept when asked, with the reason it gave."""
     said = str(reason or "").strip()

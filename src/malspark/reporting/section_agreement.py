@@ -209,7 +209,7 @@ row for the same sentence is not applied. A quote shorter than
 
 The judge's decision as the run records it (``reporting.judge_decision``: the verdict and its
 confidence band where the judge assessed one, its family or none, each technique published by
-id and name and each it dropped with its reason) is shown after the facts, one passage each
+id and name and each it dropped or did not answer, as recorded) is shown after the facts each
 (``judge.verdict``, ``judge.family``, ``judge.technique.<ID>``). It is the source of a drop
 and of nothing else, and only of a sentence of a section 5 passage the round may rewrite, the
 conclusion, the limitations, a value cell or a capability bullet (:func:`_judge_drops`): a drop
@@ -312,6 +312,7 @@ from malspark.reporting.models import (
 )
 from malspark.reporting.sentence_ends import close_end, ends_sentence, pieces
 from malspark.schemas.evidence import entry_ids_in
+from malspark.schemas.isr_models import JUDGE_NOT_ANSWERED_MARKER
 from malspark.utils.sentence_cut import left_out_span
 from malspark.utils.written_forms import pack_escaped, pack_reads
 
@@ -951,7 +952,7 @@ def judge_passages(decision: JudgeDecision) -> list[Passage]:
     """The judge's decision as the round is shown it, one passage each: the verdict with its
     confidence band, the family or none, then each technique published, by id and name, and
     each the judge dropped with the record's words, which say so, the judge's reason among
-    them (T-717).
+    them (T-717), or did not answer about, likewise.
     None for a decision the run did not record. A dropped technique rests on the entries its
     reason cites, which its words show; no other passage of the judge's cites any."""
     out: list[Passage] = []
@@ -8016,6 +8017,8 @@ def prompt_text(passages: Sequence[Passage]) -> str:
         lines.append(_CLOSING_TASK.format(ids=", ".join(f"[{pid}]" for pid in closing)))
     if any(p.kind == JUDGE for p in passages):
         lines.append(_JUDGE_TASK)
+        if any(p.kind == JUDGE and JUDGE_NOT_ANSWERED_MARKER in p.text for p in passages):
+            lines.append(_UNANSWERED_TASK)
     if any(p.verbatim and not p.source_only for p in passages):
         lines.append(_VERBATIM_TASK)
     if any(p.source_only for p in passages):
@@ -8064,6 +8067,12 @@ _JUDGE_TASK = (
     "otherwise: a technique the judge dropped as the sample's behaviour, another verdict, or "
     "another family. A sentence that reports a capability, a tool's or a rule's label, or an "
     "analyst's view as such is not one, and is not listed on the judge's decision."
+)
+
+# Added where the decision holds a technique the judge was asked about and did not answer.
+_UNANSWERED_TASK = (
+    "A technique the judge was asked about and gave no answer on is not published either: a "
+    "sentence stating it as the sample's behaviour is listed as one on a dropped technique is."
 )
 
 
