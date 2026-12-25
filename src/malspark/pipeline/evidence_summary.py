@@ -27,7 +27,7 @@ from malspark.analysis.technique_ids import (
     sigma_technique_ids,
     technique_ids_in,
 )
-from malspark.core.declared_reading import bare_name, facts_of, read_by_name, reads_as
+from malspark.core.declared_reading import bare_name, facts_of, kind_of, read_by_name, reads_as
 from malspark.core.tool_declarations import select
 from malspark.memory.attck_loader import technique_label
 from malspark.schemas.isr_models import carried_beside_number
@@ -45,6 +45,13 @@ from malspark.schemas.isr_models import carried_beside_number
 # association is read apart by ``catalogue_associations``. An entry written
 # before facts were stored is read by the facts the platform ships for its
 # name (``core.declared_reading``).
+
+
+# Added to the line of a technique a sandbox signature names and is no source of.
+OTHERS_NOT_COUNTED = (
+    " [a sandbox signature raised only by processes outside the sample's process tree is not "
+    "counted]"
+)
 
 
 def asserting_source(entry: Any) -> str | None:
@@ -81,7 +88,11 @@ def asserted_techniques(
     text of its detonation asked for (``ordered``: ``launch_ordered`` of the ledger).
     """
     asked = (ordered or {}).get(str(getattr(entry, "id", "") or "").strip().lower(), ())
-    structured = rows_of_the_sample(getattr(entry, "structured", None), asked)
+    return _named_in(entry, rows_of_the_sample(getattr(entry, "structured", None), asked))
+
+
+def _named_in(entry: Any, structured: Any) -> set[str]:
+    """The technique ids ``structured``, an answer of ``entry``'s tool, names as it declares."""
     if read_by_name(entry):
         return _technique_ids(structured)
     facts = facts_of(entry)
@@ -89,6 +100,25 @@ def asserted_techniques(
     for held in facts.techniques if facts is not None else ():
         for value in select(structured, held.path):
             found.update(ids_in_field(value, held.format))
+    return found
+
+
+def _left_to_others(ledger: Sequence[Any] | None) -> dict[str, set[str]]:
+    """``{technique id: {tool}}`` for the techniques only a sandbox signature left out names.
+
+    One left out because only processes outside the sample's tree raised it
+    (``technique_ids.asserts_of_the_sample``). Linear in the ledger.
+    """
+    found: dict[str, set[str]] = {}
+    for entry in ledger or ():
+        if kind_of(entry) != "sandbox_signatures" or asserting_source(entry) is None:
+            continue
+        answer = getattr(entry, "structured", None)
+        kept = rows_of_the_sample(answer)
+        if kept is answer:
+            continue
+        for tid in _named_in(entry, answer) - _named_in(entry, kept):
+            found.setdefault(tid, set()).add(bare_name(getattr(entry, "tool", "")))
     return found
 
 
@@ -252,8 +282,9 @@ def summarise(
 
     ``traced`` is the run's corroboration rows (``validation.corroboration``):
     with them, each line also states the ledger sources its technique traces
-    to, a fact beside the sources that named it. An agent's number is the one
-    its answer in force holds (:class:`Held`).
+    to, a fact beside the sources that named it. A line says where a sandbox
+    signature that names its technique is not counted (:func:`_left_to_others`).
+    An agent's number is the one its answer in force holds (:class:`Held`).
     """
     rows = collect(isrs, ledger)
     if not rows:
@@ -265,6 +296,7 @@ def summarise(
         "verdict's confidence is yours to set.",
     ]
     held = _held_by_agent(isrs, invalid_technique_ids(ledger))
+    others = _left_to_others(ledger)
     shown = sorted(rows.items(), key=lambda item: (-len(item[1]), item[0]))
     for tid, sources in shown:
         rendered = "; ".join(
@@ -274,6 +306,8 @@ def summarise(
         lines.append(
             f"- {technique_label(tid)}: {len(sources)} source(s) — {rendered}"
             + _source_facts((traced or {}).get(tid))
+            # A tool another row of which names the technique is counted.
+            + (OTHERS_NOT_COUNTED if others.get(tid, set()) - {n for n, _ in sources} else "")
         )
     return "\n".join(lines)
 

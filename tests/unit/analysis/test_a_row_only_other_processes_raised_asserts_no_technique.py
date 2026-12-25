@@ -17,7 +17,12 @@ import pytest
 
 from malspark.analysis.technique_ids import rows_of_the_sample
 from malspark.extractors.capability_matrix import judge_questions
-from malspark.pipeline.evidence_summary import asserted_techniques, collect
+from malspark.pipeline.evidence_summary import (
+    OTHERS_NOT_COUNTED,
+    asserted_techniques,
+    collect,
+    summarise,
+)
 from malspark.pipeline.triage_pack import _declared_rules
 from malspark.pipeline.validation import corroboration, technique_sources
 from malspark.reporting.ledger_report import build_sections
@@ -81,6 +86,26 @@ def test_a_claim_is_not_backed_by_the_row_it_cites() -> None:
 
     assert own["source_kinds"] == {"rule": 1}
     assert other["source_kinds"] == {"unplaced": 1}
+
+
+def test_the_judge_s_summary_says_the_row_is_not_counted() -> None:
+    def line(*ledger: LedgerEntry, tid: str = TID) -> str:
+        (found,) = (row for row in summarise(isrs, ledger).splitlines() if tid in row)
+        return found
+
+    claims = [
+        ClaimEvidence(claim="It is done", evidence_ref="[ev_0002]", confidence=0.6, technique_id=t)
+        for t in (TID, OWN)
+    ]
+    isrs = {"dynamic": AgentISR(agent_id="dynamic", domain="dynamic", claims=claims)}
+    other = _signatures(**OUTSIDE)
+
+    assert ": 1 source(s) — dynamic (0.60)" in line(other)
+    assert line(other).endswith(OTHERS_NOT_COUNTED)
+    assert OTHERS_NOT_COUNTED not in line(other, tid=OWN)
+    assert OTHERS_NOT_COUNTED not in line(_signatures())
+    # Another answer's row that is the sample's is counted as the same source.
+    assert OTHERS_NOT_COUNTED not in line(other, _signatures().model_copy(update={"id": "ev_0003"}))
 
 
 def test_the_rule_is_the_key_s_and_not_a_tool_s() -> None:
