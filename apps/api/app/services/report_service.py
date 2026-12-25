@@ -779,7 +779,10 @@ class ReportService:
         return served
 
     async def served_document(self, report: Any) -> Any:
-        """A report row's stored document, its address rows given what the rule read in the flows.
+        """A report row's stored document, given what a report of this build states in it.
+
+        Each process of a tree stored before its rows stated their side states
+        it (:meth:`_with_process_sides`), whatever else can be read.
 
         A document stored before an address row recorded what the publish rule
         read in the flow rows to it (``NetworkIP.flow_reading``) takes the
@@ -791,7 +794,7 @@ class ReportService:
         """
         from malspark.reporting.ledger_projection import lacks_flow_readings
 
-        mr = report.malware_report
+        mr = await self._with_process_sides(report.malware_report)
         if not lacks_flow_readings(mr):
             return mr
         from malspark.reporting.follow_up import stored_ledger
@@ -824,6 +827,25 @@ class ReportService:
             return with_flow_readings(mr, stored_ledger(rows)[0])
 
         return await asyncio.to_thread(_derive)
+
+    async def _with_process_sides(self, document: Any) -> Any:
+        """The document, its process trees stating each process's side.
+
+        ``ledger_projection.with_process_sides``, in a thread: its work grows
+        with the trees. A document whose trees cannot be read is served as
+        stored, and the log says why.
+        """
+        from malspark.reporting.ledger_projection import with_process_sides
+
+        try:
+            return await asyncio.to_thread(with_process_sides, document)
+        except Exception as exc:  # noqa: BLE001 — the stored document is served as stored
+            logger.warning(
+                "the report's process trees could not be read; they are served as stored (%s: %s)",
+                type(exc).__name__,
+                log_safe(exc),
+            )
+            return document
 
     async def get_malware_report_markdown(
         self,

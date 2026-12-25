@@ -91,6 +91,8 @@ from malspark.schemas.sandbox_report import (
     LINEAGE_LAUNCHER_UNSETTLED,
     LINEAGE_SAMPLE,
     MEMORY_DUMP,
+    PLACED_IN_TREE,
+    PLACED_OUTSIDE,
     PROCESS_TASK_KEY,
     PROCESS_UNLISTED_KEY,
     SAMPLE_TREE_KEY,
@@ -102,6 +104,7 @@ from malspark.schemas.sandbox_report import (
     TRAFFIC_PROCESS_KEY,
     dumped_from_memory,
     flow_row_read,
+    process_placement,
     reading_of_run,
     request_user_agent,
     section_id,
@@ -3520,6 +3523,94 @@ def with_flow_readings(document: Any, ledger: list[LedgerEntry] | None) -> Any:
                 row = {**row, "flow_reading": reading.model_dump(mode="json")}
         rows.append(row)
     return {**document, "network": {**network, "ips": rows}}
+
+
+def with_process_sides(document: Any) -> Any:
+    """A stored report document whose process trees state each process's side.
+
+    A report stored before a process row stated it (``SAMPLE_TREE_KEY``) says
+    nothing of any process in its JSON, while its renderers place each one by
+    the lineage rule. Here each such tree, the job's own and each further
+    detonation's, takes that rule's answer (:func:`_sides_stated`): ``True`` in
+    the sample's process tree, ``False`` outside it, and nothing where the
+    listing does not settle it. The marks of a detonation the platform launched
+    are read first, as a loaded report reads them. A tree in which some process
+    states its side is left as it is. The document itself is never changed, and
+    is returned where nothing is added.
+    """
+    dynamic = document.get("dynamic") if isinstance(document, Mapping) else None
+    if not isinstance(dynamic, Mapping):
+        return document
+    from malspark.reporting.models import _launch_marks_read
+
+    identity = document.get("identity")
+    identity = identity if isinstance(identity, Mapping) else {}
+    hashes = identity.get("hashes")
+    sha256 = hashes.get("sha256") if isinstance(hashes, Mapping) else None
+    submitted = str(identity.get("file_name") or ""), str(sha256 or "")
+    marks_read = _launch_marks_read(dict(document))["dynamic"]
+
+    changed: dict[str, Any] = {}
+    tree = dynamic.get("process_tree")
+    stated = _sides_stated(tree, marks_read.get("process_tree"), *submitted)
+    if stated is not tree:
+        changed["process_tree"] = stated
+    further = dynamic.get("detonation_trees")
+    if isinstance(further, Mapping):
+        trees = {
+            name: _sides_stated(nodes, marks_read["detonation_trees"][name], *submitted)
+            for name, nodes in further.items()
+        }
+        if any(trees[name] is not nodes for name, nodes in further.items()):
+            changed["detonation_trees"] = trees
+    return {**document, "dynamic": {**dynamic, **changed}} if changed else document
+
+
+def _sides_stated(stored: Any, read: Any, file_name: str, sha256: str) -> Any:
+    """One detonation's stored process tree, each process stating the side the rule gives it.
+
+    ``read`` is ``stored`` with the platform's launch marks read. The rule is
+    ``sandbox_report.process_placement``, over each task's processes on their
+    own, since a pid is the task's. ``stored`` itself where one of its
+    processes states a side already, or where the rule settles none.
+    """
+    if not isinstance(stored, list) or not isinstance(read, list):
+        return stored
+    pending: list[Any] = list(stored)
+    while pending:
+        node = pending.pop()
+        if isinstance(node, Mapping):
+            if node.get(SAMPLE_TREE_KEY) is not None:
+                return stored
+            pending.extend(node.get("children") or [])
+    tasks: dict[str, list[Any]] = {}
+    for root in read:
+        if isinstance(root, Mapping):
+            tasks.setdefault(str(root.get("task") or ""), []).append(root)
+    said = {PLACED_IN_TREE: True, PLACED_OUTSIDE: False}
+    sides = {
+        id(node): said[where]
+        for roots in tasks.values()
+        for node, where in process_placement(roots, file_name, sha256)
+        if where in said
+    }
+    if not sides:
+        return stored
+    out: list[Any] = []
+    # (a list of read nodes, the list their copies are written to)
+    levels: list[tuple[list[Any], list[Any]]] = [(read, out)]
+    while levels:
+        held, into = levels.pop()
+        for node in held:
+            if isinstance(node, Mapping):
+                side = sides.get(id(node))
+                node = {**node} if side is None else {**node, SAMPLE_TREE_KEY: side}
+                if isinstance(node.get("children"), list):
+                    children: list[Any] = []
+                    levels.append((node["children"], children))
+                    node["children"] = children
+            into.append(node)
+    return out
 
 
 def _ledger_views(

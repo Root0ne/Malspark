@@ -103,3 +103,21 @@ describe("a process stored without its lists", () => {
     expect(html).toMatch(/Child processes<\/dt><dd[^>]*>0</);
   });
 });
+
+describe("the side panel's words for a process nothing ties to the sample", () => {
+  const said = (extra: Partial<ProcessNode>) => {
+    const row = processRows([node(7, "a.exe", [], extra)], new Map(), CLOSED)[0] as Extract<ProcessRow, { kind: "process" }>;
+    return renderToStaticMarkup(createElement(ProcessDetail, { row }));
+  };
+  const UNSAID = "listing does not say whether it is the sample";
+
+  it("says the listing does not say, where the row states no side", () => {
+    expect(said({})).toContain(UNSAID);
+    expect(said({})).not.toContain("Not on the sample");
+  });
+
+  it("says it is outside the tree only where the row states so", () => {
+    expect(said({ sample_process_tree: false })).toContain("Outside the sample");
+    expect(said({ sample_process_tree: false })).not.toContain(UNSAID);
+  });
+});

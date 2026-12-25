@@ -125,7 +125,7 @@ export function ProcessDetail({ row }: { row: Extract<ProcessRow, { kind: "proce
             ? "Started by, or the parent of, a process the report ties to the sample"
             : n.sample_process_tree === false
               ? "Outside the sample's process tree"
-              : "Not on the sample's path"}
+              : "The sandbox's listing does not say whether it is the sample's"}
       </Pair>
     </dl>
   );
