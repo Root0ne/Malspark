@@ -365,11 +365,19 @@ LITERAL_FALLBACK_NOTE = (
 def _yara_native_matches(layer: Any, hits: Any) -> list[dict[str, Any]]:
     """yara-python's own match objects, flattened to plain rows."""
     id_map: dict[str, str] = getattr(layer, "_yara_id_map", {}) or {}
+    by_id = {getattr(rule, "id", None): rule for rule in getattr(layer, "_rules", []) or []}
     rows: list[dict[str, Any]] = []
     for hit in hits:
+        # A string of a group that did not complete fired nothing, so it is
+        # not one of the rule's strings here either.
+        rule = by_id.get(id_map.get(hit.rule, hit.rule))
+        named = {str(string_match.identifier)[1:] for string_match in hit.strings}
+        counted = rule.counted(named) if rule is not None else named
         strings: list[dict[str, Any]] = []
         cut: list[dict[str, Any]] = []
         for string_match in hit.strings:
+            if str(string_match.identifier)[1:] not in counted:
+                continue
             instances = getattr(string_match, "instances", []) or []
             if len(instances) > MATCHES_PER_STRING:
                 cut.append(_places_cut(str(string_match.identifier), len(instances)))
@@ -405,11 +413,11 @@ def _places_cut(identifier: str, total: int) -> dict[str, Any]:
 
 def _identifier_for(rule: Any, pattern: str) -> str:
     """The identifier the compiled engine gives this string of this rule."""
-    patterns = list(getattr(rule, "patterns", ()) or ())
-    if pattern in patterns:
-        return str(patterns.index(pattern))
-    group = list(getattr(rule, "all_of", ()) or ())
-    return f"a{group.index(pattern)}" if pattern in group else "0"
+    for group, prefix in (("patterns", ""), ("all_of", "a"), ("several_of", "s")):
+        strings = list(getattr(rule, group, ()) or ())
+        if pattern in strings:
+            return f"{prefix}{strings.index(pattern)}"
+    return "0"
 
 
 def _yara_regex_matches(layer: Any, data: bytes) -> list[dict[str, Any]]:
@@ -434,16 +442,18 @@ def _yara_regex_matches(layer: Any, data: bytes) -> list[dict[str, Any]]:
         # did not know that could not fire the pair form at all. What this
         # function adds is where each of them was found.
         fired = layer.literal_matches(rule, decoded)
+        word_end = bool(getattr(rule, "word_end", False))
         strings: list[dict[str, Any]] = []
         cut: list[dict[str, Any]] = []
         for pattern in fired:
             identifier = f"${_identifier_for(rule, pattern)}"
+            expression = literal_expression(pattern, word_end)
             found = 0
             # The byte offset is carried from match to match, so each match
             # encodes only the text since the one before it.
             chars = 0
             at = 0
-            for match in re.finditer(literal_expression(pattern), decoded, re.IGNORECASE):
+            for match in re.finditer(expression, decoded, re.IGNORECASE):
                 found += 1
                 if found > MATCHES_PER_STRING:
                     continue

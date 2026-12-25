@@ -1060,6 +1060,17 @@ is a pair rather than a string — `MiniDumpWriteDump` is in a crash reporter
 and `lsass.exe` is in every process lister, and only the two together are
 credential dumping.
 
+A `several_of` group fires when two different strings of it are in the file.
+That is for names an ordinary program carries one of, and it is the measure the
+API catalogue holds a technique to: `SetThreadContext` alone is in a language
+runtime, and `process_injection_apis` asks for two of the catalogue's names
+before it says T1055. Where one name alone is worth telling, a note tells it
+(`process_memory_apis`, `script_host_names`, `environment_names`).
+
+`word_end: true` asks that no letter or digit follows a string of the rule, as
+ASCII and as UTF-16LE: `.locked` is found in `report.locked`, not in
+`lockedInt`. Every string of such a rule has to end in a letter or a digit.
+
 A rule that cannot be made that specific is written as a note: it omits
 `technique_id`, and a rule with no technique may not carry a `confidence`
 either. It fires, it says in its description what is in the file, and it
