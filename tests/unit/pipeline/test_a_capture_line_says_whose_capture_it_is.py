@@ -136,7 +136,10 @@ class TestTheWordsAreThePublishRules:
             [view], normalised_by=("box", "box"), task="behavioral1"
         )
         assert facts is not None
-        assert facts(NOWHERE) == (ledger_projection.NO_FLOW_ROW,) * 2
+        assert facts(NOWHERE) == (
+            ledger_projection.NO_FLOW_ROW_HOLDS,
+            ledger_projection.NO_FLOW_ROW,
+        )
 
 
 class TestTheTlsNames:

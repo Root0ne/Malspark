@@ -3798,12 +3798,12 @@ def network_from_sandbox_report(
 # What the capture line says of a conversation's remote address beside it
 # (:func:`address_flow_facts`): a flow of the sample's process tree reached it,
 # or no flow row of the sandbox's network view holds it, and so which process
-# made it is not recorded (left unsaid where a request record of the view names
-# the address as its host and a process with it). Any other address
-# takes the publish rule's sentence (``stix_renderer.address_flow_reason``).
+# made it is not recorded (left unsaid where any row of the view names the
+# address and a process with it). Any other address takes the publish rule's
+# sentence (``stix_renderer.address_flow_reason``).
 SAMPLE_TREE_FLOW = "the sandbox attributes a flow to it to the sample's process tree"
-_NO_FLOW_ROW_HOLDS = "no flow row of the sandbox's network view holds it"
-NO_FLOW_ROW = f"{_NO_FLOW_ROW_HOLDS}, so the record does not say which process made this traffic"
+NO_FLOW_ROW_HOLDS = "no flow row of the sandbox's network view holds it"
+NO_FLOW_ROW = f"{NO_FLOW_ROW_HOLDS}, so the record does not say which process made this traffic"
 # What follows those words for an address only another task's flows reached,
 # where the capture is one task's.
 OTHER_TASK_FLOW = "; that flow is of another task than the capture"
@@ -3821,7 +3821,8 @@ def address_flow_facts(
     said as the publish rule says its row
     (``stix_renderer.address_flow_words``: the sentence without any list of
     processes, and the whole sentence), or
-    :data:`SAMPLE_TREE_FLOW`; one no flow row holds is :data:`NO_FLOW_ROW`,
+    :data:`SAMPLE_TREE_FLOW`; one no flow row holds is :data:`NO_FLOW_ROW`
+    (first without what follows from it, :data:`NO_FLOW_ROW_HOLDS`),
     whatever a DNS answer or a host list holds. The words are the publish
     rule's, which reads every task's rows. ``task`` is the task the capture is
     of, where its provider said: it adds :data:`OTHER_TASK_FLOW` to the words
@@ -3833,6 +3834,7 @@ def address_flow_facts(
     view.
     """
     from malspark.reporting.renderers.stix_renderer import address_flow_words
+    from malspark.schemas.sandbox_document import NETWORK_KINDS
 
     reads = _payloads(ledger, "sandbox_network")
     views = _ledger_views(reads)
@@ -3854,12 +3856,18 @@ def address_flow_facts(
             for key, row in flows
             if not isinstance(row, dict) or row.get(PROCESS_TASK_KEY) in (None, "", task)
         }
-    # The addresses a request record names as its host, with the process behind it.
-    requested = {
+    # The addresses any row of the view names with a process beside them.
+    made = {
         address_key(address)
         for data, _whole in views
-        for row in data.get("http") or []
-        if (address := request_address(row)) and _names_a_process(row)
+        for kind in NETWORK_KINDS
+        for row in data.get(kind) or []
+        if _names_a_process(row)
+        for address in (
+            *(row.get(key) for key in ("dst", "ip", "address", "src")),
+            request_address(row),
+        )
+        if address
     }
     network = network_from_ledger([entry for entry, _data in reads], normalised_by=normalised_by)
     rows = {ip.address: ip for ip in (network.ips if network else []) if ip.source == "sandbox"}
@@ -3870,8 +3878,7 @@ def address_flow_facts(
             return "", ""
         row = rows.get(key) if key in flowed else None
         if row is None:
-            words = _NO_FLOW_ROW_HOLDS if key in requested else NO_FLOW_ROW
-            return words, words
+            return NO_FLOW_ROW_HOLDS, NO_FLOW_ROW_HOLDS if key in made else NO_FLOW_ROW
         if row.sample_process_tree is True:
             first, whole = SAMPLE_TREE_FLOW, SAMPLE_TREE_FLOW
         else:

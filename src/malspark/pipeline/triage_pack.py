@@ -149,6 +149,7 @@ from malspark.analysis.pcap_summary import (
     capture_of_words,
     conversation_ends,
     endpoint,
+    lists_asked,
     no_protocols,
     unread_said,
     with_capture_of,
@@ -3482,7 +3483,13 @@ def render_pack(entries: list[LedgerEntry], max_chars: int, later_chars: int | N
 # alone); ``0`` is none, the size a bounded pack is laid out at.
 _WORDS_ROOM: ContextVar[int | None] = ContextVar("pack_words_room", default=None)
 # The renderers whose lines gain such words.
-_WORDED_RENDERERS = frozenset({"capture_summary", "behaviour_code", "sandbox_network"})
+_WORDED_RENDERERS = frozenset({"capture_summary", "behaviour_code"})
+# The renderers whose lines gain more in the room every line's words leave, in
+# the order they take it: what each conversation asked its peer for and what
+# follows where no flow row holds it, then whose rows the network view holds.
+_FURTHER_RENDERERS = ("capture_summary", "sandbox_network")
+# Whether a line being written takes those too.
+_FURTHER_WORDS: ContextVar[bool] = ContextVar("pack_further_words", default=True)
 
 
 def _with_words(laid: str, entries: list[LedgerEntry], max_chars: int) -> str:
@@ -3493,40 +3500,52 @@ def _with_words(laid: str, entries: list[LedgerEntry], max_chars: int) -> str:
     out stays as laid out. Each such line takes the words that fit what the
     block leaves (the capture line's conversation by conversation, the
     code-links line's all or none); a line whose words do not fit stays as
-    laid out. Only the lines of :data:`_WORDED_RENDERERS` are read again.
+    laid out. Then, in what is left, the lines of :data:`_FURTHER_RENDERERS`
+    take their further words, which so push out none of the first. Only the
+    lines of these renderers are read again.
     """
     left = max_chars - len(laid)
     if left <= 0:
         return laid
-    by_id: dict[str, LedgerEntry] = {}
+    by_id: dict[str, tuple[str, LedgerEntry]] = {}
     for one in entries:
-        if _shown(one)[0] in _WORDED_RENDERERS:
-            by_id.setdefault(str(one.id), one)
+        renderer = _shown(one)[0]
+        if renderer in _WORDED_RENDERERS or renderer in _FURTHER_RENDERERS:
+            by_id.setdefault(str(one.id), (renderer, one))
     if not by_id:
         return laid
     lines = laid.split("\n")
     with _viewing(entries):
+        # Each line shown whole, with its renderer, its entry and its size laid out.
+        shown: list[tuple[int, str, LedgerEntry, int]] = []
         for at, line in enumerate(lines):
             found = _LINE_ID.match(line)
-            entry = by_id.get(found.group(1)) if found is not None else None
-            if entry is None or line != _line_at(entry, 0):
-                continue
-            worded = _line_at(entry, left)
-            grown = len(worded) - len(line)
+            held = by_id.get(found.group(1)) if found is not None else None
+            if held is not None and line == _line_at(held[1], 0):
+                shown.append((at, *held, len(line)))
+        first = [(one, False) for one in shown if one[1] in _WORDED_RENDERERS]
+        then = [(one, True) for kind in _FURTHER_RENDERERS for one in shown if one[1] == kind]
+        for (at, _renderer, entry, bare), further in (*first, *then):
+            if left <= 0:
+                break
+            # The room of the words the line took stays its own, so it takes them again.
+            taken = len(lines[at]) - bare
+            worded = _line_at(entry, taken + left, further=further)
+            grown = len(worded) - len(lines[at])
             if 0 < grown <= left:
                 lines[at] = worded
                 left -= grown
-            if left <= 0:
-                break
     return "\n".join(lines)
 
 
-def _line_at(entry: LedgerEntry, words_room: int) -> str:
-    """``entry``'s line at the whole detail, its words within ``words_room``."""
+def _line_at(entry: LedgerEntry, words_room: int, *, further: bool = True) -> str:
+    """``entry``'s line at the whole detail, its words, ``further`` ones too, in ``words_room``."""
     detail, room = _DETAIL.set(WHOLE), _WORDS_ROOM.set(words_room)
+    more = _FURTHER_WORDS.set(further)
     try:
         return _pack_line(entry)
     finally:
+        _FURTHER_WORDS.reset(more)
         _WORDS_ROOM.reset(room)
         _DETAIL.reset(detail)
 
@@ -5236,7 +5255,7 @@ def _sandbox_network(data: dict[str, Any]) -> str:
     none = "no row of the kinds given" if data.get("absent") else "no network activity recorded"
     text = ", ".join(parts) or none
     # Whose rows they are is said in the room the pack leaves its words.
-    makers = _network_makers()
+    makers = _network_makers() if _FURTHER_WORDS.get() else ""
     room = _WORDS_ROOM.get()
     return text + makers if room is None or len(makers) <= room else text
 
@@ -5504,12 +5523,16 @@ def _pcap(
     conversation they say something of, as room allows after the
     conversations are chosen, and within the room the pack leaves its words
     (:data:`_WORDS_ROOM`): first each conversation's words that hold no list
-    of processes, in order, then the names and requests each conversation
-    carried (``pcap_summary.asked_words``), in order, with what they prove
-    said once, then each list in the room left, in order, then the TLS names
-    the capture holds, or their count. The line begins with
+    of processes, in order, then each list in the room left, in order, then
+    the TLS names the capture holds, or their count. What is still left takes
+    the names and requests each conversation carried
+    (``pcap_summary.asked_words``), in order, with what they prove said once,
+    and last what follows where no flow row holds an address
+    (``ledger_projection.NO_FLOW_ROW``). The line begins with
     whose capture it is, where the submission opened several tasks.
     """
+    from malspark.reporting.ledger_projection import NO_FLOW_ROW
+
     of = _sample(capture_of_words(data.get(CAPTURE_OF_KEY)))
     if data.get("empty"):
         why = data.get("unread")
@@ -5553,8 +5576,11 @@ def _pcap(
         _two_passes(facts(row.get("dst")) if facts is not None else "") for row in conversations
     ]
 
-    # What each conversation's own packets asked its peer for.
-    asked = [asked_words(row) for row in conversations]
+    # What each conversation's own packets asked its peer for, and whether they
+    # carried any name or request, which a line that shows none counts.
+    further = _FURTHER_WORDS.get()
+    asked = [asked_words(row) if further else "" for row in conversations]
+    lists = [lists_asked(row) for row in conversations]
 
     def _line(shown: int, said: Sequence[str] = (), tls: str = "", named_in: int = -1) -> str:
         if not conversations:
@@ -5567,10 +5593,10 @@ def _pcap(
             else f"{_n(shown)} of {_n(total)} external conversations by volume"
         )
         notes = [] if shown >= total else ["the rest are in the entry"]
-        if named_in > 0:
+        if any(lists[: max(0, named_in)]):
             notes.append(ASKED_NOTE)
         # Below zero nothing is said of them: the size the line is chosen at.
-        if named_in >= 0 and (unsaid := sum(map(bool, asked[named_in:shown]))):
+        if named_in >= 0 and (unsaid := sum(lists[named_in:shown])):
             notes.append(f"the names and requests sent in {_n(unsaid)} of these are in the entry")
         counted += f" ({'; '.join(notes)})" if notes else ""
         # Each line holds commas and semicolons of its own: the rows are parted by a bar.
@@ -5605,11 +5631,10 @@ def _pcap(
         line = _line(low)
         if len(line) > max_chars:
             return ""
-    # Then the words, while room remains, in three passes: first, conversation
-    # by conversation in order, the words that hold no list of processes;
-    # then what each conversation's packets asked for, in order; then each
-    # list, in order, in the room left. A longer text never takes the room of
-    # a later conversation's words.
+    # Then the words, while room remains, in passes: first, conversation by
+    # conversation in order, the words that hold no list of processes; then
+    # each list, in order, in the room left; then the TLS names. A longer text
+    # never takes the room of a later conversation's words.
     left = _WORDS_ROOM.get()
     if max_chars is not None:
         left = max_chars - len(line) if left is None else min(left, max_chars - len(line))
@@ -5622,26 +5647,37 @@ def _pcap(
         left = None if left is None else left - extra
         said[index] = unlisted
         reached = index + 1
-    named_in = -1
-    if any(asked[:low]):
-        bare = len(_line(low, said))
-
-        def _grown(count: int) -> int:
-            return len(_line(low, said, named_in=count)) - bare
-
-        named_in = _most_within(low, _grown, left)
-        left = None if left is None else left - _grown(named_in)
     for index, (unlisted, whole) in enumerate(words[:reached]):
-        if whole == unlisted:
+        if whole in (unlisted, NO_FLOW_ROW):
             continue
         extra = len(_worded("", whole)) - len(_worded("", unlisted))
         if left is not None and extra > left:
             break
         left = None if left is None else left - extra
         said[index] = whole
-    # Last the TLS names, whole or counted, in what room is still left.
+    # The TLS names, whole or counted, in what room is still left.
     beside = [named, *shorter[:1]] if conversations and names else []
     tls = next((text for text in beside if left is None or len(text) <= left), "")
+    left = None if left is None else left - len(tls)
+    # What each conversation's packets asked for, in order, then what follows
+    # where no flow row holds an address, in the room every word above leaves.
+    named_in = -1
+    if any(asked[:low]):
+        bare = len(_line(low, said, tls))
+
+        def _grown(count: int) -> int:
+            return len(_line(low, said, tls, count)) - bare
+
+        named_in = _most_within(low, _grown, left)
+        left = None if left is None else left - _grown(named_in)
+    for index, (unlisted, whole) in enumerate(words[:reached] if further else []):
+        if whole != NO_FLOW_ROW or whole == unlisted:
+            continue
+        extra = len(whole) - len(unlisted)
+        if left is not None and extra > left:
+            break
+        left = None if left is None else left - extra
+        said[index] = whole
     return _line(low, said, tls, named_in) if tls or named_in >= 0 or any(said) else line
 
 

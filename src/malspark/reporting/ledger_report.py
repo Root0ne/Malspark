@@ -37,7 +37,7 @@ from typing import TYPE_CHECKING, Any
 from malspark.agents.output_shortening import BOOKKEEPING_KEY, our_key_in
 from malspark.analysis import behaviour_code
 from malspark.analysis.launch_ordered import ASKED_BY_THE_LAUNCH, launch_ordered
-from malspark.analysis.pcap_summary import asked_words, conversation_line, summary_text
+from malspark.analysis.pcap_summary import conversation_line, lists_asked, summary_text
 from malspark.analysis.stated_absence import absences_of
 from malspark.analysis.technique_ids import (
     asserts_of_the_sample,
@@ -142,8 +142,8 @@ CONVERSATIONS_LEFT_OUT = (
     "under {ids}."
 )
 ASKED_LEFT_OUT = (
-    "(The TLS names and HTTP requests sent in each are not shown here; the evidence endpoint "
-    "carries them under {ids}.)"
+    "(The TLS names and HTTP requests sent in {named:,} of the {total:,} conversations are not "
+    "shown here; the evidence endpoint carries them under {ids}.)"
 )
 NAMES_LEFT_OUT = (
     "{rest:,} more TLS names not shown here; the evidence endpoint carries every one under {ids}."
@@ -1561,7 +1561,8 @@ def _capture_text(data: dict[str, Any], ids: str) -> str:
 
     With the names and requests each conversation carried where the whole text
     fits; else without them, in the room the text has when no row lists any,
-    and saying where they are: they never cost a conversation its line.
+    and saying in how many of the conversations there are some and where, or
+    nothing where there are none: they never cost a conversation its line.
     """
     rows = data["conversations"]
     bare = {
@@ -1570,14 +1571,16 @@ def _capture_text(data: dict[str, Any], ids: str) -> str:
             {k: v for k, v in row.items() if k not in ("asked", "asked_not_listed")} for row in rows
         ],
     }
-    if not any(asked_words(row) for row in rows):
-        return _fitted_capture(bare, ids)
     whole = summary_text(data)
     if _capture_fits(bare, whole):
         return whole
+    named = sum(map(lists_asked, rows))
+    if not named:
+        return _fitted_capture(bare, ids)
     before, heading, after = _fitted_capture(bare, ids).partition("\nExternal conversations (")
     first, end, rest = after.partition("\n")
-    return f"{before}{heading}{first}\n{ASKED_LEFT_OUT.format(ids=ids)}{end}{rest}"
+    said = ASKED_LEFT_OUT.format(named=named, total=len(rows), ids=ids)
+    return f"{before}{heading}{first}\n{said}{end}{rest}"
 
 
 def _capture_fits(bare: dict[str, Any], text: str) -> bool:

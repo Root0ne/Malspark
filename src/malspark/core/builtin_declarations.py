@@ -718,6 +718,16 @@ RECORD_PARTS_OF_KIND: dict[str, tuple[str, ...]] = {
     "sandbox_items": ("items.*.indicators",),
 }
 
+# The kinds whose answer lists what a capture's conversations asked their peers
+# for (TLS server names, HTTP requests), and the parts of its facts that do;
+# the text the platform prints from those facts names them too. They are the
+# client's own text and decide nothing of a value (``reporting.asked_names``).
+# Paths as in ``RECORD_PARTS_OF_KIND``; none for a kind that answers text alone.
+ASKED_PARTS_OF_KIND: dict[str, tuple[str, ...]] = {
+    "pcap": ("conversations.*.asked", "conversations.*.asked_not_listed"),
+    "packet_overview": (),
+}
+
 # Which section builder of ``reporting.ledger_report._BUILDERS`` each kind is
 # drawn with. A kind not named here gets the generic block.
 BUILDER_OF_KIND: dict[str, str] = {

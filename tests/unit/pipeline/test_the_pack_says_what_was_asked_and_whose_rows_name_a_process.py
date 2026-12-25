@@ -9,6 +9,7 @@ whole view was read and every such row states one; else it says nothing.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
@@ -20,11 +21,14 @@ from malspark.reporting.ledger_projection import network_from_ledger
 from tests.unit.pipeline.test_the_capture_line_says_what_the_sandbox_rows_say_of_each_address import (  # noqa: E501
     ADDRESSES,
     NO_ROW,
+    UNLISTED_WORDS,
     _capture,
     _capture_line,
     _entry,
     _view,
 )
+
+TREE_PEER, UNLISTED = ADDRESSES[0], ADDRESSES[1]
 
 
 def _asking(*addresses: str, asked: int = 1) -> dict[str, Any]:
@@ -54,12 +58,15 @@ class TestTheCaptureLine:
     @pytest.mark.parametrize("room", range(300, 2600, 150))
     def test_at_every_room_the_same_conversations_are_shown(self, room: int) -> None:
         addresses = [f"198.51.100.{n}" for n in range(1, 20)]
-        bare = triage_pack._pcap(_capture(*addresses), max_chars=room)
-        line = triage_pack._pcap(_asking(*addresses), max_chars=room)
+        named = {"sni": {f"n{n}.example.test": 1 for n in range(4)}}
+        bare = triage_pack._pcap(_capture(*addresses) | named, max_chars=room)
+        line = triage_pack._pcap(_asking(*addresses) | named, max_chars=room)
         assert len(line) <= room
         assert [a for a in addresses if f"{a}:80/tcp — " in line] == [
             a for a in addresses if f"{a}:80/tcp — " in bare
         ]
+        # The TLS names keep the room they had.
+        assert line.split("; TLS names")[1:] == bare.split("; TLS names")[1:]
 
     def test_the_conversations_whose_names_had_no_room_are_counted(self) -> None:
         bare = triage_pack._pcap(_capture(*ADDRESSES))
@@ -69,6 +76,33 @@ class TestTheCaptureLine:
         assert f"sent in {len(ADDRESSES) - said} of these are in the entry" in line
         least = triage_pack._pcap(_asking(*ADDRESSES), max_chars=len(bare) + 80)
         assert f"sent in {len(ADDRESSES)} of these are in the entry" in least
+
+    @pytest.mark.parametrize("naming", [0, 1, 3])
+    def test_only_a_conversation_that_lists_some_is_counted(self, naming: int) -> None:
+        addresses = [f"198.51.100.{n}" for n in range(1, 7)]
+        capture = _asking(*addresses)
+        for row in capture["conversations"][: len(addresses) - naming]:
+            row["asked"] = []
+        bare = len(triage_pack._pcap(_capture(*addresses)))
+        whole = len(triage_pack._pcap(capture))
+        for room in range(bare - 100, whole + 1, 7):
+            line = triage_pack._pcap(capture, max_chars=room)
+            shown = line.count('sent to it: GET "/')
+            naming_here = sum(
+                f"{a}:80/tcp — " in line for a in addresses[len(addresses) - naming :]
+            )
+            counted = re.findall(r"requests sent in (\d+) of these are in the entry", line)
+            assert counted in ([], [str(naming_here - shown)]), room
+            assert "0" not in counted
+            assert (ASKED_NOTE in line) is (shown > 0), room
+
+    def test_what_a_name_proves_is_not_said_beside_rows_that_show_none(self) -> None:
+        capture = _asking(*ADDRESSES)
+        first, *rest = capture["conversations"]
+        del first["asked"]
+        for row in rest:
+            row["asked"] = []
+        assert ASKED_NOTE not in triage_pack._pcap(capture)
 
     def test_a_ledger_id_in_a_name_cites_nothing(self) -> None:
         capture = _asking(NO_ROW)
@@ -90,16 +124,102 @@ class TestAnAddressNoFlowRowHolds:
         )
         assert ledger_projection.NO_FLOW_ROW in _capture_line(_view())
 
-    def test_a_request_record_naming_the_address_and_a_process_leaves_that_unsaid(self) -> None:
-        request = {
-            "host": NO_ROW,
-            "uri": "/",
-            "platform_process": "83",
-            "sample_process_tree": True,
-        }
-        line = _capture_line(_view({"tcp": [], "http": [request]}), capture=_capture(NO_ROW))
-        assert "; no flow row of the sandbox's network view holds it" in line
-        assert "the record does not say" not in line
+    @pytest.mark.parametrize(
+        ("kind", "row"),
+        [
+            ("http", {"host": NO_ROW, "uri": "/"}),
+            ("http", {"host": "a.example.test", "uri": "/", "dst": NO_ROW}),
+            ("tls", {"sni": "a.example.test", "dst": NO_ROW}),
+            ("icmp", {"dst": NO_ROW}),
+            ("icmp", {"src": NO_ROW, "dst": "10.0.0.2"}),
+            ("hosts", {"ip": NO_ROW}),
+            ("hosts", {"address": NO_ROW}),
+        ],
+    )
+    def test_a_row_naming_the_address_and_a_process_leaves_that_unsaid(
+        self, kind: str, row: dict[str, Any]
+    ) -> None:
+        def _line(**process: Any) -> str:
+            view = _view({"tcp": [], kind: [{**row, **process}]})
+            return _capture_line(view, capture=_capture(NO_ROW))
+
+        named = _line(platform_process="83", sample_process_tree=True)
+        assert "; no flow row of the sandbox's network view holds it" in named
+        assert "the record does not say" not in named
+        # A row that names no process leaves the address as unattributed as no row does.
+        assert ledger_projection.NO_FLOW_ROW in _line()
+
+
+def _bounded(block: str) -> int:
+    """The size of a pack's block that its room bounds: all but the heading."""
+    return len(block) - len(triage_pack.PACK_HEADING) - 1
+
+
+class TestTheRoomOfTheWords:
+    """The words on a line's processes and names come first; what is added takes what they leave."""
+
+    NO_ROWS = tuple(f"203.0.113.{n}" for n in range(1, 9))
+
+    def _pack(self, room: int, *, plain: bool = False, sni: int = 3) -> str:
+        """A pack whose last conversation alone has a flow; ``plain`` with nothing to add."""
+        capture = (_capture if plain else _asking)(*self.NO_ROWS, TREE_PEER, UNLISTED)
+        capture["sni"] = {f"n{n}.example.test": 1 for n in range(sni)}
+        entries = [_view(), _entry("pcap_summary", capture, 17), _entry("hashes", {"md5": "x"}, 18)]
+        return triage_pack.pack_block(entries, room, normalised_by=("box", "box"))
+
+    def test_no_word_a_line_shows_is_pushed_out_by_what_is_added(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        rooms = range(150, len(self._pack(0)) + 50, 23)
+        added = [self._pack(room) for room in rooms]
+        # The same pack with none of the words that are added to a line.
+        monkeypatch.setattr(triage_pack, "_FURTHER_RENDERERS", ())
+        holds = ledger_projection.NO_FLOW_ROW_HOLDS
+        monkeypatch.setattr(ledger_projection, "NO_FLOW_ROW", holds)
+        assert len(added) > 50
+        for room, block in zip(rooms, added, strict=True):
+            first = self._pack(room, plain=True)
+            assert _bounded(block) <= room
+            for words in (
+                ledger_projection.NO_FLOW_ROW_HOLDS,
+                ledger_projection.SAMPLE_TREE_FLOW,
+                UNLISTED_WORDS,
+                "TLS names",
+                "n0.example.test",
+                "[ev_00",
+            ):
+                assert block.count(words) >= first.count(words), (room, words)
+
+    def test_the_network_line_takes_its_room_after_the_capture_line(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def _capture_lines(blocks: list[str]) -> list[str]:
+            return [
+                next((line for line in block.splitlines() if "[ev_0017]" in line), "")
+                for block in blocks
+            ]
+
+        rooms = range(150, len(self._pack(0)) + 1, 23)
+        both = [self._pack(room) for room in rooms]
+        assert " name a process: " in both[-1]
+        monkeypatch.setattr(triage_pack, "_FURTHER_RENDERERS", ("capture_summary",))
+        assert _capture_lines(both) == _capture_lines([self._pack(room) for room in rooms])
+
+    def test_no_entry_is_lost_to_the_network_line_s_words(self) -> None:
+        network = _entry("sandbox_network", {"tcp": _rows(TREE, OUTSIDE)}, 13)
+        silent = _entry("sandbox_network", {"tcp": _rows({}, {})}, 13)
+        rest = [_entry("hashes", {"sha256": f"{n:064d}"}, 20 + n) for n in range(4)]
+        whole = len(triage_pack.pack_block([network, *rest], 0))
+        said = 0
+        for room in range(150, whole + 1, 9):
+            block = triage_pack.pack_block([network, *rest], room)
+            plain = triage_pack.pack_block([silent, *rest], room)
+            assert _bounded(block) <= room
+            assert re.findall(r"^\[ev_\d+\]", block, re.M) == re.findall(
+                r"^\[ev_\d+\]", plain, re.M
+            ), room
+            said += " name a process: " in block
+        assert said
 
 
 TREE = {"platform_process": "84", "sample_process_tree": True}
@@ -148,3 +268,9 @@ class TestWhoseRowsTheNetworkLineCounts:
     ) -> None:
         line = _network_line(network, args)
         assert "name a process" not in line
+
+    def test_of_an_entry_whose_answer_was_cut_nothing_is_said(self) -> None:
+        entry = _entry("sandbox_network", {"tcp": _rows(TREE, OUTSIDE)}, 13)
+        assert " name a process: " in triage_pack.pack_block([entry], 0)
+        cut = entry.model_copy(update={"truncated": True})
+        assert " name a process: " not in triage_pack.pack_block([cut], 0)

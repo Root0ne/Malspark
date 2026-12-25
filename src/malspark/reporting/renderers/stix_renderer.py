@@ -8635,11 +8635,12 @@ def _entry_records(
     report: Any, entries: Sequence[Any]
 ) -> list[tuple[Any, str, str, str, dict[str, str]]]:
     """Each observing entry, its tool, its standing, its text that counts and the rest by why."""
+    from malspark.reporting.asked_names import without_asked
     from malspark.reporting.builder import evidence_index_row
 
     placer = _placer(report)
     out: list[tuple[Any, str, str, str, dict[str, str]]] = []
-    for entry in entries:
+    for entry in map(without_asked, entries):
         named = str(getattr(entry, "tool", "") or "")
         row = evidence_index_row(entry)
         if getattr(entry, "repeated_of", None) or _sweeps_the_strings(row, named):

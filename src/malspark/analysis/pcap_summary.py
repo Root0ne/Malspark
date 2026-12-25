@@ -49,6 +49,7 @@ _ASKED_CHARS = 500
 # What a conversation's line shows of them.
 ASKED_SHOWN = 3
 _ASKED_SHOWN_CHARS = 80
+_ASKED_LEAD = "sent to it: "
 # Said on a line whose row lists none, and once per block that shows any.
 ASKED_NONE = "no TLS name or HTTP/1 request read in what was sent to it"
 ASKED_NOTE = (
@@ -850,12 +851,36 @@ def asked_words(row: Mapping[str, Any]) -> str:
         first.setdefault(str((item.get("kind"), item.get("name"), item.get("host"))), at)
     leading = set(first.values())
     order = sorted(range(len(held)), key=lambda at: at not in leading)[:ASKED_SHOWN]
-    said = "sent to it: " + ", ".join(_asked_words_of(held[at]) for at in sorted(order))
+    said = _ASKED_LEAD + ", ".join(_asked_words_of(held[at]) for at in sorted(order))
     if len(held) > ASKED_SHOWN:
         said += f", and {len(held) - ASKED_SHOWN} more in the entry"
     if row.get("asked_not_listed"):
         said += f", and {row['asked_not_listed']} sent beyond those the entry lists"
     return said
+
+
+def lists_asked(row: Mapping[str, Any]) -> bool:
+    """Whether a conversation's row lists a name or request its packets carried."""
+    asked = row.get("asked")
+    return isinstance(asked, list) and any(isinstance(item, Mapping) for item in asked)
+
+
+# A conversation's line with the words :func:`asked_words` ends it with, and the
+# line that says what they prove. In any case: a run's search copy is lower-cased.
+_ASKED_IN_TEXT = re.compile(
+    rf"^(- \S+ — [^\n]*?); (?:{re.escape(_ASKED_LEAD)}[^\n]*|{re.escape(ASKED_NONE)})$"
+    rf"|^\({re.escape(ASKED_NOTE)}\.\)\n",
+    re.MULTILINE | re.IGNORECASE,
+)
+
+
+def unasked_text(text: str) -> str:
+    """A printed summary (:func:`summary_text`) without what its conversations' peers were asked.
+
+    What the summary of the same rows is where none lists any; a text that
+    holds no such words is itself.
+    """
+    return _ASKED_IN_TEXT.sub(lambda found: found.group(1) or "", text)
 
 
 def conversation_line(row: dict[str, Any]) -> str:
@@ -997,7 +1022,7 @@ def summary_text(
         "",
         f"External conversations ({counted}, by volume; each names its two ends and the "
         "bytes each sent):",
-        *([f"({ASKED_NOTE}.)"] if any(asked_words(row) for row in listed) else []),
+        *([f"({ASKED_NOTE}.)"] if any(map(lists_asked, listed)) else []),
         *[f"- {conversation_line(row)}" for row in listed],
     ]
     if len(listed) < len(conversations):

@@ -115,6 +115,17 @@ def test_what_the_peer_sent_is_not_what_it_was_asked(tmp_path: Path) -> None:
     assert asked_words(row) == ""
 
 
+def test_a_request_the_peer_sent_back_is_not_counted_beside_the_one_it_was_sent(
+    tmp_path: Path,
+) -> None:
+    back = _tcp(PEER, GUEST, 80, 50000, PSH | ACK, _get("/back", "peer.example.test"))
+    facts = _facts(tmp_path, _timed(_out(_get("/a")), back, back))
+    row = _row(facts, "8.8.8.8")
+    assert row["packets_from_peer"] == 2
+    assert row["asked"] == [_http("/a")]
+    assert "asked_not_listed" not in row
+
+
 def test_a_conversation_over_udp_says_none_was_read(tmp_path: Path) -> None:
     row = _row(_facts(tmp_path, _timed(_udp(GUEST, PEER, 40000, 443, b"q"))), "8.8.8.8", 443)
     assert asked_words(row) == ASKED_NONE
@@ -231,6 +242,13 @@ def test_what_a_name_proves_is_said_once_per_block(tmp_path: Path) -> None:
     assert text.count("sent to it: ") == 2
 
 
+def test_what_a_name_proves_is_said_only_where_one_is_shown(tmp_path: Path) -> None:
+    frames = [_out(b""), _tcp(PUBLIC, GUEST, 6000, 80, PSH | ACK, _get("/in"))]
+    text = summary_text(_facts(tmp_path, _timed(*frames)))
+    assert text.count(ASKED_NONE) == 1
+    assert ASKED_NOTE not in text
+
+
 def test_a_stored_row_without_the_field_reads_as_it_did(tmp_path: Path) -> None:
     facts = _facts(tmp_path, _timed(_out(_get("/x"))))
     for row in facts["conversations"]:
@@ -240,7 +258,12 @@ def test_a_stored_row_without_the_field_reads_as_it_did(tmp_path: Path) -> None:
     assert ASKED_NOTE not in text and ASKED_NONE not in text
 
 
-def test_the_report_leaves_the_names_out_before_a_conversation() -> None:
+@pytest.mark.parametrize(
+    ("conversations", "naming"), [(120, 120), (120, 7), (120, 1), (120, 0), (400, 9), (400, 0)]
+)
+def test_the_report_leaves_the_names_out_before_a_conversation(
+    conversations: int, naming: int
+) -> None:
     def _facts_of(asked: bool) -> dict[str, Any]:
         rows = [
             {
@@ -248,16 +271,22 @@ def test_the_report_leaves_the_names_out_before_a_conversation() -> None:
                 "packets": 1, "bytes": 40, "internal": ["10.0.0.2"],
                 "packets_to_peer": 1, "bytes_to_peer": 40,
                 "packets_from_peer": 0, "bytes_from_peer": 0,
-                **({"asked": [_http(f"/{n}/{i}") for i in range(3)]} if asked else {}),
+                # The last ones name something, the others list nothing read.
+                **({"asked": [_http(f"/{n}/{'p' * 70}/{i}") for i in range(3)]
+                    if n >= conversations - naming else []} if asked else {}),
             }
-            for n in range(120)
+            for n in range(conversations)
         ]  # fmt: skip
-        return {"packets_read": 120, "packets_in_capture": 120, "conversations": rows}
+        return {"packets_read": 400, "packets_in_capture": 400, "conversations": rows}
 
     before = ledger_report._capture_text(_facts_of(False), "ev_0001")
     now = ledger_report._capture_text(_facts_of(True), "ev_0001")
-    said = ledger_report.ASKED_LEFT_OUT.format(ids="ev_0001")
-    assert now.count(said) == 1
+    said = (
+        f"(The TLS names and HTTP requests sent in {naming} of the {conversations} conversations "
+        "are not shown here; the evidence endpoint carries them under ev_0001.)"
+    )
+    # Where no conversation names anything, nothing is said to be left out.
+    assert now.count("are not shown here") == now.count(said) == bool(naming)
     assert now.replace(f"{said}\n", "") == before
 
 

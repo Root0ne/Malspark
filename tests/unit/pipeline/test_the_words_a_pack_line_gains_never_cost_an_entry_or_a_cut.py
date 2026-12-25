@@ -56,9 +56,12 @@ UNLISTED_CAPTURE = "the publish rule found a flow to it made by " + MADE_BY_WHOM
 WORDS = (
     ledger_projection.SAMPLE_TREE_FLOW,
     ledger_projection.NO_FLOW_ROW,
+    ledger_projection.NO_FLOW_ROW_HOLDS,
     SILENT_WORDS,
     UNLISTED_WORDS,
 )
+# What the network line gains, last, on whose rows it counts.
+MAKERS = re.compile(r"; of \d+ rows, \d+ name a process: .*$", re.MULTILINE)
 
 
 def _links() -> dict[str, Any]:
@@ -105,11 +108,13 @@ def _worded(room: int) -> str:
 
 def _laid_out(room: int) -> str:
     """The pack at the sizes its lines have without the words."""
-    return _below_heading(triage_pack.pack_block(_entries(_bare_links(_links())), room))
+    laid = _below_heading(triage_pack.pack_block(_entries(_bare_links(_links())), room))
+    return MAKERS.sub("", laid)
 
 
 def _unworded(line: str) -> str:
     """``line`` with every word this branch adds taken off, the code-links label put back."""
+    line = MAKERS.sub("", line)
     if line.startswith("[ev_0015] "):
         line = line.replace(f"; {UNLISTED_WORDS}", f"; {bc.NOT_ATTRIBUTED}")
         line = line.replace(f"({UNLISTED_WORDS}", f"({bc.NOT_ATTRIBUTED}")
@@ -175,7 +180,11 @@ class TestTheWordsTakeWhatRoomIsLeft:
 
     def test_the_capture_line_takes_its_words_conversation_by_conversation(self) -> None:
         whole = _worded(0)
-        room = len(whole) - 40
+        makers = MAKERS.search(whole)
+        assert makers is not None
+        # The network line takes its words last: the room ends inside the capture line's.
+        room = len(whole) - len(makers.group()) - 40
+        assert not MAKERS.search(_worded(room))
         block = _worded(room)
         capture = next(line for line in block.split("\n") if line.startswith("[ev_0017]"))
         assert f"; {ledger_projection.SAMPLE_TREE_FLOW}" in capture
