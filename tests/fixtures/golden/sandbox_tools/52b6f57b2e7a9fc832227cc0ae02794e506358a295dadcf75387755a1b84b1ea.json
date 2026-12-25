@@ -4443,7 +4443,8 @@
         "first_seen": "2026-07-25 17:53:11,039",
         "name": "TextInputHost.exe",
         "pid": null,
-        "ppid": 816
+        "ppid": 816,
+        "sample_process_tree": false
       },
       {
         "call_count": 13579,
@@ -4451,7 +4452,8 @@
         "first_seen": "2026-07-25 17:55:20,831",
         "name": "mousocoreworker.exe",
         "pid": null,
-        "ppid": 816
+        "ppid": 816,
+        "sample_process_tree": false
       },
       {
         "call_count": 3299,
@@ -4459,7 +4461,8 @@
         "first_seen": "2026-07-25 17:55:20,846",
         "name": "TextInputHost.exe",
         "pid": null,
-        "ppid": 816
+        "ppid": 816,
+        "sample_process_tree": false
       },
       {
         "call_count": 2536,
@@ -4468,6 +4471,7 @@
         "name": "52b6f57b2e7a9fc83222.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       },
       {
@@ -4476,7 +4480,8 @@
         "first_seen": "2026-08-10 21:35:51,044",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 3027,
@@ -4484,7 +4489,8 @@
         "first_seen": "2026-08-10 21:35:53,612",
         "name": "msdcsc.exe",
         "pid": null,
-        "ppid": 1036
+        "ppid": 1036,
+        "sample_process_tree": true
       },
       {
         "call_count": 1309,
@@ -4492,7 +4498,8 @@
         "first_seen": "2026-08-10 21:35:55,096",
         "name": "notepad.exe",
         "pid": null,
-        "ppid": 5312
+        "ppid": 5312,
+        "sample_process_tree": true
       }
     ],
     "staged_by_sandbox_note": "The row marked staged_by_sandbox is the first process that runs the submitted file, started by no process that runs it, at a path the report does not show written during the run: the sandbox started the submitted file from there.",

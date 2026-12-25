@@ -2674,11 +2674,13 @@
         "pids": [
           "1988"
         ],
+        "sample_process_tree": true,
         "sha256": "96ad1146eb96877eab5942ae0736b82d8b5e2039a80d3d6932665c1a4c87dcf7",
         "size": 60,
         "type": "ASCII text, with no line terminators"
       }
     ],
+    "memory_regions": 0,
     "total": 3
   },
   "sandbox_mutexes": {
@@ -5415,7 +5417,8 @@
         "first_seen": "2026-07-25 17:55:02,738",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 4209,
@@ -5423,7 +5426,8 @@
         "first_seen": "2026-07-25 17:55:13,289",
         "name": "TiWorker.exe",
         "pid": null,
-        "ppid": 816
+        "ppid": 816,
+        "sample_process_tree": false
       },
       {
         "call_count": 11771,
@@ -5431,7 +5435,8 @@
         "first_seen": "2026-07-25 17:55:14,692",
         "name": "explorer.exe",
         "pid": null,
-        "ppid": 2484
+        "ppid": 2484,
+        "sample_process_tree": false
       },
       {
         "call_count": 16632,
@@ -5439,7 +5444,8 @@
         "first_seen": "2026-07-25 17:55:15,104",
         "name": "powershell.exe",
         "pid": null,
-        "ppid": 712
+        "ppid": 712,
+        "sample_process_tree": true
       },
       {
         "call_count": 231,
@@ -5447,7 +5453,8 @@
         "first_seen": "2026-07-25 17:55:18,700",
         "name": "6da676db8e7ca7727cc1.exe",
         "pid": null,
-        "ppid": 712
+        "ppid": 712,
+        "sample_process_tree": true
       },
       {
         "call_count": 5659,
@@ -5455,7 +5462,8 @@
         "first_seen": "2026-07-25 17:55:41,935",
         "name": "wpscloudsvr.exe",
         "pid": null,
-        "ppid": 956
+        "ppid": 956,
+        "sample_process_tree": false
       },
       {
         "call_count": 1129,
@@ -5463,7 +5471,8 @@
         "first_seen": "2026-07-25 17:55:45,343",
         "name": "dllhost.exe",
         "pid": null,
-        "ppid": 816
+        "ppid": 816,
+        "sample_process_tree": false
       },
       {
         "call_count": 92,
@@ -5471,7 +5480,8 @@
         "first_seen": "2026-07-25 17:55:47,045",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 748,
@@ -5479,7 +5489,8 @@
         "first_seen": "2026-07-25 17:55:47,170",
         "name": "wps.exe",
         "pid": null,
-        "ppid": 3336
+        "ppid": 3336,
+        "sample_process_tree": false
       },
       {
         "call_count": 1787,
@@ -5487,7 +5498,8 @@
         "first_seen": "2026-07-25 17:55:49,367",
         "name": "kwinappinstaller.exe",
         "pid": null,
-        "ppid": 3336
+        "ppid": 3336,
+        "sample_process_tree": false
       },
       {
         "call_count": 646,
@@ -5495,7 +5507,8 @@
         "first_seen": "2026-07-25 17:55:52,275",
         "name": "wps.exe",
         "pid": null,
-        "ppid": 3336
+        "ppid": 3336,
+        "sample_process_tree": false
       },
       {
         "call_count": 172,
@@ -5503,7 +5516,8 @@
         "first_seen": "2026-07-25 17:55:54,671",
         "name": "WmiPrvSE.exe",
         "pid": null,
-        "ppid": 816
+        "ppid": 816,
+        "sample_process_tree": false
       },
       {
         "call_count": 1778,
@@ -5511,7 +5525,8 @@
         "first_seen": "2026-07-25 17:55:55,907",
         "name": "kwinappinstaller.exe",
         "pid": null,
-        "ppid": 3336
+        "ppid": 3336,
+        "sample_process_tree": false
       },
       {
         "call_count": 17371,
@@ -5520,6 +5535,7 @@
         "name": "6da676db8e7ca7727cc1.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       }
     ],

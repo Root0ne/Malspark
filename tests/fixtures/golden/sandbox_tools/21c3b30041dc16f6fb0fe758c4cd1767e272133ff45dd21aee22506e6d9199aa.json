@@ -2284,11 +2284,13 @@
           "1764",
           "4632"
         ],
+        "sample_process_tree": true,
         "sha256": "8cb47929648edd820748ac582e59c054a739de5a86c34a82b34259c92363af4b",
         "size": 500,
         "type": "ASCII text, with CR, LF line terminators"
       }
     ],
+    "memory_regions": 0,
     "total": 1
   },
   "sandbox_mutexes": {
@@ -4721,7 +4723,8 @@
         "first_seen": "2026-07-25 17:53:06,260",
         "name": "services.exe",
         "pid": null,
-        "ppid": 488
+        "ppid": 488,
+        "sample_process_tree": false
       },
       {
         "call_count": 46,
@@ -4729,7 +4732,8 @@
         "first_seen": "2026-07-25 17:53:20,278",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 1090,
@@ -4737,7 +4741,8 @@
         "first_seen": "2026-07-25 17:53:49,214",
         "name": "wscript.exe",
         "pid": null,
-        "ppid": 1764
+        "ppid": 1764,
+        "sample_process_tree": true
       },
       {
         "call_count": 212,
@@ -4745,7 +4750,8 @@
         "first_seen": "2026-07-25 17:54:37,023",
         "name": "WmiPrvSE.exe",
         "pid": null,
-        "ppid": 816
+        "ppid": 816,
+        "sample_process_tree": false
       },
       {
         "call_count": 149,
@@ -4753,7 +4759,8 @@
         "first_seen": "2026-07-25 17:54:37,179",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 4469,
@@ -4761,7 +4768,8 @@
         "first_seen": "2026-07-25 17:54:38,726",
         "name": "wpscloudsvr.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 9877,
@@ -4769,7 +4777,8 @@
         "first_seen": "2026-07-25 17:54:46,753",
         "name": "ksomisc.exe",
         "pid": null,
-        "ppid": 5712
+        "ppid": 5712,
+        "sample_process_tree": false
       },
       {
         "call_count": 4459,
@@ -4777,7 +4786,8 @@
         "first_seen": "2026-07-25 17:54:47,128",
         "name": "wpscloudsvr.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 10892,
@@ -4785,7 +4795,8 @@
         "first_seen": "2026-07-25 17:54:52,843",
         "name": "ksomisc.exe",
         "pid": null,
-        "ppid": 6192
+        "ppid": 6192,
+        "sample_process_tree": false
       },
       {
         "call_count": 996,
@@ -4793,7 +4804,8 @@
         "first_seen": "2026-07-25 17:55:11,358",
         "name": "regsvr32.exe",
         "pid": null,
-        "ppid": 6748
+        "ppid": 6748,
+        "sample_process_tree": false
       },
       {
         "call_count": 269,
@@ -4801,7 +4813,8 @@
         "first_seen": "2026-07-25 17:55:11,358",
         "name": "regsvr32.exe",
         "pid": null,
-        "ppid": 5908
+        "ppid": 5908,
+        "sample_process_tree": false
       },
       {
         "call_count": 987,
@@ -4809,7 +4822,8 @@
         "first_seen": "2026-07-25 17:55:15,045",
         "name": "regsvr32.exe",
         "pid": null,
-        "ppid": 6748
+        "ppid": 6748,
+        "sample_process_tree": false
       },
       {
         "call_count": 987,
@@ -4817,7 +4831,8 @@
         "first_seen": "2026-07-25 17:55:18,045",
         "name": "regsvr32.exe",
         "pid": null,
-        "ppid": 6748
+        "ppid": 6748,
+        "sample_process_tree": false
       },
       {
         "call_count": 8789,
@@ -4825,7 +4840,8 @@
         "first_seen": "2026-07-25 17:55:22,545",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 10043,
@@ -4833,7 +4849,8 @@
         "first_seen": "2026-07-25 17:55:33,842",
         "name": "mousocoreworker.exe",
         "pid": null,
-        "ppid": 816
+        "ppid": 816,
+        "sample_process_tree": false
       },
       {
         "call_count": 12427,
@@ -4842,6 +4859,7 @@
         "name": "21c3b30041dc16f6fb0f.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       }
     ],

@@ -33,7 +33,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, NamedTuple
 
 from malspark.agents._indicator_denylists import (
     COMPILE_ARTIFACT_RE,
@@ -117,12 +117,8 @@ from malspark.schemas.isr_models import (
 )
 from malspark.schemas.judgement import indicator_type_for, publication_for
 from malspark.schemas.sandbox_report import (
-    LINEAGE_FILE,
-    LINEAGE_MARKED,
     LINEAGE_STORED_MARKED_BY,
-    PLACED_IN_TREE,
     PLACED_OUTSIDE,
-    PLACED_UNSETTLED,
     PLACED_UNSTATED,
     PROCESS_TASK_KEY,
     SAMPLE_TREE_KEY,
@@ -136,7 +132,6 @@ from malspark.schemas.stix_models import (
     EVIDENCE_NOTE_PROPERTY,
     EVIDENCE_REFS_PROPERTY,
     KNOWN_KILL_CHAINS,
-    LINEAGE_DISPUTED_PROPERTY,
     OBSERVED_IN_PROPERTY,
     PROPERTY_NOT_CARRIED_CODE,
     SAMPLE_TREE_PROPERTY,
@@ -3638,11 +3633,20 @@ def _fact_of_the_values_under(report: Any, key: str) -> str:
     left = len(untold) - _VALUES_ASKED
     if left > 0:
         parts.append(f"{left} more values under it are not named here and are not asked about")
-    own = len(_values_under_keys(report)[_key_form(key)]) - len(untold)
+    wrote = _host_records(report).wrote
+    under_it = _values_under_keys(report)[_key_form(key)]
+    own = sum(("registry_value", one) in wrote for one in under_it)
     if own:
         parts.append(
             f"a process of the sample's process tree wrote {own} other "
             f"value{'s' if own > 1 else ''} under it"
+        )
+    named = len(under_it) - len(untold) - own
+    if named:
+        parts.append(
+            f"a signature names a process of the sample's process tree with {named} other "
+            f"value{'s' if named > 1 else ''} under it, which does not say that it wrote "
+            f"{'them' if named > 1 else 'it'}"
         )
     return "; ".join(parts)
 
@@ -3723,9 +3727,13 @@ def sandbox_facts_for_the_judge(
                 if not _host_value_could_publish(kind, value):
                     return ""
                 why = _host_fact(host_index, kind, value)
+                if why and _by_indicators_alone(facts, kind, value):
+                    # Not refused where a record that counts holds the value.
+                    said = _mentioned_in_the_run(facts, entries, claimed, kind, value)
+                    return "" if said is None else why
                 if why is not None:
                     return why
-                return _mentioned_in_the_run(facts, entries, claimed, kind, value)
+                return _mentioned_in_the_run(facts, entries, claimed, kind, value) or ""
             finally:
                 _READING.reset(token)
         except Exception as exc:  # noqa: BLE001 — a fact not read asks nothing
@@ -4351,7 +4359,7 @@ def _not_the_sample_s(record: Any, trees: ProcessTrees, did: str, unlisted: str 
 
 def _names_the_sample(trees: ProcessTrees) -> bool:
     """Whether a listing names any process of the sample, or one that may be its."""
-    return any(tree.pids or tree.unsettled or tree.disputed for tree in trees.by_task.values())
+    return any(tree.names or tree.pids or tree.unsettled for tree in trees.by_task.values())
 
 
 def _host_findings(records: list[Any], trees: ProcessTrees, unlisted: str = "") -> list[str]:
@@ -4376,7 +4384,7 @@ def _host_findings(records: list[Any], trees: ProcessTrees, unlisted: str = "") 
         WRITER_UNSETTLED,
     )
 
-    groups: dict[tuple[str, str, str, str], list[str]] = {}
+    groups: dict[tuple[str, str, str, str, bool], list[str]] = {}
     for record in records:
         if not isinstance(record, dict):
             continue
@@ -4389,11 +4397,13 @@ def _host_findings(records: list[Any], trees: ProcessTrees, unlisted: str = "") 
                     continue
                 place = trees.place(pid, task or None)
                 who = trees.disputed(pid, task or None) if place == WRITER_DISPUTED else ""
-                held = groups.setdefault((place, who, _PID_FIELD_WORDS[key], task), [])
+                # Whether the listing of the process's own task names the sample.
+                foreign = trees.is_foreign(pid, task or None)
+                held = groups.setdefault((place, who, _PID_FIELD_WORDS[key], task, foreign), [])
                 if pid not in held:
                     held.append(pid)
     found: list[str] = []
-    for (place, who, field, task), pids in groups.items():
+    for (place, who, field, task, foreign), pids in groups.items():
         one = len(pids) == 1
         numbers = f"{field}{'' if one else 's'} {' and '.join(pids)}"
         of_task = f" of task {task}" if task else ""
@@ -4421,7 +4431,7 @@ def _host_findings(records: list[Any], trees: ProcessTrees, unlisted: str = "") 
             found.append(HOST_FOUND_IN_TREE.format(numbers=numbers, which=which))
         elif place == WRITER_OUTSIDE:
             which = "a listed process" if one else "listed processes"
-            said = HOST_FOUND_OUTSIDE if _names_the_sample(trees) else HOST_FOUND_NO_SAMPLE
+            said = HOST_FOUND_OUTSIDE if foreign else HOST_FOUND_NO_SAMPLE
             found.append(said.format(numbers=numbers, which=which))
         elif place == WRITER_DISPUTED:
             found.append(HOST_FOUND_DISPUTED.format(numbers=numbers, who=who or "a process"))
@@ -4472,6 +4482,7 @@ class _Placer:
         self._apart = bool(kept)
         self._trees: dict[str, ProcessTrees] = {}
         self._images: dict[str, dict[str, bool]] = {}
+        self._indicators: dict[tuple[str, str, str, str], str | None] = {}
 
     def unlisted(self, detonation: str) -> str:
         """``detonation`` where it is a further one whose tree lists no process, else ``""``."""
@@ -4504,6 +4515,41 @@ class _Placer:
 
     def why(self, record: Any, mark: str, did: str) -> str | None:
         return _not_the_sample_s(record, self.tree(mark), did, self.unlisted(mark))
+
+    def whose_indicator(self, record: Any, mark: str) -> str | None:
+        """Whose process an indicator's record names: ``""`` for one of the sample's
+        tree, the refusal for one outside it, ``None`` for any other.
+
+        The process is one the report's list holds under its own id, so a number
+        that is also another process's guest pid is read by the process's own
+        guest pid. A process the listing does not hold, or does not settle, is
+        placed nowhere, and nothing is outside a tree the listing of its own task
+        does not name.
+        """
+        number, guest, task = (
+            str(_field(record, name) or "") for name in ("process_id", "guest_pid", "task")
+        )
+        asked = (mark, number, guest, task)
+        if asked not in self._indicators:
+            self._indicators[asked] = self._whose(mark, number, guest, task)
+        return self._indicators[asked]
+
+    def _whose(self, mark: str, number: str, guest: str, task: str) -> str | None:
+        from malspark.schemas.sandbox_report import WRITER_IN_TREE, WRITER_UNSETTLED
+
+        trees = self.tree(mark)
+        record = {"process_id": number, "task": task}
+        place = trees.place(number, task or None)
+        if place == WRITER_UNSETTLED and guest:
+            record = {"pid": guest, "task": task}
+            place = trees.place(guest, task or None)
+        named = guest if "pid" in record else number
+        if place == WRITER_IN_TREE:
+            return ""
+        if trees.is_foreign(named, task or None):
+            why = self.why(record, mark, "named")
+            return f"{why}; {_NAMED_BY_A_SIGNATURE}" if why else why
+        return None
 
     def outside(self, record: Mapping[str, Any], mark: str) -> bool:
         """Whether every process ``record`` numbers is a listed one outside the tree.
@@ -4594,10 +4640,90 @@ def _last_component(path: Any) -> str:
 _FILE_NAME = "file name"
 
 
+# What an indicator's refusal says of its record: it is as often of a value
+# opened as of one written.
+_NAMED_BY_A_SIGNATURE = (
+    "a signature names it with that process, which does not say that the process wrote it"
+)
+
+
+class _HostRecords(NamedTuple):
+    """What the sandbox's records say of each host value they hold, by ``(kind, value key)``.
+
+    ``why`` is why a value is not the sample's, ``""`` where nothing refuses it;
+    ``wrote`` the values a record says the sample's tree wrote or created;
+    ``only_indicators`` the values refused by the records of signatures'
+    indicators alone, which no other record holds.
+    """
+
+    why: dict[tuple[str, str], str]
+    wrote: frozenset[tuple[str, str]]
+    only_indicators: frozenset[tuple[str, str]]
+
+
 def _sandbox_host_index(report: Any) -> dict[tuple[str, str], str]:
     """``(kind, value key) -> why it is not the sample's`` for each host value the sandbox holds.
 
-    ``""`` for a value a record attributes to the sample's tree: one such
+    ``""`` where nothing refuses the value, which is no statement that the
+    sample's tree wrote it (:func:`writes_of_the_sample_s_tree`).
+    """
+    return _host_records(report).why
+
+
+def _with_the_indicators(
+    report: Any, placer: _Placer, recorded: dict[tuple[str, str], str]
+) -> _HostRecords:
+    """``recorded``, what the records of writes say, with what signatures' indicators say.
+
+    An indicator names the process that did something with a value and does not
+    say that it wrote it (``indicator_records``). One of a process of the
+    sample's tree is enough to lift a refusal, and is never a write of the
+    tree's. A value no other record holds is refused where every indicator of
+    it names a process outside the tree in each detonation it was observed in;
+    else it stays a value no record is of.
+    """
+    whose: dict[tuple[str, str], list[str | None]] = {}
+    for record in _field(_field(report, "dynamic"), "indicator_records") or []:
+        said = [placer.whose_indicator(record, mark) for mark in placer.marks(record)]
+        for key in _indicator_keys(str(_field(record, "kind")), str(_field(record, "value"))):
+            whose.setdefault(key, []).extend(said)
+    why = dict(recorded)
+    only: set[tuple[str, str]] = set()
+    for key, said in whose.items():
+        if key in recorded:
+            if "" in said:
+                why[key] = ""
+        elif all(said):
+            why[key] = str(said[0])
+            only.add(key)
+    wrote = frozenset(key for key, reason in recorded.items() if not reason)
+    return _HostRecords(why, wrote, frozenset(only))
+
+
+def _indicator_keys(kind: str, value: str) -> list[tuple[str, str]]:
+    """What an indicator's value is looked up under, as a written one is.
+
+    A path under its last component too, and a registry path under both kinds,
+    since its form does not say whether it names a key or a value. Where data
+    stood beside it, it is a value, and a record of its key as well.
+    """
+    if kind == "path":
+        return [
+            (kind, _value_key(kind, value)),
+            (_FILE_NAME, _last_component(value).lower()),
+        ]
+    if kind not in REGISTRY_KINDS:
+        return [(kind, _value_key(kind, value))]
+    keys = [(one, _value_key(one, value)) for one in ("registry", "registry_value")]
+    if kind == "registry_value":
+        keys.append(("registry", _value_key("registry", value.rpartition("\\")[0])))
+    return keys
+
+
+def _host_records(report: Any) -> _HostRecords:
+    """What the sandbox's records say of each host value, whoever made it.
+
+    A value a record attributes to the sample's tree has no refusal: one such
     record is enough. A registry record is read by the pids of the calls the
     sandbox recorded writing the key (``RegistryMod.pids``); one with none
     names no process, so its key is not attributed. Otherwise the first
@@ -4618,16 +4744,17 @@ def _sandbox_host_index(report: Any) -> dict[tuple[str, str], str]:
     record is the job's own detonation's. A report that carries no
     ``detonation_trees`` places every record in the job's own, as it was
     written. In a launched
-    detonation the launcher is not the sample: neither the submitted file nor
-    the sandbox's mark names it, so a record of its process is placed outside
-    the sample's tree. A written path is also held under its last component
-    (:data:`_FILE_NAME`), over every record of a file of that name.
+    detonation the launcher is not the sample: the platform's launch record
+    says which process is the launcher's, so a record of its process is placed
+    outside the sample's tree. A written path is also held under its last component
+    (:data:`_FILE_NAME`), over every record of a file of that name. The
+    indicators of signatures are read last (:func:`_with_the_indicators`).
     """
 
-    def _build() -> dict[tuple[str, str], str]:
+    def _build() -> _HostRecords:
         dynamic = _field(report, "dynamic")
         if dynamic is None and not _field(report, "persistence"):
-            return {}
+            return _HostRecords({}, frozenset(), frozenset())
         placer = _placer(report)
         held: dict[tuple[str, str], tuple[str, list[str | None]]] = {}
         # The records of each value, by the detonation each is placed in.
@@ -4686,10 +4813,10 @@ def _sandbox_host_index(report: Any) -> dict[tuple[str, str], str]:
                     for mark, records in placed[key].items()
                 )
             )
-        return out
+        return _with_the_indicators(report, placer, out)
 
-    index: dict[tuple[str, str], str] = _memo(report, "sandbox_host_index", _build)
-    return index
+    records: _HostRecords = _memo(report, "host_records", _build)
+    return records
 
 
 def _host_fact(index: Mapping[tuple[str, str], str], kind: str, value: str) -> str | None:
@@ -4719,7 +4846,8 @@ def sandbox_host_kwargs(
     (:func:`_the_judge_s_keep`). The sandbox's own record of the value is never
     its second source. ``by_name`` asks a file named by its name alone, as a
     judge's indicator may, of every recorded file of that name
-    (:func:`_host_fact`).
+    (:func:`_host_fact`). A value signatures' indicators alone refuse is not
+    refused where the run holds it by another way (:func:`_held_another_way`).
     """
     if kind not in HOST_KINDS:
         return {}
@@ -4728,6 +4856,8 @@ def sandbox_host_kwargs(
     index = _sandbox_host_index(report)
     why = _host_fact(index, kind, value) if by_name else index.get((kind, key))
     if why is None:
+        return {}
+    if _by_indicators_alone(report, kind, value) and _held_another_way(report, kind, value):
         return {}
     kept = kept_kwargs(report, kind, key)
     its_key = ""
@@ -4749,14 +4879,49 @@ def sandbox_host_kwargs(
     return _the_judge_s_keep(report, kind, key, said, what=what, its_key=its_key)
 
 
+def _by_indicators_alone(report: Any, kind: str, value: str) -> bool:
+    """Whether the records of signatures' indicators alone refuse a value, as
+    :func:`_host_fact` finds its record."""
+    records = _host_records(report)
+    key = (kind, _value_key(kind, value))
+    if key not in records.why and kind == "path":
+        key = (_FILE_NAME, value.strip().lower())
+    return key in records.only_indicators
+
+
+def _held_another_way(report: Any, kind: str, value: str) -> bool:
+    """Whether the code passes a value to a call, or a second source of the run records it.
+
+    An indicator of another process says that the process met the value, not
+    that it made it, so it takes nothing from either.
+    """
+    if bound_kwargs(report, kind, value):
+        return True
+    record: SecondSources = _memo(report, "record", lambda: _corroborating_values(report))
+    return bool(second_source(value, record, path=kind == "path"))
+
+
 def writes_of_the_sample_s_tree(report: Any, kind: str, value: str) -> bool:
     """Whether a record names a process of the sample's tree as writing a host value.
 
     What the record says and no more: whether the run publishes the value is
-    its row's answer.
+    its row's answer. A signature's indicator names no writer.
     """
     kind = kind_as_recorded(report, kind, value)
-    return _sandbox_host_index(report).get((kind, _value_key(kind, value))) == ""
+    return (kind, _value_key(kind, value)) in _host_records(report).wrote
+
+
+def only_indicators_kwargs(report: Any, kind: str, value: str) -> dict[str, str]:
+    """:func:`sandbox_host_kwargs` of a value signatures' indicators alone refuse, else empty.
+
+    Such a value has no row of the sandbox's: a row another source gave it is
+    asked this as well.
+    """
+    if kind not in HOST_KINDS:
+        return {}
+    if (kind, _value_key(kind, value)) not in _host_records(report).only_indicators:
+        return {}
+    return sandbox_host_kwargs(report, kind, value)
 
 
 # Whose traffic a name, a URL or an address is where the sandbox names the
@@ -8388,10 +8553,10 @@ def mentioned_kwargs(report: Any, kind: str, value: str, corroborating: Any) -> 
 
 def _mentioned_in_the_run(
     report: Any, entries: Sequence[Any], cited: Collection[str], kind: str, value: str
-) -> str:
+) -> str | None:
     """:func:`_only_mentioned` read before the report exists, from the run's own entries.
 
-    ``""`` where a record that counts holds the value: it needs no keep against
+    ``None`` where a record that counts holds the value: it needs no keep against
     a fact. An entry counts as it does once the report is built, where its kind
     does and a claim cites it (``cited``); one no claim cites is named with
     that, and the value is asked about.
@@ -8405,7 +8570,7 @@ def _mentioned_in_the_run(
         return ""
     record: SecondSources = _memo(report, "record", lambda: _corroborating_values(report))
     if second_source(text, record, path=path):
-        return ""
+        return None
     holds_it = whole_path_in if path else whole_value_in
     spellings = hive_spellings(text)
     low = frozenset({text.lower()})
@@ -8431,7 +8596,7 @@ def _mentioned_in_the_run(
             if _echoed(entry):
                 continue
             if entry_id in cited:
-                return ""
+                return None
             reads.append((entry_id, tool, standing, False, low))
             continue
         found = [why for why, held in left.items() if _held(held)]
@@ -8643,6 +8808,9 @@ def _recorded_text(
     from malspark.analysis.detonation_reads import later_detonation_name
 
     watches = kind in _WATCHING_KINDS
+    # A signature's row states the tree of the processes its indicators name,
+    # one of them enough: each is placed by its own number here.
+    signatures = kind == "sandbox_signatures"
     structured = getattr(entry, "structured", None)
     args = getattr(entry, "args", None)
     said, beside = _read_answer(entry, corpus)
@@ -8684,7 +8852,10 @@ def _recorded_text(
             value, counts = stack.pop()
             if isinstance(value, Mapping):
                 if not isinstance(counts, str):
-                    stated = _row_is_the_sample_s(value, placer, marks, watches)
+                    row = value
+                    if signatures and SAMPLE_TREE_KEY in value:
+                        row = {key: item for key, item in value.items() if key != SAMPLE_TREE_KEY}
+                    stated = _row_is_the_sample_s(row, placer, marks, watches)
                     counts = counts if stated is None else stated
                     if watches and _only_looked(value):
                         counts = LEFT_ACT
@@ -9538,37 +9709,19 @@ def _lineage_marks(
 
     By process identity, the properties its observable carries, read per
     listed process (:func:`process_placement`), never per pid: a process
-    outside the tree carries :data:`SAMPLE_TREE_PROPERTY` ``false``; one the
-    two lineage facts disagree about is disputed and says which fact alone
-    names it as the sample's (:data:`LINEAGE_DISPUTED_PROPERTY`), as the
-    report's network rows say it of a flow's process. A process that stands
-    in two places takes the answer nearest the sample's tree. A process of
-    the tree carries nothing, nor does a reading of a tree process's pid
-    that records no lineage of its own, nor every process of a listing neither
-    fact names any process in: it says nothing either way.
+    outside the tree carries :data:`SAMPLE_TREE_PROPERTY` ``false``. A process
+    that stands in two places takes the answer nearest the sample's tree. A
+    process of the tree carries nothing, nor does a reading of a tree
+    process's pid that records no lineage of its own, nor every process of a
+    listing that names no process of the sample: it says nothing either way.
     """
-    # 0: the tree's; 1: disputed, with the fact alone naming it; 2: outside.
-    rank = {
-        PLACED_IN_TREE: 0,
-        PLACED_UNSETTLED: 0,
-        LINEAGE_MARKED: 1,
-        LINEAGE_FILE: 1,
-        PLACED_OUTSIDE: 2,
-    }
-    placed: dict[tuple[int, int, str, str], tuple[int, str]] = {}
+    outside: dict[tuple[int, int, str, str], bool] = {}
     for node, where in process_placement(roots, file_name, sha256):
         if where == PLACED_UNSTATED:
             return {}
-        state = (rank[where], where if rank[where] == 1 else "")
         key = process_identity(node)
-        placed[key] = min(placed.get(key, state), state)
-    marks: dict[tuple[int, int, str, str], dict[str, Any]] = {}
-    for key, (level, which) in placed.items():
-        if level == 2:
-            marks[key] = {SAMPLE_TREE_PROPERTY: False}
-        elif level == 1:
-            marks[key] = {LINEAGE_DISPUTED_PROPERTY: which}
-    return marks
+        outside[key] = outside.get(key, True) and where == PLACED_OUTSIDE
+    return {key: {SAMPLE_TREE_PROPERTY: False} for key, held in outside.items() if held}
 
 
 def _processes_to_observables(
@@ -9592,7 +9745,7 @@ def _processes_to_observables(
     A process the sample's lineage rule leaves out of the sample's tree is
     kept, with its place in the tree, and carries what the rule says of it
     (``marks``, :func:`_lineage_marks`): the sandbox watched it, and it is not
-    the sample's, or its lineage is disputed.
+    the sample's.
     """
     out: list[File | Process | Directory] = []
     images: dict[str, File] = {}

@@ -3367,7 +3367,8 @@
         "first_seen": "2026-07-25 17:52:48,340",
         "name": "AppLaunch.exe",
         "pid": null,
-        "ppid": 288
+        "ppid": 288,
+        "sample_process_tree": true
       },
       {
         "call_count": 277,
@@ -3376,6 +3377,7 @@
         "name": "6f2ec2f8dd5ec28adb7f.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       }
     ],

@@ -603,6 +603,12 @@ class Reading:
     # such field of its own, and the generic fields are read
     # (:data:`DROPPED_WRITER_FIELDS`).
     dropped_writer_fields: tuple[str, ...] = ()
+    # The field and value a row of the dropped files' list states where it is
+    # a dumped memory region and no file, as the reader's source writes it;
+    # empty where the source's list holds files alone or its rows are not
+    # declared, and a row is a region only where it plainly is one
+    # (:func:`is_memory_region`).
+    dropped_region_marks: tuple[tuple[str, str], ...] = ()
     # Where a signature row states its indicators, as the reader's source
     # declares them (``schemas.signature_indicators``); ``None`` where the
     # source states none.
@@ -931,10 +937,13 @@ def _unbracketed(host: str) -> str:
     return host
 
 
-# The key a flow row states its attribution under: ``True`` when the process
-# that made the flow is the sample's or one it started, ``False`` when the
-# report names that process and it is neither, and absent when the report does
-# not say. A platform fact, so it is right or it is not there.
+# The key a flow's row, a process's, a signature's, a signature indicator's
+# process and a dropped-files row state their attribution under: ``True`` when
+# the process (for a flow, the one that made it; for a dropped file, its
+# writer; for a memory region, the one it was dumped from) is the sample's or
+# one it started, ``False`` when the report lists that process and it is
+# neither, and absent when the report does not say. A platform fact, so it is
+# right or it is not there.
 SAMPLE_TREE_KEY = "sample_process_tree"
 # The image of the process outside the sample's tree that made a flow, on
 # the flow's row: which process reached the address, as the report names it.
@@ -1014,9 +1023,11 @@ def _named_files(proc: dict[str, Any]) -> set[str]:
 
     Whole file names, never slices: a command line's first word and every
     comma- or space-separated path in it (``rundll32.exe <dll>,#1`` runs the
-    DLL), each cut to its file name.
+    DLL), a path in double quotes with its spaces too
+    (:func:`command_line_paths`), each cut to its file name.
     """
     names = {_basename(str(proc.get("image") or ""))}
+    names.update(_basename(word) for word in command_line_paths(proc.get("cmd")))
     for token in re.split(r"[\s,]+", str(proc.get("cmd") or "")):
         cleaned = token.strip().strip('"').strip("'")
         if cleaned:
@@ -1025,7 +1036,7 @@ def _named_files(proc: dict[str, Any]) -> set[str]:
 
 
 def _is_the_sample(proc: dict[str, Any], sample: dict[str, Any]) -> bool:
-    """Whether a process record with no ``orig`` mark runs the submitted file.
+    """Whether a process record runs the submitted file.
 
     A file name the process runs equals the name the sample was submitted
     under, or is the sample's digest with an extension (a sandbox names the
@@ -1059,14 +1070,14 @@ class SampleTree:
     """The sample's process tree among a listing's processes (:func:`sample_process_tree`).
 
     ``pids`` and ``names`` (lower case) of its processes; ``unsettled`` the
-    pids whose attribution the listing does not settle: one the two lineage
-    facts disagree about, or one more than one listed process carries with
-    lineages that differ. A record naming an unsettled pid is unattributed.
-    ``reached`` is every pid a listed process of the tree carries, a pid
-    another listed process also carries outside it included: a process read
-    by its place in the listing, not a record read by its pid. ``disputed``
-    holds ``(pid, name)`` for each process the two lineage facts disagree
-    about: the process is known, its lineage is not.
+    pids whose attribution the listing does not settle: one more than one
+    listed process carries with lineages that differ, and one of a process
+    whose parent chain stops at such a pid. A record naming an
+    unsettled pid is unattributed. ``reached`` is every pid a listed process
+    of the tree carries, a pid another listed process also carries outside it
+    included: a process read by its place in the listing, not a record read
+    by its pid. ``disputed`` holds ``(pid, name)`` for each process that is
+    known and whose lineage is not; :func:`sample_process_tree` names none.
     """
 
     pids: frozenset[str]
@@ -1088,13 +1099,10 @@ def pid_text(value: Any) -> str:
 
 @dataclass(frozen=True)
 class _Placed:
-    """The listed processes, in listing order, and where the two lineage facts place each."""
+    """The listed processes, in listing order, and which of them are the sample's."""
 
     nodes: list[tuple[Any, str, str]]  # (the node, its pid text, its name)
     tree: set[int]
-    disputed: set[int]
-    marked: set[int]
-    stated: bool
     # The processes that record a lineage of their own: a parent pid, or a
     # place under another listed process.
     linked: set[int]
@@ -1104,13 +1112,17 @@ class _Placed:
     runs: frozenset[int] = frozenset()
     by_file: frozenset[int] = frozenset()
     parents: tuple[int | None, ...] = ()
+    # The processes outside the tree whose parent chain stops at a pid several
+    # listed processes carry, one of them of the tree: the sample's or not,
+    # the listing does not say.
+    unsure: frozenset[int] = frozenset()
 
 
 def _placed(roots: list[Any], file_name: str, sha256: str) -> _Placed:
-    """Each listed process placed by the two lineage facts (:func:`sample_process_tree`)."""
+    """Each listed process placed by the sample's lineage rule (:func:`sample_process_tree`)."""
     # (node, pid, parent pid, index of the process it is listed under, name,
-    #  runs the submitted file, marked)
-    nodes: list[tuple[Any, str, str, int | None, str, bool, bool]] = []
+    #  runs the submitted file, what the row states of its place)
+    nodes: list[tuple[Any, str, str, int | None, str, bool, Any]] = []
     stack: list[tuple[Any, int | None]] = [(node, None) for node in reversed(roots)]
     while stack:
         node, container = stack.pop()
@@ -1123,9 +1135,7 @@ def _placed(roots: list[Any], file_name: str, sha256: str) -> _Placed:
             nodes[container][1] if container is not None else ""
         )
         index = len(nodes)
-        nodes.append(
-            (node, pid, parent, container, name, runs, _node_field(node, "marked") is True)
-        )
+        nodes.append((node, pid, parent, container, name, runs, _node_field(node, SAMPLE_TREE_KEY)))
         stack.extend(
             (child, index) for child in reversed(list(_node_field(node, "children") or []))
         )
@@ -1169,37 +1179,38 @@ def _placed(roots: list[Any], file_name: str, sha256: str) -> _Placed:
         return {index for index, reaches in settled.items() if reaches}
 
     by_file = _reach({i for i, row in enumerate(nodes) if row[5]})
-    by_mark = _reach({i for i, row in enumerate(nodes) if row[6]})
-    if by_file and by_mark:
-        tree, disputed = by_file & by_mark, by_file ^ by_mark
-    else:
-        tree, disputed = by_file | by_mark, set()
+    # What the rows state was read from the whole report, the target of the
+    # task included, so it stands before the listing's own reading.
+    stated = _reach({i for i, row in enumerate(nodes) if row[6] is True})
+    said_outside = {i for i, row in enumerate(nodes) if row[6] is False}
+    tree = (stated or by_file) - said_outside
+    reused = {pid for pid, held in by_pid.items() if len(held) > 1 and tree.intersection(held)}
+    unsure = _reach({i for i, row in enumerate(nodes) if row[2] in reused}) if reused else set()
     return _Placed(
         nodes=[(row[0], row[1], row[4]) for row in nodes],
         tree=tree,
-        disputed=disputed,
-        marked=by_mark,
-        stated=bool(by_file or by_mark),
         linked={i for i, row in enumerate(nodes) if row[2] or row[3] is not None},
         runs=frozenset(i for i, row in enumerate(nodes) if row[5]),
         by_file=frozenset(by_file),
         parents=tuple(_parent_of(i) for i in range(len(nodes))),
+        unsure=frozenset(unsure - tree - said_outside),
     )
 
 
 def sample_process_tree(roots: list[Any], file_name: str = "", sha256: str = "") -> SampleTree:
-    """The sample's process tree among the listed processes, read from its lineage facts.
+    """The sample's process tree among the listed processes, read from the submitted file.
 
-    The facts the network block's flows are attributed by: the processes that
-    run the submitted file (its name or its digest,
-    :func:`runs_the_submitted_file`) and the processes the sandbox marks as the
-    sample's (``marked``). Each gives a tree, the listed processes whose parent
-    chain reaches one it names; where both name processes, a process in both
-    trees is the sample's and one in exactly one is disputed; where one alone
-    names any, its tree is the answer. A listed root that is neither is not
-    the sample's, nor is anything under it, whatever the listing calls a root.
+    The processes that run the submitted file (its name or its digest,
+    :func:`runs_the_submitted_file`) and every listed process whose parent
+    chain reaches one. A row that states where its process is
+    (:data:`SAMPLE_TREE_KEY`, read from the whole report by its reader) is
+    placed by that statement. A sandbox's own flag on a process is no lineage
+    and is not read. Any other listed process is not the sample's, nor is
+    anything under it, whatever the listing calls a root; where no process
+    runs the file, nothing is stated of any.
     A parent pid more than one listed process carries is no link: the chain
-    stops there. A process that records no parent pid, listed under one that
+    stops there, and where one of them is of the tree the process is unsettled,
+    neither the sample's nor another's. A process that records no parent pid, listed under one that
     records no pid either, descends from that one by its place in the listing.
     One rule for every surface that attributes a process: the export's host
     values and the report's table of the commands the sample started.
@@ -1210,16 +1221,13 @@ def sample_process_tree(roots: list[Any], file_name: str = "", sha256: str = "")
     for index, (_node, pid, _name) in enumerate(nodes):
         if pid:
             by_pid.setdefault(pid, []).append(index)
-    unsettled = {nodes[i][1] for i in placed.disputed if nodes[i][1]}
-    unsettled.update(pid for pid, listed in by_pid.items() if len({i in tree for i in listed}) > 1)
+    unsettled = {pid for pid, listed in by_pid.items() if len({i in tree for i in listed}) > 1}
+    unsettled |= {nodes[i][1] for i in placed.unsure if nodes[i][1]}
     return SampleTree(
         pids=frozenset(nodes[i][1] for i in tree if nodes[i][1]) - unsettled,
         names=frozenset(n for n in (nodes[i][2].strip().lower() for i in tree) if n),
         unsettled=frozenset(unsettled),
         reached=frozenset(nodes[i][1] for i in tree if nodes[i][1]),
-        disputed=frozenset(
-            (nodes[i][1], flow_image(nodes[i][2])) for i in placed.disputed if nodes[i][1]
-        ),
     )
 
 
@@ -1250,8 +1258,8 @@ class ProcessTrees:
 
         ``WRITER_IN_TREE`` for a process of its task's tree,
         ``WRITER_OUTSIDE`` for a listed process outside it,
-        ``WRITER_DISPUTED`` for one process whose lineage the two lineage
-        facts dispute (:meth:`disputed`), ``WRITER_UNSETTLED`` for one the
+        ``WRITER_DISPUTED`` for one process of a disputed lineage
+        (:meth:`disputed`), ``WRITER_UNSETTLED`` for one the
         listing does not settle otherwise (a number more than one listed
         process answers to), ``WRITER_UNLISTED`` for a number no listed
         process answers to.
@@ -1268,6 +1276,17 @@ class ProcessTrees:
         if tree is None or key.id in tree.unsettled:
             return WRITER_UNSETTLED
         return WRITER_IN_TREE if key.id in tree.pids else WRITER_OUTSIDE
+
+    def is_foreign(self, pid: Any, task: str | None = None) -> bool:
+        """Whether ``pid`` is ``WRITER_OUTSIDE`` a tree that names a process of the sample.
+
+        A task whose listing names none of the sample's places nothing outside it.
+        """
+        if self.place(pid, task) != WRITER_OUTSIDE:
+            return False
+        (key,) = self.identities.keys(pid, task)
+        tree = self.by_task[key.task]
+        return bool(tree.names or tree.pids or tree.unsettled)
 
     def disputed(self, pid: Any, task: str | None = None) -> str:
         """The process ``pid`` names where :meth:`place` finds it ``WRITER_DISPUTED``.
@@ -1316,9 +1335,8 @@ def sample_process_trees(roots: list[Any], file_name: str = "", sha256: str = ""
 
 
 # Where :func:`process_placement` places a listed process: in the sample's
-# tree, outside it, or disputed (``LINEAGE_MARKED`` or ``LINEAGE_FILE``, the
-# fact that alone names it); ``PLACED_UNSTATED`` for every process of a
-# listing neither fact names any process in.
+# tree or outside it; ``PLACED_UNSTATED`` for every process of a listing that
+# names no process of the sample.
 PLACED_IN_TREE = "tree"
 PLACED_OUTSIDE = "outside"
 PLACED_UNSTATED = ""
@@ -1326,6 +1344,8 @@ PLACED_UNSTATED = ""
 # records no lineage of its own (no parent pid, listed as a root) and names the
 # same image as that process, or none: another reading of that process, so not
 # placed. A reading that names another image is another process, outside.
+# Nor is one whose parent chain stops at a pid two listed processes carry, one
+# of them of the tree.
 PLACED_UNSETTLED = "unsettled"
 
 _QUOTED = re.compile(r'"([^"]*)"')
@@ -1352,13 +1372,14 @@ def process_placement(
 
     The rule of :func:`sample_process_tree`, read per listed process rather
     than per pid: a process with no recorded pid that runs the submitted file
-    or carries the sandbox's mark is placed by its own fact, and two
-    processes that carry one pid are each placed by their own lineage. Where
-    neither fact names any process, no process is placed
-    (``PLACED_UNSTATED``): the listing says nothing either way. A process
+    is placed by its own fact, and two processes that carry one pid are each
+    placed by their own lineage. Where no process is the sample's, no process
+    is placed (``PLACED_UNSTATED``): the listing says nothing either way. A process
     that records no lineage of its own and carries a pid a process of the
     tree carries, naming the same image as that process or none, is a reading
     of it (``PLACED_UNSETTLED``); one naming another image is another process.
+    Unsettled too is a process whose parent chain stops at a pid several
+    listed processes carry, one of them of the tree.
     """
     placed = _placed(roots, file_name, sha256)
     tree_images: dict[str, set[str]] = {}
@@ -1367,12 +1388,12 @@ def process_placement(
             tree_images.setdefault(placed.nodes[i][1], set()).add(_image_of(placed.nodes[i][2]))
     out: list[tuple[Any, str]] = []
     for index, (node, pid, name) in enumerate(placed.nodes):
-        if not placed.stated:
+        if not placed.tree:
             where = PLACED_UNSTATED
         elif index in placed.tree:
             where = PLACED_IN_TREE
-        elif index in placed.disputed:
-            where = LINEAGE_MARKED if index in placed.marked else LINEAGE_FILE
+        elif index in placed.unsure:
+            where = PLACED_UNSETTLED
         elif (
             index not in placed.linked
             and pid in tree_images
@@ -1383,6 +1404,16 @@ def process_placement(
             where = PLACED_OUTSIDE
         out.append((node, where))
     return out
+
+
+def tree_statements(nodes: list[Any], file_name: str = "", sha256: str = "") -> list[bool | None]:
+    """What each row of one task's flat listing states under :data:`SAMPLE_TREE_KEY`.
+
+    :func:`process_placement`'s answer in the key's words: ``True`` in the
+    sample's tree, ``False`` outside it, ``None`` where the listing does not say.
+    """
+    said = {PLACED_IN_TREE: True, PLACED_OUTSIDE: False}
+    return [said.get(where) for _node, where in process_placement(nodes, file_name, sha256)]
 
 
 # The field a process row is marked by where its image is the submitted file
@@ -1450,9 +1481,9 @@ def started_by_the_sandbox(
       (``shipped``: the caller reads the platform's catalogue of shipped
       paths) is no candidate; an image that states no folder and whose name
       the system ships cannot be told and is no candidate either. The
-      sandbox's own mark of the sample's processes is not read: it stands on
-      the sample's children and the desktop's processes, not on the process
-      the sandbox started;
+      sandbox's own flag on a process is not read: it stands on the sample's
+      children and the desktop's processes, not on the process the sandbox
+      started;
     * a path the report shows written during the run (``written``, the paths
       :func:`written_during_the_run` reads, read once and only where a
       process qualifies) is the sample's doing and never this: an image that
@@ -1615,6 +1646,8 @@ def written_during_the_run(document: Any, reading: Reading | None) -> list[str] 
         held = held or reading is not None or bool(rows)
         for row in rows:
             if isinstance(row, Mapping):
+                if is_memory_region(row, reading):
+                    continue
                 out.extend(_dropped_paths(row))
                 out.extend(str(row[f]) for f in guest if isinstance(row.get(f), str) and row[f])
             elif isinstance(row, str) and row.strip():
@@ -1708,19 +1741,33 @@ def staged_words(row: Any) -> str:
     return STAGED_WORDS if _node_field(row, STAGED_KEY) is True else ""
 
 
-# Which of the two facts alone names a flow's process as the sample's, on a
-# row whose attribution is therefore not stated: ``"marked"`` when the sandbox
-# marks it as the sample's and it runs none of the submitted file's names and
-# descends from none of its processes, ``"file"`` when it runs the submitted
-# file (or descends from a process that does) and the sandbox marks it not. A
-# row stored before the value was normalised says ``"orig"`` for ``"marked"``.
+# On a flow's row stored by an earlier run, where the sandbox's own flag was
+# read as a lineage beside the submitted file: which of the two alone named
+# the flow's process as the sample's. ``"file"``: it runs the submitted file
+# or descends from a process that does. ``"marked"``, or ``"orig"`` on the
+# oldest rows: only the flag stood on it. No row is written with it;
+# :func:`flow_row_read` reads one by today's rule.
 LINEAGE_DISPUTED_KEY = "lineage_disputed"
 LINEAGE_MARKED = "marked"
 LINEAGE_FILE = "file"
-# Beside a disputed row: the name published text gives the sandbox whose mark
-# it is, the display name its report format declares
-# (``core.report_formats.reader_display_name``).
-LINEAGE_MARKED_BY_KEY = "lineage_marked_by"
+LINEAGE_MARKED_STORED = "orig"
+
+
+def flow_row_read(row: dict[str, Any]) -> dict[str, Any]:
+    """A flow's row as its process is placed by the submitted file alone.
+
+    A row stored with :data:`LINEAGE_DISPUTED_KEY` states
+    :data:`SAMPLE_TREE_KEY` in its place: the sample's where the submitted
+    file named its process, outside the tree where the sandbox's flag alone
+    did. Any other row is itself.
+    """
+    which = row.get(LINEAGE_DISPUTED_KEY)
+    if which not in (LINEAGE_FILE, LINEAGE_MARKED, LINEAGE_MARKED_STORED):
+        return row
+    kept = {key: value for key, value in row.items() if key != LINEAGE_DISPUTED_KEY}
+    return {**kept, SAMPLE_TREE_KEY: which == LINEAGE_FILE}
+
+
 # On a flow's row whose process is outside the sample's tree: the processes of
 # the tree the sandbox's own signatures record acting on that process (a write
 # into its memory, a thread created in it), each with the signature that says
@@ -1738,17 +1785,11 @@ TRAFFIC_PROCESS_KEYS: tuple[str, ...] = (
     "pid",
     TRAFFIC_PROCESS_KEY,
     SAMPLE_TREE_KEY,
-    LINEAGE_DISPUTED_KEY,
-    LINEAGE_MARKED_BY_KEY,
     FLOW_PROCESS_KEY,
     PROCESS_UNLISTED_KEY,
     ACTED_ON_KEY,
     ACTED_ON_MORE_KEY,
 )
-# The value a row stored before the normalisation gives a marked process, and
-# the sandbox such a row, which names no marker, was marked by: the one
-# reader that wrote one (the triage format's declared name).
-LINEAGE_MARKED_STORED = "orig"
 
 
 def _ancestors(parent: Mapping[Any, Any], nodes: set[Any]) -> set[Any]:
@@ -1800,57 +1841,69 @@ class _Lineage:
 
     def __init__(
         self,
-        tree: set[Any],
-        disputed: dict[Any, str],
-        images: dict[Any, str],
-        stated: bool,
-        acted_on: Mapping[str, list[dict[str, str]]] | None = None,
+        tree: Collection[str],
+        outside: Collection[str],
+        images: Mapping[str, str],
+        stated: list[bool | None],
+        acted_on: Mapping[str, list[dict[str, str]]],
     ) -> None:
         self.tree = frozenset(tree)
+        # The listed processes stated to be outside the tree; one in neither
+        # is one the listing does not settle.
+        self.outside = frozenset(outside)
+        self.images = dict(images)
+        # What each listed process's row states (:func:`tree_statements`), in
+        # the order the task lists them.
+        self.stated = stated
         # The tree's processes a signature records acting on each listed
         # process outside it (:data:`ACTED_ON_KEY`).
-        self.acted_on = dict(acted_on or {})
-        self.disputed = dict(disputed)
-        self.images = dict(images)
-        # Whether either fact names any process, which is what lets a listed
-        # process outside every tree be stated as outside it.
-        self.stated = stated
+        self.acted_on = dict(acted_on)
+
+
+def _submitted_as(task: Mapping[str, Any], sample: Mapping[str, Any]) -> list[tuple[str, str]]:
+    """The names and digests the submitted file runs under in one task of a report.
+
+    The sample's own, and the ones the task's report states for its target:
+    of a submitted archive the sandbox runs a member, under the member's name
+    and digest.
+    """
+    own = task.get("task")
+    stated = [sample, own] if isinstance(own, Mapping) else [sample]
+    return [(str(one.get("target") or ""), str(one.get("sha256") or "")) for one in stated]
 
 
 def _sample_process_tree(task: dict[str, Any], sample: dict[str, Any]) -> _Lineage:
-    """The sample's process tree in one task, read from the two facts the report holds.
+    """The sample's process tree in one task, read from the submitted file.
 
-    The two facts: the processes Triage marks ``orig``, and the processes that
-    run the submitted file (:func:`_is_the_sample`: its name or the digest's,
-    equal and never contained). Each gives a tree, the processes whose parent
-    chain (``procid_parent``) reaches one it names. Where both name processes,
-    a process in both trees is the sample's, a listed process in neither is
-    not, and one in exactly one tree is disputed: the facts disagree, so its
-    attribution is not stated. A desktop process Triage marked, which runs
-    none of the submitted file's names and descends from none of its
-    processes, was read as the sample on the mark alone and the address it
-    reached published as the sample's. Where only one fact names any process,
-    its tree is the answer; where neither does, nothing is stated.
+    The processes that run the file the task ran (:func:`_submitted_as`: a
+    name or a digest, equal and never contained) and the ones whose parent
+    chain (``procid_parent``) reaches one, by :func:`sample_process_tree`'s
+    rule. ``orig``, the flag the report gives a process, is not read: the
+    desktop's own processes carry it and the submitted program's first
+    process does not. Where no process runs the file, nothing is stated.
     """
-    # Each process by its id in one text form (``pid_of``): an id of a type
-    # that cannot be one is not stated, and the process is not keyed.
-    processes = [
-        (pid_of(p.get("procid")), p) for p in _list(task.get("processes")) if isinstance(p, dict)
-    ]
-    listed = [(procid, p) for procid, p in processes if procid]
-    parent = {procid: pid_of(p.get("procid_parent")) for procid, p in listed}
+    submitted = _submitted_as(task, sample)
+    nodes: list[dict[str, Any]] = []
+    for proc in _rows(task.get("processes")):
+        # Each process by its id in one text form (``pid_of``): an id of a
+        # type that cannot be one is not stated. The guest's numbers name a
+        # process only where its row gives it no id of the list's own.
+        own = bool(proc.get("procid"))
+        name = str(proc.get("image") or proc.get("name") or "")
+        command_line = str(proc.get("cmd") or "")
+        node: dict[str, Any] = {
+            "pid": pid_of(proc.get("procid" if own else "pid")),
+            "ppid": pid_of(proc.get("procid_parent" if own else "ppid")),
+            "name": name,
+        }
+        if any(runs_the_submitted_file(name, command_line, *one) for one in submitted):
+            node[SAMPLE_TREE_KEY] = True
+        nodes.append(node)
+    tree, stated = sample_process_tree(nodes), tree_statements(nodes)
     # As the report writes them, for a reader: the case is the file's own.
-    images = {procid: flow_image(p.get("image") or p.get("name")) for procid, p in listed}
-    marked = {procid for procid, p in listed if p.get("orig") is True}
-    named = {procid for procid, p in listed if _is_the_sample(p, sample)}
-    by_mark, by_file = _reach(parent, marked), _reach(parent, named)
-    if marked and named:
-        disputed = {procid: LINEAGE_MARKED for procid in by_mark - by_file}
-        disputed.update({procid: LINEAGE_FILE for procid in by_file - by_mark})
-        both = by_mark & by_file
-        return _Lineage(both, disputed, images, True, _acted_on(task, both, images))
-    tree = by_mark or by_file
-    return _Lineage(tree, {}, images, bool(marked or named), _acted_on(task, tree, images))
+    images = {node["pid"]: flow_image(node["name"]) for node in nodes if node["pid"]}
+    outside = set(images) - tree.pids - tree.unsettled if True in stated else set()
+    return _Lineage(tree.pids, outside, images, stated, _acted_on(task, tree.pids, images))
 
 
 def _acted_on(
@@ -1884,22 +1937,19 @@ def _state_acted_on(row: dict[str, Any], acting: list[dict[str, str]]) -> None:
         row[ACTED_ON_MORE_KEY] = True
 
 
-# The sandbox whose ``orig`` mark a row stored without its marker's name was
-# read by, by the name its format declares (``core.legacy_tool_tables``). A
-# report read now names the format it was read as.
+# The name the publish rule's sentence on a stored disputed row gives the
+# sandbox whose flag it read, where the row names none: the one format such a
+# row was read from (``core.legacy_tool_tables``).
 LINEAGE_STORED_MARKED_BY = reader_display_name(STORED_LINEAGE_MARKER_FORMAT)
 
 
-def _flow_attribution(
-    flow: dict[str, Any], lineage: _Lineage, marked_by: str = LINEAGE_STORED_MARKED_BY
-) -> dict[str, Any]:
+def _flow_attribution(flow: dict[str, Any], lineage: _Lineage) -> dict[str, Any]:
     """What one Triage flow says about the process that made it, and its network facts.
 
     ``procid`` and ``pid`` as the flow gives them; ``sample_process_tree`` only
     where the report settles it (see ``SAMPLE_TREE_KEY``); for a listed
-    process outside the tree, or one the two facts disagree about
-    (``LINEAGE_DISPUTED_KEY``), its image (``FLOW_PROCESS_KEY``), which is
-    what the publish rule names when it refuses the row; the destination's AS
+    process outside the tree its image (``FLOW_PROCESS_KEY``), which is what
+    the publish rule names when it refuses the row; the destination's AS
     number, AS organisation and country where Triage recorded them.
     """
     out: dict[str, Any] = {}
@@ -1912,13 +1962,7 @@ def _flow_attribution(
         out[TRAFFIC_PROCESS_KEY] = procid
         if procid in lineage.tree:
             out[SAMPLE_TREE_KEY] = True
-        elif procid in lineage.disputed:
-            out[LINEAGE_DISPUTED_KEY] = lineage.disputed[procid]
-            if lineage.disputed[procid] == LINEAGE_MARKED:
-                out[LINEAGE_MARKED_BY_KEY] = marked_by
-            if lineage.images.get(procid):
-                out[FLOW_PROCESS_KEY] = lineage.images[procid]
-        elif lineage.stated and procid in lineage.images:
+        elif procid in lineage.outside:
             out[SAMPLE_TREE_KEY] = False
             if lineage.images.get(procid):
                 out[FLOW_PROCESS_KEY] = lineage.images[procid]
@@ -2180,6 +2224,122 @@ def dropped_writer(row: Mapping[str, Any], reading: Reading | None) -> tuple[lis
     return pids, (guest if guest not in pids else "")
 
 
+# What a row of the dropped files' list that is a dumped memory region states
+# under ``operation``, in the view's answer and in the report: the process it
+# names is the one whose memory was dumped, never a writer. A row that states
+# none is a written file.
+MEMORY_DUMP = "memory dump"
+# How a row says it is a region where no reader declares how its source does:
+# its kind, or a memory address or a region's size, on a row with neither path
+# nor digest. A plain length says nothing of memory: a file has one too.
+REGION_KIND = "region"
+_REGION_FIELDS: tuple[str, ...] = ("addr", "address", "base_address", "region_size")
+_DIGEST_FIELDS: tuple[str, ...] = ("sha256", "sha1", "md5", "sha512")
+_PATH_FIELDS: tuple[str, ...] = ("path", "filepath", "guest_paths")
+_WHOLE_PATH_RE = re.compile(r"[A-Za-z]:[\\/]|[\\/%]")
+
+
+def is_memory_region(row: Mapping[str, Any], reading: Reading | None) -> bool:
+    """Whether a row of the dropped files' list is a dumped memory region, no written file.
+
+    What the row's reader declares its source writes on one decides
+    (``Reading.dropped_region_marks``). Any other row is a region only where
+    it plainly is: it states neither a path nor a digest, and calls itself a
+    region or states a memory address or a region's size.
+    """
+    declared = reading.dropped_region_marks if reading is not None else ()
+    if any(row.get(field) == value for field, value in declared):
+        return True
+    if any(row.get(key) for key in (*_DIGEST_FIELDS, *_PATH_FIELDS)):
+        return False
+    if _WHOLE_PATH_RE.match(str(row.get("name") or "")):
+        return False
+    return row.get("kind") == REGION_KIND or any(
+        row.get(key) not in (None, "") for key in _REGION_FIELDS
+    )
+
+
+# How many of the listed rows are memory regions, in the dropped-files view's
+# answer and in the section index; an answer without it was written before the
+# view said which rows are.
+MEMORY_REGIONS_KEY = "memory_regions"
+
+
+def dumped_from_memory(row: Mapping[str, Any], answer: Mapping[str, Any]) -> bool:
+    """Whether a row of ``answer``, the dropped-files view's, is a memory region.
+
+    By what the view states (:data:`MEMORY_DUMP`); a row of an answer stored
+    before the view stated it (no :data:`MEMORY_REGIONS_KEY`) is read by what
+    it says of itself.
+    """
+    if row.get("operation") == MEMORY_DUMP:
+        return True
+    return MEMORY_REGIONS_KEY not in answer and is_memory_region(row, None)
+
+
+def dropped_split(rows: Iterable[Any], reading: Reading | None) -> tuple[int, int, int]:
+    """The dropped files' list counted: files, memory regions, the launcher's rows.
+
+    The launcher's are the rows the launch record gives to the platform's own
+    launcher, of either kind; every other row is a file or a region.
+    """
+    files = regions = launcher = 0
+    for row in rows:
+        if isinstance(row, Mapping) and row.get(LINEAGE_KEY) == LINEAGE_LAUNCHER:
+            launcher += 1
+        elif isinstance(row, Mapping) and is_memory_region(row, reading):
+            regions += 1
+        else:
+            files += 1
+    return files, regions, launcher
+
+
+def dropped_words(files: int, regions: int, launcher: int) -> str:
+    """How a line counts the dropped files' list: files, memory regions, the launcher's rows.
+
+    The rows of the platform's launcher are of either kind and never the
+    run's own, so they are counted apart as what the list holds more.
+    """
+    words = f"{files} files"
+    if regions:
+        words += f" and {regions} memory regions"
+    if launcher:
+        words += f", and {launcher} more rows left by the platform's own launcher"
+    return words
+
+
+def side_of_processes(trees: ProcessTrees, pids: Iterable[str], task: str = "") -> bool | None:
+    """Whether a record's processes are the sample's (:data:`SAMPLE_TREE_KEY`), ``None``: not said.
+
+    ``True`` where one of them is in the sample's tree, ``False`` where every
+    one is listed outside it in a task whose listing names a process of the
+    sample, ``None`` for anything the report does not settle.
+    """
+    named = list(pids)
+    places = [trees.place(pid, task or None) for pid in named]
+    if any(place not in (WRITER_IN_TREE, WRITER_OUTSIDE) for place in places):
+        return None
+    if WRITER_IN_TREE in places:
+        return True
+    tasks = {key.task for pid in named for key in trees.identities.keys(pid, task or None)}
+    if not tasks or not all(trees.by_task[one].reached for one in tasks):
+        return None
+    return False
+
+
+# How published text names the side a row states under :data:`SAMPLE_TREE_KEY`.
+SIDE_WORDS = {
+    True: "in the sample's process tree",
+    False: "outside the sample's process tree",
+}
+
+
+def side_words(row: Mapping[str, Any]) -> str:
+    """The words of the side ``row`` states for its process, ``""`` where it states none."""
+    side = row.get(SAMPLE_TREE_KEY)
+    return SIDE_WORDS[side] if isinstance(side, bool) else ""
+
+
 # What becomes of a written file the sample wrote that a member's facts touch
 # (:data:`MEMBER_FACT_KEY`): it holds the member's digest away from the
 # member's place, or it sits at the member's place with another digest.
@@ -2366,7 +2526,8 @@ def attribute_the_launcher(report: SandboxReport, launcher: Any) -> None:
       outside that tree, and in a task where it is not, the host alone: what
       it started is attributed to no one, since the sample may be among it
       under another name;
-    * a flow's attribution (``SAMPLE_TREE_KEY``) is read from that tree, a
+    * a process's row and a flow's state their attribution
+      (``SAMPLE_TREE_KEY``) by that tree, a
       flow of the launcher's process says so, and a flow of a process
       attributed to no one states nothing; a request that carries part of
       its shared flow id's flows, the rest of an answer this reading may
@@ -2423,6 +2584,7 @@ def attribute_the_launcher(report: SandboxReport, launcher: Any) -> None:
     folders: set[str] = set()
     for proc in report.processes:
         proc.extra.pop(LINEAGE_KEY, None)
+        proc.extra.pop(SAMPLE_TREE_KEY, None)
         pid = pid_text(proc.pid)
         if not pid:
             continue
@@ -2481,10 +2643,14 @@ def attribute_the_launcher(report: SandboxReport, launcher: Any) -> None:
         node = (str(proc.extra.get(PROCESS_TASK_KEY) or ""), pid_text(proc.pid))
         if node in sample_tree:
             proc.extra[LINEAGE_KEY] = LINEAGE_SAMPLE
+            proc.extra[SAMPLE_TREE_KEY] = True
         elif node in launcher_nodes:
             proc.extra[LINEAGE_KEY] = LINEAGE_LAUNCHER
+            proc.extra[SAMPLE_TREE_KEY] = False
         elif node in unconfirmed:
             proc.extra[LINEAGE_KEY] = LINEAGE_LAUNCHER_UNSETTLED
+        elif node[0] in rooted and node in parent:
+            proc.extra[SAMPLE_TREE_KEY] = False
     # A flow's row, and a request's that names its process (its own, or its
     # flow's), each flow's facts of a request on a shared flow id included.
     traffic: list[dict[str, Any]] = [
@@ -2506,7 +2672,7 @@ def attribute_the_launcher(report: SandboxReport, launcher: Any) -> None:
         if isinstance(left_out, dict) and set(left_out) - TRAFFIC_FLOWS_SETTLED_ANSWERS:
             row[TRAFFIC_FLOWS_UNSETTLED_KEY] = True
         procid = pid_of(row.get(TRAFFIC_PROCESS_KEY))
-        for key in (SAMPLE_TREE_KEY, LINEAGE_DISPUTED_KEY, LINEAGE_MARKED_BY_KEY, LINEAGE_KEY):
+        for key in (SAMPLE_TREE_KEY, LINEAGE_DISPUTED_KEY, LINEAGE_KEY):
             row.pop(key, None)
         acting = row.pop(ACTED_ON_KEY, None)
         more_acting = row.pop(ACTED_ON_MORE_KEY, None)
@@ -2824,8 +2990,6 @@ def _flow_answer(facts: Mapping[str, Any]) -> str:
         return "sample"
     if TRAFFIC_PROCESS_KEY not in facts:
         return "none"
-    if facts.get(LINEAGE_DISPUTED_KEY):
-        return "disputed"
     if facts.get(SAMPLE_TREE_KEY) is False:
         return "outside"
     if facts.get(PROCESS_UNLISTED_KEY) is True:
@@ -3055,15 +3219,12 @@ def triage_overview_to_sandbox_report(
     source_format: str,
     task_reports: dict[str, dict[str, Any]] | None = None,
     task_id: str = "",
-    marked_by: str = "",
 ) -> SandboxReport:
     """Map a Triage overview (plus its behavioural task reports) onto the model.
 
     ``provider`` and ``source_format`` are the sandbox provider and the id of
     the registered reader that read it, which the report records; neither is
-    assumed. ``marked_by`` is the name the format the report was matched as
-    declares (its ``display_name``, else its name), which a disputed row names
-    its marking sandbox by; empty is the name ``source_format`` declares.
+    assumed.
 
     Triage reports what it observed, not every API call: there is no per-call
     log, no apistats, no registry timeline, no generic-event stream and (for a
@@ -3098,7 +3259,6 @@ def triage_overview_to_sandbox_report(
     """
     from malspark.providers.sandbox.triage import TriageSandboxProvider, task_report_name
 
-    marker = marked_by or reader_display_name(source_format)
     sample_field, analysis_field = overview.get("sample"), overview.get("analysis")
     sample = sample_field if isinstance(sample_field, dict) else {}
     analysis = analysis_field if isinstance(analysis_field, dict) else {}
@@ -3137,13 +3297,11 @@ def triage_overview_to_sandbox_report(
             elif block not in _TRIAGE_TASK_READ:
                 _keep_task_block(channels, f"task.{block}", str(task_name), value)
         lineage = _sample_process_tree(task, sample)
-        for proc in _list(task.get("processes")):
-            if not isinstance(proc, dict):
-                continue
+        for proc, in_tree in zip(_rows(task.get("processes")), lineage.stated, strict=True):
             pid_key = "procid" if proc.get("procid") else "pid"
             ppid_key = "procid_parent" if proc.get("procid_parent") else "ppid"
             name_key = "image" if proc.get("image") else "name"
-            read = {pid_key, ppid_key, name_key, "cmd", "started"}
+            read = {pid_key, ppid_key, name_key, "cmd", "started", SAMPLE_TREE_KEY}
             processes.append(
                 SandboxProcess(
                     pid=_int(proc.get(pid_key)),
@@ -3153,12 +3311,14 @@ def triage_overview_to_sandbox_report(
                     first_seen=str(proc.get("started") or ""),
                     calls=[],
                     # What the task report says of the process beyond those
-                    # (the guest's own pid and parent, the sample mark, when
-                    # it ended), under its own names, and the task that lists
-                    # it, whose process ids are its own.
+                    # (the guest's own pid and parent, its ``orig`` flag, when
+                    # it ended), under its own names, the task that lists it,
+                    # whose process ids are its own, and whether it is in the
+                    # sample's process tree, where the report says.
                     extra={
                         **{k: v for k, v in proc.items() if k not in read},
                         PROCESS_TASK_KEY: str(task_name),
+                        **({} if in_tree is None else {SAMPLE_TREE_KEY: in_tree}),
                     },
                 )
             )
@@ -3182,7 +3342,7 @@ def triage_overview_to_sandbox_report(
         id_made: dict[str, dict[str, Any]] = {}
         for flow in _rows(net.get("flows")):
             if _scalar_id(flow.get("id")):
-                attribution = _flow_attribution(flow, lineage, marker)
+                attribution = _flow_attribution(flow, lineage)
                 flow_process.setdefault(_flow_id(flow["id"]), []).append(
                     {k: attribution[k] for k in TRAFFIC_PROCESS_KEYS if k in attribution}
                 )
@@ -3192,7 +3352,7 @@ def triage_overview_to_sandbox_report(
             if not dst_host:
                 continue
             row: dict[str, Any] = {"dst": dst_host, "dport": dst_port}
-            row.update(_flow_attribution(flow, lineage, marker))
+            row.update(_flow_attribution(flow, lineage))
             row[PROCESS_TASK_KEY] = str(task_name)
             # The flow's other fields (its source, times, bytes, protocols,
             # the name and TLS facts the sandbox recorded), under their own names.
@@ -3350,7 +3510,8 @@ def triage_overview_to_sandbox_report(
             SandboxSignatureRow(
                 name=str(s.get("name") or ""),
                 description=str(s.get("desc") or s.get("name") or ""),
-                severity=_int(s.get("score")),
+                # The vendor's scale starts at 1: no score, or 0, is no severity.
+                severity=_int(s.get("score")) or None,
                 marks=_marks(s.get("indicators")),
                 ttp_tags=_as_str_list(s.get("ttp")),
                 pids=_triage_indicator_pids(s.get("indicators")),

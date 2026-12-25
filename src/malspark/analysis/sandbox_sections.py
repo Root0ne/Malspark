@@ -69,7 +69,14 @@ from malspark.schemas.sandbox_document import (
     place,
     place_path,
 )
-from malspark.schemas.sandbox_report import SECTION_IDS, section_id, stored_place
+from malspark.schemas.sandbox_report import (
+    MEMORY_REGIONS_KEY,
+    SECTION_IDS,
+    dropped_split,
+    reading_of_run,
+    section_id,
+    stored_place,
+)
 
 # The tool name of the pack's index entry, and of the query tool beside it.
 SECTIONS_TOOL = "sandbox_sections"
@@ -994,11 +1001,24 @@ def section_index(
             row["read_in_part"] = True
         if name == "processes":
             row.update(_compact_process_ids(section.ids))
+        if name == "dropped":
+            row.update(_launcher_split(section, normalised_by))
         sections[name] = row
     answer: dict[str, Any] = {"sections": sections, "tool": ITEMS_TOOL}
     if found.detonation:
         answer["detonation"] = found.detonation
     return answer
+
+
+def _launcher_split(section: Section, normalised_by: Sequence[str] | None) -> dict[str, int]:
+    """How many of the dropped rows are the platform's launcher's, and of the rest memory regions.
+
+    The split the dropped-files view makes, so both count one list alike;
+    ``{}`` where no row is the launcher's, and the count of the items says all.
+    """
+    rows = (row for part in section.parts for row in part.rows)
+    _files, regions, launcher = dropped_split(rows, reading_of_run(normalised_by))
+    return {"platform_files": launcher, MEMORY_REGIONS_KEY: regions} if launcher else {}
 
 
 def _ranges(numbers: Iterable[int]) -> list[list[int]]:

@@ -182,15 +182,16 @@ FINDINGS_BLOCK_FRAGMENT = (
     "what you actually observed or could not establish, and omit it entirely when you "
     "have nothing structured to add.\n"
     "```malspark-findings\n"
-    '{"artifacts": [{"kind": "imports", "label": "Suspicious imports", '
-    '"columns": ["Library", "Function"], "rows": [["KERNEL32.dll", '
-    '"VirtualAllocEx"]], "evidence_ids": ["ev_0002"]}], '
-    '"findings": [{"title": "Allocates memory in a remote process", '
+    '{"artifacts": [{"kind": "code", "label": "Code", '
+    '"columns": ["Function", "Code"], "rows": [["0x401a20", '
+    '"WriteProcessMemory(h,p,b,n,0); CreateRemoteThread(h,0,0,p,0,0,0)"]], '
+    '"evidence_ids": ["ev_0000"]}], '
+    '"findings": [{"title": "Runs code in another process", '
     '"technique_ids": ["T1055"], "confidence": 0.8, '
-    '"evidence_ids": ["ev_0002"]}], '
-    '"open_questions": [{"question": "Which process receives the injected code", '
+    '"evidence_ids": ["ev_0000"]}], '
+    '"open_questions": [{"question": "Which process receives the code", '
     '"why_open": "needs_sandbox_run", "would_answer": "a sandbox run", '
-    '"evidence_ids": ["ev_0002"]}]}\n'
+    '"evidence_ids": ["ev_0000"]}]}\n'
     "```"
 )
 

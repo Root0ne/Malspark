@@ -160,8 +160,12 @@ is assembled from what the run gathered rather than recomputed beside it:
   file, `support: unobserved` where one is an external assessment or none is
   placed. Neither is ever corroborated. Its ATT&CK row prints "published as a
   capability, not observed (3 sources: 2 artefacts of the file (…), 1
-  citation that gives no root; no sandbox observation, code listing or rule
-  match stands behind it; …)" or "published as not observed (…)", one
+  citation that gives no root; what such a citation shows is not counted; …)"
+  or "published as not observed (…)", closing with
+  "no sandbox observation, code listing or rule match stands behind it" where
+  every source was placed (one is not when the statement's root could not be
+  read, when it is cited for an absence, or when a rule entry's rows do not name
+  the technique), one
   sentence (`analysis.corroboration.support_sentence`) that the judge's
   evidence summary, the report models' published-techniques lines and the
   export carry alike; a row short of two independent sources adds "they cite
@@ -263,7 +267,12 @@ is assembled from what the run gathered rather than recomputed beside it:
   technique; the judge's technique question states "2 layers, one evidence
   root (0x1a40 in .text)" under each technique's mentions, the same layer
   count (`independent_statements`) and the same roots, read from each claim's
-  text and evidence line, as the report row. The report's
+  text and evidence line, as the report row. There each sandbox process is
+  named by its image and its side ("explorer.exe (sandbox process 104 in task
+  behavioral2, outside the sample's process tree)") where the run's listings
+  settle which process it is; one they do not settle has no side, and one that
+  several detonations list and name differently stands by its number alone; of
+  several roots, the processes among them follow the count. The report's
   corroboration words carry the count of roots inside their parentheses, and
   name the root only when there is exactly one ("one evidence root (0x1a40 in
   .text)"); the full list is in `evidence_roots` in report.json and in the run
@@ -329,8 +338,10 @@ is assembled from what the run gathered rather than recomputed beside it:
   absence: …" in the ATT&CK table's Evidence cell, the analyst report's note,
   the defence rows, the MISP and Navigator comments and
   `x_malspark_evidence_note` on the STIX edge, `absence_sources` in the API.
-  The judge's evidence summary traces the technique to its other sources and
-  names these apart in the same words; the row keeps every source. A technique whose statements cite no ledger
+  The judge's evidence summary gives each analyst's number from its answer in
+  force (the highest of separate claims, with how many there are and their
+  range; one that only an earlier wording of a claim gives says so), traces the
+  technique to its other sources and names these apart in the same words; the row keeps every source. A technique whose statements cite no ledger
   entry and that has no item — one the judge alone names, for one — says so on
   each: "no ledger entry" in a text cell or comment, `x_malspark_evidence_note`
   on the STIX edge, `[]` in the API. The entries of the rules that matched the
@@ -382,7 +393,48 @@ is assembled from what the run gathered rather than recomputed beside it:
   summary: asked about bare ids, a judge dropped a Winlogon Helper DLL id as
   "Scheduled Task/Job". Every technique name the platform writes comes from
   that table, the reference the export back-fills on an attack-pattern
-  included. The question shows what
+  included. **A technique only another process did is asked about too.** A
+  sandbox records the whole guest, so the question also puts to the judge, once
+  and whether the bundle carries it or not, each technique behind which at least
+  one sandbox process stands, every one of them a listed process outside the
+  sample's process tree (`ProcessTrees.is_foreign`), and which no code, static
+  artefact or rule that matched the file supports
+  (`foreign_techniques.foreign_techniques`). The processes are the ones the
+  analysts' statements pick out, each statement read on its own, less the
+  entries it marks `NOT IN:`; only where those place none are the rows a tool
+  tagged with the technique read. A signature's name stands for the acting
+  processes of its indicator rows in the same detonation. A process the listing
+  does not settle or does not list is not outside, and a listing that names no
+  process of the sample places nothing outside. The question states the fact:
+  which processes could be read, from the statements or from the tagged rows,
+  with their entries, that no static or code entry could be read as supporting
+  the technique under its own id, and, where a tagged row names a process of the
+  tree beside the statements', that one too, with the entry of the row. Where a
+  process of the tree acted on one of those outside it by any signature of the
+  same detonation, the fact names the signature, its entry and both processes. A
+  process of a further detonation names it ("sandbox process 104 in task t2 of
+  detonation 2"). A keep needs the entry that ties
+  the act to the sample. Such a technique is published only on the judge's
+  keep, from its bundle too: dropped, it reads as any dropped one, and where the
+  question was put and nothing was answered for it, a failed question included,
+  it reads "not answered: the judge was asked about it and gave no answer", with
+  the fact. A question never put (no process listing, a verdict that timed out,
+  a spend ceiling, `record_only`) withholds nothing. The review keeps the fact
+  (`foreign`). A row of an asserting tool that states only processes outside the
+  tree raised it (`sample_process_tree: false`) asserts no technique of the
+  sample (`technique_ids.asserts_of_the_sample`): it is no source of one in the
+  evidence summary or the corroboration record, the summary's line of a
+  technique says where a sandbox signature is not counted so, and the evidence
+  section's signature table prints its techniques with "outside the sample's process tree". A technique only
+  such rows name is asked about as a checked one, with the fact. Nor does a
+  signature of a further detonation assert one where the launch arguments an
+  agent gave supply the whole command line of every process its indicators
+  name (`launch_ordered`; a program named alone is no command line): the
+  evidence section's signature table prints its techniques with
+  "asked for by the launch arguments". An indicator that names another process,
+  or one the answer leaves out, keeps the signature as it was, and the job's
+  own detonation is never read so. The question
+  shows what
   it asks the judge to decide from — the analysts' reports as the verdict call
   sees them (`verdict_reports_text`), the verdict and the techniques the bundle
   carries, and the text of every cited evidence entry — and when the entries
@@ -459,7 +511,8 @@ is assembled from what the run gathered rather than recomputed beside it:
   cut at a word, and the cut mark stands where anything is left out; every
   network value in it is defanged. With no answer — the
   question timed out or failed, the verdict itself timed out, or no line of
-  the answer is in the form asked — nothing is withheld: each technique is what
+  the answer is in the form asked — nothing is withheld but a technique only
+  another process did, above: each other technique is what
   it would have been without the question, and a published one is marked "not
   confirmed by the judge". An enterprise-only technique on an APK run with
   both mismatches unresolved is in the matrix, with the reason, and on none of

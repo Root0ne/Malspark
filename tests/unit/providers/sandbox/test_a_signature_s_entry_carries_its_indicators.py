@@ -106,9 +106,14 @@ class TestTheLiveReport:
                 "id": "84",
                 "guest_pid": "1756",
                 "image": "powershell.exe",
-                "marked": True,
+                "sample_process_tree": True,
             },
-            "target": {"id": "86", "guest_pid": "3444", "image": "cmd.exe", "marked": True},
+            "target": {
+                "id": "86",
+                "guest_pid": "3444",
+                "image": "cmd.exe",
+                "sample_process_tree": True,
+            },
             "description": "PID 1756 wrote to memory of 3444",
         }
 
@@ -229,7 +234,7 @@ class TestTheLaunchLineage:
             "guest_pid": "3444",
             "image": "cmd.exe",
             LINEAGE_KEY: LINEAGE_SAMPLE,
-            "marked": True,
+            "sample_process_tree": True,
         }
 
     def test_a_host_whose_attribution_is_not_established_says_so(self) -> None:
@@ -244,7 +249,7 @@ class TestTheLaunchLineage:
         attribute_the_launcher(report, LAUNCHER)
         (indicator,) = _rows(report)[WPM]["indicators"]
         assert indicator["process"][LINEAGE_KEY] == LINEAGE_LAUNCHER_UNSETTLED
-        assert "marked" not in indicator["process"]
+        assert "sample_process_tree" not in indicator["process"]
         assert indicator["target"][LINEAGE_KEY] == LINEAGE_SAMPLE
 
 
@@ -281,7 +286,7 @@ class TestEveryIdIsStated:
             "id": "86",
             "guest_pid": "3444",
             "image": "cmd.exe",
-            "marked": True,
+            "sample_process_tree": True,
         }
         assert indicator["values"] == {"ioc": "a"}
 
@@ -303,7 +308,7 @@ class TestTheBounds:
                     "id": "84",
                     "guest_pid": "1756",
                     "image": "powershell.exe",
-                    "marked": True,
+                    "sample_process_tree": True,
                 },
                 "times": 40,
             }
@@ -562,6 +567,9 @@ class TestASignatureOnlyATaskReportLists:
     def test_it_is_counted_after_the_overview_s_own_and_the_rows_are_the_base_rows(self) -> None:
         document = self._document()
         answer = sandbox_signatures(document, normalised_by=TRIAGE)
+        # Where its processes stand is the one thing a row states of its indicators.
+        for row in answer["signatures"]:
+            row.pop("sample_process_tree", None)
         assert json.dumps(answer["signatures"]) == json.dumps(
             sandbox_signatures(document)["signatures"]
         )

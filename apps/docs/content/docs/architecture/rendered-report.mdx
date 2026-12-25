@@ -58,6 +58,11 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   "No sandbox observation is recorded in this report." for a stored report that
   cannot say. The numbering is fixed, so a comment can cite §7 whichever
   sections a run filled.
+* **A dumped memory region is no written file.** The evidence index lists the
+  files of a sandbox's dropped-files list under "Files written" and its memory
+  regions under "Memory regions dumped", with the process each was dumped from.
+  The payloads and dropped files list the files alone. Where the sandbox's report settles it, a row says
+  whether its process is in the sample's process tree or outside it.
 * **A degraded run's first screen is one sentence.** The header builds it from
   the stage and agent records — the failed-analyst list, each analyst's
   recorded skip reason or no-data flag, its claim count — and the sandbox's
@@ -228,26 +233,38 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   The Triage mapping carries each flow's `procid`, `pid` and AS facts into its
   tcp/udp row and states `sample_process_tree`: true when the flow's process
   is the sample or a descendant of it through `procid_parent`, false when the
-  report names another process, absent when it does not say. The sample's
-  processes are read from two facts: the processes Triage marks `orig`, and
-  the processes that run a file whose name equals the submitted name or is the
-  sample's digest with an extension — equal, never contained, so a guest's
-  `MicrosoftEdgeUpdate.exe` is not a sample submitted as `update.exe`. Each
-  fact gives a tree through `procid_parent`. Where both name processes, a
-  process in both trees is the sample's (`true`), a listed process in neither
-  is not (`false`), and one in exactly one tree is disputed: the facts
-  disagree, so its attribution is absent and the row says which fact alone
-  named it (`lineage_disputed`: `marked` or `file`, with `lineage_marked_by`
-  naming the sandbox whose mark it is, the display name its report format
-  declares; a stored row that says `orig` for `marked` is read as such, and its sentence names Triage, the one sandbox that marked one).
-  Where only one fact names
-  any process, its tree is the answer. A flow outside the tree or disputed
-  carries the image of the process that made it (`process`); the address's
-  row states those processes (`outside_processes`, `marked_only_processes`,
-  `file_only_processes`, as `<image> (procid N)` by the one key below, a
+  report lists that process outside the tree, absent when it does not say. The
+  sample's processes are read from the submitted file alone: the processes
+  that run a file whose name equals the submitted name or is the sample's
+  digest with an extension — equal, never contained, so a guest's
+  `MicrosoftEdgeUpdate.exe` is not a sample submitted as `update.exe` — and
+  every process whose `procid_parent` chain reaches one. A path in double
+  quotes on a command line is read whole, spaces and all; where a chain stops
+  at an id several listed processes carry, one of them the sample's, nothing is
+  stated of the process. The name and digest
+  the task's own report states for its target are read beside the sample's:
+  of a submitted archive the sandbox runs a member, under the member's name.
+  Where no process runs either, nothing is stated of any process. The flag
+  Triage gives a process (`orig`) is no lineage and is not read: the guest's
+  desktop processes carry it, and a submitted program's own first process
+  does not. The statement is made once, where the report is read, and each
+  process row, each process a signature's indicator names and each flow
+  carries it under the same key; a report whose reader states none (CAPE,
+  Cuckoo, a mapped report) is read by the same rule from its own process
+  list. A flow outside the tree carries the image of the process that made
+  it (`process`); the address's row states those processes
+  (`outside_processes`, as `<image> (procid N)` by the one key below, a
   stored row by its `procid`, and as `<image>` where no id is stated), and
-  the publish rule's `no:` and the IOC table's context name them with both
-  facts. Where the task's signatures record a process of the tree acting on
+  the publish rule's `no:` and the IOC table's context name them. A flow row
+  an earlier run stored as disputed between the flag and the file
+  (`lineage_disputed`) is read by the same rule: the sample's where the file
+  named its process, outside the tree where the flag alone did. A stored
+  process's `marked` is read as `sample_process_tree: true` in a detonation the
+  run's upload record says the platform started from its launcher
+  (`launch_launcher`), where the launch record gave it, and is not read in any
+  other. The API serves a report whose stored process tree states no side with
+  each process's side by the same rule, per task; a process the listing does
+  not settle carries no key, and the console says so. Where the task's signatures record a process of the tree acting on
   that outside process (an indicator with a source in the tree and that process
   as its target: a write into its memory, a thread created in it), the row
   states it (`acted_on_by`: the process and the signature's name) and the
@@ -292,15 +309,29 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   detonation's form names none, so its record is the job's own detonation's.
   A report that carries no `detonation_trees` places every record in the
   job's own, as it was written. In a launched
-  detonation the launcher is not the sample: neither the submitted file nor
-  the sandbox's mark names it, so a record of the launcher's process is
+  detonation the launcher is not the sample: the platform's launch record says
+  which process is the launcher's, so a record of the launcher's process is
   outside the sample's tree. A writer outside its task's
-  tree is outside it, one the listing does not settle (a disputed lineage, or
-  a number two listed processes answer to) is unattributed, and one named by
+  tree is outside it, one the listing does not settle (a
+  number two listed processes answer to) is unattributed, and one named by
   a number no listed process answers to is refused as so named where every
   listed process it could name (those of its task, where it states one) states
   its guest pid, never as outside a tree, and is unattributed where one of them
-  states none. A signature's ledger entry carries its indicators,
+  states none. An indicator of a signature that names a process and states such
+  a value is a record of it too (`dynamic.indicator_records`, left out where
+  there is none): the value is read by its form, never by the sandbox's words,
+  so a mutex is read only under a namespace mutexes are kept in, and the
+  process is placed in the same detonation and task. A value no other
+  record holds is refused, in the same words and with the same question to the
+  judge, where every such record names a listed process outside the sample's
+  tree; one the listing does not settle or does not hold refuses nothing, nor does one of a task whose own listing names no process of
+  the sample. The refusal adds that a signature names the value with that
+  process, which does not say that the process wrote it; so a value the code
+  passes to a call, or one a second source of the run records, is not refused
+  for it. One record of a process of the tree lifts the refusal, and
+  is never read as the statement that the tree wrote the value, since an
+  indicator is as often of a file opened as of one written. An indicator the
+  answer left out is not read. A signature's ledger entry carries its indicators,
   read where each reader declares its format states them
   (`ReportReader.signature_indicators`; a mapped format through
   `field_names`, written on the row in the neutral form,
@@ -310,7 +341,11 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   declares where a process row holds it), an id the task does not list
   stated as not listed, equal indicators listed once with their count, every
   text cut to its bound with what was cut counted and written out. The view's
-  rows are the rows an answer without indicators gives, byte for byte; only
+  rows are the rows an answer without indicators gives, with one key more,
+  `sample_process_tree`: true where a process the signature's indicators name,
+  acting or acted on, is in the sample's process tree, false where every one is
+  listed outside it, absent where they name none, or where the report does not
+  settle one of them and none is in the tree. Only
   in the room every row leaves within one budget for the whole answer
   (`SIGNATURE_ANSWER_CHARS`, never more than the model's copy of the answer
   holds whole) follow the counts per signature (`indicators_stated`), then
@@ -331,7 +366,7 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   address's flows, `made_by.more` where it reached more, each address's row
   naming its own); an address's are its flows. A value is the sample's when
   one of its records came from the sample's tree, and of another lineage
-  (outside its tree, the launcher's, not listed, or disputed) only when every
+  (outside its tree, the launcher's, or not listed) only when every
   record names a process of another lineage; a record naming none leaves the
   value as decided without one, and so does a value with no record at all.
   A view is a page only where its answer shows it holds part of the view:
@@ -383,10 +418,10 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   reading takes the words from its job's stored network entries when served,
   only where those entries hold a whole network view and decide the row as it
   is stored, its decisions as stored; otherwise it says "the publish rule
-  placed no flow to it inside the sample's process tree", and a made-by or
-  disputed row says the rule "counted its flows as made by" the processes it
-  names, with no count of flows. A disputed
-  row, like any unattributed one, is published only when the judge keeps it
+  placed no flow to it inside the sample's process tree", and a made-by row
+  says the rule "counted its flows as made by" the processes it
+  names, with no count of flows. An unattributed
+  row is published only when the judge keeps it
   after being asked once with the sandbox's fact: the verdict's own question
   names each judge indicator on such a value with the fact beside it
   (`validation.unattributed_indicator_violations`, the facts read by
@@ -473,7 +508,8 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   and a public address that sent to the peer is named with what it sent. A
   conversation with no internal end says so, and a record stored before the
   ends were named prints the peer's share as the peer's and keeps every other
-  line its writer stored. The capture entry holds the tool's answer and
+  line its writer stored. The capture entry holds the tool's answer and,
+  where the provider stated it, whose capture it is (`capture_of`), and
   nothing else. Where the pack is written with the run's reader
   (`triage_pack.pack_block`, `pack_row_heads`), its capture line adds to each
   conversation what the flow rows of the pack's own network view say of the
@@ -492,7 +528,11 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   conversation by conversation in order, each sentence without any list of
   processes, in every form; then, in order, each sentence whole
   (`stix_renderer.address_flow_words`), so a longer list never takes a
-  later conversation's words. A bounded pack is laid out at the sizes its lines have without
+  later conversation's words. The TLS names, or their count, take what room is
+  left after them. The words are read from every task's flow rows, as the
+  publish rule reads them; where the capture is one task's of several, those of
+  an address only another task's rows hold end by saying so
+  (`ledger_projection.OTHER_TASK_FLOW`). A bounded pack is laid out at the sizes its lines have without
   such words (the capture line's, the behaviour links' words on a value's
   process, said there as `process not attributed`, and on the start path):
   the entries shown, the trailer's count and every cut are that layout's at
@@ -606,7 +646,7 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   asked whole through `stated_host_values.shipped_match` by the process view,
   of the image path the row states, its name only where it states none), or
   a bare name the system ships, is never a candidate, and the sandbox's own
-  mark of the sample's processes is not read; a path the report shows written during the run
+  flag on a process is not read; a path the report shows written during the run
   (`written_during_the_run`: the collected files and the file-write
   operations, compared with the image path the row states, each part where the reader declares it fills it, and with
   no reader every part, counted only where it is not empty, read once per

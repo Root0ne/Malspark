@@ -46,7 +46,11 @@ from malspark.reporting.section_agreement import (
     passages_of,
     prompt_text,
 )
-from malspark.schemas.isr_models import is_judge_dropped, judge_dropped_reason
+from malspark.schemas.isr_models import (
+    is_judge_dropped,
+    judge_dropped_reason,
+    judge_not_answered_reason,
+)
 
 _REASON = "The loader resolves its imports by plain name at 0x4a10 [ev_0301], not by hash."
 _INJECTION = "No write into another process is shown [ev_0303]."
@@ -206,6 +210,24 @@ def test_the_block_names_published_techniques_by_id_and_name_and_lists_no_cites(
     assert block.count("dropped") == 2
     assert "(cites" not in block
     assert "- [judge.verdict] the judge's verdict: Benign, moderate confidence\n" in block
+
+
+def test_a_technique_the_judge_was_asked_about_and_did_not_answer_is_shown() -> None:
+    report = report_of()
+    assert agreement._UNANSWERED_TASK not in prompt_text(passages_of(report))
+    report.capability_matrix[0].not_published = judge_not_answered_reason("a fact [ev_0301]")
+
+    shown = {p.id: p for p in passages_of(report)}[DROPPED]
+    text = prompt_text(passages_of(report))
+
+    assert shown.label == "a technique the judge did not publish"
+    assert '"not answered: the judge was asked about it and gave no answer' in shown.text
+    assert "dropped" not in shown.text
+    assert text.count(agreement._UNANSWERED_TASK) == 1
+    row = _row(NAMING, "drop", reason="The judge gave no answer on it.")
+    assert not _refusals(report, row)
+    apply_rows({"sentences": [row]}, passages_of(report), citable=CITABLE)
+    assert NAMING not in _body(report)
 
 
 def test_no_sentence_is_picked_by_a_name_and_asked_about() -> None:

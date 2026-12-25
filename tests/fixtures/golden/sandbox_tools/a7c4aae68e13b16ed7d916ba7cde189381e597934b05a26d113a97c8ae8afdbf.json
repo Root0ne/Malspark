@@ -2164,6 +2164,7 @@
         "pids": [
           "4552"
         ],
+        "sample_process_tree": true,
         "sha256": "10c911f3b846cff1892710f7c774ab749be08411e9d5d518c7048cbabd482c7f",
         "size": 31462,
         "type": "Composite Document File V2 Document, Cannot read section info"
@@ -2178,11 +2179,13 @@
         "pids": [
           "1192"
         ],
+        "sample_process_tree": true,
         "sha256": "292dc1144bdfb7e72d9995890378c0fe211091c2edac287a7afc000eeba5ad3f",
         "size": 31462,
         "type": "Composite Document File V2 Document, Cannot read section info"
       }
     ],
+    "memory_regions": 0,
     "total": 2
   },
   "sandbox_mutexes": {
@@ -4317,7 +4320,8 @@
         "first_seen": "2026-07-25 17:53:02,923",
         "name": "winupd.exe",
         "pid": null,
-        "ppid": 1192
+        "ppid": 1192,
+        "sample_process_tree": true
       },
       {
         "call_count": 6712,
@@ -4325,7 +4329,8 @@
         "first_seen": "2026-07-25 17:53:02,970",
         "name": "ipconfig.exe",
         "pid": null,
-        "ppid": 5680
+        "ppid": 5680,
+        "sample_process_tree": true
       },
       {
         "call_count": 220,
@@ -4333,7 +4338,8 @@
         "first_seen": "2026-07-25 17:53:08,145",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 57,
@@ -4341,7 +4347,8 @@
         "first_seen": "2026-07-25 17:53:56,444",
         "name": "services.exe",
         "pid": null,
-        "ppid": 488
+        "ppid": 488,
+        "sample_process_tree": false
       },
       {
         "call_count": 4417,
@@ -4349,7 +4356,8 @@
         "first_seen": "2026-07-25 17:55:10,899",
         "name": "wpscloudsvr.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 6785,
@@ -4357,7 +4365,8 @@
         "first_seen": "2026-07-25 17:55:23,879",
         "name": "ksomisc.exe",
         "pid": null,
-        "ppid": 6608
+        "ppid": 6608,
+        "sample_process_tree": false
       },
       {
         "call_count": 101,
@@ -4365,7 +4374,8 @@
         "first_seen": "2026-07-25 17:55:37,879",
         "name": "WmiPrvSE.exe",
         "pid": null,
-        "ppid": 816
+        "ppid": 816,
+        "sample_process_tree": false
       },
       {
         "call_count": 27,
@@ -4373,7 +4383,8 @@
         "first_seen": "2026-07-25 17:55:38,418",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 482,
@@ -4381,7 +4392,8 @@
         "first_seen": "2026-07-25 17:55:39,925",
         "name": "TrustedInstaller.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 588,
@@ -4389,7 +4401,8 @@
         "first_seen": "2026-07-25 17:55:44,636",
         "name": "TiWorker.exe",
         "pid": null,
-        "ppid": 816
+        "ppid": 816,
+        "sample_process_tree": false
       },
       {
         "call_count": 756,
@@ -4398,6 +4411,7 @@
         "name": "a7c4aae68e13b16ed7d9.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       },
       {
@@ -4406,7 +4420,8 @@
         "first_seen": "2026-08-10 22:37:47,447",
         "name": "a7c4aae68e13b16ed7d9.exe",
         "pid": null,
-        "ppid": 4552
+        "ppid": 4552,
+        "sample_process_tree": true
       },
       {
         "call_count": 775,
@@ -4414,7 +4429,8 @@
         "first_seen": "2026-08-10 22:37:49,130",
         "name": "winupd.exe",
         "pid": null,
-        "ppid": 3884
+        "ppid": 3884,
+        "sample_process_tree": true
       },
       {
         "call_count": 719,
@@ -4422,7 +4438,8 @@
         "first_seen": "2026-08-10 22:37:59,074",
         "name": "winupd.exe",
         "pid": null,
-        "ppid": 1192
+        "ppid": 1192,
+        "sample_process_tree": true
       }
     ],
     "staged_by_sandbox_note": "The row marked staged_by_sandbox is the first process that runs the submitted file, started by no process that runs it, at a path the report does not show written during the run: the sandbox started the submitted file from there.",

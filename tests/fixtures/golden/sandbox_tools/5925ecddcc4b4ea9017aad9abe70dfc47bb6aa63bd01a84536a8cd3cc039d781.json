@@ -3637,7 +3637,8 @@
         "first_seen": "2026-07-25 17:52:53,621",
         "name": "wermgr.exe",
         "pid": null,
-        "ppid": 2176
+        "ppid": 2176,
+        "sample_process_tree": true
       },
       {
         "call_count": 448,
@@ -3645,7 +3646,8 @@
         "first_seen": "2026-08-10 22:20:11,266",
         "name": "5925ecddcc4b4ea9017a.exe",
         "pid": null,
-        "ppid": 2508
+        "ppid": 2508,
+        "sample_process_tree": true
       }
     ],
     "total": 2

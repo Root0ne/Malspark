@@ -36,9 +36,12 @@ from typing import TYPE_CHECKING, Any
 
 from malspark.agents.output_shortening import BOOKKEEPING_KEY, our_key_in
 from malspark.analysis import behaviour_code
+from malspark.analysis.launch_ordered import ASKED_BY_THE_LAUNCH, launch_ordered
 from malspark.analysis.pcap_summary import conversation_line, summary_text
 from malspark.analysis.stated_absence import absences_of
 from malspark.analysis.technique_ids import (
+    asserts_of_the_sample,
+    is_ordered,
     says_no_technique,
     sigma_technique_ids,
     technique_ids_in,
@@ -207,6 +210,8 @@ class _Sections:
         self._by_key: dict[str, EvidenceSection] = {}
         self._order: list[str] = []
         self._seen: dict[str, set[tuple[str, ...]]] = {}
+        # Per entry, the signatures its detonation's launch text asked for.
+        self.launch_ordered: dict[str, frozenset[str]] = {}
         # Where a merged row's index lives, per section, for the two kinds of
         # row whose identity is not the whole row: an indicator and a finding.
         self._merged: dict[str, dict[tuple[str, str], int]] = {}
@@ -1202,6 +1207,7 @@ def _sandbox_signatures(acc: _Sections, entry: LedgerEntry, data: dict[str, Any]
         # The processes the sandbox saw a hit in, likewise, once any signature
         # of the run names one.
         acc.add_column(table, SIGNATURE_PROCESSES_COLUMN)
+    asked = acc.launch_ordered.get(str(entry.id).strip().lower(), frozenset())
     for row, ids, pids in zip(rows, tagged, placed, strict=True):
         if not isinstance(row, dict):
             continue
@@ -1212,13 +1218,32 @@ def _sandbox_signatures(acc: _Sections, entry: LedgerEntry, data: dict[str, Any]
             "Name": _text(row.get("name")),
             "Severity": _text(row.get("severity")),
             "Description": _text(row.get("description")),
-            SIGNATURE_TECHNIQUES_COLUMN: ", ".join(ids) or "-",
+            SIGNATURE_TECHNIQUES_COLUMN: _signature_techniques_cell(row, ids, asked),
             # A list the answer cut says so, and how many there are.
             SIGNATURE_PROCESSES_COLUMN: f"{processes}, … ({total} in all)" if cut else processes,
         }
         # In the order the table holds its columns, which an earlier call set.
         acc.add_row(table, [cells.get(column, "-") for column in table.columns])
     acc.credit(table, entry)
+
+
+def _signature_techniques_cell(
+    row: Mapping[str, Any], ids: list[str], asked: frozenset[str]
+) -> str:
+    """The techniques a signature is tagged with, and why they are none of the sample's where so.
+
+    ``asked`` is the signatures the detonation's launch text asked for
+    (``launch_ordered``).
+    """
+    from malspark.extractors.foreign_techniques import OUTSIDE_THE_TREE
+
+    said = ", ".join(ids)
+    if not said:
+        return "-"
+    why = [] if asserts_of_the_sample(row) else [OUTSIDE_THE_TREE]
+    if is_ordered(row, asked):
+        why.append(ASKED_BY_THE_LAUNCH)
+    return f"{said} ({'; '.join(why)})" if why else said
 
 
 # The columns the sandbox signature table names a signature's techniques and
@@ -1228,28 +1253,58 @@ SIGNATURE_PROCESSES_COLUMN = "Processes"
 
 
 def _sandbox_dropped(acc: _Sections, entry: LedgerEntry, data: dict[str, Any]) -> None:
-    rows = data.get("dropped")
-    if not isinstance(rows, list) or not rows:
+    from malspark.schemas.sandbox_report import dumped_from_memory, side_words
+
+    listed = data.get("dropped")
+    if not isinstance(listed, list) or not listed:
         return
-    table = acc.get(
-        "sandbox_dropped_files",
-        "Files written",
-        "table",
-        columns=["Name", "Path", "Size", "SHA-256"],
-    )
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        acc.add_row(
-            table,
-            [
-                _text(row.get("name")),
-                _text(row.get("path")),
-                _text(row.get("size")),
-                _text(row.get("sha256")),
-            ],
+    rows = [row for row in listed if isinstance(row, dict)]
+    regions = [row for row in rows if dumped_from_memory(row, data)]
+    if len(regions) < len(listed):
+        table = acc.get(
+            "sandbox_dropped_files",
+            "Files written",
+            "table",
+            columns=["Name", "Path", "Size", "SHA-256"],
         )
-    acc.credit(table, entry)
+        files = [row for row in rows if not dumped_from_memory(row, data)]
+        if any(side_words(row) for row in files):
+            # Whose each file is, once any file of the run says so.
+            acc.add_column(table, DROPPED_PROCESS_COLUMN)
+        for row in files:
+            cells = {
+                "Name": _text(row.get("name")),
+                "Path": _text(row.get("path")),
+                "Size": _text(row.get("size")),
+                "SHA-256": _text(row.get("sha256")),
+                DROPPED_PROCESS_COLUMN: _process_and_side(row),
+            }
+            acc.add_row(table, [cells.get(column, "-") for column in table.columns])
+        acc.credit(table, entry)
+    if regions:
+        table = acc.get(
+            "sandbox_memory_regions",
+            "Memory regions dumped",
+            "table",
+            columns=["Name", "Size", "Dumped from process"],
+        )
+        for row in regions:
+            acc.add_row(
+                table, [_text(row.get("name")), _text(row.get("size")), _process_and_side(row)]
+            )
+        acc.credit(table, entry)
+
+
+# The column the table of written files names each file's process and its side under.
+DROPPED_PROCESS_COLUMN = "Process"
+
+
+def _process_and_side(row: dict[str, Any]) -> str:
+    """The process a dropped-files row names, with its side where the row states it."""
+    from malspark.schemas.sandbox_report import side_words
+
+    named, side = _text(row.get("pids")), side_words(row)
+    return (f"{named} ({side})" if side else named) or "-"
 
 
 def _sandbox_registry(acc: _Sections, entry: LedgerEntry, data: dict[str, Any]) -> None:
@@ -2382,6 +2437,7 @@ def _build_sections(
 ) -> list[EvidenceSection]:
     """:func:`build_sections`, each answer read once (``core.undeclared_tools.code_parts_read``)."""
     acc = _Sections(merges)
+    acc.launch_ordered = launch_ordered(ledger)
 
     identity = acc.get("identity", "Sample identity", "kv", columns=["Field", "Value"])
     identity.source = "routing"

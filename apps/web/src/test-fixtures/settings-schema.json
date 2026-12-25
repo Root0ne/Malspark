@@ -13304,7 +13304,7 @@
         "name": "sandbox_signatures"
        },
        {
-        "meaning": "a count of the files a sandbox saw dropped",
+        "meaning": "a count of the files and the memory regions a sandbox dumped",
         "name": "sandbox_dropped_files"
        },
        {

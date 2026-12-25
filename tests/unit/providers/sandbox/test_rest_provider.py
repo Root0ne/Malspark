@@ -471,26 +471,14 @@ def test_a_bare_token_with_no_scheme_is_also_redacted():
     assert "s3cr3t-token" not in str(exc.value)
 
 
-def test_a_triage_body_names_its_sandbox_as_the_declared_formats_do(monkeypatch):
-    """A lineage sentence names the configured format's declared sandbox, an operator's too."""
+def test_a_triage_reader_s_sandbox_is_named_as_the_declared_format_does():
+    """Published text names the configured format's declared sandbox, an operator's too."""
     from malspark.core.report_formats import ReportFormat
-    from malspark.schemas import sandbox_report
+    from malspark.providers.sandbox.readers import required_reader
 
-    seen: dict[str, object] = {}
-    reader = sandbox_report.triage_overview_to_sandbox_report
-
-    def recording(overview, **kwargs):
-        seen.update(kwargs)
-        return reader(overview, **kwargs)
-
-    monkeypatch.setattr(sandbox_report, "triage_overview_to_sandbox_report", recording)
-    cfg = _cfg()
-    cfg.sandbox.rest.report.format = "triage"
-    cfg.sandbox.report_formats = [ReportFormat(name="triage", display_name="AcmeTriage")]
-    overview = json.loads((FIX / "triage_overview.json").read_text(encoding="utf-8"))
-    provider = _provider(lambda r: httpx.Response(200, json=overview), cfg)
-    provider.fetch("260904-abcdefgh1")
-    assert seen["marked_by"] == "AcmeTriage"
+    declared = ReportFormat(name="triage", display_name="AcmeTriage")
+    assert required_reader("triage").name_for_text(declared) == "AcmeTriage"
+    assert required_reader("triage").name_for_text() == "Triage"
 
 
 # Whole addresses of another scheme, host or port, and what the client cannot read.

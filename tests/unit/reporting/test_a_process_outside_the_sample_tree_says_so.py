@@ -6,9 +6,8 @@ observation, a desktop process the sandbox listed under sihost.exe
 process stays in the export, where it stands in the tree, and carries the
 platform's ``x_malspark_sample_process_tree: false``, read by the one lineage
 rule the commands table and the host values read
-(``sandbox_report.sample_process_tree``); one the two lineage facts dispute
-carries ``x_malspark_lineage_disputed`` with the fact that alone names it, as
-the report's network rows say it. A process of the tree carries nothing new.
+(``sandbox_report.sample_process_tree``), whatever flag the sandbox gives a
+process. A process of the tree carries nothing new.
 """
 
 from __future__ import annotations
@@ -135,11 +134,10 @@ def test_a_listing_with_every_process_in_the_tree_is_exported_as_before() -> Non
     )
 
 
-def test_a_process_the_two_facts_dispute_says_which_fact_alone_names_it() -> None:
-    # A run's listing: the sandbox marks every process, the desktop's
-    # (sihost.exe, explorer.exe) among them, and the file names only the
-    # sample's own. Where both facts name processes, one only the mark names
-    # is disputed, not settled outside, as the report's network rows say it.
+def test_a_flagged_process_the_file_does_not_name_is_outside_the_tree() -> None:
+    # A stored listing in which every process carries the sandbox's flag, the
+    # desktop's (sihost.exe, explorer.exe) among them, and the file names only
+    # the sample's own: the flag is no lineage, the file decides.
     tree = [
         ProcessNode(
             pid=93,
@@ -166,9 +164,9 @@ def test_a_process_the_two_facts_dispute_says_which_fact_alone_names_it() -> Non
         (name, p.get(SAMPLE_TREE_PROPERTY), p.get(LINEAGE_DISPUTED_PROPERTY))
         for name, p in sorted(processes.items())
     ] == [
-        ("explorer.exe", None, "marked"),
+        ("explorer.exe", False, None),
         ("rundll32.exe", None, None),
-        ("sihost.exe", None, "marked"),
+        ("sihost.exe", False, None),
     ]
 
 
@@ -200,8 +198,8 @@ def _labels(tree: list[ProcessNode], file_name: str = "sample.exe") -> dict[str,
     }
 
 
-def test_a_listing_neither_fact_names_any_process_in_labels_nothing() -> None:
-    # A renamed sample the sandbox does not mark: the listing says nothing
+def test_a_listing_that_names_no_process_of_the_sample_labels_nothing() -> None:
+    # A renamed sample: the listing says nothing
     # about which process is the sample's, so no process is said not to be.
     tree = [
         ProcessNode(

@@ -191,7 +191,7 @@ PACK_RENDERERS: dict[str, str] = {
     "sandbox_processes": "a sandbox's process tree",
     "sandbox_network": "a sandbox's network activity, counted by kind",
     "sandbox_signatures": "a sandbox's signatures",
-    "sandbox_dropped_files": "a count of the files a sandbox saw dropped",
+    "sandbox_dropped_files": "a count of the files and the memory regions a sandbox dumped",
     "sandbox_channels": "the channels a sandbox reports",
     "sandbox_sections": "a sandbox report's section index",
     "sandbox_status": "the sentence saying what the run's sandbox report is",

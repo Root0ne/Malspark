@@ -149,6 +149,16 @@ class TestTheGuestsOwnTraffic:
         assert answer["not_linked"] == {"other processes": 1}
         assert any("outside the sample's tree" in s for s in bc.unread_words(answer))
 
+    def test_a_row_stored_as_disputed_is_read_by_the_file(self) -> None:
+        by_flag = _network(tcp=[{"dst": "192.0.2.7", "lineage_disputed": "marked"}])
+        answer = bc.link_behaviour_to_code(by_flag, None, _strings_of("192.0.2.7"))
+        assert answer["not_linked"] == {"other processes": 1}
+        by_file = _network(tcp=[{"dst": "192.0.2.7", "lineage_disputed": "file"}])
+        stated = _network(tcp=[{"dst": "192.0.2.7", "sample_process_tree": True}])
+        strings = _strings_of("192.0.2.7")
+        links = [bc.link_behaviour_to_code(r, None, strings)["links"] for r in (by_file, stated)]
+        assert links[0] == links[1] != []
+
     def test_a_value_the_sample_s_tree_made_is_linked_unmarked(self) -> None:
         report = _network(
             tcp=[

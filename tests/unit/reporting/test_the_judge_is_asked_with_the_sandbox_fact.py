@@ -933,16 +933,26 @@ class TestTheSampleSTreeIsItsLineage:
 
         assert sandbox_facts_for_the_judge(None, dynamic)("registry", self.KEY)
 
-    def test_a_mark_alone_names_the_tree(self) -> None:
-        processes = [self._node(10, "stage.exe", 1, marked=True), self._node(11, "x.exe", 10)]
+    def test_a_row_that_states_its_place_names_the_tree(self) -> None:
+        # A member of a submitted archive runs under a name of its own: the row
+        # states what its reader read from the whole report.
+        processes = [
+            self._node(10, "stage.exe", 1, sample_process_tree=True),
+            self._node(11, "x.exe", 10),
+        ]
 
         assert self._facts(processes, ["11"])("registry", self.KEY) == ""
 
-    def test_a_process_the_two_facts_disagree_about_is_named_with_the_dispute(self) -> None:
-        # The sandbox marks a desktop process that runs none of the sample's
-        # names; the process running the sample is not marked. The process is
-        # known, its lineage is what the report disputes: the reason says so in
-        # the network row's words for that case.
+    def test_a_flag_alone_names_no_tree(self) -> None:
+        # The sandbox's own flag is no lineage: only the submitted file names one.
+        processes = [self._node(10, "stage.exe", 1, marked=True), self._node(11, "x.exe", 10)]
+
+        assert "found no process of the sample in the process list it read" in str(
+            self._facts(processes, ["11"])("registry", self.KEY)
+        )
+
+    def test_a_flagged_desktop_process_is_outside_the_tree(self) -> None:
+        # Both are flagged; the submitted file names one of them.
         processes = [
             self._node(10, "invoice.exe", 1, marked=True),
             self._node(30, "notepad.exe", 2, marked=True),
@@ -951,11 +961,10 @@ class TestTheSampleSTreeIsItsLineage:
         said = self._facts(processes, ["30"])("registry", self.KEY)
 
         assert said == (
-            "the sandbox report says it was made by a process whose lineage the report's "
-            "two facts dispute (notepad.exe (procid 30))"
+            "the publish rule matched pid 30 to a listed process outside the sample's process tree"
         )
 
-    def test_a_disputed_writer_s_row_is_unattributed_on_its_indicator_record(self) -> None:
+    def test_a_flagged_writer_s_row_says_so_on_its_indicator_record(self) -> None:
         from types import SimpleNamespace
 
         from malspark.reporting.models import DynamicBehavior, RegistryMod
@@ -979,15 +988,12 @@ class TestTheSampleSTreeIsItsLineage:
         said = sandbox_host_kwargs(report, "registry", self.KEY)
 
         assert said["unattributed"] == (
-            "the sandbox report says it was made by a process whose lineage the report's "
-            "two facts dispute (notepad.exe (procid 30))"
+            "the publish rule matched pid 30 to a listed process outside the sample's process tree"
         )
 
-    def test_a_disputed_process_listed_by_its_path_is_named_as_a_network_row_names_it(
-        self,
-    ) -> None:
-        # One process the two facts dispute, listed by its full path: the host
-        # row and the network row name it by its image and its id alike.
+    def test_a_host_row_and_a_network_row_place_a_flagged_process_alike(self) -> None:
+        # One flagged process the submitted file does not name, listed by its
+        # full path: both rows put it outside the tree.
         from malspark.reporting.ledger_projection import traffic_makers
         from malspark.schemas.sandbox_report import _flow_attribution, _sample_process_tree
 
@@ -1006,10 +1012,9 @@ class TestTheSampleSTreeIsItsLineage:
         lineage = _sample_process_tree(task, {"target": "invoice.exe", "sha256": SHA256})
         (made,) = traffic_makers(_flow_attribution({"procid": 30}, lineage))
 
-        assert made == ("disputed", "notepad.exe (procid 30)")
+        assert made == ("outside", "notepad.exe (procid 30)")
         assert host == (
-            "the sandbox report says it was made by a process whose lineage the report's "
-            f"two facts dispute ({made[1]})"
+            "the publish rule matched pid 30 to a listed process outside the sample's process tree"
         )
 
     def test_a_pid_two_listed_processes_of_different_lineage_carry_is_unattributed(self) -> None:

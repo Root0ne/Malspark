@@ -1063,6 +1063,7 @@
         "pids": [
           "3736"
         ],
+        "sample_process_tree": true,
         "sha256": "1b41c1747999605677f2e677a66bf314ac000174e9818b43a0e4c4f1acde9952",
         "size": 1443,
         "type": "XML 1.0 document, ASCII text, with CRLF, CR line terminators"
@@ -1077,11 +1078,13 @@
         "pids": [
           "3736"
         ],
+        "sample_process_tree": true,
         "sha256": "b34dd57691d830b1c6bc2a5e2788d7641518b77d60d49134a84dc5e0276b3304",
         "size": 1440,
         "type": "XML 1.0 document, ASCII text, with CRLF, CR line terminators"
       }
     ],
+    "memory_regions": 0,
     "total": 2
   },
   "sandbox_mutexes": {
@@ -3904,7 +3907,8 @@
         "first_seen": "2026-07-25 17:52:54,375",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 271,
@@ -3912,7 +3916,8 @@
         "first_seen": "2026-07-25 17:52:57,246",
         "name": "schtasks.exe",
         "pid": null,
-        "ppid": 3736
+        "ppid": 3736,
+        "sample_process_tree": true
       },
       {
         "call_count": 268,
@@ -3920,7 +3925,8 @@
         "first_seen": "2026-07-25 17:52:57,642",
         "name": "schtasks.exe",
         "pid": null,
-        "ppid": 3736
+        "ppid": 3736,
+        "sample_process_tree": true
       },
       {
         "call_count": 3308,
@@ -3928,7 +3934,8 @@
         "first_seen": "2026-07-25 17:53:15,586",
         "name": "wermgr.exe",
         "pid": null,
-        "ppid": 956
+        "ppid": 956,
+        "sample_process_tree": false
       },
       {
         "call_count": 137,
@@ -3936,7 +3943,8 @@
         "first_seen": "2026-07-25 17:54:14,647",
         "name": "DynamicDependencyLifetimeManagerShadow.exe",
         "pid": null,
-        "ppid": 4532
+        "ppid": 4532,
+        "sample_process_tree": false
       },
       {
         "call_count": 144,
@@ -3944,7 +3952,8 @@
         "first_seen": "2026-07-25 17:54:19,407",
         "name": "DynamicDependencyLifetimeManagerShadow.exe",
         "pid": null,
-        "ppid": 6784
+        "ppid": 6784,
+        "sample_process_tree": false
       },
       {
         "call_count": 2346,
@@ -3953,6 +3962,7 @@
         "name": "d58a832f0f2ad0d394c0.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       },
       {
@@ -3961,7 +3971,8 @@
         "first_seen": "2026-08-13 19:26:39,918",
         "name": "schtasks.exe",
         "pid": null,
-        "ppid": 3736
+        "ppid": 3736,
+        "sample_process_tree": true
       }
     ],
     "staged_by_sandbox_note": "The row marked staged_by_sandbox is the first process that runs the submitted file, started by no process that runs it, at a path the report does not show written during the run: the sandbox started the submitted file from there.",

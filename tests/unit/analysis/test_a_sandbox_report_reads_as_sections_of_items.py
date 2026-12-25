@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -406,6 +407,19 @@ class TestCitations:
         )
         observed = sandbox_item_observation(reached, index)
         assert flow_voice_violations(step, ["ev_0012"], observed_item=observed) == []
+
+    @pytest.mark.parametrize(("which", "place"), [("file", True), ("marked", False)])
+    def test_an_item_stored_as_disputed_is_read_by_the_file(self, which: str, place: bool) -> None:
+        items = SimpleNamespace(
+            holds_items=True,
+            known=lambda text: True,
+            item=lambda text: {"fields": {"lineage_disputed": which}},
+        )
+        for flow in (True, None):
+            address = NetworkIP(address="192.0.2.10", source="sandbox", sample_process_tree=flow)
+            report = MalwareReport(identity=IDENTITY, network=NetworkIOCs(ips=[address]))
+            observed = sandbox_item_observation(report, items)  # type: ignore[arg-type]
+            assert observed is not None and observed("net:1") is place
 
 
 class TestRoots:

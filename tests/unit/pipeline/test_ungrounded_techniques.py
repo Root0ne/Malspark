@@ -371,8 +371,7 @@ class TestWhatTheJudgeIsTold:
 
         note = ungrounded_technique_note(findings)
 
-        assert "T1055" in note and "T1027" in note
-        assert note.startswith("technique claims citing no evidence")
+        assert note == "claims of static that cite no evidence from this run: T1055, T1027"
 
     def test_a_run_with_none_says_nothing(self) -> None:
         assert ungrounded_technique_note({}) == ""
@@ -384,9 +383,12 @@ class TestWhatTheJudgeIsTold:
 
         from malspark.pipeline import nodes
 
-        source = inspect.getsource(nodes)
+        source = " ".join(inspect.getsource(nodes).split())
 
-        assert 'ungrounded_technique_note(state.get("validation_findings"))' in source
+        assert (
+            'ungrounded_technique_note( state.get("validation_findings"), _corroboration )'
+            in source
+        )
 
 
 class TestTheEvidenceWidthComesFromTheWindow:

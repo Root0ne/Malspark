@@ -3323,6 +3323,7 @@
         "name": "e8d4ad02e8811033f3ce.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       }
     ],

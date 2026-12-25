@@ -2878,7 +2878,8 @@
         "first_seen": "2026-08-13 22:08:45,942",
         "name": "a1439e46019a544b1dd5.exe",
         "pid": null,
-        "ppid": 2508
+        "ppid": 2508,
+        "sample_process_tree": true
       }
     ],
     "total": 1

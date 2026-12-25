@@ -368,6 +368,9 @@ class TaggingSignature(BaseModel):
     id among its own that credits the technique: the technique's, a
     sub-technique's, its parent's, or one the vendored ATT&CK table says was
     revoked in favour of one of these, which ``revoked_by`` then names.
+    ``sample_process_tree`` is the side the signature's hits in that
+    detonation state (``dedupe.side_of_hits``); ``None``, and left out of a
+    dump, where they state none.
     """
 
     model_config = _STRICT_CONFIG
@@ -375,6 +378,7 @@ class TaggingSignature(BaseModel):
     name: str
     technique_id: str
     revoked_by: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    sample_process_tree: bool | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class ObservedIn(BaseModel):
@@ -416,10 +420,11 @@ class ProcessNode(BaseModel):
     ppid: int = 0
     name: str = ""
     command_line: str = ""
-    # Whether the sandbox marks the process as the sample's: one of the two
-    # lineage facts the sample's process tree is read from. Left out of the
-    # dump when not marked, as on a report stored before the field existed.
-    marked: bool = Field(default=False, exclude_if=lambda value: not value)
+    # Whether the process is in the sample's process tree, as the process view
+    # states it (``sandbox_report.SAMPLE_TREE_KEY``). ``None``, and left out of
+    # the dump, where the report does not say, as on a report stored before
+    # the field existed.
+    sample_process_tree: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     children: list[ProcessNode] = Field(default_factory=list)
     injected_into: list[int] = Field(default_factory=list)
     # The task the report lists the process in, where it holds several whose
@@ -433,6 +438,77 @@ class ProcessNode(BaseModel):
     # its path is the sandbox's, not the sample's doing. Left out of the dump
     # when not marked, as on a report stored before the field existed.
     staged_by_sandbox: bool = Field(default=False, exclude_if=lambda value: not value)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _without_the_sandbox_s_flag(cls, value: Any) -> Any:
+        """A node stored with ``marked``, read without it: it may hold the sandbox's own flag.
+
+        A report that states which of its detonations the platform launched
+        reads the ones those trees hold first (:func:`_launch_marks_read`).
+        """
+        if isinstance(value, dict) and "marked" in value:
+            return {key: held for key, held in value.items() if key != "marked"}
+        return value
+
+
+def _launch_marks_read(report: dict[str, Any]) -> dict[str, Any]:
+    """A stored report whose launched detonations' ``marked`` processes state their place.
+
+    In a detonation the platform started from a launcher of its own (an
+    upload record of the run holds the launcher's record), a process row was
+    marked by that record alone, never by the sandbox's flag: ``marked`` there
+    is ``sample_process_tree: true``, whatever name the member was given. The
+    job's own detonation's tree is ``process_tree``, a further one's its entry
+    of ``detonation_trees``. The report itself is left as it came.
+    """
+    dynamic = report.get("dynamic")
+    if not isinstance(dynamic, dict):
+        return report
+    from malspark.reporting.ledger_projection import FIRST_DETONATION
+    from malspark.reporting.platform_names import uploads_of
+
+    launched = {
+        str(upload.get("detonation") or "") or FIRST_DETONATION
+        for upload in uploads_of(report.get("run_summary"))
+        if isinstance(upload.get("launch_launcher"), dict)
+    }
+    if not launched:
+        return report
+    read = dict(dynamic)
+    if FIRST_DETONATION in launched:
+        read["process_tree"] = _marks_stated(dynamic.get("process_tree"))
+    trees = dynamic.get("detonation_trees")
+    if isinstance(trees, dict):
+        read["detonation_trees"] = {
+            name: _marks_stated(nodes) if name in launched else nodes
+            for name, nodes in trees.items()
+        }
+    return {**report, "dynamic": read}
+
+
+def _marks_stated(nodes: Any) -> Any:
+    """A stored tree's nodes, each ``marked`` one stating it is in the sample's tree."""
+    if not isinstance(nodes, list):
+        return nodes
+    out: list[Any] = []
+    # (a stored node's list, the list its reading is written to)
+    pending: list[tuple[list[Any], list[Any]]] = [(nodes, out)]
+    while pending:
+        held, into = pending.pop()
+        for node in held:
+            if not isinstance(node, dict):
+                into.append(node)
+                continue
+            node = dict(node)
+            if node.pop("marked", None) is True:
+                node.setdefault("sample_process_tree", True)
+            if isinstance(node.get("children"), list):
+                children: list[Any] = []
+                pending.append((node["children"], children))
+                node["children"] = children
+            into.append(node)
+    return out
 
 
 class RegistryMod(BaseModel):
@@ -473,7 +549,35 @@ class SandboxSignature(BaseModel):
     # first of them (``sandbox_tools.SIGNATURE_PIDS_SHOWN``);
     # 0, and left out of the dump, where ``pids`` lists them all.
     pids_total: int = Field(default=0, exclude_if=lambda value: not value)
+    # Whether the hit is of a process of the sample's tree, where its row
+    # states it (``sandbox_report.SAMPLE_TREE_KEY``). ``None``, and left out of
+    # the dump, where the row does not say.
+    sample_process_tree: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     # The detonations the hit was observed in (``ObservedIn``).
+    observed_in: list[ObservedIn] = _observed_in()
+
+
+class IndicatorRecord(BaseModel):
+    """A host value a signature's indicator states, with the process the indicator names.
+
+    What tells whose process a value is of where no other record holds it
+    (``reporting.indicator_records``): the process did something with the value,
+    and nothing here says that it wrote it. ``kind`` is read from the value's
+    form: a path, a registry path (``registry_value`` where data stood beside
+    it, ``registry`` where nothing tells a key from a value), a mutex or a
+    digest. ``process_id`` is the id the report's process list gives the
+    process, ``guest_pid`` the guest's where the report states one, ``task``
+    the task both are of.
+    """
+
+    model_config = _STRICT_CONFIG
+
+    kind: Literal["path", "registry", "registry_value", "mutex", "hash"]
+    value: str
+    process_id: str
+    guest_pid: str = Field(default="", exclude_if=lambda value: not value)
+    task: str = Field(default="", exclude_if=lambda value: not value)
+    # The detonations the indicator was observed in (``ObservedIn``).
     observed_in: list[ObservedIn] = _observed_in()
 
 
@@ -501,6 +605,12 @@ class DynamicBehavior(BaseModel):
     # covers is not counted. Empty on a report stored before it was read.
     api_capabilities: dict[str, int] = Field(default_factory=dict)
     sandbox_signatures: list[SandboxSignature] = Field(default_factory=list)
+    # The host values the signatures' indicators state, each with the process it
+    # names. Empty, and left out of the dump, where they state none and on a
+    # report stored before they were read.
+    indicator_records: list[IndicatorRecord] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
     # Sections this sandbox structurally cannot produce, by the platform's
     # section ids (``schemas.sandbox_report.SECTION_IDS``), printed as stored:
     # a report stored before the ids were normalised holds its sandbox's own
@@ -784,10 +894,11 @@ class NetworkIP(BaseModel):
     # to it, as ``<image> (procid N)``: what the publish rule names when it
     # refuses the row. Empty when the report names none.
     outside_processes: list[str] = Field(default_factory=list)
-    # The processes the two lineage facts disagree about that made flows to
-    # it, as ``<image> (procid N)``: the ones only the sandbox's own mark names
-    # as the sample's, and the ones only the submitted file's own process tree
-    # does. Their flows state no attribution, and the publish rule says why.
+    # On a row stored while the sandbox's own flag was read as a lineage: the
+    # processes that made flows to it and that the flag alone, or the
+    # submitted file's own process tree alone, named as the sample's, as
+    # ``<image> (procid N)``. The publish rule says why such a row states no
+    # attribution; a row built now fills neither list.
     marked_only_processes: list[str] = Field(default_factory=list)
     file_only_processes: list[str] = Field(default_factory=list)
     # The name the sandbox whose mark ``marked_only_processes`` are declares
@@ -2453,6 +2564,12 @@ class MalwareReport(BaseModel):
     """
 
     model_config = _PERMISSIVE_CONFIG
+
+    @model_validator(mode="before")
+    @classmethod
+    def _launched_processes_state_their_place(cls, value: Any) -> Any:
+        """A stored report's launched processes, read by the launch (:func:`_launch_marks_read`)."""
+        return _launch_marks_read(value) if isinstance(value, dict) else value
 
     schema_version: Literal["1.0"] = "1.0"
     generated_at: datetime = Field(default_factory=get_utcnow)

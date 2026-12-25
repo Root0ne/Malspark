@@ -3566,6 +3566,7 @@
         "name": "77940063fcd0f276c574.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       }
     ],

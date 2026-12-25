@@ -63,12 +63,16 @@ from tests.unit.reporting.test_an_entry_without_a_source_is_read_as_before impor
 # name, and nothing else changed. The Markdown and HTML did not change.
 # The STIX re-pinned when the indicator of the sample's similarity digests came to be described
 # by the digests its pattern holds (T-785): its description is the only change.
+# haiku4 re-pinned here and in ``HAIKU4_RENDERS`` when the note on a technique whose cited
+# sources are placed nowhere came to say what such a citation shows is not counted, and no
+# longer that no sandbox observation, code listing or rule match stands behind it: those
+# words are the only change.
 STORED_EXPORTS = {
     "run7": "3bf32fdc454f1a66",
     "run5": "4990f01c0bc073fe",
     "run4": "23b2f87656a16b6f",
     "local8": "1554981a26b527a1",
-    "haiku4": "b332b6ef11056368",
+    "haiku4": "0890c62386becfb0",
 }
 # ``(markdown, html with the nonce "fixed", normalised STIX)`` for haiku4. The
 # Markdown and HTML were re-pinned when a sample's, a tool's or a finding's text
@@ -157,7 +161,7 @@ STORED_EXPORTS = {
 # `(rule match)` (T-845), the line over an analyst's table of values, which counts its rows by
 # where the values it types as an indicator are (C15), and the methodology's sentence on where
 # the JSON report holds the text a page cut was made from (T-780); the STIX does not.
-HAIKU4_RENDERS = ("545e013bf79b3641", "f7d6e5f46c07308c", "713fdef84ebda218")
+HAIKU4_RENDERS = ("7e09b7dd048031d8", "24ae03344694694f", "3d90ed8699ee10af")
 
 _UUID = re.compile(r"--[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _STAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})")

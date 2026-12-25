@@ -12,7 +12,7 @@ agree on what fired.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from typing import Any, TypeGuard
 
 # One technique id: ``T`` and four digits, and a sub-technique's three after a
@@ -312,3 +312,53 @@ def _strings(value: Any) -> Iterable[str]:
         for item in value:
             if isinstance(item, str):
                 yield item
+
+
+# How deep in an answer a row that states whose act it is is looked for.
+_ROW_DEPTH = 6
+
+
+def asserts_of_the_sample(row: Any, ordered: Collection[str] = ()) -> bool:
+    """Whether the techniques a row of an asserting tool names are said of the sample.
+
+    A row that states only processes outside the sample's process tree raised
+    it (``sandbox_report.SAMPLE_TREE_KEY`` is ``False``) names them of another
+    process, whatever the tool. So does a signature the detonation's own launch
+    text asked for, one of ``ordered`` (``launch_ordered``, its entry's). A row
+    that states the tree's, or nothing, is read as the tool declares it.
+    """
+    from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY
+
+    if not isinstance(row, Mapping):
+        return True
+    return row.get(SAMPLE_TREE_KEY) is not False and not is_ordered(row, ordered)
+
+
+def is_ordered(row: Mapping[str, Any], ordered: Collection[str]) -> bool:
+    """Whether a signature's row is one of those the launch text asked for."""
+    if not ordered:
+        return False
+    from malspark.analysis.evidence_roots import signature_root
+
+    return bool(row.get("name")) and signature_root(row.get("name")) in ordered
+
+
+def rows_of_the_sample(data: Any, ordered: Collection[str] = (), depth: int = 0) -> Any:
+    """``data`` without its rows that assert nothing of the sample (:func:`asserts_of_the_sample`).
+
+    The object itself where it holds none. Linear in the answer.
+    """
+    if depth > _ROW_DEPTH:
+        return data
+    if isinstance(data, Mapping):
+        held = {key: rows_of_the_sample(value, ordered, depth + 1) for key, value in data.items()}
+        return held if any(held[key] is not data[key] for key in held) else data
+    if isinstance(data, list):
+        kept = [
+            rows_of_the_sample(row, ordered, depth + 1)
+            for row in data
+            if asserts_of_the_sample(row, ordered)
+        ]
+        same = len(kept) == len(data) and all(a is b for a, b in zip(kept, data, strict=True))
+        return data if same else kept
+    return data

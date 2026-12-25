@@ -70,6 +70,7 @@ from malspark.reporting.technique_evidence import (
     technique_sandbox_items,
 )
 from malspark.schemas.judgement import SEVERITY_RATINGS
+from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY, side_words
 from malspark.tools.strings import URL_MAY_END_EARLIER
 
 if TYPE_CHECKING:
@@ -805,6 +806,14 @@ class _RegistryWrite:
     run: bool = False
 
 
+def _written_words(op: Mapping[str, Any]) -> str:
+    """Who wrote a file, as its row states it; where the row does not say, only that it was."""
+    if op.get(SAMPLE_TREE_KEY) is True:
+        return "written by the sample"
+    side = side_words(op)
+    return f"written by a process {side}" if side else "written during the run"
+
+
 def build_consolidated_iocs(
     report: MalwareReport, *, word: Callable[[str], str] = str
 ) -> list[ConsolidatedIOC]:
@@ -947,6 +956,7 @@ def _build_consolidated_iocs(
         kind_as_recorded,
         listed_value_sightings,
         mentioned_kwargs,
+        only_indicators_kwargs,
         path_names_a_file,
         publishes,
         query_answers,
@@ -1039,20 +1049,29 @@ def _build_consolidated_iocs(
         added[key] = rows[-1]
 
     def _from_strings(kind: str, value: str) -> str:
-        return publish_answer(
+        # A value the judge's indicator names is the judge's, whichever
+        # row holds it: the sweep did not bring it alone.
+        judge_s = indicator_fingerprint(kind, value) in judged
+        answer = publish_answer(
             kind,
             value,
             "strings",
             report=report,
             corroborating=corroborating,
-            # A value the judge's indicator names is the judge's, whichever
-            # row holds it: the sweep did not bring it alone.
-            judge_s_value=indicator_fingerprint(kind, value) in judged,
+            judge_s_value=judge_s,
             **{
                 **emulation_kwargs(report, kind, value, emulated),
                 **mentioned_kwargs(report, kind, value, corroborating),
             },
         )
+        if not judge_s and not publishes(answer):
+            return answer
+        # A value signatures' indicators alone hold, each of another process, and
+        # no second source records is asked as the export asks the judge's.
+        whose = only_indicators_kwargs(report, kind, value)
+        if not whose:
+            return answer
+        return publish_answer(kind, value, "sandbox", report=report, **whose)
 
     # The sample's own identity, established by the router, each digest asked
     # the rule by its class (``identity_rows``): its own bytes' digests are
@@ -1150,7 +1169,7 @@ def _build_consolidated_iocs(
                 "path",
                 written_path,
                 "sandbox",
-                "written by the sample",
+                _written_words(op),
                 published=_sandbox_host("path", written_path),
             )
     for s in strings:

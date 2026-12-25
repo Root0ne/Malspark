@@ -456,8 +456,11 @@ def launch_words(record: Any, *, reads: bool = False) -> str:
     honoured, :data:`SUBMITTED_WITHOUT_ARGUMENTS` where it does not, and
     "launched without arguments" where none were asked. ``reads``: the
     detonation has reads holding its exact text, so an escaped launch text
-    carries the pack's hint.
+    carries the pack's hint. A launch a generated launcher carried says which
+    tasks ran the sample with the arguments, where the report settles it, and
+    the names the platform gave (``launch_facts.launch_note``).
     """
+    from malspark.analysis.launch_facts import launch_facts, launch_note
     from malspark.pipeline.triage_pack import LAUNCH_SHOWN_ESCAPED
     from malspark.reporting.detonation_marks import launch_text
 
@@ -470,7 +473,7 @@ def launch_words(record: Any, *, reads: bool = False) -> str:
     hint = (
         f" {LAUNCH_SHOWN_ESCAPED.format(name=record.name)}" if reads and shown != arguments else ""
     )
-    return f"launched with `{shown}`{hint}"
+    return f"launched with `{shown}`{hint}{launch_note(launch_facts(record))}"
 
 
 def asked_launch_words(record: Any, *, reads: bool, submitted: bool = True) -> str:

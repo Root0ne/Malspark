@@ -1060,6 +1060,23 @@ is a pair rather than a string — `MiniDumpWriteDump` is in a crash reporter
 and `lsass.exe` is in every process lister, and only the two together are
 credential dumping.
 
+A `several_of` group fires when two different strings of it are in the file.
+That is for names an ordinary program carries one of, and it is the measure the
+API catalogue holds a technique to: `SetThreadContext` alone is in a language
+runtime, and `process_injection_apis` asks for two of the catalogue's names
+before it says T1055. `process_hollowing` leaves `WriteProcessMemory` out of the
+catalogue's set, because a debugger writes both memory and a thread's context.
+Where one name alone is worth telling, a note tells it (`process_memory_apis`,
+`script_host_names`, `environment_names`, `words_of_an_attack`). A rule whose
+`several_of` has a string that is part of another of them, ignoring case, is
+malformed, since one name in the file would count as two: like any malformed
+rule it is skipped with a warning in the log, and the file's other rules are
+kept.
+
+`word_end: true` asks that no letter or digit follows a string of the rule, as
+ASCII and as UTF-16LE: `.locked` is found in `report.locked`, not in
+`lockedInt`. Every string of such a rule has to end in a letter or a digit.
+
 A rule that cannot be made that specific is written as a note: it omits
 `technique_id`, and a rule with no technique may not carry a `confidence`
 either. It fires, it says in its description what is in the file, and it
@@ -1833,7 +1850,8 @@ does not lower a model's reasoning effort to make an answer fit.
 
 **What the judge and the pack are shown.** The judge's verdict prompt and its
 technique question show every analyst's report, the evidence summary (every
-technique and every source), the negotiation history and each remembered
+technique and every source, each analyst with the number its answer in force
+gives), the negotiation history and each remembered
 case's summary whole when the judge's window, less its output cap, holds them.
 When it does not, the largest parts are shortened first to one shared width,
 each ending in `…`, the prompt says which parts and to what width, and the run
@@ -2928,7 +2946,8 @@ the analysts' validation turn, with the questions it carries (the callees not
 read, the decompiled routines no claim describes, the exit branches) and the
 question about what a kept retry left out of the first answer; the judge's
 verdict retry; in the judge's technique question, the describe check's
-questions and the check's text on a claimed technique; and the correction turn
+questions, the question about a technique only processes outside the sample's
+tree did, and the text of either on a claimed technique; and the correction turn
 of the composer, the narrative, the question round and the section agreement.
 What continues: the rest of the judge's technique question (a technique an
 analyst claimed that the bundle does not carry, one named only on a finding,
@@ -4216,7 +4235,7 @@ it:
 | key | meaning |
 | :-- | :-- |
 | `kind` | what kind of fact the answer is (required) |
-| `asserts_techniques` | the tool's technique id is a statement about this sample (a rule that matched it); needs `techniques` |
+| `asserts_techniques` | the tool's technique id is a statement about this sample (a rule that matched it); needs `techniques`. A row that carries `sample_process_tree: false` (only processes outside the sample's process tree raised it) asserts none |
 | `source` | the name a corroboration row gives an asserting tool (`capa`, `yara`, `sigma` …) |
 | `long_running` | the tool's work grows with the sample and has no wall clock of its own |
 | `timeout_seconds` | the budget the tool itself keeps, where it has one |

@@ -637,8 +637,6 @@ class TriageReportReader(ReportReader):
             source_format=self.id,
             task_reports=context.get("task_reports"),
             task_id=task_id,
-            # A disputed lineage row names its sandbox as the matched format declares it.
-            marked_by=self.name_for_text(fmt) if fmt is not None else "",
         )
         self._mark_unread(report, list(context.get("unread") or ()))
         return self._scaled(report, fmt)
@@ -680,6 +678,7 @@ class TriageReportReader(ReportReader):
                 signature_indicators=self.signature_indicators,
                 dropped_writer_fields=self.DROPPED_WRITER_FIELDS,
                 dropped_guest_pid_fields=self.DROPPED_GUEST_PID_FIELDS,
+                dropped_region_marks=self.DROPPED_REGION_MARKS,
                 dropped_size_fields=self.DROPPED_SIZE_FIELDS,
             )
         # A task report's dumped file names its guest path under ``path``.
@@ -689,6 +688,7 @@ class TriageReportReader(ReportReader):
             dropped_size_fields=self.DROPPED_SIZE_FIELDS,
             dropped_writer_fields=self.DROPPED_WRITER_FIELDS,
             dropped_guest_pid_fields=self.DROPPED_GUEST_PID_FIELDS,
+            dropped_region_marks=self.DROPPED_REGION_MARKS,
             signature_indicators=self.signature_indicators,
         )
 
@@ -699,6 +699,9 @@ class TriageReportReader(ReportReader):
     # A written file's row states its size under ``size``, a dumped region's
     # its length under ``length``.
     DROPPED_SIZE_FIELDS = ("size", "length")
+    # The list holds the files and the memory regions the sandbox dumped; a
+    # region's row says so, and its process is the one whose memory it was.
+    DROPPED_REGION_MARKS = (("kind", "region"),)
 
     # What a behavioural task's row in the overview, and its task report's
     # ``task`` block, say of the machine the task ran in: ``resource`` is the

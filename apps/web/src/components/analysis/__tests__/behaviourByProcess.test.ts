@@ -81,6 +81,34 @@ describe("the Behaviour tab's signatures", () => {
     expect(mount.querySelector('[aria-label="Sandbox signatures"] h4')).toBeNull();
   });
 
+  it("says a signature was raised outside the sample's process tree where, and only where, its row states it", () => {
+    const said = "raised outside the sample's process tree";
+    const tagged = (side?: boolean, techniqueIds = ["T1490"]): SandboxSignature => ({
+      ...sig("Example change", 8),
+      technique_ids: techniqueIds,
+      ...(side === undefined ? {} : { sample_process_tree: side }),
+    });
+    render([tagged(false)]);
+    expect(mount.textContent).toContain(said);
+    for (const other of [tagged(true), tagged(), tagged(false, [])]) {
+      render([other]);
+      expect(mount.textContent).toContain("Example change");
+      expect(mount.textContent).not.toContain(said);
+    }
+  });
+
+  it("lists a signature once whose hits in two detonations state different sides", () => {
+    const hit = { ...sig("Example change", 8), technique_ids: ["T1490"] };
+    render([
+      { ...hit, sample_process_tree: false },
+      { ...hit, sample_process_tree: true, observed_in: [{ detonation: "d2", launched_with: "--example on" }] },
+    ]);
+    expect(mount.querySelectorAll('[aria-label="Sandbox signatures"] li')).toHaveLength(1);
+    expect(mount.textContent).toContain("1 signature");
+    expect(mount.textContent).toContain("detonation 2");
+    expect(mount.textContent).not.toContain("raised outside");
+  });
+
   it("lists by severity by default, and per process on asking, the severities one level down", () => {
     render([
       sig("inject", 8, ["2100"]),

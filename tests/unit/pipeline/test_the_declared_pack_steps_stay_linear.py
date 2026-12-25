@@ -106,6 +106,6 @@ class TestTenTimesTheInput:
         assert render_pack(
             [_matcher(3).model_copy(update={"pack_step": {"v": 1, "id": "m"}})], 0
         ) == (
-            "[ev_0001] match: 3 capabilities (rule 0 @ 0x1000, rule 1 @ 0x1010, rule 2 @ "
-            "0x1020); each rule @ the offsets from the image base where it matched"
+            "[ev_0001] match: 3 capabilities over 3 functions (rule 0 @ 0x1000, rule 1 @ 0x1010, "
+            "rule 2 @ 0x1020); each rule @ the offsets from the image base where it matched"
         )

@@ -52,17 +52,25 @@ from malspark.schemas.sandbox_report import (
     LINEAGE_KEY,
     LINEAGE_LAUNCHER,
     LINEAGE_LAUNCHER_UNSETTLED,
-    LINEAGE_MARKED_STORED,
     LINEAGE_REASON_KEY,
     LINEAGE_SAMPLE,
+    MEMORY_DUMP,
+    MEMORY_REGIONS_KEY,
     PROCESS_TASK_KEY,
+    SAMPLE_TREE_KEY,
     STAGED_KEY,
     STAGED_NOTE_KEY,
+    ProcessTrees,
     dropped_size,
+    dropped_split,
+    is_memory_region,
     process_lineage,
     reading_of_run,
+    sample_process_trees,
+    side_of_processes,
     staged_note,
     started_by_the_sandbox,
+    tree_statements,
     written_during_the_run,
 )
 from malspark.schemas.signature_indicators import (
@@ -386,16 +394,19 @@ def sandbox_processes(
         report, "processes", normalised_by=normalised_by
     ):
         return _absent("processes")
-    # In a report a generated launcher's run produced, the sandbox's own
-    # "this is the sample" mark points at the picked script or a wrapper,
-    # never at the sample: it is set aside, and only the launch lineage says.
-    launched = _launcher_attributed(report, processes)
     # Every process's row; the place the sandbox started the submitted file
     # from is read from the report's own processes (each row read the one way
     # the document reads a process row, never the rows printed here), over
     # the whole listing whichever page is asked for, and the row of the same
-    # process marked.
-    built = [_process_row(proc, launched) if isinstance(proc, dict) else None for proc in processes]
+    # process marked. Whose each process is, the rows' statement says
+    # (:func:`_tree_statements`), never a flag of the sandbox's own.
+    stated = _tree_statements(report, processes)
+    indicators = getattr(_reading(normalised_by), "signature_indicators", None)
+    guest_fields = indicators.guest_pid if indicators is not None else ()
+    built = [
+        _process_row(proc, in_tree, guest_fields) if isinstance(proc, dict) else None
+        for proc, in_tree in zip(processes, stated, strict=True)
+    ]
     marked = started_positions(report, normalised_by)
     staged = {id(row) for position, row in enumerate(built) if position in marked}
     page, meta = _page(built, offset, limit)
@@ -489,8 +500,21 @@ def _not_a_list(value: Any) -> bool:
     return value is not None and not isinstance(value, list)
 
 
-def _process_row(proc: dict[str, Any], launched: bool) -> dict[str, Any]:
-    """One process's row of the view; ``launched``: a generated launcher's run."""
+def _guest_pid_at(proc: dict[str, Any], paths: Sequence[str]) -> str | None:
+    """The guest's pid a process row states at the first of ``paths`` that holds one."""
+    from malspark.schemas.signature_indicators import held_at
+
+    return next((pid for path in paths if (pid := pid_of(held_at(proc, path)))), None)
+
+
+def _process_row(
+    proc: dict[str, Any], in_tree: bool | None, guest_fields: Sequence[str] = ()
+) -> dict[str, Any]:
+    """One process's row of the view; ``in_tree``: where the report places it, where it says.
+
+    ``guest_fields``: where the reader declares a process row holds the
+    guest's pid (``IndicatorFields.guest_pid``).
+    """
     row = {
         "pid": proc.get("pid"),
         "ppid": proc.get("ppid") or proc.get("parent_id"),
@@ -499,15 +523,18 @@ def _process_row(proc: dict[str, Any], launched: bool) -> dict[str, Any]:
         "first_seen": proc.get("first_seen"),
         "call_count": len(_calls_of(proc)),
     }
+    # The guest's own number for the process, where it is another than the
+    # report's id: a row of the dropped-files list can name its process (a
+    # file's writer, a memory region's own) by that number alone.
+    guest = _guest_pid_at(proc, guest_fields)
+    if guest and guest != pid_of(row["pid"]):
+        row["guest_pid"] = guest
     if _not_a_list(proc.get("calls")):
         # No count: a zero would say the process made none.
         del row["call_count"]
         row["absent"] = ["calls"]
-    # The sandbox's own mark that the process is the sample's, where the
-    # record carries one: one of the two lineage facts. Where the run
-    # submitted a generated launcher, the lineage the launch record gives
-    # (``sandbox_report.attribute_the_launcher``) is stated and decides it: a
-    # launcher's process is never the sample's.
+    # Where the run submitted a generated launcher, the lineage the launch
+    # record gives (``sandbox_report.attribute_the_launcher``).
     lineage = _launch_lineage(proc)
     if lineage:
         row[LINEAGE_KEY] = lineage
@@ -516,17 +543,46 @@ def _process_row(proc: dict[str, Any], launched: bool) -> dict[str, Any]:
     task = _task_of(proc)
     if task:
         row["task"] = task
-    if _is_marked(proc, launched):
-        row["marked"] = True
+    # Whether the process is in the sample's process tree, left out where the
+    # report does not say.
+    if in_tree is not None:
+        row[SAMPLE_TREE_KEY] = in_tree
     return row
 
 
-def _is_marked(proc: dict[str, Any], launched: bool) -> bool:
-    """Whether a process is marked as the sample's: by the launch lineage, else by the sandbox."""
-    lineage = _launch_lineage(proc)
-    return lineage == LINEAGE_SAMPLE or (
-        not launched and not lineage and _marked_as_the_sample(proc)
-    )
+def _tree_statements(report: dict[str, Any], processes: list[Any]) -> list[bool | None]:
+    """Whether each listed process is in the sample's process tree; ``None`` where not said.
+
+    What the rows state (``SAMPLE_TREE_KEY``, on a row's ``extra``) where the
+    report's reader or the launch record's reading stated it; the launch
+    lineage alone in a document kept before the rows stated it. In any other
+    report the same rule is read from the listing itself, each task on its
+    own (``sandbox_report.tree_statements``), by the name and digest the
+    target states. A generated launcher's run whose rows state no lineage says
+    nothing: which process is the launcher's is not known.
+    """
+    rows = [proc if isinstance(proc, dict) else {} for proc in processes]
+    extras = [row["extra"] if isinstance(row.get("extra"), dict) else {} for row in rows]
+    held = [extra.get(SAMPLE_TREE_KEY) for extra in extras]
+    launched = _launcher_attributed(report, processes)
+    if launched and not any(_launch_lineage(row) for row in rows):
+        return [None] * len(rows)
+    if any(isinstance(one, bool) for one in held):
+        return [one if isinstance(one, bool) else None for one in held]
+    if launched:
+        said = {LINEAGE_SAMPLE: True, LINEAGE_LAUNCHER: False}
+        return [said.get(_launch_lineage(row)) for row in rows]
+    by_task: dict[str, list[int]] = {}
+    lineage = process_lineage(processes)
+    for position, node in enumerate(lineage):
+        if node:
+            by_task.setdefault(node["task"], []).append(position)
+    out: list[bool | None] = [None] * len(processes)
+    for positions in by_task.values():
+        placed = tree_statements([lineage[at] for at in positions], *_submitted(report))
+        for at, in_tree in zip(positions, placed, strict=True):
+            out[at] = in_tree
+    return out
 
 
 def _task_of(proc: dict[str, Any]) -> str:
@@ -562,14 +618,6 @@ def _launch_lineage(proc: dict[str, Any]) -> str:
         str(value)
         if value in (LINEAGE_LAUNCHER, LINEAGE_LAUNCHER_UNSETTLED, LINEAGE_SAMPLE)
         else ""
-    )
-
-
-def _marked_as_the_sample(proc: dict[str, Any]) -> bool:
-    """Whether a process record carries the sandbox's mark that it is the sample's."""
-    extra = proc.get("extra")
-    return proc.get(LINEAGE_MARKED_STORED) is True or (
-        isinstance(extra, dict) and extra.get(LINEAGE_MARKED_STORED) is True
     )
 
 
@@ -748,10 +796,11 @@ class SignatureIndicators:
     in its task. Every process an indicator names is resolved to the process
     row of the same report and task, with the facts the process view states
     for it (its image, the guest's pid where the reader declares where a row
-    holds it, its launch lineage or the sandbox's mark); an id the task does
-    not list is stated as not listed, and one listed more than once is stated
-    as such, never dropped. Equal indicators of one task are listed once with
-    their count (``times``). A name's indicators are in one order: those
+    holds it, its launch lineage, whether it is in the sample's process tree);
+    an id the task does not list is stated as not listed, and one listed more
+    than once is stated as such, never dropped. Equal indicators of one task
+    are listed once with their count (``times``). A name's indicators are in
+    one order: those
     naming a process pairing (the acting and the target process) first, then
     those naming one process, then the rest, each group in the report's
     order. Every text is the report's and is written out
@@ -773,7 +822,10 @@ class SignatureIndicators:
         self._names: list[str] = []
         self._task_only: list[str] = []
         self._resolved: dict[str, tuple[list[dict[str, Any]], list[int]]] = {}
-        self._launched = False
+        # What the report states of each process row's place, by the row.
+        self._in_tree: dict[int, bool | None] = {}
+        # What each signature's name states of its processes, read once.
+        self._named_in_tree: dict[str, bool | None] = {}
         if self.fields is None or not isinstance(report, dict):
             self.fields = None
             return
@@ -794,7 +846,10 @@ class SignatureIndicators:
             if key is not None:
                 self._rows.setdefault(key, []).append(proc)
         self._listing = {key.task for key in self._rows}
-        self._launched = _launcher_attributed(report, processes)
+        self._in_tree = {
+            id(proc): in_tree
+            for proc, in_tree in zip(processes, _tree_statements(report, processes), strict=True)
+        }
         fields = self.fields
         named: dict[str, None] = {}
         signatures = place(report, "signatures")
@@ -876,18 +931,14 @@ class SignatureIndicators:
         lineage = _launch_lineage(proc)
         if lineage:
             out[LINEAGE_KEY] = lineage
-        if lineage == LINEAGE_SAMPLE or (
-            not self._launched and not lineage and _marked_as_the_sample(proc)
-        ):
-            out["marked"] = True
+        in_tree = self._in_tree.get(id(proc))
+        if in_tree is not None:
+            out[SAMPLE_TREE_KEY] = in_tree
         return out
 
     def _guest_pid(self, proc: dict[str, Any]) -> str | None:
         """The guest's pid a process row states, where the reader declares where; else ``None``."""
-        from malspark.schemas.signature_indicators import held_at
-
-        paths = self.fields.guest_pid if self.fields is not None else ()
-        return next((pid for path in paths if (pid := pid_of(held_at(proc, path)))), None)
+        return _guest_pid_at(proc, self.fields.guest_pid if self.fields is not None else ())
 
     def process_ids_of_guest(self, pid: str) -> list[str]:
         """The report's process ids of the processes whose guest's pid is ``pid``."""
@@ -1002,6 +1053,28 @@ class SignatureIndicators:
             for key in (PROCESS, TARGET)
             if isinstance(one.get(key), dict)
         }
+
+    def in_tree(self, name: str) -> bool | None:
+        """Whether a process ``name``'s indicators name is in the sample's process tree.
+
+        ``True`` where one of them, acting or acted on, is; ``False`` where
+        every one is listed outside it; ``None`` where they name none, or
+        where the report does not settle one of them and none is in the tree.
+        Read once per name.
+        """
+        if name in self._named_in_tree:
+            return self._named_in_tree[name]
+        from malspark.schemas.signature_indicators import PROCESS, TARGET
+
+        places = {
+            one[key].get(SAMPLE_TREE_KEY)
+            for one in self.resolved(name)[0]
+            for key in (PROCESS, TARGET)
+            if isinstance(one.get(key), dict)
+        }
+        said = True if True in places else False if places == {False} else None
+        self._named_in_tree[name] = said
+        return said
 
     def holds_text(self, name: str, needle: str) -> bool:
         """Whether one of ``name``'s indicators, as the entry states it, holds ``needle``."""
@@ -1220,7 +1293,9 @@ def sandbox_signatures(
     room the rows leave within ``room`` characters for the whole answer
     (``SIGNATURE_ANSWER_CHARS`` unless the caller holds a smaller one), and
     only there (:func:`_with_indicators`): the rows are the rows an answer
-    without indicators gives, so no row is left out for them. A call naming a
+    without indicators gives, so no row is left out for them. A row states
+    itself only whether a process its indicators name is in the sample's
+    process tree (:meth:`SignatureIndicators.in_tree`). A call naming a
     ``signature``, a ``process`` id or a text it ``contains`` answers the
     matching indicators instead, one page from ``offset``
     (:func:`_indicator_page`).
@@ -1276,10 +1351,15 @@ def sandbox_signatures(
                     row["pids_total"] = len(pids)
                     pids = pids[:SIGNATURE_PIDS_SHOWN]
                 row["pids"] = pids
-            # The row is the row it always was: what the hit's indicators say
-            # follows every row, where the room allows (:func:`_with_indicators`).
+            # Whether the hit is of the sample's processes, by those its
+            # indicators name, on the row whether or not the room holds them.
+            # What else they say follows every row, where the room allows
+            # (:func:`_with_indicators`).
             if indicators is not None and indicators.stated(_signature_name(sig)):
                 named[_signature_name(sig)] = None
+                in_tree = indicators.in_tree(_signature_name(sig))
+                if in_tree is not None:
+                    row[SAMPLE_TREE_KEY] = in_tree
             rows.append(row)
     answer: dict[str, Any] = {
         "signatures": rows,
@@ -1303,7 +1383,13 @@ def sandbox_dropped_files(
     *,
     normalised_by: Sequence[str] | None = None,
 ) -> dict[str, Any]:
-    """Files the sample wrote, with the hashes the sandbox computed for them."""
+    """The files and memory regions the sandbox dumped while the sample ran, by any process.
+
+    Not the sample's files alone: each row names its process, and says whether
+    that process is in the sample's process tree where the report settles it.
+    A file's process is its writer; a memory region's row says it is a memory
+    dump, and its process is the one whose memory was dumped.
+    """
     if report is None or _no_sandbox_ran(report):
         return _no_report(report)
     dropped = place(report, "dropped_files")
@@ -1340,6 +1426,7 @@ def sandbox_dropped_files(
 
     page, meta = _page(dropped, offset, limit)
     if page:
+        trees = _trees_of(report, reading)
         for entry in page:
             if not isinstance(entry, dict):
                 continue
@@ -1350,13 +1437,15 @@ def sandbox_dropped_files(
                 "sha256": entry.get("sha256"),
                 "type": entry.get("type"),
             }
-            # What the row says the file is and where it came from, where it says.
+            # The sandbox's own labels for the row, where it gives them.
             for key in _DROPPED_FACT_KEYS:
                 if entry.get(key) not in (None, ""):
                     row[key] = entry[key]
-            # The processes the sandbox says wrote the file, where it says:
-            # which tree wrote it is what makes the file the sample's.
+            row.update(_memory_dump(entry, reading))
+            # The processes the sandbox names for the row, where it does, and
+            # their side: which tree wrote a file is what makes it the sample's.
             row.update(_writer(entry, reading))
+            row.update(_side(row, entry, trees))
             if entry.get(LINEAGE_KEY):
                 row[LINEAGE_KEY] = entry[LINEAGE_KEY]
                 if entry.get(LINEAGE_REASON_KEY):
@@ -1369,10 +1458,12 @@ def sandbox_dropped_files(
     answer: dict[str, Any] = {
         "dropped": rows,
         "total": len(dropped),
+        **_regions_counted(dropped, reading),
         **_rows_not_read(report, "dropped_files"),
         **meta,
     }
     if platform:
+        answer["platform_files_total"] = len(platform)
         answer["platform_files"] = [
             {
                 "name": entry.get("name") or entry.get("filepath") or "",
@@ -1380,6 +1471,7 @@ def sandbox_dropped_files(
                 "sha256": entry.get("sha256"),
                 LINEAGE_KEY: entry.get(LINEAGE_KEY),
                 LINEAGE_REASON_KEY: entry.get(LINEAGE_REASON_KEY) or "",
+                **_memory_dump(entry, reading),
                 # The process that wrote it, where the sandbox names one: a
                 # file the launcher's process wrote is listed with its writer.
                 **_writer(entry, reading),
@@ -1389,13 +1481,65 @@ def sandbox_dropped_files(
     return answer
 
 
-# What a dropped file's row states it is (a written file, a dumped region) and
-# where it came from, kept as the row states it.
+# The labels a sandbox puts on a dropped file's row, kept as the row states
+# them; what a label means is the sandbox's to say, and is not read here.
 _DROPPED_FACT_KEYS = ("kind", "origin")
 
 
+def _memory_dump(entry: dict[str, Any], reading: Any) -> dict[str, Any]:
+    """What a row that is a dumped memory region states of itself; ``{}`` for a file's."""
+    return {"operation": MEMORY_DUMP} if is_memory_region(entry, reading) else {}
+
+
+def _regions_counted(dropped: list[Any], reading: Any) -> dict[str, int]:
+    """How many of the whole list's rows are memory regions, 0 included.
+
+    Stated in every answer: a reader of one that does knows a row without
+    ``operation`` for a file (``sandbox_report.dumped_from_memory``).
+    """
+    _files, regions, _launcher = dropped_split(dropped, reading)
+    return {MEMORY_REGIONS_KEY: regions}
+
+
+def _trees_of(report: dict[str, Any], reading: Any) -> ProcessTrees:
+    """The sample's process tree in each task of the report's process list.
+
+    Each process stands where the process view states it
+    (:func:`_tree_statements`), so one list says one thing of a process.
+    """
+    held = place(report, "processes")
+    processes = held if isinstance(held, list) else []
+    fields = getattr(reading, "signature_indicators", None)
+    paths = fields.guest_pid if fields is not None else ()
+    rows = zip(
+        processes,
+        process_lineage(processes),
+        _tree_statements(report, processes),
+        strict=True,
+    )
+    nodes = [
+        {**node, SAMPLE_TREE_KEY: in_tree, "guest_pid": _guest_pid_at(proc, paths) or ""}
+        for proc, node, in_tree in rows
+        if isinstance(proc, dict)
+    ]
+    return sample_process_trees(nodes)
+
+
+def _side(row: dict[str, Any], entry: dict[str, Any], trees: ProcessTrees) -> dict[str, bool]:
+    """Whether the row's process is in the sample's tree; ``{}`` where that is not settled.
+
+    A row the launch record leaves unsettled is not placed by the listing.
+    """
+    if not row.get("pids") or entry.get(LINEAGE_KEY):
+        return {}
+    side = side_of_processes(trees, row["pids"], row.get("task") or "")
+    return {} if side is None else {SAMPLE_TREE_KEY: side}
+
+
 def _writer(entry: dict[str, Any], reading: Any) -> dict[str, Any]:
-    """The process a dropped-file record names as its writer: ``pids``, ``task``, ``guest_pid``.
+    """The process a dropped-file record names: ``pids``, ``task``, ``guest_pid``.
+
+    A file's writer; for a memory region, the process whose memory was dumped.
 
     The writer's ids are read from every field the job's reader declares
     holds one, else the generic fields
@@ -1578,7 +1722,7 @@ def sandbox_registry_ops(
     *,
     normalised_by: Sequence[str] | None = None,
 ) -> dict[str, Any]:
-    """Registry keys the sample touched, with the operation and the value written.
+    """Registry keys the recorded processes touched, with the operation and the value written.
 
     Two sources, because sandboxes fill them unevenly: the behaviour summary's
     key list, which says a key was touched and nothing else, and the registry
@@ -2001,7 +2145,7 @@ def sandbox_mutexes(
     *,
     normalised_by: Sequence[str] | None = None,
 ) -> dict[str, Any]:
-    """The named mutexes the sample created or opened.
+    """The named mutexes the recorded processes created or opened.
 
     A mutex name is often the one durable string a family carries across
     builds, which is why it gets a tool of its own rather than a filter over
@@ -2328,6 +2472,8 @@ def sandbox_tools(container: Any, agent: str | None = None) -> list[BaseTool]:
         """List the processes the sandbox observed, with their command lines.
 
         A row marked ``staged_by_sandbox`` is where the sandbox started the submitted file from.
+        ``sample_process_tree``: true in the sample's process tree, false
+        outside it, left out where the report does not say.
 
         ``offset`` and ``limit`` ask for one page (0 = every row); a page that
         stops short names the next offset.
@@ -2354,7 +2500,10 @@ def sandbox_tools(container: Any, agent: str | None = None) -> list[BaseTool]:
 
         ``offset`` and ``limit`` ask for one page (0 = every row); a page that
         stops short names the next offset. A signature's indicators say which
-        process did what to which. Where the answer has room after every row,
+        process did what to which. On a signature's row ``sample_process_tree``
+        is true where at least one process its indicators name is in the
+        sample's process tree; others may be outside it, and each indicator
+        says which. False: every one is outside. Where the answer has room after every row,
         ``indicators_stated`` maps each signature to how many the report
         states, as many indicators as fit follow in ``indicators``, and
         ``indicators_left_out`` says how many of each signature's are not
@@ -2375,7 +2524,17 @@ def sandbox_tools(container: Any, agent: str | None = None) -> list[BaseTool]:
         )
 
     def _dropped_files(offset: int = 0, limit: int = 0, detonation: str = "") -> dict[str, Any]:
-        """List the files the sample wrote, with their hashes.
+        """List the files and memory regions the sandbox dumped while the sample ran.
+
+        By any process of the guest, not the sample alone. ``pids`` names a
+        row's process and ``sample_process_tree`` says whether it is in the
+        sample's process tree (true) or listed outside it (false); without it
+        the report does not settle that. A row with ``operation`` "memory dump"
+        is a memory region and no written file: its process is the one whose
+        memory was dumped. ``memory_regions`` counts them within ``total``.
+        Every other row is a file, with its hashes, and its process wrote it.
+        ``kind`` and ``origin`` are labels as the sandbox wrote them; it does
+        not explain them, so a label alone shows nothing.
 
         ``offset`` and ``limit`` ask for one page (0 = every row); a page that
         stops short names the next offset.
@@ -2393,7 +2552,9 @@ def sandbox_tools(container: Any, agent: str | None = None) -> list[BaseTool]:
         return _views("sandbox_channels", detonation, name, offset, limit)
 
     def _registry_ops(offset: int = 0, limit: int = 0, detonation: str = "") -> dict[str, Any]:
-        """List the registry keys the sample touched, with what it did to each.
+        """List the registry keys touched during the run, with what was done to each.
+
+        By any process the sandbox recorded; ``pids`` names them where it did.
 
         ``offset`` and ``limit`` ask for one page (0 = every row); a page that
         stops short names the next offset.
@@ -2415,7 +2576,9 @@ def sandbox_tools(container: Any, agent: str | None = None) -> list[BaseTool]:
         return _views("sandbox_api_calls", detonation, process or None, name or None, limit, offset)
 
     def _mutexes(offset: int = 0, limit: int = 0, detonation: str = "") -> dict[str, Any]:
-        """List the named mutexes the sample created or opened.
+        """List the named mutexes created or opened during the run.
+
+        By any process the sandbox recorded; ``pids`` names them where it did.
 
         ``offset`` and ``limit`` ask for one page (0 = every row); a page that
         stops short names the next offset.

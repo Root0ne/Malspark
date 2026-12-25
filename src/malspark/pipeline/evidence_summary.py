@@ -13,19 +13,24 @@ is the judge's decision, which is the judge's job.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
+from malspark.analysis.launch_ordered import launch_ordered
 from malspark.analysis.technique_ids import (
     TECHNIQUE_ID_EXACT_RE,
     api_capability_hits,
+    asserts_of_the_sample,
     ids_in_field,
+    rows_of_the_sample,
     sigma_technique_ids,
     technique_ids_in,
 )
-from malspark.core.declared_reading import bare_name, facts_of, read_by_name, reads_as
+from malspark.core.declared_reading import bare_name, facts_of, kind_of, read_by_name, reads_as
 from malspark.core.tool_declarations import select
 from malspark.memory.attck_loader import technique_label
+from malspark.schemas.isr_models import carried_beside_number
 
 # Every technique and every source is named. The judge's prompt this block
 # goes into is sized from the judge's own window, and it is shortened there,
@@ -40,6 +45,13 @@ from malspark.memory.attck_loader import technique_label
 # association is read apart by ``catalogue_associations``. An entry written
 # before facts were stored is read by the facts the platform ships for its
 # name (``core.declared_reading``).
+
+
+# Added to the line of a technique a sandbox signature names and is no source of.
+OTHERS_NOT_COUNTED = (
+    " [a sandbox signature raised only by processes outside the sample's process tree is not "
+    "counted]"
+)
 
 
 def asserting_source(entry: Any) -> str | None:
@@ -64,13 +76,23 @@ def asserting_labels(ledger: Sequence[Any] | None) -> dict[str, str]:
     return labels
 
 
-def asserted_techniques(entry: Any) -> set[str]:
+def asserted_techniques(
+    entry: Any, ordered: Mapping[str, Collection[str]] | None = None
+) -> set[str]:
     """Every technique id an asserting entry's answer names, where its tool declares them.
 
     An entry with no stored facts is read in the shapes the platform's own
-    tools emit (:func:`_technique_ids`), as it always was.
+    tools emit (:func:`_technique_ids`), as it always was. A row that states
+    only processes outside the sample's tree raised it asserts none
+    (``technique_ids.asserts_of_the_sample``), nor does a signature the launch
+    text of its detonation asked for (``ordered``: ``launch_ordered`` of the ledger).
     """
-    structured = getattr(entry, "structured", None)
+    asked = (ordered or {}).get(str(getattr(entry, "id", "") or "").strip().lower(), ())
+    return _named_in(entry, rows_of_the_sample(getattr(entry, "structured", None), asked))
+
+
+def _named_in(entry: Any, structured: Any) -> set[str]:
+    """The technique ids ``structured``, an answer of ``entry``'s tool, names as it declares."""
     if read_by_name(entry):
         return _technique_ids(structured)
     facts = facts_of(entry)
@@ -79,6 +101,130 @@ def asserted_techniques(entry: Any) -> set[str]:
         for value in select(structured, held.path):
             found.update(ids_in_field(value, held.format))
     return found
+
+
+def _left_to_others(ledger: Sequence[Any] | None) -> dict[str, set[str]]:
+    """``{technique id: {tool}}`` for the techniques only a sandbox signature left out names.
+
+    One left out because only processes outside the sample's tree raised it
+    (``technique_ids.asserts_of_the_sample``). Linear in the ledger.
+    """
+    found: dict[str, set[str]] = {}
+    for entry in ledger or ():
+        if kind_of(entry) != "sandbox_signatures" or asserting_source(entry) is None:
+            continue
+        answer = getattr(entry, "structured", None)
+        kept = rows_of_the_sample(answer)
+        if kept is answer:
+            continue
+        for tid in _named_in(entry, answer) - _named_in(entry, kept):
+            found.setdefault(tid, set()).add(bare_name(getattr(entry, "tool", "")))
+    return found
+
+
+@dataclass(frozen=True)
+class Held:
+    """What one agent's answer in force says of one technique: its own numbers for it.
+
+    ``claims`` is the number of each claim in force that names it, ``findings``
+    that of each finding naming it whose number no such claim gives: a finding
+    that restates a claim is no second statement. ``earlier`` marks a technique
+    only an earlier wording of a claim claims, where the later wording that
+    stands beside it does not (``ClaimEvidence.carried_beside``); the later
+    one's text may still name it, to deny it for one.
+    """
+
+    claims: tuple[float | None, ...] = ()
+    findings: tuple[float | None, ...] = ()
+    earlier: bool = False
+
+    @property
+    def confidence(self) -> float | None:
+        """The highest number given, or ``None`` when none was."""
+        return max((n for n in (*self.claims, *self.findings) if n is not None), default=None)
+
+    def words(self) -> str:
+        """The numbers as the judge reads them, or ``""`` when the agent gave none.
+
+        ``0.95``; ``0.95; 2 claims, 0.55 to 0.95`` where separate statements
+        give different numbers.
+        """
+        given = [n for n in (*self.claims, *self.findings) if n is not None]
+        if not given:
+            return ""
+        low, high = f"{min(given):.2f}", f"{max(given):.2f}"
+        if self.earlier:
+            return f"{high} in an earlier wording of a claim; its later wording does not claim it"
+        if low == high:
+            return high
+        counted = " and ".join(
+            f"{n} {what}{'' if n == 1 else 's'}"
+            for held, what in ((self.claims, "claim"), (self.findings, "finding"))
+            if (n := sum(1 for number in held if number is not None))
+        )
+        return f"{high}; {counted}, {low} to {high}"
+
+
+def _held_claims(isr: Any) -> dict[str, tuple[list[float | None], bool]]:
+    """``{technique id: (the number of each claim that claims it now, earlier wording only)}``.
+
+    The answer in force is what the merge of the revisions left
+    (``pipeline.revision_merge``): a claim written again or withdrawn is not in
+    it. A claim it carried beside a later wording of the same claim is an
+    earlier version of that one, so where the later wording claims the technique
+    too, only its number counts. Where it does not, the earlier one was not
+    withdrawn and still claims it: it counts, marked, when no other claim does.
+    """
+    from malspark.pipeline.validation import claim_block_indexes
+
+    claims = list(getattr(isr, "claims", None) or [])
+    named: list[tuple[str, Any]] = []
+    by_number: dict[int, set[str]] = {}
+    for block, claim in zip(claim_block_indexes(claims), claims, strict=True):
+        tid = str(getattr(claim, "technique_id", "") or "").strip().upper()
+        if tid and getattr(claim, "technique_id_valid", True):
+            named.append((tid, claim))
+            by_number.setdefault(block + 1, set()).add(tid)
+    # Per technique: the numbers of the claims in force, of the earlier wordings
+    # whose later one does not claim it, and of those whose later one does.
+    held: dict[str, tuple[list[float | None], list[float | None], list[float | None]]] = {}
+    for tid, claim in named:
+        now, unnamed, replaced = held.setdefault(tid, ([], [], []))
+        later = carried_beside_number(getattr(claim, "carried_beside", ""))
+        number = _as_confidence(getattr(claim, "confidence", None))
+        if later is None:
+            now.append(number)
+        else:
+            (replaced if tid in by_number.get(later, ()) else unnamed).append(number)
+    return {
+        tid: (now or unnamed or replaced, not now and bool(unnamed))
+        for tid, (now, unnamed, replaced) in held.items()
+    }
+
+
+def _held_by_agent(isrs: dict[str, Any] | None, invalid: set[str]) -> dict[str, dict[str, Held]]:
+    """``{agent: {technique id: Held}}`` over every answer in force, in the answers' order."""
+    refused = refused_technique_ids(isrs, invalid)
+    out: dict[str, dict[str, Held]] = {}
+    for name, isr in (isrs or {}).items():
+        claims = _held_claims(isr)
+        findings: dict[str, list[float | None]] = {}
+        for finding in getattr(isr, "findings", None) or []:
+            confidence = _as_confidence(getattr(finding, "confidence", None))
+            for raw in getattr(finding, "technique_ids", None) or []:
+                tid = str(raw).strip().upper()
+                if tid not in refused:
+                    findings.setdefault(tid, []).append(confidence)
+        agent = out.setdefault(str(getattr(isr, "agent_id", "") or name), {})
+        for tid in dict.fromkeys([*claims, *findings]):
+            numbers, earlier = claims.get(tid, ([], False))
+            if earlier and tid in findings:
+                # The answer names it now, on a finding: that is its statement.
+                numbers, earlier = [], False
+            given = set(numbers)
+            own = tuple(n for n in findings.get(tid, ()) if not numbers or n not in given)
+            agent.setdefault(tid, Held(tuple(numbers), own, earlier))
+    return out
 
 
 def _source_facts(row: Any) -> str:
@@ -136,7 +282,9 @@ def summarise(
 
     ``traced`` is the run's corroboration rows (``validation.corroboration``):
     with them, each line also states the ledger sources its technique traces
-    to, a fact beside the sources that named it.
+    to, a fact beside the sources that named it. A line says where a sandbox
+    signature that names its technique is not counted (:func:`_left_to_others`).
+    An agent's number is the one its answer in force holds (:class:`Held`).
     """
     rows = collect(isrs, ledger)
     if not rows:
@@ -147,15 +295,19 @@ def summarise(
         "These are the sources' own numbers. Nothing here is combined or weighted; the",
         "verdict's confidence is yours to set.",
     ]
+    held = _held_by_agent(isrs, invalid_technique_ids(ledger))
+    others = _left_to_others(ledger)
     shown = sorted(rows.items(), key=lambda item: (-len(item[1]), item[0]))
     for tid, sources in shown:
         rendered = "; ".join(
-            f"{name} ({confidence:.2f})" if confidence is not None else name
+            f"{name} ({held[name][tid].words()})" if confidence is not None else name
             for name, confidence in sources
         )
         lines.append(
             f"- {technique_label(tid)}: {len(sources)} source(s) — {rendered}"
             + _source_facts((traced or {}).get(tid))
+            # A tool another row of which names the technique is counted.
+            + (OTHERS_NOT_COUNTED if others.get(tid, set()) - {n for n, _ in sources} else "")
         )
     return "\n".join(lines)
 
@@ -167,7 +319,8 @@ def collect(
 
     A tool entry carries no confidence of its own — a capa rule either matched
     or it did not — so its second element is ``None`` rather than a number
-    invented to fill the column.
+    invented to fill the column. An agent's is the highest number its answer in
+    force gives the technique (:class:`Held`).
     """
     rows: dict[str, list[tuple[str, float | None]]] = {}
     seen: dict[str, set[str]] = {}
@@ -181,29 +334,18 @@ def collect(
         rows.setdefault(tid, []).append((source, confidence))
 
     invalid = invalid_technique_ids(ledger)
-    refused = refused_technique_ids(isrs, invalid)
-    for name, isr in (isrs or {}).items():
-        source = str(getattr(isr, "agent_id", "") or name)
-        for claim in getattr(isr, "claims", None) or []:
-            if not getattr(claim, "technique_id_valid", True):
-                continue
-            tid = str(getattr(claim, "technique_id", "") or "").strip().upper()
-            if tid:
-                add(tid, source, _as_confidence(getattr(claim, "confidence", None)))
-        for finding in getattr(isr, "findings", None) or []:
-            confidence = _as_confidence(getattr(finding, "confidence", None))
-            for raw in getattr(finding, "technique_ids", None) or []:
-                tid = str(raw).strip().upper()
-                if tid not in refused:
-                    add(tid, source, confidence)
+    for source, techniques in _held_by_agent(isrs, invalid).items():
+        for tid, stated in techniques.items():
+            add(tid, source, stated.confidence)
 
+    ordered = launch_ordered(ledger)
     for entry in ledger or []:
         if asserting_source(entry) is None:
             continue
         tool = bare_name(getattr(entry, "tool", ""))
         # Sorted: the order rows are first added in is the order the judge's
         # credit question lists a parent's sources in.
-        for tid in sorted(asserted_techniques(entry)):
+        for tid in sorted(asserted_techniques(entry, ordered)):
             if tid not in invalid:
                 add(tid, tool, None)
 
@@ -245,7 +387,7 @@ def yara_rule_strings(ledger: Sequence[Any] | None) -> dict[str, list[dict[str, 
         structured = getattr(entry, "structured", None)
         matches = structured.get("matches") if isinstance(structured, dict) else None
         for match in matches or []:
-            if not isinstance(match, dict):
+            if not isinstance(match, dict) or not asserts_of_the_sample(match):
                 continue
             raw_meta = match.get("meta")
             meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}

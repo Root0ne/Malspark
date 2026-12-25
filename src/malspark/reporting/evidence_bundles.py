@@ -24,11 +24,12 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
+from malspark.analysis.launch_facts import given_names_facts
 from malspark.analysis.sandbox_sections import ItemIndex, split_qualifier
 from malspark.reporting import tool_kinds
 from malspark.reporting.dedupe import distinct_processes
 from malspark.reporting.models import MalwareReport, is_open_question_section
-from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY, section_id
+from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY, flow_row_read, section_id
 from malspark.tools.strings import URL_MAY_END_EARLIER
 
 # Section keys the Composer authors. Kept as plain strings (not an enum) so the
@@ -804,6 +805,10 @@ PLATFORM_CITED_FACTS: frozenset[str] = frozenset(
 VALUE_HOLDERS_FACT = "entries_holding"
 
 
+# The fact naming the files of a launcher's archive, whose names are the platform's.
+PLATFORM_NAMES_FACT = "names_the_platform_gave"
+
+
 def binary_facts(report: MalwareReport) -> dict[str, Any]:
     """What the binary demonstrably *is*, straight from the parsers.
 
@@ -821,8 +826,9 @@ def binary_facts(report: MalwareReport) -> dict[str, Any]:
     it must not also remove the evidence that falsifies a wrong claim.
 
     Kept deliberately small so it does not crowd out the section's own
-    evidence: what the file is, what built it, whether it is signed, and the
-    DLLs it actually imports.
+    evidence: what the file is, what built it, whether it is signed, the
+    DLLs it actually imports, and, where a launcher's archive was submitted,
+    the names the platform gave the sample and the launch script in it.
     """
     identity = report.identity
     static = report.static
@@ -885,6 +891,11 @@ def binary_facts(report: MalwareReport) -> dict[str, Any]:
         # partial list is not known, so it is then stated only when present.
         if not partial or "mscoree.dll" in dlls:
             facts["imports_dotnet_runtime (mscoree.dll)"] = "mscoree.dll" in dlls
+    given = given_names_facts(report.platform_given_names)
+    if given:
+        # Every section reads claims on a detonation's rows, so each is told
+        # which names in them the platform's launcher gave.
+        facts[PLATFORM_NAMES_FACT] = given
     return facts
 
 
@@ -1249,7 +1260,7 @@ def sandbox_item_observation(
         # A row that states its own attribution is read by it; else the run's rule.
         found = read_item(text) if callable(read_item) else None
         fields = found.get("fields") if isinstance(found, dict) else None
-        stated = fields.get(SAMPLE_TREE_KEY) if isinstance(fields, dict) else None
+        stated = flow_row_read(fields).get(SAMPLE_TREE_KEY) if isinstance(fields, dict) else None
         return stated if isinstance(stated, bool) else sample_flow
 
     return observed

@@ -36,7 +36,7 @@ from malspark.pipeline.triage_pack import (
     render_pack,
     renderer_of,
 )
-from malspark.schemas.evidence import LedgerEntry, is_guard_answer
+from malspark.schemas.evidence import ENTRY_ID_RE, LedgerEntry, is_guard_answer
 from malspark.tools.artefact_index import SERVED_BY
 from malspark.utils.written_forms import pack_escaped
 
@@ -321,7 +321,10 @@ def _lines(
     total = len(rows)
     if total:
         ids = [str(_get(row, "id") or "") for row in rows]
-        first, last = ids[0], ids[-1]
+        # The rows stand in the order they were filed, which is not the order
+        # the ids were handed out in: the span is the lowest and the highest.
+        issued = sorted((i for i in ids if ENTRY_ID_RE.fullmatch(i)), key=lambda i: int(i[3:]))
+        first, last = (issued[0], issued[-1]) if issued else (ids[0], ids[-1])
         span = f"{first}–{last}" if first != last else first
         lines.append(f"ledger: {total} entries ({span}), {len(pack)} from the triage pack")
     index = by_renderer.get(INDEX_RENDERER)

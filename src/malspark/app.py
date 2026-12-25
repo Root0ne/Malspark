@@ -64,6 +64,24 @@ def _remember_the_secrets_of(config: Settings) -> None:
         )
 
 
+def _state_whose_capture(network: dict[str, Any], provider: Any, task_id: Any) -> None:
+    """Keep beside the fetched capture whose it is, where ``provider`` states it. Never raises.
+
+    The key is the platform's: one a report brought is taken out.
+    """
+    from malspark.analysis.pcap_summary import CAPTURE_OF_KEY, capture_of
+
+    network.pop(CAPTURE_OF_KEY, None)
+    ask = getattr(provider, "capture_of", None)
+    try:
+        held = capture_of(ask(str(task_id))) if callable(ask) else None
+    except Exception as exc:  # noqa: BLE001 — a provider that cannot say states nothing
+        logger.debug("the provider stated nothing of its capture (%s).", type(exc).__name__)
+        return
+    if held is not None:
+        network[CAPTURE_OF_KEY] = held
+
+
 class _JoinedRows(list[dict[str, Any]]):
     """A further detonation's upload rows, each also in the job's list the moment it is written.
 
@@ -789,6 +807,7 @@ class MalsparkApp:
                             if not isinstance(net, dict):
                                 raise TypeError("the report's network section is not a mapping")
                             net["pcap_local_path"] = pcap_path
+                            _state_whose_capture(net, provider, task_id)
                         except Exception as exc:
                             # Fetched, and then not attached: no reader will
                             # open it, so it goes, and the run says which step

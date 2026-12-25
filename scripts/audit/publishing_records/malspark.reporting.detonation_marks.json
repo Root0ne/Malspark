@@ -2,14 +2,16 @@
  "entries": [
   {
    "function": "malspark.reporting.detonation_marks:_tag_words",
-   "condition": "within a published technique's detonation note: what one listed signature's tag is to the technique (this technique, its sub-technique, its parent, an id of another form written out), and a revoked id said to be revoked by ATT&CK in favour of what",
+   "condition": "within a published technique's detonation note: what one listed signature's tag is to the technique (this technique, its sub-technique, its parent, an id of another form written out), a revoked id said to be revoked by ATT&CK in favour of what, and '(outside the sample's process tree)' where every hit of the signature in that detonation states it is of processes outside it",
    "basis": [
-    "TTPMapping.observed_in: each detonation's name and launch, and the signatures of it that tag the technique with the id each tags (set by with_technique_marks from the sandbox signatures' own technique ids and the vendored ATT&CK table's revoked-by relation)"
+    "TTPMapping.observed_in: each detonation's name and launch, and the signatures of it that tag the technique with the id each tags (set by with_technique_marks from the sandbox signatures' own technique ids and the vendored ATT&CK table's revoked-by relation) and the side of the sample's process tree its hits there state together (dedupe.side_of_hits)"
    ],
    "test": [
-    "tests/unit/reporting/test_a_technique_s_note_names_the_signatures_that_tag_it.py::TestTheWords::test_each_shape_says_what_the_shared_cases_say"
+    "tests/unit/reporting/test_a_technique_s_note_names_the_signatures_that_tag_it.py::TestTheWords::test_each_shape_says_what_the_shared_cases_say",
+    "tests/unit/reporting/test_a_line_that_names_an_act_says_whose_it_is.py::TestATechniquesMark::test_it_keeps_the_side_for_the_words_and_the_export",
+    "tests/unit/reporting/test_a_line_that_names_an_act_says_whose_it_is.py::TestATechniquesMark::test_any_other_side_reads_as_it_did"
    ],
-   "text_digest": "f420672cab8ad95b927f9bb690ca7153fc9a54d0be7e4589e8dcf0b77446562a"
+   "text_digest": "53cdfb07c3d12da728ac4d2543c397b192696623a55b997131734ea13cec0079"
   },
   {
    "function": "malspark.reporting.detonation_marks:_tag_words.<locals>._to",

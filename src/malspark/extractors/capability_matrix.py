@@ -41,7 +41,7 @@ read.
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
@@ -63,6 +63,7 @@ from malspark.schemas.isr_models import (
     judge_and_findings_note,
     judge_dropped_reason,
     judge_kept_note,
+    judge_not_answered_reason,
     retry_added_marker,
     with_beside_note,
 )
@@ -280,14 +281,20 @@ def build_capability_matrix(
         undescribed = (
             (review.undescribed.get(tid, "") if review is not None else "") if asked else ""
         )
+        # The fact that only processes outside the sample's tree stand behind
+        # it, when it was asked with that: published only on a keep.
+        foreign = (review.foreign.get(tid, "") if review is not None else "") if asked else ""
         if not valid:
             not_published = unknown_id_reason(tid)
         elif out_of_scope.get(tid):
             not_published = out_of_scope[tid]
         elif decided is not None and decided.decision == "drop":
             not_published = judge_dropped_reason(decided.reason)
-            if undescribed:
-                not_published = f"{not_published}, asked after {undescribed}"
+            asked_after = " and ".join(fact for fact in (undescribed, foreign) if fact)
+            if asked_after:
+                not_published = f"{not_published}, asked after {asked_after}"
+        elif foreign and decided is None:
+            not_published = judge_not_answered_reason(foreign)
         elif not info.get("claimed") and not (decided is not None and decided.decision == "keep"):
             not_published = FINDING_ONLY_REASON
         else:
@@ -347,6 +354,8 @@ def build_capability_matrix(
             notes.append(SIMILAR_CASE_UNSUPPORTED_NOTE)
         if undescribed and not not_published:
             notes.append(undescribed)
+        if foreign and not not_published:
+            notes.append(foreign)
         if decided is not None and decided.decision == "keep":
             notes.append(judge_kept_note(decided.reason))
         elif asked and decided is None and not not_published:
@@ -1222,7 +1231,8 @@ class TechniqueQuestion:
     ``undescribed`` for one the bundle carries that no claim naming it
     describes, and ``checked`` for one an agent's call arguments or a tool
     answer's declared technique field named that no final claim, finding or
-    bundle object carries. Each mention is ``(agent, the claim's or the
+    bundle object carries, and ``foreign`` for one the bundle carries that is
+    asked about only for its ``foreign`` fact. Each mention is ``(agent, the claim's or the
     finding's text, its evidence ids)``, the text as the analyst wrote it.
     ``check`` is the ATT&CK check's finding when no claim naming the technique
     describes it (``validation.undescribed_technique_finding``), shown with the
@@ -1231,7 +1241,10 @@ class TechniqueQuestion:
     when the question was built with the ledger, and ``""`` otherwise.
     ``checked`` is, for a ``checked`` question, each place the id was seen
     (``analysis.checked_techniques.CheckedMention``), and ``claim_entries``
-    the entries each of those agents' final claims cite.
+    the entries each of those agents' final claims cite. ``foreign`` is the
+    fact that only processes outside the sample's tree stand behind the
+    technique (``extractors.foreign_techniques``), whatever the kind, and
+    ``""`` otherwise.
     """
 
     technique_id: str
@@ -1241,6 +1254,7 @@ class TechniqueQuestion:
     roots: str = ""
     checked: list[tuple[str, str, str]] = field(default_factory=list)
     claim_entries: dict[str, list[str]] = field(default_factory=dict)
+    foreign: str = ""
 
 
 def technique_review(stix_output: dict[str, Any] | None) -> TechniqueReview | None:
@@ -1393,6 +1407,7 @@ def judge_questions(
     attck: Any = None,
     ledger: Sequence[Any] | None = None,
     ask_undescribed: bool = True,
+    submitted: Mapping[str, str] | None = None,
 ) -> tuple[list[TechniqueQuestion], dict[str, str]]:
     """The techniques to put to the judge after its verdict, and the ones left out, with why.
 
@@ -1423,6 +1438,14 @@ def judge_questions(
     ask about as ``undescribed`` is left out with that reason
     (``feedback_mode.NOT_ASKED_IN_RECORD_ONLY``), and a ``claimed`` question
     carries no finding.
+
+    With ``ledger`` and ``submitted``, the ``file_name`` and ``sha256`` the
+    sample's process tree is found by, (e) each technique only processes
+    outside that tree stand behind (``foreign_techniques``) is asked about
+    with that fact, once: on the question it already has, and as ``foreign``
+    when the bundle carries it and nothing else asks. ``record_only`` puts
+    this fact to the judge no more than the check's. The roots line then names
+    each sandbox process by its image and its side of the tree.
     """
     in_bundle = bundle_technique_ids(stix_output)
     # The techniques (c) asks about only for the check's finding, not asked.
@@ -1432,6 +1455,8 @@ def judge_questions(
     flagged: set[str] = set()
     # Every claim naming each technique, in the order named, for the check below.
     by_technique: dict[str, list[tuple[str, Any, tuple[str, str, list[str]]]]] = {}
+    # The findings naming a technique the bundle carries and no claim names.
+    on_findings: dict[str, list[tuple[str, str, list[str]]]] = {}
     for agent_name, isr in (isr_reports or {}).items():
         agent = str(getattr(isr, "agent_id", "") or agent_name)
         for claim in getattr(isr, "claims", None) or []:
@@ -1476,7 +1501,10 @@ def judge_questions(
             ids = [str(i) for i in (getattr(finding, "evidence_ids", None) or []) if str(i)]
             for raw in getattr(finding, "technique_ids", None) or []:
                 tid = str(raw or "").strip().upper()
-                if not tid or says_no_technique(tid) or tid in claimed or tid in in_bundle:
+                if not tid or says_no_technique(tid) or tid in claimed:
+                    continue
+                if tid in in_bundle:
+                    on_findings.setdefault(tid, []).append((agent, text, ids))
                     continue
                 questions.setdefault(tid, TechniqueQuestion(tid, "finding")).mentions.append(
                     (agent, text, ids)
@@ -1484,6 +1512,22 @@ def judge_questions(
     # (d) Each id an agent checked or a tool's answer named that nothing carries.
     for question in checked_technique_questions(stix_output, isr_reports, ledger):
         questions.setdefault(question.technique_id, question)
+    processes, roots_of = _sample_processes(ledger, submitted)
+    if processes is not None:
+        mentions = {
+            **on_findings,
+            **{tid: [mention for *_, mention in rows] for tid, rows in by_technique.items()},
+        }
+        candidates = [*questions, *sorted(in_bundle - set(questions))]
+        for tid, fact in _foreign(candidates, isr_reports, ledger, processes, roots_of).items():
+            if not ask_undescribed:
+                if tid not in questions:
+                    unasked_checks.append(tid)
+                continue
+            question = questions.setdefault(
+                tid, TechniqueQuestion(tid, "foreign", list(mentions.get(tid) or []))
+            )
+            question.foreign = fact
     ids = list(questions)
     unknown = flagged | _unknown_to_the_catalogue(ids)
     out_of_scope = _out_of_scope(ids, sample)
@@ -1510,7 +1554,7 @@ def judge_questions(
         # The report row's own fact: the layers ``independent_statements``
         # credits and the roots of every statement naming the id, each read
         # from its text and its evidence line, as the matrix reads them.
-        roots_of = run_roots(ledger)
+        roots_of = roots_of if roots_of is not None else run_roots(ledger)
         statements = technique_statements(isr_reports)
         by_id: dict[str, str] = {}
         for raw in statements:
@@ -1523,7 +1567,47 @@ def judge_questions(
                 counted.add(*roots_of.of_statement(text, ids))
             layers = len(independent_statements(said)[0])
             question.roots = layers_and_roots(layers, counted.roots, counted.not_read)
+            if processes is not None:
+                question.roots = processes.roots_said(question.roots, counted.roots)
     return asked, not_asked
+
+
+def _sample_processes(
+    ledger: Sequence[Any] | None, submitted: Mapping[str, str] | None
+) -> tuple[Any, Any]:
+    """The run's listed processes against the sample's tree, and its roots; ``None`` for neither.
+
+    Never raises: a listing that cannot be read places no process.
+    """
+    if not ledger or submitted is None:
+        return None, None
+    try:
+        from malspark.extractors.foreign_techniques import SampleProcesses
+
+        processes = SampleProcesses(
+            ledger, str(submitted.get("file_name") or ""), str(submitted.get("sha256") or "")
+        )
+        return processes, run_roots(ledger)
+    except Exception as exc:  # noqa: BLE001 — a fact not read asks nothing
+        logger.warning("capability_matrix: the process listing was not read (%s)", exc)
+        return None, None
+
+
+def _foreign(
+    ids: Sequence[str],
+    isr_reports: dict[str, Any] | None,
+    ledger: Sequence[Any] | None,
+    processes: Any,
+    roots_of: Any,
+) -> dict[str, str]:
+    """The fact of each technique of ``ids`` only processes outside the tree did. Never raises."""
+    try:
+        from malspark.extractors.foreign_techniques import foreign_techniques
+
+        return foreign_techniques(ids, isr_reports, ledger, processes, roots_of)
+    except Exception as exc:  # noqa: BLE001 — a fact not read asks nothing
+        logger.warning("capability_matrix: whose acts the techniques are was not read (%s)", exc)
+        return {}
 
 
 def _undescribed(

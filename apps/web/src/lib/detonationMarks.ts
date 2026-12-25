@@ -33,7 +33,7 @@ export const LAUNCH_TEXT_CHARS = 200;
 const CUT_MARK = "…";
 
 /** The job's own detonation, as a mark names it (`ledger_projection.FIRST_DETONATION`). */
-const FIRST_DETONATION = "d1";
+export const FIRST_DETONATION = "d1";
 
 /** A further detonation's name in the one form the report reads (`sandbox_sections.QUALIFIER_RE`). */
 const LATER_DETONATION_RE = /^d(?:[2-9]|[1-9]\p{Nd}{1,2})$/iu;
@@ -154,6 +154,9 @@ function relation(techniqueId: string, tagged: string): "same" | "sub" | "parent
   return null;
 }
 
+/** The side a signature raised by other processes is said to be on (`detonation_marks.RAISED_OUTSIDE`). */
+export const RAISED_OUTSIDE = "outside the sample's process tree";
+
 /** What a signature's tag is to the technique, as the report words it (`detonation_marks._tag_words`). */
 function tagWords(techniqueId: string, signature: TaggingSignature, code: (text: string) => string): string {
   const id = (value: string): string => {
@@ -167,8 +170,9 @@ function tagWords(techniqueId: string, signature: TaggingSignature, code: (text:
     if (found === "parent") return `this technique's parent ${id(value)}`;
     return id(value);
   };
-  const said = to(String(signature.technique_id ?? ""));
-  return signature.revoked_by ? `${said} (revoked by ATT&CK in favour of ${to(String(signature.revoked_by))})` : said;
+  let said = to(String(signature.technique_id ?? ""));
+  if (signature.revoked_by) said += ` (revoked by ATT&CK in favour of ${to(String(signature.revoked_by))})`;
+  return signature.sample_process_tree === false ? `${said} (${RAISED_OUTSIDE})` : said;
 }
 
 /** One group of a technique's signatures in one detonation: their names as written

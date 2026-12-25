@@ -6340,6 +6340,8 @@ class BaseAnalyst(BudgetMeter, ABC):
         # The job's packet captures, host paths the tool layer fills in and no
         # prompt names. Assigned per sample by ``pipeline.nodes.brief_agent``.
         self._captures: tuple[str, ...] = ()
+        # Whose capture the job's capture is, where the sandbox provider said.
+        self._capture_of: dict[str, Any] | None = None
         # The ``ResolvedAgent`` the container built this agent from — its own
         # prompt, tools and static provider id, so a clone never has to
         # re-derive what it already knows about itself.
@@ -6865,6 +6867,7 @@ class BaseAnalyst(BudgetMeter, ABC):
             path_by_provider=getattr(self, "_path_by_provider", None),
             agent_name=self.name,
             captures=tuple(getattr(self, "_captures", ()) or ()),
+            capture_of=getattr(self, "_capture_of", None),
             staged_path=(getattr(self, "sample_path_choices", None) or {}).get("host"),
         )
 

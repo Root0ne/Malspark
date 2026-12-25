@@ -2,13 +2,24 @@
  "entries": [
   {
    "constant": "malspark.analysis.corroboration:NO_BEHAVIOUR_SOURCE",
-   "condition": "closes the support sentence and the ATT&CK table's status words of a technique whose support is capability or unobserved; prints in the ATT&CK table's status words, the export's support note on the uses relationship, and the lines the judge and the report models read",
+   "condition": "closes the support sentence and the ATT&CK table's status words of a technique whose support is capability or unobserved and whose every source was placed; prints in the ATT&CK table's status words, the export's support note on the uses relationship, and the lines the judge and the report models read",
    "basis": ["the corroboration row's and TTPMapping's support"],
    "test": [
     "tests/unit/analysis/test_corroboration_names_a_technique_s_sources_and_support_in_words.py::TestTheSentenceOnATechniqueNoSourceOfWhichIsBehaviour::test_the_export_and_the_models_are_told_the_label_the_kinds_and_the_clause",
     "tests/unit/analysis/test_corroboration_names_a_technique_s_sources_and_support_in_words.py::TestTheSentenceOnATechniqueNoSourceOfWhichIsBehaviour::test_the_attack_table_row_says_the_same_clause"
    ],
    "text_digest": "c0a2f0e419af0424573f4512b4c1bc3d80fa4769483b759b93cde65790ec62c6"
+  },
+  {
+   "constant": "malspark.analysis.corroboration:UNPLACED_NOT_COUNTED",
+   "condition": "takes the place of NO_BEHAVIOUR_SOURCE where any source of such a technique is unplaced: the statement's root could not be read, it is cited for an absence, or a rule entry's rows do not name the technique; prints in the ATT&CK table's status words, the export's support note on the uses relationship, and the lines the judge and the report models read",
+   "basis": ["source_kinds"],
+   "test": [
+    "tests/unit/pipeline/test_the_judge_reads_the_claim_each_source_holds_now.py::TestASourceThatWasNotPlacedIsNotSaidToShowNothing::test_the_judge_and_the_table_say_what_is_not_counted",
+    "tests/unit/pipeline/test_the_judge_reads_the_claim_each_source_holds_now.py::TestASourceThatWasNotPlacedIsNotSaidToShowNothing::test_a_placed_run_source_cited_for_an_absence_is_not_said_to_be_unread",
+    "tests/unit/pipeline/test_the_judge_reads_the_claim_each_source_holds_now.py::TestASourceThatWasNotPlacedIsNotSaidToShowNothing::test_a_rule_entry_whose_rows_do_not_name_the_technique_reads_the_same"
+   ],
+   "text_digest": "aa27dacc2cf0845fe3cba17e3e3eb13a6fefd2b25d80aa0bab590419f360b377"
   },
   {
    "constant": "malspark.analysis.corroboration:_KIND_WORDS",

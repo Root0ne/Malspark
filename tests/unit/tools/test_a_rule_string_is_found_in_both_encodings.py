@@ -72,7 +72,7 @@ def test_every_built_in_string_is_found_wide() -> None:
     layer = YaraLayer.from_default_rules()
     assert layer.rule_count
     for rule in layer._rules:
-        for text in (*rule.patterns, " ".join(rule.all_of)):
+        for text in (*rule.patterns, " ".join(rule.all_of), " ".join(rule.several_of)):
             if text:
                 held = text.encode("utf-8").decode("latin-1").encode("utf-16-le")
                 assert rule.id in {m.rule_id for m in layer.scan(held)}, text

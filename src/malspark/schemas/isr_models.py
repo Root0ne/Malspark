@@ -256,6 +256,16 @@ def judge_dropped_reason(reason: str) -> str:
     return f"{JUDGE_DROPPED_MARKER} ({said})" if said else JUDGE_DROPPED_MARKER
 
 
+# How the row of a technique opens that is published only on the judge's keep, where the
+# judge was asked about it and gave no answer.
+JUDGE_NOT_ANSWERED_MARKER = "not answered: the judge was asked about it and gave no answer"
+
+
+def judge_not_answered_reason(fact: str) -> str:
+    """Why a technique that needs the judge's keep and got no answer is not published."""
+    return f"{JUDGE_NOT_ANSWERED_MARKER}, asked after {fact}"
+
+
 def is_judge_dropped(not_published: str) -> bool:
     """Whether a matrix row's ``not_published`` is :func:`judge_dropped_reason`'s: the
     record of a technique the judge dropped, with the check's finding it was asked after where
@@ -264,6 +274,11 @@ def is_judge_dropped(not_published: str) -> bool:
     return said == JUDGE_DROPPED_MARKER or said.startswith(
         (f"{JUDGE_DROPPED_MARKER} (", f"{JUDGE_DROPPED_MARKER}, ")
     )
+
+
+def is_judge_not_answered(not_published: str) -> bool:
+    """Whether a matrix row's ``not_published`` is :func:`judge_not_answered_reason`'s."""
+    return str(not_published or "").strip().startswith(JUDGE_NOT_ANSWERED_MARKER)
 
 
 def judge_kept_note(reason: str) -> str:

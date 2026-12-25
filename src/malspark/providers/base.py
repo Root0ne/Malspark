@@ -918,6 +918,16 @@ class SandboxProvider(ServerOfItsOwn, ABC):
         """
         return None
 
+    def capture_of(self, task_id: str) -> dict[str, Any] | None:
+        """Whose capture :meth:`fetch_pcap` fetched for ``task_id``, where it was one of several.
+
+        ``{"task": <the task's name>, "tasks": <how many the submission
+        opened>}``: the capture's line and its tools' answers then say which
+        task they are of. ``None``, the default, states nothing, and they
+        read as the capture of the whole detonation.
+        """
+        return None
+
     def attach_report(self, blob: bytes, *, filename: str) -> SandboxRun:
         raise ProviderError("this sandbox does not accept uploaded reports")
 

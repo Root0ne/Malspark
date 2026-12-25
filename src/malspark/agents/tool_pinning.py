@@ -291,6 +291,7 @@ def pin_paths(
     captures: tuple[str, ...] | list[str] = (),
     staged_path: str | None = None,
     path_by_provider: dict[str, str] | None = None,
+    capture_of: Any = None,
 ) -> list[BaseTool]:
     """Every tool, each guarded against a path argument this sample's own name.
 
@@ -311,6 +312,10 @@ def pin_paths(
     its provider's path, ``""`` (the tool left as the model gave it) for one
     with none, and the agent's own path (``default_path``, the first
     provider's) is one more spelling of the sample it corrects.
+
+    ``capture_of`` is what the report states of whose capture the one capture
+    is: an answer read from it says so where the submission opened several
+    tasks (``analysis.pcap_summary.with_capture_of``).
 
     With no pinned path, no per-server map and no single capture the tools are
     returned exactly as they are, unwrapped: the guard costs nothing when there
@@ -349,6 +354,7 @@ def pin_paths(
                 agent_name,
                 hidden,
                 filled,
+                capture_of,
             )
         )
     return out
@@ -457,6 +463,7 @@ def _pin_tool(
     agent_name: str,
     hidden: tuple[str, ...] = (),
     filled: dict[str, str] | None = None,
+    capture_of: Any = None,
 ) -> Any:
     """Rebuild one tool with its path arguments corrected.
 
@@ -545,8 +552,13 @@ def _pin_tool(
         return out
 
     def _told(reply: Any) -> Any:
-        """The reply, or the failure of a capture the platform filled in, said as one."""
-        return _unreadable_filled_capture(name, reply, supplied) if supplied else reply
+        """The reply, saying whose capture it was read from, or the failure of a capture the
+        platform filled in, said as one."""
+        if not supplied:
+            return reply
+        from malspark.analysis.pcap_summary import with_capture_of
+
+        return with_capture_of(_unreadable_filled_capture(name, reply, supplied), capture_of)
 
     wrapped_func = None
     wrapped_coroutine = None

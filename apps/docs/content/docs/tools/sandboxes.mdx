@@ -105,7 +105,7 @@ is a path the system itself ships, asked of the platform's one catalogue of
 shipped paths (`data/host_benign_locations_v1.json`, read by
 `stated_host_values.shipped_match`, the path whole), is never the place; a
 row that states no folder and whose name the system ships cannot be told and
-is not marked either. The sandbox's own mark of the sample's processes is not
+is not marked either. The sandbox's own flag on a process is not
 read: it stands on the sample's children and the desktop's processes, not on
 the process the sandbox started. A path the report shows written during the run (the files it collected
 and its file-write operations, each part where the reader declares it fills
@@ -148,7 +148,20 @@ address. The words are computed for the line with the run's reader, never
 stored on the capture entry; a view not read whole says nothing of any
 address. The words never cost a pack entry, a conversation or a cut the pack
 would not make without them: a bounded pack is laid out at the sizes its lines
-have without them, and a line shown whole takes them in the room left.
+have without them, and a line shown whole takes them in the room left. The TLS
+names the capture holds follow the conversations in what room is still left,
+or their count.
+
+A submission can open several tasks, and a provider may fetch the capture of
+one: Triage's is that of the first behavioural task. A provider can state whose
+capture it fetched and how many tasks there were (`capture_of`, `{"task": …,
+"tasks": …}`); none has to. Where it states more than one task, the capture line
+and each answer of a capture tool the platform fills the capture for say
+"capture of `<task>`, 1 of 2 tasks (others not fetched)". What the capture line
+says of an address is what the publish rule read in every task's flow rows; for
+an address only another task's flow reached, "; that flow is of another task
+than the capture" follows it. A capture tool's answer that is a JSON list is
+left as it is.
 
 Nothing a reader reads is dropped: a field of a process or a signature that no
 part names is kept on the row under `extra`, and a block with no part of its
@@ -157,7 +170,7 @@ arrangement: its document is the report itself, key for key and in order, with
 the four blocks CAPE names otherwise under the document's words in the same
 place (`CAPE` is `extracted`, `procdump` is `procdumps`, `procmemory` is
 `memory`, `suricata` is `ids`). A stored document that holds these blocks under CAPE's words is read under them: a block missing under the document's word is read under CAPE's. A Triage report keeps its target's other
-digests, each process's guest pid and parent and the sample mark, each
+digests, each process's guest pid and parent and its `orig` flag, each
 signature's tags and label, what Triage extracted (overview and task reports),
 the overview's analysis, task and target blocks, each flow's and request's
 other fields under `extra` (source, times, bytes, the name and TLS facts, every
@@ -216,9 +229,8 @@ flows to those addresses the same way. A flow to an address several names
 resolved to counts for each of them, which errs toward hiding nothing. A dropped file's guest path is shown where the reader declares the field its
 source writes it under (`Reading.guest_path_fields`: a Triage task report's
 `path`); a field of that name a reader does not declare, such as CAPE's host
-storage path, is not shown. Each row keeps the `kind` and `origin` it states
-(a written file or a dumped region, and where it came from), and names its
-writer by the process list's own id, read from every field the reader
+storage path, is not shown. Each row names its process by the process list's own id,
+read from every field the reader
 declares holds it (`Reading.dropped_writer_fields`: a Triage task report's
 `procid`; a reader that declares none is read by `pids`, `pid` and
 `process_id`), with the `task` the reader listed it in and, where the reader
@@ -232,8 +244,28 @@ stating none states no size, and a stated size of zero prints as zero; a size
 that is a number or text that is a number prints in bytes, other text prints
 as the record states it with no unit, as one code span read as text (never a
 link, an image or a tag), and only an empty or blank text or a
-value that is no scalar prints "not recorded". A
-request record's User-Agent header is read in one place
+value that is no scalar prints "not recorded".
+
+The dropped-files view lists what the sandbox dumped while the sample ran, by
+any process of the guest: files, and on some sandboxes memory regions too. A
+region states `operation` `memory dump`, `memory_regions` counts them within
+`total`, and its process is the one whose memory was dumped; every other row is
+a file, and its process the writer. The reader declares how its source marks a
+region (`Reading.dropped_region_marks`: a Triage row's `kind` `region`). A row
+of a source that declares nothing is a region only where it states neither a
+path nor a digest and calls itself a region or states a memory address or a
+region's size. The report lists the regions in a table of their own, never under the
+written files, the payloads or the dropped files. The rows of the platform's own
+launcher are listed apart (`platform_files`); the pack's dropped-files line,
+its section index and its directed-text step count them apart in the same words
+("0 files, and 13 more rows left by the platform's own launcher"). Each row states
+`sample_process_tree`: `true` when its process is in the sample's process tree,
+`false` when the report lists it outside that tree, and nothing where the
+report does not settle it. The `kind` and `origin` a row keeps are the
+sandbox's own labels, which it does not explain, so a label alone shows
+nothing.
+
+A request record's User-Agent header is read in one place
 (`sandbox_report.request_user_agent`): every field the reader declares states
 it (`Reading.request_user_agent_fields`: a CAPE report's `user-agent`), then
 `user_agent`. The network view states each record as it is, the agent once,
@@ -306,8 +338,13 @@ report and task with the facts the process view gives it: its `id` (the
 report's process id), the guest's pid (`guest_pid`) where the reader declares
 where a process row holds it and it is another number (Triage: the row's
 `extra.pid`, so an entry reads `cmd.exe`, process id 86, pid 3444), its
-`image`, its `platform_lineage` in a launcher run, or `marked` where the
-sandbox marks it as the sample's; an id the task does not list is stated
+`image`, its `platform_lineage` in a launcher run, and `sample_process_tree`:
+`true` in the sample's process tree, `false` for a listed process outside it,
+left out where the report does not say (the pack's line writes "in" or
+"outside the sample's process tree"). The process view's rows state the same
+key, and the guest's pid as `guest_pid` by the same declaration, where it is
+another number than the report's process id. The tree is read from the submitted file, never from a sandbox's own flag
+([how](/docs/architecture/rendered-report/)); an id the task does not list is stated
 `not_listed`, one listed more than once, or in more than one task by an
 indicator naming none, `not_settled`, and a field holding a value that cannot
 be an id states no process and is kept among the values. Beside them, the
@@ -320,9 +357,14 @@ most 8 values are kept, and what was cut is counted on the indicator
 written out: control and direction characters as escapes, a ledger id so that
 it cites nothing; the signature's name, the task and the image too.
 
-The answer's rows are the rows an answer without indicators gives, byte for
-byte, so the model's copy never shows fewer signatures for them at any call
-limit. Everything the indicators add comes after every row, in the room the
+The answer's rows are the rows an answer without indicators gives, but for one
+key: a signature's row states `sample_process_tree` itself, whether or not the
+room holds its indicators. It is `true` where at least one process they name,
+acting or acted on, is in the sample's process tree, `false` where they name
+at least one and every one is listed outside it (the pack's line then says
+"outside the sample's process tree" beside the name), and left out where they
+name none or the report does not settle one of them and none is in the tree.
+Everything else the indicators add comes after every row, in the room the
 rows leave within one budget for the whole answer (`SIGNATURE_ANSWER_CHARS`,
 24,000 characters, and never more than the model's copy of the answer holds
 whole under the job's limit for the call); where the rows alone do not leave
@@ -585,7 +627,7 @@ route read the declaration, never a format's name:
 | `reader` | The id of the registered report reader that reads the format into the neutral report: `cape2`, `cuckoo`, `triage`, `generic` or one an operator registers ([report readers](#report-readers-are-registered)), or empty for a format no reader reads yet. An upload of a format whose reader is not registered is refused (422) with a message saying so. |
 | `mapping` | For a format read by the JSONPath mapping reader (`generic`): where each part of its reports sits, in the shape of `sandbox.rest.mapping` (channels, `field_names`, `channels`, `places`). Each path is checked when the setting is saved. Absent, the format reads through `sandbox.rest.mapping`. A format that declares a mapping must name a reader that reads one; otherwise its upload is refused in words. |
 | `signature_scale` | What a signature's severity number means: `{name, rungs}`, the rung of the severity ladder (Informational, Low, Medium, High, Critical) each score from 1 up names. Absent where the format documents no scale. |
-| `display_name` | The name published text gives the sandbox whose report this is, such as the sentence that says a process the sandbox marks as the sample's is disputed (`Triage`, `CAPE`, `Cuckoo` for the built-ins); empty uses the format's `name`. |
+| `display_name` | The name published text gives the sandbox whose report this is, such as the sentence a report stored while the sandbox's own flag was read as a lineage carries (`Triage`, `CAPE`, `Cuckoo` for the built-ins); empty uses the format's `name`. |
 
 Field paths are the tool declarations' JSON-pointer-like paths (`/` keys and
 `*` for every item), read in time linear in the report. `**` (any depth) is
@@ -1149,7 +1191,22 @@ it and how many are not shown, and one whose share holds none of its lines
 beside that line is that line alone. Each detonation's first line says once
 that its launch text is shown escaped and that the exact text is the
 `launched_with` of any read of it; `request_detonation` compares a repeat on
-that exact text. An entry is a later detonation's only where the platform
+that exact text. A sandbox may open several tasks for one submission, some
+running the generated launcher and some the archive's sample on its own: where
+the launch record and the report's processes settle it, that first line, the
+further turn's text and, for the job's own launch arguments, the run-state line
+also say which tasks ran the sample with the arguments and
+which without, and for a launcher's archive that the platform gave the sample
+and the launch script their names, so neither name, nor the folder the file was
+started from, is the sample's choice, while a file the sample itself writes is
+still its own. The platform's reads hold both under
+`launch_by_task` and `names_the_platform_gave`, and every section the report's
+composer writes is told the names, as facts of the upload. A value's or a technique's mark names the
+detonation and its launch, not the task. Beside a later detonation's lines, the
+counts of Sigma and LOLBin matches say, in the room the job's own lines leave,
+that they are of the job's own detonation. A
+signature named among the signatures line's indicators that is the launcher's,
+and so not in the line's count, is said to be the launcher's. An entry is a later detonation's only where the platform
 recorded it (its own read of a detonation that came back, or a call of its
 in-process sandbox source) and names the detonation in the qualified form; a
 tool answer that only holds a `detonation` key is the tool's own, and the
@@ -1181,7 +1238,9 @@ never that the behaviour was observed: "in detonation 2, launched with
 signature tags where it is not the technique's ("tags this technique's parent
 T1222", "tags this technique's sub-technique T1070.004", "tags T1562.001
 (revoked by ATT&CK in favour of this technique)"), and the job's own detonation
-too where its signatures tag it. A report stored before the signatures were
+too where its signatures tag it. A signature whose hits are all of processes
+outside the sample's process tree is told apart: "tags this technique (outside
+the sample's process tree)". A report stored before the signatures were
 recorded prints its technique marks as they were written.
 The evidence index marks each later detonation's read; the platform's read of
 the job's own detonation (a call of one of its sandbox source's readers, or the

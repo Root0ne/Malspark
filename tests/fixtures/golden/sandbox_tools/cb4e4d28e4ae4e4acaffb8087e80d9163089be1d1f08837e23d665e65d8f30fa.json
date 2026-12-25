@@ -3780,7 +3780,8 @@
         "first_seen": "2026-07-25 17:53:13,129",
         "name": "cmd.exe",
         "pid": null,
-        "ppid": 2672
+        "ppid": 2672,
+        "sample_process_tree": true
       },
       {
         "call_count": 143,
@@ -3788,7 +3789,8 @@
         "first_seen": "2026-07-25 17:53:13,168",
         "name": "cmd.exe",
         "pid": null,
-        "ppid": 2672
+        "ppid": 2672,
+        "sample_process_tree": true
       },
       {
         "call_count": 164,
@@ -3796,7 +3798,8 @@
         "first_seen": "2026-07-25 17:53:13,536",
         "name": "attrib.exe",
         "pid": null,
-        "ppid": 1036
+        "ppid": 1036,
+        "sample_process_tree": true
       },
       {
         "call_count": 166,
@@ -3804,7 +3807,8 @@
         "first_seen": "2026-07-25 17:53:13,536",
         "name": "attrib.exe",
         "pid": null,
-        "ppid": 3520
+        "ppid": 3520,
+        "sample_process_tree": true
       },
       {
         "call_count": 1421,
@@ -3812,7 +3816,8 @@
         "first_seen": "2026-07-25 17:53:13,552",
         "name": "notepad.exe",
         "pid": null,
-        "ppid": 2672
+        "ppid": 2672,
+        "sample_process_tree": true
       },
       {
         "call_count": 2389,
@@ -3820,7 +3825,8 @@
         "first_seen": "2026-07-25 17:53:25,364",
         "name": "msdcsc.exe",
         "pid": null,
-        "ppid": 2672
+        "ppid": 2672,
+        "sample_process_tree": true
       },
       {
         "call_count": 1346,
@@ -3828,7 +3834,8 @@
         "first_seen": "2026-07-25 17:53:26,269",
         "name": "notepad.exe",
         "pid": null,
-        "ppid": 6544
+        "ppid": 6544,
+        "sample_process_tree": true
       },
       {
         "call_count": 0,
@@ -3836,7 +3843,8 @@
         "first_seen": "2026-07-25 17:54:47,994",
         "name": "services.exe",
         "pid": null,
-        "ppid": 488
+        "ppid": 488,
+        "sample_process_tree": false
       },
       {
         "call_count": 4036,
@@ -3845,6 +3853,7 @@
         "name": "cb4e4d28e4ae4e4acaff.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       },
       {
@@ -3853,7 +3862,8 @@
         "first_seen": "2026-08-10 21:06:31,826",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       }
     ],
     "staged_by_sandbox_note": "The row marked staged_by_sandbox is the first process that runs the submitted file, started by no process that runs it, at a path the report does not show written during the run: the sandbox started the submitted file from there.",

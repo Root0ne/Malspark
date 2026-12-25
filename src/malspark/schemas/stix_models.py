@@ -443,7 +443,8 @@ EVIDENCE_NOTE_PROPERTY = "x_malspark_evidence_note"
 # (``reporting.detonation_marks``); on a ``uses`` edge each also lists, as
 # ``signatures``, the detonation's sandbox signatures that tag the technique,
 # each ``{"name": …, "technique_id": …}`` with ``revoked_by`` where the id it
-# tags was revoked. Absent where only the job's own did.
+# tags was revoked and ``sample_process_tree`` where its hits say whether they
+# are of the sample's process tree. Absent where only the job's own did.
 OBSERVED_IN_PROPERTY = "x_malspark_observed_in"
 
 
@@ -763,11 +764,10 @@ class Process(_Observable):
 # leaves out of the sample's tree (``reporting.renderers.stix_renderer``), as
 # the report's network rows say it of a flow's process: ``false`` under
 # ``SAMPLE_TREE_PROPERTY`` for one outside the tree
-# (``sandbox_report.SAMPLE_TREE_KEY``), and under ``LINEAGE_DISPUTED_PROPERTY``
-# the one fact that alone names a disputed one as the sample's (``marked`` or
-# ``file``, ``sandbox_report.LINEAGE_DISPUTED_KEY``). A process of the tree
-# carries neither. The platform's own: a judge's object never carries them
-# (``judge_postprocess.PLATFORM_ONLY_PROPERTIES``).
+# (``sandbox_report.SAMPLE_TREE_KEY``). A process of the tree carries nothing.
+# ``LINEAGE_DISPUTED_PROPERTY`` stands only in a bundle exported while a
+# process could be disputed. The platform's own: a judge's object never
+# carries either (``judge_postprocess.PLATFORM_ONLY_PROPERTIES``).
 SAMPLE_TREE_PROPERTY = "x_malspark_sample_process_tree"
 LINEAGE_DISPUTED_PROPERTY = "x_malspark_lineage_disputed"
 
@@ -1027,7 +1027,8 @@ class TechniqueReview(_SpecConformantModel):
     said of each; a technique it said nothing
     of is not decided. ``unanswered`` says why there is no answer at all — the
     question timed out, failed, was not asked, or was answered in no line the
-    form names — and then nothing is withheld for it.
+    form names — and then nothing is withheld for it but a technique of
+    ``foreign``, which stands only on a keep.
     """
 
     asked: list[str] = Field(default_factory=list)
@@ -1044,6 +1045,11 @@ class TechniqueReview(_SpecConformantModel):
     # naming them describes them, each with that finding as the question
     # showed it; the report prints it beside the judge's answer.
     undescribed: dict[str, str] = Field(default_factory=dict)
+    # The techniques the question put to the judge with the fact that only
+    # processes outside the sample's tree stand behind them, each with that
+    # fact. One is published only on the judge's keep; a question that was
+    # never put lists none here. Left out of the serialised review when empty.
+    foreign: dict[str, str] = Field(default_factory=dict, exclude_if=lambda value: not value)
     # The techniques asked as checked by an agent or named by a tool's answer
     # and carried by nothing, each with where the question said it was seen.
     # Left out of the serialised review when empty, so a review written before

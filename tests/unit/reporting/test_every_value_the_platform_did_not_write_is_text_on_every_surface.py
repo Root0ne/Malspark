@@ -944,6 +944,14 @@ NOT_PRINTED = frozenset(
         "detection_signatures[].values_left_out[].value",
         "detection_signatures[].values_left_out[].why",
         "dynamic.given[]",
+        # What the publish rule reads to say whose process a value is of: a
+        # refusal prints the process, which is one the listing holds.
+        "dynamic.indicator_records[].guest_pid",
+        "dynamic.indicator_records[].observed_in[].detonation",
+        "dynamic.indicator_records[].observed_in[].launched_with",
+        "dynamic.indicator_records[].process_id",
+        "dynamic.indicator_records[].task",
+        "dynamic.indicator_records[].value",
         "dynamic.process_tree[].guest_pid",
         "dynamic.process_tree[].task",
         "dynamic.registry_mods[].new_value",

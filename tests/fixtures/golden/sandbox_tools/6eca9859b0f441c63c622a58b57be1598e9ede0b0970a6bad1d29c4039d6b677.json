@@ -1651,11 +1651,13 @@
         "pids": [
           "1484"
         ],
+        "sample_process_tree": true,
         "sha256": "d0ac4c168fc9d836b185fdb4f5221f81ee1c18e0ef3598b6e7dbaee860e91cf1",
         "size": 269312,
         "type": "data"
       }
     ],
+    "memory_regions": 0,
     "total": 1
   },
   "sandbox_mutexes": {
@@ -4164,6 +4166,7 @@
         "name": "6eca9859b0f441c63c62.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       },
       {
@@ -4172,7 +4175,8 @@
         "first_seen": "2026-07-25 17:53:29,624",
         "name": "RegSvcs.exe",
         "pid": null,
-        "ppid": 1484
+        "ppid": 1484,
+        "sample_process_tree": true
       },
       {
         "call_count": 81,
@@ -4180,7 +4184,8 @@
         "first_seen": "2026-07-25 17:53:49,412",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 510,
@@ -4188,7 +4193,8 @@
         "first_seen": "2026-07-25 17:53:51,772",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 15,
@@ -4196,7 +4202,8 @@
         "first_seen": "2026-07-25 17:54:31,473",
         "name": "services.exe",
         "pid": null,
-        "ppid": 488
+        "ppid": 488,
+        "sample_process_tree": false
       },
       {
         "call_count": 15,
@@ -4204,7 +4211,8 @@
         "first_seen": "2026-07-25 17:55:01,070",
         "name": "lsass.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       }
     ],
     "staged_by_sandbox_note": "The row marked staged_by_sandbox is the first process that runs the submitted file, started by no process that runs it, at a path the report does not show written during the run: the sandbox started the submitted file from there.",

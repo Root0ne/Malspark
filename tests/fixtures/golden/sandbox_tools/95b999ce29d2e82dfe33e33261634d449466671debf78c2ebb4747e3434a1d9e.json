@@ -3386,6 +3386,7 @@
         "name": "95b999ce29d2e82dfe33.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       },
       {
@@ -3394,7 +3395,8 @@
         "first_seen": "2026-08-10 23:10:54,113",
         "name": "WerFault.exe",
         "pid": null,
-        "ppid": 5044
+        "ppid": 5044,
+        "sample_process_tree": true
       }
     ],
     "staged_by_sandbox_note": "The row marked staged_by_sandbox is the first process that runs the submitted file, started by no process that runs it, at a path the report does not show written during the run: the sandbox started the submitted file from there.",

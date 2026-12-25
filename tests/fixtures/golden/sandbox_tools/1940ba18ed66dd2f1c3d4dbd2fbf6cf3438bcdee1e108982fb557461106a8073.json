@@ -3287,6 +3287,7 @@
         "name": "1940ba18ed66dd2f1c3d.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       }
     ],

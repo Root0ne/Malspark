@@ -3729,6 +3729,7 @@
         "name": "f75668dcd2d8c554bde1.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       },
       {
@@ -3737,7 +3738,8 @@
         "first_seen": "2026-08-10 21:53:23,818",
         "name": "f75668dcd2d8c554bde1.exe",
         "pid": null,
-        "ppid": 288
+        "ppid": 288,
+        "sample_process_tree": true
       },
       {
         "call_count": 804,
@@ -3745,7 +3747,8 @@
         "first_seen": "2026-08-10 21:53:26,911",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 679,
@@ -3753,7 +3756,8 @@
         "first_seen": "2026-08-10 21:53:29,463",
         "name": "JavawsJRE06.exe",
         "pid": null,
-        "ppid": 4360
+        "ppid": 4360,
+        "sample_process_tree": true
       },
       {
         "call_count": 2075,
@@ -3761,7 +3765,8 @@
         "first_seen": "2026-08-10 21:53:30,750",
         "name": "JavawsJRE06.exe",
         "pid": null,
-        "ppid": 5448
+        "ppid": 5448,
+        "sample_process_tree": true
       }
     ],
     "staged_by_sandbox_note": "The row marked staged_by_sandbox is the first process that runs the submitted file, started by no process that runs it, at a path the report does not show written during the run: the sandbox started the submitted file from there.",

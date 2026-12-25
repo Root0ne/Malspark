@@ -3313,6 +3313,16 @@ def brief_agent(agent: Any, state: AnalysisState, container: ServiceContainer) -
     # The job's packet captures, for the tool layer: with exactly one, a
     # capture argument is filled rather than asked for (``agents.tool_pinning``).
     agent._captures = job_captures(state)
+    agent._capture_of = job_capture_of(state)
+
+
+def job_capture_of(state: AnalysisState) -> dict[str, Any] | None:
+    """Whose capture the job's capture is, as the run kept it beside the capture's path."""
+    from malspark.analysis.pcap_summary import CAPTURE_OF_KEY, capture_of
+
+    report = state.get("sandbox_report")
+    network = report.get("network") if isinstance(report, dict) else None
+    return capture_of(network.get(CAPTURE_OF_KEY)) if isinstance(network, dict) else None
 
 
 def job_captures(state: AnalysisState) -> tuple[str, ...]:
@@ -7951,7 +7961,9 @@ def make_judge_node(
             # run could examine: it is not a degradation reason, and the
             # validation findings show each such claim to a reader whether or
             # not the judge then keeps the technique.
-            _ungrounded_note = ungrounded_technique_note(state.get("validation_findings"))
+            _ungrounded_note = ungrounded_technique_note(
+                state.get("validation_findings"), _corroboration
+            )
             # A run whose grounding could not search its own whole record says
             # so as a run fact. Every absence it stated is a note, and an
             # operator reading the verdict should know that before reading the
@@ -8160,6 +8172,9 @@ def make_judge_node(
                             ),
                             # The run's calls, for each technique's evidence roots.
                             ledger=_ledger,
+                            # What the sample's process tree is found by, for
+                            # whose act each technique is.
+                            submitted=judge_facts_identity(state),
                         )
                     except Exception as _exc:  # noqa: BLE001 — an unasked question withholds nothing
                         logger.warning(

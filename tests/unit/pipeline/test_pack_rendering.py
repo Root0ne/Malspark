@@ -10,8 +10,11 @@ can come from rendered as the counts and labels they carry.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 from malspark.pipeline.triage_pack import (
     PACK_HEADING,
@@ -156,7 +159,48 @@ class TestTheLines:
         }
         line = render_pack([_entry("capa", payload)], 0)
         assert line.startswith("[ev_0001] capa: 3 capabilities (")
-        assert "ATT&CK T1055.001, T1027 (rule-asserted)" in line
+        assert "(inject into process [T1055.001], obfuscated [T1027], no mapping)" in line
+        assert line.endswith("; in brackets the ATT&CK ids that rule asserts")
+
+    def test_the_rules_cut_for_room_are_counted_with_the_ids_they_assert(self) -> None:
+        rows = [
+            {"rule": f"rule number {n}", "attck": [f"a::b [T{1000 + n}]"], "addresses": ["0x1000"]}
+            for n in range(40)
+        ]
+        entry = _entry("capa", {"capabilities": rows})
+        whole = render_pack([entry], 0)
+        assert "more rules" not in whole
+        assert all(f"rule number {n} [T{1000 + n}] @ 0x1000" in whole for n in range(40))
+        cut = render_pack([entry], 700)
+        assert len(cut) <= 700
+        said = re.search(r"\(\+(\d+) more rules, with (T\d+(?:, T\d+)*) \(\+(\d+) more\)\)", cut)
+        assert said, cut
+        # Every id is on the line or counted: none is left out unsaid.
+        shown = len(re.findall(r"\[T\d+\]", cut))
+        assert shown + int(said[1]) == 40
+        assert said[2].count("T") + int(said[3]) == int(said[1])
+
+    def test_rules_cut_that_assert_no_id_are_counted_alone(self) -> None:
+        rows = [{"rule": f"a rule with a name {n}", "attck": []} for n in range(40)]
+        cut = render_pack([_entry("capa", {"capabilities": rows})], 400)
+        assert re.search(r" \(\+\d+ more\)\)\Z", cut), cut
+
+    @pytest.mark.parametrize(
+        ("starts", "library", "said"),
+        [
+            (["0x1000"], [], " over 1 function"),
+            (["0x1000", "0x2000", "0x3000"], "no: not looked for", " over 3 functions"),
+            (["0x1000", "0x2000"], [{"address": "0x2000", "name": "f"}], " over 1 function"),
+            ([], [], ""),
+        ],
+    )
+    def test_no_match_says_over_how_many_functions(
+        self, starts: list[str], library: Any, said: str
+    ) -> None:
+        payload = {"capabilities": [], "function_starts": starts, "library_functions": library}
+        assert render_pack([_entry("capa", payload)], 0) == (
+            f"[ev_0001] capa: 0 capabilities{said}"
+        )
 
     def test_yara_names_its_hits(self) -> None:
         payload = {"matches": [{"rule": "web_c2"}, {"rule": "upx_packed"}], "rule_count": 30}

@@ -4095,7 +4095,8 @@
         "first_seen": "2026-08-10 22:59:27,564",
         "name": "0014daeadce3a90746e8.exe",
         "pid": null,
-        "ppid": 2508
+        "ppid": 2508,
+        "sample_process_tree": true
       },
       {
         "call_count": 15634,
@@ -4103,7 +4104,8 @@
         "first_seen": "2026-08-10 22:59:37,126",
         "name": "wermgr.exe",
         "pid": null,
-        "ppid": 2588
+        "ppid": 2588,
+        "sample_process_tree": true
       }
     ],
     "total": 2

@@ -1549,6 +1549,7 @@
         "pids": [
           "5556"
         ],
+        "sample_process_tree": true,
         "sha256": "976c2b3f050f617995837f92ffdd6a0114252d57f1c50e0b9b019415edaf4f93",
         "size": 1321,
         "type": "XML 1.0 document, ASCII text, with CRLF line terminators"
@@ -1563,11 +1564,13 @@
         "pids": [
           "5556"
         ],
+        "sample_process_tree": true,
         "sha256": "8135c4e4eeaa741f752c0ab8f4ee33e3bb8a0cac5923812234f2e5177d50eb5b",
         "size": 1311,
         "type": "XML 1.0 document, ASCII text, with CRLF line terminators"
       }
     ],
+    "memory_regions": 0,
     "total": 2
   },
   "sandbox_mutexes": {
@@ -4099,6 +4102,7 @@
         "name": "bdfc24d604f256170914.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       },
       {
@@ -4107,7 +4111,8 @@
         "first_seen": "2026-08-13 23:43:52,362",
         "name": "services.exe",
         "pid": null,
-        "ppid": 488
+        "ppid": 488,
+        "sample_process_tree": false
       },
       {
         "call_count": 2870,
@@ -4115,7 +4120,8 @@
         "first_seen": "2026-08-13 23:45:40,454",
         "name": "bdfc24d604f256170914.exe",
         "pid": null,
-        "ppid": 3952
+        "ppid": 3952,
+        "sample_process_tree": true
       },
       {
         "call_count": 270,
@@ -4123,7 +4129,8 @@
         "first_seen": "2026-08-13 23:45:57,924",
         "name": "schtasks.exe",
         "pid": null,
-        "ppid": 5556
+        "ppid": 5556,
+        "sample_process_tree": true
       },
       {
         "call_count": 24,
@@ -4131,7 +4138,8 @@
         "first_seen": "2026-08-13 23:46:01,525",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 269,
@@ -4139,7 +4147,8 @@
         "first_seen": "2026-08-13 23:46:04,691",
         "name": "schtasks.exe",
         "pid": null,
-        "ppid": 5556
+        "ppid": 5556,
+        "sample_process_tree": true
       }
     ],
     "staged_by_sandbox_note": "The row marked staged_by_sandbox is the first process that runs the submitted file, started by no process that runs it, at a path the report does not show written during the run: the sandbox started the submitted file from there.",

@@ -26,6 +26,11 @@ Rule file format (YAML):
         description: "Classic process injection indicators"
         patterns: ["VirtualAllocEx", "WriteProcessMemory"]
 
+A rule may also carry ``all_of`` (strings that fire only together),
+``several_of`` (names that fire two at a time, none of them part of another)
+and ``word_end`` (each string has to end where no letter or digit follows):
+see :class:`YaraTTPRule`.
+
 Rule set source: data/yara_ttp_rules.yaml, or ``MALSPARK_YARA_RULES_DIR``.
 
 Integration:
@@ -36,6 +41,7 @@ Integration:
 from __future__ import annotations
 
 import re
+from collections.abc import Container
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -58,6 +64,10 @@ _DEFAULT_RULES_PATH = Path(__file__).parent.parent.parent.parent / "data" / "yar
 # ---------------------------------------------------------------------------
 # Data classes
 # ---------------------------------------------------------------------------
+
+# How many different strings of a rule's ``several_of`` fire it.
+SEVERAL = 2
+_ENDS_IN_A_WORD = re.compile(r"[A-Za-z0-9]\Z")
 
 
 @dataclass(frozen=True)
@@ -89,6 +99,29 @@ class YaraTTPRule:
     # in it must be present. `MiniDumpWriteDump` is in a crash reporter and
     # `lsass.exe` is in every process lister; the pair is the technique.
     all_of: tuple[str, ...] = ()
+    # Names an ordinary program carries one of: ``SEVERAL`` different ones
+    # together are one more way to fire. No name may hold another of them,
+    # ignoring case: one string in the file would then count as two.
+    several_of: tuple[str, ...] = ()
+    # Whether each string of the rule has to end where it ends: no ASCII
+    # letter or digit follows it. ``.locked`` is an extension, ``.lockedInt``
+    # is the start of a longer name.
+    word_end: bool = False
+
+    def counted(self, found: Container[str]) -> list[str]:
+        """The identifiers (``0``, ``a0``, ``s0``) of ``found`` that the condition counted.
+
+        A string of a group that did not complete is in the file and fired
+        nothing: listed among the rule's strings it would say the group counted.
+        """
+        alone = [str(i) for i in range(len(self.patterns)) if str(i) in found]
+        together = [f"a{i}" for i in range(len(self.all_of)) if f"a{i}" in found]
+        several = [f"s{i}" for i in range(len(self.several_of)) if f"s{i}" in found]
+        if len(together) < len(self.all_of):
+            together = []
+        if len(several) < SEVERAL:
+            several = []
+        return alone + together + several
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> YaraTTPRule:
@@ -108,6 +141,18 @@ class YaraTTPRule:
         )
         patterns = tuple(str(p) for p in data.get("patterns", []))
         all_of = tuple(str(p) for p in data.get("all_of", []))
+        several_of = tuple(str(p) for p in data.get("several_of", []))
+        lowered = [name.lower() for name in several_of]
+        for at, name in enumerate(lowered):
+            if any(name in other for other in lowered[:at] + lowered[at + 1 :]):
+                raise ValueError(f"several_of: {several_of[at]!r} is part of another of its names")
+        word_end = data.get("word_end", False)
+        if not isinstance(word_end, bool):
+            raise ValueError("word_end is true or false")
+        if word_end:
+            for text in (*patterns, *all_of, *several_of):
+                if not _ENDS_IN_A_WORD.search(text):
+                    raise ValueError(f"word_end: {text!r} does not end in a letter or digit")
         raw_platforms = data.get("platform") or ["any"]
         if isinstance(raw_platforms, str):
             raw_platforms = [raw_platforms]
@@ -122,6 +167,8 @@ class YaraTTPRule:
             patterns=patterns,
             platform=platform,
             all_of=all_of,
+            several_of=several_of,
+            word_end=word_end,
         )
 
 
@@ -205,21 +252,54 @@ class YaraMatch:
 # ---------------------------------------------------------------------------
 
 
-def literal_expression(pattern: str) -> str:
+def literal_expression(pattern: str, word_end: bool = False) -> str:
     """The expression the fallback searches a rule's string with, in both forms the engine reads.
 
     As written and with a zero byte after each of its bytes, which is how a
     program calling the wide Windows APIs holds it. The text it is searched in
-    is the file's bytes decoded as UTF-8.
+    is the file's bytes decoded as UTF-8. With ``word_end``, only where no
+    ASCII letter or digit follows in the same form; an underscore that follows
+    is part of the match, as it is for the engine (``_engine_expression``).
     """
     wide = b"".join(bytes((byte, 0)) for byte in pattern.encode("utf-8"))
-    return f"{re.escape(pattern)}|{re.escape(wide.decode('utf-8', 'surrogateescape'))}"
+    narrow_end = wide_end = ""
+    if word_end:
+        narrow_end = "(?:_|(?![A-Za-z0-9]))"
+        wide_end = "(?:_\x00|(?![A-Za-z0-9]\x00))"
+    return (
+        f"{re.escape(pattern)}{narrow_end}"
+        f"|{re.escape(wide.decode('utf-8', 'surrogateescape'))}{wide_end}"
+    )
+
+
+def _engine_expression(pattern: str) -> str:
+    """``pattern`` as a YARA expression that ends where no ASCII letter or digit follows.
+
+    The engine's ``\\b`` reads the next character in the form it matched
+    (ASCII or wide) and takes an underscore for a letter, which is therefore
+    matched beside it.
+    """
+    text = "".join(
+        chr(byte) if chr(byte).isascii() and chr(byte).isalnum() else f"\\x{byte:02x}"
+        for byte in pattern.encode("utf-8")
+    )
+    return f"/{text}(_|\\b)/"
+
+
+def named_strings(rule: YaraTTPRule) -> dict[str, str]:
+    """Every string of ``rule`` by the name the engine gives it, without its ``$``."""
+    return {
+        **{str(i): text for i, text in enumerate(rule.patterns)},
+        **{f"a{i}": text for i, text in enumerate(rule.all_of)},
+        **{f"s{i}": text for i, text in enumerate(rule.several_of)},
+    }
 
 
 def _pattern_of(rule: Any, identifier: str) -> str | None:
     """The rule's own text for a compiled string identifier, or ``None``.
 
-    ``$N`` names ``rule.patterns[N]`` and ``$aN`` names ``rule.all_of[N]``.
+    ``$N`` names ``rule.patterns[N]``, ``$aN`` names ``rule.all_of[N]`` and
+    ``$sN`` names ``rule.several_of[N]``.
     """
     if rule is None or not identifier.startswith("$"):
         return None
@@ -227,6 +307,8 @@ def _pattern_of(rule: Any, identifier: str) -> str | None:
     pool = rule.patterns
     if body.startswith("a"):
         pool, body = rule.all_of, body[1:]
+    elif body.startswith("s"):
+        pool, body = rule.several_of, body[1:]
     if not body.isdigit():
         return None
     index = int(body)
@@ -252,8 +334,8 @@ class YaraLayer:
         self._rules = rules
         self._yara_rules: Any = None
         self._yara_id_map: dict[str, str] = {}
-        self._compiled: dict[str, list[re.Pattern[str]]] = {}
-        self._compiled_all_of: dict[str, list[re.Pattern[str]]] = {}
+        # Each rule's strings for the fallback, by the name the engine gives them.
+        self._compiled: dict[YaraTTPRule, dict[str, re.Pattern[str]]] = {}
         # Platform-filter telemetry (parallel to SigmaLayer).
         self._filtered_count: int = 0
         # The rule files of a directory corpus that could not be read, each
@@ -272,14 +354,8 @@ class YaraLayer:
             logger.info("YaraLayer: compiled %d rules with yara-python engine.", len(rules))
         else:
             # No yara-python: build the regex fallback so scanning still works.
-            self._compiled = {
-                rule.id: [re.compile(literal_expression(p), re.IGNORECASE) for p in rule.patterns]
-                for rule in rules
-            }
-            self._compiled_all_of = {
-                rule.id: [re.compile(literal_expression(p), re.IGNORECASE) for p in rule.all_of]
-                for rule in rules
-            }
+            for rule in rules:
+                self._literals(rule)
             if rules:
                 logger.info(
                     "YaraLayer: yara-python unavailable; using %d-rule regex fallback.",
@@ -398,18 +474,14 @@ class YaraLayer:
             yara_id = _yara_safe_id(rule.id)
             _id_map[yara_id] = rule.id
             strings_block = "\n".join(
-                f'        ${i} = "{_escape_yara_string(p)}" ascii wide nocase'
-                for i, p in enumerate(rule.patterns)
+                f"        ${name} = "
+                + (_engine_expression(text) if rule.word_end else f'"{_escape_yara_string(text)}"')
+                + " ascii wide nocase"
+                for name, text in named_strings(rule).items()
             )
-            if rule.all_of:
-                together = "\n".join(
-                    f'        $a{i} = "{_escape_yara_string(p)}" ascii wide nocase'
-                    for i, p in enumerate(rule.all_of)
-                )
-                strings_block = f"{strings_block}\n{together}" if strings_block else together
-            # "any of these on its own, or every one of those together". The
-            # numbered set is listed rather than wildcarded so it can never
-            # reach into the ``$a`` group.
+            # "any of these on its own, or every one of those together, or
+            # several of these". The numbered set is listed rather than
+            # wildcarded so it can never reach into the other groups.
             clauses = []
             if rule.patterns:
                 clauses.append(
@@ -417,6 +489,8 @@ class YaraLayer:
                 )
             if rule.all_of:
                 clauses.append("all of ($a*)")
+            if rule.several_of:
+                clauses.append(f"{SEVERAL} of ($s*)")
             condition = " or ".join(clauses) or "false"
             # YARA meta values: string, integer, boolean only (no float). A
             # note rule writes neither id nor confidence, so nothing reading
@@ -461,33 +535,28 @@ class YaraLayer:
         the ordinary patterns only, so the pair form of a rule could not fire
         at all on a host with no yara-python.
 
-        A together-group contributes its strings only when every one of them
-        is present. Half a pair is not evidence and must not be listed as
-        though it were.
+        A group contributes its strings only when it completed
+        (:meth:`YaraTTPRule.counted`). Half a pair is not evidence and must not
+        be listed as though it were.
         """
-        found = [
-            pattern
-            for pattern, compiled in zip(rule.patterns, self._literals(rule), strict=True)
-            if compiled.search(text)
-        ]
-        together = self._literals(rule, group=True)
-        if together and all(compiled.search(text) for compiled in together):
-            found.extend(rule.all_of)
-        return found
+        found = {name for name, held in self._literals(rule).items() if held.search(text)}
+        strings = named_strings(rule)
+        return [strings[name] for name in rule.counted(found)]
 
-    def _literals(self, rule: YaraTTPRule, *, group: bool = False) -> list[re.Pattern[str]]:
+    def _literals(self, rule: YaraTTPRule) -> dict[str, re.Pattern[str]]:
         """This rule's compiled literals, built on demand.
 
         The index is dropped when yara-python compiles the corpus, because the
         engine is then the one that scans; a caller that asks for the fallback
         anyway gets it compiled here and kept.
         """
-        index = self._compiled_all_of if group else self._compiled
-        compiled = index.get(rule.id)
+        compiled = self._compiled.get(rule)
         if compiled is None:
-            strings = rule.all_of if group else rule.patterns
-            compiled = [re.compile(literal_expression(p), re.IGNORECASE) for p in strings]
-            index[rule.id] = compiled
+            compiled = {
+                name: re.compile(literal_expression(text, rule.word_end), re.IGNORECASE)
+                for name, text in named_strings(rule).items()
+            }
+            self._compiled[rule] = compiled
         return compiled
 
     def _yara_scan(self, data: bytes) -> list[YaraMatch]:
@@ -517,10 +586,15 @@ class YaraLayer:
             matched_patterns: list[str] = []
             seen: set[str] = set()
             source_rule = next((r for r in self._rules if r.id == rule_id), None)
+            # The engine reports every string it matched, including one from
+            # a group that did not complete.
+            named = {string_match.identifier[1:] for string_match in match.strings}
+            counted = source_rule.counted(named) if source_rule is not None else None
             for string_match in match.strings:
                 identifier = string_match.identifier
-                # The compiled strings are ``$N`` (the rule's N-th pattern) and
-                # ``$aN`` (the N-th of its together-group); each is reported as
+                if counted is not None and identifier[1:] not in counted:
+                    continue
+                # Each compiled string (``_pattern_of``) is reported as
                 # the pattern the rule was written with, not the bytes the
                 # case-insensitive engine happened to see.
                 pat = _pattern_of(source_rule, identifier)
@@ -539,16 +613,6 @@ class YaraLayer:
                     if decoded not in seen:
                         matched_patterns.append(decoded)
                         seen.add(decoded)
-
-            # The engine reports every string it matched, including one from
-            # a together-group that did not complete. The rule may have fired
-            # on something else entirely, and listing half a pair among the
-            # strings that fired it says the group counted when it did not.
-            rule = next((r for r in self._rules if r.id == rule_id), None)
-            if rule is not None and rule.all_of:
-                group = {p.lower() for p in rule.all_of}
-                if not group <= {p.lower() for p in matched_patterns}:
-                    matched_patterns = [p for p in matched_patterns if p.lower() not in group]
 
             results.append(
                 YaraMatch(

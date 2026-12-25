@@ -1921,6 +1921,7 @@
         "pids": [
           "3512"
         ],
+        "sample_process_tree": true,
         "sha256": "bb0e1fa360a4d21dc9690fb1b0d2aed20097f7c98914d331e98313620197a592",
         "size": 1600,
         "type": "XML 1.0 document, ASCII text"
@@ -1935,6 +1936,7 @@
         "pids": [
           "5720"
         ],
+        "sample_process_tree": true,
         "sha256": "39b16b3a00b6b43c6820357127228c0768a577153014ce7b0ea3c585244dc08b",
         "size": 1310,
         "type": "XML 1.0 document, ASCII text, with CRLF line terminators"
@@ -1949,6 +1951,7 @@
         "pids": [
           "5720"
         ],
+        "sample_process_tree": true,
         "sha256": "3086d914f6b23268f8a12cb1a05516cd5465c2577e1d1e449f1b45c8e5e8f83c",
         "size": 1320,
         "type": "XML 1.0 document, ASCII text, with CRLF line terminators"
@@ -1963,11 +1966,13 @@
         "pids": [
           "4528"
         ],
+        "sample_process_tree": true,
         "sha256": "96ad1146eb96877eab5942ae0736b82d8b5e2039a80d3d6932665c1a4c87dcf7",
         "size": 60,
         "type": "ASCII text, with no line terminators"
       }
     ],
+    "memory_regions": 0,
     "total": 4
   },
   "sandbox_mutexes": {
@@ -4566,7 +4571,8 @@
         "first_seen": "2026-07-25 17:54:55,070",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 259,
@@ -4574,7 +4580,8 @@
         "first_seen": "2026-07-25 17:55:14,551",
         "name": "schtasks.exe",
         "pid": null,
-        "ppid": 3512
+        "ppid": 3512,
+        "sample_process_tree": true
       },
       {
         "call_count": 10763,
@@ -4582,7 +4589,8 @@
         "first_seen": "2026-07-25 17:55:14,557",
         "name": "powershell.exe",
         "pid": null,
-        "ppid": 3512
+        "ppid": 3512,
+        "sample_process_tree": true
       },
       {
         "call_count": 133,
@@ -4590,7 +4598,8 @@
         "first_seen": "2026-07-25 17:55:15,710",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 196,
@@ -4598,7 +4607,8 @@
         "first_seen": "2026-07-25 17:55:34,334",
         "name": "WmiPrvSE.exe",
         "pid": null,
-        "ppid": 816
+        "ppid": 816,
+        "sample_process_tree": false
       },
       {
         "call_count": 73,
@@ -4606,7 +4616,8 @@
         "first_seen": "2026-07-25 17:55:34,922",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 2476,
@@ -4614,7 +4625,8 @@
         "first_seen": "2026-07-25 17:55:36,599",
         "name": "RegSvcs.exe",
         "pid": null,
-        "ppid": 3512
+        "ppid": 3512,
+        "sample_process_tree": true
       },
       {
         "call_count": 269,
@@ -4622,7 +4634,8 @@
         "first_seen": "2026-07-25 17:55:45,385",
         "name": "schtasks.exe",
         "pid": null,
-        "ppid": 5720
+        "ppid": 5720,
+        "sample_process_tree": true
       },
       {
         "call_count": 268,
@@ -4630,7 +4643,8 @@
         "first_seen": "2026-07-25 17:55:46,791",
         "name": "schtasks.exe",
         "pid": null,
-        "ppid": 5720
+        "ppid": 5720,
+        "sample_process_tree": true
       },
       {
         "call_count": 15606,
@@ -4639,6 +4653,7 @@
         "name": "f7e80f5e92bd4d9267be.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       }
     ],

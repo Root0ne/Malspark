@@ -3797,31 +3797,77 @@ FUNCTION_QUESTION_ASK = (
 )
 
 
-def ungrounded_technique_note(findings: Any) -> str:
+def ungrounded_technique_note(findings: Any, traced: Mapping[str, Any] | None = None) -> str:
     """What the judge is told about technique claims that cite nothing.
 
     Read off the unresolved rows rather than recomputed: these are the claims
-    an analyst was already asked about and kept, and the judge weighing them
-    is entitled to know which of the techniques in front of it nothing in the
-    run establishes. Empty when there are none, which is the usual case.
+    an analyst was already asked about and kept. Each is a fact about that
+    analyst's claims and not about the technique, so the note is grouped by
+    analyst, says what the groups share once, and gives each technique with, in
+    brackets, the number of its claims where it is more than one and, with the
+    run's corroboration rows (:func:`corroboration`), the other sources counted
+    for it. Empty when there are none, which is the usual case.
     """
-    rows: list[Any] = []
+    rows: list[tuple[str, Any]] = []
     if isinstance(findings, dict):
-        for entries in findings.values():
-            rows.extend(entries or [])
+        for agent, entries in findings.items():
+            rows.extend((str(agent), row) for row in entries or [])
     else:
-        rows.extend(findings or [])
-    named: list[str] = []
-    for row in rows:
+        rows.extend(("", row) for row in findings or [])
+    # Per analyst and technique, how many of its claims.
+    named: dict[str, dict[str, int]] = {}
+    for holder, row in rows:
         data = row if isinstance(row, dict) else getattr(row, "__dict__", {}) or {}
         if str(data.get("code") or "") != UNGROUNDED_TECHNIQUE_CODE:
             continue
         match = TECHNIQUE_WORD_RE.search(str(data.get("message") or ""))
-        if match and match.group(0) not in named:
-            named.append(match.group(0))
-    if not named:
+        if match:
+            # A row handed up from an agent that was asked by another is about
+            # the claim of the last agent of its route.
+            route = [step for step in str(data.get("route") or "").split(ROUTE_SEPARATOR) if step]
+            agent = route[-1] if route else str(data.get("agent") or "") or holder
+            held = named.setdefault(agent, {})
+            held[match.group(0)] = held.get(match.group(0), 0) + 1
+    counted = {
+        tid: _other_sources_words((traced or {}).get(tid))
+        for techniques in named.values()
+        for tid in techniques
+    }
+    # What holds for every group is said once, in the first.
+    common = " that cite no evidence from this run"
+    if any(counted.values()):
+        common += ", with what else is counted for the technique in brackets"
+    said: list[str] = []
+    for agent, techniques in named.items():
+        listed: list[str] = []
+        for tid, claims in techniques.items():
+            facts = [f"{claims} claims"] if claims > 1 else []
+            if counted[tid]:
+                facts.append(counted[tid])
+            listed.append(f"{tid} ({'; '.join(facts)})" if facts else tid)
+        if said:
+            opening = f"of {agent or 'an analyst not named'}"
+        else:
+            opening = f"claims{f' of {agent}' if agent else ''}{common}"
+        said.append(f"{opening}: {', '.join(listed)}")
+    return "; ".join(said)
+
+
+def _other_sources_words(row: Any) -> str:
+    """``34 sources`` or ``no other source``: what a corroboration row counts for its technique.
+
+    Sources cited only to state an absence are left out; ``""`` where the row
+    was not given or holds no others than those.
+    """
+    from malspark.reporting.technique_evidence import technique_absence_ids
+
+    if not isinstance(row, Mapping) or not isinstance(row.get("sources"), list):
         return ""
-    return "technique claims citing no evidence from this run: " + ", ".join(named)
+    absent = {i.lower() for i in technique_absence_ids(row)}
+    cited = sum(1 for source in row["sources"] if str(source).lower() not in absent)
+    if cited:
+        return f"{cited} source{'' if cited == 1 else 's'}"
+    return "" if absent else "no other source"
 
 
 VALIDITY_CODE = "attck.unknown_id"
@@ -20003,6 +20049,7 @@ def technique_absence_sources(
     technique with none is left out. Empty without a ledger.
     """
     from malspark.analysis.evidence_roots import run_roots
+    from malspark.analysis.launch_ordered import launch_ordered
     from malspark.pipeline.evidence_summary import (
         asserted_techniques,
         asserting_source,
@@ -20048,10 +20095,11 @@ def technique_absence_sources(
                 if tid:
                     read(tid, said, cited, absences_of(finding))
     invalid = invalid_technique_ids(entries)
+    ordered = launch_ordered(entries)
     for entry in entries:
         if asserting_source(entry) is None or getattr(entry, "repeated_of", None):
             continue
-        for tid in asserted_techniques(entry):
+        for tid in asserted_techniques(entry, ordered):
             if tid not in invalid:
                 present.setdefault(tid, set()).add(str(getattr(entry, "id", "") or "").lower())
     out: dict[str, list[str]] = {}
@@ -20066,6 +20114,8 @@ def technique_sources(
     isrs: dict[str, Any] | None,
     ledger: Sequence[Any] | None,
     found: Any = None,
+    *,
+    asserted: bool = True,
 ) -> dict[str, dict[str, tuple[str, tuple[str, ...]]]]:
     """Per technique id, ``{source: (reading, roots)}`` over the statements naming it.
 
@@ -20083,7 +20133,8 @@ def technique_sources(
     cited for its absence: a source, placed nowhere. So is any source the
     statement itself says it cites for one (``analysis.stated_absence``). Empty
     without a ledger. ``found`` is the run's ``RunRoots`` where the caller
-    already read it.
+    already read it; ``asserted=False`` leaves the asserting tools' own rows
+    out and reads the statements alone.
     """
     from malspark.analysis.evidence_roots import (
         READING_RULE,
@@ -20092,6 +20143,7 @@ def technique_sources(
         run_roots,
         stronger_reading,
     )
+    from malspark.analysis.launch_ordered import launch_ordered
     from malspark.pipeline.evidence_summary import (
         asserted_techniques,
         asserting_source,
@@ -20118,12 +20170,13 @@ def technique_sources(
                 into[source] = (reading, tuple(placed))
 
     invalid = invalid_technique_ids(entries)
+    ordered = launch_ordered(entries)
     # The techniques each asserting entry's own rows name.
     asserts: dict[str, set[str]] = {}
     for entry in entries:
         if asserting_source(entry) is not None:
             asserts[str(getattr(entry, "id", "") or "").lower()] = {
-                tid for tid in asserted_techniques(entry) if tid not in invalid
+                tid for tid in asserted_techniques(entry, ordered) if tid not in invalid
             }
 
     def cited_sources(
@@ -20183,12 +20236,12 @@ def technique_sources(
                 tid = str(raw or "").strip().upper()
                 if tid:
                     add(tid, cited_sources(said, cited, tid, stated=absences_of(finding)))
-    for entry in entries:
+    for entry in entries if asserted else ():
         if asserting_source(entry) is None:
             continue
         if getattr(entry, "repeated_of", None):
             continue
-        for tid in asserted_techniques(entry):
+        for tid in asserted_techniques(entry, ordered):
             if tid not in invalid:
                 add(tid, roots.sources_of_assertion(str(getattr(entry, "id", "") or ""), tid))
     return out
@@ -20205,6 +20258,7 @@ def technique_roots(
     without a ledger.
     """
     from malspark.analysis.evidence_roots import RootCount, run_roots
+    from malspark.analysis.launch_ordered import launch_ordered
     from malspark.pipeline.evidence_summary import (
         asserted_techniques,
         asserting_source,
@@ -20240,12 +20294,13 @@ def technique_roots(
                 if tid:
                     out.setdefault(tid, RootCount()).add(*found.of_statement(said, cited))
     invalid = invalid_technique_ids(entries)
+    ordered = launch_ordered(entries)
     for entry in entries:
         if asserting_source(entry) is None:
             continue
         if getattr(entry, "repeated_of", None):
             continue
-        for tid in asserted_techniques(entry):
+        for tid in asserted_techniques(entry, ordered):
             if tid not in invalid:
                 out.setdefault(tid, RootCount()).add(
                     *found.of_assertion(str(getattr(entry, "id", "") or ""), tid)

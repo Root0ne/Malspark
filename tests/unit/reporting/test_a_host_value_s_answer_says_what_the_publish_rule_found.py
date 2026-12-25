@@ -177,6 +177,23 @@ class TestTheListingIsTheOneItWasMatchedAgainst:
             "process list it read does not state a guest pid for every process"
         )
 
+    def test_a_record_is_told_what_its_own_task_s_listing_names(self) -> None:
+        # Only task t1 lists a process of the sample.
+        processes = [
+            ProcessNode(pid=85, ppid=56, name=SAMPLE, task="t1"),
+            ProcessNode(pid=40, ppid=4, name="svchost.exe", task="t1"),
+            ProcessNode(pid=41, ppid=4, name="svchost.exe", task="t2"),
+        ]
+
+        assert _fact(processes, {"pids": ["40"], "task": "t1"}) == (
+            "the publish rule matched pid 40 of task t1 to a listed process outside the "
+            "sample's process tree"
+        )
+        assert _fact(processes, {"pids": ["41"], "task": "t2"}) == (
+            "the publish rule matched pid 41 of task t2 to a listed process and found no "
+            "process of the sample in the process list it read"
+        )
+
 
 class TestTheFormsCarryNoMarkOutsideBrackets:
     def test_no_comma_or_semicolon_outside_brackets(self) -> None:

@@ -19,6 +19,8 @@ What is here is the part no scanner owns:
 * which rule of a capability-rule tool (a tool of declared kind
   ``capability_rules``) agrees with a stated row, by the rule's namespace and
   name (``rule_agrees``);
+* the absence of such a read from an x64 file's code (``no_peb_read_in``), and
+  the rules that name one there (``rules_with_no_read``);
 * the reading of a scan's rows into that shape (``read_findings``) and the
   rule it states them by (``STATED_RULE``), the same for every provider's
   scan: Ghidra's own pass and a server's declared scan tool
@@ -172,6 +174,8 @@ RULE_NAME_KINDS: dict[str, tuple[str, ...]] = {
     "PEB access": ("peb", "teb"),
     "access PEB ldr_data": ("peb", "teb"),
 }
+# The kinds of a TEB/PEB read.
+_TEB_KINDS = frozenset({"peb", "teb"})
 # Every kind a stated row can have.
 SCAN_KINDS = frozenset(_DEBUGGER_KINDS + _VM_KINDS)
 
@@ -446,6 +450,76 @@ def gs_reads(image: Any) -> list[dict[str, Any]]:
     return rows
 
 
+# Any x64 instruction through GS that writes 0x60 as its address: the GS prefix,
+# other prefixes, an opcode that takes a ModRM (one byte, two, three or VEX),
+# and a ModRM (with a SIB byte where it asks for one) whose displacement is
+# 0x60 in one byte or four, or a ``moffs`` form. Wider than ``_GS_READ`` on
+# purpose: it is read for an absence, so bytes that only look like such an
+# instruction count as one. The run of other prefixes holds no second GS prefix:
+# a search from the last of several finds the same instruction, and a section
+# full of that byte is read once.
+_GS_60 = re.compile(
+    rb"\x65[\x26\x2e\x36\x3e\x64\x66\x67\xf0\xf2\xf3]{0,13}(?:"
+    rb"[\x40-\x4f]?[\xa0-\xa3]\x60\x00\x00\x00"
+    rb"|(?:[\x40-\x4f]?(?:\x0f[\x38\x3a].|\x0f."
+    rb"|[\x00-\x03\x08-\x0b\x10-\x13\x18-\x1b\x20-\x23\x28-\x2b\x30-\x33\x38-\x3b\x63\x69\x6b"
+    rb"\x80\x81\x83-\x8f\xc0\xc1\xc6\xc7\xd0-\xd3\xd8-\xdf\xf6\xf7\xfe\xff])"
+    rb"|\xc5..|\xc4...)(?:"
+    rb"[\x40-\x43\x45-\x4b\x4d-\x53\x55-\x5b\x5d-\x63\x65-\x6b\x6d-\x73\x75-\x7b\x7d-\x7f]\x60"
+    rb"|[\x44\x4c\x54\x5c\x64\x6c\x74\x7c].\x60"
+    rb"|[\x80-\x83\x85-\x8b\x8d-\x93\x95-\x9b\x9d-\xa3\xa5-\xab\xad-\xb3\xb5-\xbb\xbd-\xbf]"
+    rb"\x60\x00\x00\x00"
+    rb"|[\x04\x0c\x14\x1c\x24\x2c\x34\x3c\x84\x8c\x94\x9c\xa4\xac\xb4\xbc].\x60\x00\x00\x00"
+    rb"))",
+    re.DOTALL,
+)
+
+
+def no_peb_read_in(image: Any) -> list[list[int]]:
+    """The code of an AMD64 file, as offset ranges, where no GS:[0x60] read is written.
+
+    Each executable section's range from the image base, when no byte sequence
+    in any of them can be an instruction through GS with 0x60 as its address
+    (``_GS_60``). ``[]`` when one can be, for another machine, for no image, or
+    where a section's bytes are not all in the file: nothing can then be said
+    of an absence. A read whose address a register completes writes another
+    number or none, and code unpacked at run time is not in the file: neither
+    is covered, and the line that states the absence says so.
+    """
+    if image is None or getattr(image, "machine", 0) != _AMD64_MACHINE:
+        return []
+    spans: list[list[int]] = []
+    for section in image.code_sections():
+        code = image.section_bytes(section)
+        if len(code) != section.mapped_size or _GS_60.search(code):
+            return []
+        spans.append([section.rva, section.rva + section.mapped_size])
+    return spans
+
+
+def rules_with_no_read(
+    rule_rows: Iterable[dict[str, Any]], spans: Sequence[Sequence[int]]
+) -> list[dict[str, str]]:
+    """The rules that state a PEB read and no other kind, each at its first place in ``spans``.
+
+    ``spans`` is :func:`no_peb_read_in`'s answer. A rule with a place outside
+    the code that was read is left out: the absence does not speak of it.
+    """
+    out: list[dict[str, str]] = []
+    for row in rule_rows:
+        rule = str(row.get("rule") or "")
+        kinds = rule_kinds(rule, str(row.get("namespace") or ""))
+        if kinds is None or "peb" not in kinds or not kinds <= _TEB_KINDS:
+            continue
+        places = [str(a) for a in row.get("addresses") or []]
+        values = [operand_value(place) for place in places]
+        if places and all(
+            v is not None and any(low <= v < high for low, high in spans) for v in values
+        ):
+            out.append({"rule": rule, "at": places[0]})
+    return out
+
+
 def cpuid_leaf_said(code: Code, offset: str) -> str:
     """What the code around a CPUID shows it asks, when it shows the hypervisor question."""
     at = code.at(offset)
@@ -564,7 +638,9 @@ def read_findings(
     the pack to state where a capa rule in the same function agrees and to
     count otherwise (``triage_pack._anti_analysis_with_capa``). A language
     runtime reads the PEB too (the UCRT's exit path reads ``NtGlobalFlag``),
-    and capa leaves the library functions it recognises out.
+    and capa leaves the library functions it recognises out. ``no_peb_read_in``
+    is there only for an x64 file whose code writes no ``GS:[0x60]`` read: the
+    ranges that were read, for the pack to say so beside a rule that names one.
     """
     code = Code(image, function_starts)
     stated: list[dict[str, Any]] = []
@@ -607,8 +683,11 @@ def read_findings(
         if key not in stated_keys:
             stated_keys.add(key)
             beside_capa.append(fact)
-    return {
+    answer: dict[str, Any] = {
         "stated": stated,
         "beside_capa": beside_capa,
         "not_stated": len(unstated_keys - stated_keys),
     }
+    if spans := no_peb_read_in(image):
+        answer["no_peb_read_in"] = spans
+    return answer

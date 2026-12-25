@@ -7,14 +7,11 @@ no process of the sample, and which runs none of its files — reached one
 address on 443. The mapping put that flow in the sample's process tree, on
 Triage's ``orig`` mark alone, so the address went out as the sample's C2 in
 STIX, ``/iocs``, the YARA draft and a Suricata rule, while the report's own
-text tied it to that process and called it no indicator. Where Triage's mark
-and the submitted file's own process tree disagree about a process, its
-attribution is now not stated; the row names the process and both facts, and
-it is published only when a model keeps it. The run's artefacts do not keep
-Triage's marks, so every shape that could have produced the run is tested:
-only the desktop process marked, the sample and the desktop process marked,
-every listed process marked, and nothing marked. Every surface reads that one
-answer.
+text tied it to that process and called it no indicator. Whose process it is
+is read from the submitted file alone, so every shape of the flag gives one
+answer: only the desktop process flagged, the sample and the desktop process
+flagged, every listed process flagged, and nothing flagged. Every surface
+reads that one answer.
 
 The process table and the flows are the run's own rows.
 """
@@ -31,7 +28,6 @@ from malspark.reporting.detection_signatures import build_detection_rules
 from malspark.reporting.ledger_projection import network_from_ledger
 from malspark.reporting.models import MalwareReport
 from malspark.reporting.renderers.stix_renderer import (
-    MARKED_ONLY_PROCESS,
     ExtendedSTIXRenderer,
     emulation_kwargs,
     publish_answer,
@@ -102,23 +98,16 @@ MARKED_SHAPES = [
     pytest.param({105}, id="only-the-desktop-process-marked"),
     pytest.param({84, 87, 105}, id="the-sample-and-the-desktop-process-marked"),
     pytest.param({84, 87, 96, 100, 102, 104, 105}, id="every-listed-process-marked"),
+    pytest.param(set(), id="nothing-marked"),
 ]
 
 
 @pytest.mark.parametrize("marked", MARKED_SHAPES)
-def test_a_marked_desktop_process_the_file_does_not_name_states_no_attribution(
-    marked: set[int],
-) -> None:
+def test_a_desktop_process_the_file_does_not_name_is_outside_the_tree(marked: set[int]) -> None:
+    # The flag is no lineage: whichever processes carry it, the file decides.
     flow = _desktop_flow(marked)
-    assert "sample_process_tree" not in flow
-    assert flow["lineage_disputed"] == "marked"
-    assert flow["lineage_marked_by"] == "Triage"
-    assert flow["process"] == "StartMenuExperienceHost.exe"
-
-
-def test_with_nothing_marked_the_desktop_process_is_outside_the_tree() -> None:
-    flow = _desktop_flow(set())
     assert flow["sample_process_tree"] is False
+    assert "lineage_disputed" not in flow
     assert flow["process"] == "StartMenuExperienceHost.exe"
 
 
@@ -197,39 +186,28 @@ def _answer(report: MalwareReport) -> str:
 
 
 @pytest.mark.parametrize("marked", MARKED_SHAPES)
-def test_a_disputed_row_is_on_no_surface_and_its_no_states_both_facts(marked: set[int]) -> None:
+def test_its_address_is_on_no_surface_and_its_no_names_the_process(marked: set[int]) -> None:
     report = _report(marked)
     (row,) = [ip for ip in report.network.ips if ip.address == DESKTOP_ADDRESS]
-    assert row.sample_process_tree is None
-    assert row.marked_only_processes == ["StartMenuExperienceHost.exe (procid 105)"]
+    assert row.sample_process_tree is False
+    assert row.outside_processes == ["StartMenuExperienceHost.exe (procid 105)"]
+    assert row.marked_only_processes == []
     assert row.kept_by == []
 
     answer = _answer(report)
     assert answer.startswith(
-        "no: the publish rule found a flow to it made by StartMenuExperienceHost.exe "
-        f"(procid 105), {MARKED_ONLY_PROCESS}"
+        "no: the publish rule found a flow to it made by a process outside the sample's "
+        "process tree (StartMenuExperienceHost.exe (procid 105))"
     )
     # Three analysts named it while saying it is no indicator: that keeps nothing.
     assert answer.endswith(MENTIONED)
 
     (table_row,) = [i for i in report.consolidated_iocs if i.value == DESKTOP_ADDRESS]
     assert table_row.published == answer
-    assert MARKED_ONLY_PROCESS in table_row.context
     _on_no_surface(report)
 
 
-def test_with_nothing_marked_the_no_names_the_process_outside_the_tree() -> None:
-    report = _report(set())
-    answer = _answer(report)
-    assert answer.startswith(
-        "no: the publish rule found a flow to it made by a process outside the sample's "
-        "process tree (StartMenuExperienceHost.exe (procid 105))"
-    )
-    assert answer.endswith(MENTIONED)
-    _on_no_surface(report)
-
-
-def test_a_flow_both_facts_give_the_sample_reaches_every_surface() -> None:
+def test_a_flow_of_the_sample_s_process_reaches_every_surface() -> None:
     # The surfaces above are empty of it for the rule's answer, not for want of a path.
     flows = [{"proto": "tcp", "dst": f"{DESKTOP_ADDRESS}:443", "procid": 84, "pid": 1}]
     report = _report({84, 87, 105}, flows)

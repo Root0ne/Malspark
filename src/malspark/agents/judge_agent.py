@@ -1546,6 +1546,15 @@ TECHNIQUE_ANSWER_FORM = (
     "you leave out is reported as it would be without this question, marked as not "
     "confirmed by you."
 )
+# The same where a technique's own line says that leaving it out withholds it.
+TECHNIQUE_ANSWER_FORM_BY_LINE = TECHNIQUE_ANSWER_FORM.replace(
+    "you leave out is reported", "you leave out, unless its own line says otherwise, is reported"
+)
+# Said after the system text only when the question lists such a technique.
+TECHNIQUE_QUESTION_FOREIGN_NOTE = (
+    " A technique with a line on whose act it is, carried by your bundle or not, is asked "
+    "about for what that line says."
+)
 # Said after the system text, and after the answer's form, only when the
 # question lists a technique an agent checked or a tool's answer named that
 # nothing carries (``capability_matrix.checked_technique_questions``): a
@@ -1799,6 +1808,7 @@ def technique_question_text(
     before there were any.
     """
     from malspark.extractors.capability_matrix import checked_question_line
+    from malspark.extractors.foreign_techniques import FOREIGN_ASK
 
     shown = {str(k).lower(): _as_evidence(v) for k, v in (evidence or {}).items()}
     lines = ["TECHNIQUES TO DECIDE"]
@@ -1812,6 +1822,7 @@ def technique_question_text(
                 "in your bundle; the ATT&CK check found no claim naming it uses the "
                 "catalogue's terms for it"
             ),
+            "foreign": "in your bundle",
         }.get(question.kind, "named only on an analyst's finding")
         if question.kind == "checked":
             where = f"checked by {checked_question_line(question)}; on no claim, finding or bundle object"
@@ -1828,6 +1839,9 @@ def technique_question_text(
         check = str(getattr(question, "check", "") or "")
         if check:
             lines.append(f"   check: {check}")
+        foreign = str(getattr(question, "foreign", "") or "")
+        if foreign:
+            lines.append(f"   whose act: {FOREIGN_ASK.format(fact=foreign)}")
         card = technique_card_lines(question.technique_id) if cards else []
         if card and TECHNIQUE_CARDS_INTRO not in lines:
             lines.insert(1, TECHNIQUE_CARDS_INTRO)
@@ -1866,7 +1880,8 @@ def technique_question_text(
             if marks:
                 heading += " — " + "; ".join(marks)
             lines.append(f"{heading}\n{fenced(entry_id, entry.text)}")
-    form = TECHNIQUE_ANSWER_FORM
+    by_line = any(getattr(question, "foreign", "") for question in questions)
+    form = TECHNIQUE_ANSWER_FORM_BY_LINE if by_line else TECHNIQUE_ANSWER_FORM
     if any(question.kind == "checked" for question in questions):
         form += "\n" + TECHNIQUE_MAP_FORM
     return "\n".join(lines) + "\n\n" + form
@@ -5696,6 +5711,7 @@ class JudgeAgent(BudgetMeter):
         run_state: str = "",
         verdict_timed_out: bool = False,
         ledger: Sequence[Any] | None = None,
+        submitted: Mapping[str, str] | None = None,
     ) -> Any:
         """Ask once, after the verdict, about the techniques the bundle does not carry.
 
@@ -5717,12 +5733,16 @@ class JudgeAgent(BudgetMeter):
         map to the ledger entries it rests on or decline; a map is checked as
         an analyst's claim of the technique is
         (``capability_matrix.settle_mapped_techniques``) and one that fails is
-        recorded as declined by the check.
+        recorded as declined by the check. ``submitted`` is the name and digest
+        the sample's process tree is found by: with it, a technique only
+        processes outside that tree stand behind is asked about with that
+        fact, carried by the bundle or not.
 
         Returns the :class:`~malspark.schemas.stix_models.TechniqueReview`, or
         ``None`` when there is nothing to ask or record. A question that times
         out or fails, or an answer in no form that can be read, is recorded as
-        unanswered and withholds nothing. Never raises.
+        unanswered and withholds nothing but a technique put to the judge with
+        that last fact, which is published only on a keep. Never raises.
 
         One tool-free call with the verdict's framing — the run state and the
         pack leading its one human turn — and the verdict's sizing. A provider
@@ -5760,6 +5780,7 @@ class JudgeAgent(BudgetMeter):
                 attck=attck,
                 ledger=ledger,
                 ask_undescribed=feeds_back(),
+                submitted=submitted,
             )
         except Exception as exc:  # noqa: BLE001 — a question not built is none asked
             self.logger.warning("Judge technique question not built (%s).", type(exc).__name__)
@@ -5822,6 +5843,8 @@ class JudgeAgent(BudgetMeter):
         # Sized with the sentence about checked techniques while any is listed;
         # said only where one is still asked once the window has had its say.
         system = system_head + (TECHNIQUE_QUESTION_CHECKED_NOTE if checked else "")
+        if any(q.foreign for q in questions):
+            system += TECHNIQUE_QUESTION_FOREIGN_NOTE
         room = self._question_room(
             len(system) + len(empty_head) + len(bare) + _NOTICE_ROOM,
             int(cap or 0),
@@ -5913,6 +5936,8 @@ class JudgeAgent(BudgetMeter):
             1 for why in not_asked.values() if why in (CHECKED_CAP_REASON, CHECKED_WINDOW_REASON)
         )
         system = system_head + (TECHNIQUE_QUESTION_CHECKED_NOTE if checked else "")
+        if any(q.foreign for q in questions):
+            system += TECHNIQUE_QUESTION_FOREIGN_NOTE
         # The technique cards are reference beside the claims: they go in only
         # where the window has room left after the reports and the evidence,
         # so they never shorten either.
@@ -5933,6 +5958,8 @@ class JudgeAgent(BudgetMeter):
                     max(0, left),
                 )
                 question_text = without_cards
+        # What the question puts to the judge with the fact of whose act it is.
+        foreign = {q.technique_id: q.foreign for q in questions if q.foreign}
         messages: list[Any] = [
             SystemMessage(content=system),
             HumanMessage(content=head + question_text),
@@ -6052,10 +6079,11 @@ class JudgeAgent(BudgetMeter):
             record_judge_response(getattr(self, "truncation_ledger", None), answer, cap=cap)
             return answer, None
 
-        def _unanswered(reason: str) -> Any:
+        def _unanswered(reason: str, *, put: bool = True) -> Any:
             return TechniqueReview(
                 asked=asked,
                 undescribed=undescribed,
+                foreign=foreign if put else {},
                 unanswered=reason,
                 not_asked=not_asked,
                 shortened=notice or None,
@@ -6075,8 +6103,8 @@ class JudgeAgent(BudgetMeter):
         except SpendCeilingStop as stop:
             # The text question after a refused schema, or a turn after a
             # read, not admitted.
-            return _unanswered(f"not asked: {stop}")
-        except Exception as exc:  # noqa: BLE001 — an unanswered question withholds nothing
+            return _unanswered(f"not asked: {stop}", put=False)
+        except Exception as exc:  # noqa: BLE001 — a question that failed has no answer
             self.logger.error("JudgeAgent technique question failed (%s).", type(exc).__name__)
             return _unanswered(f"the question failed ({type(exc).__name__})")
         decisions = _structured_decisions(parsed, asked, checked)
@@ -6093,6 +6121,7 @@ class JudgeAgent(BudgetMeter):
         review = TechniqueReview(
             asked=asked,
             undescribed=undescribed,
+            foreign=foreign,
             decisions=[d for d in decisions if d.decision in ("keep", "drop")],
             checked_decisions=[d for d in decisions if d.decision in ("map", "decline")],
             not_asked=not_asked,

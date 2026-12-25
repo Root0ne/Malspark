@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from malspark.core.text_case import case_key
@@ -641,14 +641,28 @@ def signature_identity(signature: Any) -> tuple[Any, ...]:
         *signature_identity_without_processes(signature),
         tuple(getattr(signature, "pids", None) or ()),
         getattr(signature, "pids_total", 0) or 0,
+        getattr(signature, "sample_process_tree", None),
     )
 
 
+def side_of_hits(signatures: Iterable[Any]) -> bool | None:
+    """The side of the sample's process tree several hits told as one state together.
+
+    ``True`` where any states it is in the tree, ``False`` only where every one
+    states it is outside, ``None`` where neither holds.
+    """
+    sides = [getattr(signature, "sample_process_tree", None) for signature in signatures]
+    if any(side is True for side in sides):
+        return True
+    return False if sides and all(side is False for side in sides) else None
+
+
 def signature_identity_without_processes(signature: Any) -> tuple[Any, ...]:
-    """A sandbox signature row by what it states but the processes it was seen in.
+    """A sandbox signature row by what it states but the processes it was seen in and their side.
 
     What a surface that does not print the processes tells two rows apart by:
-    two rows that differ only in their pids read there as one.
+    two rows that differ only in their pids or their side read there as one
+    (:func:`side_of_hits` says what they state together).
     """
     return (
         str(getattr(signature, "name", "") or ""),

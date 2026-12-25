@@ -1,11 +1,35 @@
 version: "1.0"
 description: "Malspark built-in YARA-TTP rules for deterministic ATT&CK technique detection"
+# How a rule fires: any of its `patterns` on its own, two different strings of
+# its `several_of`, or every string of its `all_of`. A name an ordinary program
+# carries as well stands in `several_of`, the measure the API catalogue
+# (`api_attck_map_v1.json`) holds a technique to; a note says the name is there
+# when it stands alone. `word_end: true` asks that no letter or digit follows a
+# string of the rule: `.locked` is an extension, `.lockedInt` is not.
 rules:
   # T1055 - Process Injection
   - id: process_injection_apis
     technique_id: "T1055"
     confidence: 0.90
     description: "Process injection via classic Windows APIs"
+    platform: ["windows"]
+    # The API catalogue's set for T1055. `CreateRemoteThread` also stands in
+    # `CreateRemoteThreadEx`, which is therefore not a second name.
+    several_of:
+      - "VirtualAllocEx"
+      - "WriteProcessMemory"
+      - "CreateRemoteThread"
+      - "NtCreateThreadEx"
+      - "QueueUserAPC"
+      - "NtQueueApcThread"
+      - "NtAllocateVirtualMemory"
+      - "NtWriteVirtualMemory"
+      - "RtlCreateUserThread"
+
+  # A string note for any one of the names: a debugger, a profiler and a
+  # language runtime that pre-empts its own threads carry them too.
+  - id: process_memory_apis
+    description: "Process-memory and thread-context APIs are present (names alone are not injection)"
     platform: ["windows"]
     patterns:
       - "VirtualAllocEx"
@@ -14,6 +38,7 @@ rules:
       - "NtCreateThreadEx"
       - "QueueUserAPC"
       - "SetThreadContext"
+      - "NtUnmapViewOfSection"
 
   # T1055.012 - Process Hollowing
   - id: process_hollowing
@@ -21,11 +46,44 @@ rules:
     confidence: 0.92
     description: "Process hollowing indicators"
     platform: ["windows"]
+    # `RunPE` begins ordinary names (`runPeriodic`), so it has to end there.
+    word_end: true
     patterns:
-      - "NtUnmapViewOfSection"
-      - " hollow"
       - "RunPE"
       - "Process Hollowing"
+    # The API catalogue's set for T1055.012, but for `WriteProcessMemory`: with
+    # `SetThreadContext` it is what a debugger has. The native name of the
+    # context write stands in its place.
+    several_of:
+      - "NtUnmapViewOfSection"
+      - "ZwUnmapViewOfSection"
+      - "SetThreadContext"
+      - "NtSetContextThread"
+      - "CreateProcessInternalW"
+
+  # A string note for a word of an attack that stands alone. Malware holds it,
+  # and so does the scanner, the password checker or the manual that names the
+  # attack: which of them the file is, the word does not say.
+  - id: words_of_an_attack
+    description: "Words found in malware and in the tools that look for it are present (a word, not what the file does)"
+    platform: ["any"]
+    patterns:
+      - "_readme.txt"
+      - "RECOVERY_KEY"
+      - "WDigest"
+      - "Kerberos ticket"
+      - "IEX("
+      - "steganography"
+      - "covert channel"
+      - "DNS tunnel"
+      - "ICMP tunnel"
+      - "domain fronting"
+      - "default password"
+      - "admin:admin"
+      - "password123"
+      - "brute force"
+      - "credential stuffing"
+      - "pass the hash"
 
   # T1547.001 - Registry Run Keys
   #
@@ -50,13 +108,17 @@ rules:
     confidence: 0.85
     description: "Command and scripting interpreter: PowerShell"
     platform: ["windows"]
+    # The interpreter with an argument, or its code; its bare name is a note.
     patterns:
-      - "powershell.exe"
+      - "powershell.exe -"
+      - 'powershell.exe" -'
       - "powershell -enc"
       - "powershell -ep bypass"
-      - "IEX("
       - "Invoke-Expression"
       - "-EncodedCommand"
+    several_of:
+      - "powershell.exe"
+      - "IEX("
 
   # T1059.003 - Windows Command Shell
   - id: cmd_execution
@@ -67,6 +129,7 @@ rules:
     patterns:
       - "cmd.exe /c"
       - "cmd.exe /k"
+      - "cmd /c start"
 
   # T1059.005 - Visual Basic
   - id: vbs_execution
@@ -74,7 +137,7 @@ rules:
     confidence: 0.80
     description: "Command and scripting interpreter: VBScript"
     platform: ["windows"]
-    patterns:
+    several_of:
       - "wscript.exe"
       - "cscript.exe"
       - "WScript.Shell"
@@ -86,11 +149,27 @@ rules:
     confidence: 0.78
     description: "Command and scripting interpreter: JavaScript"
     platform: ["windows"]
-    patterns:
+    several_of:
       - "wscript.exe"
       - "mshta.exe"
       - "javascript:"
       - "JScript"
+
+  # A string note for the bare name of an interpreter or a command-line tool:
+  # a file manager, an editor and an installer name them without running them.
+  - id: script_host_names
+    description: "Names of script hosts and command-line tools are present (a name, not its use)"
+    platform: ["windows"]
+    patterns:
+      - "powershell.exe"
+      - "wscript.exe"
+      - "cscript.exe"
+      - "WScript.Shell"
+      - "mshta.exe"
+      - "regsvr32.exe"
+      - "rundll32"
+      - "schtasks.exe"
+      - "bitsadmin"
 
   # T1071.001 - Application Layer Protocol: Web Protocols
   # A string note, not a technique. Every program that checks for an update
@@ -133,8 +212,9 @@ rules:
       - ".vmp0"
       - ".vmp1"
       - ".enigma1"
-      - "MPRESS1"
-      - "MPRESS2"
+      # With its dot: `mpress2` is also the end of zlib's `compress2`.
+      - ".MPRESS1"
+      - ".MPRESS2"
       - ".petite"
       - "PECompact2"
       - "FSG!"
@@ -159,7 +239,7 @@ rules:
       - ".themida"
       - ".winlice"
       - ".vmp0"
-      - "MPRESS1"
+      - ".MPRESS1"
       - ".petite"
       - "PECompact2"
       - "FSG!"
@@ -195,9 +275,8 @@ rules:
     confidence: 0.88
     description: "Disable or modify security tools"
     platform: ["windows"]
+    # What switches a tool off, never a security product's name alone.
     patterns:
-      - "Anti-Virus"
-      - "Windows Defender"
       - "Set-MpPreference"
       - "DisableRealtimeMonitoring"
       - "TamperProtection"
@@ -216,13 +295,27 @@ rules:
     # 2026-07 round 2: dropped bare "sandbox" — matched any incidental mention
     # of the word. Keep VM/debugger-detection-specific markers only.
     patterns:
+      - "SbieDll"
+      - "vboxservice"
+      - "VBoxTray"
+    # A hardware lister names one hypervisor and a debugger one check.
+    several_of:
       - "CheckRemoteDebuggerPresent"
       - "NtGlobalFlag"
       - "vmware"
       - "virtualbox"
-      - "SbieDll"
-      - "vboxservice"
-      - "VBoxTray"
+
+  # A string note for one of those names, or a security product's.
+  - id: environment_names
+    description: "Names of a virtual machine, a debugger check or a security product are present"
+    platform: ["any"]
+    patterns:
+      - "CheckRemoteDebuggerPresent"
+      - "NtGlobalFlag"
+      - "vmware"
+      - "virtualbox"
+      - "Anti-Virus"
+      - "Windows Defender"
 
   # T1497.001 - System Checks
   # A string note. The timing APIs went earlier for being ubiquitous; the
@@ -249,6 +342,8 @@ rules:
       - "sekurlsa"
       - "lsadump"
       - "samdump"
+    # Words of any program that signs a user in.
+    several_of:
       - "WDigest"
       - "Kerberos ticket"
 
@@ -285,6 +380,9 @@ rules:
     platform: ["windows"]
     patterns:
       - "certutil -urlcache"
+      - "bitsadmin /transfer"
+      - "bitsadmin.exe /transfer"
+    several_of:
       - "bitsadmin"
       - "mshta"
       - " rundll32"
@@ -309,8 +407,12 @@ rules:
     description: "System Binary Proxy Execution via mshta"
     platform: ["windows"]
     patterns:
-      - "mshta.exe"
       - "mshta http"
+      - "mshta.exe http"
+      - 'mshta.exe "http'
+      - "mshta.exe javascript:"
+    several_of:
+      - "mshta.exe"
       - "vbscript:"
 
   # T1218.010 - Regsvr32
@@ -319,11 +421,12 @@ rules:
     confidence: 0.85
     description: "System Binary Proxy Execution via regsvr32"
     platform: ["windows"]
+    # Not `DllInstall`: self-registering libraries export it.
     patterns:
+      - "/i:http"
+    several_of:
       - "regsvr32.exe"
       - "scrobj.dll"
-      - "/i:http"
-      - "DllInstall"
 
   # T1486 - Data Encrypted for Impact (Ransomware)
   - id: ransomware_indicators
@@ -336,6 +439,9 @@ rules:
       - "ALL YOUR FILES ARE ENCRYPTED"
       - "HOW_TO_DECRYPT"
       - "DECRYPT_INSTRUCTION"
+    # A package's `third_party_readme.txt` and a disk-encryption tool's
+    # recovery key are ordinary.
+    several_of:
       - "_readme.txt"
       - "RECOVERY_KEY"
 
@@ -347,6 +453,7 @@ rules:
   - id: encrypted_file_extensions
     description: "File extensions associated with ransomware are present"
     platform: ["any"]
+    word_end: true
     patterns:
       - ".crypto"
       - ".vault"
@@ -362,7 +469,8 @@ rules:
     confidence: 0.80
     description: "Spearphishing attachment delivery"
     platform: ["windows"]
-    patterns:
+    # One of them says the file holds or reads macros, not how it arrived.
+    several_of:
       - "AutoOpen"
       - "Document_Open"
       - "AutoExec"
@@ -380,6 +488,10 @@ rules:
       - "AutoIt3.exe"
       - "AutoHotkey.exe"
       - "AutoIt v3 Script"
+      - "AutoOpen"
+      - "Document_Open"
+      - "Workbook_Open"
+      - "vbaProject.bin"
 
   # T1053.005 - Scheduled Task/Job
   - id: scheduled_task
@@ -387,12 +499,15 @@ rules:
     confidence: 0.83
     description: "Scheduled task for persistence"
     platform: ["windows"]
+    # The creation of a task, not `at \`, which any sentence can hold.
     patterns:
+      - "schtasks.exe /create"
+      - 'schtasks.exe" /create'
+      - "schtasks /create"
+      - "CreateScheduledTask"
+    several_of:
       - "schtasks.exe"
       - "TaskScheduler"
-      - "CreateScheduledTask"
-      - "AT \\"
-      - "cmd /c start"
 
   # T1543.003 - Windows Service
   # A string note: installing a service is what installers do, and these API
@@ -415,12 +530,14 @@ rules:
     # 2026-07 round 2: dropped bare "LoadLibrary" — the most common Windows API,
     # present in nearly every PE, which caused T1574.002 to fire on benign MFC
     # apps. Keep only side-loading-specific indicator strings.
+    # "Sideload" alone is what a package manager calls installing from a file.
     patterns:
-      - "side-load"
-      - "sideload"
-      - "DLL Search Order"
       - "phantom dll"
       - "DllHijack"
+    several_of:
+      - "DLL side-load"
+      - "DLL sideload"
+      - "DLL Search Order"
 
   # T1001 - Data Obfuscation
   - id: data_obfuscation
@@ -428,7 +545,8 @@ rules:
     confidence: 0.78
     description: "Data obfuscation for C2 communication"
     platform: ["any"]
-    patterns:
+    # A document or a scanner uses one of these words.
+    several_of:
       - "steganography"
       - "covert channel"
       - "DNS tunnel"
@@ -441,7 +559,8 @@ rules:
     confidence: 0.75
     description: "Abuse of valid accounts for access"
     platform: ["any"]
-    patterns:
+    # A login form and a password checker use one of these words.
+    several_of:
       - "default password"
       - "admin:admin"
       - "password123"

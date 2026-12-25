@@ -1340,6 +1340,7 @@
         "pids": [
           "2424"
         ],
+        "sample_process_tree": true,
         "sha256": "915ac1ffe2ffd66cf6d67e0d330f1356482cff954f3e2303936e74a089bdb0c5",
         "size": 13312,
         "type": "PE32 executable (DLL) (GUI) Intel 80386, for MS Windows"
@@ -1354,6 +1355,7 @@
         "pids": [
           "2424"
         ],
+        "sample_process_tree": true,
         "sha256": "2cbcb2cda8a97fce76345e1e7b269dbdbbb1fd836c0dde2bfb4277ba5c4ad39e",
         "size": 8070,
         "type": "data"
@@ -1368,11 +1370,13 @@
         "pids": [
           "2424"
         ],
+        "sample_process_tree": true,
         "sha256": "cbcce09e8719c94e09782c419011f812a2a1722e282ac39f0b406cda57bc69f9",
         "size": 307802,
         "type": "data"
       }
     ],
+    "memory_regions": 0,
     "total": 3
   },
   "sandbox_mutexes": {
@@ -3931,6 +3935,7 @@
         "name": "43b1ea9d28fbd3c57dd5.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       },
       {
@@ -3939,7 +3944,8 @@
         "first_seen": "2026-07-25 17:53:19,221",
         "name": "43b1ea9d28fbd3c57dd5.exe",
         "pid": null,
-        "ppid": 2424
+        "ppid": 2424,
+        "sample_process_tree": true
       },
       {
         "call_count": 12089,
@@ -3947,7 +3953,8 @@
         "first_seen": "2026-07-25 17:53:26,139",
         "name": "WerFault.exe",
         "pid": null,
-        "ppid": 4812
+        "ppid": 4812,
+        "sample_process_tree": true
       }
     ],
     "staged_by_sandbox_note": "The row marked staged_by_sandbox is the first process that runs the submitted file, started by no process that runs it, at a path the report does not show written during the run: the sandbox started the submitted file from there.",

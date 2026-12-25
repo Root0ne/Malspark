@@ -94,6 +94,7 @@ from malspark.reporting.dedupe import (
     distinct_signatures,
     printed_signatures,
     registry_record,
+    side_of_hits,
     signature_identity_without_processes,
 )
 from malspark.reporting.defang import ProseDefanger, defang, inert_text
@@ -1355,6 +1356,7 @@ class MarkdownRenderer:
                             part
                             for part in (
                                 "dropped (sandbox)",
+                                dropped_by(op),
                                 _observed_cell(op.get("observed_in"), ctx),
                             )
                             if part
@@ -1518,12 +1520,14 @@ class MarkdownRenderer:
                     _divider(4),
                 ]
             )
-            # A hit the table prints once carries every detonation it was in.
+            # A hit the table prints once carries every detonation it was in,
+            # and the side its rows state together.
             marks: dict[tuple[Any, ...], list[Any]] = {}
+            hits: dict[tuple[Any, ...], list[SandboxSignature]] = {}
             for sig in dyn.sandbox_signatures:
-                marks.setdefault(signature_identity_without_processes(sig), []).extend(
-                    marks_of(sig)
-                )
+                key = signature_identity_without_processes(sig)
+                marks.setdefault(key, []).extend(marks_of(sig))
+                hits.setdefault(key, []).append(sig)
             lines.extend(
                 _signature_row(
                     sig,
@@ -1532,6 +1536,7 @@ class MarkdownRenderer:
                         ctx,
                     ),
                     ctx.plain,
+                    side_of_hits(hits[signature_identity_without_processes(sig)]),
                 )
                 for sig in signatures[:30]
             )
@@ -3808,12 +3813,14 @@ def _objects(count: int) -> str:
 
 def _sandbox_held(report: MalwareReport) -> list[str]:
     """What the report holds from a sandbox, as counts of its rows: the sandbox report's
-    processes, signatures, the rows of its dropped-files list and of its mutex list, any other
-    file-operation row and its registry rows, and the network rows the sandbox is the source
-    of. Each is counted as held, whichever process it names (T-780), and the rows of
-    ``file_operations`` by the list each was read from (``operation`` ``write`` or ``mutex``,
-    ``ledger_projection``): a row of the dropped-files list is no file operation the record
-    shows."""
+    processes, signatures, the rows of its dropped-files list (a memory region apart from a
+    file) and of its mutex list, any other file-operation row and its registry rows, and the
+    network rows the sandbox is the source of. Each is counted as held, whichever process it
+    names (T-780), and the rows of ``file_operations`` by what the projection recorded each
+    as (``operation`` ``write``, ``memory dump`` or ``mutex``, ``ledger_projection``): a row
+    of the dropped-files list is no file operation the record shows."""
+    from malspark.schemas.sandbox_report import MEMORY_DUMP
+
     out: list[str] = []
     dyn = report.dynamic
     if dyn is not None:
@@ -3829,13 +3836,15 @@ def _sandbox_held(report: MalwareReport) -> list[str]:
             )
 
         dropped, mutexes = operations("write"), operations("mutex")
+        regions = operations(MEMORY_DUMP)
         counted = (
             (processes(dyn.process_tree), "process", "processes"),
             (len(printed_signatures(dyn.sandbox_signatures)), "signature", "signatures"),
             (dropped, "row of its dropped-files list", "rows of its dropped-files list"),
+            (regions, "memory region it dumped", "memory regions it dumped"),
             (mutexes, "mutex name", "mutex names"),
             (
-                len(dyn.file_operations) - dropped - mutexes,
+                len(dyn.file_operations) - dropped - regions - mutexes,
                 "file-operation row",
                 "file-operation rows",
             ),
@@ -7501,10 +7510,11 @@ def support_words(support: str, kinds: Any, sources: int, named: int, listed: st
     ``as a capability, not observed (…)`` or ``as not observed (…)``: its
     sources counted by kind (each one ledger entry or sandbox item however
     many analysts cite it), that no sandbox observation, code listing or rule
-    match stands behind it, and how many analyst layers named it.
+    match stands behind it or, with a source placed nowhere, that what such a
+    citation shows is not counted, and how many analyst layers named it.
     """
     from malspark.analysis.corroboration import (
-        NO_BEHAVIOUR_SOURCE,
+        behind_it,
         sources_phrase,
         support_label,
     )
@@ -7512,7 +7522,7 @@ def support_words(support: str, kinds: Any, sources: int, named: int, listed: st
     label = support_label(support)
     if not label:
         return ""
-    parts = [f"{sources_phrase(kinds, sources)}; {NO_BEHAVIOUR_SOURCE}"]
+    parts = [f"{sources_phrase(kinds, sources)}; {behind_it(kinds)}"]
     if named:
         parts.append(
             f"named by {named} analyst layer{'' if named == 1 else 's'}, counted as the "
@@ -7978,12 +7988,10 @@ def started_by_the_sample(report: MalwareReport) -> tuple[list[ProcessNode], lis
     A process the sample started is one of the sample's process tree whose
     parent is one too, by the rule the export attributes a process by
     (``sandbox_report.sample_process_tree``): the processes that run the
-    submitted file and the processes the sandbox marks, each with what
-    descends from them; where both facts name processes, only a process both
-    reach. So a desktop process the sandbox marks under a root that runs none
-    of the sample (explorer.exe under sihost.exe) is no command the sample
-    started, and a renamed copy the sandbox marks keeps its own. The second
-    list is every other process below a root with a command line.
+    submitted file, each with what descends from it. So a desktop process
+    under a root that runs none of the sample (explorer.exe under sihost.exe)
+    is no command the sample started, whatever flag the sandbox gives it. The
+    second list is every other process below a root with a command line.
 
     Each process is placed as the export places it
     (``sandbox_report.process_placement``): by its own place in the listing,
@@ -8786,6 +8794,14 @@ def _dropped_item(op: Mapping[str, Any]) -> str:
     return json.dumps(held, sort_keys=True, default=str)
 
 
+def dropped_by(op: Mapping[str, Any]) -> str:
+    """The side of the process that wrote a dropped file, ``""`` where the row states none."""
+    from malspark.schemas.sandbox_report import side_words
+
+    side = side_words(op)
+    return f"by a process {side}" if side else ""
+
+
 def dropped_files_left_out(dropped: Sequence[Mapping[str, Any]], shown: int) -> int:
     """How many files the dropped-files table leaves out when it prints the first ``shown``
     rows of ``dropped``: each item of the rows after them that no row shown names, counted
@@ -8940,14 +8956,24 @@ def _severity_cell(sig: SandboxSignature) -> Any:
 
 
 def _signature_row(
-    sig: SandboxSignature, observed: str = "", plain: Callable[[str], str] = _defanged_text
+    sig: SandboxSignature,
+    observed: str = "",
+    plain: Callable[[str], str] = _defanged_text,
+    side: bool | None = None,
 ) -> str:
-    """A sandbox signature's row: its name, techniques and description are the sandbox's text."""
+    """A sandbox signature's row: its name, techniques and description are the sandbox's text.
+
+    ``side`` is the side of the sample's process tree the row's hits state
+    together (``dedupe.side_of_hits``): its techniques say so where it is outside.
+    """
+    from malspark.reporting.detonation_marks import RAISED_OUTSIDE
 
     def value(text: str) -> str:
         return _inline_safe(text, pipes=False, plain=plain)
 
     ttps = ", ".join(value(tid) for tid in sig.technique_ids) if sig.technique_ids else "-"
+    if sig.technique_ids and side is False:
+        ttps += RAISED_OUTSIDE
     described = value(_whole(sig.description or "-"))
     if observed:
         described = f"{value(sig.description)}; {observed}" if sig.description else observed

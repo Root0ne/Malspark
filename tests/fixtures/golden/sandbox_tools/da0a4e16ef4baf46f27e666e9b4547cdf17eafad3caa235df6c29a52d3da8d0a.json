@@ -3825,7 +3825,8 @@
         "first_seen": "2026-07-25 17:53:37,084",
         "name": "msdcsc.exe",
         "pid": null,
-        "ppid": 3504
+        "ppid": 3504,
+        "sample_process_tree": true
       },
       {
         "call_count": 2646,
@@ -3834,6 +3835,7 @@
         "name": "da0a4e16ef4baf46f27e.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       },
       {
@@ -3842,7 +3844,8 @@
         "first_seen": "2026-08-10 21:42:09,235",
         "name": "notepad.exe",
         "pid": null,
-        "ppid": 3504
+        "ppid": 3504,
+        "sample_process_tree": true
       },
       {
         "call_count": 789,
@@ -3850,7 +3853,8 @@
         "first_seen": "2026-08-10 21:42:10,853",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       }
     ],
     "staged_by_sandbox_note": "The row marked staged_by_sandbox is the first process that runs the submitted file, started by no process that runs it, at a path the report does not show written during the run: the sandbox started the submitted file from there.",

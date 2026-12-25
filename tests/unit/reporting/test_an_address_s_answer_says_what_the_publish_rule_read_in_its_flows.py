@@ -314,6 +314,8 @@ class TestACountOverPagesIsNoCount:
         assert _restated(said)
 
     def test_a_disputed_process_over_two_pages(self) -> None:
+        # The flag alone names no lineage, so the row is one outside the tree,
+        # which a page of a view does not settle.
         disputed = {
             "procid": 104,
             FLOW_PROCESS_KEY: "SearchHost.exe",
@@ -322,9 +324,9 @@ class TestACountOverPagesIsNoCount:
         said = _said(
             _page([_flow(dport=1, **disputed)], 0, 2), _page([_flow(dport=2, **disputed)], 1, 2)
         )
-        assert said.startswith(
-            RULE + "read only part of the network view and found flow rows to it made by "
-            "SearchHost.exe (procid 104), which "
+        assert said == (
+            RULE + "read only part of the network view and did not place the process the flow "
+            "rows to it name by id (SearchHost.exe procid 104)"
         )
         assert _restated(said)
 
@@ -345,19 +347,17 @@ class TestTheDisputedSentence:
                 LINEAGE_DISPUTED_KEY: LINEAGE_MARKED_STORED,
             },
         )
+        # Marked by the flag alone, its process is one outside the tree.
         said = _said({"tcp": [_flow(procid=92, pid=4268), disputed]})
-        assert said.startswith(
-            RULE + "found a flow to it made by StartMenuExperienceHost.exe (procid 104), which "
-        )
-        assert said.endswith(
-            ", and did not place the process the other flow to it names by id (procid 92 pid 4268)"
+        assert said == (
+            RULE + "found a flow to it made by a process outside the sample's process tree "
+            "(StartMenuExperienceHost.exe procid 104 pid 3976) and did not place the process the "
+            "other flow to it names by id (procid 92 pid 4268)"
         )
         first, whole = address_flow_words(_row({"tcp": [_flow(procid=92, pid=4268), disputed]}))
         assert whole == said
-        assert first == (
-            RULE + "found a flow to it made by a process whose lineage the report's two facts "
-            "dispute"
-        )
+        # A sentence that lists what the rule read is spent whole, in the second pass.
+        assert first == ""
 
 
 class TestAReadingNeverTakenIsKeptApart:
@@ -471,10 +471,9 @@ class TestAReadingNeverTakenIsKeptApart:
         stored = NetworkIP.model_validate(
             {**json.loads(row.model_dump_json()), "flow_reading": None}
         )
+        # Outside the tree by the file: with no reading, no process is named.
         said = address_flow_reason(stored)
-        assert said.startswith(
-            RULE + "counted flows to it as made by StartMenuExperienceHost.exe (procid 104), which "
-        )
+        assert said == FLOW_NOT_PLACED
         assert "its flows" not in said and "other" not in said
         assert _restated(said)
 

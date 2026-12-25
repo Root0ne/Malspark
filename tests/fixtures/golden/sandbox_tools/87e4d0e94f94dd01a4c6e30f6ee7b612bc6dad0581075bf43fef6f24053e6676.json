@@ -4277,7 +4277,8 @@
         "first_seen": "2026-07-25 17:53:08,436",
         "name": "TextInputHost.exe",
         "pid": null,
-        "ppid": 816
+        "ppid": 816,
+        "sample_process_tree": false
       },
       {
         "call_count": 161,
@@ -4285,7 +4286,8 @@
         "first_seen": "2026-07-25 17:54:53,969",
         "name": "WmiPrvSE.exe",
         "pid": null,
-        "ppid": 816
+        "ppid": 816,
+        "sample_process_tree": false
       },
       {
         "call_count": 822,
@@ -4293,7 +4295,8 @@
         "first_seen": "2026-07-25 17:54:54,588",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 6574,
@@ -4301,7 +4304,8 @@
         "first_seen": "2026-07-25 17:55:26,959",
         "name": "TextInputHost.exe",
         "pid": null,
-        "ppid": 816
+        "ppid": 816,
+        "sample_process_tree": false
       },
       {
         "call_count": 138,
@@ -4309,7 +4313,8 @@
         "first_seen": "2026-07-25 17:55:43,188",
         "name": "DynamicDependencyLifetimeManagerShadow.exe",
         "pid": null,
-        "ppid": 6744
+        "ppid": 6744,
+        "sample_process_tree": false
       },
       {
         "call_count": 310,
@@ -4318,6 +4323,7 @@
         "name": "87e4d0e94f94dd01a4c6.exe",
         "pid": null,
         "ppid": 2508,
+        "sample_process_tree": true,
         "staged_by_sandbox": true
       },
       {
@@ -4326,7 +4332,8 @@
         "first_seen": "2026-08-13 23:25:37,327",
         "name": "Fondue.exe",
         "pid": null,
-        "ppid": 2056
+        "ppid": 2056,
+        "sample_process_tree": true
       },
       {
         "call_count": 45,
@@ -4334,7 +4341,8 @@
         "first_seen": "2026-08-13 23:25:41,104",
         "name": "svchost.exe",
         "pid": null,
-        "ppid": 628
+        "ppid": 628,
+        "sample_process_tree": false
       },
       {
         "call_count": 1261,
@@ -4342,7 +4350,8 @@
         "first_seen": "2026-08-13 23:25:45,237",
         "name": "Fondue.exe",
         "pid": null,
-        "ppid": 2628
+        "ppid": 2628,
+        "sample_process_tree": true
       }
     ],
     "staged_by_sandbox_note": "The row marked staged_by_sandbox is the first process that runs the submitted file, started by no process that runs it, at a path the report does not show written during the run: the sandbox started the submitted file from there.",

@@ -10,6 +10,7 @@ import { tabHasContent } from "@/components/analysis/analysisTabs";
 import { hasTechnicalAnalysis } from "@/components/analysis/reportProse";
 import { sectionsForTab } from "@/components/analysis/reportSections";
 import {
+  listedSignatures,
   techniqueTactics,
   viewKeeps,
   viewOfHash,
@@ -53,11 +54,12 @@ function BehaviourTab({ report }: { report: ReportDetailDTO }) {
 
   const mr = report.malware_report;
   const tactics = techniqueTactics(mr, report.mitre_techniques);
+  const signatures = listedSignatures(mr?.dynamic?.sandbox_signatures);
   const persistenceCount =
     (mr?.persistence ?? []).length +
     sectionsForTab(mr?.sections, "persistence", report.section_tabs).length +
-    (mr?.dynamic?.sandbox_signatures ?? []).filter((s) => viewKeeps("persistence", s.technique_ids ?? [], tactics)).length;
-  const evasionCount = (mr?.dynamic?.sandbox_signatures ?? []).filter((s) =>
+    signatures.filter((s) => viewKeeps("persistence", s.technique_ids ?? [], tactics)).length;
+  const evasionCount = signatures.filter((s) =>
     viewKeeps("defence-evasion", s.technique_ids ?? [], tactics),
   ).length;
   const counts: Record<BehaviourView, number | null> = {
