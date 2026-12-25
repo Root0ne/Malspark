@@ -122,6 +122,19 @@ class TestPrompts:
             assert "malspark-findings" in tail
             assert "ev_0007" in tail
 
+    def test_the_example_states_what_code_does_and_cites_no_entry_of_a_run(self) -> None:
+        """An import is a lead, so the example rests on code; its id is one no run issues."""
+        import json
+
+        from malspark.agents.prompt_fragments import FINDINGS_BLOCK_FRAGMENT
+
+        body = FINDINGS_BLOCK_FRAGMENT.split("```malspark-findings\n", 1)[1].split("\n```", 1)[0]
+        example = json.loads(body)
+        assert set(example) == {"artifacts", "findings", "open_questions"}
+        assert [row["kind"] for row in example["artifacts"]] == ["code"]
+        cited = {i for rows in example.values() for row in rows for i in row["evidence_ids"]}
+        assert cited == {"ev_0000"}
+
     def test_the_static_analyst_is_told_what_a_claim_is_for(self) -> None:
         """A live run produced 39 claims, most of them the sample's own
         metadata at confidence 1.00, which the judge then weighed."""
