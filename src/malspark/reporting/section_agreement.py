@@ -209,15 +209,15 @@ row for the same sentence is not applied. A quote shorter than
 
 The judge's decision as the run records it (``reporting.judge_decision``: the verdict and its
 confidence band where the judge assessed one, its family or none, each technique published by
-id and name and each it dropped or did not answer, as recorded) is shown after the facts each
-(``judge.verdict``, ``judge.family``, ``judge.technique.<ID>``). It is the source of a drop
-and of nothing else, and only of a sentence of a section 5 passage the round may rewrite, the
-conclusion, the limitations, a value cell or a capability bullet (:func:`_judge_drops`): a drop
-naming it for another passage is refused, and a row of another form naming it is checked and
-ended as the same row without it (:func:`_without_the_judge`), naming it neither removing a
-sentence nor sparing it a check; its refusal is a question that is no finding, told only in a
-retry another refusal opens, opening no turn and counted and recorded nowhere. No sentence is
-read for what it asserts (T-717). Which sentence states otherwise
+id and name and each it dropped or did not answer, as recorded) is shown after the facts, one
+passage each (``judge.verdict``, ``judge.family``, ``judge.technique.<ID>``). It is the source
+of a drop and of nothing else, and only of a sentence of a section 5 passage the round may
+rewrite, the conclusion, the limitations, a value cell or a capability bullet
+(:func:`_judge_drops`): a drop naming it for another passage is refused, and a row of another
+form naming it is checked and ended as the same row without it (:func:`_without_the_judge`),
+naming it neither removing a sentence nor sparing it a check; its refusal is a question that is
+no finding, told only in a retry another refusal opens, opening no turn and counted and recorded
+nowhere. No sentence is read for what it asserts (T-717). Which sentence states otherwise
 than it is the model's to say: code picks none. A sentence left out on it is counted where it
 is left out and recorded with the row's sources, its reason and the sentence whole
 (``JUDGE_LEFT_OUT_CODE``). The decision starts no question of its own, and nothing changes it.

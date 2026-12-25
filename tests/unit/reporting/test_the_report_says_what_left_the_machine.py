@@ -337,12 +337,14 @@ def test_the_enrichment_queued_after_the_report_is_named_then_what_it_asked() ->
 # Re-pinned when every count of the sandbox's signatures a report prints came to be the rows
 # its signature table prints (T-882): a stored report that holds each signature row twice
 # prints the table's count in the two lines saying what the held sandbox report lists.
+# haiku4 re-pinned when the note on a technique whose cited sources are placed nowhere came to
+# say what such a citation shows is not counted (T-1134): those words are the only change.
 STORED_RENDERS = {
     "run7": ("bff9f09dec63c45a", "4bd6a1f77dfc769e"),
     "run5": ("967237627a0887f3", "8b0b43b078596609"),
     "run4": ("c40089e6e512c7c6", "3e010be2a6089945"),
     "local8": ("24fa7a43d8606b6e", "ec2ed9879be550b4"),
-    "haiku4": ("545e013bf79b3641", "f7d6e5f46c07308c"),
+    "haiku4": ("7e09b7dd048031d8", "24ae03344694694f"),
 }
 
 
