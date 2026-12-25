@@ -81,7 +81,7 @@ Free text can only make an item **mentioned**, never found or false.
 | Kept claims | the claims in force (`agent_findings` in `report-byjob.json`), each with the text of the ledger entries it cites |
 | Publications, as stored | the ATT&CK table's technique ids (`ttp_mappings`), the capability matrix cells stored with an empty `not_published`, and the stored IOC rows whose stored publish answer is yes (the sample's own digests aside) |
 | Held back | matrix cells stored with a `not_published` reason, stored IOC rows answered no, and positive claims in force whose technique is not published. A claim that reads as absence is not a claim of the item: its stored `kept_after_absence_question` flag, or the platform's own absence reading, decides. |
-| Free text | every other string of `report.json` (narrative, an analyst's `artifact:` table, findings sections, notes) and of the report row. The bookkeeping fields `evidence_index`, `tool_queries`, `tool_sightings`, `run_summary`, `front_matter` and `version_history` count as neither tool rows nor free text. |
+| Free text | every other string of `report.json` (narrative, an analyst's `artifact:` table, findings sections, notes) and of the report row. The bookkeeping fields `evidence_index`, `tool_queries`, `tool_sightings`, `peers_asked`, `run_summary`, `front_matter` and `version_history` count as neither tool rows nor free text. |
 | Evidence | each ledger entry's answer in `evidence.json` |
 
 A part the run did not store, such as the IOC table without publish answers,

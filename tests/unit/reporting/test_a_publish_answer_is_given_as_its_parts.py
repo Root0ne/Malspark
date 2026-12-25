@@ -359,7 +359,20 @@ def _combinations() -> list[tuple[str, Any]]:
                 "mutex", "Global\\x", "strings", seen_in=SIX_ENTRIES, judge_s_value=True
             ),
         ),
+        (
+            "listed, a query answer and what a peer was asked for",
+            S.listing_reason(
+                "domain",
+                LISTER,
+                asked_in=f"ev_0005 (search_strings); {S.ASKED_OF_A_PEER} in ev_0001 (pcap_summary)",
+            ),
+        ),
         ("judge only", S.judge_only_reason()),
+        ("judge only, what a peer was asked for", S.judge_only_reason(peer_asked_in="ev_0001 a")),
+        (
+            "judge only, a query answer and what a peer was asked for",
+            S.judge_only_reason(asked_in="ev_0005 b", peer_asked_in="ev_0001 a; ev_0002 c"),
+        ),
         ("not resolving", S.publish_answer("domain", "host.local", "sandbox")),
         ("string cut", refused(S.CUT_REASON, facts=('the string reads "evil.ex"',))),
         (

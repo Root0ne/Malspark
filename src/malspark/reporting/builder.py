@@ -254,15 +254,12 @@ class MalwareReportBuilder:
         # said only when this search of the whole ledger found none.
         # The judge's indicator values too: a value it names and no row
         # publishes is said to be the judge's alone only after this search.
+        searched_for = [
+            *analyst_listed_values(self.isr_reports),
+            *((value.kind, value.value) for value in exported_indicator_values(self.stix_output)),
+        ]
         sightings, queries = tool_sightings(
-            [e for e in deciding if not getattr(e, "repeated_of", None)],
-            [
-                *analyst_listed_values(self.isr_reports),
-                *(
-                    (value.kind, value.value)
-                    for value in exported_indicator_values(self.stix_output)
-                ),
-            ],
+            [e for e in deciding if not getattr(e, "repeated_of", None)], searched_for
         )
         network = network_from_ledger(
             ledger,
@@ -347,6 +344,7 @@ class MalwareReportBuilder:
             code_constants=constants,
             tool_sightings=sightings,
             tool_queries=queries,
+            peers_asked=names.asked_for(sightings, searched_for),
             references=references,
         )
         # The sections the report is actually made of, and the index of the
@@ -963,10 +961,10 @@ def _build_consolidated_iocs(
         only_indicators_kwargs,
         path_names_a_file,
         publishes,
-        query_answers,
         recovered_by_words,
         recovered_entries,
         sandbox_host_kwargs,
+        set_apart,
         stated_verdict,
     )
     from malspark.reporting.renderers.stix_renderer import publish_answer as _publish_answer
@@ -1408,9 +1406,7 @@ def _build_consolidated_iocs(
                         listed_by=listed,
                         seen_in=sighted,
                         tool_search=searched,
-                        asked_in=""
-                        if sighted
-                        else query_answers(report, ioc_kind, value, as_found=True),
+                        asked_in="" if sighted else set_apart(report, ioc_kind, value),
                         judge_names_none=judge_names_none_of(report, ioc_kind, value),
                     ),
                     evidence=cited.split(","),

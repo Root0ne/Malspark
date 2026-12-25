@@ -3932,6 +3932,8 @@ SEARCH_OF_THE_REPORT = (
     "the publish rule's whole-value search of the tool sections this report keeps"
 )
 QUERY_ANSWERS_APART = "which sets apart an answer to a call whose arguments hold it"
+# What a capture's entry holds of a value that decides nothing (``reporting.asked_names``).
+ASKED_OF_A_PEER = "what a capture's conversation asked its peer for"
 # A search that read nothing gives no result: it says what it had to read.
 SEARCH_READ_NO_ANSWER = (
     "the publish rule's whole-value search read no successful tool answer of the run"
@@ -3944,16 +3946,16 @@ def search_found(seen_in: str, searched: str = SEARCHED_THE_RUN, asked_in: str =
 
     The entries it found the value in (``seen_in``, as
     :func:`listed_value_sightings` writes them), or none; where it found it in
-    none and set apart answers to calls whose arguments hold the value whole
-    (``asked_in``, :func:`query_answers`), those answers by name, written as
-    the found ones are. The search of the run's ledger says that it sets such
-    answers apart, so a list of the entries it found claims nothing of an
-    answer it set apart. It says what was searched and what the search gave,
-    never what the run or a tool holds: the search reads whole values in the
-    kept text of answers that did not fail. A search that had nothing to read
-    (``SEARCHED_NO_ANSWER``, ``SEARCHED_NO_SECTION``) gives no result and
-    says so; "found it in none" is said only where it read an answer or a
-    section.
+    none and set apart answers to calls whose arguments hold the value whole,
+    or what a capture's conversations asked their peers for (``asked_in``,
+    :func:`set_apart`), those by name, written as the found ones are. The
+    search of the run's ledger says that it sets such answers apart, so a list
+    of the entries it found claims nothing of an answer it set apart. It says
+    what was searched and what the search gave, never what the run or a tool
+    holds: the search reads whole values in the kept text of answers that did
+    not fail. A search that had nothing to read (``SEARCHED_NO_ANSWER``,
+    ``SEARCHED_NO_SECTION``) gives no result and says so; "found it in none"
+    is said only where it read an answer or a section.
     """
     if searched == SEARCHED_NO_ANSWER:
         return SEARCH_READ_NO_ANSWER
@@ -4004,15 +4006,26 @@ def listing_reason(
     )
 
 
-def judge_only_reason(searched: str = SEARCHED_THE_RUN, asked_in: str = "") -> PublishAnswer:
+def judge_only_reason(
+    searched: str = SEARCHED_THE_RUN, asked_in: str = "", peer_asked_in: str = ""
+) -> PublishAnswer:
     """The ``no:`` a judge value reads when no row and no tool answer holds it.
 
     "No tool answer in this run holds it" is said only after the whole-value
     search of every answer (``SEARCHED_THE_RUN``); a report stored before the
     search was run for the judge's values says only that no tool answer it
-    keeps holds it. An answer to a query for the value is named as that.
+    keeps holds it. An answer to a query for the value is named as that, and
+    so is a capture that holds it only among what a conversation asked its
+    peer for (``peer_asked_in``, :func:`peers_asked_in`).
     """
-    if asked_in:
+    if asked_in and peer_asked_in:
+        unseen = (
+            f"only the answer to a query for it ({asked_in}) and {ASKED_OF_A_PEER} "
+            f"({peer_asked_in}) hold it"
+        )
+    elif peer_asked_in:
+        unseen = f"only {ASKED_OF_A_PEER} holds it ({peer_asked_in})"
+    elif asked_in:
         unseen = f"only the answer to a query for it holds it ({asked_in})"
     elif searched == SEARCHED_THE_RUN:
         unseen = "no tool answer in this run holds it"
@@ -4156,7 +4169,7 @@ def _listing_kwargs(report: Any, kind: str, key: str, row: Any) -> dict[str, str
     if seen:
         said["seen_in"] = seen
     else:
-        asked = query_answers(report, kind, key, as_found=True)
+        asked = set_apart(report, kind, key)
         if asked:
             said["asked_in"] = asked
     return said
@@ -4169,14 +4182,40 @@ def query_answers(report: Any, kind: str, value: str, *, as_found: bool = False)
     found entries are (``ev_0004 (get_domain_report)``,
     :func:`listed_value_sightings`).
     """
+    return _recorded_entries(report, "tool_queries", kind, value, as_found=as_found)
+
+
+def peers_asked_in(report: Any, kind: str, value: str, *, as_found: bool = False) -> str:
+    """The captures that hold a value only among what their conversations asked their peers for.
+
+    Read off the report's ``peers_asked`` and written as :func:`query_answers`
+    writes the entries it names.
+    """
+    return _recorded_entries(report, "peers_asked", kind, value, as_found=as_found)
+
+
+def _recorded_entries(report: Any, field: str, kind: str, value: str, *, as_found: bool) -> str:
+    """The entries a report's map of values holds for one, by any key it may be held under."""
     from malspark.reporting.ledger_projection import sighting_keys
 
-    queried = _field(report, "tool_queries")
-    if not isinstance(queried, dict):
+    recorded = _field(report, field)
+    if not isinstance(recorded, dict):
         return ""
-    key = next((k for k in sighting_keys(kind, value) if k in queried), "")
+    key = next((k for k in sighting_keys(kind, value) if k in recorded), "")
     form = "{} ({})" if as_found else "{} {}"
-    return "; ".join(form.format(eid, tool) for eid, tool in queried.get(key) or [])
+    return "; ".join(form.format(eid, tool) for eid, tool in recorded.get(key) or [])
+
+
+def set_apart(report: Any, kind: str, value: str) -> str:
+    """What the search for a listed value found and set apart, as :func:`search_found` names it.
+
+    The answers to calls whose arguments hold it (:func:`query_answers`), then
+    the captures only whose conversations' names and requests do
+    (:func:`peers_asked_in`), each by its entries; ``""`` for neither.
+    """
+    queried = query_answers(report, kind, value, as_found=True)
+    asked = peers_asked_in(report, kind, value, as_found=True)
+    return "; ".join(filter(None, [queried, asked and f"{ASKED_OF_A_PEER} in {asked}"]))
 
 
 # What the rule says of a well-known benign name a published URL carries.
@@ -7376,8 +7415,14 @@ def judge_value_answer(
             sourced["seen_in"] = seen
         else:
             where = _searched_where(searched)
-            sourced["judge_only"] = judge_only_reason(
-                where, "" if where != SEARCHED_THE_RUN else query_answers(report, kind, text)
+            sourced["judge_only"] = (
+                judge_only_reason(
+                    where,
+                    query_answers(report, kind, text),
+                    peers_asked_in(report, kind, text),
+                )
+                if where == SEARCHED_THE_RUN
+                else judge_only_reason(where)
             )
     return publish_answer(
         kind,

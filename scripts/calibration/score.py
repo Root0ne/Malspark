@@ -66,6 +66,7 @@ REPORT_BOOKKEEPING: dict[str, str] = {
     "evidence_index": "the ledger's entries, by id and tool",
     "tool_queries": "the values a tool was asked about",
     "tool_sightings": "the values a tool's answer held",
+    "peers_asked": "the values only a capture's names and requests held",
     "run_summary": "counts, timings and the settings snapshot",
     "front_matter": "the title page",
     "version_history": "the report's own versions",

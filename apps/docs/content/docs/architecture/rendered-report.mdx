@@ -519,11 +519,15 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   one packet are not read. The count is of packets that carried it, so a
   request sent again on the wire counts again. A name is
   the client's own text: it is escaped, cut and quoted, said once per block
-  that shows one to prove nothing about who runs the address, and used for no
-  decision: what decides a value's source, its second source or its
-  publication reads a capture entry without these names
-  (`reporting.asked_names`), and only the check that a claim's value stands in
-  the entry it cites reads them. Where
+  that shows one to prove nothing about who runs the address. It gives a value
+  no source, no second source and no publication: what decides those reads a
+  capture entry without these names (`reporting.asked_names`), the stored
+  answer as what the run read of it, whole, cut or page by page. A page that
+  begins inside a line that names something is read from its next whole line or
+  key on. Two checks do read the names, because the value does stand in the
+  record: that a claim's value stands in the entry it cites, and that a judge's
+  indicator stands in an answer of the run (one that does not is dropped). An
+  indicator the judge keeps is published as the judge's. Where
   the report's block has no room for them, the lines stand without them and
   the block says in how many of the conversations some were sent and which
   entry holds them. The capture entry holds the tool's answer and,
@@ -589,13 +593,17 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   a bracketed or capitalised address is found). An entry whose call arguments
   hold the value is no sighting of it: a lookup's answer repeats its question,
   and a search returns the match it was asked for. Such entries are set apart
-  (`tool_queries`). The search decides nothing: what it gave is a fact after
+  (`tool_queries`). So is a capture entry that holds it only among what its
+  conversations asked their peers for (`peers_asked`, for a value no answer
+  holds). The search decides nothing: what it gave is a fact after
   the refusal (`stix_renderer.search_found`), `the publish rule's whole-value
   search of the kept text of the run's successful tool answers, which sets
   apart an answer to a call whose arguments hold it, found it in <entry>
   (<tool>); ...`, or `found it in none`, or, where only such answers hold it,
-  `found it in none and set apart ev_NNNN (<tool>); ...`. It says what was
-  searched and what the search gave, never what the run or a tool holds. A
+  `found it in none and set apart ev_NNNN (<tool>); ...`, a capture entry as
+  `what a capture's conversation asked its peer for in ev_NNNN (<tool>)`. It
+  says what was searched and what the search gave, never what the run or a tool
+  holds. A
   search with nothing to read gives no result and says so: `the publish
   rule's whole-value search read no successful tool answer of the run` where
   the run's record holds none (`answers_the_search_reads`). A row only an

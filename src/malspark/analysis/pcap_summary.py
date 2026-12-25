@@ -874,13 +874,48 @@ _ASKED_IN_TEXT = re.compile(
 )
 
 
-def unasked_text(text: str) -> str:
-    """A printed summary (:func:`summary_text`) without what its conversations' peers were asked.
+# The same in the facts written as JSON: a row's list, up to its end or the text's, and
+# the line's words inside the summary's string, where a line end is an escaped one.
+_ASKED_IN_FACTS = re.compile(
+    r'"(?P<list>asked"\s*:\s*\[)(?:[^\]"]|"(?:[^"\\]|\\.)*+(?:"|\\?\Z))*+'
+    rf'|(?P<line>(?<!\\)\\n- \S+ (?:—|\\u2014) (?:[^"\\]|\\[^n])*?); '
+    rf'(?:{re.escape(_ASKED_LEAD)}(?:[^"\\]|\\[^n])*+(?:\\\Z)?|{re.escape(ASKED_NONE)})',
+    re.IGNORECASE,
+)
+# Where a part of an answer that begins anywhere inside it stands outside every name for
+# certain: a line end, which in the facts is an escaped one, or a key of the facts that no
+# listed name or request has.
+_OUTSIDE_IN_TEXT = re.compile("\n")
+_OUTSIDE_IN_FACTS = re.compile(
+    r'(?<=[^\\])\\n|"(?!(?:count|host|in_part|kind|method|name|path)")\w+"\s*:', re.IGNORECASE
+)
 
-    What the summary of the same rows is where none lists any; a text that
-    holds no such words is itself.
+
+def unasked_text(text: str, *, facts: bool = False, begins: bool = True) -> str:
+    """An answer, or a part of it cut anywhere, without what its conversations' peers were asked.
+
+    A printed summary (:func:`summary_text`), or, for ``facts``, the capture's
+    facts as JSON, which hold that summary and each row's list. The printed
+    summary is then what the summary of the same rows is where none lists any;
+    a text that holds no such words is itself.
+
+    A part that does not begin the answer (``begins`` false) may begin inside a
+    name. It is read from its first line end or key on; what stands before that
+    is kept where it holds no quote, since a quote ends every name. A part with
+    neither is empty.
     """
-    return _ASKED_IN_TEXT.sub(lambda found: found.group(1) or "", text)
+    kept = ""
+    if not begins:
+        outside = (_OUTSIDE_IN_FACTS if facts else _OUTSIDE_IN_TEXT).search(text)
+        if outside is None:
+            return ""
+        head, text = text[: outside.start()], text[outside.start() :]
+        kept = "" if '"' in head else head
+    if facts:
+        return kept + _ASKED_IN_FACTS.sub(
+            lambda found: f'"{found["list"]}' if found["list"] else found["line"], text
+        )
+    return kept + _ASKED_IN_TEXT.sub(lambda found: found.group(1) or "", text)
 
 
 def conversation_line(row: dict[str, Any]) -> str:

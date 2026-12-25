@@ -1798,6 +1798,10 @@ PROMPTS: dict[str, str] = {
             judge_only_reason(),
             judge_only_reason(SEARCHED_THE_REPORT),
             judge_only_reason(asked_in="ev_0004 get_domain_report"),
+            judge_only_reason(peer_asked_in="ev_0001 pcap_summary"),
+            judge_only_reason(
+                asked_in="ev_0004 get_domain_report", peer_asked_in="ev_0001 pcap_summary"
+            ),
             yes_because("sandbox"),
         ]
     ),
