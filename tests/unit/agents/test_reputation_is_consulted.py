@@ -65,7 +65,9 @@ class TestEveryAnalystThatReadsTheFileCarriesTheReference:
 
         assert "reputation tool" in _ISR_TAIL
         assert "not the verdict" in _ISR_TAIL
-        assert "unknown hash is not a clean sample" in _ISR_TAIL
+        assert (
+            "a hash no source knows, or that was not looked up, says nothing either way"
+        ) in _ISR_TAIL
 
 
 class TestTheJudgeAsksTheIdentityQuestion:

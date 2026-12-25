@@ -159,6 +159,7 @@ from malspark.core.declared_reading import (
     facts_of,
     kind_free_facts,
     kind_of,
+    reads_as,
 )
 from malspark.core.logger import logger
 from malspark.core.pack_steps import (
@@ -4448,9 +4449,13 @@ def _line_of(entry: LedgerEntry) -> str:
     if not entry.ok:
         # A call the pipeline did not make — a lookup with no server to ask,
         # a step after the budget — is not a failure and is not called one;
-        # a call that was made and broke is.
-        verb = "not done" if _was_not_made(entry) else "failed"
-        return f"[{entry.id}] {label}: {verb} ({_sample(_one_line(entry.error or entry.output))})"
+        # a call that was made and broke is. A lookup nobody made is no sign
+        # for or against the sample, and its line says so.
+        not_made = _was_not_made(entry)
+        verb = "not done" if not_made else "failed"
+        said = f"{verb} ({_sample(_one_line(entry.error or entry.output))})"
+        unasked = not_made and reads_as(entry, "triage_pack._REPUTATION_TOOLS")
+        return f"[{entry.id}] {label}: {said}{LOOKUP_NOT_MADE_NOTE if unasked else ''}"
     shown, data = _shown(entry)
     render = _RENDERERS.get(shown)
     answer = reputation_of(entry) if lookup else None
@@ -4481,6 +4486,8 @@ def _line_of(entry: LedgerEntry) -> str:
 
 # How an entry the pipeline wrote about a call it did not make begins.
 NOT_RUN_PREFIX = "not run:"
+# How the line of a reputation lookup that was not made ends.
+LOOKUP_NOT_MADE_NOTE = "; this says nothing about the sample"
 
 
 def _was_not_made(entry: LedgerEntry) -> bool:
