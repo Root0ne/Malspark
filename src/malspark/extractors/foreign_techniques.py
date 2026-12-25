@@ -13,7 +13,9 @@ not outside, and neither is any process of a task whose listing names no
 process of the sample. A signature's own row states the side of every process
 its indicators name, read from the whole report; an answer lists of those
 indicators only what its room holds, so where it lists none of a signature's,
-the row's statement is what places its processes.
+the row's statement is what places its processes. That statement alone is no
+reading of a technique beside a signature that states no side and has
+indicators left out: one of them may name a process that is not settled.
 """
 
 from __future__ import annotations
@@ -70,6 +72,9 @@ MORE_ACTS = "; and {more} more such {acts}"
 # A signature's processes where its own row states their side and no answer lists
 # one: all of them outside the tree, or one of them in it.
 PROCESSES_OF = "{which} process of {signature}{detonation}"
+# Added to an act on a process outside the tree that no answer names behind the
+# technique, where a signature's own row alone places its processes.
+PERHAPS_ONE = ", which may be one of those processes"
 # What the question adds to the fact: what a keep needs, and what no answer does.
 FOREIGN_ASK = (
     "{fact}. Keep or map it only if an entry of this run ties the act to the sample (a row that "
@@ -246,11 +251,13 @@ class _Behind:
     entries: dict[str, None] = field(default_factory=dict)
     unsettled: bool = False
     # Each signature whose row states every process it names outside the tree and
-    # of which no answer lists one, by what the fact calls them.
-    outside: dict[str, None] = field(default_factory=dict)
+    # of which no answer lists one.
+    outside: dict[_Signature, None] = field(default_factory=dict)
     # Each signature whose row states a process it names in the tree, with the
-    # entry that was read for it.
+    # entry of that row.
     inside: dict[_Signature, str] = field(default_factory=dict)
+    # Whether a signature states no side of the processes no answer lists.
+    untold: bool = False
 
     @property
     def placed(self) -> bool:
@@ -270,7 +277,7 @@ class _Behind:
         self.entries.update(other.entries)
         self.unsettled = self.unsettled or other.unsettled
         self.outside.update(other.outside)
-        self.inside = {**other.inside, **self.inside}
+        self.untold = self.untold or other.untold
 
 
 class _SignatureRows:
@@ -283,8 +290,11 @@ class _SignatureRows:
 
         self.by_signature: dict[_Signature, _Rows] = {}
         # What a signature's own row states of the processes it names, whether or
-        # not this or any answer lists them: its name, and whether one is in the tree.
-        self.stated: dict[_Signature, tuple[str, bool]] = {}
+        # not this or any answer lists them: its name, whether one is in the
+        # tree, and the first entry that says so.
+        self.stated: dict[_Signature, tuple[str, bool, str]] = {}
+        # The signatures that state no side while an answer leaves indicators of them out.
+        self.untold: set[_Signature] = set()
         self.by_source: dict[str, _Rows] = {}
         # The entry of a source that itself lists a row of a signature naming an acting process.
         self.listed: dict[tuple[str, str, _Actor], str] = {}
@@ -303,14 +313,20 @@ class _SignatureRows:
             self.detonations[eid] = detonation
             kind = kind_of(entry)
             if kind == "sandbox_signatures":
+                left_out = _left_out(data)
                 for row in _mappings(data.get("signatures")):
                     in_tree = row.get(SAMPLE_TREE_KEY)
-                    if isinstance(in_tree, bool):
-                        name = str(row.get("name") or "").strip()
-                        key = (detonation, signature_root(name))
-                        self.stated.setdefault(key, (name, in_tree))
-                        if in_tree:
-                            self.by_signature.setdefault(key, _Rows()).unsettled = True
+                    name = str(row.get("name") or "").strip()
+                    key = (detonation, signature_root(name))
+                    if not isinstance(in_tree, bool):
+                        if left_out is None or key[1] in left_out:
+                            self.untold.add(key)
+                        continue
+                    held = self.stated.get(key)
+                    if held is None or (in_tree and not held[1]):
+                        self.stated[key] = (name, in_tree, eid)
+                    if in_tree:
+                        self.by_signature.setdefault(key, _Rows()).unsettled = True
                 for row in _mappings(data.get("indicators")):
                     self._add(row, str(row.get("signature") or ""), detonation, eid)
             elif kind == "sandbox_items":
@@ -370,12 +386,15 @@ class _SignatureRows:
                         for by, entry in held.acting.items()
                     }
                     into.add(source, acted, held.unsettled)
-                _name, in_tree = self.stated.get(key, ("", None))
+                _name, in_tree, entry = self.stated.get(key, ("", None, ""))
                 if in_tree:
-                    into.inside.setdefault(key, source)
-                elif in_tree is False and (held is None or not held.acting):
-                    into.outside[self.named(key, "every")] = None
-                    into.entries[source] = None
+                    into.inside[key] = entry
+                elif held is None or not held.acting:
+                    if in_tree is False:
+                        into.outside[key] = None
+                        into.entries[source] = None
+                    elif key in self.untold:
+                        into.untold = True
                 continue
             actor = _Actor(detonation, process[1], process[2] or "")
             acting: list[_Actor] = []
@@ -400,14 +419,17 @@ def _acts_of_the_tree(
 
 
 def _acts_said(
-    actors: Iterable[_Actor],
+    acted_on: Mapping[_Actor, str],
     acts: Mapping[_Actor, Mapping[tuple[str, _Actor], str]],
     processes: SampleProcesses,
 ) -> str:
-    """What the tree's processes did to ``actors``, the first few acts; ``""`` for none."""
+    """What the tree's processes did to those of ``acted_on``, the first few acts; ``""`` for none.
+
+    What ``acted_on`` holds of a process is said after each act on it.
+    """
     said: list[str] = []
     count = 0
-    for on in actors:
+    for on, more_of_it in acted_on.items():
         held = acts.get(on, {})
         count += len(held)
         for (name, by), entry in islice(held.items(), _SHOWN - len(said)):
@@ -418,11 +440,26 @@ def _acts_said(
                     by=processes.named(by, side=False),
                     on=processes.named(on, side=False),
                 )
+                + more_of_it
             )
     more = count - len(said)
     if more:
         said.append(MORE_ACTS.format(more=more, acts="act" if more == 1 else "acts"))
     return "".join(said)
+
+
+def _left_out(data: Mapping[str, Any]) -> set[str] | None:
+    """The signatures of which an answer does not list every indicator, by the root of their name.
+
+    ``None`` where the answer does not count what its signatures state.
+    """
+    counts = data.get("indicators_stated")
+    if not isinstance(counts, Mapping):
+        return None
+    names: Iterable[Any] = counts
+    if isinstance(data.get("indicators"), list):
+        names = (row.get("signature") for row in _mappings(data.get("indicators_left_out")))
+    return {signature_root(str(name or "").strip()) for name in names}
 
 
 def _of_the_tree(tags: _Behind, rows: _SignatureRows, processes: SampleProcesses) -> dict[str, str]:
@@ -435,9 +472,9 @@ def _of_the_tree(tags: _Behind, rows: _SignatureRows, processes: SampleProcesses
     for actor, entry in tags.actors.items():
         if processes.side(actor) == IN_THE_TREE:
             own.setdefault(processes.named(processes.listed(actor), side=False), entry)
-    for key, source in tags.inside.items():
+    for key, entry in tags.inside.items():
         if not any(processes.side(by) == IN_THE_TREE for by in rows.by_signature[key].acting):
-            own.setdefault(rows.named(key, "a"), source)
+            own.setdefault(rows.named(key, "a"), entry)
     return own
 
 
@@ -522,6 +559,11 @@ def foreign_techniques(
     cited = _statements(reports)
     tagged = _tagged(roots, wanted)
     acts = _acts_of_the_tree(rows, processes)
+    # Per detonation, each process outside the tree that one of the tree acted on.
+    reached: dict[str, dict[_Actor, None]] = {}
+    for on in acts:
+        if processes.side(on) == OUTSIDE_THE_TREE:
+            reached.setdefault(on.detonation, {})[on] = None
     found: dict[str, str] = {}
     for tid in wanted:
         denied = set(absent.get(tid, ()))
@@ -557,18 +599,24 @@ def foreign_techniques(
             behind.join(alone)
         read = READ_FROM_STATEMENTS
         if not behind.placed and not behind.unsettled:
+            tags.untold = tags.untold or behind.untold
             behind, read, own = tags, READ_FROM_TAGS, {}
         if (
             behind.placed
             and not behind.unsettled
+            and (behind.actors or not behind.untold)
             and all(processes.side(actor) == OUTSIDE_THE_TREE for actor in behind.actors)
         ):
-            actors = dict.fromkeys(processes.listed(actor) for actor in behind.actors)
-            named = [processes.named(a, side=False) for a in actors]
+            acted_on = dict.fromkeys((processes.listed(actor) for actor in behind.actors), "")
+            named = [processes.named(actor, side=False) for actor in acted_on]
+            named += [rows.named(key, "every") for key in behind.outside]
+            for detonation in dict.fromkeys(name for name, _root in behind.outside):
+                for on in reached.get(detonation, ()):
+                    acted_on.setdefault(on, PERHAPS_ONE)
             said_of = {
-                "processes": _listed([*named, *behind.outside], _SHOWN),
+                "processes": _listed(named, _SHOWN),
                 "entries": _listed(list(behind.entries), _SHOWN),
-                "acts": _acts_said(actors, acts, processes),
+                "acts": _acts_said(acted_on, acts, processes),
             }
             if own:
                 held_in = dict.fromkeys(own.values())
