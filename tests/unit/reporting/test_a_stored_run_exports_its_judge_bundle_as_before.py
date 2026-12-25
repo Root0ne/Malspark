@@ -64,9 +64,9 @@ from tests.unit.reporting.test_an_entry_without_a_source_is_read_as_before impor
 # The STIX re-pinned when the indicator of the sample's similarity digests came to be described
 # by the digests its pattern holds (T-785): its description is the only change.
 # haiku4 re-pinned here and in ``HAIKU4_RENDERS`` when the note on a technique whose cited
-# sources are placed nowhere came to say what such a citation shows is not counted (T-1134),
-# and no longer that no sandbox observation, code listing or rule match stands behind it:
-# those words are the only change.
+# sources are placed nowhere came to say what such a citation shows is not counted, and no
+# longer that no sandbox observation, code listing or rule match stands behind it: those
+# words are the only change.
 STORED_EXPORTS = {
     "run7": "3bf32fdc454f1a66",
     "run5": "4990f01c0bc073fe",
