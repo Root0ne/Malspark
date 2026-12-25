@@ -11,21 +11,22 @@
    "text_digest": "c0a2f0e419af0424573f4512b4c1bc3d80fa4769483b759b93cde65790ec62c6"
   },
   {
+   "constant": "malspark.analysis.corroboration:UNPLACED_NOT_COUNTED",
+   "condition": "takes the place of NO_BEHAVIOUR_SOURCE where any source of such a technique is unplaced: the statement's root could not be read, it is cited for an absence, or a rule entry's rows do not name the technique; prints in the ATT&CK table's status words, the export's support note on the uses relationship, and the lines the judge and the report models read",
+   "basis": ["source_kinds"],
+   "test": [
+    "tests/unit/pipeline/test_the_judge_reads_the_claim_each_source_holds_now.py::TestASourceThatWasNotPlacedIsNotSaidToShowNothing::test_the_judge_and_the_table_say_what_is_not_counted",
+    "tests/unit/pipeline/test_the_judge_reads_the_claim_each_source_holds_now.py::TestASourceThatWasNotPlacedIsNotSaidToShowNothing::test_a_placed_run_source_cited_for_an_absence_is_not_said_to_be_unread",
+    "tests/unit/pipeline/test_the_judge_reads_the_claim_each_source_holds_now.py::TestASourceThatWasNotPlacedIsNotSaidToShowNothing::test_a_rule_entry_whose_rows_do_not_name_the_technique_reads_the_same"
+   ],
+   "text_digest": "aa27dacc2cf0845fe3cba17e3e3eb13a6fefd2b25d80aa0bab590419f360b377"
+  },
+  {
    "constant": "malspark.analysis.corroboration:_KIND_WORDS",
    "condition": "the name of each kind of source sources_phrase counts, singular for a count of one and plural otherwise; prints in the ATT&CK table's status words, the export's support note on the uses relationship, and the lines the judge and the report models read",
    "basis": ["source_kinds"],
    "test": "tests/unit/analysis/test_corroboration_names_a_technique_s_sources_and_support_in_words.py::TestTheSourcesAreCountedByKind::test_each_kind_is_named_once_in_its_order_singular_or_plural",
    "text_digest": "b871572a84902cf7b3f41b5023b86be909e18ed5b60304b427c492d2515bbf70"
-  },
-  {
-   "function": "malspark.analysis.corroboration:behind_it",
-   "condition": "closes the same sentence and status words: NO_BEHAVIOUR_SOURCE where no source of the technique is unplaced, otherwise from how many of them no root could be read; prints in the ATT&CK table's status words, the export's support note on the uses relationship, and the lines the judge and the report models read",
-   "basis": ["source_kinds"],
-   "test": [
-    "tests/unit/pipeline/test_the_judge_reads_the_claim_each_source_holds_now.py::TestASourceThatWasNotPlacedIsNotSaidToShowNothing::test_the_judge_and_the_table_say_no_root_could_be_read",
-    "tests/unit/pipeline/test_the_judge_reads_the_claim_each_source_holds_now.py::TestASourceThatWasNotPlacedIsNotSaidToShowNothing::test_with_every_source_placed_the_clause_stands"
-   ],
-   "text_digest": "88dcad5f2b854b2612077282e80669eff9ad922b251ea59f7ad45e1fa8ad861c"
   },
   {
    "function": "malspark.analysis.corroboration:rule_match_only",

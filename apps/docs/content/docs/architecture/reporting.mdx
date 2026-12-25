@@ -160,10 +160,12 @@ is assembled from what the run gathered rather than recomputed beside it:
   file, `support: unobserved` where one is an external assessment or none is
   placed. Neither is ever corroborated. Its ATT&CK row prints "published as a
   capability, not observed (3 sources: 2 artefacts of the file (…), 1
-  citation that gives no root; no root could be read from 1 of them, so what
-  they show is not counted; …)" or "published as not observed (…)", closing with
+  citation that gives no root; what such a citation shows is not counted; …)"
+  or "published as not observed (…)", closing with
   "no sandbox observation, code listing or rule match stands behind it" where
-  every source was placed, one
+  every source was placed (one is not when the statement's root could not be
+  read, when it is cited for an absence, or when a rule entry's rows do not name
+  the technique), one
   sentence (`analysis.corroboration.support_sentence`) that the judge's
   evidence summary, the report models' published-techniques lines and the
   export carry alike; a row short of two independent sources adds "they cite
@@ -337,7 +339,7 @@ is assembled from what the run gathered rather than recomputed beside it:
   `x_malspark_evidence_note` on the STIX edge, `absence_sources` in the API.
   The judge's evidence summary gives each analyst's number from its answer in
   force (the highest of separate claims, with how many there are and their
-  range; one only an earlier wording of a claim names says so), traces the
+  range; one only an earlier wording of a claim claims says so), traces the
   technique to its other sources and names these apart in the same words; the row keeps every source. A technique whose statements cite no ledger
   entry and that has no item — one the judge alone names, for one — says so on
   each: "no ledger entry" in a text cell or comment, `x_malspark_evidence_note`

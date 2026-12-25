@@ -371,8 +371,7 @@ class TestWhatTheJudgeIsTold:
 
         note = ungrounded_technique_note(findings)
 
-        assert "T1055" in note and "T1027" in note
-        assert note.count("1 claim of static naming") == 2
+        assert note == "claims of static that cite no evidence from this run: T1055, T1027"
 
     def test_a_run_with_none_says_nothing(self) -> None:
         assert ungrounded_technique_note({}) == ""

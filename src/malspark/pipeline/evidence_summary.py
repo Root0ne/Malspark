@@ -99,8 +99,9 @@ class Held:
     ``claims`` is the number of each claim in force that names it, ``findings``
     that of each finding naming it whose number no such claim gives: a finding
     that restates a claim is no second statement. ``earlier`` marks a technique
-    only an earlier wording of a claim names, where the later wording that
-    stands beside it does not (``ClaimEvidence.carried_beside``).
+    only an earlier wording of a claim claims, where the later wording that
+    stands beside it does not (``ClaimEvidence.carried_beside``); the later
+    one's text may still name it, to deny it for one.
     """
 
     claims: tuple[float | None, ...] = ()
@@ -123,7 +124,7 @@ class Held:
             return ""
         low, high = f"{min(given):.2f}", f"{max(given):.2f}"
         if self.earlier:
-            return f"{high} in an earlier wording of a claim; its later wording does not name it"
+            return f"{high} in an earlier wording of a claim; its later wording does not claim it"
         if low == high:
             return high
         counted = " and ".join(
@@ -135,14 +136,14 @@ class Held:
 
 
 def _held_claims(isr: Any) -> dict[str, tuple[list[float | None], bool]]:
-    """``{technique id: (the number of each claim that names it now, earlier wording only)}``.
+    """``{technique id: (the number of each claim that claims it now, earlier wording only)}``.
 
     The answer in force is what the merge of the revisions left
     (``pipeline.revision_merge``): a claim written again or withdrawn is not in
     it. A claim it carried beside a later wording of the same claim is an
-    earlier version of that one, so where the later wording names the technique
+    earlier version of that one, so where the later wording claims the technique
     too, only its number counts. Where it does not, the earlier one was not
-    withdrawn and still names it: it counts, marked, when no other claim does.
+    withdrawn and still claims it: it counts, marked, when no other claim does.
     """
     from malspark.pipeline.validation import claim_block_indexes
 
@@ -155,7 +156,7 @@ def _held_claims(isr: Any) -> dict[str, tuple[list[float | None], bool]]:
             named.append((tid, claim))
             by_number.setdefault(block + 1, set()).add(tid)
     # Per technique: the numbers of the claims in force, of the earlier wordings
-    # whose later one does not name it, and of those whose later one does.
+    # whose later one does not claim it, and of those whose later one does.
     held: dict[str, tuple[list[float | None], list[float | None], list[float | None]]] = {}
     for tid, claim in named:
         now, unnamed, replaced = held.setdefault(tid, ([], [], []))

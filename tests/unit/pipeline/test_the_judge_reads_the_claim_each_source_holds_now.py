@@ -3,8 +3,8 @@
 The evidence summary gives each agent's number for a technique from its answer
 in force: a revised claim's number and not the one it replaced, the highest of
 separate claims with how many there are, and no agent that withdrew its claim.
-A technique only an earlier wording names says so. A source whose place could
-not be read is not said to show nothing, a claim that cites nothing is one
+A technique only an earlier wording claims says so. A source placed nowhere is
+not said to show nothing, a claim that cites nothing is one
 analyst's claim, the ledger's span ends at its highest id, and a list of
 imports speaks of the import table alone.
 """
@@ -19,9 +19,15 @@ from malspark.analysis.corroboration import NO_BEHAVIOUR_SOURCE, support_sentenc
 from malspark.pipeline.evidence_summary import collect, summarise
 from malspark.pipeline.revision_merge import merge_revision
 from malspark.pipeline.run_state import render_run_state
-from malspark.pipeline.validation import UNGROUNDED_TECHNIQUE_CODE, ungrounded_technique_note
+from malspark.pipeline.validation import (
+    UNGROUNDED_TECHNIQUE_CODE,
+    corroboration,
+    technique_roots,
+    ungrounded_technique_note,
+)
 from malspark.reporting.composer import _SYSTEM
 from malspark.reporting.renderers.markdown import support_words
+from malspark.schemas.evidence import LedgerEntry
 from malspark.schemas.isr_models import (
     AgentISR,
     ClaimEvidence,
@@ -85,14 +91,24 @@ class TestTheNumberIsTheOneOfTheClaimInForce:
 
         assert line.endswith(f"static ({after:.2f})")
 
-    def test_a_technique_only_the_earlier_wording_names_says_so(self) -> None:
+    @pytest.mark.parametrize(
+        ("later", "tid"),
+        [
+            ("A task is not shown", None),
+            (f"{TASK} is not asserted", None),
+            (f"It resolves its imports; {TASK} is not asserted", "T1106"),
+        ],
+    )
+    def test_a_technique_only_the_earlier_wording_claims_says_so(
+        self, later: str, tid: str | None
+    ) -> None:
         earlier = _claim("It creates UpdaterOne at 0x401230", 0.55)
         earlier.carried_beside = carried_beside_marker(1, 2, ["0x401230"])
 
-        line = _line(_isr(earlier, _claim("A task is not shown", 0.7, None)))
+        line = _line(_isr(earlier, _claim(later, 0.7, tid)))
 
         assert line.endswith(
-            "static (0.55 in an earlier wording of a claim; its later wording does not name it)"
+            "static (0.55 in an earlier wording of a claim; its later wording does not claim it)"
         )
 
     def test_two_separate_claims_give_the_higher_number_and_their_range(self) -> None:
@@ -157,19 +173,70 @@ def test_the_numbers_are_read_in_linear_time() -> None:
 
 
 class TestASourceThatWasNotPlacedIsNotSaidToShowNothing:
-    def test_the_judge_and_the_table_say_no_root_could_be_read(self) -> None:
-        kinds = {"unplaced": 5}
-        clause = "no root could be read from 5 of them, so what they show is not counted"
+    CLAUSE = "what such a citation shows is not counted"
 
-        for said in (
-            support_sentence("unobserved", kinds, 5),
-            support_words("unobserved", kinds, 5, 0),
-        ):
-            assert clause in said
-            assert NO_BEHAVIOUR_SOURCE not in said
+    @pytest.mark.parametrize(
+        ("support", "kinds", "counted"),
+        [
+            ("unobserved", {"unplaced": 1}, "1 source: 1 citation that gives no root"),
+            ("unobserved", {"unplaced": 5}, "5 sources: 5 citations that give no root"),
+            (
+                "capability",
+                {"artefact": 2, "unplaced": 1},
+                "3 sources: 2 artefacts of the file (names, strings, tables or index rows), "
+                "1 citation that gives no root",
+            ),
+        ],
+    )
+    def test_the_judge_and_the_table_say_what_is_not_counted(
+        self, support: str, kinds: dict[str, int], counted: str
+    ) -> None:
+        total = sum(kinds.values())
+
+        assert support_sentence(support, kinds, total).endswith(f": {counted}; {self.CLAUSE}")
+        assert f"{counted}; {self.CLAUSE}" in support_words(support, kinds, total, 0)
 
     def test_with_every_source_placed_the_clause_stands(self) -> None:
         assert support_sentence("capability", {"artefact": 2}, 2).endswith(NO_BEHAVIOUR_SOURCE)
+
+    PROCESSES = LedgerEntry(
+        id="ev_0003",
+        tool="sandbox_processes",
+        structured={"processes": [{"pid": 84, "command_line": "rundll32.exe x.dll,#1"}]},
+        agent="pipeline",
+    )
+    RULES = LedgerEntry(
+        id="ev_0005",
+        tool="capa",
+        structured={"capabilities": [{"rule": "set value", "attck": ["T1112"]}]},
+        agent="pipeline",
+    )
+
+    def _told(self, text: str, ref: str, entry: LedgerEntry) -> str:
+        """The judge's line on the one claim, which cites ``entry`` alone."""
+        claim = ClaimEvidence(claim=text, evidence_ref=ref, confidence=0.6, technique_id=TASK)
+        isrs = {"dynamic": _isr(claim, agent="dynamic")}
+        row = corroboration(isrs, [entry])[TASK]
+        assert row["source_kinds"] == {"unplaced": 1}
+        text = summarise(isrs, [entry], {TASK: row})
+        return next(line for line in text.splitlines() if line.startswith(f"- {TASK}"))
+
+    def test_a_placed_run_source_cited_for_an_absence_is_not_said_to_be_unread(self) -> None:
+        said = "Process 84 (rundll32.exe x.dll,#1) created no task."
+        ref = "NOT IN: [ev_0003]"
+        isrs = {"dynamic": _isr(_claim(said, 0.6), agent="dynamic")}
+        assert technique_roots(isrs, [self.PROCESSES])[TASK].roots, "its root is read"
+
+        line = self._told(said, ref, self.PROCESSES)
+
+        assert self.CLAUSE in line
+        assert NO_BEHAVIOUR_SOURCE not in line and "could be read" not in line
+
+    def test_a_rule_entry_whose_rows_do_not_name_the_technique_reads_the_same(self) -> None:
+        line = self._told("A rule was run over the task code.", "[ev_0005]", self.RULES)
+
+        assert self.CLAUSE in line
+        assert NO_BEHAVIOUR_SOURCE not in line and "could be read" not in line
 
 
 class TestAClaimThatCitesNothingIsOneAnalystsClaim:
@@ -181,29 +248,53 @@ class TestAClaimThatCitesNothingIsOneAnalystsClaim:
             **more,
         }
 
-    def test_the_analyst_its_claims_and_the_other_sources_are_named(self) -> None:
-        traced = {"T1083": {"sources": ["ev_0002", "ev_0005", "ev_0007"]}}
-        traced["T1083"]["absence_sources"] = ["ev_0007"]
+    OPENING = "that cite no evidence from this run"
+    COUNTED = ", with what else is counted for the technique in brackets"
 
-        assert ungrounded_technique_note({"triage": [self._row()]}, traced) == (
-            "1 claim of triage naming T1083 cites no evidence from this run (other claims or "
-            "rule matches for T1083 rest on 2 sources)"
+    def test_an_analyst_s_techniques_are_listed_with_what_else_is_counted(self) -> None:
+        rows = [self._row("T1486"), self._row(), self._row("T1055"), self._row("T1055")]
+        traced = {
+            "T1486": {"sources": ["ev_0002"]},
+            "T1083": {"sources": []},
+            "T1055": {
+                "sources": ["ev_0002", "ev_0005", "ev_0007"],
+                "absence_sources": ["ev_0007"],
+            },
+        }
+
+        assert ungrounded_technique_note({"triage": rows}, traced) == (
+            f"claims of triage {self.OPENING}{self.COUNTED}: T1486 (1 source), "
+            "T1083 (no other source), T1055 (2 claims; 2 sources)"
         )
 
-    def test_a_technique_nothing_cites_says_so(self) -> None:
-        rows = {"triage": [self._row(), self._row()]}
+    def test_a_technique_whose_others_are_cited_for_an_absence_has_no_brackets(self) -> None:
+        absent = {"sources": ["ev_0007"], "absence_sources": ["ev_0007"]}
+        rows = {"triage": [self._row(), self._row("T1055")]}
 
-        assert ungrounded_technique_note(rows, {"T1083": {"sources": []}}) == (
-            "2 claims of triage naming T1083 cite no evidence from this run (nothing else in "
-            "the run cites any for T1083)"
+        assert ungrounded_technique_note(rows, {"T1083": absent}) == (
+            f"claims of triage {self.OPENING}: T1083, T1055"
         )
+        assert ungrounded_technique_note(
+            rows, {"T1083": absent, "T1055": {"sources": ["ev_0002", "ev_0003"]}}
+        ) == (f"claims of triage {self.OPENING}{self.COUNTED}: T1083, T1055 (2 sources)")
 
-    def test_each_analyst_and_the_one_a_row_was_handed_up_from_is_counted_apart(self) -> None:
-        rows = {"triage": [self._row()], "static": [self._row(route="helper")]}
+    def test_each_analyst_and_the_one_a_row_was_handed_up_from_is_listed_apart(self) -> None:
+        rows = {"triage": [self._row()], "static": [self._row(route="helper"), self._row()]}
 
         assert ungrounded_technique_note(rows) == (
-            "1 claim of triage naming T1083 cites no evidence from this run; "
-            "1 claim of helper naming T1083 cites no evidence from this run"
+            f"claims of triage {self.OPENING}: T1083; of helper: T1083; of static: T1083"
+        )
+        assert ungrounded_technique_note(rows, {"T1083": {"sources": ["ev_0002"]}}) == (
+            f"claims of triage {self.OPENING}{self.COUNTED}: T1083 (1 source); "
+            "of helper: T1083 (1 source); of static: T1083 (1 source)"
+        )
+
+    def test_a_row_that_names_no_analyst_is_listed_without_one(self) -> None:
+        assert ungrounded_technique_note([self._row(), self._row()]) == (
+            f"claims {self.OPENING}: T1083 (2 claims)"
+        )
+        assert ungrounded_technique_note([self._row(agent="static"), self._row()]) == (
+            f"claims of static {self.OPENING}: T1083; of an analyst not named: T1083"
         )
 
 

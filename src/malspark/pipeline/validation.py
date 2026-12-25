@@ -3802,21 +3802,20 @@ def ungrounded_technique_note(findings: Any, traced: Mapping[str, Any] | None = 
 
     Read off the unresolved rows rather than recomputed: these are the claims
     an analyst was already asked about and kept. Each is a fact about that
-    analyst's claims and not about the technique, so the note names the analyst
-    and how many of its claims it is, and, with the run's corroboration rows
-    (:func:`corroboration`), whether anything else in the run cites evidence
-    for the technique. Empty when there are none, which is the usual case.
+    analyst's claims and not about the technique, so the note is grouped by
+    analyst, says what the groups share once, and gives each technique with, in
+    brackets, the number of its claims where it is more than one and, with the
+    run's corroboration rows (:func:`corroboration`), the other sources counted
+    for it. Empty when there are none, which is the usual case.
     """
-    from malspark.reporting.technique_evidence import technique_absence_ids
-
     rows: list[tuple[str, Any]] = []
     if isinstance(findings, dict):
         for agent, entries in findings.items():
             rows.extend((str(agent), row) for row in entries or [])
     else:
         rows.extend(("", row) for row in findings or [])
-    # Per technique and analyst, how many of its claims.
-    named: dict[tuple[str, str], int] = {}
+    # Per analyst and technique, how many of its claims.
+    named: dict[str, dict[str, int]] = {}
     for holder, row in rows:
         data = row if isinstance(row, dict) else getattr(row, "__dict__", {}) or {}
         if str(data.get("code") or "") != UNGROUNDED_TECHNIQUE_CODE:
@@ -3827,28 +3826,48 @@ def ungrounded_technique_note(findings: Any, traced: Mapping[str, Any] | None = 
             # the claim of the last agent of its route.
             route = [step for step in str(data.get("route") or "").split(ROUTE_SEPARATOR) if step]
             agent = route[-1] if route else str(data.get("agent") or "") or holder
-            key = (match.group(0), agent)
-            named[key] = named.get(key, 0) + 1
+            held = named.setdefault(agent, {})
+            held[match.group(0)] = held.get(match.group(0), 0) + 1
+    counted = {
+        tid: _other_sources_words((traced or {}).get(tid))
+        for techniques in named.values()
+        for tid in techniques
+    }
+    # What holds for every group is said once, in the first.
+    common = " that cite no evidence from this run"
+    if any(counted.values()):
+        common += ", with what else is counted for the technique in brackets"
     said: list[str] = []
-    for (tid, agent), count in named.items():
-        whose = f" of {agent}" if agent else ""
-        line = (
-            f"{count} claim{'' if count == 1 else 's'}{whose} naming {tid} "
-            f"cite{'s' if count == 1 else ''} no evidence from this run"
-        )
-        held = (traced or {}).get(tid)
-        if isinstance(held, Mapping) and isinstance(held.get("sources"), list):
-            absent = {i.lower() for i in technique_absence_ids(held)}
-            cited = sum(1 for source in held["sources"] if str(source).lower() not in absent)
-            if cited:
-                line += (
-                    f" (other claims or rule matches for {tid} rest on {cited} "
-                    f"source{'' if cited == 1 else 's'})"
-                )
-            elif not absent:
-                line += f" (nothing else in the run cites any for {tid})"
-        said.append(line)
+    for agent, techniques in named.items():
+        listed: list[str] = []
+        for tid, claims in techniques.items():
+            facts = [f"{claims} claims"] if claims > 1 else []
+            if counted[tid]:
+                facts.append(counted[tid])
+            listed.append(f"{tid} ({'; '.join(facts)})" if facts else tid)
+        if said:
+            opening = f"of {agent or 'an analyst not named'}"
+        else:
+            opening = f"claims{f' of {agent}' if agent else ''}{common}"
+        said.append(f"{opening}: {', '.join(listed)}")
     return "; ".join(said)
+
+
+def _other_sources_words(row: Any) -> str:
+    """``34 sources`` or ``no other source``: what a corroboration row counts for its technique.
+
+    Sources cited only to state an absence are left out; ``""`` where the row
+    was not given or holds no others than those.
+    """
+    from malspark.reporting.technique_evidence import technique_absence_ids
+
+    if not isinstance(row, Mapping) or not isinstance(row.get("sources"), list):
+        return ""
+    absent = {i.lower() for i in technique_absence_ids(row)}
+    cited = sum(1 for source in row["sources"] if str(source).lower() not in absent)
+    if cited:
+        return f"{cited} source{'' if cited == 1 else 's'}"
+    return "" if absent else "no other source"
 
 
 VALIDITY_CODE = "attck.unknown_id"

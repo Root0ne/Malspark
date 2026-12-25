@@ -35,9 +35,12 @@ _FINDINGS = {
         }
     ]
 }
-_CLAIM = "1 claim of static naming T1048 cites no evidence from this run"
+_CLAIM = "claims of static that cite no evidence from this run: T1048"
 # With the run's corroboration rows, as the judge node hands them over.
-_NOTE = f"{_CLAIM} (nothing else in the run cites any for T1048)"
+_NOTE = (
+    "claims of static that cite no evidence from this run, with what else is counted for the "
+    "technique in brackets: T1048 (no other source)"
+)
 
 
 def _state(signatures: list[dict[str, str]] | None = None) -> dict[str, Any]:
