@@ -549,6 +549,30 @@ class SandboxSignature(BaseModel):
     observed_in: list[ObservedIn] = _observed_in()
 
 
+class IndicatorRecord(BaseModel):
+    """A host value a signature's indicator states, with the process the indicator names.
+
+    What tells whose process a value is of where no other record holds it
+    (``reporting.indicator_records``): the process did something with the value,
+    and nothing here says that it wrote it. ``kind`` is read from the value's
+    form: a path, a registry path (``registry_value`` where data stood beside
+    it, ``registry`` where nothing tells a key from a value), a mutex or a
+    digest. ``process_id`` is the id the report's process list gives the
+    process, ``guest_pid`` the guest's where the report states one, ``task``
+    the task both are of.
+    """
+
+    model_config = _STRICT_CONFIG
+
+    kind: Literal["path", "registry", "registry_value", "mutex", "hash"]
+    value: str
+    process_id: str
+    guest_pid: str = Field(default="", exclude_if=lambda value: not value)
+    task: str = Field(default="", exclude_if=lambda value: not value)
+    # The detonations the indicator was observed in (``ObservedIn``).
+    observed_in: list[ObservedIn] = _observed_in()
+
+
 class DynamicBehavior(BaseModel):
     """Aggregated sandbox behaviour: processes, registry, files, API stats, sigs."""
 
@@ -573,6 +597,12 @@ class DynamicBehavior(BaseModel):
     # covers is not counted. Empty on a report stored before it was read.
     api_capabilities: dict[str, int] = Field(default_factory=dict)
     sandbox_signatures: list[SandboxSignature] = Field(default_factory=list)
+    # The host values the signatures' indicators state, each with the process it
+    # names. Empty, and left out of the dump, where they state none and on a
+    # report stored before they were read.
+    indicator_records: list[IndicatorRecord] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
     # Sections this sandbox structurally cannot produce, by the platform's
     # section ids (``schemas.sandbox_report.SECTION_IDS``), printed as stored:
     # a report stored before the ids were normalised holds its sandbox's own

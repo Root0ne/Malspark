@@ -33,7 +33,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, NamedTuple
 
 from malspark.agents._indicator_denylists import (
     COMPILE_ARTIFACT_RE,
@@ -3633,11 +3633,20 @@ def _fact_of_the_values_under(report: Any, key: str) -> str:
     left = len(untold) - _VALUES_ASKED
     if left > 0:
         parts.append(f"{left} more values under it are not named here and are not asked about")
-    own = len(_values_under_keys(report)[_key_form(key)]) - len(untold)
+    wrote = _host_records(report).wrote
+    under_it = _values_under_keys(report)[_key_form(key)]
+    own = sum(("registry_value", one) in wrote for one in under_it)
     if own:
         parts.append(
             f"a process of the sample's process tree wrote {own} other "
             f"value{'s' if own > 1 else ''} under it"
+        )
+    named = len(under_it) - len(untold) - own
+    if named:
+        parts.append(
+            f"a signature names a process of the sample's process tree with {named} other "
+            f"value{'s' if named > 1 else ''} under it, which does not say that it wrote "
+            f"{'them' if named > 1 else 'it'}"
         )
     return "; ".join(parts)
 
@@ -4467,6 +4476,8 @@ class _Placer:
         self._apart = bool(kept)
         self._trees: dict[str, ProcessTrees] = {}
         self._images: dict[str, dict[str, bool]] = {}
+        self._indicators: dict[tuple[str, str, str, str], str | None] = {}
+        self._by_file: dict[str, set[tuple[str, str]]] = {}
 
     def unlisted(self, detonation: str) -> str:
         """``detonation`` where it is a further one whose tree lists no process, else ``""``."""
@@ -4499,6 +4510,69 @@ class _Placer:
 
     def why(self, record: Any, mark: str, did: str) -> str | None:
         return _not_the_sample_s(record, self.tree(mark), did, self.unlisted(mark))
+
+    def whose_indicator(self, record: Any, mark: str) -> str | None:
+        """Whose process an indicator's record names: ``""`` for one of the sample's tree
+        or one that runs the submitted file, the refusal for one outside the tree or one
+        the sandbox's mark alone names, ``None`` for any other.
+
+        The process is one the report's list holds under its own id, so a number
+        that is also another process's guest pid is read by the process's own
+        guest pid. A process the listing does not hold, or does not settle, is
+        placed nowhere, and nothing is outside a tree the listing does not name.
+        """
+        number, guest, task = (
+            str(_field(record, name) or "") for name in ("process_id", "guest_pid", "task")
+        )
+        asked = (mark, number, guest, task)
+        if asked not in self._indicators:
+            self._indicators[asked] = self._whose(mark, number, guest, task)
+        return self._indicators[asked]
+
+    def _whose(self, mark: str, number: str, guest: str, task: str) -> str | None:
+        from malspark.schemas.sandbox_report import (
+            WRITER_DISPUTED,
+            WRITER_IN_TREE,
+            WRITER_OUTSIDE,
+            WRITER_UNSETTLED,
+        )
+
+        trees = self.tree(mark)
+        record = {"process_id": number, "task": task}
+        place = trees.place(number, task or None)
+        if place == WRITER_UNSETTLED and guest:
+            record = {"pid": guest, "task": task}
+            place = trees.place(guest, task or None)
+        if place == WRITER_IN_TREE:
+            return ""
+        if place == WRITER_DISPUTED and self._runs_the_file(
+            mark, guest if "pid" in record else number, task
+        ):
+            return ""
+        if place == WRITER_DISPUTED or (place == WRITER_OUTSIDE and _names_the_sample(trees)):
+            return self.why(record, mark, "named")
+        return None
+
+    def _runs_the_file(self, mark: str, number: str, task: str) -> bool:
+        """Whether a disputed process runs the submitted file or descends from one that does.
+
+        Such a process is the sample's, whatever the sandbox's mark says of it;
+        one the mark alone names is not known to be.
+        """
+        from malspark.schemas.sandbox_report import LINEAGE_FILE, pid_text, process_placement
+
+        if mark not in self._by_file:
+            roots: dict[str, list[Any]] = {}
+            for node in self.listings.get(mark, []):
+                roots.setdefault(str(_field(node, "task") or ""), []).append(node)
+            self._by_file[mark] = {
+                (of_task, pid_text(_field(node, "pid")))
+                for of_task, held in roots.items()
+                for node, where in process_placement(held, self._named, self._sha256)
+                if where == LINEAGE_FILE
+            }
+        named = self.tree(mark).identities.resolve(number, task or None)
+        return named is not None and (named.task, named.id) in self._by_file[mark]
 
     def outside(self, record: Mapping[str, Any], mark: str) -> bool:
         """Whether every process ``record`` numbers is a listed one outside the tree.
@@ -4589,10 +4663,83 @@ def _last_component(path: Any) -> str:
 _FILE_NAME = "file name"
 
 
+class _HostRecords(NamedTuple):
+    """What the sandbox's records say of each host value they hold, by ``(kind, value key)``.
+
+    ``why`` is why a value is not the sample's, ``""`` where nothing refuses it;
+    ``wrote`` the values a record says the sample's tree wrote or created;
+    ``only_indicators`` the values refused by the records of signatures'
+    indicators alone, which no other record holds.
+    """
+
+    why: dict[tuple[str, str], str]
+    wrote: frozenset[tuple[str, str]]
+    only_indicators: frozenset[tuple[str, str]]
+
+
 def _sandbox_host_index(report: Any) -> dict[tuple[str, str], str]:
     """``(kind, value key) -> why it is not the sample's`` for each host value the sandbox holds.
 
-    ``""`` for a value a record attributes to the sample's tree: one such
+    ``""`` where nothing refuses the value, which is no statement that the
+    sample's tree wrote it (:func:`writes_of_the_sample_s_tree`).
+    """
+    return _host_records(report).why
+
+
+def _with_the_indicators(
+    report: Any, placer: _Placer, recorded: dict[tuple[str, str], str]
+) -> _HostRecords:
+    """``recorded``, what the records of writes say, with what signatures' indicators say.
+
+    An indicator names the process that did something with a value and does not
+    say that it wrote it (``indicator_records``). One of a process of the
+    sample's tree is enough to lift a refusal, and is never a write of the
+    tree's. A value no other record holds is refused where every indicator of
+    it names a process outside the tree or one the sandbox's mark alone names, in
+    each detonation it was observed in; else it stays a value no record is of.
+    """
+    whose: dict[tuple[str, str], list[str | None]] = {}
+    for record in _field(_field(report, "dynamic"), "indicator_records") or []:
+        said = [placer.whose_indicator(record, mark) for mark in placer.marks(record)]
+        for key in _indicator_keys(str(_field(record, "kind")), str(_field(record, "value"))):
+            whose.setdefault(key, []).extend(said)
+    why = dict(recorded)
+    only: set[tuple[str, str]] = set()
+    for key, said in whose.items():
+        if key in recorded:
+            if "" in said:
+                why[key] = ""
+        elif all(said):
+            why[key] = str(said[0])
+            only.add(key)
+    wrote = frozenset(key for key, reason in recorded.items() if not reason)
+    return _HostRecords(why, wrote, frozenset(only))
+
+
+def _indicator_keys(kind: str, value: str) -> list[tuple[str, str]]:
+    """What an indicator's value is looked up under, as a written one is.
+
+    A path under its last component too, and a registry path under both kinds,
+    since its form does not say whether it names a key or a value. Where data
+    stood beside it, it is a value, and a record of its key as well.
+    """
+    if kind == "path":
+        return [
+            (kind, _value_key(kind, value)),
+            (_FILE_NAME, _last_component(value).lower()),
+        ]
+    if kind not in REGISTRY_KINDS:
+        return [(kind, _value_key(kind, value))]
+    keys = [(one, _value_key(one, value)) for one in ("registry", "registry_value")]
+    if kind == "registry_value":
+        keys.append(("registry", _value_key("registry", value.rpartition("\\")[0])))
+    return keys
+
+
+def _host_records(report: Any) -> _HostRecords:
+    """What the sandbox's records say of each host value, whoever made it.
+
+    A value a record attributes to the sample's tree has no refusal: one such
     record is enough. A registry record is read by the pids of the calls the
     sandbox recorded writing the key (``RegistryMod.pids``); one with none
     names no process, so its key is not attributed. Otherwise the first
@@ -4616,13 +4763,14 @@ def _sandbox_host_index(report: Any) -> dict[tuple[str, str], str]:
     detonation the launcher is not the sample: neither the submitted file nor
     the sandbox's mark names it, so a record of its process is placed outside
     the sample's tree. A written path is also held under its last component
-    (:data:`_FILE_NAME`), over every record of a file of that name.
+    (:data:`_FILE_NAME`), over every record of a file of that name. The
+    indicators of signatures are read last (:func:`_with_the_indicators`).
     """
 
-    def _build() -> dict[tuple[str, str], str]:
+    def _build() -> _HostRecords:
         dynamic = _field(report, "dynamic")
         if dynamic is None and not _field(report, "persistence"):
-            return {}
+            return _HostRecords({}, frozenset(), frozenset())
         placer = _placer(report)
         held: dict[tuple[str, str], tuple[str, list[str | None]]] = {}
         # The records of each value, by the detonation each is placed in.
@@ -4681,10 +4829,10 @@ def _sandbox_host_index(report: Any) -> dict[tuple[str, str], str]:
                     for mark, records in placed[key].items()
                 )
             )
-        return out
+        return _with_the_indicators(report, placer, out)
 
-    index: dict[tuple[str, str], str] = _memo(report, "sandbox_host_index", _build)
-    return index
+    records: _HostRecords = _memo(report, "host_records", _build)
+    return records
 
 
 def _host_fact(index: Mapping[tuple[str, str], str], kind: str, value: str) -> str | None:
@@ -4748,10 +4896,23 @@ def writes_of_the_sample_s_tree(report: Any, kind: str, value: str) -> bool:
     """Whether a record names a process of the sample's tree as writing a host value.
 
     What the record says and no more: whether the run publishes the value is
-    its row's answer.
+    its row's answer. A signature's indicator names no writer.
     """
     kind = kind_as_recorded(report, kind, value)
-    return _sandbox_host_index(report).get((kind, _value_key(kind, value))) == ""
+    return (kind, _value_key(kind, value)) in _host_records(report).wrote
+
+
+def only_indicators_kwargs(report: Any, kind: str, value: str) -> dict[str, str]:
+    """:func:`sandbox_host_kwargs` of a value signatures' indicators alone refuse, else empty.
+
+    Such a value has no row of the sandbox's: a row another source gave it is
+    asked this as well.
+    """
+    if kind not in HOST_KINDS:
+        return {}
+    if (kind, _value_key(kind, value)) not in _host_records(report).only_indicators:
+        return {}
+    return sandbox_host_kwargs(report, kind, value)
 
 
 # Whose traffic a name, a URL or an address is where the sandbox names the

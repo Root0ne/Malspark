@@ -1,0 +1,3 @@
+### Fixed
+
+- **A file, a registry key or value, a mutex or a digest that the sandbox names only in a signature's indicator is asked whose process it is of.** Where every such indicator names a process outside the sample's process tree, or one only the sandbox's mark ties to the sample, the value is no longer published on the analysis's statement or on a second source: the report, `/iocs`, STIX, MISP, Sigma and YARA refuse it with the process named, and the judge is told before its indicator for it can stand. One indicator of a process of the sample's tree lifts the refusal, and is not read as the statement that the sample wrote the value. A report stored before this holds no such records and reads as it did.

@@ -947,6 +947,7 @@ def _build_consolidated_iocs(
         kind_as_recorded,
         listed_value_sightings,
         mentioned_kwargs,
+        only_indicators_kwargs,
         path_names_a_file,
         publishes,
         query_answers,
@@ -1039,20 +1040,29 @@ def _build_consolidated_iocs(
         added[key] = rows[-1]
 
     def _from_strings(kind: str, value: str) -> str:
-        return publish_answer(
+        # A value the judge's indicator names is the judge's, whichever
+        # row holds it: the sweep did not bring it alone.
+        judge_s = indicator_fingerprint(kind, value) in judged
+        answer = publish_answer(
             kind,
             value,
             "strings",
             report=report,
             corroborating=corroborating,
-            # A value the judge's indicator names is the judge's, whichever
-            # row holds it: the sweep did not bring it alone.
-            judge_s_value=indicator_fingerprint(kind, value) in judged,
+            judge_s_value=judge_s,
             **{
                 **emulation_kwargs(report, kind, value, emulated),
                 **mentioned_kwargs(report, kind, value, corroborating),
             },
         )
+        if not judge_s and not publishes(answer):
+            return answer
+        # No second source makes a value the sample's whose every record names
+        # another process: it is asked as the export asks the judge's.
+        whose = only_indicators_kwargs(report, kind, value)
+        if not whose:
+            return answer
+        return publish_answer(kind, value, "sandbox", report=report, **whose)
 
     # The sample's own identity, established by the router, each digest asked
     # the rule by its class (``identity_rows``): its own bytes' digests are

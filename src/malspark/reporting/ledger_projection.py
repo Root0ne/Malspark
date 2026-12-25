@@ -1388,6 +1388,8 @@ def _parts_of_the_detonation(ledger: list[LedgerEntry]) -> tuple[list[str], list
 
 def dynamic_from_ledger(ledger: list[LedgerEntry]) -> DynamicBehavior | None:
     """``DynamicBehavior`` from the sandbox tools the dynamic analyst called."""
+    from malspark.reporting.indicator_records import indicator_records
+
     dynamic = DynamicBehavior()
     seen = False
 
@@ -1442,6 +1444,7 @@ def dynamic_from_ledger(ledger: list[LedgerEntry]) -> DynamicBehavior | None:
             )
 
     dynamic.sandbox_signatures = _distinct_marked(dynamic.sandbox_signatures)
+    dynamic.indicator_records = indicator_records(ledger)
 
     for _entry, data in _payloads(ledger, "sandbox_registry"):
         for row in data.get("registry") or []:
