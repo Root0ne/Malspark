@@ -120,7 +120,10 @@ class TestEachConversation:
 class TestTheWordsSayWhatWasRead:
     def test_an_address_no_flow_row_holds_says_no_flow_row_holds_it(self) -> None:
         said = _rows(_capture_line(_view()))[NO_ROW]
-        assert said.endswith("; no flow row of the sandbox's network view holds it")
+        assert said.endswith(
+            "; no flow row of the sandbox's network view holds it, so the record does not say "
+            "which process made this traffic"
+        )
 
     def test_an_address_only_a_dns_answer_holds_is_held_by_no_flow_row(self) -> None:
         dns = [{"request": "c2.example.test", "type": "A", "answers": [{"data": NO_ROW}]}]

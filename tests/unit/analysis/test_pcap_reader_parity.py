@@ -20,6 +20,7 @@ exactly as before, so an improvement cannot pass for parity or the reverse.
 
 The HTTP tool writes a request sent more than once on one line with its count,
 where the old one wrote every repeat: the old answer is compared in that form.
+Each such line begins with the peer the request went to, which the old one left out.
 """
 
 from __future__ import annotations
@@ -217,6 +218,30 @@ IMPROVED: dict[str, tuple[str, tuple[str, ...]]] = {
     ),
 }
 
+# In every improved capture a conversation lists what its packets asked its peer
+# for, and a contact at a regular interval says over how long; in these the HTTP
+# tool's lines, not otherwise changed, now begin with the peer each request went to.
+for _name in (
+    "deep_ipip_tunnels.pcap",
+    "edge_layers.pcap",
+    "hostile_ipip_nesting.pcap",
+    "hostile_vlan_stack.pcap",
+    "ipv4_dlt228.pcap",
+    "linux_sll.pcap",
+    "linux_sll2.pcap",
+    "null_loopback.pcap",
+    "odd_records.pcap",
+    "raw_ip_dlt101.pcap",
+    "raw_ip_dlt12.pcap",
+    "segmentation_offload.pcap",
+    "two_interfaces.pcapng",
+):
+    _why, _changed = IMPROVED[_name]
+    IMPROVED[_name] = (
+        _why + "; and each HTTP request names the peer it went to",
+        (*_changed, "extract_http"),
+    )
+
 
 def _network() -> Any:
     spec = importlib.util.spec_from_file_location("network_mcp_reader_parity", NETWORK_SERVER)
@@ -364,6 +389,9 @@ def test_the_server_name_comes_out_and_nothing_else_moves(
             assert new["packets"] - new["packets_from_peer"] == row["packets"]
             assert new["bytes"] - new["bytes_from_peer"] == row["bytes"]
         facts = {k: v for k, v in facts.items() if k != "addresses_unread"}
+        facts["beacons"] = [
+            {k: v for k, v in beacon.items() if k != "over_s"} for beacon in facts["beacons"]
+        ]
         assert {**facts, "sni": {}, "protocols": {}, "conversations": []} == {
             **old,
             "protocols": {},
@@ -415,7 +443,7 @@ def test_an_offloaded_segment_carries_its_request_query_and_ports(
     }
     assert conversations == {("8.8.8.8", 80, "tcp"): 1, ("8.8.8.8", 53, "udp"): 2}
     http = answers["segmentation_offload.pcap"]["extract_http"].splitlines()[1:]
-    assert http == ["GET /tso-beacon HTTP/1.1 | Host: c2.evil.example"]
+    assert http == ["to 8.8.8.8:80/tcp: GET /tso-beacon HTTP/1.1 | Host: c2.evil.example"]
     dns = answers["segmentation_offload.pcap"]["extract_dns"].splitlines()[1:]
     assert dns == ["tso.evil.example.", "short.evil.example."]
 
@@ -425,8 +453,8 @@ def test_a_repeated_request_is_written_once_with_its_count(
 ) -> None:
     http = answers["edge_layers.pcap"]["extract_http"].splitlines()[1:]
     assert http == [
-        "5 times: GET /e HTTP/1.1 | Host: edge.example.com",
-        "GET / HTTP/1.1 | Host: x",
-        "POST /v HTTP/1.1 | Host: vlan.example.com",
+        "to 8.8.8.8:80/tcp, 5 times: GET /e HTTP/1.1 | Host: edge.example.com",
+        "to 8.8.8.8:80/tcp: GET / HTTP/1.1 | Host: x",
+        "to 8.8.8.8:80/tcp: POST /v HTTP/1.1 | Host: vlan.example.com",
     ]
     assert len(_load(EXPECTED)["edge_layers.pcap"]["extract_http"].splitlines()) == 8

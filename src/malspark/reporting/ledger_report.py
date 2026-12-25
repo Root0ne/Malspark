@@ -37,7 +37,7 @@ from typing import TYPE_CHECKING, Any
 from malspark.agents.output_shortening import BOOKKEEPING_KEY, our_key_in
 from malspark.analysis import behaviour_code
 from malspark.analysis.launch_ordered import ASKED_BY_THE_LAUNCH, launch_ordered
-from malspark.analysis.pcap_summary import conversation_line, summary_text
+from malspark.analysis.pcap_summary import asked_words, conversation_line, summary_text
 from malspark.analysis.stated_absence import absences_of
 from malspark.analysis.technique_ids import (
     asserts_of_the_sample,
@@ -140,6 +140,10 @@ CAPTURE_TEXT_MOST = 10 * MAX_TEXT_CHARS
 CONVERSATIONS_LEFT_OUT = (
     "{rest:,} more conversations not shown here; the evidence endpoint carries every one "
     "under {ids}."
+)
+ASKED_LEFT_OUT = (
+    "(The TLS names and HTTP requests sent in each are not shown here; the evidence endpoint "
+    "carries them under {ids}.)"
 )
 NAMES_LEFT_OUT = (
     "{rest:,} more TLS names not shown here; the evidence endpoint carries every one under {ids}."
@@ -1555,15 +1559,45 @@ def _old_form_chars(data: dict[str, Any], whole: str) -> int:
 def _capture_text(data: dict[str, Any], ids: str) -> str:
     """The capture's facts by the summary's own writer, fitted to its room.
 
+    With the names and requests each conversation carried where the whole text
+    fits; else without them, in the room the text has when no row lists any,
+    and saying where they are: they never cost a conversation its line.
+    """
+    rows = data["conversations"]
+    bare = {
+        **data,
+        "conversations": [
+            {k: v for k, v in row.items() if k not in ("asked", "asked_not_listed")} for row in rows
+        ],
+    }
+    if not any(asked_words(row) for row in rows):
+        return _fitted_capture(bare, ids)
+    whole = summary_text(data)
+    if _capture_fits(bare, whole):
+        return whole
+    before, heading, after = _fitted_capture(bare, ids).partition("\nExternal conversations (")
+    first, end, rest = after.partition("\n")
+    return f"{before}{heading}{first}\n{ASKED_LEFT_OUT.format(ids=ids)}{end}{rest}"
+
+
+def _capture_fits(bare: dict[str, Any], text: str) -> bool:
+    """Whether ``text`` fits the capture's room, or its old form fitted the old cap."""
+    return len(text) <= CAPTURE_TEXT_CHARS or (
+        len(text) <= CAPTURE_TEXT_MOST
+        and _old_form_chars(bare, summary_text(bare)) <= MAX_TEXT_CHARS
+    )
+
+
+def _fitted_capture(data: dict[str, Any], ids: str) -> str:
+    """The capture's facts, no row naming what it carried, fitted to its room.
+
     Whole when it fits the room, or when the old line would have fitted the
     old cap (``CAPTURE_TEXT_MOST`` at most). Else conversations are left out
     first, the heaviest kept; then TLS names; then beacons, those of the
     heaviest conversations kept. The overview is never cut.
     """
     whole = summary_text(data)
-    if len(whole) <= CAPTURE_TEXT_CHARS or (
-        len(whole) <= CAPTURE_TEXT_MOST and _old_form_chars(data, whole) <= MAX_TEXT_CHARS
-    ):
+    if _capture_fits(data, whole):
         return whole
     total = len(data["conversations"])
     names = len(data.get("sni") or {})

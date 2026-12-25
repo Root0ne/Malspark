@@ -508,7 +508,18 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   and a public address that sent to the peer is named with what it sent. A
   conversation with no internal end says so, and a record stored before the
   ends were named prints the peer's share as the peer's and keeps every other
-  line its writer stored. The capture entry holds the tool's answer and,
+  line its writer stored. A conversation also names what its own packets asked
+  the peer for: the TLS server names and the HTTP/1 requests (method, path,
+  Host), each with its count, joined in the packet that carried them and never
+  by order, time or volume. The row lists up to 20 different ones (`asked`) and
+  counts what was sent beyond them (`asked_not_listed`); the line shows three
+  and says how many more there are. One a segment ended inside is marked `read
+  in part`; where none was read the line says so, which is not that none was
+  sent: HTTP/2, QUIC and the rest of a split message are not read. A name is
+  the client's own text: it is escaped, cut and quoted, said once per block to
+  prove nothing about who runs the address, and used for no decision. Where
+  the report's block has no room for them, the lines stand without them and
+  the block says which entry holds them. The capture entry holds the tool's answer and,
   where the provider stated it, whose capture it is (`capture_of`), and
   nothing else. Where the pack is written with the run's reader
   (`triage_pack.pack_block`, `pack_row_heads`), its capture line adds to each
@@ -519,7 +530,9 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   flow rows (`FLOW_ROWS`), and said as the publish rule says it
   (`stix_renderer.address_flow_reason`: what the rule read in the flow rows
   to it, `NetworkIP.flow_reading`), as a flow of the sample's process tree,
-  or as "no flow row of the sandbox's network view holds it", whatever a DNS
+  or as "no flow row of the sandbox's network view holds it, so the record does
+  not say which process made this traffic" (without the second half where a
+  request record of the view names the address and a process), whatever a DNS
   answer or the host list holds. A view not read whole (a page, a bounded or shortened answer, a
   truncated entry, or any of several answers being one) says nothing of any
   address; a value that does not parse as an address gets no words. The
@@ -528,7 +541,9 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   conversation by conversation in order, each sentence without any list of
   processes, in every form; then, in order, each sentence whole
   (`stix_renderer.address_flow_words`), so a longer list never takes a
-  later conversation's words. The TLS names, or their count, take what room is
+  later conversation's words. Between the two passes each conversation takes
+  what its packets asked for, in order, and the line counts those whose names
+  had no room. The TLS names, or their count, take what room is
   left after them. The words are read from every task's flow rows, as the
   publish rule reads them; where the capture is one task's of several, those of
   an address only another task's rows hold end by saying so

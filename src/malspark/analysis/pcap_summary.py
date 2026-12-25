@@ -23,6 +23,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import math
+import re
 from collections import defaultdict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -31,7 +32,7 @@ from typing import Any
 from malspark.analysis.capture_reader import Capture, Packet, ReadNotes
 from malspark.core.logger import logger
 from malspark.utils.marked_cut import marked_cut
-from malspark.utils.written_forms import controls_written_out, pack_escaped
+from malspark.utils.written_forms import controls_written_out, ids_written_out, pack_escaped
 
 # Beaconing: a destination contacted at least this many times with a stable
 # inter-arrival interval (coefficient of variation below the threshold) is a
@@ -39,6 +40,21 @@ from malspark.utils.written_forms import controls_written_out, pack_escaped
 _BEACON_MIN_HITS = 4
 _BEACON_MAX_CV = 0.35
 _BEACON_MIN_INTERVAL_S = 1.0
+
+# What a conversation's row lists of the TLS server names and HTTP/1 requests
+# sent to its peer: so many different ones, each text cut to a width. What the
+# bound leaves out is counted on the row.
+ASKED_LISTED = 20
+_ASKED_CHARS = 500
+# What a conversation's line shows of them.
+ASKED_SHOWN = 3
+_ASKED_SHOWN_CHARS = 80
+# Said on a line whose row lists none, and once per block that shows any.
+ASKED_NONE = "no TLS name or HTTP/1 request read in what was sent to it"
+ASKED_NOTE = (
+    "a TLS name or request is the client's own text and does not prove who runs the address; "
+    "HTTP/2, QUIC and the rest of a split message are not read"
+)
 
 
 @dataclass
@@ -247,17 +263,15 @@ def _is_external(ip: str) -> bool:
     )
 
 
-def _extract_sni(pkt: Packet) -> bytes | None:
+def _extract_sni(data: bytes) -> tuple[bytes, bool] | None:
     """Best-effort TLS SNI from a ClientHello, parsed from the raw TCP payload.
 
     Walks the TLS record -> handshake -> extensions to the server_name and
-    answers the name's bytes. Returns None on any shape mismatch — SNI is a
-    bonus signal, never a hard dependency.
+    answers the name's bytes, and whether the payload ended inside the name.
+    Returns None on any shape mismatch — SNI is a bonus signal, never a hard
+    dependency.
     """
     try:
-        if pkt.tcp is None or not pkt.tcp.data:
-            return None
-        data: bytes = pkt.tcp.data
         # TLS record: content_type(22=handshake) ver(2) len(2); handshake:
         # type(1=client_hello) len(3) ver(2) random(32) ...
         if len(data) < 45 or data[0] != 0x16 or data[5] != 0x01:
@@ -280,7 +294,7 @@ def _extract_sni(pkt: Packet) -> bytes | None:
                 # server_name_list(2) + entry: type(1) + name_len(2) + name
                 name_len = int.from_bytes(data[idx + 3 : idx + 5], "big")
                 name = data[idx + 5 : idx + 5 + name_len]
-                return name or None
+                return (name, len(name) < name_len) if name else None
             idx += elen
     except Exception:
         return None
@@ -295,6 +309,81 @@ def _server_name(name: bytes) -> str:
     triage pack writes a sample's strings: control characters escaped.
     """
     return pack_escaped(name.decode("ascii", "backslashreplace"))
+
+
+# A request line as HTTP/1.x writes it: a method token (any, not a fixed
+# list), a target, the version.
+# The target is whatever the sender wrote (it may hold a bare line feed).
+_REQUEST_LINE = re.compile(rb"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+ .* HTTP/1\.[01]$", re.DOTALL)
+
+
+def http_request_of(data: bytes) -> tuple[bytes, bytes] | None:
+    """The request line and Host header of an HTTP/1.x request at the start of ``data``.
+
+    Any method counts (PATCH, OPTIONS, CONNECT and a made-up one as much as
+    GET). The Host header is found by name, case-insensitively, with or
+    without the space after the colon, and only among the headers, never in a
+    body after the blank line. ``None`` when ``data`` does not start with a
+    request line; the host is the header line as sent, or ``b""`` when there is none.
+    """
+    head = data.split(b"\r\n\r\n", 1)[0]
+    lines = head.split(b"\r\n")
+    # The five methods always read are kept as read before, however the segment
+    # ends; any other method needs its whole request line.
+    if not (
+        data.startswith((b"GET ", b"POST ", b"PUT ", b"DELETE ", b"HEAD "))
+        or _REQUEST_LINE.match(lines[0])
+    ):
+        return None
+    for line in lines[1:]:
+        name, colon, value = line.partition(b":")
+        if colon and name.strip().lower() == b"host":
+            return lines[0], line
+    return lines[0], b""
+
+
+def _asked_text(raw: bytes) -> str:
+    """One text a client sent, cut to the row's width and escaped as a server name is."""
+    return pack_escaped(marked_cut(raw.decode("utf-8", "backslashreplace"), _ASKED_CHARS))
+
+
+def _request_row(data: bytes, line: bytes, host: bytes) -> dict[str, Any]:
+    """An HTTP/1 request as a conversation's row lists it: method, path, Host.
+
+    ``in_part`` where the segment ends before the head does and the Host it
+    gave, or gave none, is therefore not all the client sent.
+    """
+    method, _, target = line.partition(b" ")
+    if _REQUEST_LINE.match(line):
+        target = target.rsplit(b" ", 1)[0]
+    row: dict[str, Any] = {
+        "kind": "http",
+        "method": _asked_text(method),
+        "path": _asked_text(target),
+        "host": _asked_text(host.partition(b":")[2].strip()),
+    }
+    if b"\r\n\r\n" not in data and (not host or data.endswith(host)):
+        row["in_part"] = True
+    return row
+
+
+def _asked_in(
+    data: bytes, name: tuple[bytes, bool] | None
+) -> tuple[tuple[Any, ...], Callable[[], dict[str, Any]]] | None:
+    """What one segment asks its peer for: a key for equal ones, and the row that lists it."""
+    if name is not None:
+        said, cut = name
+
+        def _name_row() -> dict[str, Any]:
+            text = pack_escaped(marked_cut(said.decode("ascii", "backslashreplace"), _ASKED_CHARS))
+            return {"kind": "tls", "name": text, **({"in_part": True} if cut else {})}
+
+        return ("tls", said, cut), _name_row
+    found = http_request_of(data)
+    if found is None:
+        return None
+    row = _request_row(data, *found)
+    return ("http", *found, row.get("in_part")), lambda: row
 
 
 def _is_capture_time(value: Any) -> bool:
@@ -341,8 +430,10 @@ class _Intervals:
     def add(self, t: float) -> None:
         self.times.append(t)
 
-    def beacon(self) -> tuple[int, float] | None:
-        """``(callbacks, mean interval)`` when the times are a regular callback, else ``None``.
+    def beacon(self) -> tuple[int, float, float] | None:
+        """``(callbacks, mean interval, first to last)``, in seconds, for a regular callback.
+
+        ``None`` when the times are not one.
 
         Regular: at least ``_BEACON_MIN_HITS`` times whose gaps average at least
         ``_BEACON_MIN_INTERVAL_S`` with a coefficient of variation at most
@@ -359,7 +450,7 @@ class _Intervals:
             return None
         variance = sum((x - mean) ** 2 for x in deltas) / len(deltas)
         if (variance**0.5) / mean <= _BEACON_MAX_CV:
-            return len(ts), mean
+            return len(ts), mean, ts[-1] - ts[0]
         return None
 
 
@@ -377,12 +468,18 @@ def capture_facts(pcap_path: str, packet_limit: Any = None) -> dict[str, Any] | 
     that sent to the peer and the ones it sent to, when both directions carried
     packets and those are not the same addresses; ``public_senders`` with
     ``packets_public_to_peer``/``bytes_public_to_peer`` when a public address
-    sent to the peer too; and ``inbound_only`` when the peer sent every packet),
+    sent to the peer too; ``inbound_only`` when the peer sent every packet; else
+    ``asked``, the TLS server names and HTTP/1 requests the conversation's own
+    packets carried to the peer, in order of first appearance, each
+    ``{kind: "tls", name, count}`` or ``{kind: "http", method, path, host,
+    count}``, ``in_part`` where the segment ended inside it, at most
+    :data:`ASKED_LISTED`, with ``asked_not_listed`` counting those sent beyond
+    them. Each is the client's own text, joined in the packet that carried it),
     ``addresses_unread`` (only when there are some: the packets read that gave
     no IP address and do not say they carry no IP datagram, so whom they were
     exchanged with is not known), ``sni`` (``{name: ClientHello count}``) and
     ``beacons`` (``{dst, dport,
-    proto, callbacks, interval_s}``, measured on the packets toward the peer;
+    proto, callbacks, interval_s, over_s}``, measured on the packets toward the peer;
     when those are not regular, on the TCP connections the other side opened
     toward it, one per SYN source address and port, and then marked ``unit:
     "connection"``).
@@ -409,15 +506,17 @@ def capture_facts(pcap_path: str, packet_limit: Any = None) -> dict[str, Any] | 
                 unread += 0 if pkt.no_ip else 1
                 return
             sport = 0
+            data, name = b"", None
             if pkt.tcp is not None:
                 proto = "tcp"
                 sport, dport = pkt.tcp.sport, pkt.tcp.dport
                 # A ClientHello is recognised by its bytes, not its port: TLS
                 # on 8443, 993 or a C2 port names its server the same way.
-                name = _extract_sni(pkt)
+                data = pkt.tcp.data
+                name = _extract_sni(data)
                 if name:
                     try:
-                        snis[_server_name(name)] += 1
+                        snis[_server_name(name[0])] += 1
                     except Exception as exc:  # noqa: BLE001 - one value, counted
                         unwritten.append(exc)
             elif pkt.udp is not None:
@@ -456,6 +555,11 @@ def capture_facts(pcap_path: str, packet_limit: Any = None) -> dict[str, Any] | 
                     c["public"].add(end)
                 c["pkts_public"] += 1
                 c["bytes_public"] += plen
+            if data:
+                try:
+                    _count_asked(c, _asked_in(data, name))
+                except Exception as exc:  # noqa: BLE001 - one value, counted
+                    unwritten.append(exc)
             # The beacon is measured on the packets toward the peer, as before,
             # and on the connections the sandbox's side opened toward it: one
             # per source address and port, so a retransmitted SYN is one.
@@ -487,7 +591,7 @@ def capture_facts(pcap_path: str, packet_limit: Any = None) -> dict[str, Any] | 
             beacon = c["opens"].beacon()
             unit = {"unit": "connection"}
         if beacon is not None:
-            callbacks, interval = beacon
+            callbacks, interval, over = beacon
             beacons.append(
                 {
                     "dst": dst,
@@ -495,6 +599,7 @@ def capture_facts(pcap_path: str, packet_limit: Any = None) -> dict[str, Any] | 
                     "proto": proto,
                     "callbacks": callbacks,
                     "interval_s": round(interval, 1),
+                    "over_s": round(over, 1),
                     **unit,
                 }
             )
@@ -528,7 +633,25 @@ def _conversation() -> dict[str, Any]:
         "times": _Intervals(),
         "opens": _Intervals(),
         "openers": set(),
+        "asked": {},
+        "asked_not_listed": 0,
     }
+
+
+def _count_asked(
+    c: dict[str, Any], asked: tuple[tuple[Any, ...], Callable[[], dict[str, Any]]] | None
+) -> None:
+    """Count one name or request in its conversation, listed or, past the bound, counted alone."""
+    if asked is None:
+        return
+    key, row = asked
+    held = c["asked"].get(key)
+    if held is not None:
+        held["count"] += 1
+    elif len(c["asked"]) < ASKED_LISTED:
+        c["asked"][key] = {**row(), "count": 1}
+    else:
+        c["asked_not_listed"] += 1
 
 
 def _address_order(ip: str) -> tuple[int, int, str]:
@@ -574,6 +697,10 @@ def _conversation_row(key: tuple[str, int, str], c: dict[str, Any]) -> dict[str,
         # Every packet came from the external peer: the sandbox never sent to
         # it, so it is no peer the sample contacted.
         row["inbound_only"] = True
+        return row
+    row["asked"] = list(c["asked"].values())
+    if c["asked_not_listed"]:
+        row["asked_not_listed"] = c["asked_not_listed"]
     return row
 
 
@@ -681,7 +808,63 @@ def with_capture_of(answer: Any, stated: Any) -> Any:
     return f"{answer}\n{said[0].upper()}{said[1:]}."
 
 
+def _shown_text(value: Any) -> str:
+    """A client's text as a line quotes it: cut, and no ledger id in it left readable as one."""
+    return f'"{ids_written_out(marked_cut(str(value), _ASKED_SHOWN_CHARS))}"'
+
+
+def _asked_words_of(item: Mapping[str, Any]) -> str:
+    """One listed name or request in words: ``TLS name "a"``, ``GET "/x" Host "a" (3 times)``."""
+    if item.get("kind") == "tls":
+        said = f"TLS name {_shown_text(item.get('name'))}"
+    else:
+        # A method token holds no quote, space or control character unless it is
+        # no token: it is then quoted as the other texts are.
+        method = str(item.get("method") or "")
+        plain = method.isascii() and method.isalpha() and len(method) <= 16
+        host = f"Host {_shown_text(item['host'])}" if item.get("host") else "no Host read"
+        said = f"{method if plain else _shown_text(method)} {_shown_text(item.get('path'))} {host}"
+    notes = ["read in part"] if item.get("in_part") else []
+    count = item.get("count")
+    if isinstance(count, int) and count > 1:
+        notes.append(f"{count} times")
+    return said + (f" ({', '.join(notes)})" if notes else "")
+
+
+def asked_words(row: Mapping[str, Any]) -> str:
+    """What a conversation's peer was asked for, as its line says it, or ``""``.
+
+    At most :data:`ASKED_SHOWN` of the row's names and requests, one of each
+    name and Host first, then how many more there are. A row that lists none
+    says none was read (:data:`ASKED_NONE`), never that none was sent; one the
+    peer alone sent in, and one recorded before rows listed them, say nothing.
+    """
+    asked = row.get("asked")
+    if not isinstance(asked, list):
+        return ""
+    held = [item for item in asked if isinstance(item, Mapping)]
+    if not held:
+        return ASKED_NONE
+    first: dict[str, int] = {}
+    for at, item in enumerate(held):
+        first.setdefault(str((item.get("kind"), item.get("name"), item.get("host"))), at)
+    leading = set(first.values())
+    order = sorted(range(len(held)), key=lambda at: at not in leading)[:ASKED_SHOWN]
+    said = "sent to it: " + ", ".join(_asked_words_of(held[at]) for at in sorted(order))
+    if len(held) > ASKED_SHOWN:
+        said += f", and {len(held) - ASKED_SHOWN} more in the entry"
+    if row.get("asked_not_listed"):
+        said += f", and {row['asked_not_listed']} sent beyond those the entry lists"
+    return said
+
+
 def conversation_line(row: dict[str, Any]) -> str:
+    """One conversation as the summary writes it: its ends, then what its peer was asked for."""
+    said = asked_words(row)
+    return conversation_ends(row) + (f"; {said}" if said else "")
+
+
+def conversation_ends(row: dict[str, Any]) -> str:
     """One conversation as every surface writes it: its two ends and what each sent.
 
     ``"<peer>:<port>/<proto> — N pkts, M bytes: <internal> sent K pkts, B
@@ -814,6 +997,7 @@ def summary_text(
         "",
         f"External conversations ({counted}, by volume; each names its two ends and the "
         "bytes each sent):",
+        *([f"({ASKED_NOTE}.)"] if any(asked_words(row) for row in listed) else []),
         *[f"- {conversation_line(row)}" for row in listed],
     ]
     if len(listed) < len(conversations):
@@ -828,11 +1012,12 @@ def summary_text(
     if beacons or beacons_left_out:
         out += [
             "",
-            "Beaconing detected (periodic callbacks — strong C2 signal):",
+            "Contacts at a regular interval:",
             *[
                 f"- {endpoint(b)} — {b['callbacks']} "
-                + ("connections opened" if b.get("unit") == "connection" else "callbacks")
-                + f", ~{b['interval_s']:.1f}s interval (regular; likely C2 beacon)"
+                + ("connections opened" if b.get("unit") == "connection" else "packets sent")
+                + f" to it, ~{b['interval_s']:.1f}s apart"
+                + (f", over {b['over_s']:.1f}s" if b.get("over_s") is not None else "")
                 for b in beacons
             ],
         ]

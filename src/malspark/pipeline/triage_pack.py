@@ -142,10 +142,12 @@ from malspark.analysis.anti_analysis import (
     scan_kind,
 )
 from malspark.analysis.pcap_summary import (
+    ASKED_NOTE,
     CAPTURE_OF_KEY,
+    asked_words,
     capture_of,
     capture_of_words,
-    conversation_line,
+    conversation_ends,
     endpoint,
     no_protocols,
     unread_said,
@@ -3480,7 +3482,7 @@ def render_pack(entries: list[LedgerEntry], max_chars: int, later_chars: int | N
 # alone); ``0`` is none, the size a bounded pack is laid out at.
 _WORDS_ROOM: ContextVar[int | None] = ContextVar("pack_words_room", default=None)
 # The renderers whose lines gain such words.
-_WORDED_RENDERERS = frozenset({"capture_summary", "behaviour_code"})
+_WORDED_RENDERERS = frozenset({"capture_summary", "behaviour_code", "sandbox_network"})
 
 
 def _with_words(laid: str, entries: list[LedgerEntry], max_chars: int) -> str:
@@ -5232,7 +5234,36 @@ def _sandbox_network(data: dict[str, Any]) -> str:
         if data.get(key)
     ]
     none = "no row of the kinds given" if data.get("absent") else "no network activity recorded"
-    return ", ".join(parts) or none
+    text = ", ".join(parts) or none
+    # Whose rows they are is said in the room the pack leaves its words.
+    makers = _network_makers()
+    room = _WORDS_ROOM.get()
+    return text + makers if room is None or len(makers) <= room else text
+
+
+def _network_makers() -> str:
+    """How many rows of the network view being written name a process, and whose, or ``""``.
+
+    Read off the lineage the rows state (``ledger_projection.rows_by_maker``);
+    nothing where the view was not read whole, a row leaves it open or none names one.
+    """
+    from malspark.reporting.ledger_projection import rows_by_maker
+
+    entry = _CURRENT.get()
+    counted = rows_by_maker(entry) if entry is not None else None
+    if counted is None or not counted.named:
+        return ""
+    beside = [
+        f"{_n(count)} {whose}"
+        for count, whose in (
+            (counted.outside, "one outside it"),
+            (counted.unlisted, "one the report does not list"),
+        )
+        if count
+    ]
+    return f"; of {_n(counted.rows)} rows, {_n(counted.named)} name a process: " + ", ".join(
+        [f"{_n(counted.tree)} name one of the sample's process tree", *beside]
+    )
 
 
 def _indicator_process(facts: Any) -> str:
@@ -5473,8 +5504,10 @@ def _pcap(
     conversation they say something of, as room allows after the
     conversations are chosen, and within the room the pack leaves its words
     (:data:`_WORDS_ROOM`): first each conversation's words that hold no list
-    of processes, in order, then each list in the room left, in order, then
-    the TLS names the capture holds, or their count. The line begins with
+    of processes, in order, then the names and requests each conversation
+    carried (``pcap_summary.asked_words``), in order, with what they prove
+    said once, then each list in the room left, in order, then the TLS names
+    the capture holds, or their count. The line begins with
     whose capture it is, where the submission opened several tasks.
     """
     of = _sample(capture_of_words(data.get(CAPTURE_OF_KEY)))
@@ -5520,7 +5553,10 @@ def _pcap(
         _two_passes(facts(row.get("dst")) if facts is not None else "") for row in conversations
     ]
 
-    def _line(shown: int, said: Sequence[str] = (), tls: str = "") -> str:
+    # What each conversation's own packets asked its peer for.
+    asked = [asked_words(row) for row in conversations]
+
+    def _line(shown: int, said: Sequence[str] = (), tls: str = "", named_in: int = -1) -> str:
         if not conversations:
             among = f" among the addresses read ({unread})" if unread else ""
             return f"{head}; no external conversations{among}{named}{tail}"
@@ -5528,14 +5564,21 @@ def _pcap(
         counted = (
             f"all {_n(total)} external conversations by volume"
             if shown >= total
-            else (
-                f"{_n(shown)} of {_n(total)} external conversations by volume (the rest are "
-                "in the entry)"
-            )
+            else f"{_n(shown)} of {_n(total)} external conversations by volume"
         )
+        notes = [] if shown >= total else ["the rest are in the entry"]
+        if named_in > 0:
+            notes.append(ASKED_NOTE)
+        # Below zero nothing is said of them: the size the line is chosen at.
+        if named_in >= 0 and (unsaid := sum(map(bool, asked[named_in:shown]))):
+            notes.append(f"the names and requests sent in {_n(unsaid)} of these are in the entry")
+        counted += f" ({'; '.join(notes)})" if notes else ""
         # Each line holds commas and semicolons of its own: the rows are parted by a bar.
         rows = " | ".join(
-            _worded(conversation_line(row), said[index] if index < len(said) else "")
+            _worded(
+                _worded(conversation_ends(row), asked[index] if index < named_in else ""),
+                said[index] if index < len(said) else "",
+            )
             for index, row in enumerate(conversations[:shown])
         )
         left = f"; {unread}" if data.get("addresses_unread") else ""
@@ -5562,10 +5605,11 @@ def _pcap(
         line = _line(low)
         if len(line) > max_chars:
             return ""
-    # Then the words, while room remains, in two passes: first, conversation
+    # Then the words, while room remains, in three passes: first, conversation
     # by conversation in order, the words that hold no list of processes;
-    # then each list, in order, in the room left. A longer list never takes
-    # the room of a later conversation's words.
+    # then what each conversation's packets asked for, in order; then each
+    # list, in order, in the room left. A longer text never takes the room of
+    # a later conversation's words.
     left = _WORDS_ROOM.get()
     if max_chars is not None:
         left = max_chars - len(line) if left is None else min(left, max_chars - len(line))
@@ -5578,6 +5622,15 @@ def _pcap(
         left = None if left is None else left - extra
         said[index] = unlisted
         reached = index + 1
+    named_in = -1
+    if any(asked[:low]):
+        bare = len(_line(low, said))
+
+        def _grown(count: int) -> int:
+            return len(_line(low, said, named_in=count)) - bare
+
+        named_in = _most_within(low, _grown, left)
+        left = None if left is None else left - _grown(named_in)
     for index, (unlisted, whole) in enumerate(words[:reached]):
         if whole == unlisted:
             continue
@@ -5589,7 +5642,24 @@ def _pcap(
     # Last the TLS names, whole or counted, in what room is still left.
     beside = [named, *shorter[:1]] if conversations and names else []
     tls = next((text for text in beside if left is None or len(text) <= left), "")
-    return _line(low, said, tls) if tls or any(said) else line
+    return _line(low, said, tls, named_in) if tls or named_in >= 0 or any(said) else line
+
+
+def _most_within(total: int, size: Callable[[int], int], room: int | None) -> int:
+    """The most of ``total`` items whose ``size`` is within ``room``, by halving; ``None``: all.
+
+    ``-1`` where not even the size of none of them is.
+    """
+    if room is None or size(total) <= room:
+        return total
+    low, high = -1, total - 1
+    while low < high:
+        middle = (low + high + 1) // 2
+        if size(middle) <= room:
+            low = middle
+        else:
+            high = middle - 1
+    return low
 
 
 def _two_passes(words: str | tuple[str, str]) -> tuple[str, str]:

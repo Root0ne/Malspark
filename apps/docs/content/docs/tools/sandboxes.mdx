@@ -144,7 +144,13 @@ the rule reads it, and a URL or a request whose host is an address takes that
 address's row, as the rule does. The pack's capture line says per conversation what the
 flow rows of the pack's network view say of the remote address: the process
 they name, a flow of the sample's process tree, or that no flow row holds the
-address. The words are computed for the line with the run's reader, never
+address, so that the record does not say which process made the traffic. It
+also names the TLS server names and HTTP/1 requests the conversation's own
+packets carried, as the client's own text. The pack's network line says how
+many of the view's rows name a process and how many of those name one of the
+sample's process tree, one outside it or one the report does not list, by the
+lineage the rows state; it says nothing of that where the view was not read
+whole or a row names a process and not whose it is. The words are computed for the line with the run's reader, never
 stored on the capture entry; a view not read whole says nothing of any
 address. The words never cost a pack entry, a conversation or a cut the pack
 would not make without them: a bounded pack is laid out at the sizes its lines
