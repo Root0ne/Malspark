@@ -423,15 +423,17 @@ class TestTheProcessesOfAnotherLineage:
             [{"uri": "/a", **facts}], [{"dport": 80, **facts}], address=PUBLIC_ADDRESS
         )
         (request,) = report.network.urls
-        line, _rows, _after = _table(ANALYST, report)
+        line, rows, _after = _table(ANALYST, report)
 
         assert line == _said(ANALYST, "whose attribution is not established")
+        assert "Made by" not in rows[0]
         for kind, value in (("url", request.url), ("ip", PUBLIC_ADDRESS)):
             answer = publish_answer(
                 kind, value, "sandbox", None, **sandbox_row_kwargs(report, kind, value)
             )
             assert answer.startswith("no: ")
             assert said in answer
+            assert "outside the sample's process tree" not in answer
 
     @pytest.mark.parametrize(
         "name",

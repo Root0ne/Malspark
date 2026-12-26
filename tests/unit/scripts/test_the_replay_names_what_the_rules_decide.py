@@ -1186,9 +1186,10 @@ def test_the_replay_s_own_bookkeeping_stays_linear() -> None:
 
     # A part is named in half a microsecond, so both runs name their parts as
     # often as it takes to time them; more parts would leave the processor's
-    # cache. On a machine with a small one the large list leaves it already,
-    # and each of its parts then takes twice as long. A walk of the whole list
-    # for each part would still be a hundred.
+    # cache. On a machine with a small one, or one shared with other work, the
+    # large list can leave it already, and each of its parts then takes about
+    # twice as long. A walk of the whole list for each part would still be a
+    # hundred.
     assert_scales_grown(lambda n: n, 2_000, _name, most=2_000, factor=10, limit=40)
 
     stores = {n: _summaries_of(n) for n in (200, 2_000)}
