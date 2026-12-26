@@ -8,10 +8,12 @@ extractor happens to recompute them, which is exactly the arrangement this
 phase removes.
 
 So an agent may end its answer with a fenced ``malspark-findings`` block holding
-JSON, and everything in it is optional. Anything that does not validate is
-dropped and counted rather than repaired: a half-parsed artifact in a report is
-worse than an absent one, and an agent that keeps emitting malformed blocks
-should show up in the logs as a number, not as a subtly wrong table.
+JSON, and everything in it is optional. The block is read by the reader every
+JSON answer goes through (``utils.json_cleaner``), which takes a character a
+string leaves unescaped where it has one reading. Anything that does not
+validate is dropped and counted rather than repaired: a half-parsed artifact in
+a report is worse than an absent one, and an agent that keeps emitting malformed
+blocks should show up in the logs as a number, not as a subtly wrong table.
 
 The block is stripped from the prose before the prose goes anywhere else, so a
 reader never sees the machine channel and the ISR parser never tries to read a
@@ -29,6 +31,7 @@ from pydantic import BaseModel
 from malspark.core.logger import logger
 from malspark.core.previous_name import PREVIOUS_NAME
 from malspark.schemas.isr_models import Artifact, Finding, OpenQuestion
+from malspark.utils.json_cleaner import safe_parse_json
 
 # The language tags that name the block: the one the prompt asks for, and the
 # one an answer stored before the product's rename (T-576) carries.
@@ -170,11 +173,8 @@ def _without_source(rows: Any) -> Any:
 
 
 def _load(body: str) -> dict[str, Any] | None:
-    """The block's JSON object, or None when it is not one."""
-    try:
-        parsed = json.loads(body.strip())
-    except (ValueError, TypeError):
-        return None
+    """The block's JSON object, or None when it is not one, or not the only thing in the block."""
+    parsed = safe_parse_json(body, alone=True)
     return parsed if isinstance(parsed, dict) else None
 
 

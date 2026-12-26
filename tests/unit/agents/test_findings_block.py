@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import json
+
+import pytest
+
 from malspark.agents.findings_block import parse_findings_block
 
 _VALID = """Here is what I found.
@@ -59,6 +63,41 @@ class TestInvalidItems:
         assert block.artifacts == []
         assert block.dropped == 1
         assert "malspark-findings" not in block.prose
+
+    def test_a_block_whose_strings_have_one_reading_is_read(self) -> None:
+        body = (
+            '{"findings": [{"title": "it runs "Example Tool" with -x=%s\\%s\nand waits", '
+            '"confidence": 0.8, "evidence_ids": ["ev_0001"]}], "open_questions": '
+            '[{"question": "is \\"-x\\" read?"}]}'
+        )
+        with pytest.raises(json.JSONDecodeError):
+            json.loads(body)
+
+        block = parse_findings_block(f"Prose.\n\n```malspark-findings\n{body}\n```\n")
+
+        assert block.dropped == 0
+        (finding,) = block.findings
+        assert finding.title == 'it runs "Example Tool" with -x=%s\\%s\nand waits'
+        assert [q.question for q in block.open_questions] == ['is "-x" read?']
+        assert block.prose == "Prose."
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            '{"findings": [{"title": "a", "confidence": 0.8}]}\n{"findings": [{"title": "b"}]}',
+            '{"findings": [{"title": "a\nb", "confidence": 0.8}]}\n{"findings": [{"title": "b"}]}',
+            '{"findings": [{"title": "a", "confidence": 0.8}]}\nand a sentence',
+            '{"findings": [{"title": "a", "size": ' + "9" * 5_000 + "}]}",
+        ],
+    )
+    def test_a_block_that_holds_more_than_one_object_is_dropped_and_counted(
+        self, body: str
+    ) -> None:
+        block = parse_findings_block(f"Prose.\n\n```malspark-findings\n{body}\n```\n")
+
+        assert block.findings == []
+        assert block.dropped == 1
+        assert block.prose == "Prose."
 
     def test_a_block_holding_a_list_is_dropped(self) -> None:
         block = parse_findings_block('x\n\n```malspark-findings\n[{"title": "a"}]\n```')
