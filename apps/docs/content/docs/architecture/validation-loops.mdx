@@ -616,11 +616,11 @@ then taken as the character the model wrote, wherever it can be nothing else:
 
 An escape in an answer that leaves other characters unescaped is what JSON says,
 unless it stands where a path's backslash may: after `C:`, `%` or `..`, between
-two characters of a word (a tab: between any two), before a small letter. In a
-text whose own quotes are left unescaped, such as a format string, an escape may
-be meant as written, and nothing is read. Nor is it where the answer goes on
-with more JSON after its end. A findings block is to be one object with nothing
-beside it.
+two characters of a word (a tab: between any two that are not blank), before a
+small letter. In a text whose own quotes are left unescaped, such as a format
+string, a line break, a tab or a `\u` escape may be meant as written, and
+nothing is read. Nor is it where the answer goes on with more JSON after its
+end. A findings block is to be one object with nothing beside it.
 
 Where one of these has a second reading nothing is read, and the model is asked
 once (`composer.schema` for a report section, `verdict.not_json` for the judge)

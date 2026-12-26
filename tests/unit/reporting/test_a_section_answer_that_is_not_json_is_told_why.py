@@ -292,9 +292,11 @@ class TestTheReader:
 
         assert found == ("Invalid \\escape", _BAD_ESCAPE.index("\\%"), _BAD_ESCAPE)
 
-    def test_a_masked_answer_refused_for_something_else_is_not_quoted(self) -> None:
-        # The masking may clear the fault, and a nesting no decoder follows come after it.
-        assert _where_it_stopped("[" * 200_000, "Expecting value", 0) == ""
+    @pytest.mark.parametrize("masked", ["[" * 200_000, "1" * 5_000])
+    def test_a_masked_answer_refused_for_something_else_is_not_quoted(self, masked: str) -> None:
+        # The masking may clear the fault, and what no decoder follows come after it.
+        with patch("malspark.pipeline.validation.safe_answer_text", return_value=masked):
+            assert _where_it_stopped("the answer", "Expecting value", 0) == ""
 
     def test_a_caller_without_the_answer_keeps_its_words(self) -> None:
         (found,) = schema_violations(_HostIdentifiersOut, None, code="composer.schema")

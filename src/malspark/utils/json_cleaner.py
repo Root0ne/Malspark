@@ -301,8 +301,8 @@ def _may_be_a_path_s(text: str, index: int, end: int) -> bool:
     between two sentences or before a list's next line is no such place: the
     escape stands after a drive (``C:``), a variable or a relative path's dots,
     between two characters of a word, or before a small letter, and a tab
-    between any two characters. A backspace, a form feed and a carriage return
-    alone are in nobody's prose.
+    between any two that are not blank. A backspace, a form feed and a carriage
+    return alone are in nobody's prose.
     """
     letter = text[index + 1]
     if letter == "/":
@@ -337,6 +337,7 @@ def _string_as_written(
     quotes = 0  # taken as text, escaped or bare; while the count is odd a pair is open
     opened = -1  # where, when a bare quote opened it
     bare = lone = False
+    within = False  # whether the open pair holds an escape that may be written as it is
     broke = -1  # where the last line break or tab written as an escape ended
     while (stop := _STOPS_RE.search(text, at)) is not None:
         index = stop.start()
@@ -349,9 +350,12 @@ def _string_as_written(
                 if quotes % 2 == 0 and _PATH_BEFORE_RE.match(text, index):
                     taken.paths = True
                 quotes += 1
+                within = False
                 continue
-            if opened >= 0 and text[index + 1] in "nrtu":
-                return None  # a text whose quotes are bare may be written as it is
+            if quotes % 2 and text[index + 1] in "nrtu":
+                if opened >= 0:
+                    return None  # a text whose quotes are bare may be written as it is
+                within = True
             taken.escapes = True
             if index != broke and _may_be_a_path_s(text, index, at):
                 taken.paths = True
@@ -384,6 +388,8 @@ def _string_as_written(
             else:
                 if index == broke or text[index - 1].isspace() or _WORD_RE.match(text, at):
                     return None
+                if opened < 0 and within:
+                    return None  # what the pair holds may be written as its end is
                 if opened < 0 and _END_LIKE_RE.match(text, at):
                     return None  # the escaped quote may stand alone, and this one end its string
                 if opened >= 0 and _WORD_RE.search(text, opened + 1, index) is None:
@@ -478,6 +484,7 @@ def _goes_on(rest: str, quotes: bool) -> bool:
         _JSON_MARK_RE.search(rest if quotes else rest.partition("\n")[0]) is not None
         or _BRACE_RE.search(rest) is not None
         or _KEY_RE.search(rest) is not None
+        or rest.lstrip().startswith(",")
         or rest.rstrip().endswith("]")
     )
 

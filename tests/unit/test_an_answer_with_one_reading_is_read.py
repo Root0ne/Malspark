@@ -54,6 +54,7 @@ class TestAControlCharacterInAString:
             # Two documents, or a field left outside.
             '{"a": "one\ntwo"}\n{"b": 2}',
             '{"a": "one\ntwo"}\n"b": 1',
+            '["one\ntwo"]\n, 3',
         ],
     )
     def test_more_json_after_the_answer_is_asked_about(self, text: str) -> None:
@@ -272,6 +273,7 @@ class TestAnEscapeBesideAnotherFault:
             r'{"a": "the format "%s\t%d" is used"}',
             r'{"a": "it prints "%s.\n" and ends"}',
             r'{"a": "the name holds "\u202e" before its end"}',
+            r'{"a": "it sends \"GET %s\r\nHost: %s" to it"}',
             # A tab that parts nothing.
             r'{"a": "the "loader" in <dir>\t1.exe"}',
         ],
