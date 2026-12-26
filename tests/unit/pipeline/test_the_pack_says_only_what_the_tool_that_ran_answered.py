@@ -289,7 +289,10 @@ class TestStepsStartedBesideThePack:
         before = threading.active_count()
         result = _pack(_sample(tmp_path), steps=steps, server_step=call, memory_floor_bytes=0)
         assert len([e for e in result.entries if e.tool == "count_sections"]) == n
-        assert peak[0] - before < 16, peak[0]
+        # A thread whose step is done may still be alive for a moment, and more of
+        # them are on a busy machine. Threads held to the end would be all of the
+        # chain's, so the limit is a small share of it.
+        assert peak[0] - before < n // 20, peak[0]
         assert all(result.to_state()[f"s{i}"] == "beside the pack" for i in (0, n - 1))
 
 
