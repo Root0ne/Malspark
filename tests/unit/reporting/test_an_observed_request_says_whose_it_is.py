@@ -44,6 +44,7 @@ from malspark.schemas.sandbox_report import (
     FLOW_PROCESS_KEY,
     LINEAGE_KEY,
     LINEAGE_LAUNCHER,
+    LINEAGE_LAUNCHER_UNSETTLED,
     PROCESS_UNLISTED_KEY,
     SAMPLE_TREE_KEY,
     TRAFFIC_PROCESS_KEY,
@@ -70,7 +71,14 @@ BY_THE_UPDATER = {
 }
 BY_THE_LAUNCHER = {**BY_THE_UPDATER, LINEAGE_KEY: LINEAGE_LAUNCHER, FLOW_PROCESS_KEY: "start.exe"}
 BY_AN_UNLISTED = {TRAFFIC_PROCESS_KEY: "45", PROCESS_UNLISTED_KEY: True}
-REACHED = "not stated; the sample's process tree reached its address"
+# A process the record names without saying whose it is.
+BY_A_HOST_NOT_SETTLED = {
+    TRAFFIC_PROCESS_KEY: "86",
+    LINEAGE_KEY: LINEAGE_LAUNCHER_UNSETTLED,
+    FLOW_PROCESS_KEY: "wscript.exe",
+}
+BY_A_NUMBER_ALONE = {TRAFFIC_PROCESS_KEY: "86"}
+REACHED = "not established; the sample's process tree reached its address"
 
 
 def _request(name: str, **facts: Any) -> NetworkURL:
@@ -143,12 +151,34 @@ class TestOneAnswerForAllOfThem:
         assert "Made by" not in rows[0]
         assert len(rows) == 3
 
-    def test_requests_that_state_no_process(self, layout: str) -> None:
-        # The records name none, or the report was stored before a row kept it.
+    def test_requests_whose_row_states_nothing(self, layout: str) -> None:
+        # As a report stored before a row kept whose it is holds them.
         line, rows, _after = _listed(layout, _request("a.example"), _request("b.example"))
 
-        assert line == _said(layout, "whose process is not stated")
+        assert line == _said(layout, "whose attribution is not established")
         assert "Made by" not in rows[0]
+
+    @pytest.mark.parametrize(
+        "facts",
+        [{}, BY_A_HOST_NOT_SETTLED, BY_A_NUMBER_ALONE],
+        ids=["no-process", "a-script-host-naming-the-launcher", "a-number-alone"],
+    )
+    def test_requests_whose_records_do_not_settle_it(
+        self, layout: str, facts: dict[str, Any]
+    ) -> None:
+        # The record may name a process: it is not said that none is named.
+        report = _recorded([{"uri": "/a", **facts}], [{"dport": 80, **facts}])
+        line, rows, _after = _table(layout, report)
+
+        assert line == _said(layout, "whose attribution is not established")
+        assert "Made by" not in rows[0]
+
+    def test_one_of_two_records_that_names_no_process(self, layout: str) -> None:
+        report = _recorded([{"uri": "/a", **BY_THE_UPDATER}, {"uri": "/a"}], [])
+        line, rows, _after = _table(layout, report)
+
+        assert line == _said(layout, "whose attribution is not established")
+        assert len(rows) == 3
 
     def test_none_of_the_sample_s(self, layout: str) -> None:
         line, rows, _after = _listed(
@@ -171,7 +201,7 @@ class TestOneAnswerForAllOfThem:
         line, rows, _after = _listed(layout, _request("a.example", sample_process_tree=False))
 
         assert line == _said(layout, "that no record places in the sample's process tree")
-        assert rows[2][-1] == "not stated"
+        assert rows[2][-1] == "not established"
 
 
 @pytest.mark.parametrize("layout", LAYOUTS)
@@ -187,7 +217,7 @@ class TestADifferentAnswerForEach:
         assert line == _said(layout, "")
         assert [(row[1], row[-1]) for row in rows[2:]] == [
             ("`hxxp://c[.]example/x`", "the sample's process tree"),
-            ("`hxxp://b[.]example/x`", "not stated"),
+            ("`hxxp://b[.]example/x`", "not established"),
             (
                 "`hxxp://a[.]example/x`",
                 "a process the report does not list (procid 45, procid 47)",
@@ -226,7 +256,7 @@ class TestARequestToAnAddress:
         line, rows, _after = _table(layout, report)
 
         assert address.sample_process_tree is True
-        assert line == _said(layout, "whose process is not stated")
+        assert line == _said(layout, "whose attribution is not established")
         assert rows[0][-1] == "Made by"
         assert [row[-1] for row in rows[2:]] == [REACHED]
 
@@ -260,7 +290,7 @@ class TestARequestToAnAddress:
         )
 
         assert line == _said(layout, "that no record places in the sample's process tree")
-        assert rows[2][-1] == "not stated"
+        assert rows[2][-1] == "not established"
 
     @pytest.mark.parametrize(
         "ips",
@@ -277,7 +307,7 @@ class TestARequestToAnAddress:
     ) -> None:
         line, rows, _after = _listed(layout, _request(ADDRESS), ips=ips)
 
-        assert line == _said(layout, "whose process is not stated")
+        assert line == _said(layout, "whose attribution is not established")
         assert "Made by" not in rows[0]
 
     def test_those_whose_address_the_sample_reached_stand_before_the_rest(
@@ -287,7 +317,7 @@ class TestARequestToAnAddress:
         others = [_request(f"o{n}.example") for n in range(25)]
         _line, rows, _after = _listed(layout, *others, _request(ADDRESS), ips=(reached,))
 
-        assert [row[-1] for row in rows[2:5]] == [REACHED, "not stated", "not stated"]
+        assert [row[-1] for row in rows[2:5]] == [REACHED, "not established", "not established"]
 
 
 class TestTheProcessesOfAnotherLineage:
@@ -330,6 +360,15 @@ class TestTheProcessesOfAnotherLineage:
         assert rows[2][-1] == (
             "a process that could not be placed, as only part of the network view was read "
             "(procid 45)"
+        )
+
+    def test_a_process_of_a_part_no_detonation_is_kept_for(self) -> None:
+        unplaced = UnplacedTraffic(processes=["procid 46"])
+        _line, rows, _after = _listed(ANALYST, _request("a.example", unplaced=unplaced))
+
+        assert rows[2][-1] == (
+            "a process that could not be placed, as only part of the network view was read "
+            "(procid 46)"
         )
 
     def test_a_placed_process_beside_one_that_was_not(self) -> None:

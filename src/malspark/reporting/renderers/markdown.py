@@ -8770,11 +8770,11 @@ def _left_out(total: int, shown: int, what: str) -> list[str]:
 
 
 # Whose the observed requests a report lists are, in the line above them: all of
-# them the sample's, none with its process stated (a record of it names none, or
-# the report was stored before it was kept), or none the sample's by record.
-# Where no one answer holds, each row says its own.
+# them the sample's, none settled (a record of it names no process or one whose
+# lineage it does not state, or the report was stored before the row kept it),
+# or none the sample's by record. Where no one answer holds, each row says its own.
 REQUESTS_OF_THE_SAMPLE = "of the sample's process tree"
-REQUESTS_NOT_STATED = "whose process is not stated"
+REQUESTS_NOT_ESTABLISHED = "whose attribution is not established"
 REQUESTS_OF_OTHERS = "that no record places in the sample's process tree"
 
 
@@ -8785,12 +8785,12 @@ def _observed_requests(
 
     The guest's own system makes requests beside the sample's, so a row names
     who made it unless the line above says it for all of them. The sample's
-    own come first, then those that state no process, the ones to an address
-    the sample's tree reached before the rest: a long list of others leaves
-    none of them out.
+    own come first, then those whose maker is not established, the ones to an
+    address the sample's tree reached before the rest: a long list of others
+    leaves none of them out.
     """
     from malspark.reporting.renderers.stix_renderer import (
-        REQUEST_BY_NONE_STATED,
+        REQUEST_NOT_ESTABLISHED,
         one_reading,
         request_made_by,
     )
@@ -8804,15 +8804,15 @@ def _observed_requests(
         ]
     if not rows:
         return "", []
-    rows.sort(key=lambda r: (r[1] is not True, r[1] is False, r[2] == REQUEST_BY_NONE_STATED))
+    rows.sort(key=lambda r: (r[1] is not True, r[1] is False, r[2] == REQUEST_NOT_ESTABLISHED))
     own = {is_own for _request, is_own, _by in rows}
     # Whether a row says more than the line above the table does.
     whose, each = "", True
     if own == {True}:
         whose, each = REQUESTS_OF_THE_SAMPLE, False
     elif own == {None}:
-        whose = REQUESTS_NOT_STATED
-        each = any(by != REQUEST_BY_NONE_STATED for _request, _is_own, by in rows)
+        whose = REQUESTS_NOT_ESTABLISHED
+        each = any(by != REQUEST_NOT_ESTABLISHED for _request, _is_own, by in rows)
     elif True not in own:
         whose = REQUESTS_OF_OTHERS
 
