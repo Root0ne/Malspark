@@ -94,6 +94,7 @@ from malspark.core.spend import AgentCeilingStop, SpendCeilingStop, call_deadlin
 from malspark.core.token_ledger import TokenLedger, read_structured_reply, say_structured_reply
 from malspark.core.truncation_ledger import (
     TruncationLedger,
+    finished_by_its_model,
     limit_reached,
     record_judge_response,
     refusal_of,
@@ -160,6 +161,7 @@ from malspark.pipeline.validation import (
     stated_verdict_violations,
     unattributed_indicator_violations,
     unissued_verdict_citations,
+    unreadable_answer_reason,
     unsupported_benign_violations,
     unsupported_malware_violations,
     validate_verdict_bundle,
@@ -187,7 +189,12 @@ _RESOLVED_BY_THE_PARSE = frozenset({ASSESSMENT_RELOCATED_CODE, ASSESSMENT_READ_L
 # first, and every turn is a full judge timeout.
 _VERDICT_RETRIES = 1
 
-# The correction the judge is given for an answer that was not a bundle.
+# A verdict answer that is not a JSON bundle, or whose JSON cannot be read. The
+# judge is asked once more, and told where its JSON stopped and how to write what
+# stopped it where it wrote any.
+VERDICT_NOT_JSON_CODE = "verdict.not_json"
+
+# How that correction begins.
 _NOT_JSON_FEEDBACK = (
     "Your previous answer was not a JSON STIX bundle. Your answer is the JSON bundle "
     "alone, with no prose around it."
@@ -588,19 +595,51 @@ def _answer_text(answer: Any) -> str:
     return answer_text(getattr(answer, "content", answer))
 
 
-def _is_not_json(answer: Any) -> bool:
+def _not_json_feedback(text: str) -> str:
+    """The correction for an answer that is no bundle, with what stopped its JSON where it has any.
+
+    Told only that its answer was not a bundle, a judge that left one brace or
+    one quote wrong writes the same text again. An answer that opens no object
+    is told the first line alone.
+    """
+    if _JSON_OPENS_RE.search(text) is None:
+        return _NOT_JSON_FEEDBACK
+    return f"{_NOT_JSON_FEEDBACK} It could not be read: {unreadable_answer_reason(text)}"
+
+
+def _verdict_json(text: str, *, ended: bool) -> Any:
+    """The JSON of a verdict answer as the shared reader reads it, or ``None``.
+
+    An answer its model ended itself (``ended``) is read with the braces missing
+    at its very end added, where it holds its ``objects``. One that stops
+    without them may have been left unfinished, and is asked for again.
+    """
+    from malspark.schemas.stix_models import ASSESSMENT_PROPERTY
+    from malspark.utils.json_cleaner import safe_parse_json
+
+    read = safe_parse_json(text)
+    if read is not None or not ended:
+        return read
+    closed = safe_parse_json(text, ended=True)
+    if not isinstance(closed, dict):
+        return None
+    held = (closed, closed.get(ASSESSMENT_PROPERTY))
+    whole = any(isinstance(part, dict) and isinstance(part.get("objects"), list) for part in held)
+    return closed if whole else None
+
+
+def _is_not_json(answer: Any, *, ended: bool = False) -> bool:
     """Whether an answer is something other than a JSON object.
 
     An empty ``content`` carrying ``tool_calls`` counts: the judge binds no
     tools on the verdict path, so a tool call there is the local model
-    emitting its own control tokens rather than an answer.
+    emitting its own control tokens rather than an answer. ``ended`` as
+    :func:`_verdict_json` takes it.
     """
-    from malspark.utils.json_cleaner import safe_parse_json
-
     text = _verdict_text(answer).strip()
     if not text:
         return True
-    return not isinstance(safe_parse_json(text), dict)
+    return not isinstance(_verdict_json(text, ended=ended), dict)
 
 
 def _not_json_shape(text: str) -> str:
@@ -5264,6 +5303,8 @@ class JudgeAgent(BudgetMeter):
         # extraction over that text is worth building only once the model has
         # had its one chance to answer properly.
         not_json = False
+        # What the judge is told of that answer (``_not_json_feedback``).
+        not_json_said = ""
         # Whether the output cap ended that answer, and how much of it there was.
         cut_at: int | None = None
         # The tokens it had room for: its output cap, or what the window left of it.
@@ -5309,6 +5350,7 @@ class JudgeAgent(BudgetMeter):
                 first_state = {
                     "timed_out": timed_out,
                     "not_json": not_json,
+                    "not_json_said": not_json_said,
                     "cut_at": cut_at,
                     "cut_limit": cut_limit,
                     "cut_text": cut_text,
@@ -5343,7 +5385,8 @@ class JudgeAgent(BudgetMeter):
             other. The first parse's state is restored with a kept first answer,
             so it is validated, dropped from and published as it was.
             """
-            nonlocal timed_out, not_json, cut_at, cut_limit, cut_text, said, retry_failure
+            nonlocal timed_out, not_json, not_json_said, cut_at, cut_limit, cut_text, said
+            nonlocal retry_failure
             state = first_state
             if state is None or state["timed_out"]:
                 return last
@@ -5413,6 +5456,7 @@ class JudgeAgent(BudgetMeter):
                 failure = "it answered a bundle that states no verdict"
             timed_out = state["timed_out"]
             not_json = state["not_json"]
+            not_json_said = state["not_json_said"]
             cut_at = state["cut_at"]
             cut_limit = state["cut_limit"]
             cut_text = state["cut_text"]
@@ -5468,7 +5512,7 @@ class JudgeAgent(BudgetMeter):
             return bundle
 
         def _parse_answer(answer: Any) -> Bundle:
-            nonlocal not_json, attempts, cut_at, cut_limit, cut_text, said
+            nonlocal not_json, not_json_said, attempts, cut_at, cut_limit, cut_text, said
             attempts += 1
             said = JudgeAnswer("unanswered")
             cut_at = None
@@ -5484,7 +5528,10 @@ class JudgeAgent(BudgetMeter):
                     isr_reports,
                     extracted=False,
                 )
-            not_json = _is_not_json(answer)
+            # Only an answer its model ended is read with what it left open closed.
+            ended = finished_by_its_model(answer, cap)
+            not_json = _is_not_json(answer, ended=ended)
+            not_json_said = _not_json_feedback(_verdict_text(answer)) if not_json else ""
             if not_json and _was_cut(answer, cap):
                 cut_text = _answer_text(answer)
                 cut_at = len(cut_text)
@@ -5509,6 +5556,7 @@ class JudgeAgent(BudgetMeter):
                 origins=where,
                 labels=labels,
                 as_written=as_written,
+                ended=ended,
             )
             data = as_written[0] if as_written else {}
             if parsed.x_malspark_fallback_verdict is None and isinstance(data.get("objects"), list):
@@ -5591,7 +5639,7 @@ class JudgeAgent(BudgetMeter):
             if not_json and cut_at is not None and cap:
                 return [verdict_cut_violation(cut_limit, cut_text)]
             if not_json:
-                return [Violation(code="verdict.not_json", message=_NOT_JSON_FEEDBACK)]
+                return [Violation(code=VERDICT_NOT_JSON_CODE, message=not_json_said)]
             return verdict_bundle_checks(
                 bundle,
                 shape,
@@ -6207,19 +6255,19 @@ class JudgeAgent(BudgetMeter):
         origins: list[tuple[int | None, str]] | None = None,
         labels: dict[str, Any] | None = None,
         as_written: list[dict[str, Any]] | None = None,
+        ended: bool = False,
     ) -> Bundle:
         """The model's raw answer as a Bundle, or the text fallback.
 
         ``record`` collects what the shape pass had to do to the answer before
         the schema could read it. It is the caller's list because the findings
         belong to the round rather than to this method, and because an answer
-        that ends in the text fallback has nothing to record.
+        that ends in the text fallback has nothing to record. ``ended`` as
+        :func:`_verdict_json` takes it.
         """
         raw = _verdict_text(answer)
 
-        from malspark.utils.json_cleaner import safe_parse_json
-
-        data = safe_parse_json(raw)
+        data = _verdict_json(raw, ended=ended)
         if not isinstance(data, dict):
             self.logger.warning(
                 "LLM did not return a JSON object (got %s). Attempting text-based fallback.",
@@ -6236,6 +6284,7 @@ class JudgeAgent(BudgetMeter):
             from malspark.agents.judge_postprocess import (
                 duplicate_label_violations,
                 lift_misplaced_extensions,
+                lift_objects_out_of_the_assessment,
                 postprocess_judge_bundle,
                 read_judge_assessment,
             )
@@ -6245,6 +6294,9 @@ class JudgeAgent(BudgetMeter):
             # Before the schema, and before anything that walks the objects: an
             # item the Bundle cannot hold fails the whole model, and the judge's
             # other twenty-four objects are not the model's to lose.
+            moved = lift_objects_out_of_the_assessment(data)
+            if record is not None:
+                record.extend(moved)
             if as_written is not None:
                 import copy
 

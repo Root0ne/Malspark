@@ -4321,10 +4321,12 @@ def unreadable_answer_reason(answer: str) -> str:
     An answer with no text says so. An answer whose JSON the shared reader
     (``utils.json_cleaner``) cannot decode is told the decoder's complaint,
     the character it stopped at and the text there (:func:`_where_it_stopped`),
-    with how a double quote and a backslash are written inside a JSON string:
-    the two characters a model most often leaves unescaped in a value it
-    copies from a sample. An answer that decodes to something that is not an
-    object with fields is told what it decoded to.
+    with how a double quote, a backslash and a line break are written inside a
+    JSON string: the characters a model most often leaves unescaped, all of
+    them named because the next answer may hold another one. An answer whose
+    JSON stops at its end is told to close what it opened. An answer that
+    decodes to something that is not an object with fields is told what it
+    decoded to.
     """
     from malspark.utils.json_cleaner import json_decode_error
 
@@ -4333,11 +4335,16 @@ def unreadable_answer_reason(answer: str) -> str:
     found = json_decode_error(answer)
     if found is not None:
         complaint, position, document = found
+        ends = (
+            " The JSON ends there: close every object and list it opens."
+            if position >= len(document.rstrip())
+            else ""
+        )
         return (
             f"the answer is not valid JSON: {safe_finding_value(complaint)} at character "
             f"{int(position + 1)} of the JSON{_where_it_stopped(document, complaint, position)}"
-            '. Inside a JSON string, write a double quote as \\" and a backslash as two '
-            "backslashes."
+            f'.{ends} Inside a JSON string, write a double quote as \\", a backslash as two '
+            "backslashes and a line break as \\n."
         )
     return _what_it_decoded_to(answer)
 
@@ -4356,7 +4363,8 @@ def _where_it_stopped(document: str, complaint: str, position: int) -> str:
     masked = safe_answer_text(document)
     quoted = ""
     try:
-        json.loads(masked)
+        # Not strict, as the complaint is found: a control character is none.
+        json.loads(masked, strict=False)
     except json.JSONDecodeError as exc:
         if exc.msg == complaint:
             start = max(0, exc.pos - DECODE_EXCERPT_AROUND)

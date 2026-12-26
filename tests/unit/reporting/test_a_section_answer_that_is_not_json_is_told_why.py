@@ -1,13 +1,14 @@
 """A section answer the JSON reader cannot take is told why, in words the model can act on.
 
-A paid run's ``payloads`` section was skipped after its one retry, told both
-times "the answer was not JSON at all". It was JSON: a decoded string the
-sample holds, ``init -zzzz="%s\\%s"``, was written with its backslash left
-unescaped, which the decoder refuses as an invalid escape. Told nothing about
-where, the model wrote the same string the same way again. The retry now
-names the decoder's complaint, the character it is at and the text there, and
-how a quote and a backslash are written inside a JSON string; the text quoted
-is cut from the answer only after the whole of it is masked. An answer that
+A string the sample holds, a program's name in quotes or two paragraphs with a
+line break between them are often written with a backslash, a quote or the
+break left unescaped, which the decoder refuses. Where that has one reading the
+answer is read (``tests/unit/test_an_answer_with_one_reading_is_read.py``) and
+no retry is spent on it. Where it has two, the retry names the decoder's
+complaint, the character it is at and the text there, and how a quote, a
+backslash and a line break are written inside a JSON string: all three,
+because the next answer may hold another one. The text quoted is cut from the
+answer only after the whole of it is masked. An answer that
 holds no text is told that, and is never sent back as the answer it corrects:
 its retry is the question alone, at the end of the turn before it, so it is
 never the request that was just answered. An answer that decodes to something
@@ -43,16 +44,21 @@ from tests.unit.reporting.test_a_repeated_item_is_asked_about_once import (
 )
 
 _GOOD = json.dumps({"identifiers": _DISTINCT})
-# The paid run's two shapes: a backslash left unescaped (``\%``), and a double
-# quote left unescaped inside a string.
-_BAD_ESCAPE = (
-    '{"identifiers": [{"kind": "String", "value": "init -zzzz=\\"%s\\%s\\"", '
-    '"purpose": "", "evidence_refs": ["ev_0001"]}]}'
-)
-_BAD_QUOTE = (
-    '{"identifiers": [{"kind": "String", "value": "The "Update_%x" template", '
-    '"purpose": "", "evidence_refs": ["ev_0001"]}]}'
-)
+
+
+def _with_value(written: str) -> str:
+    """A section answer whose one value stands in its JSON as ``written``."""
+    return (
+        '{"identifiers": [{"kind": "String", "value": "' + written + '", '
+        '"purpose": "", "evidence_refs": ["ev_0001"]}]}'
+    )
+
+
+# Two shapes with two readings each: a backslash left single beside one that
+# begins an escape (``\n``: a line break, or the path's own), and a double quote
+# with no partner in its string.
+_BAD_ESCAPE = _with_value("init -zzzz=%s\\%s\\new")
+_BAD_QUOTE = _with_value('The "Update_%x template')
 _KEY = prefixed_key("ghs_")
 # Every padding that carries the key from inside the window, across its edge,
 # to wholly outside it.
@@ -88,8 +94,9 @@ class TestABrokenJsonAnswer:
 
         question = _question(llm)
         assert "not JSON at all" not in question
-        assert "Invalid \\escape at character 62 of the JSON" in question
-        assert "%s\\%s" in question
+        at = _BAD_ESCAPE.index("\\%") + 1
+        assert f"Invalid \\escape at character {at} of the JSON" in question
+        assert "%s\\%s\\new" in question
         assert "a backslash as two backslashes" in question
         assert [row.value for row in result.identifiers] == [r["value"] for r in _DISTINCT]
 
@@ -102,6 +109,7 @@ class TestABrokenJsonAnswer:
         assert "Expecting ',' delimiter" in question
         assert "Update_%x" in question
         assert 'a double quote as \\"' in question
+        assert "a line break as \\n" in question
 
     def test_the_broken_answer_is_still_sent_back_to_be_fixed(self) -> None:
         llm = _Answers(_said(_BAD_ESCAPE), _answer(*_DISTINCT))
@@ -112,10 +120,42 @@ class TestABrokenJsonAnswer:
         assert llm.seen[1][-2].content == _BAD_ESCAPE
 
     def test_a_raw_control_character_is_named_by_its_code_point(self) -> None:
-        message = _reason('{"text": "one\ntwo"}')
+        message = _reason('{"text": \x01"one"}')
 
-        assert "Invalid control character" in message
-        assert "(the character there is U+000A)" in message
+        assert "Expecting value" in message
+        assert "(the character there is U+0001)" in message
+
+    def test_a_line_break_in_a_string_is_not_what_it_is_told_about(self) -> None:
+        message = _reason('{"text": "one\ntwo", "more": "the "first one"}')
+
+        assert "control character" not in message
+        assert "Expecting ',' delimiter" in message
+        assert 'the "first one' in message
+
+    def test_an_answer_that_stops_before_it_closes_is_told_to_close_it(self) -> None:
+        message = _reason('{"identifiers": [{"value": "x"}]')
+
+        assert "close every object and list it opens" in message
+        assert "close every object" not in _reason(_BAD_QUOTE)
+
+
+class TestAnAnswerWithOneReading:
+    @pytest.mark.parametrize(
+        ("written", "value"),
+        [
+            ('init -zzzz=\\"%s\\%s\\"', 'init -zzzz="%s\\%s"'),
+            ('The "Update_%x" template', 'The "Update_%x" template'),
+            ("first line\nsecond line", "first line\nsecond line"),
+        ],
+    )
+    def test_it_is_read_with_no_retry(self, written: str, value: str) -> None:
+        llm = _Answers(_said(_with_value(written)))
+
+        result, composer = _compose(llm)
+
+        assert len(llm.seen) == 1
+        assert [row.value for row in result.identifiers] == [value]
+        assert not getattr(composer, "degradations", None)
 
 
 class TestTheExcerptCarriesNoCredential:
@@ -154,13 +194,13 @@ class TestTheExcerptCarriesNoCredential:
             + _KEY
             + "@h.example/"
             + "x" * padding
-            + '\\%"}]}'
+            + '\\%\\n"}]}'
         )
 
     @pytest.mark.parametrize("padding", _PADDINGS)
     def test_a_key_after_the_fault(self, padding: int) -> None:
         self._held(
-            '{"identifiers": [{"value": "\\%'
+            '{"identifiers": [{"value": "\\%\\n'
             + "x" * padding
             + " http://operator:"
             + _KEY
@@ -249,7 +289,7 @@ class TestTheReader:
     def test_it_names_the_decoder_s_complaint_where_it_stopped(self) -> None:
         found = json_cleaner.json_decode_error(_BAD_ESCAPE)
 
-        assert found == ("Invalid \\escape", 61, _BAD_ESCAPE)
+        assert found == ("Invalid \\escape", _BAD_ESCAPE.index("\\%"), _BAD_ESCAPE)
 
     def test_a_caller_without_the_answer_keeps_its_words(self) -> None:
         (found,) = schema_violations(_HostIdentifiersOut, None, code="composer.schema")

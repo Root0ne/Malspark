@@ -594,10 +594,43 @@ the judge stated and put no number on is published with `None` too and the
 header says "not assessed"; the analysts' mean is their confidence in their own claims and is
 not borrowed for a decision they did not reach.
 
+## An answer with one reading is read
+
+Report sections, the judge's bundle, an analyst's findings block and every other
+JSON answer go through one reader, `utils/json_cleaner.safe_parse_json`. An answer
+that is JSON keeps every
+character. One that is not is repaired outside its strings (comments, single
+quotes, a comma before a closing bracket), and what a string holds unescaped is
+then taken as the character the model wrote, wherever it can be nothing else:
+
+* a line break, a tab or another control character;
+* a backslash that begins no JSON escape, in an answer that holds no other
+  escape than `\"`. Beside `\n`, `\t` or `\\` a single backslash has two
+  readings, since those may be further characters of the same path;
+* a double quote that no comma, colon or bracket after it makes the end of its
+  string or of a key, that no comma before it makes the start of the next item
+  of a list, and whose string holds an even number of quotes.
+
+Where one of these has a second reading nothing is read, and the model is asked
+once (`composer.schema` for a report section, `verdict.not_json` for the judge)
+with the decoder's complaint, the place it stopped at and how a quote, a
+backslash and a line break are written inside a JSON string. An answer that
+stops before it closes is told to close what it opened. A reading that took a
+character this way is said in the log with its counts and none of its text.
+
+A verdict that its model ended itself, by the provider's word and below the
+output cap, is read with the braces missing at its very end added where it holds
+its `objects`. One the cap ended, that names no end, or that stops before its
+`objects`, is the front of an answer and is never closed.
+
 ## A misplaced extension does not cost the bundle
 
-The prompt asks for `x_malspark_assessment` beside `objects`. A model that writes
-it *inside* the list would fail `Bundle.model_validate` outright and lose every
+The prompt asks for `x_malspark_assessment` beside `objects`. A model that closes
+the assessment one brace too late writes `objects` inside it: where the bundle
+has no list of its own, `agents/judge_postprocess.lift_objects_out_of_the_assessment`
+moves it back unchanged, recorded as `verdict.assessment_relocated` with the state
+`resolved`. A model that writes the assessment
+*inside* the list would fail `Bundle.model_validate` outright and lose every
 object to a text-extracted verdict.
 `agents/judge_postprocess.lift_misplaced_extensions` runs before validation: the
 block is moved to the property it belongs to, unchanged, and recorded as

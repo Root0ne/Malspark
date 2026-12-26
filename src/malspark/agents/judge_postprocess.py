@@ -273,6 +273,40 @@ def _refuse_unholdable_standard_properties(obj: dict[str, Any]) -> list[str]:
         return refused
 
 
+def lift_objects_out_of_the_assessment(bundle_dict: dict[str, Any]) -> list[Violation]:
+    """Move an ``objects`` list written inside the assessment to the bundle, which has none.
+
+    The assessment declares no such property and the bundle is asked for one,
+    so the list is the bundle's: one closing brace written after it instead of
+    before it puts it there. It is moved as it is and recorded as resolved, like
+    the assessment :func:`lift_misplaced_extensions` moves the other way. A
+    list the bundle holds itself stands. Called before anything keeps the
+    objects' positions.
+    """
+    from malspark.pipeline.validation import Violation
+    from malspark.schemas.stix_models import ASSESSMENT_PROPERTY
+
+    assessment = bundle_dict.get(ASSESSMENT_PROPERTY)
+    if (
+        "objects" in bundle_dict
+        or not isinstance(assessment, dict)
+        or not isinstance(assessment.get("objects"), list)
+    ):
+        return []
+    bundle_dict["objects"] = assessment.pop("objects")
+    return [
+        Violation(
+            code=ASSESSMENT_RELOCATED_CODE,
+            message=(
+                f'"objects" was written inside {ASSESSMENT_PROPERTY} and belongs beside it; it '
+                "was moved there unchanged and read from there. Close the assessment before "
+                '"objects" next time.'
+            ),
+            path="objects",
+        )
+    ]
+
+
 def lift_misplaced_extensions(bundle_dict: dict[str, Any]) -> list[Violation]:
     """Move the assessment out of ``objects``, set aside what cannot be held.
 

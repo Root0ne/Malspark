@@ -1,8 +1,10 @@
 """JSON cleanup utilities for LLM structured output.
 
 LLMs often return markdown-wrapped JSON, trailing commas, or single-quoted
-strings. This module provides best-effort repair before Pydantic/STIX
-validation.
+strings, and leave a line break, a quote or a backslash unescaped inside a
+string. This module provides best-effort repair before Pydantic/STIX
+validation. A fault with two readings is never decided here: nothing is read,
+and the writer is told what the decoder said (:func:`json_decode_error`).
 
 Design notes — ReDoS hardening:
     The previous implementation used greedy ``.*`` with ``DOTALL`` to locate
@@ -14,8 +16,12 @@ Design notes — ReDoS hardening:
 from __future__ import annotations
 
 import json
+import logging
 import re
+from dataclasses import dataclass
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 # Hard limit on the input size we'll attempt to repair. Anything larger
 # almost certainly is a logging artefact, not a JSON payload.
@@ -76,6 +82,15 @@ def extract_json(text: str) -> str:
     repair and the decode error read it. Each candidate is scanned from its own
     opener, and a skipped span is passed whole, so the walk is linear.
     """
+    return _payload(text)[0]
+
+
+def _payload(text: str) -> tuple[str, str, int]:
+    """``(payload, text, at)``: :func:`extract_json`'s payload, and where it opens.
+
+    ``text`` is the answer with its fence taken off, and ``at`` the opener in it
+    the payload begins with, or the first one that never closes; -1 for none.
+    """
     if len(text) > MAX_INPUT_CHARS:
         text = text[:MAX_INPUT_CHARS]
 
@@ -88,6 +103,7 @@ def extract_json(text: str) -> str:
 
     first: str | None = None
     weak: str | None = None
+    unclosed = -1
     at = 0
     # Whether the current line holds text other than blanks before ``at``, kept
     # as ``at`` advances rather than read off a slice of the prefix.
@@ -103,6 +119,7 @@ def extract_json(text: str) -> str:
             continue
         end = _find_balanced(text, at)
         if end is None:
+            unclosed = at
             break
         span = text[at : end + 1].strip()
         if first is None:
@@ -114,21 +131,21 @@ def extract_json(text: str) -> str:
         if parsed is _UNREAD:
             if '"' in span or ":" in span:
                 # A payload that does not read: the repair and the error read it.
-                return span
+                return span, text, at
             line_text = _line_text_after(text, at, end)
             at = end + 1
             continue
         if not (after_prose and _is_marker(parsed)):
-            return span
+            return span, text, at
         if weak is None:
             weak = span
         line_text = _line_text_after(text, at, end)
         at = end + 1
     if weak is not None:
-        return weak
+        return weak, text, unclosed
     if first is not None:
-        return first
-    return text.strip()
+        return first, text, unclosed
+    return text.strip(), text, unclosed
 
 
 def _line_text_after(text: str, at: int, end: int) -> bool:
@@ -205,16 +222,203 @@ def repair_json(text: str) -> str:
     return text.strip()
 
 
-def safe_parse_json(text: str) -> Any:
+# An answer whose strings hold a character the writer left unescaped. Every
+# pattern is possessive, and what follows a quote is looked at no further than
+# the second quote after it, so a scan passes each character a fixed number of
+# times at most.
+_GAP = r"[ \t\r\n]*+"
+_STOPS_RE = re.compile(r'["\\\x00-\x1f]')
+_ESCAPE_RE = re.compile(r'\\(?:["\\/bfnrt]|u[0-9A-Fa-f]{4})')
+_BARE_WORD_RE = re.compile(r'[^\s{}\[\]:,"]++')
+_KEY_RE = re.compile(rf'"[^"\\\x00-\x1f]*+"(?={_GAP}:)')
+_COLON_RE = re.compile(rf"{_GAP}:")
+_NOTHING_MORE_RE = re.compile(rf"{_GAP}\Z")
+# What goes on with the document after a quote, which therefore ends its string:
+# after a value the end of its object or the next key, after an item the end of
+# its list or the next value. A comma left before a bracket is the repair's.
+_AFTER_VALUE_RE = re.compile(rf'{_GAP}(?:\}}|,{_GAP}(?:\}}|"(?:[^"\\]|\\.)*+"{_GAP}:))', re.DOTALL)
+_AFTER_ITEM_RE = re.compile(rf'{_GAP}(?:\]|,{_GAP}(?:["{{\[\]]|-?\d|(?:true|false|null)\b))')
+_JSON_MARK_RE = re.compile(r'["{}\[\]]')
+
+
+@dataclass(slots=True)
+class _Taken:
+    """What a reading took as the writer wrote it, counted."""
+
+    controls: int = 0
+    quotes: int = 0
+    backslashes: int = 0
+    closed: int = 0
+    # Whether the answer holds an escape other than a quote's.
+    escapes: bool = False
+
+    def __bool__(self) -> bool:
+        return bool(self.controls or self.quotes or self.backslashes or self.closed)
+
+    def said(self) -> str:
+        """The counts in words, for the log; the answer's text is never quoted."""
+        named = (
+            (self.controls, "control character"),
+            (self.quotes, "quote"),
+            (self.backslashes, "backslash"),
+        )
+        words = [
+            f"{count} {name}{'' if count == 1 else 'es' if name.endswith('sh') else 's'}"
+            for count, name in named
+            if count
+        ]
+        left = [f"{' and '.join(words)} its strings left unescaped"] if words else []
+        if self.closed:
+            left.append(f"{self.closed} object(s) or list(s) left open at its end")
+        return " and ".join(left)
+
+
+def _string_as_written(
+    text: str, at: int, in_list: bool, ended: bool, taken: _Taken
+) -> tuple[str, int] | None:
+    """The string whose text begins at ``at``, as JSON writes it, and where it ends.
+
+    ``None`` where a quote in it may be something else than text: the end of a
+    key (a colon follows it), the start of the next item (a comma stands before
+    it in a list), or one with no partner among the string's quotes.
+    """
+    follows = _AFTER_ITEM_RE if in_list else _AFTER_VALUE_RE
+    out = ['"']
+    quotes = bare = 0
+    kept = at
+    while (stop := _STOPS_RE.search(text, at)) is not None:
+        index = stop.start()
+        char = text[index]
+        if char == "\\" and (escape := _ESCAPE_RE.match(text, index)) is not None:
+            if text[index + 1] == '"':
+                quotes += 1
+            else:
+                taken.escapes = True
+            at = escape.end()
+            continue
+        out.append(text[kept:index])
+        at = kept = index + 1
+        if char == "\\":
+            taken.backslashes += 1
+            out.append("\\\\")
+        elif char != '"':
+            taken.controls += 1
+            out.append(json.dumps(char)[1:-1])
+        elif follows.match(text, at) or (ended and _NOTHING_MORE_RE.match(text, at)):
+            if bare and quotes % 2:
+                return None
+            out.append('"')
+            return "".join(out), at
+        elif _COLON_RE.match(text, at) or (in_list and _comma_before(text, index)):
+            return None
+        else:
+            quotes += 1
+            bare += 1
+            taken.quotes += 1
+            out.append('\\"')
+    return None
+
+
+def _comma_before(text: str, index: int) -> bool:
+    index -= 1
+    while index >= 0 and text[index] in " \t\r\n":
+        index -= 1
+    return index >= 0 and text[index] == ","
+
+
+def _as_written(text: str, start: int, ended: bool, taken: _Taken) -> str | None:
+    """The JSON that opens at ``text[start]`` with its strings' faults escaped, or ``None``.
+
+    Every string is read by :func:`_string_as_written`; what stands between
+    them is passed on as it is, for the decoder to judge. A backslash that
+    begins no escape is a backslash, unless the answer holds an escape other
+    than a quote's: its writer left one backslash single, so ``\\t`` or ``\\\\``
+    may be two more characters of a path. ``ended`` says that the writer
+    ended the answer itself (it was not cut): objects and lists still open
+    where the text ends, after a whole string or bracket, are closed there.
+    """
+    out: list[str] = []
+    open_: list[str] = []
+    key_next = whole = False
+    at = start
+    while at < len(text):
+        char = text[at]
+        after = at + 1
+        if char in _OPEN_CLOSE:
+            open_.append(char)
+            key_next, whole = char == "{", False
+        elif char in "}]":
+            if _OPEN_CLOSE[open_.pop()] != char:
+                return None
+            key_next, whole = False, True
+        elif char == ",":
+            key_next, whole = open_[-1] == "{", False
+        elif char == '"' and key_next:
+            key = _KEY_RE.match(text, at)
+            if key is None:
+                return None
+            after, key_next = key.end(), False
+        elif char == '"':
+            read = _string_as_written(text, after, open_[-1] == "[", ended, taken)
+            if read is None:
+                return None
+            out.append(read[0])
+            at, whole = read[1], True
+            continue
+        elif not char.isspace():
+            word = _BARE_WORD_RE.match(text, at)
+            after, whole = word.end() if word else after, False
+        out.append(text[at:after])
+        at = after
+        if not open_:
+            break
+    if open_:
+        # Beside a quote taken as text the end may be the text's own.
+        if not (ended and whole) or taken.quotes:
+            return None
+        taken.closed = len(open_)
+        out.extend(_OPEN_CLOSE[opener] for opener in reversed(open_))
+    else:
+        # Where the document may go on, its end was read off a quote in the text.
+        rest = text[at:] if taken.quotes else text[at:].partition("\n")[0]
+        if _JSON_MARK_RE.search(rest):
+            return None
+    if taken.backslashes and taken.escapes:
+        return None
+    return "".join(out)
+
+
+def _read_as_written(text: str, at: int, ended: bool) -> Any:
+    """The value of the answer in ``text`` whose strings hold unescaped characters, or ``None``."""
+    if at < 0:
+        return None
+    if ended:
+        text = text.rstrip().removesuffix("```")
+    taken = _Taken()
+    written = _as_written(text, at, ended, taken)
+    if written is None or not taken:
+        return None
+    value = _parsed(written)
+    if value is _UNREAD:
+        return None
+    logger.info("An answer's JSON was read with %s.", taken.said())
+    return value
+
+
+def safe_parse_json(text: str, *, ended: bool = False) -> Any:
     """Best-effort parse of LLM output into a Python value.
 
     The cleaned text is read as written first and repaired only when it does
-    not parse, so an answer that is JSON already keeps every character.
-    Returns ``None`` when neither the cleaned nor the repaired text parses.
+    not parse, so an answer that is JSON already keeps every character. Where
+    neither reads, a line break, a quote or a backslash a string holds
+    unescaped is taken as the character it is, wherever it can be nothing
+    else (:func:`_as_written`). ``ended`` is for a caller that knows the writer
+    ended the answer itself, not an output limit: then what the answer leaves
+    open at its very end is closed there. Returns ``None`` when nothing reads.
     """
     if not text:
         return None
-    cleaned = extract_json(text)
+    cleaned, body, at = _payload(text)
 
     try:
         return json.loads(cleaned)
@@ -223,7 +427,9 @@ def safe_parse_json(text: str) -> Any:
 
     try:
         return json.loads(repair_json(cleaned))
-    except (json.JSONDecodeError, RecursionError):
+    except json.JSONDecodeError:
+        return _read_as_written(body, at, ended and len(text) <= MAX_INPUT_CHARS)
+    except RecursionError:
         return None
 
 
@@ -234,17 +440,19 @@ def json_decode_error(text: str) -> tuple[str, int, str] | None:
     (fence and surrounding words taken off by :func:`extract_json`, as the
     reader takes them off), the 0-based position it stopped at in that JSON,
     and the JSON itself, before the repair pass, which is what the writer
-    wrote. ``None`` when the reader reads ``text``, or when the JSON it found
-    decodes and only the reader's own rules took nothing from it. Linear in
-    ``text``.
+    wrote. A control character inside a string is no complaint while another
+    one stands: the reader takes it as written. ``None`` when the reader reads
+    ``text``, or when the JSON it found decodes and only the reader's own rules
+    took nothing from it. Linear in ``text``.
     """
     if safe_parse_json(text) is not None:
         return None
     cleaned = extract_json(text)
-    try:
-        json.loads(cleaned)
-    except json.JSONDecodeError as exc:
-        return exc.msg, exc.pos, cleaned
-    except RecursionError:
-        return None
+    for strict in (False, True):
+        try:
+            json.loads(cleaned, strict=strict)
+        except json.JSONDecodeError as exc:
+            return exc.msg, exc.pos, cleaned
+        except RecursionError:
+            return None
     return None

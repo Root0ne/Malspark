@@ -150,6 +150,8 @@ def record_guardrail_outcome(
 # output cap, or the window the prompt and the answer share.
 _OUTPUT_CAP_ENDS = frozenset({"length", "max_tokens"})
 _WINDOW_ENDS = frozenset({"model_context_window_exceeded"})
+# What a provider names as the end of an answer its model finished.
+_FINISHED_ENDS = frozenset({"stop", "end_turn"})
 # What a provider names as the end of an answer it, or its model, declined to give.
 _REFUSAL_ENDS = frozenset(
     {"refusal", "content_filter", "safety", "prohibited_content", "blocklist", "spii"}
@@ -169,6 +171,22 @@ def _ends_named(response: object) -> list[str]:
 def ended_at_the_window(response: object) -> bool:
     """Whether the prompt and the answer together filled the window before the output cap."""
     return any(end in _WINDOW_ENDS for end in _ends_named(response))
+
+
+def finished_by_its_model(response: object, cap: int | None = None) -> bool:
+    """Whether the provider says the model ended ``response`` itself, below ``cap`` tokens.
+
+    False where no end is named: an answer nothing says was finished may be the
+    front of one. A server that names ``stop`` at its output cap is read by the
+    count, as :func:`record_judge_response` reads it.
+    """
+    named = _ends_named(response)
+    produced = completion_tokens_of(response)
+    return (
+        bool(named)
+        and all(end in _FINISHED_ENDS for end in named)
+        and not (cap and produced is not None and produced >= int(cap))
+    )
 
 
 def refusal_of(response: object) -> str | None:

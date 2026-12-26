@@ -1094,7 +1094,7 @@ A leaf of the judge's assessment written in a type it does not take, and with on
 
 No comment names its meaning; the message at `malspark.agents.judge_agent:JudgeAgent._put_verdict` reads: "The verdict \<word> was written \<where_from> and belongs in \<ASSESSMENT_PROPERTY>; it was read from there unchanged."
 
-- **Raised at** `malspark.agents.judge_agent:JudgeAgent._put_verdict`, `malspark.agents.judge_agent:JudgeAgent.give_verdict._keep`, `malspark.agents.judge_postprocess:lift_misplaced_extensions`
+- **Raised at** `malspark.agents.judge_agent:JudgeAgent._put_verdict`, `malspark.agents.judge_agent:JudgeAgent.give_verdict._keep`, `malspark.agents.judge_postprocess:lift_misplaced_extensions`, `malspark.agents.judge_postprocess:lift_objects_out_of_the_assessment`
 - **Constant** `malspark.agents.judge_postprocess:ASSESSMENT_RELOCATED_CODE`
 - **Docs** [Validation loops](/docs/architecture/validation-loops/)
 
@@ -1125,10 +1125,10 @@ What is recorded when even the retry was not a bundle. The code lands in `run_su
 
 ### `verdict.not_json`
 
-No comment names its meaning; the message at `malspark.agents.judge_agent:JudgeAgent.give_verdict._validate` reads: "Your previous answer was not a JSON STIX bundle. Your answer is the JSON bundle alone, with no prose around it."
+A verdict answer that is not a JSON bundle, or whose JSON cannot be read. The judge is asked once more, and told where its JSON stopped and how to write what stopped it where it wrote any.
 
 - **Raised at** `malspark.agents.judge_agent:JudgeAgent.give_verdict._validate`
-- **Listed in** `malspark.pipeline.validation:REASKED_IN_EVERY_MODE_CODES`
+- **Constant** `malspark.agents.judge_agent:VERDICT_NOT_JSON_CODE`
 - **Docs** none
 
 ### `verdict.retry_failed`
