@@ -609,6 +609,8 @@ class TestTheReport:
         # for (the dump of every shape, whose signature was); the Markdown did not move.
         # Re-pinned when a written file whose record names no process of the sample's came to
         # say only that it was written during the run: one row of the rich and hostile shapes.
+        # Re-pinned when an observed request came to be listed with whose it is: the line
+        # above the requests' table of every shape.
         name, build = shape
         golden = json.loads((GOLDEN / f"{name}.json").read_text(encoding="utf-8"))
         # The build stamps today's date into the report number, and the

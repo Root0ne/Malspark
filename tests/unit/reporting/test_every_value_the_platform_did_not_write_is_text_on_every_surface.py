@@ -658,7 +658,9 @@ def _states(report: MalwareReport, tokens: _Tokens) -> list[MalwareReport]:
     of its mark), and a claim no revision carried forward is listed (the names
     it lacks). The third: whether the processes are the sample's is not
     known (the processes only a mark or only a file names, and the mark's
-    sandbox), the binding's call is made through a slot, and the run is
+    sandbox), only parts of a view name the processes that made the request
+    (its row in the requests' table names those, the ones placed beside them and
+    the detonations of the parts), the binding's call is made through a slot, and the run is
     degraded (the tools it went without; the banner's reason for a skipped
     analyst is left out of this state, so the stage's reason is scanned where
     the first state prints it). The fourth and the fifth: no lineage fact is
@@ -733,6 +735,8 @@ def _states(report: MalwareReport, tokens: _Tokens) -> list[MalwareReport]:
     third = report.model_copy(deep=True)
     assert third.network is not None
     third.network.ips[0].sample_process_tree = None
+    third.network.urls[0].sample_process_tree = None
+    third.network.urls[0].made_by = None
     third.bound_values[0].kind = "domain"
     third.bound_values[0].value = "bound.example"
     third.bound_values[0].imported_as = None
@@ -1010,18 +1014,8 @@ NOT_PRINTED = frozenset(
         "network.ips[].mentioned_by[]",
         "network.ips[].observed_in[].detonation",
         "network.ips[].observed_in[].launched_with",
-        "network.urls[].made_by.disputed[]",
-        "network.urls[].made_by.launcher[]",
-        "network.urls[].made_by.outside[]",
-        "network.urls[].made_by.unlisted[]",
         "network.urls[].observed_in[].detonation",
         "network.urls[].observed_in[].launched_with",
-        "network.urls[].unplaced.placed.disputed[]",
-        "network.urls[].unplaced.placed.launcher[]",
-        "network.urls[].unplaced.placed.outside[]",
-        "network.urls[].unplaced.placed.unlisted[]",
-        "network.urls[].unplaced.processes[]",
-        "network.urls[].unplaced.views[]",
         # The build's record of each name the platform's launcher gave a member
         # of an archive the run submitted: a refusal prints the name as a launch
         # text is written, and a payload names no row's file.

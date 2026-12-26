@@ -42,6 +42,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import partial
 from html.entities import html5
+from itertools import compress
 from types import SimpleNamespace
 from typing import Any
 from urllib.parse import urlparse
@@ -1284,25 +1285,10 @@ class MarkdownRenderer:
                     )
                 )
         net = report.network
-        observed_urls = [u for u in (net.urls if net else []) if u.source == "sandbox"]
-        if observed_urls:
-            measured.extend(["", f"_{OBSERVED}:_ requests", ""])
-            measured.append(_row("Method", "URL", "Status", "User-Agent"))
-            measured.append(_divider(4))
-            for u in observed_urls[:20]:
-                measured.append(
-                    _row(
-                        _inline_safe(u.method or "-", pipes=False, plain=ctx.plain),
-                        _code_span(defang(_whole(u.url), "url")),
-                        _inline_safe(u.status or "-", pipes=False, plain=ctx.plain),
-                        _inline_safe(
-                            _whole(u.user_agent or "-"),
-                            pipes=False,
-                            plain=ctx.plain,
-                        ),
-                    )
-                )
-            measured.extend(_left_out(len(observed_urls), 20, "requests"))
+        whose, table = _observed_requests(report, ctx.plain, status=True)
+        if table:
+            said = " ".join(filter(None, (f"_{OBSERVED}:_ requests", whose)))
+            measured.extend(["", said, "", *table])
         if net is not None and (net.ja3_fingerprints or net.ja3s_fingerprints):
             prints = [f"JA3 {_code_span(_one_line(j))}" for j in net.ja3_fingerprints]
             prints += [f"JA3S {_code_span(_one_line(j))}" for j in net.ja3s_fingerprints]
@@ -8781,6 +8767,71 @@ def _left_out(total: int, shown: int, what: str) -> list[str]:
     if rest <= 0:
         return []
     return ["", LEFT_OUT_LINE.format(rest=rest, what=what)]
+
+
+# Whose the observed requests a report lists are, in the line above them: all of
+# them the sample's, none settled (a record of it names no process or one whose
+# lineage it does not state, or the report was stored before the row kept it),
+# or none the sample's by record. Where no one answer holds, each row says its own.
+REQUESTS_OF_THE_SAMPLE = "of the sample's process tree"
+REQUESTS_NOT_ESTABLISHED = "whose attribution is not established"
+REQUESTS_OF_OTHERS = "that no record places in the sample's process tree"
+
+
+def _observed_requests(
+    report: MalwareReport, plain: Callable[[str], str], *, status: bool
+) -> tuple[str, list[str]]:
+    """Whose the requests the sandbox observed are, for the line above them, and their table.
+
+    The guest's own system makes requests beside the sample's, so a row names
+    who made it unless the line above says it for all of them. The sample's
+    own come first, then those whose maker is not established, the ones to an
+    address the sample's tree reached before the rest: a long list of others
+    leaves none of them out.
+    """
+    from malspark.reporting.renderers.stix_renderer import (
+        REQUEST_NOT_ESTABLISHED,
+        one_reading,
+        request_made_by,
+    )
+
+    net = report.network
+    with one_reading(report):
+        rows = [
+            (request, *request_made_by(report, request))
+            for request in (net.urls if net else [])
+            if request.source == "sandbox"
+        ]
+    if not rows:
+        return "", []
+    rows.sort(key=lambda r: (r[1] is not True, r[1] is False, r[2] == REQUEST_NOT_ESTABLISHED))
+    own = {is_own for _request, is_own, _by in rows}
+    # Whether a row says more than the line above the table does.
+    whose, each = "", True
+    if own == {True}:
+        whose, each = REQUESTS_OF_THE_SAMPLE, False
+    elif own == {None}:
+        whose = REQUESTS_NOT_ESTABLISHED
+        each = any(by != REQUEST_NOT_ESTABLISHED for _request, _is_own, by in rows)
+    elif True not in own:
+        whose = REQUESTS_OF_OTHERS
+
+    def value(text: Any) -> str:
+        return _inline_safe(_whole(text or "-"), pipes=False, plain=plain)
+
+    shown = (True, True, status, True, each)
+    head = list(compress(("Method", "URL", "Status", "User-Agent", "Made by"), shown))
+    lines = [_row(*head), _divider(len(head))]
+    for request, _is_own, by in rows[:20]:
+        cells = (
+            value(request.method),
+            _code_span(defang(_whole(request.url), "url")),
+            value(request.status),
+            value(request.user_agent),
+            value(by),
+        )
+        lines.append(_row(*compress(cells, shown)))
+    return whose, [*lines, *_left_out(len(rows), 20, "requests")]
 
 
 def _dropped_item(op: Mapping[str, Any]) -> str:

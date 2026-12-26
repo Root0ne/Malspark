@@ -73,6 +73,8 @@ ROOT = Path(__file__).resolve().parents[3]
 # each answer is served whole (T-780): that sentence of each analyst report is the only change.
 # Re-pinned when that sentence came to say, where no row is marked trimmed, that the index marks
 # none of them trimmed: that sentence of each analyst report is the only change.
+# Re-pinned when an observed request came to be listed with whose it is: the line above the
+# requests' table of the report that holds one is the only change.
 GOLDEN = ROOT / "tests" / "fixtures" / "golden" / "reporting" / "no_rules.json"
 HOST = "gate9.example.org"
 URL = f"https://{HOST}/live/"
