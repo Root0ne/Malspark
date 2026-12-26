@@ -5667,31 +5667,48 @@ def url_made_by_reason(makers: Any, word: Callable[[str], str] = str) -> str:
 # Whose an observed request is, beside it where a report lists the requests
 # (:func:`request_made_by`).
 REQUEST_BY_THE_SAMPLE = "the sample's process tree"
-REQUEST_TO_THE_SAMPLE_S_ADDRESS = "the sample's process tree, by the flows to its address"
 REQUEST_BY_NONE_STATED = "not stated"
+# Beside a request whose own record names no process: a fact of its address,
+# which another process of the guest may have reached too.
+REQUEST_ADDRESS_REACHED = "; the sample's process tree reached its address"
+# A process only a part of a view names (``NetworkURL.unplaced``).
+REQUEST_UNPLACED = "a process that could not be placed, as only part of {views} was read"
 
 
 def request_made_by(report: Any, row: Any) -> tuple[bool | None, str]:
     """Whether an observed request (``NetworkURL``) is the sample's, and by whom it was made.
 
-    ``True`` where a record of it names a process of the sample's tree,
-    ``False`` where every record names a process and none is placed in that
-    tree, those processes said in the publish rule's words, and ``None`` where
-    the row states neither: a record names no process, or the report was stored
-    before the row kept it. Such a request to an address is the sample's where
-    the address is: the publish rule reads that address's flows for it
-    (:func:`sandbox_row_kwargs`).
+    Read from the request's own records alone: ``True`` where one names a
+    process of the sample's tree, ``False`` where each names a process and none
+    is placed in that tree, with those processes, and ``None`` where the row
+    states neither (a record of it names no process, or the report was stored
+    before the row kept it). That the sample's tree reached the address such a
+    request went to is said beside it and answers nothing: the address's row
+    does not say which process made this request.
     """
-    if _field(row, "sample_process_tree") is True:
+    own = _field(row, "sample_process_tree")
+    if own is True:
         return True, REQUEST_BY_THE_SAMPLE
-    by = _request_makers(_field(row, "made_by")) or unplaced_traffic_reason(row, "url")
-    if by:
-        return False, by
+    by = _request_makers(_field(row, "made_by")) or _unplaced_makers(_field(row, "unplaced"))
+    if by or own is False:
+        return False, by or REQUEST_BY_NONE_STATED
     host = url_address(_field(row, "url"))
-    reached = _network_index(report).get(("ip", _value_key("ip", host))) if host else None
-    if _field(reached, "source") == "sandbox" and _field(reached, "sample_process_tree") is True:
-        return True, REQUEST_TO_THE_SAMPLE_S_ADDRESS
+    address = _network_index(report).get(("ip", _value_key("ip", host))) if host else None
+    if _field(address, "source") == "sandbox" and _field(address, "sample_process_tree") is True:
+        return None, REQUEST_BY_NONE_STATED + REQUEST_ADDRESS_REACHED
     return None, REQUEST_BY_NONE_STATED
+
+
+def _unplaced_makers(unplaced: Any) -> str:
+    """The processes parts of a view name for a request (``UnplacedTraffic``), ``""`` for none."""
+    processes = [str(p) for p in _field(unplaced, "processes") or [] if str(p)]
+    if not processes:
+        return ""
+    views = _views_named([{"detonation": view} for view in _field(unplaced, "views") or [""]])
+    said = f"{REQUEST_UNPLACED.format(views=views)} ({', '.join(processes)})"
+    placed = _request_makers(_field(unplaced, "placed"))
+    more = NAME_MORE if _field(unplaced, "more") else ""
+    return " and by ".join(filter(None, (placed, said))) + more
 
 
 def unlisted_reasons(network: Any) -> dict[tuple[str, str], str]:

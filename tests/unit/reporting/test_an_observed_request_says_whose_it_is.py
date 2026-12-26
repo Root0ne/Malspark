@@ -7,17 +7,24 @@ The line above the table says whose the requests are where one answer holds for
 all of them; where it does not, each row names the process that made it. The
 sample's own come first, so a long list of others leaves none of them out.
 
+A request is said to be the sample's only where a record of that request says
+so. That the sample's process tree reached the address it went to is said as
+what it is: another process of the guest may have reached it too.
+
 Every value is synthetic.
 """
 
 from __future__ import annotations
 
+import json
 import re
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 
+from malspark.reporting.ledger_projection import network_from_ledger
 from malspark.reporting.models import (
     FileHashes,
     MalwareReport,
@@ -28,8 +35,19 @@ from malspark.reporting.models import (
     TrafficMakers,
     UnplacedTraffic,
 )
-from malspark.reporting.renderers import MarkdownRenderer
+from malspark.reporting.renderers import MarkdownRenderer, stix_renderer
 from malspark.reporting.renderers.layout import ANALYST, BUNDLE, FULL
+from malspark.reporting.renderers.markdown import _observed_requests
+from malspark.reporting.renderers.stix_renderer import publish_answer, sandbox_row_kwargs
+from malspark.schemas.evidence import build_entry
+from malspark.schemas.sandbox_report import (
+    FLOW_PROCESS_KEY,
+    LINEAGE_KEY,
+    LINEAGE_LAUNCHER,
+    PROCESS_UNLISTED_KEY,
+    SAMPLE_TREE_KEY,
+    TRAFFIC_PROCESS_KEY,
+)
 
 LAYOUTS = (ANALYST, BUNDLE, FULL)
 OWN = {"sample_process_tree": True}
@@ -43,6 +61,16 @@ UNLISTED = {
 }
 UNPLACED = {"unplaced": UnplacedTraffic(processes=["procid 46"], views=[""])}
 ADDRESS = "203.0.113.7"
+# A row of a sandbox's network view, by the process it names.
+BY_THE_SAMPLE = {TRAFFIC_PROCESS_KEY: "86", SAMPLE_TREE_KEY: True}
+BY_THE_UPDATER = {
+    TRAFFIC_PROCESS_KEY: "12",
+    SAMPLE_TREE_KEY: False,
+    FLOW_PROCESS_KEY: "updater.exe",
+}
+BY_THE_LAUNCHER = {**BY_THE_UPDATER, LINEAGE_KEY: LINEAGE_LAUNCHER, FLOW_PROCESS_KEY: "start.exe"}
+BY_AN_UNLISTED = {TRAFFIC_PROCESS_KEY: "45", PROCESS_UNLISTED_KEY: True}
+REACHED = "not stated; the sample's process tree reached its address"
 
 
 def _request(name: str, **facts: Any) -> NetworkURL:
@@ -51,16 +79,44 @@ def _request(name: str, **facts: Any) -> NetworkURL:
     )
 
 
-def _listed(
-    layout: str, *requests: NetworkURL, ips: tuple[NetworkIP, ...] = ()
-) -> tuple[str, list[list[str]], str]:
-    """The line above the requests' table, its rows as cells, and the line after it."""
-    report = MalwareReport(
+def _report(network: NetworkIOCs) -> MalwareReport:
+    return MalwareReport(
         identity=SampleIdentity(hashes=FileHashes(sha256="c" * 64)),
         verdict="Malware",
         generated_at=datetime(2026, 10, 1, 12, 0, tzinfo=UTC),
-        network=NetworkIOCs(urls=list(requests), ips=list(ips)),
+        network=network,
     )
+
+
+def _recorded(
+    requests: list[dict[str, Any]], flows: list[dict[str, Any]], **marks: Any
+) -> MalwareReport:
+    """The report of a run whose sandbox recorded these requests and flows to the address."""
+    view = {
+        "http": [{"host": ADDRESS, "method": "GET", "port": 80, **row} for row in requests],
+        "tcp": [{"dst": ADDRESS, **row} for row in flows],
+        **marks,
+    }
+    entry = build_entry(
+        entry_id="ev_0001",
+        seq=1,
+        agent="dynamic",
+        tool="sandbox_network",
+        args={},
+        server=None,
+        output=json.dumps(view),
+    )
+    return _report(network_from_ledger([entry]))
+
+
+def _listed(
+    layout: str, *requests: NetworkURL, ips: tuple[NetworkIP, ...] = ()
+) -> tuple[str, list[list[str]], str]:
+    return _table(layout, _report(NetworkIOCs(urls=list(requests), ips=list(ips))))
+
+
+def _table(layout: str, report: MalwareReport) -> tuple[str, list[list[str]], str]:
+    """The line above the requests' table, its rows as cells, and the line after it."""
     lines = MarkdownRenderer(layout=layout).render(report).splitlines()
     lead = "Requests" if layout == ANALYST else "_Observed in sandbox:_ requests"
     (at,) = [i for i, line in enumerate(lines) if line.startswith(lead)]
@@ -107,9 +163,15 @@ class TestOneAnswerForAllOfThem:
         assert [row[-1] for row in rows[2:]] == [
             "a process outside the sample's process tree (updater.exe (procid 12))",
             "a process the report does not list (procid 45, procid 47)",
-            "the publish rule read only part of the network view and did not place the process "
-            "the requests to it name by id (procid 46)",
+            "a process that could not be placed, as only part of the network view was read "
+            "(procid 46)",
         ]
+
+    def test_a_row_that_says_no_more_than_that_it_is_another_s(self, layout: str) -> None:
+        line, rows, _after = _listed(layout, _request("a.example", sample_process_tree=False))
+
+        assert line == _said(layout, "that no record places in the sample's process tree")
+        assert rows[2][-1] == "not stated"
 
 
 @pytest.mark.parametrize("layout", LAYOUTS)
@@ -152,25 +214,181 @@ class TestADifferentAnswerForEach:
 
 @pytest.mark.parametrize("layout", LAYOUTS)
 class TestARequestToAnAddress:
-    """Whose it is where its own record names no process is what the publish rule reads: its
-    address's flows."""
+    """What reached its address is a fact of the address, and never says who made the request."""
 
-    def test_the_sample_s_address_makes_it_the_sample_s(self, layout: str) -> None:
-        reached = NetworkIP(address=ADDRESS, source="sandbox", sample_process_tree=True)
-        line, rows, _after = _listed(layout, _request(ADDRESS), ips=(reached,))
+    def test_a_flow_of_the_sample_s_to_the_address_does_not_make_it_the_sample_s(
+        self, layout: str
+    ) -> None:
+        report = _recorded(
+            [{"uri": "/a"}], [{"dport": 443, **BY_THE_SAMPLE}, {"dport": 80, **BY_THE_UPDATER}]
+        )
+        (address,) = report.network.ips
+        line, rows, _after = _table(layout, report)
+
+        assert address.sample_process_tree is True
+        assert line == _said(layout, "whose process is not stated")
+        assert rows[0][-1] == "Made by"
+        assert [row[-1] for row in rows[2:]] == [REACHED]
+
+    def test_another_request_of_the_sample_s_does_not_make_it_the_sample_s(
+        self, layout: str
+    ) -> None:
+        report = _recorded([{"uri": "/b"}, {"uri": "/a", **BY_THE_SAMPLE}], [])
+        line, rows, _after = _table(layout, report)
 
         assert line == _said(layout, "")
-        assert rows[2][-1] == "the sample's process tree, by the flows to its address"
+        assert [(row[1], row[-1]) for row in rows[2:]] == [
+            ("`hxxp://203[.]0[.]113[.]7/a`", "the sample's process tree"),
+            ("`hxxp://203[.]0[.]113[.]7/b`", REACHED),
+        ]
 
     def test_its_own_record_comes_first(self, layout: str) -> None:
-        reached = NetworkIP(address=ADDRESS, source="sandbox", sample_process_tree=True)
-        line, rows, _after = _listed(layout, _request(ADDRESS, **OUTSIDE), ips=(reached,))
+        report = _recorded([{"uri": "/a", **BY_THE_UPDATER}], [{"dport": 443, **BY_THE_SAMPLE}])
+        line, rows, _after = _table(layout, report)
 
         assert line == _said(layout, "that no record places in the sample's process tree")
-        assert rows[2][-1].startswith("a process outside the sample's process tree")
+        assert (
+            rows[2][-1] == "a process outside the sample's process tree (updater.exe (procid 12))"
+        )
 
-    def test_another_s_address_says_nothing_of_it(self, layout: str) -> None:
-        reached = NetworkIP(address=ADDRESS, source="sandbox", sample_process_tree=False)
-        line, _rows, _after = _listed(layout, _request(ADDRESS), ips=(reached,))
+    def test_a_row_that_says_it_is_another_s_is_not_answered_by_its_address(
+        self, layout: str
+    ) -> None:
+        reached = NetworkIP(address=ADDRESS, source="sandbox", sample_process_tree=True)
+        line, rows, _after = _listed(
+            layout, _request(ADDRESS, sample_process_tree=False), ips=(reached,)
+        )
+
+        assert line == _said(layout, "that no record places in the sample's process tree")
+        assert rows[2][-1] == "not stated"
+
+    @pytest.mark.parametrize(
+        "ips",
+        [
+            (NetworkIP(address=ADDRESS, source="sandbox", sample_process_tree=False),),
+            (NetworkIP(address=ADDRESS, source="sandbox"),),
+            (NetworkIP(address=ADDRESS, source="strings", sample_process_tree=True),),
+            (),
+        ],
+        ids=["another-s", "unattributed", "read-in-the-file", "no-row"],
+    )
+    def test_an_address_the_sample_is_not_recorded_to_reach_says_nothing_of_it(
+        self, layout: str, ips: tuple[NetworkIP, ...]
+    ) -> None:
+        line, rows, _after = _listed(layout, _request(ADDRESS), ips=ips)
 
         assert line == _said(layout, "whose process is not stated")
+        assert "Made by" not in rows[0]
+
+    def test_those_whose_address_the_sample_reached_stand_before_the_rest(
+        self, layout: str
+    ) -> None:
+        reached = NetworkIP(address=ADDRESS, source="sandbox", sample_process_tree=True)
+        others = [_request(f"o{n}.example") for n in range(25)]
+        _line, rows, _after = _listed(layout, *others, _request(ADDRESS), ips=(reached,))
+
+        assert [row[-1] for row in rows[2:5]] == [REACHED, "not stated", "not stated"]
+
+
+class TestTheProcessesOfAnotherLineage:
+    """Each kind a sandbox's record can name, read from the record and said in its cell."""
+
+    @pytest.mark.parametrize(
+        ("facts", "said"),
+        [
+            (
+                BY_THE_UPDATER,
+                "a process outside the sample's process tree (updater.exe (procid 12))",
+            ),
+            (BY_THE_LAUNCHER, "the launcher's process (start.exe (procid 12))"),
+            (BY_AN_UNLISTED, "a process the report does not list (procid 45)"),
+        ],
+        ids=["outside", "launcher", "unlisted"],
+    )
+    def test_the_cell_names_the_process_the_record_names(
+        self, facts: dict[str, Any], said: str
+    ) -> None:
+        _line, rows, _after = _table(ANALYST, _recorded([{"uri": "/a", **facts}], []))
+
+        assert rows[2][-1] == said
+
+    def test_processes_of_two_kinds_and_more_than_are_named(self) -> None:
+        makers = TrafficMakers(launcher=["start.exe (procid 3)"], disputed=["procid 9"], more=True)
+        _line, rows, _after = _listed(
+            ANALYST, _request("a.example", sample_process_tree=False, made_by=makers)
+        )
+
+        assert rows[2][-1] == (
+            "the launcher's process (start.exe (procid 3)) and by a process whose lineage the "
+            "report's two facts dispute (procid 9) (and by further processes)"
+        )
+
+    def test_a_process_only_a_part_of_a_view_names(self) -> None:
+        report = _recorded([{"uri": "/a", **BY_AN_UNLISTED}], [], next_offset=1, http_total=2)
+        _line, rows, _after = _table(ANALYST, report)
+
+        assert rows[2][-1] == (
+            "a process that could not be placed, as only part of the network view was read "
+            "(procid 45)"
+        )
+
+    def test_a_placed_process_beside_one_that_was_not(self) -> None:
+        unplaced = UnplacedTraffic(
+            processes=["procid 46", "procid 48"],
+            views=["later"],
+            placed=TrafficMakers(outside=["updater.exe (procid 12)"]),
+            more=True,
+        )
+        _line, rows, _after = _listed(ANALYST, _request("a.example", unplaced=unplaced))
+
+        assert rows[2][-1] == (
+            "a process outside the sample's process tree (updater.exe (procid 12)) and by a "
+            "process that could not be placed, as only part of detonation later's network view "
+            "was read (procid 46, procid 48) (and by further processes)"
+        )
+
+    @pytest.mark.parametrize("facts", [OUTSIDE, UNLISTED], ids=["outside", "unlisted"])
+    def test_the_indicator_s_answer_names_the_same_processes(self, facts: dict[str, Any]) -> None:
+        request = _request("relay.example.net", **facts)
+        report = _report(NetworkIOCs(urls=[request]))
+        _line, rows, _after = _table(ANALYST, report)
+        answer = publish_answer(
+            "url", request.url, "sandbox", None, **sandbox_row_kwargs(report, "url", request.url)
+        )
+
+        assert answer.startswith("no: ")
+        assert rows[2][-1] in answer
+
+    @pytest.mark.parametrize(
+        "name",
+        ["http://a.example/x.exe", "203.0.113.9.exe", "one\ntwo.exe", "[a](http://b.example).exe"],
+        ids=["url", "address", "line-break", "link"],
+    )
+    def test_a_name_the_guest_chose_stays_text_in_its_cell(self, name: str) -> None:
+        makers = TrafficMakers(outside=[f"{name} (procid 9)"])
+        _line, rows, _after = _listed(
+            ANALYST, _request("a.example", sample_process_tree=False, made_by=makers)
+        )
+
+        assert len(rows) == 3
+        assert len(rows[2]) == len(rows[0])
+        assert "http://" not in rows[2][-1]
+        assert re.search(r"(?<!\\)\]\(", rows[2][-1]) is None
+
+
+def test_the_report_s_lookup_is_built_once_for_the_table(monkeypatch: pytest.MonkeyPatch) -> None:
+    built: list[str] = []
+    memo = stix_renderer._memo
+
+    def counted(report: Any, name: str, build: Callable[[], Any]) -> Any:
+        def _build() -> Any:
+            built.append(name)
+            return build()
+
+        return memo(report, name, _build)
+
+    monkeypatch.setattr(stix_renderer, "_memo", counted)
+    report = _report(NetworkIOCs(urls=[_request(f"203.0.113.{n}") for n in range(1, 60)]))
+    _observed_requests(report, str, status=True)
+
+    assert built == ["network_index"]

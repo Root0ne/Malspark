@@ -8770,9 +8770,9 @@ def _left_out(total: int, shown: int, what: str) -> list[str]:
 
 
 # Whose the observed requests a report lists are, in the line above them: all of
-# them the sample's, none with its process stated (the records name none, or the
-# report was stored before it was kept), or none the sample's by record. Where
-# no one answer holds, each row says its own.
+# them the sample's, none with its process stated (a record of it names none, or
+# the report was stored before it was kept), or none the sample's by record.
+# Where no one answer holds, each row says its own.
 REQUESTS_OF_THE_SAMPLE = "of the sample's process tree"
 REQUESTS_NOT_STATED = "whose process is not stated"
 REQUESTS_OF_OTHERS = "that no record places in the sample's process tree"
@@ -8785,27 +8785,36 @@ def _observed_requests(
 
     The guest's own system makes requests beside the sample's, so a row names
     who made it unless the line above says it for all of them. The sample's
-    own come first: a long list of others leaves none of them out.
+    own come first, then those that state no process, the ones to an address
+    the sample's tree reached before the rest: a long list of others leaves
+    none of them out.
     """
-    from malspark.reporting.renderers.stix_renderer import REQUEST_BY_THE_SAMPLE, request_made_by
+    from malspark.reporting.renderers.stix_renderer import (
+        REQUEST_BY_NONE_STATED,
+        one_reading,
+        request_made_by,
+    )
 
     net = report.network
-    rows = [
-        (request, *request_made_by(report, request))
-        for request in (net.urls if net else [])
-        if request.source == "sandbox"
-    ]
+    with one_reading(report):
+        rows = [
+            (request, *request_made_by(report, request))
+            for request in (net.urls if net else [])
+            if request.source == "sandbox"
+        ]
     if not rows:
         return "", []
-    rows.sort(key=lambda row: (row[1] is not True, row[1] is False))
+    rows.sort(key=lambda r: (r[1] is not True, r[1] is False, r[2] == REQUEST_BY_NONE_STATED))
     own = {is_own for _request, is_own, _by in rows}
+    # Whether a row says more than the line above the table does.
     whose, each = "", True
-    if own == {None}:
-        whose, each = REQUESTS_NOT_STATED, False
+    if own == {True}:
+        whose, each = REQUESTS_OF_THE_SAMPLE, False
+    elif own == {None}:
+        whose = REQUESTS_NOT_STATED
+        each = any(by != REQUEST_BY_NONE_STATED for _request, _is_own, by in rows)
     elif True not in own:
         whose = REQUESTS_OF_OTHERS
-    elif all(by == REQUEST_BY_THE_SAMPLE for _request, _is_own, by in rows):
-        whose, each = REQUESTS_OF_THE_SAMPLE, False
 
     def value(text: Any) -> str:
         return _inline_safe(_whole(text or "-"), pipes=False, plain=plain)
