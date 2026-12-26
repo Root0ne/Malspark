@@ -512,6 +512,8 @@ MESSAGE_BUILDERS: frozenset[str] = frozenset(
         "shortened_evidence_note",
         "partial_evidence_note",
         "unreadable_answer_reason",
+        # The same reason after the judge's own first line.
+        "_not_json_feedback",
         # What an agreement refusal offers a sentence beside mending its text.
         "_otherwise",
         # The decompiled-functions question's two parts: each value a listing

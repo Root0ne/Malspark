@@ -604,7 +604,8 @@ def _not_json_feedback(text: str) -> str:
     """
     if _JSON_OPENS_RE.search(text) is None:
         return _NOT_JSON_FEEDBACK
-    return f"{_NOT_JSON_FEEDBACK} It could not be read: {unreadable_answer_reason(text)}"
+    why = unreadable_answer_reason(text)
+    return f"{_NOT_JSON_FEEDBACK} It could not be read: {why}"
 
 
 def _verdict_json(text: str, *, ended: bool) -> Any:
@@ -5303,8 +5304,8 @@ class JudgeAgent(BudgetMeter):
         # extraction over that text is worth building only once the model has
         # had its one chance to answer properly.
         not_json = False
-        # What the judge is told of that answer (``_not_json_feedback``).
-        not_json_said = ""
+        # That answer's text: the judge is told what stopped its JSON.
+        not_json_text = ""
         # Whether the output cap ended that answer, and how much of it there was.
         cut_at: int | None = None
         # The tokens it had room for: its output cap, or what the window left of it.
@@ -5350,7 +5351,7 @@ class JudgeAgent(BudgetMeter):
                 first_state = {
                     "timed_out": timed_out,
                     "not_json": not_json,
-                    "not_json_said": not_json_said,
+                    "not_json_text": not_json_text,
                     "cut_at": cut_at,
                     "cut_limit": cut_limit,
                     "cut_text": cut_text,
@@ -5385,7 +5386,7 @@ class JudgeAgent(BudgetMeter):
             other. The first parse's state is restored with a kept first answer,
             so it is validated, dropped from and published as it was.
             """
-            nonlocal timed_out, not_json, not_json_said, cut_at, cut_limit, cut_text, said
+            nonlocal timed_out, not_json, not_json_text, cut_at, cut_limit, cut_text, said
             nonlocal retry_failure
             state = first_state
             if state is None or state["timed_out"]:
@@ -5456,7 +5457,7 @@ class JudgeAgent(BudgetMeter):
                 failure = "it answered a bundle that states no verdict"
             timed_out = state["timed_out"]
             not_json = state["not_json"]
-            not_json_said = state["not_json_said"]
+            not_json_text = state["not_json_text"]
             cut_at = state["cut_at"]
             cut_limit = state["cut_limit"]
             cut_text = state["cut_text"]
@@ -5512,7 +5513,7 @@ class JudgeAgent(BudgetMeter):
             return bundle
 
         def _parse_answer(answer: Any) -> Bundle:
-            nonlocal not_json, not_json_said, attempts, cut_at, cut_limit, cut_text, said
+            nonlocal not_json, not_json_text, attempts, cut_at, cut_limit, cut_text, said
             attempts += 1
             said = JudgeAnswer("unanswered")
             cut_at = None
@@ -5531,7 +5532,7 @@ class JudgeAgent(BudgetMeter):
             # Only an answer its model ended is read with what it left open closed.
             ended = finished_by_its_model(answer, cap)
             not_json = _is_not_json(answer, ended=ended)
-            not_json_said = _not_json_feedback(_verdict_text(answer)) if not_json else ""
+            not_json_text = _verdict_text(answer) if not_json else ""
             if not_json and _was_cut(answer, cap):
                 cut_text = _answer_text(answer)
                 cut_at = len(cut_text)
@@ -5639,7 +5640,9 @@ class JudgeAgent(BudgetMeter):
             if not_json and cut_at is not None and cap:
                 return [verdict_cut_violation(cut_limit, cut_text)]
             if not_json:
-                return [Violation(code=VERDICT_NOT_JSON_CODE, message=not_json_said)]
+                return [
+                    Violation(code=VERDICT_NOT_JSON_CODE, message=_not_json_feedback(not_json_text))
+                ]
             return verdict_bundle_checks(
                 bundle,
                 shape,
