@@ -81,6 +81,24 @@ class TestInvalidItems:
         assert [q.question for q in block.open_questions] == ['is "-x" read?']
         assert block.prose == "Prose."
 
+    @pytest.mark.parametrize(
+        "body",
+        [
+            '{"findings": [{"title": "a", "confidence": 0.8}]}\n{"findings": [{"title": "b"}]}',
+            '{"findings": [{"title": "a\nb", "confidence": 0.8}]}\n{"findings": [{"title": "b"}]}',
+            '{"findings": [{"title": "a", "confidence": 0.8}]}\nand a sentence',
+            '{"findings": [{"title": "a", "size": ' + "9" * 5_000 + "}]}",
+        ],
+    )
+    def test_a_block_that_holds_more_than_one_object_is_dropped_and_counted(
+        self, body: str
+    ) -> None:
+        block = parse_findings_block(f"Prose.\n\n```malspark-findings\n{body}\n```\n")
+
+        assert block.findings == []
+        assert block.dropped == 1
+        assert block.prose == "Prose."
+
     def test_a_block_holding_a_list_is_dropped(self) -> None:
         block = parse_findings_block('x\n\n```malspark-findings\n[{"title": "a"}]\n```')
         assert block.findings == []

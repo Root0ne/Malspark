@@ -19,6 +19,7 @@ an ``x_``-prefixed name is how the spec says to add to it.
 from __future__ import annotations
 
 import re
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from types import UnionType
 from typing import Any, Union, get_args, get_origin
@@ -249,6 +250,31 @@ def _member(annotation: Any) -> Any:
 def _model_in(annotation: Any) -> type[BaseModel] | None:
     member = _member(annotation)
     return member if isinstance(member, type) and issubclass(member, BaseModel) else None
+
+
+def holds_only_its_own(assessment: Mapping[str, Any], beside: Collection[str] = ()) -> bool:
+    """Whether the assessment and each part of it hold no key that belongs elsewhere.
+
+    Asked of an assessment read from a text one brace short, whose place in the
+    text nothing tells: left out at the end of a part, it puts what the judge
+    wrote after the part inside it, where nobody looks for it. The assessment
+    may hold the keys it declares and those of ``beside``; a part of it, the
+    keys that part declares, and one the assessment declares as well (a
+    family's confidence) only where the assessment has its own.
+    """
+    declared = set(JudgeAssessment.model_fields)
+    if set(assessment) - declared - set(beside):
+        return False
+    lacking = declared - set(assessment)
+    for name, part in assessment.items():
+        if not isinstance(part, dict):
+            continue
+        model = (
+            _model_in(JudgeAssessment.model_fields[name].annotation) if name in declared else None
+        )
+        if model is None or set(part) - set(model.model_fields) or set(part) & lacking:
+            return False
+    return True
 
 
 def _one_required_str(model: type[BaseModel]) -> str | None:

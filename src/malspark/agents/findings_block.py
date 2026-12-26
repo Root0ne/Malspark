@@ -173,8 +173,8 @@ def _without_source(rows: Any) -> Any:
 
 
 def _load(body: str) -> dict[str, Any] | None:
-    """The block's JSON object, or None when it is not one."""
-    parsed = safe_parse_json(body)
+    """The block's JSON object, or None when it is not one, or not the only thing in the block."""
+    parsed = safe_parse_json(body, alone=True)
     return parsed if isinstance(parsed, dict) else None
 
 

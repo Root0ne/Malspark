@@ -611,10 +611,14 @@ def _not_json_feedback(text: str) -> str:
 def _verdict_json(text: str, *, ended: bool) -> Any:
     """The JSON of a verdict answer as the shared reader reads it, or ``None``.
 
-    An answer its model ended itself (``ended``) is read with the braces missing
-    at its very end added, where it holds its ``objects``. One that stops
-    without them may have been left unfinished, and is asked for again.
+    An answer its model ended itself (``ended``) that is one brace short is read
+    with that brace added at its very end, where it holds its ``objects`` and
+    everything the judge stated stands where it belongs
+    (``schemas.judgement.holds_only_its_own``). One that stops before its
+    ``objects`` may have been left unfinished, and one whose brace is missing
+    inside the assessment would lose what follows; both are asked for again.
     """
+    from malspark.schemas.judgement import holds_only_its_own
     from malspark.schemas.stix_models import ASSESSMENT_PROPERTY
     from malspark.utils.json_cleaner import safe_parse_json
 
@@ -624,9 +628,13 @@ def _verdict_json(text: str, *, ended: bool) -> Any:
     closed = safe_parse_json(text, ended=True)
     if not isinstance(closed, dict):
         return None
-    held = (closed, closed.get(ASSESSMENT_PROPERTY))
-    whole = any(isinstance(part, dict) and isinstance(part.get("objects"), list) for part in held)
-    return closed if whole else None
+    assessment = closed.get(ASSESSMENT_PROPERTY)
+    held = [part for part in (closed, assessment) if isinstance(part, dict)]
+    if not any(isinstance(part.get("objects"), list) for part in held):
+        return None
+    if isinstance(assessment, dict) and not holds_only_its_own(assessment, beside=("objects",)):
+        return None
+    return closed
 
 
 def _is_not_json(answer: Any, *, ended: bool = False) -> bool:

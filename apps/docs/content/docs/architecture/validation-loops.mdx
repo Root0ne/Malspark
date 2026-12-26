@@ -606,10 +606,19 @@ then taken as the character the model wrote, wherever it can be nothing else:
 * a line break, a tab or another control character;
 * a backslash that begins no JSON escape, in an answer that holds no other
   escape than `\"`. Beside `\n`, `\t` or `\\` a single backslash has two
-  readings, since those may be further characters of the same path;
-* a double quote that no comma, colon or bracket after it makes the end of its
-  string or of a key, that no comma before it makes the start of the next item
-  of a list, and whose string holds an even number of quotes.
+  readings, since those may be further characters of the same path. So has one
+  before an apostrophe, a backtick or a line break, which other languages escape;
+* a pair of double quotes around a word: the first directly before what it
+  quotes, the second directly after it. A quote that a comma, a colon or a
+  bracket after it makes the end of its string or of a key, or that a comma
+  before it makes the start of the next item of a list, is none, and two
+  strings whose comma is missing are never read as one.
+
+An escape in an answer that leaves other characters unescaped is what JSON says,
+unless it stands where a path's backslash may: after `C:`, `%` or `..`, between
+two characters of a word, before a small letter. Nothing is read either where
+the answer goes on with more JSON after its end. A findings block is to be one
+object with nothing beside it.
 
 Where one of these has a second reading nothing is read, and the model is asked
 once (`composer.schema` for a report section, `verdict.not_json` for the judge)
@@ -619,9 +628,13 @@ stops before it closes is told to close what it opened. A reading that took a
 character this way is said in the log with its counts and none of its text.
 
 A verdict that its model ended itself, by the provider's word and below the
-output cap, is read with the braces missing at its very end added where it holds
-its `objects`. One the cap ended, that names no end, or that stops before its
-`objects`, is the front of an answer and is never closed.
+output cap, and that is one brace short is read with that brace added at its
+very end. Its `objects` must be there, and the assessment, its severity and its
+family must hold only what is theirs (`schemas/judgement.holds_only_its_own`): a
+brace left out at the end of the severity would put the judge's confidence
+inside it. One the cap ended, that names no end, that stops before its `objects`
+or that leaves more than its last brace out, is the front of an answer and is
+never closed.
 
 ## A misplaced extension does not cost the bundle
 

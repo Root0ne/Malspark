@@ -4,10 +4,12 @@ A judge that closes its assessment one brace too late writes ``objects`` inside
 it and ends with one brace too few. Everything it states is there: an answer
 its model ended itself is closed at its very end, and the ``objects`` list is
 moved back beside the assessment, recorded as settled, with no second turn. An
-answer an output limit ended, that nothing says was finished, or that stops
-before its ``objects``, is the front of a bundle and is never closed. A bundle
-that still does not read is asked for once with the decoder's complaint and how
-to write what stopped it.
+answer an output limit ended, that nothing says was finished, that stops
+before its ``objects`` or that is more than one brace short, is the front of a
+bundle and is never closed. Neither is one whose brace is missing at the end of
+its severity or its family, where the judge's own confidence would be read as a
+part's and lost. A bundle that still does not read is asked for once with the
+decoder's complaint and how to write what stopped it.
 """
 
 from __future__ import annotations
@@ -128,6 +130,74 @@ def test_an_answer_that_ends_before_its_objects_is_asked_for_again() -> None:
     assert before_them.count("{") == before_them.count("}") + 1
 
     verdict, asked = _verdict(_said(before_them), _said(WHOLE))
+
+    assert len(asked) == 2
+    assert verdict.fed_back.get("verdict.not_json") == 1
+    assert [obj.type for obj in verdict.bundle.objects] == ["malware"]
+
+
+FAMILY = {"name": "Example", "confidence": 0.7, "evidence_ids": ["ev_0001"]}
+
+
+def _bundle(**assessment: Any) -> str:
+    return json.dumps({"type": "bundle", "x_malspark_assessment": assessment, "objects": [MALWARE]})
+
+
+@pytest.mark.parametrize(
+    ("whole", "end"),
+    [
+        # After the severity: the judge's confidence and category would be the severity's.
+        (
+            _bundle(
+                verdict="Malware",
+                severity=ASSESSMENT["severity"],
+                confidence=0.8,
+                malware_category="loader",
+            ),
+            'a process"}',
+        ),
+        # After the family: so would its category be the family's.
+        (_bundle(verdict="Malware", family=FAMILY, malware_category="loader"), '"ev_0001"]}'),
+        # And a confidence, which a family may hold itself, would be the family's.
+        (_bundle(verdict="Malware", family={"name": "Example"}, confidence=0.8), '"Example"}'),
+    ],
+)
+def test_a_brace_missing_inside_the_assessment_is_asked_about(whole: str, end: str) -> None:
+    assert whole.count(end) == 1
+    text = whole.replace(end, end[:-1])
+
+    verdict, asked = _verdict(_said(text), _said(WHOLE))
+
+    assert len(asked) == 2
+    assert verdict.fed_back.get("verdict.not_json") == 1
+    assert verdict.bundle.x_malspark_assessment is not None
+    assert verdict.bundle.x_malspark_assessment.confidence == 0.8
+
+
+def test_a_family_s_own_confidence_is_no_doubt_beside_the_judge_s() -> None:
+    whole = _bundle(verdict="Malware", confidence=0.8, family=FAMILY)
+
+    verdict, asked = _verdict(_said(whole.replace('}}, "objects"', '}, "objects"')))
+
+    assert len(asked) == 1
+    said = verdict.bundle.x_malspark_assessment
+    assert said is not None and said.family is not None
+    assert (said.confidence, said.family.confidence) == (0.8, 0.7)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # The list of objects is open, or one of its objects.
+        WHOLE.removesuffix("]}"),
+        WHOLE.removesuffix("}]}"),
+        # The assessment is, and may have had more to say.
+        '{"type": "bundle", "objects": [], "x_malspark_assessment": {"verdict": "Malware", '
+        '"severity": {"rating": "High", "rationale": "it hollows"}',
+    ],
+)
+def test_one_that_leaves_more_than_the_last_brace_out_is_asked_for_again(text: str) -> None:
+    verdict, asked = _verdict(_said(text), _said(WHOLE))
 
     assert len(asked) == 2
     assert verdict.fed_back.get("verdict.not_json") == 1
