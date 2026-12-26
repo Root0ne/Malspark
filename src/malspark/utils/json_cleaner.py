@@ -255,6 +255,7 @@ _END_LIKE_RE = re.compile(rf'{_GAP}(?:[",\]}}]|\Z)')
 _PATH_BEFORE_RE = re.compile(r"""(?<=%)|(?<=\.\.)|(?<=(?<!\w)[A-Za-z]:)|(?<=(?<![^\s"'`(=])\.)""")
 _IN_A_WORD_RE = re.compile(r"(?<=\w)\\.(?=\w)")
 _SMALL_AFTER_RE = re.compile(r"\\.[^\W\dA-Z]")
+_TAB_IN_RE = re.compile(r"(?<=\S)\\t(?=\S)")
 _SHARE_RE = re.compile(r"""(?<![^\s"'`(=])\\\\(?=\w)""")
 
 
@@ -299,8 +300,9 @@ def _may_be_a_path_s(text: str, index: int, end: int) -> bool:
     Asked of an answer that leaves other characters unescaped. A line break
     between two sentences or before a list's next line is no such place: the
     escape stands after a drive (``C:``), a variable or a relative path's dots,
-    between two characters of a word, or before a small letter. A backspace, a
-    form feed and a carriage return alone are in nobody's prose.
+    between two characters of a word, or before a small letter, and a tab
+    between any two characters. A backspace, a form feed and a carriage return
+    alone are in nobody's prose.
     """
     letter = text[index + 1]
     if letter == "/":
@@ -313,7 +315,7 @@ def _may_be_a_path_s(text: str, index: int, end: int) -> bool:
         return True
     return any(
         place.match(text, index) is not None
-        for place in (_PATH_BEFORE_RE, _IN_A_WORD_RE, _SMALL_AFTER_RE)
+        for place in (_PATH_BEFORE_RE, _IN_A_WORD_RE, _SMALL_AFTER_RE, _TAB_IN_RE)
     )
 
 
@@ -348,6 +350,8 @@ def _string_as_written(
                     taken.paths = True
                 quotes += 1
                 continue
+            if opened >= 0 and text[index + 1] in "nrtu":
+                return None  # a text whose quotes are bare may be written as it is
             taken.escapes = True
             if index != broke and _may_be_a_path_s(text, index, at):
                 taken.paths = True
@@ -408,9 +412,10 @@ def _as_written(text: str, start: int, ended: bool, taken: _Taken) -> tuple[str,
     than a quote's: its writer left one backslash single, so ``\\t`` or ``\\\\``
     may be two more characters of a path. Beside a quote or a control character
     left unescaped an escape is what JSON says, unless it stands where a path's
-    backslash may (:func:`_may_be_a_path_s`). ``ended`` says that the writer
-    ended the answer itself (it was not cut): the one brace that is missing
-    where the text ends, after a whole value, is added there.
+    backslash may (:func:`_may_be_a_path_s`) or in a text whose own quotes are
+    left unescaped. ``ended`` says that the writer ended the answer itself (it
+    was not cut): the one brace that is missing where the text ends, after a
+    whole value, is added there.
     """
     out: list[str] = []
     open_: list[str] = []
@@ -472,6 +477,7 @@ def _goes_on(rest: str, quotes: bool) -> bool:
     return (
         _JSON_MARK_RE.search(rest if quotes else rest.partition("\n")[0]) is not None
         or _BRACE_RE.search(rest) is not None
+        or _KEY_RE.search(rest) is not None
         or rest.rstrip().endswith("]")
     )
 

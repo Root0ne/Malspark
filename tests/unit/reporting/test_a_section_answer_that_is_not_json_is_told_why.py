@@ -29,6 +29,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from malspark.pipeline.validation import (
     DECODE_EXCERPT_AROUND,
     Violation,
+    _where_it_stopped,
     _with_feedback,
     schema_violations,
 )
@@ -290,6 +291,10 @@ class TestTheReader:
         found = json_cleaner.json_decode_error(_BAD_ESCAPE)
 
         assert found == ("Invalid \\escape", _BAD_ESCAPE.index("\\%"), _BAD_ESCAPE)
+
+    def test_a_masked_answer_refused_for_something_else_is_not_quoted(self) -> None:
+        # The masking may clear the fault, and a nesting no decoder follows come after it.
+        assert _where_it_stopped("[" * 200_000, "Expecting value", 0) == ""
 
     def test_a_caller_without_the_answer_keeps_its_words(self) -> None:
         (found,) = schema_violations(_HostIdentifiersOut, None, code="composer.schema")

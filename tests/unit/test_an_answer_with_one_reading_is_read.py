@@ -50,8 +50,10 @@ class TestAControlCharacterInAString:
             # The end was a bracket in the text, and a field would be lost.
             '{"n": 1, "body": "{guid}\n"}\nkey="v"", "m": "x"}',
             '["one\ntwo"]\n, "three"]',
-            # Two documents.
+            '{"n": 1, "body": "{guid}\n"}\nkey="v", "m": "x',
+            # Two documents, or a field left outside.
             '{"a": "one\ntwo"}\n{"b": 2}',
+            '{"a": "one\ntwo"}\n"b": 1',
         ],
     )
     def test_more_json_after_the_answer_is_asked_about(self, text: str) -> None:
@@ -263,9 +265,26 @@ class TestAnEscapeBesideAnotherFault:
             assert json_decode_error(text) is not None
 
     @pytest.mark.parametrize(
+        "text",
+        [
+            # What stands in the bare quotes is written as it is, escapes too.
+            r'{"a": "it sends "GET %s HTTP/1.1\r\nHost: %s" to it"}',
+            r'{"a": "the format "%s\t%d" is used"}',
+            r'{"a": "it prints "%s.\n" and ends"}',
+            r'{"a": "the name holds "\u202e" before its end"}',
+            # A tab that parts nothing.
+            r'{"a": "the "loader" in <dir>\t1.exe"}',
+        ],
+    )
+    def test_one_in_a_text_left_as_it_is_is_asked_about(self, text: str) -> None:
+        assert safe_parse_json(text) is None
+        assert json_decode_error(text) is not None
+
+    @pytest.mark.parametrize(
         ("held", "said"),
         [
             (r"The first.\n\nThe second", "The first.\n\nThe second"),
+            (r"Two columns: \t%d and\n\t(5)", "Two columns: \t%d and\n\t(5)"),
             (r"The rows:\n- one,\n- two", "The rows:\n- one,\n- two"),
             (r"The steps.\n1. Open\n\n**Then**", "The steps.\n1. Open\n\n**Then**"),
             (r"It ends [ev_0001].\r\nThe next", "It ends [ev_0001].\r\nThe next"),

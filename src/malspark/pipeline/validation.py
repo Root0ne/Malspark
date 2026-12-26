@@ -4369,6 +4369,8 @@ def _where_it_stopped(document: str, complaint: str, position: int) -> str:
         if exc.msg == complaint:
             start = max(0, exc.pos - DECODE_EXCERPT_AROUND)
             quoted = safe_finding_value(masked[start : exc.pos + DECODE_EXCERPT_AROUND])
+    except (ValueError, RecursionError):
+        pass  # the masked text stops at something else: nothing of it is quoted
     char = document[position] if 0 <= position < len(document) else ""
     named = (
         f" (the character there is U+{int(ord(char)):04X})"
