@@ -83,6 +83,7 @@ from malspark.reporting.renderers.markdown import (
     _link_target,
     _named_value,
     _observed_cell,
+    _observed_requests,
     _one_line,
     _paragraph_line,
     _placed,
@@ -2277,22 +2278,12 @@ class _Analyst:
         return lines
 
     def _requests(self) -> list[str]:
-        net, ctx = self.report.network, self.ctx
-        observed = [u for u in (net.urls if net else []) if u.source == "sandbox"]
+        net = self.report.network
+        whose, table = _observed_requests(self.report, self.ctx.plain, status=False)
         lines: list[str] = []
-        if observed:
-            lines.extend(["Requests _(observed)_:", "", _row("Method", "URL", "User-Agent")])
-            lines.append(_divider(3))
-            for u in observed[:20]:
-                lines.append(
-                    _row(
-                        _inline_safe(u.method or "-", pipes=False, plain=ctx.plain),
-                        _code_span(defang(_whole(u.url), "url")),
-                        _inline_safe(_whole(u.user_agent or "-"), pipes=False, plain=ctx.plain),
-                    )
-                )
-            lines.extend(_left_out(len(observed), 20, "requests"))
-            lines.append("")
+        if table:
+            said = " ".join(filter(None, ("Requests", whose, "_(observed)_:")))
+            lines.extend([said, "", *table, ""])
         if net is not None and (net.ja3_fingerprints or net.ja3s_fingerprints):
             prints = [f"JA3 {_code_span(_one_line(j))}" for j in net.ja3_fingerprints]
             prints += [f"JA3S {_code_span(_one_line(j))}" for j in net.ja3s_fingerprints]

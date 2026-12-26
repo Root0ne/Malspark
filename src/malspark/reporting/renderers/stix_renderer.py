@@ -5640,12 +5640,8 @@ def unplaced_traffic_reason(row: Any, kind: str, word: Callable[[str], str] = st
     return lead + " and ".join(clauses + [clause]) + more
 
 
-def url_made_by_reason(makers: Any, word: Callable[[str], str] = str) -> str:
-    """Why a request URL's traffic is not the sample's: its requests, with the processes they name.
-
-    Said as a name's requests are (:func:`name_made_by_reason`), one subject
-    for a name and the URL on it; ``""`` where the records name none.
-    """
+def _request_makers(makers: Any, word: Callable[[str], str] = str) -> str:
+    """The processes of another lineage a request's records name, by kind; ``""`` for none."""
     parts = []
     for kind, whose in MADE_BY_WHOM.items():
         named = [str(p) for p in (_field(makers, kind) or []) if str(p)]
@@ -5653,10 +5649,49 @@ def url_made_by_reason(makers: Any, word: Callable[[str], str] = str) -> str:
             parts.append(f"{whose} ({', '.join(map(word, named))})")
     if not parts:
         return ""
-    more = NAME_MORE if _field(makers, "more") else ""
-    return NAME_COUNTED.format(
-        sources=NAME_SOURCE.format(what=NAME_REQUESTS, whose=" and by ".join(parts)) + more
-    )
+    return " and by ".join(parts) + (NAME_MORE if _field(makers, "more") else "")
+
+
+def url_made_by_reason(makers: Any, word: Callable[[str], str] = str) -> str:
+    """Why a request URL's traffic is not the sample's: its requests, with the processes they name.
+
+    Said as a name's requests are (:func:`name_made_by_reason`), one subject
+    for a name and the URL on it; ``""`` where the records name none.
+    """
+    whose = _request_makers(makers, word)
+    if not whose:
+        return ""
+    return NAME_COUNTED.format(sources=NAME_SOURCE.format(what=NAME_REQUESTS, whose=whose))
+
+
+# Whose an observed request is, beside it where a report lists the requests
+# (:func:`request_made_by`).
+REQUEST_BY_THE_SAMPLE = "the sample's process tree"
+REQUEST_TO_THE_SAMPLE_S_ADDRESS = "the sample's process tree, by the flows to its address"
+REQUEST_BY_NONE_STATED = "not stated"
+
+
+def request_made_by(report: Any, row: Any) -> tuple[bool | None, str]:
+    """Whether an observed request (``NetworkURL``) is the sample's, and by whom it was made.
+
+    ``True`` where a record of it names a process of the sample's tree,
+    ``False`` where every record names a process and none is placed in that
+    tree, those processes said in the publish rule's words, and ``None`` where
+    the row states neither: a record names no process, or the report was stored
+    before the row kept it. Such a request to an address is the sample's where
+    the address is: the publish rule reads that address's flows for it
+    (:func:`sandbox_row_kwargs`).
+    """
+    if _field(row, "sample_process_tree") is True:
+        return True, REQUEST_BY_THE_SAMPLE
+    by = _request_makers(_field(row, "made_by")) or unplaced_traffic_reason(row, "url")
+    if by:
+        return False, by
+    host = url_address(_field(row, "url"))
+    reached = _network_index(report).get(("ip", _value_key("ip", host))) if host else None
+    if _field(reached, "source") == "sandbox" and _field(reached, "sample_process_tree") is True:
+        return True, REQUEST_TO_THE_SAMPLE_S_ADDRESS
+    return None, REQUEST_BY_NONE_STATED
 
 
 def unlisted_reasons(network: Any) -> dict[tuple[str, str], str]:
