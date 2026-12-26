@@ -4,8 +4,9 @@ A detonation records every request of its guest, and the operating system makes
 its own beside the sample's. Listed under command and control without a word on
 who made them, a certificate check of the guest reads as the sample's traffic.
 The line above the table says whose the requests are where one answer holds for
-all of them; where it does not, each row names the process that made it. The
-sample's own come first, so a long list of others leaves none of them out.
+all of them; where it does not, each row says who made it, or that the records
+do not settle it. The sample's own come first, so a long list of others leaves
+none of them out.
 
 A request is said to be the sample's only where a record of that request says
 so. That the sample's process tree reached the address it went to is said as
@@ -62,6 +63,8 @@ UNLISTED = {
 }
 UNPLACED = {"unplaced": UnplacedTraffic(processes=["procid 46"], views=[""])}
 ADDRESS = "203.0.113.7"
+# One the publish rule asks about: the range of the other is reserved for documentation.
+PUBLIC_ADDRESS = "45.77.10.30"
 # A row of a sandbox's network view, by the process it names.
 BY_THE_SAMPLE = {TRAFFIC_PROCESS_KEY: "86", SAMPLE_TREE_KEY: True}
 BY_THE_UPDATER = {
@@ -97,12 +100,16 @@ def _report(network: NetworkIOCs) -> MalwareReport:
 
 
 def _recorded(
-    requests: list[dict[str, Any]], flows: list[dict[str, Any]], **marks: Any
+    requests: list[dict[str, Any]],
+    flows: list[dict[str, Any]],
+    *,
+    address: str = ADDRESS,
+    **marks: Any,
 ) -> MalwareReport:
     """The report of a run whose sandbox recorded these requests and flows to the address."""
     view = {
-        "http": [{"host": ADDRESS, "method": "GET", "port": 80, **row} for row in requests],
-        "tcp": [{"dst": ADDRESS, **row} for row in flows],
+        "http": [{"host": address, "method": "GET", "port": 80, **row} for row in requests],
+        "tcp": [{"dst": address, **row} for row in flows],
         **marks,
     }
     entry = build_entry(
@@ -397,6 +404,36 @@ class TestTheProcessesOfAnotherLineage:
 
         assert answer.startswith("no: ")
         assert rows[2][-1] in answer
+
+    @pytest.mark.parametrize(
+        ("facts", "said"),
+        [
+            (
+                BY_A_HOST_NOT_SETTLED,
+                "whose attribution is not established (wscript.exe (procid 86))",
+            ),
+            (BY_A_NUMBER_ALONE, "did not place the process a flow to it names by id"),
+        ],
+        ids=["a-script-host-naming-the-launcher", "a-number-alone"],
+    )
+    def test_the_indicator_s_answer_settles_no_more_than_the_table(
+        self, facts: dict[str, Any], said: str
+    ) -> None:
+        report = _recorded(
+            [{"uri": "/a", **facts}], [{"dport": 80, **facts}], address=PUBLIC_ADDRESS
+        )
+        (request,) = report.network.urls
+        line, rows, _after = _table(ANALYST, report)
+
+        assert line == _said(ANALYST, "whose attribution is not established")
+        assert "Made by" not in rows[0]
+        for kind, value in (("url", request.url), ("ip", PUBLIC_ADDRESS)):
+            answer = publish_answer(
+                kind, value, "sandbox", None, **sandbox_row_kwargs(report, kind, value)
+            )
+            assert answer.startswith("no: ")
+            assert said in answer
+            assert "outside the sample's process tree" not in answer
 
     @pytest.mark.parametrize(
         "name",
