@@ -343,6 +343,16 @@ def test_every_release_job_waits_for_the_gate() -> None:
     assert [name for name, job in jobs.items() if "if" in job] == []
 
 
+def test_a_version_tag_is_pushed_only_once_the_package_and_every_image_are_built() -> None:
+    """A pushed version tag uses the number up: what can still fail before it, runs before it."""
+    jobs = _release_jobs()
+    tagging = [
+        name for name, job in jobs.items() if any("imagetools create" in run for run in _runs(job))
+    ]
+    assert tagging == ["manifests"]
+    assert sorted(_needs(jobs["manifests"])) == ["images", "python"]
+
+
 def test_the_gate_reads_the_whole_history_and_can_write_nothing() -> None:
     job = _release_jobs()["gate"]
     checkout = job["steps"][0]

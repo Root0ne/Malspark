@@ -331,9 +331,11 @@ jobs:
           # would have others.
           retention-days: 7
 
+  # The version's tags come after everything that can still fail without them:
+  # a pushed one uses the number up, so the package is built and signed first.
   manifests:
     name: Image manifest (${{ matrix.name }})
-    needs: images
+    needs: [python, images]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
