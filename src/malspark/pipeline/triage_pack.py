@@ -198,6 +198,7 @@ from malspark.pipeline.sandbox_status import (
     sandbox_status,
 )
 from malspark.providers import sandbox_tools
+from malspark.providers.command_kinds import command_kinds
 from malspark.schemas.answer_completeness import cut_note
 from malspark.schemas.evidence import (
     ENTRY_ID_AFTER_ESCAPE_RE,
@@ -4373,6 +4374,7 @@ def pack_block(
     later_chars: int | None = None,
     *,
     normalised_by: Sequence[str] | None | _Unstated = UNSTATED,
+    searches: Sequence[LedgerEntry] = (),
 ) -> str:
     """The heading and the rendered pack, or ``""`` when there is no pack.
 
@@ -4381,12 +4383,17 @@ def pack_block(
     reader of its sandbox report: with it, the capture line says what the
     pack's network view says of each conversation's address
     (:func:`_addresses_read`); a pack rendered with no reader stated says
-    nothing of them.
+    nothing of them. ``searches`` are the searches of the sandbox's processes
+    the processes line names (:func:`process_searches`).
     """
     if not entries and not unread_rows_sentence(entries):
         return ""
-    with _addresses_read(entries, normalised_by):
-        return f"{PACK_HEADING}\n{render_pack(entries, max_chars, later_chars)}"
+    token = _PROCESS_SEARCHES.set(searches)
+    try:
+        with _addresses_read(entries, normalised_by):
+            return f"{PACK_HEADING}\n{render_pack(entries, max_chars, later_chars)}"
+    finally:
+        _PROCESS_SEARCHES.reset(token)
 
 
 # What the pack's network view says of each address, while a pack rendered
@@ -4540,8 +4547,12 @@ def _short(text: str | None, limit: int | None = None) -> str:
     return flat if limit is None or len(flat) <= limit else flat[: max(1, limit - 1)] + "…"
 
 
-def _names(values: Any, head: int | None = None) -> str:
-    """The names, all of them, or the first ``head`` (the pack's detail) and how many more."""
+def _names(values: Any, head: int | None = None, what: str = "listed") -> str:
+    """The names, all of them, or how many of how many are listed and the first ``head``.
+
+    The count stands before the names (:func:`_part_of`), ``what`` its noun;
+    ``head`` is the pack's detail unless given.
+    """
     items = [str(v) for v in (values or []) if str(v).strip()]
     if not items:
         return ""
@@ -4549,7 +4560,18 @@ def _names(values: Any, head: int | None = None) -> str:
         head = _detail().list_head
     if head is None or len(items) <= head:
         return ", ".join(items)
-    return f"{', '.join(items[:head])} (+{len(items) - head} more)"
+    if head <= 0:
+        return f"0 of {_n(len(items))} {what}"
+    return _part_of(head, len(items), what) + ", ".join(items[:head])
+
+
+def _part_of(shown: int, total: int, what: str = "places") -> str:
+    """``2 of 7 places: ``, before a list that is not whole; ``""`` before a whole one.
+
+    A count of what is left out stands at the head of its own list: behind
+    the last item it reads as the next list's.
+    """
+    return f"{_n(shown)} of {_n(total)} {what}: " if shown < total else ""
 
 
 def _cut(raw: str, width: int | None, *, path: bool = False) -> str:
@@ -4876,9 +4898,8 @@ def _macho(data: dict[str, Any]) -> str:
     shown = slices if head is None else slices[:head]
     text = f"{'fat' if data.get('fat') else 'thin'}, {len(slices)} slices"
     if shown:
-        text += ": " + " | ".join(_macho_slice(row) for row in shown)
-        if len(shown) < len(slices):
-            text += f" (+{len(slices) - len(shown)} more)"
+        text += f": {_part_of(len(shown), len(slices), 'listed')}"
+        text += " | ".join(_macho_slice(row) for row in shown)
     if "entitlements_present" in data:
         text += f"; entitlements {'present' if data['entitlements_present'] else 'absent'}"
     return text
@@ -5049,7 +5070,9 @@ def _capa(data: dict[str, Any]) -> str:
     head = _detail().list_head
     shown = rows if head is None else rows[:head]
     items = [item for item in (_capa_item(r) for r in shown) if item.strip()]
-    text += f" ({', '.join(items)}{_rules_left_out(rows[len(shown) :])})"
+    text += _rules_left_out(rows[len(shown) :])
+    if items:
+        text += f" ({', '.join(items)})"
     if any(r.get("addresses") for r in rows):
         text += "; each rule @ the offsets from the image base where it matched"
     if any(technique_ids_in(r.get("attck")) for r in rows):
@@ -5077,14 +5100,13 @@ def _over_functions(data: dict[str, Any]) -> str:
 
 
 def _rules_left_out(rows: list[dict[str, Any]]) -> str:
-    """`` (+3 more rules, with T1027, T1140)``: the rules with no room, and the ids they assert."""
+    """``, 3 of them not listed (they assert T1027, T1140)``: the rules left out."""
     if not rows:
         return ""
     ids = technique_ids_in([i for row in rows for i in technique_ids_in(row.get("attck"))])
-    if not ids:
-        return f" (+{len(rows)} more)"
-    noun = "rule" if len(rows) == 1 else "rules"
-    return f" (+{len(rows)} more {noun}, with {_names(ids)})"
+    return f", {_n(len(rows))} of them not listed" + (
+        f" (they assert {_names(ids, what='ids')})" if ids else ""
+    )
 
 
 def _capa_item(row: dict[str, Any]) -> str:
@@ -5100,8 +5122,7 @@ def _capa_item(row: dict[str, Any]) -> str:
     shown = addresses if head is None or len(addresses) <= head else addresses[:head]
     if not shown:
         return f"{rule} @ {len(addresses)} places"
-    more = f" (+{len(addresses) - len(shown)} more)" if len(shown) < len(addresses) else ""
-    return f"{rule} @ {' '.join(shown)}{more}"
+    return f"{rule} @ {_part_of(len(shown), len(addresses))}{' '.join(shown)}"
 
 
 # Said beside a count read from the job's own detonation alone, in a pack that
@@ -5242,8 +5263,104 @@ def _where_given(
     return line
 
 
+# How many different command lines the processes line shows of one image, and
+# how much of each.
+COMMAND_LINES_SHOWN = 6
+COMMAND_LINE_CHARS = 300
+
+# The searches of the sandbox's processes a pack written for the report's
+# writers names (:func:`process_searches`), who open no entry themselves; none
+# outside. An agent's copy names none: it would change with every search.
+_PROCESS_SEARCHES: ContextVar[Sequence[LedgerEntry]] = ContextVar(
+    "pack_process_searches", default=()
+)
+_SEARCHES_NAMED = 30
+
+
+def process_searches(rows: Any) -> list[LedgerEntry]:
+    """The run's answers of the item reader asked for processes by a text or a process id."""
+    out: list[LedgerEntry] = []
+    for row in rows or []:
+        try:
+            entry = row if isinstance(row, LedgerEntry) else LedgerEntry.model_validate(row)
+        except Exception:  # noqa: BLE001 — :func:`pack_entries` counts and says an unreadable row
+            continue
+        if not entry.ok or kind_of(entry) != "sandbox_items" or not isinstance(entry.args, dict):
+            continue
+        asked = entry.args
+        if str(asked.get("section") or "").strip().lower() == "processes" and (
+            asked.get("contains") or asked.get("pid")
+        ):
+            out.append(entry)
+    return out
+
+
+def _searches_said() -> str:
+    """The searches of the detonation the line is of: each entry, what it asked and found."""
+    from malspark.analysis.detonation_reads import later_detonation_name
+
+    current = _CURRENT.get()
+    of = later_detonation_name(current) if current is not None else ""
+    said = []
+    for entry in _PROCESS_SEARCHES.get():
+        if later_detonation_name(entry) != of:
+            continue
+        asked = entry.args or {}
+        what = (
+            _quoted(_cut(str(asked["contains"]), 80))
+            if asked.get("contains")
+            else f"process id {_sample_text(asked.get('pid'), 20)}"
+        )
+        found = entry.structured.get("matched") if isinstance(entry.structured, dict) else None
+        rows = f", {_n(found)} row{'' if found == 1 else 's'}" if isinstance(found, int) else ""
+        said.append(f"[{entry.id}] ({what}{rows})")
+    if not said:
+        return ""
+    return f"; searches of these processes stand in {_names(said, _SEARCHES_NAMED, 'entries')}"
+
+
+def _command_line(line: str) -> str:
+    """A process's command line, quoted, at most :data:`COMMAND_LINE_CHARS` of it."""
+    detail = _detail().text_head
+    width = COMMAND_LINE_CHARS if detail is None else min(detail, COMMAND_LINE_CHARS)
+    return f'"{_sample_text(line, width, quoted=True)}"'
+
+
+def _image_commands(image: str, rows: list[dict[str, Any]], entry: str) -> str:
+    """One image: how many processes ran it and its first different command lines.
+
+    The first line of each kind (``command_kinds``) comes before a second line
+    of any, so a command repeated over many names hides no other. Where more
+    stand in the entry, the head says how many of how many are shown.
+    """
+    lines = [str(row.get("command_line") or "").strip() for row in rows]
+    first = {line: at for at, line in reversed(list(enumerate(lines))) if line}
+    distinct = sorted(first, key=first.__getitem__)
+    kinds = [kind.example for kind in command_kinds((first[line], line) for line in distinct)]
+    head = _detail().list_head
+    most = COMMAND_LINES_SHOWN if head is None else min(head, COMMAND_LINES_SHOWN)
+    picked = list(dict.fromkeys([*kinds, *distinct]))[:most]
+    text = f"{image} ×{_n(len(rows))}"
+    if not distinct:
+        return text
+    if len(picked) < len(distinct):
+        where = f" in {entry}" if entry else ""
+        text += (
+            f" ({len(picked)} of {_n(len(distinct))} distinct command lines, "
+            f"{_n(len(distinct) - len(picked))} more{where})"
+        )
+    shown = sorted(picked, key=first.__getitem__)
+    return f"{text}: {', '.join(_command_line(line) for line in shown)}" if shown else text
+
+
 def _sandbox_processes(data: dict[str, Any]) -> str:
+    """The processes: each image with its count and command lines, the sample's tree first.
+
+    The names alone where the sandbox recorded no command line.
+    """
     rows = [r for r in (data.get("processes") or []) if isinstance(r, dict)]
+    if any(str(r.get("command_line") or "").strip() for r in rows):
+        return _processes_by_image(data, rows)
     # A process's image name is the sample's to choose; the words beside a
     # row the view marks as where the sandbox started the submitted file from
     # are the platform's (``sandbox_report.staged_words``).
@@ -5254,6 +5371,42 @@ def _sandbox_processes(data: dict[str, Any]) -> str:
     ]
     text = f"{data.get('total', len(rows))} processes"
     return f"{text} ({_names(names)})" if names else text
+
+
+def _processes_by_image(data: dict[str, Any], rows: list[dict[str, Any]]) -> str:
+    groups: dict[bool | None, dict[tuple[str, str], list[dict[str, Any]]]] = {}
+    for row in rows:
+        side = row.get(SAMPLE_TREE_KEY)
+        side = side if isinstance(side, bool) else None
+        image = (str(row.get("name") or ""), staged_words(row))
+        groups.setdefault(side, {}).setdefault(image, []).append(row)
+    current = _CURRENT.get()
+    entry = f"[{current.id}]" if current is not None else ""
+    total = sum(map(len, groups.values()))
+    head = _detail().list_head
+    left = total if head is None else min(head, total)
+    text = f"{_n(data.get('total', len(rows)))} processes"
+    if left < total:
+        text += f", {_part_of(left, total, 'images listed').removesuffix(': ')}"
+    for side, whose in (
+        (True, "in the sample's process tree"),
+        (False, "outside the sample's process tree"),
+        (None, "not placed by the report"),
+    ):
+        images = groups.get(side)
+        if not images or left <= 0:
+            continue
+        said = [
+            _image_commands(
+                _sample(name, path=True) + (f" ({words})" if words else ""), held, entry
+            )
+            for (name, words), held in list(images.items())[:left]
+        ]
+        left -= len(said)
+        # A report that places no process says nothing of the tree.
+        text += f"; {whose}: " if len(groups) > 1 or side is not None else ": "
+        text += " | ".join(said)
+    return text + _searches_said()
 
 
 def _sandbox_network(data: dict[str, Any]) -> str:
@@ -5355,20 +5508,30 @@ LAUNCHER_S_SIGNATURE = "a signature of the platform's launcher, not in the count
 def _signature_indicators(
     name: str, held: list[dict[str, Any]], left_out: Any, launcher: bool = False
 ) -> str:
-    """A signature's indicators as its entry holds them, with what the entry left out.
+    """A signature's indicators as its entry holds them, how many of the report's before them.
 
+    An indicator the report repeats is counted as often as the report states it.
     ``launcher``: the entry's rows, and so the line's count, hold no such
     signature, and it is the generated launcher's.
     """
     head = _detail().list_head
     shown = held if head is None else held[:head]
-    whose = f" ({LAUNCHER_S_SIGNATURE})" if launcher else ""
-    text = f"{_sample(name)}{whose}: " + " | ".join(_indicator(i) for i in shown)
+    in_entry = _times_stated(held)
+    beyond = left_out if isinstance(left_out, int) and not isinstance(left_out, bool) else 0
+    counted = f"{_n(_times_stated(shown))} of {_n(in_entry + max(0, beyond))} listed"
     if len(shown) < len(held):
-        text += f" (+{len(held) - len(shown)} more held by this entry)"
-    if isinstance(left_out, int) and not isinstance(left_out, bool) and left_out > 0:
-        text += f" (+{left_out} more the report states, beyond this entry)"
-    return text
+        counted += f", {_n(in_entry)} in this entry"
+    if launcher:
+        counted += f"; {LAUNCHER_S_SIGNATURE}"
+    return f"{_sample(name)} ({counted}): " + " | ".join(_indicator(i) for i in shown)
+
+
+def _times_stated(indicators: list[dict[str, Any]]) -> int:
+    """How many indicators of the report the entry's rows stand for, each repeat counted."""
+    return sum(
+        times if isinstance(times := item.get("times"), int) and times > 1 else 1
+        for item in indicators
+    )
 
 
 def _indicator_groups(data: dict[str, Any]) -> list[str]:
@@ -5921,9 +6084,7 @@ def _hash_item(row: dict[str, Any]) -> str:
     places = [p for p in row.get("occurrences") or [] if isinstance(p, dict)]
     head = _detail().list_head
     shown = places if head is None else places[:head]
-    where = " ".join(_hash_place(p) for p in shown)
-    if len(shown) < len(places):
-        where += f" (+{len(places) - len(shown)} more places)"
+    where = _part_of(len(shown), len(places)) + " ".join(_hash_place(p) for p in shown)
     return f"{row.get('value')} = {readings}" + (f" @ {where}" if where else "")
 
 
@@ -6136,9 +6297,8 @@ def _blob_item(row: dict[str, Any]) -> str:
     places = [p for p in row.get("references") or [] if isinstance(p, dict)]
     head = _detail().list_head
     shown = places if head is None else places[:head]
-    refs = " ".join(f"{p.get('at')}{_around(p)}{_passed_to(p)}" for p in shown)
-    if len(shown) < len(places):
-        refs += f" (+{len(places) - len(shown)} more)"
+    refs = _part_of(len(shown), len(places))
+    refs += " ".join(f"{p.get('at')}{_around(p)}{_passed_to(p)}" for p in shown)
     where = row.get("rva") or f"file {row.get('offset')}"
     item = f"{text}@{where} [{scheme}]"
     if refs:
@@ -6280,9 +6440,7 @@ def _behaviour_item(
     items = [str(i) for i in row.get("items") or []]
     head = _detail().list_head
     shown = items if head is None else items[:head]
-    cited = ", ".join(shown) + (
-        f" +{len(items) - len(shown)} more" if len(shown) < len(items) else ""
-    )
+    cited = _part_of(len(shown), len(items), "items") + ", ".join(shown)
     said = f"{row.get('kind')} {_quoted(str(row.get('value') or ''))}"
     attribution = behaviour_code.attribution_words(row)
     if attribution and not with_words:
@@ -6299,9 +6457,8 @@ def _behaviour_item(
     if not held:
         return f"{said} {only}"
     places = held if head is None else held[:head]
-    words = " and ".join(_behaviour_holding(h, functions) for h in places)
-    if len(places) < len(held):
-        words += f" (+{len(held) - len(places)} more places)"
+    words = _part_of(len(places), len(held))
+    words += " and ".join(_behaviour_holding(h, functions) for h in places)
     return f"{said} held at {words}"
 
 
@@ -6603,10 +6760,7 @@ def _place(place: dict[str, Any]) -> str:
 def _places(places: list[dict[str, Any]]) -> str:
     head = _detail().list_head
     shown = places if head is None else places[:head]
-    said = " ".join(_place(p) for p in shown)
-    if len(shown) < len(places):
-        said += f" (+{len(places) - len(shown)} more places)"
-    return said
+    return _part_of(len(shown), len(places)) + " ".join(_place(p) for p in shown)
 
 
 def _constant_item(row: dict[str, Any]) -> str:
@@ -6680,9 +6834,7 @@ def _anti_analysis_item(group: tuple[tuple[str, str], list[dict[str, Any]]]) -> 
     ]
     head = _detail().list_head
     shown = places if head is None else places[:head]
-    said = " ".join(shown)
-    if len(shown) < len(places):
-        said += f" (+{len(places) - len(shown)} more places)"
+    said = _part_of(len(shown), len(places)) + " ".join(shown)
     rules = list(dict.fromkeys(str(c.get("rule")) for row in rows for c in _rule_marks(row)))
     agrees = f" (agrees with {_rules_named()}: {', '.join(rules)})" if rules else ""
     return f"{category}: {what} @ {said}{agrees}"
@@ -7085,8 +7237,8 @@ def _detection_labels(labels: list[str]) -> str:
     ranked = sorted(counts, key=lambda label: -counts[label])
     detail = _detail()
     shown = ranked if detail.labels_shown is None else ranked[: detail.labels_shown]
-    bound = f", {len(shown)} shown" if len(ranked) > len(shown) else ""
-    text = (
+    bound = f", {len(shown)} of {len(ranked)} listed" if len(ranked) > len(shown) else ""
+    return (
         f"{len(labels)} detection labels, {len(ranked)} distinct "
         f"(engines per label, most first{bound}): "
         + ", ".join(
@@ -7094,9 +7246,6 @@ def _detection_labels(labels: list[str]) -> str:
             for label in shown
         )
     )
-    if len(ranked) > len(shown):
-        text += f" (+{len(ranked) - len(shown)} more distinct labels)"
-    return text
 
 
 def _pack_kind(tool: str) -> str:

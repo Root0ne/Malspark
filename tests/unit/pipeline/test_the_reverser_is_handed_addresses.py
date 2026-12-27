@@ -144,7 +144,7 @@ class TestThePackEveryAgentReads:
             line = _capa(capa)
         finally:
             _RULE_ADDRESSES.reset(token)
-        assert "parse PE header @ 0x1a20 0x2b40 (+1 more)" in line
+        assert "parse PE header @ 2 of 3 places: 0x1a20 0x2b40" in line
 
     def test_with_no_room_a_rule_says_how_many_places_it_matched(self) -> None:
         from malspark.pipeline.triage_pack import _RULE_ADDRESSES, _capa

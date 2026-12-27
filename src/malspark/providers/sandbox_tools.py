@@ -38,6 +38,7 @@ from malspark.analysis.sandbox_sections import ITEMS_TOOL
 from malspark.core.logger import logger
 from malspark.pipeline.sandbox_status import NOT_RUN, sandbox_status
 from malspark.providers.call_arguments import pick_argument
+from malspark.providers.command_kinds import FEW_VALUES, CommandKind, command_kinds
 from malspark.providers.detonation import selected
 from malspark.schemas.sandbox_document import (
     CALLS_NOT_COUNTED_KEY,
@@ -420,6 +421,7 @@ def sandbox_processes(
     limit: int = 0,
     *,
     normalised_by: Sequence[str] | None = None,
+    room: int | None = None,
 ) -> dict[str, Any]:
     """The process tree: pid, parent, name and command line, one row each.
 
@@ -427,6 +429,11 @@ def sandbox_processes(
     is, and a process tree is the thing an analyst reads first — they are two
     different questions and answering both at once makes the cheap one
     expensive.
+
+    An answer that does not show every row says first what the whole list holds:
+    the kinds of command line in the sample's tree (:func:`_command_kinds`). So
+    that it can say which of them it shows, it ends its page itself where the
+    rows pass ``room`` characters, the most the caller's copy holds whole.
     """
     if report is None or _no_sandbox_ran(report):
         return _no_report(report)
@@ -451,6 +458,18 @@ def sandbox_processes(
     marked = started_positions(report, normalised_by)
     staged = {id(row) for position, row in enumerate(built) if position in marked}
     page, meta = _page(built, offset, limit)
+    held: dict[str, Any] = {}
+    fits = room is None or _size(page) + _VIEW_WORDS_CHARS <= room
+    if meta or not fits:
+        chars = COMMAND_KINDS_CHARS if room is None else min(COMMAND_KINDS_CHARS, room // 4)
+        kinds = _tree_command_kinds(built)
+        if kinds and room is not None:
+            fitting = _rows_within(page, room - chars - _VIEW_WORDS_CHARS)
+            if fitting < len(page):
+                page, meta = _page(built, offset, fitting)
+        if kinds:
+            start = max(0, _count(offset))
+            held = _command_kinds(kinds, built, range(start, start + len(page)), chars)
     rows: list[dict[str, Any]] = []
     for row in page:
         if row is None:
@@ -461,6 +480,7 @@ def sandbox_processes(
             row[STAGED_KEY] = True
         rows.append(row)
     answer: dict[str, Any] = {
+        **held,
         "processes": rows,
         "total": len(processes),
         **meta,
@@ -470,6 +490,111 @@ def sandbox_processes(
     if count:
         answer = {STAGED_NOTE_KEY: staged_note(count), **answer}
     return answer
+
+
+# What a process page says before its rows of the whole list's command lines:
+# at most this many characters of them, and at most a quarter of the answer.
+COMMAND_KINDS_CHARS = 8_000
+# A longer command line is cut in the list of kinds, and its row holds it whole.
+COMMAND_EXAMPLE_CHARS = 1_000
+# The programs named among the kinds left out for room.
+_PROGRAMS_LEFT_OUT = 12
+# The room kept for the view's own words beside its rows: the counts, the
+# notes and what a later detonation's answer says of itself.
+_VIEW_WORDS_CHARS = 2_000
+
+COMMAND_KINDS_KEY = "command_line_kinds"
+COMMAND_KINDS_NOTE = (
+    "every kind of command line in the whole process list{whose}, not in this page alone. Lines "
+    "that differ only in a number, or in a name or path at a place where more than {few} "
+    "different ones stand, are one kind, shown by its first line; different_lines counts them. "
+    "rows: how many processes ran it; first_row: the offset of the first; rows_on_this_page: 0 "
+    "where this answer shows none of them"
+)
+_KINDS_OF_THE_TREE = " of the sample's process tree"
+_KINDS_NOT_ALL_PLACED = (
+    " but the rows outside the sample's process tree (rows the report does not place are counted)"
+)
+COMMAND_KINDS_LEFT_OUT = (
+    "not listed for want of room, the programs with the most rows first; offset and limit "
+    "list every row"
+)
+
+
+def _tree_command_kinds(built: Sequence[dict[str, Any] | None]) -> list[CommandKind]:
+    """The kinds of command line of the rows not stated outside the sample's process tree."""
+    return command_kinds(
+        (at, line)
+        for at, row in enumerate(built)
+        if row is not None
+        and row.get(SAMPLE_TREE_KEY) is not False
+        and isinstance(line := row["command_line"], str)
+    )
+
+
+def _rows_within(page: Sequence[Any], room: int) -> int:
+    """How many of ``page``'s first rows stay within ``room`` characters, one at least."""
+    for at, row in enumerate(page):
+        room -= _size(row)
+        if room < 0:
+            return max(1, at)
+    return len(page)
+
+
+def _command_kinds(
+    kinds: Sequence[CommandKind],
+    built: Sequence[dict[str, Any] | None],
+    page: range,
+    room: int,
+) -> dict[str, Any]:
+    """What the process list holds, as its kinds of command line, within ``room`` characters.
+
+    Where not every kind fits, those of the programs with the fewest rows are
+    listed first: what ran once is what a page of repeats hides. The rest are
+    counted, with their programs.
+    """
+    ran: Counter[str] = Counter()
+    for kind in kinds:
+        ran[kind.program] += len(kind.rows)
+    listed: list[tuple[CommandKind, dict[str, Any]]] = []
+    left_out: list[CommandKind] = []
+    for kind in sorted(kinds, key=lambda kind: (ran[kind.program], kind.rows[0])):
+        item: dict[str, Any] = {
+            "example": marked_cut(kind.example, COMMAND_EXAMPLE_CHARS),
+            "rows": len(kind.rows),
+            "different_lines": kind.lines,
+            "first_row": kind.rows[0],
+            "rows_on_this_page": sum(at in page for at in kind.rows),
+        }
+        cost = _size(item)
+        if cost > room:
+            left_out.append(kind)
+            continue
+        room -= cost
+        listed.append((kind, item))
+    listed.sort(key=lambda one: one[0].rows[0])
+    unplaced = any(row is not None and SAMPLE_TREE_KEY not in row for row in built)
+    whose = _KINDS_NOT_ALL_PLACED if unplaced else _KINDS_OF_THE_TREE
+    said: dict[str, Any] = {
+        "note": COMMAND_KINDS_NOTE.format(whose=whose, few=FEW_VALUES),
+        "kinds": [item for _kind, item in listed],
+    }
+    if left_out:
+        programs: Counter[str] = Counter()
+        for kind in left_out:
+            programs[marked_cut(kind.program, 80)] += 1
+        said["kinds_left_out"] = {
+            "count": len(left_out),
+            "note": COMMAND_KINDS_LEFT_OUT,
+            # A program's name is the sample's text: a value here, never a key.
+            "programs": [
+                {"program": name, "kinds": count}
+                for name, count in programs.most_common(_PROGRAMS_LEFT_OUT)
+            ],
+        }
+        if len(programs) > _PROGRAMS_LEFT_OUT:
+            said["kinds_left_out"]["programs_not_named"] = len(programs) - _PROGRAMS_LEFT_OUT
+    return {COMMAND_KINDS_KEY: said}
 
 
 def started_positions(
@@ -2533,12 +2658,15 @@ def sandbox_tools(container: Any, agent: str | None = None) -> list[BaseTool]:
 
         A row marked ``staged_by_sandbox`` is where the sandbox started the submitted file from.
         ``sample_process_tree``: true in the sample's process tree, false
-        outside it, left out where the report does not say.
+        outside it, left out where the report does not say. An answer that
+        does not show every row lists first, in ``command_line_kinds``, the
+        kinds of command line in the whole list, those of rows it does not
+        show among them.
 
         ``offset`` and ``limit`` ask for one page (0 = every row); a page that
         stops short names the next offset.
         """
-        return _views("sandbox_processes", detonation, offset, limit)
+        return _views("sandbox_processes", detonation, offset, limit, room=_answer_room(sizer))
 
     def _network(offset: int = 0, limit: int = 0, detonation: str = "") -> dict[str, Any]:
         """List the DNS lookups, hosts, HTTP requests and endpoints observed.

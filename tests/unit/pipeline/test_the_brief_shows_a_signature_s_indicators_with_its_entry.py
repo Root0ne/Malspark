@@ -5,8 +5,9 @@ signature's indicators as the entry holds them: which process did what to
 which. The pack is rendered and fitted exactly as it would be without them,
 and the indicators take only the room it leaves, each signature's whole or
 not at all; the signatures whose indicators are not shown are counted, with
-the entry that holds them. Where the entry itself left indicators out, the
-line says how many more the report states. The item reader's signature items
+the entry that holds them. Each signature's head says how many of the
+indicators the report states are listed, and nothing about it stands behind
+them, where it would read as the next signature's. The item reader's signature items
 carry the same indicators, are found by what they say, and a claim citing an
 item is checked against them.
 
@@ -19,11 +20,20 @@ from __future__ import annotations
 
 import copy
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from malspark.analysis.sandbox_sections import ItemCitations, ItemIndex, Sections, section_index
-from malspark.pipeline.triage_pack import PIPELINE, pack_block, pack_entries, pack_row_heads
+from malspark.pipeline.triage_pack import (
+    _DETAIL,
+    LAUNCHER_S_SIGNATURE,
+    PIPELINE,
+    _signature_indicators,
+    pack_block,
+    pack_entries,
+    pack_row_heads,
+)
 from malspark.providers import sandbox_tools
 from malspark.providers.sandbox.readers import required_reader
 from malspark.schemas.evidence import LedgerEntry
@@ -79,7 +89,8 @@ class TestThePackLine:
         line = _signatures_line(pack_block(pack_entries(_rows(_document())), 0))
         assert line.startswith("[ev_0002] sandbox signatures: 5 signatures (")
         assert (
-            f"{WPM}: powershell.exe (process 84, pid 1756, in the sample's process tree) "
+            f"{WPM} (1 of 1 listed): "
+            "powershell.exe (process 84, pid 1756, in the sample's process tree) "
             "-> cmd.exe (process 86, pid 3444, in the sample's process tree): "
             "PID 1756 wrote to memory of 3444 [behavioral1]"
         ) in line
@@ -106,7 +117,9 @@ class TestThePackLine:
             )
 
     def test_a_signature_whose_indicators_do_not_fit_is_counted_with_its_entry(self) -> None:
-        line = _signatures_line(pack_block(pack_entries(_rows(_document())), 600))
+        # Room for every line whole and for the count, and for no indicator.
+        bare = pack_block(pack_entries(_rows(_document(), bare=True)), 0).split("\n", 1)[1]
+        line = _signatures_line(pack_block(pack_entries(_rows(_document())), len(bare) + 80))
         assert "; the indicators of 5 signatures are held by this entry, not shown here" in line
 
     def test_what_the_entry_left_out_the_line_counts(self) -> None:
@@ -116,7 +129,30 @@ class TestThePackLine:
         rows = _rows(_document(task))
         (rest,) = rows[1]["structured"]["indicators_left_out"]
         line = _signatures_line(pack_block(pack_entries(rows), 0))
-        assert f"(+{rest['left_out']} more the report states, beyond this entry)" in line
+        listed = 300 - rest["left_out"]
+        assert 0 < listed < 300
+        assert f"{WPM} ({listed} of 300 listed): " in line
+        assert " more" not in line
+
+    def test_a_signature_all_of_whose_indicators_are_listed_says_so_with_its_repeats(self) -> None:
+        rows = _rows(_document())
+        line = _signatures_line(pack_block(pack_entries(rows), 0))
+        for name, stated in rows[1]["structured"]["indicators_stated"].items():
+            assert f"{name} ({stated} of {stated} listed): " in line
+
+    def test_a_shorter_line_says_what_it_lists_and_what_the_entry_holds(self) -> None:
+        held = [{"description": f"d{at}"} for at in range(5)]
+        held[0]["times"] = 3
+        token = _DETAIL.set(replace(_DETAIL.get(), list_head=2))
+        try:
+            text = _signature_indicators("name", held, 43)
+            launcher = _signature_indicators("name", held, None, launcher=True)
+        finally:
+            _DETAIL.reset(token)
+        assert text == "name (4 of 50 listed, 7 in this entry): d0 (x3) | d1"
+        assert launcher == (
+            f"name (4 of 7 listed, 7 in this entry; {LAUNCHER_S_SIGNATURE}): d0 (x3) | d1"
+        )
 
     def test_a_row_s_head_shows_no_indicator(self) -> None:
         heads = pack_row_heads(_rows(_document()))
