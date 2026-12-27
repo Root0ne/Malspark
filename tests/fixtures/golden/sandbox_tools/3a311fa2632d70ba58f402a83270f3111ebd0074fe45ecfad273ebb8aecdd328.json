@@ -1044,6 +1044,11 @@
       "Local\\SM0:1980:168:WilStaging_02",
       "Global\\{E9A83CA4-C936-AE8E-E3DC-EACB7E71B7A1}"
     ],
+    "pids": {
+      "Global\\{E9A83CA4-C936-AE8E-E3DC-EACB7E71B7A1}": [
+        "480"
+      ]
+    },
     "total": 2
   },
   "sandbox_network": {
@@ -3524,7 +3529,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 22:43:28,028",
         "name": "3a311fa2632d70ba58f4.exe",
-        "pid": null,
+        "pid": 1980,
         "ppid": 2508,
         "sample_process_tree": true,
         "staged_by_sandbox": true
@@ -3534,7 +3539,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 22:43:36,103",
         "name": "wermgr.exe",
-        "pid": null,
+        "pid": 480,
         "ppid": 1980,
         "sample_process_tree": true
       }
@@ -3543,6 +3548,10 @@
     "total": 2
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "1980": 17,
+      "480": 166
+    },
     "registry": [
       {
         "key": "HKEY_CURRENT_USER",
@@ -4455,6 +4464,7 @@
         "value": null
       }
     ],
+    "rows_read_only": 182,
     "total": 182
   },
   "sandbox_services_and_tasks": {

@@ -3658,7 +3658,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 21:47:19,622",
         "name": "c3e21f7b2bfc3da5e77b.exe",
-        "pid": null,
+        "pid": 4116,
         "ppid": 2508,
         "sample_process_tree": true,
         "staged_by_sandbox": true
@@ -3668,7 +3668,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 21:47:25,090",
         "name": "WinHost32.exe",
-        "pid": null,
+        "pid": 1288,
         "ppid": 4116,
         "sample_process_tree": true
       },
@@ -3677,7 +3677,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 21:47:26,695",
         "name": "cmd.exe",
-        "pid": null,
+        "pid": 1072,
         "ppid": 4116,
         "sample_process_tree": true
       }
@@ -3686,6 +3686,11 @@
     "total": 3
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "1072": 22,
+      "1288": 27,
+      "4116": 15
+    },
     "registry": [
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes",
@@ -3750,6 +3755,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run\\WinHost32",
         "operation": "modify",
+        "pids": [
+          "4116"
+        ],
         "value": "C:\\Windows\\System32\\WinHost32.exe",
         "value_name": "WinHost32"
       },
@@ -3924,6 +3932,7 @@
         "value": null
       }
     ],
+    "rows_read_only": 46,
     "total": 47
   },
   "sandbox_services_and_tasks": {

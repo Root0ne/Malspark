@@ -1577,6 +1577,11 @@
     "mutexes": [
       "Global\\{be28fce4-4930-4ffe-96ed-0110cf99b889}"
     ],
+    "pids": {
+      "Global\\{be28fce4-4930-4ffe-96ed-0110cf99b889}": [
+        "5556"
+      ]
+    },
     "total": 1
   },
   "sandbox_network": {
@@ -4100,7 +4105,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 23:42:59,453",
         "name": "bdfc24d604f256170914.exe",
-        "pid": null,
+        "pid": 3952,
         "ppid": 2508,
         "sample_process_tree": true,
         "staged_by_sandbox": true
@@ -4110,7 +4115,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 23:43:52,362",
         "name": "services.exe",
-        "pid": null,
+        "pid": 628,
         "ppid": 488,
         "sample_process_tree": false
       },
@@ -4119,7 +4124,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 23:45:40,454",
         "name": "bdfc24d604f256170914.exe",
-        "pid": null,
+        "pid": 5556,
         "ppid": 3952,
         "sample_process_tree": true
       },
@@ -4128,7 +4133,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 23:45:57,924",
         "name": "schtasks.exe",
-        "pid": null,
+        "pid": 4824,
         "ppid": 5556,
         "sample_process_tree": true
       },
@@ -4137,7 +4142,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 23:46:01,525",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 956,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -4146,7 +4151,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 23:46:04,691",
         "name": "schtasks.exe",
-        "pid": null,
+        "pid": 6480,
         "ppid": 5556,
         "sample_process_tree": true
       }
@@ -4155,6 +4160,12 @@
     "total": 6
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "3952": 338,
+      "4824": 31,
+      "5556": 127,
+      "6480": 31
+    },
     "registry": [
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\.NETFramework\\Policy\\",
@@ -5939,6 +5950,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run\\SCSI Subsystem",
         "operation": "modify",
+        "pids": [
+          "5556"
+        ],
         "value": "C:\\Program Files (x86)\\SCSI Subsystem\\scsiss.exe",
         "value_name": "SCSI Subsystem"
       },
@@ -6063,6 +6077,7 @@
         "value": null
       }
     ],
+    "rows_read_only": 380,
     "total": 381
   },
   "sandbox_services_and_tasks": {

@@ -3846,7 +3846,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:07,485",
         "name": "2371d8edbb2a1245b01c.exe",
-        "pid": null,
+        "pid": 1740,
         "ppid": 2508,
         "sample_process_tree": true
       },
@@ -3855,7 +3855,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:14,143",
         "name": "2371d8edbb2a1245b01c.exe",
-        "pid": null,
+        "pid": 4820,
         "ppid": 1740,
         "sample_process_tree": true
       }
@@ -3863,6 +3863,10 @@
     "total": 2
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "1740": 3,
+      "4820": 603
+    },
     "registry": [
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows NT\\CurrentVersion\\GRE_Initialize",
@@ -4272,11 +4276,17 @@
       {
         "key": "HKEY_CURRENT_USER\\Software\\WinRAR",
         "operation": "create",
+        "pids": [
+          "4820"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\WinRAR\\HWID",
         "operation": "modify",
+        "pids": [
+          "4820"
+        ],
         "value": "{42D81810-DE71-4621-B19D-A902BCDE9CD2}",
         "value_name": "HWID"
       },
@@ -6123,6 +6133,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\5.0\\Cache\\Content\\CachePrefix",
         "operation": "modify",
+        "pids": [
+          "4820"
+        ],
         "value": null,
         "value_name": "CachePrefix"
       },
@@ -6144,6 +6157,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\5.0\\Cache\\Cookies\\CachePrefix",
         "operation": "modify",
+        "pids": [
+          "4820"
+        ],
         "value": "Cookie:",
         "value_name": "CachePrefix"
       },
@@ -6290,6 +6306,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\5.0\\Cache\\History\\CachePrefix",
         "operation": "modify",
+        "pids": [
+          "4820"
+        ],
         "value": "Visited:",
         "value_name": "CachePrefix"
       },
@@ -6924,6 +6943,7 @@
         "value": null
       }
     ],
+    "rows_read_only": 606,
     "total": 611
   },
   "sandbox_services_and_tasks": {

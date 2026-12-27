@@ -2796,7 +2796,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 22:30:07,436",
         "name": "dd426a8f168871393bec.exe",
-        "pid": null,
+        "pid": 2244,
         "ppid": 2508,
         "sample_process_tree": true,
         "staged_by_sandbox": true
@@ -2806,6 +2806,9 @@
     "total": 1
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "2244": 13
+    },
     "registry": [
       {
         "key": "HKEY_CURRENT_USER",
@@ -2873,6 +2876,7 @@
         "value": null
       }
     ],
+    "rows_read_only": 13,
     "total": 13
   },
   "sandbox_services_and_tasks": {

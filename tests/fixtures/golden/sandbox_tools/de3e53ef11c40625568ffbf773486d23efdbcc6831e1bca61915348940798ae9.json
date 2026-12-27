@@ -1544,6 +1544,14 @@
       "Local\\SM0:2092:168:WilStaging_02",
       "Global\\_MSIExecute"
     ],
+    "pids": {
+      "Global\\_MSIExecute": [
+        "2092"
+      ],
+      "Local\\SM0:988:64:WilError_03": [
+        "988"
+      ]
+    },
     "total": 6
   },
   "sandbox_network": {
@@ -3916,7 +3924,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:19,390",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 956,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -3925,7 +3933,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:30,770",
         "name": "wermgr.exe",
-        "pid": null,
+        "pid": 3564,
         "ppid": 956,
         "sample_process_tree": false
       },
@@ -3934,7 +3942,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 19:38:00,444",
         "name": "de3e53ef11c40625568f.exe",
-        "pid": null,
+        "pid": 988,
         "ppid": 2508,
         "sample_process_tree": true,
         "staged_by_sandbox": true
@@ -3944,7 +3952,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 19:38:16,822",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 816,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -3953,7 +3961,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 19:39:33,190",
         "name": "msiexec.exe",
-        "pid": null,
+        "pid": 2092,
         "ppid": 988,
         "sample_process_tree": true
       },
@@ -3962,7 +3970,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 19:40:29,538",
         "name": "WmiPrvSE.exe",
-        "pid": null,
+        "pid": 5636,
         "ppid": 816,
         "sample_process_tree": false
       },
@@ -3971,7 +3979,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 19:40:30,736",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 2964,
         "ppid": 628,
         "sample_process_tree": false
       }
@@ -3980,6 +3988,9 @@
     "total": 7
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "988": 698
+    },
     "registry": [
       {
         "key": "HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Control\\Lsa\\FipsAlgorithmPolicy",
@@ -7472,6 +7483,7 @@
         "value": null
       }
     ],
+    "rows_read_only": 698,
     "total": 698
   },
   "sandbox_services_and_tasks": {

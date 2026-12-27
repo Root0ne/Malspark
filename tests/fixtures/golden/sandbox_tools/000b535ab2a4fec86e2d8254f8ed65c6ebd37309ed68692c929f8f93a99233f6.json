@@ -2546,6 +2546,25 @@
       "Local\\SM0:3612:168:WilStaging_02",
       "Local\\SM0:3612:64:WilError_03"
     ],
+    "pids": {
+      "Global\\SyncRootManager": [
+        "3612",
+        "5156"
+      ],
+      "Local\\SM0:3612:64:WilError_03": [
+        "3612"
+      ],
+      "Local\\SM0:5156:64:WilError_03": [
+        "5156"
+      ],
+      "Local\\SM0:5492:64:WilError_03": [
+        "5492"
+      ],
+      "Synaptics2X": [
+        "3612",
+        "5492"
+      ]
+    },
     "total": 20
   },
   "sandbox_network": {
@@ -5221,7 +5240,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:52:41,683",
         "name": "._cache_000b535ab2a4fec86e2d.exe",
-        "pid": null,
+        "pid": 5156,
         "ppid": 3612,
         "sample_process_tree": true
       },
@@ -5230,7 +5249,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:52:42,882",
         "name": "Synaptics.exe",
-        "pid": null,
+        "pid": 5492,
         "ppid": 3612,
         "sample_process_tree": true
       },
@@ -5239,7 +5258,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:52:52,456",
         "name": "._cache_._cache_000b535ab2a4fec86e2d.exe",
-        "pid": null,
+        "pid": 6376,
         "ppid": 5156,
         "sample_process_tree": true
       },
@@ -5248,7 +5267,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:05,279",
         "name": "icsys.icn.exe",
-        "pid": null,
+        "pid": 7100,
         "ppid": 6376,
         "sample_process_tree": true
       },
@@ -5257,7 +5276,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:07,359",
         "name": "explorer.exe",
-        "pid": null,
+        "pid": 7744,
         "ppid": 7100,
         "sample_process_tree": true
       },
@@ -5266,7 +5285,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:08,400",
         "name": "spoolsv.exe",
-        "pid": null,
+        "pid": 3832,
         "ppid": 7744,
         "sample_process_tree": true
       },
@@ -5275,7 +5294,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:09,806",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 8596,
         "ppid": 3832,
         "sample_process_tree": true
       },
@@ -5284,7 +5303,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:11,525",
         "name": "spoolsv.exe",
-        "pid": null,
+        "pid": 9124,
         "ppid": 8596,
         "sample_process_tree": true
       },
@@ -5293,7 +5312,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:12,410",
         "name": "explorer.exe",
-        "pid": null,
+        "pid": 2508,
         "ppid": 2484,
         "sample_process_tree": false
       },
@@ -5302,7 +5321,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 18:52:08,267",
         "name": "000b535ab2a4fec86e2d.exe",
-        "pid": null,
+        "pid": 3612,
         "ppid": 2508,
         "sample_process_tree": true,
         "staged_by_sandbox": true
@@ -5312,7 +5331,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 18:52:14,275",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 816,
         "ppid": 628,
         "sample_process_tree": false
       }
@@ -5321,6 +5340,18 @@
     "total": 11
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "2508": 3519,
+      "3612": 2795,
+      "3832": 50,
+      "5156": 2746,
+      "5492": 767,
+      "6376": 56,
+      "7100": 51,
+      "7744": 48,
+      "8596": 70,
+      "9124": 49
+    },
     "registry": [
       {
         "key": "HKEY_CURRENT_USER",
@@ -6120,6 +6151,10 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\\ShowSuperHidden",
         "operation": "modify",
+        "pids": [
+          "7744",
+          "8596"
+        ],
         "value": "0",
         "value_name": "ShowSuperHidden"
       },
@@ -16331,6 +16366,10 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\SlowContextMenuEntries",
         "operation": "modify",
+        "pids": [
+          "3612",
+          "5156"
+        ],
         "value": "\\xfb\\x9ay\tg\\xad\\xd1\\x11\\xab\\xcd\\x00\\xc0O\\xc3\t6\\xe5\\x0e\\x00\\x00\\x10\\xd2\\xf4g\\xc2\\xbf\\xddJ\\x9a*\\xc9\\xb9\\xe1\\xf4,O\\xa7\\x06\\x00\\x00\\x01\\x14\\x02\\x00\\x00\\x00\\x00\\x00\\xc0\\x00\\x00\\x00\\x00\\x00\\x00Fb\\x0f\\x00\\x00/}\\x1d\\xaf\\xe8j\\xaaK\\xab\\xfas\\x82\\x01\\xf4\\x87\\x1c\\x8b\\x08\\x00\\x00]T\\xa9\\xa2\\xc2\\xa0\\xb4B\\x97\\x08\\xa0\\xb2\\xba\\xddw\\xc9O\\x12\\x00\\x00",
         "value_name": "SlowContextMenuEntries"
       },
@@ -18597,24 +18636,44 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\ZoneMap\\ProxyBypass",
         "operation": "modify",
+        "pids": [
+          "3612",
+          "5156",
+          "5492"
+        ],
         "value": "1",
         "value_name": "ProxyBypass"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\ZoneMap\\IntranetName",
         "operation": "modify",
+        "pids": [
+          "3612",
+          "5156",
+          "5492"
+        ],
         "value": "1",
         "value_name": "IntranetName"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\ZoneMap\\UNCAsIntranet",
         "operation": "modify",
+        "pids": [
+          "3612",
+          "5156",
+          "5492"
+        ],
         "value": "1",
         "value_name": "UNCAsIntranet"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\ZoneMap\\AutoDetect",
         "operation": "modify",
+        "pids": [
+          "3612",
+          "5156",
+          "5492"
+        ],
         "value": "0",
         "value_name": "AutoDetect"
       },
@@ -20291,21 +20350,34 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\VB and VBA Program Settings",
         "operation": "create",
+        "pids": [
+          "6376"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\VB and VBA Program Settings\\Explorer",
         "operation": "create",
+        "pids": [
+          "6376"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\VB and VBA Program Settings\\Explorer\\Process",
         "operation": "create",
+        "pids": [
+          "6376"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\VB and VBA Program Settings\\Explorer\\Process\\LO",
         "operation": "modify",
+        "pids": [
+          "6376",
+          "7100"
+        ],
         "value": "1",
         "value_name": "LO"
       },
@@ -20382,12 +20454,20 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\RunOnce\\Explorer",
         "operation": "modify",
+        "pids": [
+          "7744",
+          "8596"
+        ],
         "value": "c:\\windows\\resources\\themes\\explorer.exe RO",
         "value_name": "Explorer"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\RunOnce\\Svchost",
         "operation": "modify",
+        "pids": [
+          "7744",
+          "8596"
+        ],
         "value": "c:\\windows\\resources\\svchost.exe RO",
         "value_name": "Svchost"
       },
@@ -20499,6 +20579,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\ControlSet001\\Services\\Schedule\\Start",
         "operation": "modify",
+        "pids": [
+          "8596"
+        ],
         "value": "2",
         "value_name": "Start"
       },
@@ -20510,6 +20593,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\ControlSet001\\Services\\SharedAccess\\Start",
         "operation": "modify",
+        "pids": [
+          "8596"
+        ],
         "value": "4",
         "value_name": "Start"
       },
@@ -21006,6 +21092,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.3g2\\OpenWithProgids\\WMP11.AssocFile.3G2",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.3G2"
       },
@@ -21032,6 +21121,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.3gp\\OpenWithProgids\\WMP11.AssocFile.3GP",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.3GP"
       },
@@ -21058,6 +21150,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.3gp2\\OpenWithProgids\\WMP11.AssocFile.3G2",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.3G2"
       },
@@ -21084,6 +21179,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.3gpp\\OpenWithProgids\\WMP11.AssocFile.3GP",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.3GP"
       },
@@ -21195,6 +21293,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.aac\\OpenWithProgids\\WMP11.AssocFile.ADTS",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.ADTS"
       },
@@ -21291,6 +21392,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.adt\\OpenWithProgids\\WMP11.AssocFile.ADTS",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.ADTS"
       },
@@ -21317,6 +21421,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.adts\\OpenWithProgids\\WMP11.AssocFile.ADTS",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.ADTS"
       },
@@ -21428,6 +21535,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.aif\\OpenWithProgids\\WMP11.AssocFile.AIFF",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.AIFF"
       },
@@ -21454,6 +21564,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.aifc\\OpenWithProgids\\WMP11.AssocFile.AIFF",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.AIFF"
       },
@@ -21480,6 +21593,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.aiff\\OpenWithProgids\\WMP11.AssocFile.AIFF",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.AIFF"
       },
@@ -21986,6 +22102,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.arw\\OpenWithProgids\\WPS.PIC.arw",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPS.PIC.arw"
       },
@@ -22117,6 +22236,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.asf\\OpenWithProgids\\WMP11.AssocFile.ASF",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.ASF"
       },
@@ -22278,6 +22400,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.asx\\OpenWithProgids\\WMP11.AssocFile.ASX",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.ASX"
       },
@@ -22304,6 +22429,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.au\\OpenWithProgids\\WMP11.AssocFile.AU",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.AU"
       },
@@ -22360,6 +22488,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.avi\\OpenWithProgids\\WMP11.AssocFile.AVI",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.AVI"
       },
@@ -22596,6 +22727,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.bmp\\OpenWithProgids\\WPS.PIC.bmp",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPS.PIC.bmp"
       },
@@ -22717,6 +22851,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.cab\\OpenWithProgids\\CABFolder",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "CABFolder"
       },
@@ -22983,6 +23120,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.cdxml\\OpenWithProgids\\Microsoft.PowerShellCmdletDefinitionXML.1",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "Microsoft.PowerShellCmdletDefinitionXML.1"
       },
@@ -23299,6 +23439,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.cr2\\OpenWithProgids\\WPS.PIC.cr2",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPS.PIC.cr2"
       },
@@ -23325,6 +23468,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.cr3\\OpenWithProgids\\WPS.PIC.cr3",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPS.PIC.cr3"
       },
@@ -23421,6 +23567,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.crw\\OpenWithProgids\\WPS.PIC.crw",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPS.PIC.crw"
       },
@@ -23567,6 +23716,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.css\\OpenWithProgids\\CSSfile",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "CSSfile"
       },
@@ -23593,6 +23745,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.csv\\OpenWithProgids\\ET.Xls.6",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "ET.Xls.6"
       },
@@ -23959,6 +24114,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.dds\\OpenWithProgids\\ddsfile",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "ddsfile"
       },
@@ -24235,6 +24393,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.dib\\OpenWithProgids\\Paint.Picture",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "Paint.Picture"
       },
@@ -24296,6 +24457,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.dif\\OpenWithProgids\\ET.DIF",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "ET.DIF"
       },
@@ -24352,6 +24516,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.dll\\OpenWithProgids\\dllfile",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "dllfile"
       },
@@ -24413,6 +24580,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.dng\\OpenWithProgids\\WPS.PIC.dng",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPS.PIC.dng"
       },
@@ -24439,6 +24609,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.doc\\OpenWithProgids\\WPS.Doc.6",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPS.Doc.6"
       },
@@ -24465,6 +24638,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.docm\\OpenWithProgids\\WPS.Docm.6",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPS.Docm.6"
       },
@@ -24491,6 +24667,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.docx\\OpenWithProgids\\WPS.Docx.6",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPS.Docx.6"
       },
@@ -24552,6 +24731,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.dot\\OpenWithProgids\\WPS.Dot.6",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPS.Dot.6"
       },
@@ -24578,6 +24760,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.dotm\\OpenWithProgids\\WPS.Dotm.6",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPS.Dotm.6"
       },
@@ -24604,6 +24789,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.dotx\\OpenWithProgids\\WPS.Dotx.6",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPS.Dotx.6"
       },
@@ -24630,6 +24818,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.dps\\OpenWithProgids\\KWPP.Presentation.9",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "KWPP.Presentation.9"
       },
@@ -24716,6 +24907,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.dpsx\\OpenWithProgids\\KWPP.Presentation.12",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "KWPP.Presentation.12"
       },
@@ -24742,6 +24936,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.dpt\\OpenWithProgids\\KWPP.Template.9",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "KWPP.Template.9"
       },
@@ -24768,6 +24965,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.dptx\\OpenWithProgids\\KWPP.Template.12",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "KWPP.Template.12"
       },
@@ -25014,6 +25214,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.emf\\OpenWithProgids\\emffile",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "emffile"
       },
@@ -25165,6 +25368,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.et\\OpenWithProgids\\KET.Workbook.9",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "KET.Workbook.9"
       },
@@ -25286,6 +25492,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.ett\\OpenWithProgids\\KET.Template.9",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "KET.Template.9"
       },
@@ -25312,6 +25521,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.ettx\\OpenWithProgids\\KET.Template.12",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "KET.Template.12"
       },
@@ -25338,6 +25550,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.etx\\OpenWithProgids\\KET.Sheet.12",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "KET.Sheet.12"
       },
@@ -25429,6 +25644,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.exe\\OpenWithProgids\\exefile",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "exefile"
       },
@@ -25760,6 +25978,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.flac\\OpenWithProgids\\WMP11.AssocFile.FLAC",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.FLAC"
       },
@@ -25871,6 +26092,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.fon\\OpenWithProgids\\fonfile",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "fonfile"
       },
@@ -25932,6 +26156,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.gif\\OpenWithProgids\\WPS.PIC.gif",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPS.PIC.gif"
       },
@@ -26198,6 +26425,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.heic\\OpenWithProgids\\WPS.PIC.heic",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPS.PIC.heic"
       },
@@ -26459,6 +26689,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.htm\\OpenWithProgids\\htmlfile",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "htmlfile"
       },
@@ -26560,6 +26793,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.html\\OpenWithProgids\\htmlfile",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "htmlfile"
       },
@@ -26896,6 +27132,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.ico\\OpenWithProgids\\WPS.PIC.ico",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPS.PIC.ico"
       },
@@ -27212,6 +27451,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.inf\\OpenWithProgids\\inffile",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "inffile"
       },
@@ -27253,6 +27495,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.ini\\OpenWithProgids\\inifile",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "inifile"
       },
@@ -27419,6 +27664,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.iqy\\OpenWithProgids\\ET.iqyfile",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "ET.iqyfile"
       },
@@ -27595,6 +27843,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.jfif\\OpenWithProgids\\WPS.PIC.jfif",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPS.PIC.jfif"
       },
@@ -27691,6 +27942,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.jpe\\OpenWithProgids\\WPS.PIC.jpe",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPS.PIC.jpe"
       },
@@ -27717,6 +27971,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.jpeg\\OpenWithProgids\\WPS.PIC.jpeg",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPS.PIC.jpeg"
       },
@@ -27743,6 +28000,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.jpg\\OpenWithProgids\\WPS.PIC.jpg",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPS.PIC.jpg"
       },
@@ -27874,6 +28134,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.jxr\\OpenWithProgids\\wdpfile",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "wdpfile"
       },
@@ -28150,6 +28413,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.lnk\\OpenWithProgids\\lnkfile",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "lnkfile"
       },
@@ -28351,6 +28617,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.m1v\\OpenWithProgids\\WMP11.AssocFile.MPEG",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.MPEG"
       },
@@ -28377,6 +28646,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.m2t\\OpenWithProgids\\WMP11.AssocFile.M2TS",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.M2TS"
       },
@@ -28403,6 +28675,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.m2ts\\OpenWithProgids\\WMP11.AssocFile.M2TS",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.M2TS"
       },
@@ -28429,6 +28704,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.M2V\\OpenWithProgids\\WMP11.AssocFile.MPEG",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.MPEG"
       },
@@ -28455,6 +28733,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.m3u\\OpenWithProgids\\WMP11.AssocFile.m3u",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.m3u"
       },
@@ -28481,6 +28762,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.m4a\\OpenWithProgids\\WMP11.AssocFile.M4A",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.M4A"
       },
@@ -28577,6 +28861,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.m4v\\OpenWithProgids\\WMP11.AssocFile.MP4",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.MP4"
       },
@@ -28743,6 +29030,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.mht\\OpenWithProgids\\mhtmlfile",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "mhtmlfile"
       },
@@ -28769,6 +29059,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.mhtml\\OpenWithProgids\\mhtmlfile",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "mhtmlfile"
       },
@@ -28795,6 +29088,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.mid\\OpenWithProgids\\WMP11.AssocFile.MIDI",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.MIDI"
       },
@@ -28821,6 +29117,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.midi\\OpenWithProgids\\WMP11.AssocFile.MIDI",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.MIDI"
       },
@@ -28882,6 +29181,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.mk3d\\OpenWithProgids\\WMP11.AssocFile.MK3D",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.MK3D"
       },
@@ -28908,6 +29210,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.mka\\OpenWithProgids\\WMP11.AssocFile.MKA",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.MKA"
       },
@@ -28934,6 +29239,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.mkv\\OpenWithProgids\\WMP11.AssocFile.MKV",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.MKV"
       },
@@ -29060,6 +29368,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.mod\\OpenWithProgids\\WMP11.AssocFile.MPEG",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.MPEG"
       },
@@ -29101,6 +29412,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.mov\\OpenWithProgids\\WMP11.AssocFile.MOV",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.MOV"
       },
@@ -29162,6 +29476,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.MP2\\OpenWithProgids\\WMP11.AssocFile.MP3",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.MP3"
       },
@@ -29188,6 +29505,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.mp2v\\OpenWithProgids\\WMP11.AssocFile.MPEG",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.MPEG"
       },
@@ -29214,6 +29534,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.mp3\\OpenWithProgids\\WMP11.AssocFile.MP3",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.MP3"
       },
@@ -29240,6 +29563,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.mp4\\OpenWithProgids\\WMP11.AssocFile.MP4",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.MP4"
       },
@@ -29266,6 +29592,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.mp4v\\OpenWithProgids\\WMP11.AssocFile.MP4",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.MP4"
       },
@@ -29292,6 +29621,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.mpa\\OpenWithProgids\\WMP11.AssocFile.MPEG",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.MPEG"
       },
@@ -29318,6 +29650,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.MPE\\OpenWithProgids\\WMP11.AssocFile.MPEG",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.MPEG"
       },
@@ -29344,6 +29679,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.mpeg\\OpenWithProgids\\WMP11.AssocFile.MPEG",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.MPEG"
       },
@@ -29370,6 +29708,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.mpg\\OpenWithProgids\\WMP11.AssocFile.MPEG",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.MPEG"
       },
@@ -29396,6 +29737,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.mpv2\\OpenWithProgids\\WMP11.AssocFile.MPEG",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.MPEG"
       },
@@ -29422,6 +29766,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.mrw\\OpenWithProgids\\WPS.PIC.mrw",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPS.PIC.mrw"
       },
@@ -29773,6 +30120,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.mts\\OpenWithProgids\\WMP11.AssocFile.M2TS",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.M2TS"
       },
@@ -29904,6 +30254,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.nef\\OpenWithProgids\\WPS.PIC.nef",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPS.PIC.nef"
       },
@@ -30060,6 +30413,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.ocx\\OpenWithProgids\\ocxfile",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "ocxfile"
       },
@@ -30251,6 +30607,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.odt\\OpenWithProgids\\odtfile",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "odtfile"
       },
@@ -30367,6 +30726,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.orf\\OpenWithProgids\\WPS.PIC.orf",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPS.PIC.orf"
       },
@@ -30443,6 +30805,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.otf\\OpenWithProgids\\otffile",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "otffile"
       },
@@ -30944,6 +31309,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.pdf\\OpenWithProgids\\KWPS.PDF.9",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "KWPS.PDF.9"
       },
@@ -31035,6 +31403,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.pef\\OpenWithProgids\\WPS.PIC.pef",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPS.PIC.pef"
       },
@@ -31551,6 +31922,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.png\\OpenWithProgids\\WPS.PIC.png",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPS.PIC.png"
       },
@@ -31667,6 +32041,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.pot\\OpenWithProgids\\WPP.POT.6",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPP.POT.6"
       },
@@ -31693,6 +32070,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.potm\\OpenWithProgids\\WPP.POTM.6",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPP.POTM.6"
       },
@@ -31719,6 +32099,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.potx\\OpenWithProgids\\WPP.POTX.6",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPP.POTX.6"
       },
@@ -31870,6 +32253,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.pps\\OpenWithProgids\\WPP.PPT.6",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPP.PPT.6"
       },
@@ -31896,6 +32282,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.ppsm\\OpenWithProgids\\WPP.PPSM.6",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPP.PPSM.6"
       },
@@ -31922,6 +32311,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.ppsx\\OpenWithProgids\\WPP.PPSX.6",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPP.PPSX.6"
       },
@@ -31948,6 +32340,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.ppt\\OpenWithProgids\\WPP.PPT.6",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPP.PPT.6"
       },
@@ -31974,6 +32369,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.pptm\\OpenWithProgids\\WPP.PPTM.6",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPP.PPTM.6"
       },
@@ -32000,6 +32398,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.pptx\\OpenWithProgids\\WPP.PPTX.6",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPP.PPTX.6"
       },
@@ -32196,6 +32597,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.ps1\\OpenWithProgids\\Microsoft.PowerShellScript.1",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "Microsoft.PowerShellScript.1"
       },
@@ -32237,6 +32641,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.ps1xml\\OpenWithProgids\\Microsoft.PowerShellXMLData.1",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "Microsoft.PowerShellXMLData.1"
       },
@@ -32358,6 +32765,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.psd1\\OpenWithProgids\\Microsoft.PowerShellData.1",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "Microsoft.PowerShellData.1"
       },
@@ -32384,6 +32794,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.psm1\\OpenWithProgids\\Microsoft.PowerShellModule.1",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "Microsoft.PowerShellModule.1"
       },
@@ -32425,6 +32838,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.pssc\\OpenWithProgids\\Microsoft.PowerShellSessionConfiguration.1",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "Microsoft.PowerShellSessionConfiguration.1"
       },
@@ -32576,6 +32992,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.raf\\OpenWithProgids\\WPS.PIC.raf",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPS.PIC.raf"
       },
@@ -33032,6 +33451,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.rle\\OpenWithProgids\\rlefile",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "rlefile"
       },
@@ -33093,6 +33515,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.rmi\\OpenWithProgids\\WMP11.AssocFile.MIDI",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.MIDI"
       },
@@ -33189,6 +33614,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.rtf\\OpenWithProgids\\WPS.RTF.6",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPS.RTF.6"
       },
@@ -33250,6 +33678,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.rw2\\OpenWithProgids\\WPS.PIC.rw2",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPS.PIC.rw2"
       },
@@ -33466,6 +33897,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.scf\\OpenWithProgids\\SHCmdFile",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "SHCmdFile"
       },
@@ -33602,6 +34036,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.search-ms\\OpenWithProgids\\SearchFolder",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "SearchFolder"
       },
@@ -33863,6 +34300,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.sldm\\OpenWithProgids\\WPP.SLDM.6",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPP.SLDM.6"
       },
@@ -33889,6 +34329,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.sldx\\OpenWithProgids\\WPP.SLDX.6",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPP.SLDX.6"
       },
@@ -33945,6 +34388,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.snd\\OpenWithProgids\\WMP11.AssocFile.AU",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.AU"
       },
@@ -34371,6 +34817,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.sys\\OpenWithProgids\\sysfile",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "sysfile"
       },
@@ -34667,6 +35116,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.tif\\OpenWithProgids\\WPS.PIC.tif",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPS.PIC.tif"
       },
@@ -34693,6 +35145,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.tiff\\OpenWithProgids\\WPS.PIC.tiff",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPS.PIC.tiff"
       },
@@ -34904,6 +35359,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.TS\\OpenWithProgids\\WMP11.AssocFile.TTS",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.TTS"
       },
@@ -34995,6 +35453,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.ttc\\OpenWithProgids\\ttcfile",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "ttcfile"
       },
@@ -35021,6 +35482,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.ttf\\OpenWithProgids\\ttffile",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "ttffile"
       },
@@ -35047,6 +35511,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.TTS\\OpenWithProgids\\WMP11.AssocFile.TTS",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.TTS"
       },
@@ -35073,6 +35540,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.txt\\OpenWithProgids\\txtfile",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "txtfile"
       },
@@ -35969,6 +36439,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.wav\\OpenWithProgids\\WMP11.AssocFile.WAV",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.WAV"
       },
@@ -35995,6 +36468,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.wax\\OpenWithProgids\\WMP11.AssocFile.WAX",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.WAX"
       },
@@ -36151,6 +36627,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.wdp\\OpenWithProgids\\WPS.PIC.wdp",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPS.PIC.wdp"
       },
@@ -36207,6 +36686,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.webp\\OpenWithProgids\\WPS.PIC.webp",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPS.PIC.webp"
       },
@@ -36388,6 +36870,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.wm\\OpenWithProgids\\WMP11.AssocFile.ASF",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.ASF"
       },
@@ -36414,6 +36899,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.wma\\OpenWithProgids\\WMP11.AssocFile.WMA",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.WMA"
       },
@@ -36510,6 +36998,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.wmf\\OpenWithProgids\\WPS.PIC.wmf",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPS.PIC.wmf"
       },
@@ -36606,6 +37097,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.wmv\\OpenWithProgids\\WMP11.AssocFile.WMV",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.WMV"
       },
@@ -36632,6 +37126,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.wmx\\OpenWithProgids\\WMP11.AssocFile.ASX",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.ASX"
       },
@@ -36693,6 +37190,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.WPL\\OpenWithProgids\\WMP11.AssocFile.WPL",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.WPL"
       },
@@ -36719,6 +37219,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.wps\\OpenWithProgids\\KWPS.Document.9",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "KWPS.Document.9"
       },
@@ -36835,6 +37338,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.wpsx\\OpenWithProgids\\KWPS.Document.12",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "KWPS.Document.12"
       },
@@ -36861,6 +37367,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.wpt\\OpenWithProgids\\KWPS.Template.9",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "KWPS.Template.9"
       },
@@ -36887,6 +37396,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.wptx\\OpenWithProgids\\KWPS.Template.12",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "KWPS.Template.12"
       },
@@ -37133,6 +37645,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.wvx\\OpenWithProgids\\WMP11.AssocFile.WVX",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WMP11.AssocFile.WVX"
       },
@@ -37189,6 +37704,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.x3f\\OpenWithProgids\\WPS.PIC.x3f",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "WPS.PIC.x3f"
       },
@@ -37420,6 +37938,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.xla\\OpenWithProgids\\ET.Addin",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "ET.Addin"
       },
@@ -37576,6 +38097,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.xls\\OpenWithProgids\\ET.Xls.6",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "ET.Xls.6"
       },
@@ -37602,6 +38126,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.xlsb\\OpenWithProgids\\ET.Xlsb.6",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "ET.Xlsb.6"
       },
@@ -37628,6 +38155,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.xlsm\\OpenWithProgids\\ET.Xlsm.6",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "ET.Xlsm.6"
       },
@@ -37654,6 +38184,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.xlsx\\OpenWithProgids\\ET.Xlsx.6",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "ET.Xlsx.6"
       },
@@ -37680,6 +38213,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.xlt\\OpenWithProgids\\ET.Xlt.6",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "ET.Xlt.6"
       },
@@ -37716,6 +38252,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.xltm\\OpenWithProgids\\ET.Xlt.6",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "ET.Xlt.6"
       },
@@ -37752,6 +38291,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.xltx\\OpenWithProgids\\ET.Xlt.6",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "ET.Xlt.6"
       },
@@ -37808,6 +38350,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.xml\\OpenWithProgids\\xmlfile",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "xmlfile"
       },
@@ -37979,6 +38524,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.xsl\\OpenWithProgids\\xslfile",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "xslfile"
       },
@@ -38160,6 +38708,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.zip\\OpenWithProgids\\CompressedFolder",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": null,
         "value_name": "CompressedFolder"
       },
@@ -38596,6 +39147,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Security and Maintenance\\Checks\\{E8433B72-5842-4d43-8645-BC2C35960837}.check.102\\CheckSetting",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": "#\\x00A\\x00C\\x00B\\x00l\\x00o\\x00b\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x01\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00",
         "value_name": "CheckSetting"
       },
@@ -39232,6 +39786,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run\\Synaptics Pointing Device Driver",
         "operation": "modify",
+        "pids": [
+          "3612"
+        ],
         "value": "C:\\ProgramData\\Synaptics\\Synaptics.exe",
         "value_name": "Synaptics Pointing Device Driver"
       },
@@ -39261,6 +39818,7 @@
         "value": null
       }
     ],
+    "rows_read_only": 6583,
     "total": 6754
   },
   "sandbox_services_and_tasks": {

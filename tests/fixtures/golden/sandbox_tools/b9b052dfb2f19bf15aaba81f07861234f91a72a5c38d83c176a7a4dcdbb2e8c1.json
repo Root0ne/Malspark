@@ -2463,6 +2463,36 @@
       "Local\\SM0:5024:64:WilError_03",
       "f168pro_mutex"
     ],
+    "pids": {
+      "KdcDBGlobalMutexC:_Users_Admin_AppData_Roaming_Kingsoft_wps_dcsdk_cache.db": [
+        "908"
+      ],
+      "Local\\SM0:1188:64:WilError_03": [
+        "1188"
+      ],
+      "Local\\SM0:5024:64:WilError_03": [
+        "5024"
+      ],
+      "_#_UPD_LogFile_Z_MutxName_#_": [
+        "1536"
+      ],
+      "_KHDID3MGR_3E67DFEF-DF4E-4CC6-9413-5F71C7C96C04": [
+        "1536",
+        "908"
+      ],
+      "__#_FIRST_START_PROCESS_KEY_#__": [
+        "1536"
+      ],
+      "__#_KSOLITE_DOMAIN_CONFIG_MUTEX_KEY_#__1536": [
+        "1536"
+      ],
+      "__#_KSOLITE_DOMAIN_CONFIG_MUTEX_KEY_#__908": [
+        "908"
+      ],
+      "f168pro_mutex": [
+        "5024"
+      ]
+    },
     "total": 24
   },
   "sandbox_network": {
@@ -5229,7 +5259,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:34,905",
         "name": "services.exe",
-        "pid": null,
+        "pid": 628,
         "ppid": 488,
         "sample_process_tree": false
       },
@@ -5238,7 +5268,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:05,904",
         "name": "wpscloudsvr.exe",
-        "pid": null,
+        "pid": 6524,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -5247,7 +5277,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:15,217",
         "name": "ksomisc.exe",
-        "pid": null,
+        "pid": 1536,
         "ppid": 6524,
         "sample_process_tree": false
       },
@@ -5256,7 +5286,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:15,904",
         "name": "wpscloudsvr.exe",
-        "pid": null,
+        "pid": 4792,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -5265,7 +5295,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:24,001",
         "name": "ksomisc.exe",
-        "pid": null,
+        "pid": 908,
         "ppid": 4792,
         "sample_process_tree": false
       },
@@ -5274,7 +5304,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:40,121",
         "name": "TrustedInstaller.exe",
-        "pid": null,
+        "pid": 8172,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -5283,7 +5313,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:44,491",
         "name": "regsvr32.exe",
-        "pid": null,
+        "pid": 8904,
         "ppid": 1536,
         "sample_process_tree": false
       },
@@ -5292,7 +5322,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:44,497",
         "name": "regsvr32.exe",
-        "pid": null,
+        "pid": 8892,
         "ppid": 908,
         "sample_process_tree": false
       },
@@ -5301,7 +5331,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:45,726",
         "name": "TiWorker.exe",
-        "pid": null,
+        "pid": 8780,
         "ppid": 816,
         "sample_process_tree": false
       },
@@ -5310,7 +5340,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:52,342",
         "name": "regsvr32.exe",
-        "pid": null,
+        "pid": 9836,
         "ppid": 908,
         "sample_process_tree": false
       },
@@ -5319,7 +5349,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:55,063",
         "name": "regsvr32.exe",
-        "pid": null,
+        "pid": 9624,
         "ppid": 908,
         "sample_process_tree": false
       },
@@ -5328,7 +5358,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 22:47:45,160",
         "name": "b9b052dfb2f19bf15aab.exe",
-        "pid": null,
+        "pid": 1188,
         "ppid": 2508,
         "sample_process_tree": true,
         "staged_by_sandbox": true
@@ -5338,7 +5368,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 22:47:52,026",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 816,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -5347,7 +5377,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 22:47:55,324",
         "name": "cmd.exe",
-        "pid": null,
+        "pid": 4592,
         "ppid": 1188,
         "sample_process_tree": true
       },
@@ -5356,7 +5386,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 22:47:55,340",
         "name": "cmd.exe",
-        "pid": null,
+        "pid": 4520,
         "ppid": 1188,
         "sample_process_tree": true
       },
@@ -5365,7 +5395,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 22:47:55,450",
         "name": "cmd.exe",
-        "pid": null,
+        "pid": 2784,
         "ppid": 1188,
         "sample_process_tree": true
       },
@@ -5374,7 +5404,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 22:47:56,152",
         "name": "PING.EXE",
-        "pid": null,
+        "pid": 5520,
         "ppid": 2784,
         "sample_process_tree": true
       },
@@ -5383,7 +5413,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 22:47:56,543",
         "name": "attrib.exe",
-        "pid": null,
+        "pid": 5380,
         "ppid": 4520,
         "sample_process_tree": true
       },
@@ -5392,7 +5422,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 22:47:56,543",
         "name": "attrib.exe",
-        "pid": null,
+        "pid": 5388,
         "ppid": 4592,
         "sample_process_tree": true
       },
@@ -5401,7 +5431,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 22:48:12,631",
         "name": "f168pro.exe",
-        "pid": null,
+        "pid": 5024,
         "ppid": 1188,
         "sample_process_tree": true
       }
@@ -5410,6 +5440,19 @@
     "total": 20
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "1188": 384,
+      "1536": 1559,
+      "4792": 565,
+      "5024": 192,
+      "6524": 565,
+      "8172": 111,
+      "8780": 210,
+      "8892": 74,
+      "908": 1607,
+      "9624": 74
+    },
+    "read_by_total": 18,
     "registry": [
       {
         "key": "HKEY_CURRENT_USER\\Software\\Kingsoft\\Office\\6.0\\Common",
@@ -8639,6 +8682,10 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\Common\\kcrashdumper\\reginfo\\WerRet",
         "operation": "modify",
+        "pids": [
+          "1536",
+          "908"
+        ],
         "value": "0",
         "value_name": "WerRet"
       },
@@ -8960,18 +9007,30 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\officespace\\flogin\\processActiveTime",
         "operation": "modify",
+        "pids": [
+          "1536",
+          "908"
+        ],
         "value": "1785002072",
         "value_name": "processActiveTime"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\officespace\\flogin\\alreadyHandleStockNewDeviceInfo",
         "operation": "modify",
+        "pids": [
+          "1536",
+          "908"
+        ],
         "value": "true",
         "value_name": "alreadyHandleStockNewDeviceInfo"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\officespace\\flogin\\alreadyHandleRecordNewDeviceInfo",
         "operation": "modify",
+        "pids": [
+          "1536",
+          "908"
+        ],
         "value": "true",
         "value_name": "alreadyHandleRecordNewDeviceInfo"
       },
@@ -9093,6 +9152,10 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\kconfigcentersdk\\db_path_type",
         "operation": "modify",
+        "pids": [
+          "1536",
+          "908"
+        ],
         "value": "0",
         "value_name": "db_path_type"
       },
@@ -9114,6 +9177,10 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\WPSCloud\\userinfo\\forceLoginState",
         "operation": "modify",
+        "pids": [
+          "1536",
+          "908"
+        ],
         "value": "false",
         "value_name": "forceLoginState"
       },
@@ -12790,24 +12857,40 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\ZoneMap\\ProxyBypass",
         "operation": "modify",
+        "pids": [
+          "1536",
+          "908"
+        ],
         "value": "1",
         "value_name": "ProxyBypass"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\ZoneMap\\IntranetName",
         "operation": "modify",
+        "pids": [
+          "1536",
+          "908"
+        ],
         "value": "1",
         "value_name": "IntranetName"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\ZoneMap\\UNCAsIntranet",
         "operation": "modify",
+        "pids": [
+          "1536",
+          "908"
+        ],
         "value": "1",
         "value_name": "UNCAsIntranet"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\ZoneMap\\AutoDetect",
         "operation": "modify",
+        "pids": [
+          "1536",
+          "908"
+        ],
         "value": "0",
         "value_name": "AutoDetect"
       },
@@ -13834,12 +13917,18 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\Common\\ksomisc\\AssoWpsAndPdfPreview",
         "operation": "modify",
+        "pids": [
+          "908"
+        ],
         "value": "true",
         "value_name": "AssoWpsAndPdfPreview"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\Common\\ksomisc\\AssoImagePreview",
         "operation": "modify",
+        "pids": [
+          "908"
+        ],
         "value": "true",
         "value_name": "AssoImagePreview"
       },
@@ -13876,6 +13965,11 @@
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\CLSID\\{d7ac9243-9d84-4498-8192-d7ad263b63c8}",
         "operation": "create",
+        "pids": [
+          "8892",
+          "9624",
+          "9836"
+        ],
         "value": null
       },
       {
@@ -13901,6 +13995,9 @@
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\.pdf\\ShellEx\\{8895b1c6-b41f-4c1c-a562-0d564250836f}\\(Default)",
         "operation": "modify",
+        "pids": [
+          "908"
+        ],
         "value": "{d7ac9243-9d84-4498-8192-d7ad263b63c8}"
       },
       {
@@ -13911,6 +14008,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\.pdf\\ShellEx\\{8895b1c6-b41f-4c1c-a562-0d564250836f}\\(Default)",
         "operation": "modify",
+        "pids": [
+          "908"
+        ],
         "value": "{d7ac9243-9d84-4498-8192-d7ad263b63c8}"
       },
       {
@@ -13921,6 +14021,9 @@
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\.png\\ShellEx\\{8895b1c6-b41f-4c1c-a562-0d564250836f}\\(Default)",
         "operation": "modify",
+        "pids": [
+          "908"
+        ],
         "value": "{d7ac9243-9d84-4498-8192-d7ad263b63c8}"
       },
       {
@@ -13931,6 +14034,9 @@
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\.jpg\\ShellEx\\{8895b1c6-b41f-4c1c-a562-0d564250836f}\\(Default)",
         "operation": "modify",
+        "pids": [
+          "908"
+        ],
         "value": "{d7ac9243-9d84-4498-8192-d7ad263b63c8}"
       },
       {
@@ -13941,6 +14047,9 @@
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\.gif\\ShellEx\\{8895b1c6-b41f-4c1c-a562-0d564250836f}\\(Default)",
         "operation": "modify",
+        "pids": [
+          "908"
+        ],
         "value": "{d7ac9243-9d84-4498-8192-d7ad263b63c8}"
       },
       {
@@ -13951,6 +14060,9 @@
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\.svg\\ShellEx\\{8895b1c6-b41f-4c1c-a562-0d564250836f}\\(Default)",
         "operation": "modify",
+        "pids": [
+          "908"
+        ],
         "value": "{d7ac9243-9d84-4498-8192-d7ad263b63c8}"
       },
       {
@@ -13961,6 +14073,9 @@
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\.jpeg\\ShellEx\\{8895b1c6-b41f-4c1c-a562-0d564250836f}\\(Default)",
         "operation": "modify",
+        "pids": [
+          "908"
+        ],
         "value": "{d7ac9243-9d84-4498-8192-d7ad263b63c8}"
       },
       {
@@ -13971,6 +14086,9 @@
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\.bmp\\ShellEx\\{8895b1c6-b41f-4c1c-a562-0d564250836f}\\(Default)",
         "operation": "modify",
+        "pids": [
+          "908"
+        ],
         "value": "{d7ac9243-9d84-4498-8192-d7ad263b63c8}"
       },
       {
@@ -13981,6 +14099,9 @@
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\.tif\\ShellEx\\{8895b1c6-b41f-4c1c-a562-0d564250836f}\\(Default)",
         "operation": "modify",
+        "pids": [
+          "908"
+        ],
         "value": "{d7ac9243-9d84-4498-8192-d7ad263b63c8}"
       },
       {
@@ -13991,6 +14112,9 @@
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\.webp\\ShellEx\\{8895b1c6-b41f-4c1c-a562-0d564250836f}\\(Default)",
         "operation": "modify",
+        "pids": [
+          "908"
+        ],
         "value": "{d7ac9243-9d84-4498-8192-d7ad263b63c8}"
       },
       {
@@ -14001,6 +14125,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\.png\\ShellEx\\{8895b1c6-b41f-4c1c-a562-0d564250836f}\\(Default)",
         "operation": "modify",
+        "pids": [
+          "908"
+        ],
         "value": "{d7ac9243-9d84-4498-8192-d7ad263b63c8}"
       },
       {
@@ -14011,6 +14138,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\.jpg\\ShellEx\\{8895b1c6-b41f-4c1c-a562-0d564250836f}\\(Default)",
         "operation": "modify",
+        "pids": [
+          "908"
+        ],
         "value": "{d7ac9243-9d84-4498-8192-d7ad263b63c8}"
       },
       {
@@ -14021,6 +14151,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\.gif\\ShellEx\\{8895b1c6-b41f-4c1c-a562-0d564250836f}\\(Default)",
         "operation": "modify",
+        "pids": [
+          "908"
+        ],
         "value": "{d7ac9243-9d84-4498-8192-d7ad263b63c8}"
       },
       {
@@ -14031,6 +14164,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\.svg\\ShellEx\\{8895b1c6-b41f-4c1c-a562-0d564250836f}\\(Default)",
         "operation": "modify",
+        "pids": [
+          "908"
+        ],
         "value": "{d7ac9243-9d84-4498-8192-d7ad263b63c8}"
       },
       {
@@ -14041,6 +14177,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\.jpeg\\ShellEx\\{8895b1c6-b41f-4c1c-a562-0d564250836f}\\(Default)",
         "operation": "modify",
+        "pids": [
+          "908"
+        ],
         "value": "{d7ac9243-9d84-4498-8192-d7ad263b63c8}"
       },
       {
@@ -14051,6 +14190,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\.bmp\\ShellEx\\{8895b1c6-b41f-4c1c-a562-0d564250836f}\\(Default)",
         "operation": "modify",
+        "pids": [
+          "908"
+        ],
         "value": "{d7ac9243-9d84-4498-8192-d7ad263b63c8}"
       },
       {
@@ -14061,6 +14203,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\.tif\\ShellEx\\{8895b1c6-b41f-4c1c-a562-0d564250836f}\\(Default)",
         "operation": "modify",
+        "pids": [
+          "908"
+        ],
         "value": "{d7ac9243-9d84-4498-8192-d7ad263b63c8}"
       },
       {
@@ -14071,11 +14216,17 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\.webp\\ShellEx\\{8895b1c6-b41f-4c1c-a562-0d564250836f}\\(Default)",
         "operation": "modify",
+        "pids": [
+          "908"
+        ],
         "value": "{d7ac9243-9d84-4498-8192-d7ad263b63c8}"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\pdfwspv\\hasUnregisterByUser",
         "operation": "modify",
+        "pids": [
+          "908"
+        ],
         "value": "0",
         "value_name": "hasUnregisterByUser"
       },
@@ -14587,6 +14738,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\TiRunning",
         "operation": "create",
+        "pids": [
+          "8172"
+        ],
         "value": null
       },
       {
@@ -15112,6 +15266,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{A3DA03D4-2B35-4072-83DC-5E5631AF019D}\\(Default)",
         "operation": "modify",
+        "pids": [
+          "8904"
+        ],
         "value": "Archive Preview Handler"
       },
       {
@@ -15122,23 +15279,35 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{A3DA03D4-2B35-4072-83DC-5E5631AF019D}\\InProcServer32\\(Default)",
         "operation": "modify",
+        "pids": [
+          "8904"
+        ],
         "value": "C:\\Users\\Admin\\AppData\\Roaming\\Kingsoft\\wps_intl\\addons\\pool\\win-x64\\wpscompresspv_3.1.0.5863\\wpscompresspv.dll"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{A3DA03D4-2B35-4072-83DC-5E5631AF019D}\\InProcServer32\\ThreadingModel",
         "operation": "modify",
+        "pids": [
+          "8904"
+        ],
         "value": "Apartment",
         "value_name": "ThreadingModel"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{A3DA03D4-2B35-4072-83DC-5E5631AF019D}\\AppID",
         "operation": "modify",
+        "pids": [
+          "8904"
+        ],
         "value": "{B02DA394-9290-4FA5-80B7-17A47A357F2C}",
         "value_name": "AppID"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{A3DA03D4-2B35-4072-83DC-5E5631AF019D}\\DisableLowILProcessIsolation",
         "operation": "modify",
+        "pids": [
+          "8904"
+        ],
         "value": "1",
         "value_name": "DisableLowILProcessIsolation"
       },
@@ -15150,6 +15319,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\.zip\\ShellEx\\{8895b1c6-b41f-4c1c-a562-0d564250836f}\\(Default)",
         "operation": "modify",
+        "pids": [
+          "8904"
+        ],
         "value": "{A3DA03D4-2B35-4072-83DC-5E5631AF019D}"
       },
       {
@@ -15160,6 +15332,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\.rar\\ShellEx\\{8895b1c6-b41f-4c1c-a562-0d564250836f}\\(Default)",
         "operation": "modify",
+        "pids": [
+          "8904"
+        ],
         "value": "{A3DA03D4-2B35-4072-83DC-5E5631AF019D}"
       },
       {
@@ -15170,6 +15345,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\.7z\\ShellEx\\{8895b1c6-b41f-4c1c-a562-0d564250836f}\\(Default)",
         "operation": "modify",
+        "pids": [
+          "8904"
+        ],
         "value": "{A3DA03D4-2B35-4072-83DC-5E5631AF019D}"
       },
       {
@@ -15180,6 +15358,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\AppID\\{B02DA394-9290-4FA5-80B7-17A47A357F2C}\\DllSurrogate",
         "operation": "modify",
+        "pids": [
+          "8904"
+        ],
         "value": "%SystemRoot%\\System32\\prevhost.exe",
         "value_name": "DllSurrogate"
       },
@@ -15191,6 +15372,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\PreviewHandlers\\{A3DA03D4-2B35-4072-83DC-5E5631AF019D}",
         "operation": "modify",
+        "pids": [
+          "8904"
+        ],
         "value": "ArchivePreviewHandler",
         "value_name": "{A3DA03D4-2B35-4072-83DC-5E5631AF019D}"
       },
@@ -15212,116 +15396,226 @@
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\CLSID\\{D5A42435-00FB-427E-ADE7-B753DEF2E9D7}",
         "operation": "create",
+        "pids": [
+          "8892",
+          "9624",
+          "9836"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\CLSID\\{D5A42435-00FB-427E-ADE7-B753DEF2E9D7}\\LocalServer32",
         "operation": "create",
+        "pids": [
+          "8892",
+          "9624",
+          "9836"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\CLSID\\{D5A42435-00FB-427E-ADE7-B753DEF2E9D7}\\Programmable",
         "operation": "create",
+        "pids": [
+          "8892",
+          "9624",
+          "9836"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\CLSID\\{D5A42435-00FB-427E-ADE7-B753DEF2E9D7}\\TypeLib",
         "operation": "create",
+        "pids": [
+          "8892",
+          "9624",
+          "9836"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\CLSID\\{D5A42435-00FB-427E-ADE7-B753DEF2E9D7}\\Version",
         "operation": "create",
+        "pids": [
+          "8892",
+          "9624",
+          "9836"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\CLSID\\{D5A42435-00FB-427E-ADE7-B753DEF2E9D7}\\(Default)",
         "operation": "modify",
+        "pids": [
+          "8892",
+          "9624",
+          "9836"
+        ],
         "value": "PdfDocument Class"
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\CLSID\\{D5A42435-00FB-427E-ADE7-B753DEF2E9D7}\\LocalServer32\\(Default)",
         "operation": "modify",
+        "pids": [
+          "8892",
+          "9624",
+          "9836"
+        ],
         "value": "C:\\Users\\Admin\\AppData\\Roaming\\Kingsoft\\wps_intl\\addons\\pool\\win-x64\\pdfwspv_3.1.0.7621\\pdfwspv.dll"
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\CLSID\\{D5A42435-00FB-427E-ADE7-B753DEF2E9D7}\\LocalServer32\\ServerExecutable",
         "operation": "modify",
+        "pids": [
+          "8892",
+          "9624",
+          "9836"
+        ],
         "value": "C:\\Users\\Admin\\AppData\\Roaming\\Kingsoft\\wps_intl\\addons\\pool\\win-x64\\pdfwspv_3.1.0.7621\\pdfwspv.dll",
         "value_name": "ServerExecutable"
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\CLSID\\{D5A42435-00FB-427E-ADE7-B753DEF2E9D7}\\TypeLib\\(Default)",
         "operation": "modify",
+        "pids": [
+          "8892",
+          "9624",
+          "9836"
+        ],
         "value": "{D4FF600E-BFBE-44A8-A848-0BDA309DF2F48}"
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\CLSID\\{D5A42435-00FB-427E-ADE7-B753DEF2E9D7}\\Version\\(Default)",
         "operation": "modify",
+        "pids": [
+          "8892",
+          "9624",
+          "9836"
+        ],
         "value": "1.0"
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\CLSID\\{d7ac9243-9d84-4498-8192-d7ad263b63c8}\\InprocServer32",
         "operation": "create",
+        "pids": [
+          "8892",
+          "9624",
+          "9836"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\CLSID\\{d7ac9243-9d84-4498-8192-d7ad263b63c8}\\TypeLib",
         "operation": "create",
+        "pids": [
+          "8892",
+          "9624",
+          "9836"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\CLSID\\{d7ac9243-9d84-4498-8192-d7ad263b63c8}\\Version",
         "operation": "create",
+        "pids": [
+          "8892",
+          "9624",
+          "9836"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\CLSID\\{d7ac9243-9d84-4498-8192-d7ad263b63c8}\\(Default)",
         "operation": "modify",
+        "pids": [
+          "8892",
+          "9624",
+          "9836"
+        ],
         "value": "Preview Handler Class"
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\CLSID\\{d7ac9243-9d84-4498-8192-d7ad263b63c8}\\InprocServer32\\(Default)",
         "operation": "modify",
+        "pids": [
+          "8892",
+          "9624",
+          "9836"
+        ],
         "value": "C:\\Users\\Admin\\AppData\\Roaming\\Kingsoft\\wps_intl\\addons\\pool\\win-x64\\pdfwspv_3.1.0.7621\\pdfwspv.dll"
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\CLSID\\{d7ac9243-9d84-4498-8192-d7ad263b63c8}\\InprocServer32\\ThreadingModel",
         "operation": "modify",
+        "pids": [
+          "8892",
+          "9624",
+          "9836"
+        ],
         "value": "Apartment",
         "value_name": "ThreadingModel"
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\CLSID\\{d7ac9243-9d84-4498-8192-d7ad263b63c8}\\TypeLib\\(Default)",
         "operation": "modify",
+        "pids": [
+          "8892",
+          "9624",
+          "9836"
+        ],
         "value": "{d4ff600e-bfbe-44a8-a848-0bda309df2f4}"
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\CLSID\\{d7ac9243-9d84-4498-8192-d7ad263b63c8}\\Version\\(Default)",
         "operation": "modify",
+        "pids": [
+          "8892",
+          "9624",
+          "9836"
+        ],
         "value": "1.0"
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\CLSID\\{d7ac9243-9d84-4498-8192-d7ad263b63c8}\\AppID",
         "operation": "modify",
+        "pids": [
+          "8892",
+          "9624",
+          "9836"
+        ],
         "value": "{E734B12F-9D7C-47B4-8EAD-CDC253A967D8}",
         "value_name": "AppID"
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\CLSID\\{d7ac9243-9d84-4498-8192-d7ad263b63c8}\\DisplayName",
         "operation": "modify",
+        "pids": [
+          "8892",
+          "9624",
+          "9836"
+        ],
         "value": "@C:\\Users\\Admin\\AppData\\Roaming\\Kingsoft\\wps_intl\\addons\\pool\\win-x64\\pdfwspv_3.1.0.7621\\pdfwspv.dll,-101",
         "value_name": "DisplayName"
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\CLSID\\{d7ac9243-9d84-4498-8192-d7ad263b63c8}\\Icon",
         "operation": "modify",
+        "pids": [
+          "8892",
+          "9624",
+          "9836"
+        ],
         "value": "C:\\Users\\Admin\\AppData\\Roaming\\Kingsoft\\wps_intl\\addons\\pool\\win-x64\\pdfwspv_3.1.0.7621\\pdfwspv.dll,201",
         "value_name": "Icon"
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\CLSID\\{d7ac9243-9d84-4498-8192-d7ad263b63c8}\\DisableLowILProcessIsolation",
         "operation": "modify",
+        "pids": [
+          "8892",
+          "9624",
+          "9836"
+        ],
         "value": "1",
         "value_name": "DisableLowILProcessIsolation"
       },
@@ -15343,70 +15637,135 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{d7ac9243-9d84-4498-8192-d7ad263b63c8}",
         "operation": "create",
+        "pids": [
+          "8892",
+          "9624",
+          "9836"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{d7ac9243-9d84-4498-8192-d7ad263b63c8}\\InprocServer32",
         "operation": "create",
+        "pids": [
+          "8892",
+          "9624",
+          "9836"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{d7ac9243-9d84-4498-8192-d7ad263b63c8}\\TypeLib",
         "operation": "create",
+        "pids": [
+          "8892",
+          "9624",
+          "9836"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{d7ac9243-9d84-4498-8192-d7ad263b63c8}\\Version",
         "operation": "create",
+        "pids": [
+          "8892",
+          "9624",
+          "9836"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{d7ac9243-9d84-4498-8192-d7ad263b63c8}\\(Default)",
         "operation": "modify",
+        "pids": [
+          "8892",
+          "9624",
+          "9836"
+        ],
         "value": "Preview Handler Class"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{d7ac9243-9d84-4498-8192-d7ad263b63c8}\\InprocServer32\\(Default)",
         "operation": "modify",
+        "pids": [
+          "8892",
+          "9624",
+          "9836"
+        ],
         "value": "C:\\Users\\Admin\\AppData\\Roaming\\Kingsoft\\wps_intl\\addons\\pool\\win-x64\\pdfwspv_3.1.0.7621\\pdfwspv.dll"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{d7ac9243-9d84-4498-8192-d7ad263b63c8}\\InprocServer32\\ThreadingModel",
         "operation": "modify",
+        "pids": [
+          "8892",
+          "9624",
+          "9836"
+        ],
         "value": "Apartment",
         "value_name": "ThreadingModel"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{d7ac9243-9d84-4498-8192-d7ad263b63c8}\\TypeLib\\(Default)",
         "operation": "modify",
+        "pids": [
+          "8892",
+          "9624",
+          "9836"
+        ],
         "value": "{d4ff600e-bfbe-44a8-a848-0bda309df2f4}"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{d7ac9243-9d84-4498-8192-d7ad263b63c8}\\Version\\(Default)",
         "operation": "modify",
+        "pids": [
+          "8892",
+          "9624",
+          "9836"
+        ],
         "value": "1.0"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{d7ac9243-9d84-4498-8192-d7ad263b63c8}\\AppID",
         "operation": "modify",
+        "pids": [
+          "8892",
+          "9624",
+          "9836"
+        ],
         "value": "{E734B12F-9D7C-47B4-8EAD-CDC253A967D8}",
         "value_name": "AppID"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{d7ac9243-9d84-4498-8192-d7ad263b63c8}\\DisplayName",
         "operation": "modify",
+        "pids": [
+          "8892",
+          "9624",
+          "9836"
+        ],
         "value": "@C:\\Users\\Admin\\AppData\\Roaming\\Kingsoft\\wps_intl\\addons\\pool\\win-x64\\pdfwspv_3.1.0.7621\\pdfwspv.dll,-101",
         "value_name": "DisplayName"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{d7ac9243-9d84-4498-8192-d7ad263b63c8}\\Icon",
         "operation": "modify",
+        "pids": [
+          "8892",
+          "9624",
+          "9836"
+        ],
         "value": "C:\\Users\\Admin\\AppData\\Roaming\\Kingsoft\\wps_intl\\addons\\pool\\win-x64\\pdfwspv_3.1.0.7621\\pdfwspv.dll,201",
         "value_name": "Icon"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{d7ac9243-9d84-4498-8192-d7ad263b63c8}\\DisableLowILProcessIsolation",
         "operation": "modify",
+        "pids": [
+          "8892",
+          "9624",
+          "9836"
+        ],
         "value": "1",
         "value_name": "DisableLowILProcessIsolation"
       },
@@ -15433,6 +15792,11 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\PreviewHandlers\\{d7ac9243-9d84-4498-8192-d7ad263b63c8}",
         "operation": "modify",
+        "pids": [
+          "8892",
+          "9624",
+          "9836"
+        ],
         "value": "Preview Handler Class",
         "value_name": "{d7ac9243-9d84-4498-8192-d7ad263b63c8}"
       },
@@ -15459,6 +15823,11 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\PreviewHandlers\\{d7ac9243-9d84-4498-8192-d7ad263b63c8}",
         "operation": "modify",
+        "pids": [
+          "8892",
+          "9624",
+          "9836"
+        ],
         "value": "Preview Handler Class",
         "value_name": "{d7ac9243-9d84-4498-8192-d7ad263b63c8}"
       },
@@ -15580,6 +15949,11 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\AppID\\{E734B12F-9D7C-47B4-8EAD-CDC253A967D8}\\DllSurrogate",
         "operation": "modify",
+        "pids": [
+          "8892",
+          "9624",
+          "9836"
+        ],
         "value": "%SystemRoot%\\System32\\prevhost.exe",
         "value_name": "DllSurrogate"
       },
@@ -15931,6 +16305,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\COMPONENTS\\ServicingStackVersions\\10.0.19041.5967 (WinBuild.160101.0800)",
         "operation": "modify",
+        "pids": [
+          "8780"
+        ],
         "value": "2026/7/25:17:54:52.842 10.0.19041.5967 (WinBuild.160101.0800)",
         "value_name": "10.0.19041.5967 (WinBuild.160101.0800)"
       },
@@ -16987,6 +17364,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\DC3_FEXEC",
         "operation": "create",
+        "pids": [
+          "1188"
+        ],
         "value": null
       },
       {
@@ -16997,6 +17377,10 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run\\F168Service",
         "operation": "modify",
+        "pids": [
+          "1188",
+          "5024"
+        ],
         "value": "C:\\Users\\Admin\\Documents\\F168Pro\\f168pro.exe",
         "value_name": "F168Service"
       },
@@ -17008,6 +17392,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\\UserInit",
         "operation": "modify",
+        "pids": [
+          "1188"
+        ],
         "value": "C:\\Windows\\system32\\userinit.exe,C:\\Users\\Admin\\Documents\\F168Pro\\f168pro.exe",
         "value_name": "UserInit"
       },
@@ -17844,17 +18231,26 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System",
         "operation": "create",
+        "pids": [
+          "5024"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\DisableTaskMgr",
         "operation": "modify",
+        "pids": [
+          "5024"
+        ],
         "value": "1",
         "value_name": "DisableTaskMgr"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\DisableRegistryTools",
         "operation": "modify",
+        "pids": [
+          "5024"
+        ],
         "value": "1",
         "value_name": "DisableRegistryTools"
       },
@@ -17869,6 +18265,7 @@
         "value": null
       }
     ],
+    "rows_read_only": 2396,
     "total": 2484
   },
   "sandbox_services_and_tasks": {

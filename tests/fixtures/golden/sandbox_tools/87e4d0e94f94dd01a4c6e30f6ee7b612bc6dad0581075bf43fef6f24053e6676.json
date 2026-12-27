@@ -4276,7 +4276,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:08,436",
         "name": "TextInputHost.exe",
-        "pid": null,
+        "pid": 5724,
         "ppid": 816,
         "sample_process_tree": false
       },
@@ -4285,7 +4285,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:53,969",
         "name": "WmiPrvSE.exe",
-        "pid": null,
+        "pid": 2792,
         "ppid": 816,
         "sample_process_tree": false
       },
@@ -4294,7 +4294,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:54,588",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 956,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -4303,7 +4303,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:26,959",
         "name": "TextInputHost.exe",
-        "pid": null,
+        "pid": 1268,
         "ppid": 816,
         "sample_process_tree": false
       },
@@ -4312,7 +4312,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:43,188",
         "name": "DynamicDependencyLifetimeManagerShadow.exe",
-        "pid": null,
+        "pid": 6848,
         "ppid": 6744,
         "sample_process_tree": false
       },
@@ -4321,7 +4321,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 23:25:35,205",
         "name": "87e4d0e94f94dd01a4c6.exe",
-        "pid": null,
+        "pid": 2056,
         "ppid": 2508,
         "sample_process_tree": true,
         "staged_by_sandbox": true
@@ -4331,7 +4331,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 23:25:37,327",
         "name": "Fondue.exe",
-        "pid": null,
+        "pid": 2628,
         "ppid": 2056,
         "sample_process_tree": true
       },
@@ -4340,7 +4340,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 23:25:41,104",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 816,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -4349,7 +4349,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 23:25:45,237",
         "name": "Fondue.exe",
-        "pid": null,
+        "pid": 5276,
         "ppid": 2628,
         "sample_process_tree": true
       }
@@ -4358,6 +4358,14 @@
     "total": 9
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "1268": 854,
+      "2056": 22,
+      "2628": 157,
+      "5276": 101,
+      "5724": 357,
+      "6848": 3
+    },
     "registry": [
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Ole\\AppCompat",
@@ -9790,6 +9798,7 @@
         "value": "{75207391-23F2-4396-85F0-8FDB879ED0ED}"
       }
     ],
+    "rows_read_only": 1086,
     "total": 1086
   },
   "sandbox_services_and_tasks": {

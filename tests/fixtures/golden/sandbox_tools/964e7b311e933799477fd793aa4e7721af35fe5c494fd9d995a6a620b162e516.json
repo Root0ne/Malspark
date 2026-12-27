@@ -3323,7 +3323,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:16,304",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 816,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -3332,7 +3332,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:20,085",
         "name": "Fondue.exe",
-        "pid": null,
+        "pid": 748,
         "ppid": 4720,
         "sample_process_tree": true
       },
@@ -3341,7 +3341,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:24,747",
         "name": "services.exe",
-        "pid": null,
+        "pid": 628,
         "ppid": 488,
         "sample_process_tree": false
       },
@@ -3350,7 +3350,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 21:18:08,802",
         "name": "964e7b311e933799477f.exe",
-        "pid": null,
+        "pid": 912,
         "ppid": 2508,
         "sample_process_tree": true
       },
@@ -3359,7 +3359,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 21:18:10,418",
         "name": "Fondue.exe",
-        "pid": null,
+        "pid": 4720,
         "ppid": 912,
         "sample_process_tree": true
       }
@@ -3367,6 +3367,11 @@
     "total": 5
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "4720": 158,
+      "748": 113,
+      "912": 22
+    },
     "registry": [
       {
         "key": "HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Control\\Lsa\\FipsAlgorithmPolicy",
@@ -4739,6 +4744,7 @@
         "value": null
       }
     ],
+    "rows_read_only": 274,
     "total": 274
   },
   "sandbox_services_and_tasks": {

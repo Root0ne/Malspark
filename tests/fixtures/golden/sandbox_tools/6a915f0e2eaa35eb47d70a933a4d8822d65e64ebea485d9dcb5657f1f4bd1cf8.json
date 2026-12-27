@@ -4003,7 +4003,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:02,136",
         "name": "powershell.exe",
-        "pid": null,
+        "pid": 3268,
         "ppid": 5000,
         "sample_process_tree": true
       },
@@ -4012,7 +4012,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:22,806",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 816,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -4021,7 +4021,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:02,452",
         "name": "services.exe",
-        "pid": null,
+        "pid": 628,
         "ppid": 488,
         "sample_process_tree": false
       },
@@ -4030,7 +4030,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:10,884",
         "name": "WmiPrvSE.exe",
-        "pid": null,
+        "pid": 5308,
         "ppid": 816,
         "sample_process_tree": false
       },
@@ -4039,7 +4039,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:12,098",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 2856,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -4048,7 +4048,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 20:11:36,172",
         "name": "6a915f0e2eaa35eb47d7.exe",
-        "pid": null,
+        "pid": 5000,
         "ppid": 2508,
         "sample_process_tree": true,
         "staged_by_sandbox": true
@@ -4058,6 +4058,10 @@
     "total": 6
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "3268": 432,
+      "5000": 13
+    },
     "registry": [
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Session Manager",
@@ -6147,6 +6151,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Tracing\\powershell_RASAPI32",
         "operation": "create",
+        "pids": [
+          "3268"
+        ],
         "value": null
       },
       {
@@ -6162,89 +6169,134 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Tracing\\powershell_RASAPI32\\EnableFileTracing",
         "operation": "modify",
+        "pids": [
+          "3268"
+        ],
         "value": "0",
         "value_name": "EnableFileTracing"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Tracing\\powershell_RASAPI32\\EnableAutoFileTracing",
         "operation": "modify",
+        "pids": [
+          "3268"
+        ],
         "value": "0",
         "value_name": "EnableAutoFileTracing"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Tracing\\powershell_RASAPI32\\EnableConsoleTracing",
         "operation": "modify",
+        "pids": [
+          "3268"
+        ],
         "value": "0",
         "value_name": "EnableConsoleTracing"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Tracing\\powershell_RASAPI32\\FileTracingMask",
         "operation": "modify",
+        "pids": [
+          "3268"
+        ],
         "value": "18446744073709486080",
         "value_name": "FileTracingMask"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Tracing\\powershell_RASAPI32\\ConsoleTracingMask",
         "operation": "modify",
+        "pids": [
+          "3268"
+        ],
         "value": "18446744073709486080",
         "value_name": "ConsoleTracingMask"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Tracing\\powershell_RASAPI32\\MaxFileSize",
         "operation": "modify",
+        "pids": [
+          "3268"
+        ],
         "value": "1048576",
         "value_name": "MaxFileSize"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Tracing\\powershell_RASAPI32\\FileDirectory",
         "operation": "modify",
+        "pids": [
+          "3268"
+        ],
         "value": "%windir%\\tracing",
         "value_name": "FileDirectory"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Tracing\\powershell_RASMANCS",
         "operation": "create",
+        "pids": [
+          "3268"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Tracing\\powershell_RASMANCS\\EnableFileTracing",
         "operation": "modify",
+        "pids": [
+          "3268"
+        ],
         "value": "0",
         "value_name": "EnableFileTracing"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Tracing\\powershell_RASMANCS\\EnableAutoFileTracing",
         "operation": "modify",
+        "pids": [
+          "3268"
+        ],
         "value": "0",
         "value_name": "EnableAutoFileTracing"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Tracing\\powershell_RASMANCS\\EnableConsoleTracing",
         "operation": "modify",
+        "pids": [
+          "3268"
+        ],
         "value": "0",
         "value_name": "EnableConsoleTracing"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Tracing\\powershell_RASMANCS\\FileTracingMask",
         "operation": "modify",
+        "pids": [
+          "3268"
+        ],
         "value": "18446744073709486080",
         "value_name": "FileTracingMask"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Tracing\\powershell_RASMANCS\\ConsoleTracingMask",
         "operation": "modify",
+        "pids": [
+          "3268"
+        ],
         "value": "18446744073709486080",
         "value_name": "ConsoleTracingMask"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Tracing\\powershell_RASMANCS\\MaxFileSize",
         "operation": "modify",
+        "pids": [
+          "3268"
+        ],
         "value": "1048576",
         "value_name": "MaxFileSize"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Tracing\\powershell_RASMANCS\\FileDirectory",
         "operation": "modify",
+        "pids": [
+          "3268"
+        ],
         "value": "%windir%\\tracing",
         "value_name": "FileDirectory"
       },
@@ -6329,6 +6381,7 @@
         "value": "\\x00"
       }
     ],
+    "rows_read_only": 435,
     "total": 451
   },
   "sandbox_services_and_tasks": {

@@ -872,6 +872,11 @@
     "mutexes": [
       "QQkSKphzIQjqO7Ob"
     ],
+    "pids": {
+      "QQkSKphzIQjqO7Ob": [
+        "2588"
+      ]
+    },
     "total": 1
   },
   "sandbox_network": {
@@ -3610,7 +3615,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 23:31:16,151",
         "name": "32cc6624192e6882d959.exe",
-        "pid": null,
+        "pid": 2588,
         "ppid": 2508,
         "sample_process_tree": true
       }
@@ -3618,6 +3623,9 @@
     "total": 1
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "2588": 78
+    },
     "registry": [
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\.NETFramework\\Policy\\",
@@ -4010,6 +4018,7 @@
         "value": null
       }
     ],
+    "rows_read_only": 78,
     "total": 78
   },
   "sandbox_services_and_tasks": {

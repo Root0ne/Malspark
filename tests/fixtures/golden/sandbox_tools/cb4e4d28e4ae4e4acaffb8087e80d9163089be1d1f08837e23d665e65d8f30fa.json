@@ -1418,6 +1418,17 @@
       "Local\\SM0:2672:168:WilStaging_02",
       "Local\\SM0:2672:64:WilError_03"
     ],
+    "pids": {
+      "DC_MUTEX-UTHKNW9": [
+        "6544"
+      ],
+      "Local\\SM0:2672:64:WilError_03": [
+        "2672"
+      ],
+      "Local\\SM0:6544:64:WilError_03": [
+        "6544"
+      ]
+    },
     "total": 9
   },
   "sandbox_network": {
@@ -3779,7 +3790,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:13,129",
         "name": "cmd.exe",
-        "pid": null,
+        "pid": 3520,
         "ppid": 2672,
         "sample_process_tree": true
       },
@@ -3788,7 +3799,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:13,168",
         "name": "cmd.exe",
-        "pid": null,
+        "pid": 1036,
         "ppid": 2672,
         "sample_process_tree": true
       },
@@ -3797,7 +3808,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:13,536",
         "name": "attrib.exe",
-        "pid": null,
+        "pid": 5300,
         "ppid": 1036,
         "sample_process_tree": true
       },
@@ -3806,7 +3817,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:13,536",
         "name": "attrib.exe",
-        "pid": null,
+        "pid": 5208,
         "ppid": 3520,
         "sample_process_tree": true
       },
@@ -3815,7 +3826,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:13,552",
         "name": "notepad.exe",
-        "pid": null,
+        "pid": 5224,
         "ppid": 2672,
         "sample_process_tree": true
       },
@@ -3824,7 +3835,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:25,364",
         "name": "msdcsc.exe",
-        "pid": null,
+        "pid": 6544,
         "ppid": 2672,
         "sample_process_tree": true
       },
@@ -3833,7 +3844,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:26,269",
         "name": "notepad.exe",
-        "pid": null,
+        "pid": 6992,
         "ppid": 6544,
         "sample_process_tree": true
       },
@@ -3842,7 +3853,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:47,994",
         "name": "services.exe",
-        "pid": null,
+        "pid": 628,
         "ppid": 488,
         "sample_process_tree": false
       },
@@ -3851,7 +3862,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 21:06:20,145",
         "name": "cb4e4d28e4ae4e4acaff.exe",
-        "pid": null,
+        "pid": 2672,
         "ppid": 2508,
         "sample_process_tree": true,
         "staged_by_sandbox": true
@@ -3861,7 +3872,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 21:06:31,826",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 816,
         "ppid": 628,
         "sample_process_tree": false
       }
@@ -3870,6 +3881,16 @@
     "total": 10
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "1036": 23,
+      "2672": 690,
+      "3520": 23,
+      "5208": 9,
+      "5224": 225,
+      "5300": 9,
+      "6544": 477,
+      "6992": 225
+    },
     "registry": [
       {
         "key": "HKEY_CURRENT_USER",
@@ -7044,17 +7065,26 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System",
         "operation": "create",
+        "pids": [
+          "6544"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\DisableTaskMgr",
         "operation": "modify",
+        "pids": [
+          "6544"
+        ],
         "value": "1",
         "value_name": "DisableTaskMgr"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\DisableRegistryTools",
         "operation": "modify",
+        "pids": [
+          "6544"
+        ],
         "value": "1",
         "value_name": "DisableRegistryTools"
       },
@@ -7096,18 +7126,27 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\ControlSet001\\Services\\SharedAccess\\Parameters\\FirewallPolicy\\StandardProfile\\EnableFirewall",
         "operation": "modify",
+        "pids": [
+          "6544"
+        ],
         "value": "0",
         "value_name": "EnableFirewall"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\ControlSet001\\Services\\SharedAccess\\Parameters\\FirewallPolicy\\StandardProfile\\DisableNotifications",
         "operation": "modify",
+        "pids": [
+          "6544"
+        ],
         "value": "0",
         "value_name": "DisableNotifications"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\EnableLUA",
         "operation": "modify",
+        "pids": [
+          "6544"
+        ],
         "value": "0",
         "value_name": "EnableLUA"
       },
@@ -7129,12 +7168,18 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Security Center\\AntiVirusDisableNotify",
         "operation": "modify",
+        "pids": [
+          "6544"
+        ],
         "value": "1",
         "value_name": "AntiVirusDisableNotify"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Security Center\\UpdatesDisableNotify",
         "operation": "modify",
+        "pids": [
+          "6544"
+        ],
         "value": "1",
         "value_name": "UpdatesDisableNotify"
       },
@@ -7146,6 +7191,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\ControlSet001\\Services\\wscsvc\\Start",
         "operation": "modify",
+        "pids": [
+          "6544"
+        ],
         "value": "4",
         "value_name": "Start"
       },
@@ -7167,16 +7215,25 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\CurrentVersion",
         "operation": "create",
+        "pids": [
+          "6544"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\CurrentVersion\\Explorern",
         "operation": "create",
+        "pids": [
+          "6544"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\CurrentVersion\\Explorern\\NoControlPanel",
         "operation": "modify",
+        "pids": [
+          "6544"
+        ],
         "value": "1",
         "value_name": "NoControlPanel"
       },
@@ -7433,12 +7490,19 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run\\MicroUpdate",
         "operation": "modify",
+        "pids": [
+          "2672",
+          "6544"
+        ],
         "value": "C:\\Users\\Admin\\AppData\\Roaming\\MSDCSC\\msdcsc.exe",
         "value_name": "MicroUpdate"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\DC3_FEXEC",
         "operation": "create",
+        "pids": [
+          "2672"
+        ],
         "value": null
       },
       {
@@ -7689,6 +7753,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\\UserInit",
         "operation": "modify",
+        "pids": [
+          "2672"
+        ],
         "value": "C:\\Windows\\system32\\userinit.exe,C:\\Users\\Admin\\AppData\\Roaming\\MSDCSC\\msdcsc.exe",
         "value_name": "UserInit"
       },
@@ -8598,6 +8665,7 @@
         "value": "{c53e07ec-25f3-4093-aa39-fc67ea22e99d}"
       }
     ],
+    "rows_read_only": 928,
     "total": 943
   },
   "sandbox_services_and_tasks": {

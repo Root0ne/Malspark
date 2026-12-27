@@ -3332,7 +3332,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:52:54,840",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 4108,
         "ppid": 1704,
         "sample_process_tree": true
       },
@@ -3341,7 +3341,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:52:57,517",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 5324,
         "ppid": 4108,
         "sample_process_tree": true
       },
@@ -3350,7 +3350,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:52:59,373",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 5716,
         "ppid": 5324,
         "sample_process_tree": true
       },
@@ -3359,7 +3359,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:01,443",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 6124,
         "ppid": 5716,
         "sample_process_tree": true
       },
@@ -3368,7 +3368,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:05,913",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 6692,
         "ppid": 6124,
         "sample_process_tree": true
       },
@@ -3377,7 +3377,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:08,590",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 3784,
         "ppid": 6692,
         "sample_process_tree": true
       },
@@ -3386,7 +3386,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:11,781",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 7360,
         "ppid": 3784,
         "sample_process_tree": true
       },
@@ -3395,7 +3395,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:15,338",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 7768,
         "ppid": 7360,
         "sample_process_tree": true
       },
@@ -3404,7 +3404,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:21,392",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 7636,
         "ppid": 7768,
         "sample_process_tree": true
       },
@@ -3413,7 +3413,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:23,798",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 7980,
         "ppid": 7636,
         "sample_process_tree": true
       },
@@ -3422,7 +3422,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:28,485",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 768,
         "ppid": 7980,
         "sample_process_tree": true
       },
@@ -3431,7 +3431,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:31,631",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 8316,
         "ppid": 768,
         "sample_process_tree": true
       },
@@ -3440,7 +3440,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:35,097",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 8964,
         "ppid": 8316,
         "sample_process_tree": true
       },
@@ -3449,7 +3449,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:39,050",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 9200,
         "ppid": 8964,
         "sample_process_tree": true
       },
@@ -3458,7 +3458,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:42,300",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 9520,
         "ppid": 9200,
         "sample_process_tree": true
       },
@@ -3467,7 +3467,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:44,644",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 9892,
         "ppid": 9520,
         "sample_process_tree": true
       },
@@ -3476,7 +3476,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:49,077",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 9572,
         "ppid": 9892,
         "sample_process_tree": true
       },
@@ -3485,7 +3485,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:56,163",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 10508,
         "ppid": 9572,
         "sample_process_tree": true
       },
@@ -3494,7 +3494,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:59,110",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 10896,
         "ppid": 10508,
         "sample_process_tree": true
       },
@@ -3503,7 +3503,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:02,217",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 4632,
         "ppid": 10896,
         "sample_process_tree": true
       },
@@ -3512,7 +3512,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:05,230",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 10956,
         "ppid": 4632,
         "sample_process_tree": true
       },
@@ -3521,7 +3521,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:08,058",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 11476,
         "ppid": 10956,
         "sample_process_tree": true
       },
@@ -3530,7 +3530,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:11,868",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 12016,
         "ppid": 11476,
         "sample_process_tree": true
       },
@@ -3539,7 +3539,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:15,247",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 11572,
         "ppid": 12016,
         "sample_process_tree": true
       },
@@ -3548,7 +3548,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:19,390",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 12292,
         "ppid": 11572,
         "sample_process_tree": true
       },
@@ -3557,7 +3557,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:22,310",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 12656,
         "ppid": 12292,
         "sample_process_tree": true
       },
@@ -3566,7 +3566,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:24,997",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 13008,
         "ppid": 12656,
         "sample_process_tree": true
       },
@@ -3575,7 +3575,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:27,997",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 12680,
         "ppid": 13008,
         "sample_process_tree": true
       },
@@ -3584,7 +3584,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:31,971",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 13536,
         "ppid": 12680,
         "sample_process_tree": true
       },
@@ -3593,7 +3593,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:37,174",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 13984,
         "ppid": 13536,
         "sample_process_tree": true
       },
@@ -3602,7 +3602,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:40,799",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 4748,
         "ppid": 13984,
         "sample_process_tree": true
       },
@@ -3611,7 +3611,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:44,471",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 1132,
         "ppid": 4748,
         "sample_process_tree": true
       },
@@ -3620,7 +3620,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:48,049",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 14684,
         "ppid": 1132,
         "sample_process_tree": true
       },
@@ -3629,7 +3629,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:51,392",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 15128,
         "ppid": 14684,
         "sample_process_tree": true
       },
@@ -3638,7 +3638,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:53,817",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 6984,
         "ppid": 15128,
         "sample_process_tree": true
       },
@@ -3647,7 +3647,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:56,692",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 15460,
         "ppid": 6984,
         "sample_process_tree": true
       },
@@ -3656,7 +3656,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:59,395",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 15812,
         "ppid": 15460,
         "sample_process_tree": true
       },
@@ -3665,7 +3665,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:01,692",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 16160,
         "ppid": 15812,
         "sample_process_tree": true
       },
@@ -3674,7 +3674,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:04,192",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 16036,
         "ppid": 16160,
         "sample_process_tree": true
       },
@@ -3683,7 +3683,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:06,521",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 16664,
         "ppid": 16036,
         "sample_process_tree": true
       },
@@ -3692,7 +3692,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:08,957",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 17016,
         "ppid": 16664,
         "sample_process_tree": true
       },
@@ -3701,7 +3701,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:11,660",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 17364,
         "ppid": 17016,
         "sample_process_tree": true
       },
@@ -3710,7 +3710,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:14,145",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 17452,
         "ppid": 17364,
         "sample_process_tree": true
       },
@@ -3719,7 +3719,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:16,957",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 17804,
         "ppid": 17452,
         "sample_process_tree": true
       },
@@ -3728,7 +3728,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:20,051",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 18176,
         "ppid": 17804,
         "sample_process_tree": true
       },
@@ -3737,7 +3737,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:22,426",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 17824,
         "ppid": 18176,
         "sample_process_tree": true
       },
@@ -3746,7 +3746,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:25,222",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 18600,
         "ppid": 17824,
         "sample_process_tree": true
       },
@@ -3755,7 +3755,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:27,863",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 18972,
         "ppid": 18600,
         "sample_process_tree": true
       },
@@ -3764,7 +3764,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:30,754",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 19324,
         "ppid": 18972,
         "sample_process_tree": true
       },
@@ -3773,7 +3773,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:33,457",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 19480,
         "ppid": 19324,
         "sample_process_tree": true
       },
@@ -3782,7 +3782,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:36,269",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 19924,
         "ppid": 19480,
         "sample_process_tree": true
       },
@@ -3791,7 +3791,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:39,097",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 20312,
         "ppid": 19924,
         "sample_process_tree": true
       },
@@ -3800,7 +3800,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:41,722",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 20344,
         "ppid": 20312,
         "sample_process_tree": true
       },
@@ -3809,7 +3809,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:44,425",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 20768,
         "ppid": 20344,
         "sample_process_tree": true
       },
@@ -3818,7 +3818,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 20:17:34,939",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 4648,
         "ppid": 2508,
         "sample_process_tree": true,
         "staged_by_sandbox": true
@@ -3828,7 +3828,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 20:17:38,563",
         "name": "a9b8879292fbf7bd63b7.exe",
-        "pid": null,
+        "pid": 1704,
         "ppid": 4648,
         "sample_process_tree": true
       }
@@ -3837,6 +3837,19 @@
     "total": 56
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "1132": 103,
+      "1704": 103,
+      "3784": 103,
+      "4108": 103,
+      "4632": 103,
+      "4648": 103,
+      "4748": 103,
+      "5324": 103,
+      "5716": 103,
+      "768": 103
+    },
+    "read_by_total": 56,
     "registry": [
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\SideBySide",
@@ -4354,6 +4367,7 @@
         "value": null
       }
     ],
+    "rows_read_only": 103,
     "total": 103
   },
   "sandbox_services_and_tasks": {

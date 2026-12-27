@@ -2702,6 +2702,26 @@
       "Local\\SM0:712:168:WilStaging_02",
       "Local\\SM0:712:64:WilError_03"
     ],
+    "pids": {
+      "KdcDBGlobalMutexC:_Users_Admin_AppData_Roaming_Kingsoft_wps_dcsdk_cache.db": [
+        "3336"
+      ],
+      "cversions.3.m": [
+        "2508"
+      ],
+      "kdevops_12.1.0.26886.lock": [
+        "3336"
+      ],
+      "ofCCEtmvOHkLmRgGFdUz": [
+        "712"
+      ],
+      "remcos_rcwmeclkzt": [
+        "4976"
+      ],
+      "{7B585BD5-8E73-4058-B7DF-F46EE9AB43BC}KDCSDK_SEND_LOCK_MUTEX0e0869bc90183f1ca13d91fdea2db43d": [
+        "3336"
+      ]
+    },
     "total": 16
   },
   "sandbox_network": {
@@ -5416,7 +5436,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:02,738",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 816,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -5425,7 +5445,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:13,289",
         "name": "TiWorker.exe",
-        "pid": null,
+        "pid": 3128,
         "ppid": 816,
         "sample_process_tree": false
       },
@@ -5434,7 +5454,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:14,692",
         "name": "explorer.exe",
-        "pid": null,
+        "pid": 2508,
         "ppid": 2484,
         "sample_process_tree": false
       },
@@ -5443,7 +5463,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:15,104",
         "name": "powershell.exe",
-        "pid": null,
+        "pid": 1988,
         "ppid": 712,
         "sample_process_tree": true
       },
@@ -5452,7 +5472,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:18,700",
         "name": "6da676db8e7ca7727cc1.exe",
-        "pid": null,
+        "pid": 4976,
         "ppid": 712,
         "sample_process_tree": true
       },
@@ -5461,7 +5481,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:41,935",
         "name": "wpscloudsvr.exe",
-        "pid": null,
+        "pid": 3336,
         "ppid": 956,
         "sample_process_tree": false
       },
@@ -5470,7 +5490,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:45,343",
         "name": "dllhost.exe",
-        "pid": null,
+        "pid": 8548,
         "ppid": 816,
         "sample_process_tree": false
       },
@@ -5479,7 +5499,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:47,045",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 988,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -5488,7 +5508,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:47,170",
         "name": "wps.exe",
-        "pid": null,
+        "pid": 8560,
         "ppid": 3336,
         "sample_process_tree": false
       },
@@ -5497,7 +5517,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:49,367",
         "name": "kwinappinstaller.exe",
-        "pid": null,
+        "pid": 9220,
         "ppid": 3336,
         "sample_process_tree": false
       },
@@ -5506,7 +5526,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:52,275",
         "name": "wps.exe",
-        "pid": null,
+        "pid": 9804,
         "ppid": 3336,
         "sample_process_tree": false
       },
@@ -5515,7 +5535,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:54,671",
         "name": "WmiPrvSE.exe",
-        "pid": null,
+        "pid": 9400,
         "ppid": 816,
         "sample_process_tree": false
       },
@@ -5524,7 +5544,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:55,907",
         "name": "kwinappinstaller.exe",
-        "pid": null,
+        "pid": 10300,
         "ppid": 3336,
         "sample_process_tree": false
       },
@@ -5533,7 +5553,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 22:41:30,964",
         "name": "6da676db8e7ca7727cc1.exe",
-        "pid": null,
+        "pid": 712,
         "ppid": 2508,
         "sample_process_tree": true,
         "staged_by_sandbox": true
@@ -5543,6 +5563,19 @@
     "total": 14
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "10300": 131,
+      "1988": 625,
+      "2508": 459,
+      "3128": 209,
+      "3336": 245,
+      "712": 2344,
+      "8548": 226,
+      "8560": 41,
+      "9220": 131,
+      "9804": 41
+    },
+    "read_by_total": 11,
     "registry": [
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Tracing",
@@ -6087,6 +6120,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\COMPONENTS\\ServicingStackVersions\\10.0.19041.5967 (WinBuild.160101.0800)",
         "operation": "modify",
+        "pids": [
+          "3128"
+        ],
         "value": "2026/7/25:17:55:17.931 10.0.19041.5967 (WinBuild.160101.0800)",
         "value_name": "10.0.19041.5967 (WinBuild.160101.0800)"
       },
@@ -7333,6 +7369,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Search\\InstalledWin32AppsRevision",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": "{E0BC6959-A8D2-4F97-A4AF-56191B9ACBCD}",
         "value_name": "InstalledWin32AppsRevision"
       },
@@ -7894,6 +7933,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\StartIsBack\\Cache\\IdealHeight.6",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": "0",
         "value_name": "IdealHeight.6"
       },
@@ -10750,24 +10792,40 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\ZoneMap\\ProxyBypass",
         "operation": "modify",
+        "pids": [
+          "1988",
+          "712"
+        ],
         "value": "1",
         "value_name": "ProxyBypass"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\ZoneMap\\IntranetName",
         "operation": "modify",
+        "pids": [
+          "1988",
+          "712"
+        ],
         "value": "1",
         "value_name": "IntranetName"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\ZoneMap\\UNCAsIntranet",
         "operation": "modify",
+        "pids": [
+          "1988",
+          "712"
+        ],
         "value": "1",
         "value_name": "UNCAsIntranet"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\ZoneMap\\AutoDetect",
         "operation": "modify",
+        "pids": [
+          "1988",
+          "712"
+        ],
         "value": "0",
         "value_name": "AutoDetect"
       },
@@ -11874,6 +11932,9 @@
       {
         "key": "HKEY_CURRENT_USER\\Software\\remcos_rcwmeclkzt\\",
         "operation": "create",
+        "pids": [
+          "4976"
+        ],
         "value": null
       },
       {
@@ -11884,6 +11945,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\remcos_rcwmeclkzt\\EXEpath",
         "operation": "modify",
+        "pids": [
+          "4976"
+        ],
         "value": "\\xffe7\\xff88\\xffb01:\\xffe8I\\xff94\\xfff8\\xff82\\xffc2w\\xff93T\\xfff1\\xffbc:\\xfff0\\x06^\\xffcc\\xff96\\x7fh\\xfffaJ7\\xffa8MZG\\xffca\\xff98\\xffa3\\xff97\\xffdc\\x0el\\xff88[\\xffba\\xffc0Q7 \\xffb7\\xff8a\\x08\\xff93\\xffea\\xff86\\xffc9{\\xffee",
         "value_name": "EXEpath"
       },
@@ -12030,6 +12094,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\WPSCloud\\tipWinid",
         "operation": "modify",
+        "pids": [
+          "3336"
+        ],
         "value": "\\xea\\x02\\x06\\x00\\x00\\x00\\x00\\x00",
         "value_name": "tipWinid"
       },
@@ -12121,6 +12188,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\WPSCloud\\Nse\\IsEnterprise",
         "operation": "modify",
+        "pids": [
+          "3336"
+        ],
         "value": "0",
         "value_name": "IsEnterprise"
       },
@@ -12147,42 +12217,63 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\WPSCloud\\kicUploadFileSwitch",
         "operation": "modify",
+        "pids": [
+          "3336"
+        ],
         "value": "true",
         "value_name": "kicUploadFileSwitch"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\WPSCloud\\kicFileTransferSwitch",
         "operation": "modify",
+        "pids": [
+          "3336"
+        ],
         "value": "true",
         "value_name": "kicFileTransferSwitch"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\WPSCloud\\kicShareFileSwitch",
         "operation": "modify",
+        "pids": [
+          "3336"
+        ],
         "value": "true",
         "value_name": "kicShareFileSwitch"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\WPSCloud\\kicSyncFolderSwitch",
         "operation": "modify",
+        "pids": [
+          "3336"
+        ],
         "value": "true",
         "value_name": "kicSyncFolderSwitch"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\WPSCloud\\kicDesktopSyncSwitch",
         "operation": "modify",
+        "pids": [
+          "3336"
+        ],
         "value": "true",
         "value_name": "kicDesktopSyncSwitch"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\WPSCloud\\kicUploadSyncSwitch",
         "operation": "modify",
+        "pids": [
+          "3336"
+        ],
         "value": "true",
         "value_name": "kicUploadSyncSwitch"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\WPSCloud\\kicSendBySwitch",
         "operation": "modify",
+        "pids": [
+          "3336"
+        ],
         "value": "true",
         "value_name": "kicSendBySwitch"
       },
@@ -12509,6 +12600,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\WPSCloud\\clouddisk\\wpsphotostatus",
         "operation": "modify",
+        "pids": [
+          "3336"
+        ],
         "value": "0",
         "value_name": "wpsphotostatus"
       },
@@ -12550,6 +12644,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\WPSCloud\\userinfo\\userid",
         "operation": "modify",
+        "pids": [
+          "3336"
+        ],
         "value": null,
         "value_name": "userid"
       },
@@ -12561,6 +12658,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\WPSCloud\\userinfo\\companyid",
         "operation": "modify",
+        "pids": [
+          "3336"
+        ],
         "value": null,
         "value_name": "companyid"
       },
@@ -12577,12 +12677,18 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\WPSCloud\\guestAccount",
         "operation": "modify",
+        "pids": [
+          "3336"
+        ],
         "value": "false",
         "value_name": "guestAccount"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\WPSCloud\\usercenter\\welcomeBind",
         "operation": "modify",
+        "pids": [
+          "3336"
+        ],
         "value": "false",
         "value_name": "welcomeBind"
       },
@@ -12594,6 +12700,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\Common\\SecdocLastActiveUser",
         "operation": "modify",
+        "pids": [
+          "3336"
+        ],
         "value": null,
         "value_name": "SecdocLastActiveUser"
       },
@@ -12720,6 +12829,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\wps\\RecentFiles\\PersistentStatus",
         "operation": "modify",
+        "pids": [
+          "3336"
+        ],
         "value": "1",
         "value_name": "PersistentStatus"
       },
@@ -12756,6 +12868,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\et\\RecentFiles\\PersistentStatus",
         "operation": "modify",
+        "pids": [
+          "3336"
+        ],
         "value": "1",
         "value_name": "PersistentStatus"
       },
@@ -12792,6 +12907,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\wpp\\RecentFiles\\PersistentStatus",
         "operation": "modify",
+        "pids": [
+          "3336"
+        ],
         "value": "1",
         "value_name": "PersistentStatus"
       },
@@ -12828,6 +12946,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\pdf\\RecentFiles\\PersistentStatus",
         "operation": "modify",
+        "pids": [
+          "3336"
+        ],
         "value": "1",
         "value_name": "PersistentStatus"
       },
@@ -12864,6 +12985,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\ofd\\RecentFiles\\PersistentStatus",
         "operation": "modify",
+        "pids": [
+          "3336"
+        ],
         "value": "1",
         "value_name": "PersistentStatus"
       },
@@ -13005,24 +13129,36 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\WPSCloud\\usercenter\\devices\\transfer_helper_nearfield_switch",
         "operation": "modify",
+        "pids": [
+          "3336"
+        ],
         "value": "true",
         "value_name": "transfer_helper_nearfield_switch"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\WPSCloud\\usercenter\\devices\\transfer_helper_feature_check",
         "operation": "modify",
+        "pids": [
+          "3336"
+        ],
         "value": "true",
         "value_name": "transfer_helper_feature_check"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\WPSCloud\\usercenter\\devices\\softbuss_transfer_helper",
         "operation": "modify",
+        "pids": [
+          "3336"
+        ],
         "value": "true",
         "value_name": "softbuss_transfer_helper"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\WPSCloud\\usercenter\\devices\\transfer_helper_nearfield_datasendpersecond",
         "operation": "modify",
+        "pids": [
+          "3336"
+        ],
         "value": "11534336",
         "value_name": "transfer_helper_nearfield_datasendpersecond"
       },
@@ -13034,36 +13170,54 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\ktransferhelper\\pullmsgswitch",
         "operation": "modify",
+        "pids": [
+          "3336"
+        ],
         "value": "true",
         "value_name": "pullmsgswitch"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\ktransferhelper\\usev3switch",
         "operation": "modify",
+        "pids": [
+          "3336"
+        ],
         "value": "true",
         "value_name": "usev3switch"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\WPSCloud\\usercenter\\devices\\send_my_device_switch",
         "operation": "modify",
+        "pids": [
+          "3336"
+        ],
         "value": "true",
         "value_name": "send_my_device_switch"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\ktransferhelper\\disableSendToWpsReport",
         "operation": "modify",
+        "pids": [
+          "3336"
+        ],
         "value": "false",
         "value_name": "disableSendToWpsReport"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\ktransferhelper\\sendToWpsFirstReportTimerSec",
         "operation": "modify",
+        "pids": [
+          "3336"
+        ],
         "value": "301",
         "value_name": "sendToWpsFirstReportTimerSec"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\ktransferhelper\\enableWin11MenuSendMyDevice",
         "operation": "modify",
+        "pids": [
+          "3336"
+        ],
         "value": "false",
         "value_name": "enableWin11MenuSendMyDevice"
       },
@@ -13565,12 +13719,18 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\DeliveryOptimization\\Config\\DownloadMode_BackCompat",
         "operation": "modify",
+        "pids": [
+          "8548"
+        ],
         "value": "0",
         "value_name": "DownloadMode_BackCompat"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\DeliveryOptimization\\Config\\DODownloadMode",
         "operation": "modify",
+        "pids": [
+          "8548"
+        ],
         "value": "0",
         "value_name": "DODownloadMode"
       },
@@ -14152,12 +14312,18 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\KBinLayoutOpt\\35\\BootTime",
         "operation": "modify",
+        "pids": [
+          "8560"
+        ],
         "value": "S\\xf6\\x0e\\xd1^\\x1c\\xdd\\x01",
         "value_name": "BootTime"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\KBinLayoutOpt\\35\\BootComponent",
         "operation": "modify",
+        "pids": [
+          "8560"
+        ],
         "value": "\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00",
         "value_name": "BootComponent"
       },
@@ -14179,6 +14345,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\KBinLayoutOpt\\35\\BootDuration",
         "operation": "modify",
+        "pids": [
+          "8560"
+        ],
         "value": "S\\xf6\\x0e\\xd1^\\x1c\\xdd\\x01",
         "value_name": "BootDuration"
       },
@@ -14300,6 +14469,10 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\Common\\kcrashdumper\\reginfo\\WerRet",
         "operation": "modify",
+        "pids": [
+          "8560",
+          "9804"
+        ],
         "value": "0",
         "value_name": "WerRet"
       },
@@ -24279,6 +24452,7 @@
         "value": null
       }
     ],
+    "rows_read_only": 3693,
     "total": 3738
   },
   "sandbox_services_and_tasks": {

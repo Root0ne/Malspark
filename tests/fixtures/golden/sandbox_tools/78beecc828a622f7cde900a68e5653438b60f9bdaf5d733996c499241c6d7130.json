@@ -1397,6 +1397,14 @@
       "Global\\WerMgrUploadingLock",
       "Local\\SM0:7932:304:WilStaging_02"
     ],
+    "pids": {
+      "Global\\WerMgrUploadingLock": [
+        "7640"
+      ],
+      "Local\\SM0:7640:120:WilError_03": [
+        "7640"
+      ]
+    },
     "total": 4
   },
   "sandbox_network": {
@@ -4064,7 +4072,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:52:35,325",
         "name": "rundll32.exe",
-        "pid": null,
+        "pid": 3928,
         "ppid": 2508
       },
       {
@@ -4072,7 +4080,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:52:43,665",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 816,
         "ppid": 628
       },
       {
@@ -4080,7 +4088,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:52:45,772",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 956,
         "ppid": 628
       },
       {
@@ -4088,7 +4096,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:24,571",
         "name": "TiWorker.exe",
-        "pid": null,
+        "pid": 5096,
         "ppid": 816
       },
       {
@@ -4096,7 +4104,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:08,472",
         "name": "DynamicDependencyLifetimeManagerShadow.exe",
-        "pid": null,
+        "pid": 3128,
         "ppid": 6980
       },
       {
@@ -4104,7 +4112,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:11,286",
         "name": "DynamicDependencyLifetimeManagerShadow.exe",
-        "pid": null,
+        "pid": 6352,
         "ppid": 6832
       },
       {
@@ -4112,7 +4120,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:28,472",
         "name": "wermgr.exe",
-        "pid": null,
+        "pid": 7640,
         "ppid": 956
       },
       {
@@ -4120,13 +4128,21 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:42,000",
         "name": "dllhost.exe",
-        "pid": null,
+        "pid": 7932,
         "ppid": 816
       }
     ],
     "total": 8
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "3128": 3,
+      "3928": 151,
+      "5096": 159,
+      "6352": 3,
+      "7640": 144,
+      "7932": 226
+    },
     "registry": [
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\SideBySide",
@@ -5356,6 +5372,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\COMPONENTS\\ServicingStackVersions\\10.0.19041.5967 (WinBuild.160101.0800)",
         "operation": "modify",
+        "pids": [
+          "5096"
+        ],
         "value": "2026/7/25:17:54:26.256 10.0.19041.5967 (WinBuild.160101.0800)",
         "value_name": "10.0.19041.5967 (WinBuild.160101.0800)"
       },
@@ -6732,12 +6751,18 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\DeliveryOptimization\\Config\\DownloadMode_BackCompat",
         "operation": "modify",
+        "pids": [
+          "7932"
+        ],
         "value": "0",
         "value_name": "DownloadMode_BackCompat"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\DeliveryOptimization\\Config\\DODownloadMode",
         "operation": "modify",
+        "pids": [
+          "7932"
+        ],
         "value": "0",
         "value_name": "DODownloadMode"
       },
@@ -7297,6 +7322,7 @@
         "value": null
       }
     ],
+    "rows_read_only": 630,
     "total": 633
   },
   "sandbox_services_and_tasks": {

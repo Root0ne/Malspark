@@ -3741,7 +3741,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:12,492",
         "name": "WmiPrvSE.exe",
-        "pid": null,
+        "pid": 5428,
         "ppid": 816,
         "sample_process_tree": false
       },
@@ -3750,7 +3750,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:13,743",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 4892,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -3759,7 +3759,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 22:25:54,610",
         "name": "c6e6ac05a991d12c28d6.exe",
-        "pid": null,
+        "pid": 4280,
         "ppid": 2508,
         "sample_process_tree": true,
         "staged_by_sandbox": true
@@ -3769,7 +3769,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 22:25:56,267",
         "name": "Fondue.exe",
-        "pid": null,
+        "pid": 2684,
         "ppid": 4280,
         "sample_process_tree": true
       },
@@ -3778,7 +3778,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 22:26:01,979",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 816,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -3787,7 +3787,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 22:26:05,743",
         "name": "Fondue.exe",
-        "pid": null,
+        "pid": 4508,
         "ppid": 2684,
         "sample_process_tree": true
       },
@@ -3796,7 +3796,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 22:26:45,768",
         "name": "services.exe",
-        "pid": null,
+        "pid": 628,
         "ppid": 488,
         "sample_process_tree": false
       }
@@ -3805,6 +3805,11 @@
     "total": 7
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "2684": 161,
+      "4280": 22,
+      "4508": 108
+    },
     "registry": [
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\.NETFramework\\Policy\\",
@@ -5137,6 +5142,7 @@
         "value": null
       }
     ],
+    "rows_read_only": 266,
     "total": 266
   },
   "sandbox_services_and_tasks": {

@@ -3321,7 +3321,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:16,162",
         "name": "e8d4ad02e8811033f3ce.exe",
-        "pid": null,
+        "pid": 4280,
         "ppid": 2508,
         "sample_process_tree": true,
         "staged_by_sandbox": true
@@ -3331,6 +3331,9 @@
     "total": 1
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "4280": 81
+    },
     "registry": [
       {
         "key": "HKEY_CURRENT_USER",
@@ -3725,6 +3728,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\DC3_FEXEC",
         "operation": "create",
+        "pids": [
+          "4280"
+        ],
         "value": null
       },
       {
@@ -3735,6 +3741,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run\\Runtime Broker",
         "operation": "modify",
+        "pids": [
+          "4280"
+        ],
         "value": "C:\\Windows\\system32\\MSDCSC\\Runtime Broker.exe",
         "value_name": "Runtime Broker"
       },
@@ -3751,10 +3760,14 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\\UserInit",
         "operation": "modify",
+        "pids": [
+          "4280"
+        ],
         "value": "C:\\Windows\\system32\\userinit.exe,C:\\Windows\\system32\\MSDCSC\\Runtime Broker.exe",
         "value_name": "UserInit"
       }
     ],
+    "rows_read_only": 81,
     "total": 84
   },
   "sandbox_services_and_tasks": {

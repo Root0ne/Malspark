@@ -1185,7 +1185,7 @@ class MarkdownRenderer:
 
         # 5.5 Discovery.
         measured = []
-        commands, others = started_by_the_sample(report)
+        commands, _others = started_by_the_sample(report)
         if commands:
             measured.extend([f"_{OBSERVED}:_ commands the sample started", ""])
             measured.append(_row("PID", "Command line"))
@@ -1193,7 +1193,7 @@ class MarkdownRenderer:
             for node in commands[:20]:
                 measured.append(_row(node.pid, _code_span(_whole(ctx.plain(node.command_line)))))
             measured.extend(_left_out(len(commands), 20, "commands"))
-            measured.extend(not_started_by_the_sample_line(others))
+            measured.extend(not_started_by_the_sample_line(report))
         blocks.append(
             _subsection(
                 "5.5",
@@ -7992,17 +7992,28 @@ def started_by_the_sample(report: MalwareReport) -> tuple[list[ProcessNode], lis
     their own lineage, and one with no recorded pid by its own facts and its
     parent.
     """
-    from malspark.schemas.sandbox_report import PLACED_IN_TREE, process_placement
+    started, others, _unsettled = _commands_by_place(report)
+    return started, others
+
+
+def _commands_by_place(
+    report: MalwareReport,
+) -> tuple[list[ProcessNode], list[ProcessNode], set[int]]:
+    """The two lists of :func:`started_by_the_sample`, and which processes (by ``id``) the
+    listing does not settle (``PLACED_UNSETTLED``): neither the sample's nor another's."""
+    from malspark.schemas.sandbox_report import (
+        PLACED_IN_TREE,
+        PLACED_UNSETTLED,
+        process_placement,
+    )
 
     dynamic = report.dynamic
     roots = distinct_processes(dynamic.process_tree if dynamic else [])
-    in_tree = {
-        id(node)
-        for node, where in process_placement(
-            roots, str(report.identity.file_name or ""), str(report.identity.hashes.sha256 or "")
-        )
-        if where == PLACED_IN_TREE
-    }
+    placed = process_placement(
+        roots, str(report.identity.file_name or ""), str(report.identity.hashes.sha256 or "")
+    )
+    in_tree = {id(node) for node, where in placed if where == PLACED_IN_TREE}
+    unsettled = {id(node) for node, where in placed if where == PLACED_UNSETTLED}
     started: list[ProcessNode] = []
     others: list[ProcessNode] = []
 
@@ -8016,24 +8027,36 @@ def started_by_the_sample(report: MalwareReport) -> tuple[list[ProcessNode], lis
 
     for root in roots:
         _walk(root)
-    return started, others
+    return started, others, unsettled
 
 
 def not_started_by_the_sample_line(
-    others: list[ProcessNode], tree: str = "the process tree"
+    report: MalwareReport, tree: str = "the process tree"
 ) -> list[str]:
     """The line under a table of the sample's commands for the processes it leaves out,
-    naming where ``tree`` lists every process."""
-    if not others:
+    naming where ``tree`` lists every process.
+
+    A process the listing does not settle is said as such, apart from the
+    ones that are not the sample's.
+    """
+    _started, others, unsettled = _commands_by_place(report)
+    said = []
+    for held, words in (
+        ([n for n in others if id(n) not in unsettled], "not attributed to the sample"),
+        (
+            [n for n in others if id(n) in unsettled],
+            "not settled, since the listing does not say whether the process is the sample's",
+        ),
+    ):
+        if not held:
+            continue
+        pids = ", ".join(str(node.pid) for node in held[:10])
+        more = f" and {len(held) - 10:,} more" if len(held) > 10 else ""
+        many = "" if len(held) == 1 else "s"
+        said.append(f"{len(held):,} command line{many} {words} (pid{many} {pids}{more})")
+    if not said:
         return []
-    pids = ", ".join(str(node.pid) for node in others[:10])
-    more = f" and {len(others) - 10:,} more" if len(others) > 10 else ""
-    one = len(others) == 1
-    return [
-        "",
-        f"_Not listed: {len(others):,} command line{'' if one else 's'} not attributed to "
-        f"the sample (pid{'' if one else 's'} {pids}{more}); {tree} lists every process._",
-    ]
+    return ["", f"_Not listed: {'; '.join(said)}; {tree} lists every process._"]
 
 
 def _as_is(text: str) -> str:

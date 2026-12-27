@@ -911,6 +911,11 @@
     "mutexes": [
       "AdminvK6n_X2aQ3vS_3rZ1e"
     ],
+    "pids": {
+      "AdminvK6n_X2aQ3vS_3rZ1e": [
+        "4460"
+      ]
+    },
     "total": 1
   },
   "sandbox_network": {
@@ -3366,7 +3371,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:52:48,340",
         "name": "AppLaunch.exe",
-        "pid": null,
+        "pid": 4460,
         "ppid": 288,
         "sample_process_tree": true
       },
@@ -3375,7 +3380,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 23:29:32,801",
         "name": "6f2ec2f8dd5ec28adb7f.exe",
-        "pid": null,
+        "pid": 288,
         "ppid": 2508,
         "sample_process_tree": true,
         "staged_by_sandbox": true
@@ -3385,6 +3390,10 @@
     "total": 2
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "288": 12,
+      "4460": 117
+    },
     "registry": [
       {
         "key": "HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Control\\Lsa\\FipsAlgorithmPolicy",
@@ -4032,6 +4041,7 @@
         "value": null
       }
     ],
+    "rows_read_only": 129,
     "total": 129
   },
   "sandbox_services_and_tasks": {

@@ -498,6 +498,11 @@
     "mutexes": [
       "Muju_"
     ],
+    "pids": {
+      "Muju_": [
+        "2452"
+      ]
+    },
     "total": 1
   },
   "sandbox_network": {
@@ -2893,7 +2898,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 20:54:11,749",
         "name": "4593213d8126635e53fd.exe",
-        "pid": null,
+        "pid": 2452,
         "ppid": 2508,
         "sample_process_tree": true
       }
@@ -2901,6 +2906,9 @@
     "total": 1
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "2452": 25
+    },
     "registry": [
       {
         "key": "HKEY_CURRENT_USER",
@@ -3028,6 +3036,7 @@
         "value": null
       }
     ],
+    "rows_read_only": 25,
     "total": 25
   },
   "sandbox_services_and_tasks": {

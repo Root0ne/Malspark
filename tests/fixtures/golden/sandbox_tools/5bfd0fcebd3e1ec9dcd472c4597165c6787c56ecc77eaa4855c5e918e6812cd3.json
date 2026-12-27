@@ -2677,7 +2677,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 23:07:58,717",
         "name": "5bfd0fcebd3e1ec9dcd4.exe",
-        "pid": null,
+        "pid": 4872,
         "ppid": 2508,
         "sample_process_tree": true
       }
@@ -2685,6 +2685,9 @@
     "total": 1
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "4872": 4
+    },
     "registry": [
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\.NETFramework\\Policy\\",
@@ -2707,6 +2710,7 @@
         "value": "C:\\Windows\\Microsoft.NET\\Framework64\\"
       }
     ],
+    "rows_read_only": 4,
     "total": 4
   },
   "sandbox_services_and_tasks": {

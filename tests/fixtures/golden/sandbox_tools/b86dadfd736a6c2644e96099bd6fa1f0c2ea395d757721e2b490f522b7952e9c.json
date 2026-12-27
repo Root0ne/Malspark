@@ -3210,7 +3210,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 23:46:20,335",
         "name": "b86dadfd736a6c2644e9.exe",
-        "pid": null,
+        "pid": 1044,
         "ppid": 2508,
         "sample_process_tree": true
       }
@@ -3218,6 +3218,9 @@
     "total": 1
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "1044": 604
+    },
     "registry": [
       {
         "key": "HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Control\\Lsa\\FipsAlgorithmPolicy",
@@ -3612,11 +3615,17 @@
       {
         "key": "HKEY_CURRENT_USER\\Software\\WinRAR",
         "operation": "create",
+        "pids": [
+          "1044"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\WinRAR\\HWID",
         "operation": "modify",
+        "pids": [
+          "1044"
+        ],
         "value": "{B3A62C1F-B5F0-4209-BFC6-354D10A15A72}",
         "value_name": "HWID"
       },
@@ -5468,6 +5477,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\5.0\\Cache\\Content\\CachePrefix",
         "operation": "modify",
+        "pids": [
+          "1044"
+        ],
         "value": null,
         "value_name": "CachePrefix"
       },
@@ -5489,6 +5501,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\5.0\\Cache\\Cookies\\CachePrefix",
         "operation": "modify",
+        "pids": [
+          "1044"
+        ],
         "value": "Cookie:",
         "value_name": "CachePrefix"
       },
@@ -5635,6 +5650,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\5.0\\Cache\\History\\CachePrefix",
         "operation": "modify",
+        "pids": [
+          "1044"
+        ],
         "value": "Visited:",
         "value_name": "CachePrefix"
       },
@@ -6269,6 +6287,7 @@
         "value": null
       }
     ],
+    "rows_read_only": 604,
     "total": 609
   },
   "sandbox_services_and_tasks": {

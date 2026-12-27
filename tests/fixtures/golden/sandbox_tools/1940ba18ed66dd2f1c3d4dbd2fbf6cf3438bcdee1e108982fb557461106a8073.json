@@ -3285,7 +3285,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 20:59:31,057",
         "name": "1940ba18ed66dd2f1c3d.exe",
-        "pid": null,
+        "pid": 1656,
         "ppid": 2508,
         "sample_process_tree": true,
         "staged_by_sandbox": true
@@ -3295,6 +3295,9 @@
     "total": 1
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "1656": 37
+    },
     "registry": [
       {
         "key": "HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\LDAP",
@@ -3482,6 +3485,7 @@
         "value": null
       }
     ],
+    "rows_read_only": 37,
     "total": 37
   },
   "sandbox_services_and_tasks": {

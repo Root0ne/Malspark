@@ -1203,6 +1203,11 @@
       "Local\\SM0:1916:120:WilError_03",
       "Local\\SM0:2056:304:WilStaging_02"
     ],
+    "pids": {
+      "Local\\SM0:1916:120:WilError_03": [
+        "1916"
+      ]
+    },
     "total": 7
   },
   "sandbox_network": {
@@ -3968,7 +3973,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 21:44:01,661",
         "name": "4a0e6efe7da756a13dd1.exe",
-        "pid": null,
+        "pid": 4540,
         "ppid": 2508,
         "sample_process_tree": true
       },
@@ -3977,7 +3982,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 21:44:03,201",
         "name": "Fondue.exe",
-        "pid": null,
+        "pid": 6124,
         "ppid": 4540,
         "sample_process_tree": true
       },
@@ -3986,7 +3991,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 21:44:04,176",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 816,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -3995,7 +4000,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 21:44:06,413",
         "name": "Fondue.exe",
-        "pid": null,
+        "pid": 2712,
         "ppid": 6124,
         "sample_process_tree": true
       },
@@ -4004,7 +4009,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 21:45:12,294",
         "name": "OptionalFeatures.EXE",
-        "pid": null,
+        "pid": 1916,
         "ppid": 2712,
         "sample_process_tree": true
       },
@@ -4013,7 +4018,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 21:46:05,270",
         "name": "dllhost.exe",
-        "pid": null,
+        "pid": 2056,
         "ppid": 816,
         "sample_process_tree": false
       }
@@ -4021,6 +4026,13 @@
     "total": 6
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "1916": 114,
+      "2056": 98,
+      "2712": 216,
+      "4540": 22,
+      "6124": 158
+    },
     "registry": [
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\.NETFramework\\Policy\\",
@@ -6073,6 +6085,7 @@
         "value": null
       }
     ],
+    "rows_read_only": 410,
     "total": 410
   },
   "sandbox_services_and_tasks": {

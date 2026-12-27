@@ -1203,6 +1203,17 @@
       "Local\\SM0:5772:64:WilError_03",
       "DC_MUTEX-QGCEW90"
     ],
+    "pids": {
+      "DC_MUTEX-QGCEW90": [
+        "5772"
+      ],
+      "Local\\SM0:4360:64:WilError_03": [
+        "4360"
+      ],
+      "Local\\SM0:5772:64:WilError_03": [
+        "5772"
+      ]
+    },
     "total": 7
   },
   "sandbox_network": {
@@ -3727,7 +3738,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 21:53:20,089",
         "name": "f75668dcd2d8c554bde1.exe",
-        "pid": null,
+        "pid": 288,
         "ppid": 2508,
         "sample_process_tree": true,
         "staged_by_sandbox": true
@@ -3737,7 +3748,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 21:53:23,818",
         "name": "f75668dcd2d8c554bde1.exe",
-        "pid": null,
+        "pid": 4360,
         "ppid": 288,
         "sample_process_tree": true
       },
@@ -3746,7 +3757,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 21:53:26,911",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 816,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -3755,7 +3766,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 21:53:29,463",
         "name": "JavawsJRE06.exe",
-        "pid": null,
+        "pid": 5448,
         "ppid": 4360,
         "sample_process_tree": true
       },
@@ -3764,7 +3775,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 21:53:30,750",
         "name": "JavawsJRE06.exe",
-        "pid": null,
+        "pid": 5772,
         "ppid": 5448,
         "sample_process_tree": true
       }
@@ -3773,6 +3784,12 @@
     "total": 5
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "288": 31,
+      "4360": 325,
+      "5448": 31,
+      "5772": 508
+    },
     "registry": [
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\SideBySide",
@@ -4757,6 +4774,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\DC3_FEXEC",
         "operation": "create",
+        "pids": [
+          "4360"
+        ],
         "value": null
       },
       {
@@ -4767,6 +4787,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run\\JavaUpdater",
         "operation": "modify",
+        "pids": [
+          "4360"
+        ],
         "value": "C:\\Users\\Admin\\Documents\\Java\\JavawsJRE06.exe",
         "value_name": "JavaUpdater"
       },
@@ -4783,6 +4806,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\\UserInit",
         "operation": "modify",
+        "pids": [
+          "4360"
+        ],
         "value": "C:\\Windows\\system32\\userinit.exe,C:\\Users\\Admin\\Documents\\Java\\JavawsJRE06.exe",
         "value_name": "UserInit"
       },
@@ -7307,6 +7333,7 @@
         "value": "combase.dll"
       }
     ],
+    "rows_read_only": 703,
     "total": 706
   },
   "sandbox_services_and_tasks": {

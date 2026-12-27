@@ -2211,6 +2211,26 @@
       "Local\\SM0:1192:168:WilStaging_02",
       "Local\\SM0:5680:168:WilStaging_02"
     ],
+    "pids": {
+      "DC_MUTEX-ACC1R98": [
+        "4828"
+      ],
+      "Local\\SM0:4828:64:WilError_03": [
+        "4828"
+      ],
+      "_#_UPD_LogFile_Z_MutxName_#_": [
+        "1336"
+      ],
+      "_KHDID3MGR_3E67DFEF-DF4E-4CC6-9413-5F71C7C96C04": [
+        "1336"
+      ],
+      "__#_FIRST_START_PROCESS_KEY_#__": [
+        "1336"
+      ],
+      "__#_KSOLITE_DOMAIN_CONFIG_MUTEX_KEY_#__1336": [
+        "1336"
+      ]
+    },
     "total": 20
   },
   "sandbox_network": {
@@ -4319,7 +4339,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:02,923",
         "name": "winupd.exe",
-        "pid": null,
+        "pid": 4828,
         "ppid": 1192,
         "sample_process_tree": true
       },
@@ -4328,7 +4348,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:02,970",
         "name": "ipconfig.exe",
-        "pid": null,
+        "pid": 4736,
         "ppid": 5680,
         "sample_process_tree": true
       },
@@ -4337,7 +4357,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:08,145",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 816,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -4346,7 +4366,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:56,444",
         "name": "services.exe",
-        "pid": null,
+        "pid": 628,
         "ppid": 488,
         "sample_process_tree": false
       },
@@ -4355,7 +4375,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:10,899",
         "name": "wpscloudsvr.exe",
-        "pid": null,
+        "pid": 6608,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -4364,7 +4384,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:23,879",
         "name": "ksomisc.exe",
-        "pid": null,
+        "pid": 1336,
         "ppid": 6608,
         "sample_process_tree": false
       },
@@ -4373,7 +4393,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:37,879",
         "name": "WmiPrvSE.exe",
-        "pid": null,
+        "pid": 2476,
         "ppid": 816,
         "sample_process_tree": false
       },
@@ -4382,7 +4402,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:38,418",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 4668,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -4391,7 +4411,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:39,925",
         "name": "TrustedInstaller.exe",
-        "pid": null,
+        "pid": 6560,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -4400,7 +4420,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:44,636",
         "name": "TiWorker.exe",
-        "pid": null,
+        "pid": 3780,
         "ppid": 816,
         "sample_process_tree": false
       },
@@ -4409,7 +4429,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 22:37:29,603",
         "name": "a7c4aae68e13b16ed7d9.exe",
-        "pid": null,
+        "pid": 4552,
         "ppid": 2508,
         "sample_process_tree": true,
         "staged_by_sandbox": true
@@ -4419,7 +4439,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 22:37:47,447",
         "name": "a7c4aae68e13b16ed7d9.exe",
-        "pid": null,
+        "pid": 3884,
         "ppid": 4552,
         "sample_process_tree": true
       },
@@ -4428,7 +4448,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 22:37:49,130",
         "name": "winupd.exe",
-        "pid": null,
+        "pid": 1192,
         "ppid": 3884,
         "sample_process_tree": true
       },
@@ -4437,7 +4457,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 22:37:59,074",
         "name": "winupd.exe",
-        "pid": null,
+        "pid": 5680,
         "ppid": 1192,
         "sample_process_tree": true
       }
@@ -4446,6 +4466,18 @@
     "total": 14
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "1192": 43,
+      "1336": 785,
+      "3780": 82,
+      "3884": 65,
+      "4552": 43,
+      "4736": 2442,
+      "4828": 491,
+      "5680": 65,
+      "6560": 87,
+      "6608": 565
+    },
     "registry": [
       {
         "key": "HKEY_CURRENT_USER",
@@ -4840,6 +4872,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\DC3_FEXEC",
         "operation": "create",
+        "pids": [
+          "4828"
+        ],
         "value": null
       },
       {
@@ -16705,24 +16740,36 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\ZoneMap\\ProxyBypass",
         "operation": "modify",
+        "pids": [
+          "4736"
+        ],
         "value": "1",
         "value_name": "ProxyBypass"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\ZoneMap\\IntranetName",
         "operation": "modify",
+        "pids": [
+          "4736"
+        ],
         "value": "1",
         "value_name": "IntranetName"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\ZoneMap\\UNCAsIntranet",
         "operation": "modify",
+        "pids": [
+          "4736"
+        ],
         "value": "1",
         "value_name": "UNCAsIntranet"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\ZoneMap\\AutoDetect",
         "operation": "modify",
+        "pids": [
+          "4736"
+        ],
         "value": "0",
         "value_name": "AutoDetect"
       },
@@ -20244,6 +20291,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\Common\\kcrashdumper\\reginfo\\WerRet",
         "operation": "modify",
+        "pids": [
+          "1336"
+        ],
         "value": "0",
         "value_name": "WerRet"
       },
@@ -20525,18 +20575,27 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\officespace\\flogin\\processActiveTime",
         "operation": "modify",
+        "pids": [
+          "1336"
+        ],
         "value": "1785002133",
         "value_name": "processActiveTime"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\officespace\\flogin\\alreadyHandleStockNewDeviceInfo",
         "operation": "modify",
+        "pids": [
+          "1336"
+        ],
         "value": "true",
         "value_name": "alreadyHandleStockNewDeviceInfo"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\officespace\\flogin\\alreadyHandleRecordNewDeviceInfo",
         "operation": "modify",
+        "pids": [
+          "1336"
+        ],
         "value": "true",
         "value_name": "alreadyHandleRecordNewDeviceInfo"
       },
@@ -20658,6 +20717,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\kconfigcentersdk\\db_path_type",
         "operation": "modify",
+        "pids": [
+          "1336"
+        ],
         "value": "0",
         "value_name": "db_path_type"
       },
@@ -20679,6 +20741,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\WPSCloud\\userinfo\\forceLoginState",
         "operation": "modify",
+        "pids": [
+          "1336"
+        ],
         "value": "false",
         "value_name": "forceLoginState"
       },
@@ -21410,6 +21475,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\TiRunning",
         "operation": "create",
+        "pids": [
+          "6560"
+        ],
         "value": null
       },
       {
@@ -22193,6 +22261,7 @@
         "value": null
       }
     ],
+    "rows_read_only": 3535,
     "total": 3547
   },
   "sandbox_services_and_tasks": {

@@ -1536,6 +1536,14 @@
       "Local\\SM0:5964:304:WilStaging_02",
       "Local\\SM0:5964:120:WilError_03"
     ],
+    "pids": {
+      "Global\\MoUsoCoreworkerRunning": [
+        "6604"
+      ],
+      "Local\\SM0:5964:120:WilError_03": [
+        "5964"
+      ]
+    },
     "total": 9
   },
   "sandbox_network": {
@@ -4088,7 +4096,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:30,707",
         "name": "services.exe",
-        "pid": null,
+        "pid": 628,
         "ppid": 488,
         "sample_process_tree": false
       },
@@ -4097,7 +4105,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:47,849",
         "name": "TextInputHost.exe",
-        "pid": null,
+        "pid": 5792,
         "ppid": 816,
         "sample_process_tree": false
       },
@@ -4106,7 +4114,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:55,781",
         "name": "VSSVC.exe",
-        "pid": null,
+        "pid": 4816,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -4115,7 +4123,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:03,476",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 5036,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -4124,7 +4132,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:30,284",
         "name": "mousocoreworker.exe",
-        "pid": null,
+        "pid": 6604,
         "ppid": 816,
         "sample_process_tree": false
       },
@@ -4133,7 +4141,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 23:19:38,201",
         "name": "cc6f82015fc2e26a65da.exe",
-        "pid": null,
+        "pid": 2680,
         "ppid": 2508,
         "sample_process_tree": true,
         "staged_by_sandbox": true
@@ -4143,7 +4151,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 23:19:40,297",
         "name": "Fondue.exe",
-        "pid": null,
+        "pid": 3716,
         "ppid": 2680,
         "sample_process_tree": true
       },
@@ -4152,7 +4160,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 23:19:46,081",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 816,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -4161,7 +4169,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 23:19:49,420",
         "name": "Fondue.exe",
-        "pid": null,
+        "pid": 5316,
         "ppid": 3716,
         "sample_process_tree": true
       },
@@ -4170,7 +4178,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 23:20:04,169",
         "name": "OptionalFeatures.EXE",
-        "pid": null,
+        "pid": 5964,
         "ppid": 5316,
         "sample_process_tree": true
       }
@@ -4179,6 +4187,15 @@
     "total": 10
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "2680": 22,
+      "3716": 158,
+      "4816": 105,
+      "5036": 102,
+      "5316": 214,
+      "5964": 108,
+      "6604": 4815
+    },
     "registry": [
       {
         "key": "HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services",
@@ -4668,6 +4685,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\VSS\\Diag\\SwProvider_{b5946137-7b9f-4925-af80-51abd60b20d5}",
         "operation": "create",
+        "pids": [
+          "4816"
+        ],
         "value": null
       },
       {
@@ -4678,6 +4698,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\VSS\\Diag\\Registry Writer",
         "operation": "create",
+        "pids": [
+          "4816"
+        ],
         "value": null
       },
       {
@@ -4718,16 +4741,25 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\VSS\\Diag\\COM+ REGDB Writer",
         "operation": "create",
+        "pids": [
+          "4816"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\VSS\\Diag\\ASR Writer",
         "operation": "create",
+        "pids": [
+          "4816"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\VSS\\Diag\\Shadow Copy Optimization Writer",
         "operation": "create",
+        "pids": [
+          "4816"
+        ],
         "value": null
       },
       {
@@ -5243,6 +5275,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WindowsUpdate\\Orchestrator\\UpdateManagerCtorFailures",
         "operation": "modify",
+        "pids": [
+          "6604"
+        ],
         "value": "0",
         "value_name": "UpdateManagerCtorFailures"
       },
@@ -30347,6 +30382,7 @@
         "value": null
       }
     ],
+    "rows_read_only": 5227,
     "total": 5233
   },
   "sandbox_services_and_tasks": {

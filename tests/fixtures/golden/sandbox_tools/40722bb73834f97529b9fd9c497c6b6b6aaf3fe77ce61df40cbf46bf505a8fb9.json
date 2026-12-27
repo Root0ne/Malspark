@@ -3691,13 +3691,16 @@
         "command_line": "",
         "first_seen": "2026-08-10 23:51:56,856",
         "name": "rundll32.exe",
-        "pid": null,
+        "pid": 2608,
         "ppid": 2508
       }
     ],
     "total": 1
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "2608": 105
+    },
     "registry": [
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\SideBySide",
@@ -4225,6 +4228,7 @@
         "value": null
       }
     ],
+    "rows_read_only": 105,
     "total": 105
   },
   "sandbox_services_and_tasks": {

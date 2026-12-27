@@ -1192,6 +1192,11 @@
       "Local\\SM0:2988:304:WilStaging_02",
       "Local\\561bfd1a-08f9-485d-a0f3-f8116a1d58d2"
     ],
+    "pids": {
+      "Local\\561bfd1a-08f9-485d-a0f3-f8116a1d58d2": [
+        "2988"
+      ]
+    },
     "total": 2
   },
   "sandbox_network": {
@@ -3569,7 +3574,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:01,327",
         "name": "schtasks.exe",
-        "pid": null,
+        "pid": 4256,
         "ppid": 2988,
         "sample_process_tree": true
       },
@@ -3578,7 +3583,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:02,077",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 956,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -3587,7 +3592,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 19:20:30,127",
         "name": "e828e55c7c7fb2ebbfcc.exe",
-        "pid": null,
+        "pid": 2988,
         "ppid": 2508,
         "sample_process_tree": true,
         "staged_by_sandbox": true
@@ -3597,6 +3602,10 @@
     "total": 3
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "2988": 146,
+      "4256": 26
+    },
     "registry": [
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\ControlSet001\\Control\\Nls\\Sorting\\Versions\\000603xx",
@@ -4349,6 +4358,7 @@
         "value": "combase.dll"
       }
     ],
+    "rows_read_only": 150,
     "total": 150
   },
   "sandbox_services_and_tasks": {

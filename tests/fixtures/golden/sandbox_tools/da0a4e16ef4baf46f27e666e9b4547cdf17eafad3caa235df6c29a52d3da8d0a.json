@@ -1250,6 +1250,11 @@
       "Local\\SM0:516:168:WilStaging_02",
       "Local\\SM0:516:64:WilError_03"
     ],
+    "pids": {
+      "Local\\SM0:5532:64:WilError_03": [
+        "5532"
+      ]
+    },
     "total": 4
   },
   "sandbox_network": {
@@ -3824,7 +3829,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:37,084",
         "name": "msdcsc.exe",
-        "pid": null,
+        "pid": 5532,
         "ppid": 3504,
         "sample_process_tree": true
       },
@@ -3833,7 +3838,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 21:42:06,096",
         "name": "da0a4e16ef4baf46f27e.exe",
-        "pid": null,
+        "pid": 3504,
         "ppid": 2508,
         "sample_process_tree": true,
         "staged_by_sandbox": true
@@ -3843,7 +3848,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 21:42:09,235",
         "name": "notepad.exe",
-        "pid": null,
+        "pid": 516,
         "ppid": 3504,
         "sample_process_tree": true
       },
@@ -3852,7 +3857,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 21:42:10,853",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 816,
         "ppid": 628,
         "sample_process_tree": false
       }
@@ -3861,6 +3866,11 @@
     "total": 4
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "3504": 281,
+      "516": 225,
+      "5532": 453
+    },
     "registry": [
       {
         "key": "HKEY_CURRENT_USER",
@@ -4000,6 +4010,10 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run\\MicroUpdate",
         "operation": "modify",
+        "pids": [
+          "3504",
+          "5532"
+        ],
         "value": "C:\\Users\\Admin\\AppData\\Local\\Temp\\windows\\msdcsc.exe",
         "value_name": "MicroUpdate"
       },
@@ -6381,6 +6395,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\DC3_FEXEC",
         "operation": "create",
+        "pids": [
+          "3504"
+        ],
         "value": null
       },
       {
@@ -6396,6 +6413,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\\UserInit",
         "operation": "modify",
+        "pids": [
+          "3504"
+        ],
         "value": "C:\\Windows\\system32\\userinit.exe,C:\\Users\\Admin\\AppData\\Local\\Temp\\windows\\msdcsc.exe",
         "value_name": "UserInit"
       },
@@ -8365,6 +8385,7 @@
         "value": null
       }
     ],
+    "rows_read_only": 897,
     "total": 900
   },
   "sandbox_services_and_tasks": {

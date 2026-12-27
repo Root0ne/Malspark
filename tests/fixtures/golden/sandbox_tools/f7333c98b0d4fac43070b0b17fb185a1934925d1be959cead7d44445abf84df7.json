@@ -1422,6 +1422,17 @@
       "Local\\SM0:5104:304:WilStaging_02",
       "Local\\SM0:5104:120:WilError_03"
     ],
+    "pids": {
+      "Global\\MoUsoCoreworkerRunning": [
+        "4880"
+      ],
+      "Local\\SM0:5104:120:WilError_03": [
+        "5104"
+      ],
+      "Local\\SM0:5464:120:WilError_03": [
+        "5464"
+      ]
+    },
     "total": 9
   },
   "sandbox_network": {
@@ -3761,7 +3772,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:01,337",
         "name": "OptionalFeatures.EXE",
-        "pid": null,
+        "pid": 5464,
         "ppid": 5104,
         "sample_process_tree": true
       },
@@ -3770,7 +3781,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:13,547",
         "name": "WmiPrvSE.exe",
-        "pid": null,
+        "pid": 5336,
         "ppid": 816,
         "sample_process_tree": false
       },
@@ -3779,7 +3790,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:13,859",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 3112,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -3788,7 +3799,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:30,023",
         "name": "mousocoreworker.exe",
-        "pid": null,
+        "pid": 4880,
         "ppid": 816,
         "sample_process_tree": false
       },
@@ -3797,7 +3808,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 22:08:20,216",
         "name": "f7333c98b0d4fac43070.exe",
-        "pid": null,
+        "pid": 4308,
         "ppid": 2508,
         "sample_process_tree": true,
         "staged_by_sandbox": true
@@ -3807,7 +3818,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 22:08:22,216",
         "name": "Fondue.exe",
-        "pid": null,
+        "pid": 744,
         "ppid": 4308,
         "sample_process_tree": true
       },
@@ -3816,7 +3827,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 22:08:29,019",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 816,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -3825,7 +3836,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 22:08:32,703",
         "name": "Fondue.exe",
-        "pid": null,
+        "pid": 5104,
         "ppid": 744,
         "sample_process_tree": true
       }
@@ -3834,6 +3845,13 @@
     "total": 8
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "4308": 22,
+      "4880": 4845,
+      "5104": 216,
+      "5464": 108,
+      "744": 158
+    },
     "registry": [
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\SideBySide",
@@ -4683,6 +4701,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WindowsUpdate\\Orchestrator\\UpdateManagerCtorFailures",
         "operation": "modify",
+        "pids": [
+          "4880"
+        ],
         "value": "0",
         "value_name": "UpdateManagerCtorFailures"
       },
@@ -29487,6 +29508,7 @@
         "value": null
       }
     ],
+    "rows_read_only": 5129,
     "total": 5130
   },
   "sandbox_services_and_tasks": {

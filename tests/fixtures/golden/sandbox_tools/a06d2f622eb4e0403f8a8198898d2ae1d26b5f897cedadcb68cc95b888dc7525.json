@@ -1843,6 +1843,41 @@
       "Local\\SessionImmersiveColorMutex",
       "Local\\SM0:5944:120:WilError_03"
     ],
+    "pids": {
+      "Global\\C::Users:Admin:AppData:Local:Microsoft:Windows:Explorer:iconcache_idx.db!1ef3f8": [
+        "2508"
+      ],
+      "Global\\C::Users:Admin:AppData:Local:Microsoft:Windows:Explorer:iconcache_idx.db!rwReaderRefs": [
+        "2508"
+      ],
+      "Global\\C::Users:Admin:AppData:Local:Microsoft:Windows:Explorer:thumbcache_idx.db!418": [
+        "2508"
+      ],
+      "Global\\C::Users:Admin:AppData:Local:Microsoft:Windows:Explorer:thumbcache_idx.db!43fce": [
+        "2508"
+      ],
+      "Global\\C::Users:Admin:AppData:Local:Microsoft:Windows:Explorer:thumbcache_idx.db!48012": [
+        "2508"
+      ],
+      "Global\\C::Users:Admin:AppData:Local:Microsoft:Windows:Explorer:thumbcache_idx.db!4806a": [
+        "2508"
+      ],
+      "Global\\C::Users:Admin:AppData:Local:Microsoft:Windows:Explorer:thumbcache_idx.db!480c2": [
+        "2508"
+      ],
+      "Global\\C::Users:Admin:AppData:Local:Microsoft:Windows:Explorer:thumbcache_idx.db!48172": [
+        "2508"
+      ],
+      "Global\\C::Users:Admin:AppData:Local:Microsoft:Windows:Explorer:thumbcache_idx.db!rwReaderRefs": [
+        "2508"
+      ],
+      "Local\\SM0:3616:64:WilError_03": [
+        "3616"
+      ],
+      "cversions.3.m": [
+        "2508"
+      ]
+    },
     "total": 21
   },
   "sandbox_network": {
@@ -4449,7 +4484,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:05,538",
         "name": "WmiPrvSE.exe",
-        "pid": null,
+        "pid": 6672,
         "ppid": 816,
         "sample_process_tree": false
       },
@@ -4458,7 +4493,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:08,902",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 956,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -4467,7 +4502,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:25,663",
         "name": "dllhost.exe",
-        "pid": null,
+        "pid": 5740,
         "ppid": 816,
         "sample_process_tree": false
       },
@@ -4476,7 +4511,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:44,404",
         "name": "TiWorker.exe",
-        "pid": null,
+        "pid": 6492,
         "ppid": 816,
         "sample_process_tree": false
       },
@@ -4485,7 +4520,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:44,442",
         "name": "TextInputHost.exe",
-        "pid": null,
+        "pid": 6452,
         "ppid": 816,
         "sample_process_tree": false
       },
@@ -4494,7 +4529,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 23:37:04,597",
         "name": "a06d2f622eb4e0403f8a.exe",
-        "pid": null,
+        "pid": 3616,
         "ppid": 2508,
         "sample_process_tree": true,
         "staged_by_sandbox": true
@@ -4504,7 +4539,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 23:37:14,453",
         "name": "explorer.exe",
-        "pid": null,
+        "pid": 2508,
         "ppid": 2484,
         "sample_process_tree": false
       },
@@ -4513,7 +4548,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 23:37:23,103",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 816,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -4522,7 +4557,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 23:37:48,125",
         "name": "TextInputHost.exe",
-        "pid": null,
+        "pid": 5944,
         "ppid": 816,
         "sample_process_tree": false
       }
@@ -4531,6 +4566,13 @@
     "total": 9
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "2508": 1144,
+      "3616": 2760,
+      "5740": 98,
+      "5944": 1439,
+      "6672": 132
+    },
     "registry": [
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\WBEM\\CIMOM",
@@ -5195,72 +5237,108 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Wbem\\WDM\\C:\\Windows\\system32\\kernelbase.dll[MofResourceName]",
         "operation": "modify",
+        "pids": [
+          "6672"
+        ],
         "value": "LowDateTime:707405134,HighDateTime:31187784***Binary mof compiled successfully",
         "value_name": "C:\\Windows\\system32\\kernelbase.dll[MofResourceName]"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Wbem\\WDM\\C:\\Windows\\system32\\en-US\\kernelbase.dll.mui[MofResourceName]",
         "operation": "modify",
+        "pids": [
+          "6672"
+        ],
         "value": "LowDateTime:1769653177,HighDateTime:31187784***Binary mof compiled successfully",
         "value_name": "C:\\Windows\\system32\\en-US\\kernelbase.dll.mui[MofResourceName]"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Wbem\\WDM\\C:\\Windows\\System32\\drivers\\ACPI.sys[ACPIMOFResource]",
         "operation": "modify",
+        "pids": [
+          "6672"
+        ],
         "value": "LowDateTime:-4562214,HighDateTime:31187783***Binary mof compiled successfully",
         "value_name": "C:\\Windows\\System32\\drivers\\ACPI.sys[ACPIMOFResource]"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Wbem\\WDM\\C:\\Windows\\System32\\drivers\\en-US\\ACPI.sys.mui[ACPIMOFResource]",
         "operation": "modify",
+        "pids": [
+          "6672"
+        ],
         "value": "LowDateTime:-32042354,HighDateTime:30780584***Binary mof compiled successfully",
         "value_name": "C:\\Windows\\System32\\drivers\\en-US\\ACPI.sys.mui[ACPIMOFResource]"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Wbem\\WDM\\C:\\Windows\\system32\\drivers\\ndis.sys[MofResourceName]",
         "operation": "modify",
+        "pids": [
+          "6672"
+        ],
         "value": "LowDateTime:702927526,HighDateTime:31187784***Binary mof failed, see WMIPROV.LOG",
         "value_name": "C:\\Windows\\system32\\drivers\\ndis.sys[MofResourceName]"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Wbem\\WDM\\C:\\Windows\\system32\\drivers\\en-US\\ndis.sys.mui[MofResourceName]",
         "operation": "modify",
+        "pids": [
+          "6672"
+        ],
         "value": "LowDateTime:-6885910,HighDateTime:30780584***Binary mof failed, see WMIPROV.LOG",
         "value_name": "C:\\Windows\\system32\\drivers\\en-US\\ndis.sys.mui[MofResourceName]"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Wbem\\WDM\\C:\\Windows\\System32\\drivers\\mssmbios.sys[MofResource]",
         "operation": "modify",
+        "pids": [
+          "6672"
+        ],
         "value": "LowDateTime:590886656,HighDateTime:30780579***Binary mof compiled successfully",
         "value_name": "C:\\Windows\\System32\\drivers\\mssmbios.sys[MofResource]"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Wbem\\WDM\\C:\\Windows\\System32\\drivers\\en-US\\mssmbios.sys.mui[MofResource]",
         "operation": "modify",
+        "pids": [
+          "6672"
+        ],
         "value": "LowDateTime:-25003186,HighDateTime:30780584***Binary mof compiled successfully",
         "value_name": "C:\\Windows\\System32\\drivers\\en-US\\mssmbios.sys.mui[MofResource]"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Wbem\\WDM\\C:\\Windows\\System32\\drivers\\HDAudBus.sys[HDAudioMofName]",
         "operation": "modify",
+        "pids": [
+          "6672"
+        ],
         "value": "LowDateTime:-18176942,HighDateTime:31187783***Binary mof compiled successfully",
         "value_name": "C:\\Windows\\System32\\drivers\\HDAudBus.sys[HDAudioMofName]"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Wbem\\WDM\\C:\\Windows\\System32\\drivers\\processr.sys[PROCESSORWMI]",
         "operation": "modify",
+        "pids": [
+          "6672"
+        ],
         "value": "LowDateTime:-4158407,HighDateTime:31187783***Binary mof compiled successfully",
         "value_name": "C:\\Windows\\System32\\drivers\\processr.sys[PROCESSORWMI]"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Wbem\\WDM\\C:\\Windows\\System32\\drivers\\en-US\\processr.sys.mui[PROCESSORWMI]",
         "operation": "modify",
+        "pids": [
+          "6672"
+        ],
         "value": "LowDateTime:-32042354,HighDateTime:30780584***Binary mof compiled successfully",
         "value_name": "C:\\Windows\\System32\\drivers\\en-US\\processr.sys.mui[PROCESSORWMI]"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Wbem\\WDM\\C:\\Windows\\System32\\Drivers\\portcls.SYS[PortclsMof]",
         "operation": "modify",
+        "pids": [
+          "6672"
+        ],
         "value": "LowDateTime:-16865434,HighDateTime:31187783***Binary mof compiled successfully",
         "value_name": "C:\\Windows\\System32\\Drivers\\portcls.SYS[PortclsMof]"
       },
@@ -19397,33 +19475,51 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\legender",
         "operation": "create",
+        "pids": [
+          "3616"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\legender\\Protremata",
         "operation": "modify",
+        "pids": [
+          "3616"
+        ],
         "value": "Programafprvningens",
         "value_name": "Protremata"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\forretningsgangene\\ubeslutsomheden",
         "operation": "create",
+        "pids": [
+          "3616"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\forretningsgangene\\ubeslutsomheden\\Blodbgenes",
         "operation": "modify",
+        "pids": [
+          "3616"
+        ],
         "value": "0",
         "value_name": "Blodbgenes"
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\joinings",
         "operation": "create",
+        "pids": [
+          "3616"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\joinings\\iced",
         "operation": "modify",
+        "pids": [
+          "3616"
+        ],
         "value": "1",
         "value_name": "iced"
       },
@@ -19435,11 +19531,17 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\strafudmaalingen\\Vinylens",
         "operation": "create",
+        "pids": [
+          "3616"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\strafudmaalingen\\Vinylens\\Popeism173",
         "operation": "modify",
+        "pids": [
+          "3616"
+        ],
         "value": "?\\xc5\\x16",
         "value_name": "Popeism173"
       },
@@ -23221,6 +23323,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\Shell\\Bags\\1\\Desktop\\IconNameVersion",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": "1",
         "value_name": "IconNameVersion"
       },
@@ -23672,6 +23777,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Search\\InstalledWin32AppsRevision",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": "{272A1CF2-189C-4CCE-9312-16C861A5D0DD}",
         "value_name": "InstalledWin32AppsRevision"
       },
@@ -23988,6 +24096,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\SessionInfo\\1\\ApplicationViewManagement\\W32:00000000000202D8",
         "operation": "create",
+        "pids": [
+          "2508"
+        ],
         "value": null
       },
       {
@@ -24078,6 +24189,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\SessionInfo\\1\\ApplicationViewManagement\\W32:00000000000202D8\\VirtualDesktop",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": "\\x10\\x00\\x00\\x0000DV\\x90\\x12\\x15 \\x90mLJ\\xb3,\\x83\\x7f\\xb5\\xbb\\xb8\\x07",
         "value_name": "VirtualDesktop"
       },
@@ -31457,6 +31571,7 @@
         "value": null
       }
     ],
+    "rows_read_only": 5357,
     "total": 5381
   },
   "sandbox_services_and_tasks": {

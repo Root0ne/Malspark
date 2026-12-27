@@ -864,6 +864,11 @@
       "Local\\SM0:2216:168:WilStaging_02",
       "Local\\SM0:2216:64:WilError_03"
     ],
+    "pids": {
+      "Local\\SM0:2216:64:WilError_03": [
+        "2216"
+      ]
+    },
     "total": 4
   },
   "sandbox_network": {
@@ -3342,7 +3347,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 20:56:41,168",
         "name": "d06be7bd36b4cdd6ac12.exe",
-        "pid": null,
+        "pid": 3612,
         "ppid": 2508,
         "sample_process_tree": true,
         "staged_by_sandbox": true
@@ -3352,7 +3357,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 20:56:42,699",
         "name": "d06be7bd36b4cdd6ac12.exe",
-        "pid": null,
+        "pid": 2216,
         "ppid": 3612,
         "sample_process_tree": true
       }
@@ -3361,6 +3366,10 @@
     "total": 2
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "2216": 227,
+      "3612": 19
+    },
     "registry": [
       {
         "key": "HKEY_CURRENT_USER",
@@ -3795,24 +3804,36 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\ZoneMap\\ProxyBypass",
         "operation": "modify",
+        "pids": [
+          "2216"
+        ],
         "value": "1",
         "value_name": "ProxyBypass"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\ZoneMap\\IntranetName",
         "operation": "modify",
+        "pids": [
+          "2216"
+        ],
         "value": "1",
         "value_name": "IntranetName"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\ZoneMap\\UNCAsIntranet",
         "operation": "modify",
+        "pids": [
+          "2216"
+        ],
         "value": "1",
         "value_name": "UNCAsIntranet"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\ZoneMap\\AutoDetect",
         "operation": "modify",
+        "pids": [
+          "2216"
+        ],
         "value": "0",
         "value_name": "AutoDetect"
       },
@@ -4522,6 +4543,7 @@
         "value": "C:\\Windows\\System32\\rasadhlp.dll"
       }
     ],
+    "rows_read_only": 227,
     "total": 231
   },
   "sandbox_services_and_tasks": {

@@ -3564,7 +3564,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 22:33:16,453",
         "name": "77940063fcd0f276c574.exe",
-        "pid": null,
+        "pid": 5020,
         "ppid": 2508,
         "sample_process_tree": true,
         "staged_by_sandbox": true
@@ -3574,6 +3574,9 @@
     "total": 1
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "5020": 95
+    },
     "registry": [
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\SideBySide",
@@ -4051,6 +4054,7 @@
         "value": "32"
       }
     ],
+    "rows_read_only": 95,
     "total": 95
   },
   "sandbox_services_and_tasks": {

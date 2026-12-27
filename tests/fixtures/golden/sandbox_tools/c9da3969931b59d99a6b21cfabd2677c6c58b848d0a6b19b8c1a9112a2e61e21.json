@@ -4161,7 +4161,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:12,800",
         "name": "cmd.exe",
-        "pid": null,
+        "pid": 5856,
         "ppid": 5600,
         "sample_process_tree": true
       },
@@ -4170,7 +4170,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:14,730",
         "name": "cmd.exe",
-        "pid": null,
+        "pid": 5088,
         "ppid": 5600,
         "sample_process_tree": true
       },
@@ -4179,7 +4179,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:16,398",
         "name": "INST.exe",
-        "pid": null,
+        "pid": 5956,
         "ppid": 5088,
         "sample_process_tree": true
       },
@@ -4188,7 +4188,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:17,874",
         "name": "Fondue.exe",
-        "pid": null,
+        "pid": 6188,
         "ppid": 5956,
         "sample_process_tree": true
       },
@@ -4197,7 +4197,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:22,760",
         "name": "Fondue.exe",
-        "pid": null,
+        "pid": 6860,
         "ppid": 6188,
         "sample_process_tree": true
       },
@@ -4206,7 +4206,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 21:39:04,623",
         "name": "c9da3969931b59d99a6b.exe",
-        "pid": null,
+        "pid": 3200,
         "ppid": 2508,
         "sample_process_tree": true,
         "staged_by_sandbox": true
@@ -4216,7 +4216,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 21:39:15,051",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 816,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -4225,7 +4225,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 21:39:18,217",
         "name": "final986987.exe",
-        "pid": null,
+        "pid": 5240,
         "ppid": 3200,
         "sample_process_tree": true
       },
@@ -4234,7 +4234,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 21:39:20,373",
         "name": "final986987.exe",
-        "pid": null,
+        "pid": 5600,
         "ppid": 5240,
         "sample_process_tree": true
       }
@@ -4243,6 +4243,16 @@
     "total": 9
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "3200": 281,
+      "5088": 17,
+      "5240": 4,
+      "5600": 8,
+      "5856": 13,
+      "5956": 22,
+      "6188": 156,
+      "6860": 106
+    },
     "registry": [
       {
         "key": "HKEY_CURRENT_USER\\Software\\Policies\\Microsoft\\Windows\\System",
@@ -6085,6 +6095,7 @@
         "value": "\\xe0\\x01\\x00\\x00\\x00\\x00\\x00\\x00\\xc4\\xff\\xff\\xff\\x00\\x00\\x0b\\x00\\x00\\x00\\x01\\x00\\x02\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x03\\x00\\x00\\x00\\x02\\x00\\x02\\x00\\x00\\x00\\x00\\x00\\x00\\x00"
       }
     ],
+    "rows_read_only": 368,
     "total": 368
   },
   "sandbox_services_and_tasks": {

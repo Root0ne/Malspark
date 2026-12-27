@@ -1841,6 +1841,23 @@
       "Local\\SM0:5788:168:WilStaging_02",
       "Local\\SM0:5788:64:WilError_03"
     ],
+    "pids": {
+      "DCPERSFWBP": [
+        "5788"
+      ],
+      "DC_MUTEX-E27388M": [
+        "5312"
+      ],
+      "Global\\MoUsoCoreworkerRunning": [
+        "3584"
+      ],
+      "Local\\SM0:1036:64:WilError_03": [
+        "1036"
+      ],
+      "Local\\SM0:5312:64:WilError_03": [
+        "5312"
+      ]
+    },
     "total": 16
   },
   "sandbox_network": {
@@ -4442,7 +4459,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:11,039",
         "name": "TextInputHost.exe",
-        "pid": null,
+        "pid": 5744,
         "ppid": 816,
         "sample_process_tree": false
       },
@@ -4451,7 +4468,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:20,831",
         "name": "mousocoreworker.exe",
-        "pid": null,
+        "pid": 3584,
         "ppid": 816,
         "sample_process_tree": false
       },
@@ -4460,7 +4477,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:20,846",
         "name": "TextInputHost.exe",
-        "pid": null,
+        "pid": 8160,
         "ppid": 816,
         "sample_process_tree": false
       },
@@ -4469,7 +4486,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 21:35:40,771",
         "name": "52b6f57b2e7a9fc83222.exe",
-        "pid": null,
+        "pid": 1036,
         "ppid": 2508,
         "sample_process_tree": true,
         "staged_by_sandbox": true
@@ -4479,7 +4496,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 21:35:51,044",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 816,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -4488,7 +4505,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 21:35:53,612",
         "name": "msdcsc.exe",
-        "pid": null,
+        "pid": 5312,
         "ppid": 1036,
         "sample_process_tree": true
       },
@@ -4497,7 +4514,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 21:35:55,096",
         "name": "notepad.exe",
-        "pid": null,
+        "pid": 5788,
         "ppid": 5312,
         "sample_process_tree": true
       }
@@ -4506,6 +4523,14 @@
     "total": 7
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "1036": 327,
+      "3584": 4534,
+      "5312": 555,
+      "5744": 705,
+      "5788": 225,
+      "8160": 383
+    },
     "registry": [
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Ole\\AppCompat",
@@ -8310,6 +8335,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WindowsUpdate\\Orchestrator\\UpdateManagerCtorFailures",
         "operation": "modify",
+        "pids": [
+          "3584"
+        ],
         "value": "0",
         "value_name": "UpdateManagerCtorFailures"
       },
@@ -31336,6 +31364,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\DC3_FEXEC",
         "operation": "create",
+        "pids": [
+          "1036"
+        ],
         "value": null
       },
       {
@@ -31346,6 +31377,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run\\MicroUpdate",
         "operation": "modify",
+        "pids": [
+          "1036"
+        ],
         "value": "C:\\Users\\Admin\\Documents\\MSDCSC\\msdcsc.exe",
         "value_name": "MicroUpdate"
       },
@@ -31362,6 +31396,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\\UserInit",
         "operation": "modify",
+        "pids": [
+          "1036"
+        ],
         "value": "C:\\Windows\\system32\\userinit.exe,C:\\Users\\Admin\\Documents\\MSDCSC\\msdcsc.exe",
         "value_name": "UserInit"
       },
@@ -34611,6 +34648,7 @@
         "value": null
       }
     ],
+    "rows_read_only": 6016,
     "total": 6020
   },
   "sandbox_services_and_tasks": {

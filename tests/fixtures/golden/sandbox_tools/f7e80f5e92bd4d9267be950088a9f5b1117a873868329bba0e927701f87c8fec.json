@@ -1985,6 +1985,14 @@
       "Local\\SM0:3512:168:WilStaging_02",
       "Local\\SM0:3512:64:WilError_03"
     ],
+    "pids": {
+      "Global\\{72ec1ea3-16bf-4e76-a7cf-15ed5e2a0279}": [
+        "5720"
+      ],
+      "lwzKACS": [
+        "3512"
+      ]
+    },
     "total": 7
   },
   "sandbox_network": {
@@ -4570,7 +4578,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:55,070",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 816,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -4579,7 +4587,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:14,551",
         "name": "schtasks.exe",
-        "pid": null,
+        "pid": 5100,
         "ppid": 3512,
         "sample_process_tree": true
       },
@@ -4588,7 +4596,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:14,557",
         "name": "powershell.exe",
-        "pid": null,
+        "pid": 4528,
         "ppid": 3512,
         "sample_process_tree": true
       },
@@ -4597,7 +4605,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:15,710",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 956,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -4606,7 +4614,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:34,334",
         "name": "WmiPrvSE.exe",
-        "pid": null,
+        "pid": 1512,
         "ppid": 816,
         "sample_process_tree": false
       },
@@ -4615,7 +4623,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:34,922",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 1044,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -4624,7 +4632,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:36,599",
         "name": "RegSvcs.exe",
-        "pid": null,
+        "pid": 5720,
         "ppid": 3512,
         "sample_process_tree": true
       },
@@ -4633,7 +4641,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:45,385",
         "name": "schtasks.exe",
-        "pid": null,
+        "pid": 8300,
         "ppid": 5720,
         "sample_process_tree": true
       },
@@ -4642,7 +4650,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:46,791",
         "name": "schtasks.exe",
-        "pid": null,
+        "pid": 8556,
         "ppid": 5720,
         "sample_process_tree": true
       },
@@ -4651,7 +4659,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 19:14:26,021",
         "name": "f7e80f5e92bd4d9267be.exe",
-        "pid": null,
+        "pid": 3512,
         "ppid": 2508,
         "sample_process_tree": true,
         "staged_by_sandbox": true
@@ -4661,6 +4669,14 @@
     "total": 10
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "3512": 1674,
+      "4528": 522,
+      "5100": 31,
+      "5720": 126,
+      "8300": 31,
+      "8556": 31
+    },
     "registry": [
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Session Manager",
@@ -6705,24 +6721,40 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\ZoneMap\\ProxyBypass",
         "operation": "modify",
+        "pids": [
+          "3512",
+          "4528"
+        ],
         "value": "1",
         "value_name": "ProxyBypass"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\ZoneMap\\IntranetName",
         "operation": "modify",
+        "pids": [
+          "3512",
+          "4528"
+        ],
         "value": "1",
         "value_name": "IntranetName"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\ZoneMap\\UNCAsIntranet",
         "operation": "modify",
+        "pids": [
+          "3512",
+          "4528"
+        ],
         "value": "1",
         "value_name": "UNCAsIntranet"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\ZoneMap\\AutoDetect",
         "operation": "modify",
+        "pids": [
+          "3512",
+          "4528"
+        ],
         "value": "0",
         "value_name": "AutoDetect"
       },
@@ -7434,6 +7466,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run\\DHCP Service",
         "operation": "modify",
+        "pids": [
+          "5720"
+        ],
         "value": "C:\\Program Files (x86)\\DHCP Service\\dhcpsvc.exe",
         "value_name": "DHCP Service"
       },
@@ -14138,6 +14173,7 @@
         "value": null
       }
     ],
+    "rows_read_only": 1889,
     "total": 1894
   },
   "sandbox_services_and_tasks": {

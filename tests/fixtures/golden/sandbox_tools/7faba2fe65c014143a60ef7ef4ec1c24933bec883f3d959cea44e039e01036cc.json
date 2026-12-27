@@ -3264,7 +3264,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 18:40:59,328",
         "name": "7faba2fe65c014143a60.exe",
-        "pid": null,
+        "pid": 1728,
         "ppid": 2508,
         "sample_process_tree": true,
         "staged_by_sandbox": true
@@ -3274,6 +3274,9 @@
     "total": 1
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "1728": 118
+    },
     "registry": [
       {
         "key": "HKEY_CURRENT_USER",
@@ -3418,11 +3421,17 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\udludende\\unsoundnesses",
         "operation": "create",
+        "pids": [
+          "1728"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\udludende\\unsoundnesses\\Feltmadras171",
         "operation": "modify",
+        "pids": [
+          "1728"
+        ],
         "value": "Boneset",
         "value_name": "Feltmadras171"
       },
@@ -3619,11 +3628,17 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\ruskomsnusket\\Computerspillets",
         "operation": "create",
+        "pids": [
+          "1728"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\ruskomsnusket\\Computerspillets\\onfroi",
         "operation": "modify",
+        "pids": [
+          "1728"
+        ],
         "value": "Bemestre",
         "value_name": "onfroi"
       },
@@ -3640,11 +3655,17 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Braggardism\\foringers",
         "operation": "create",
+        "pids": [
+          "1728"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Braggardism\\foringers\\ldrepolitikken",
         "operation": "modify",
+        "pids": [
+          "1728"
+        ],
         "value": "`dC",
         "value_name": "ldrepolitikken"
       },
@@ -3666,33 +3687,51 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Viatical189\\Ankermndenes45",
         "operation": "create",
+        "pids": [
+          "1728"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Viatical189\\Ankermndenes45\\bevaringstilstand",
         "operation": "modify",
+        "pids": [
+          "1728"
+        ],
         "value": "%Smircher%\\fabriksinspektr\\spotwelder.Pac101",
         "value_name": "bevaringstilstand"
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\forskningsprotokollerne\\ruths",
         "operation": "create",
+        "pids": [
+          "1728"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\forskningsprotokollerne\\ruths\\databasedelen",
         "operation": "modify",
+        "pids": [
+          "1728"
+        ],
         "value": "%hydrobranchiate%\\Vitrescibility136.prm",
         "value_name": "databasedelen"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\dialekters\\Tended",
         "operation": "create",
+        "pids": [
+          "1728"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\dialekters\\Tended\\fungeret",
         "operation": "modify",
+        "pids": [
+          "1728"
+        ],
         "value": "lingster",
         "value_name": "fungeret"
       },
@@ -3709,11 +3748,17 @@
       {
         "key": "HKEY_CURRENT_USER\\Software\\Billedopsamling",
         "operation": "create",
+        "pids": [
+          "1728"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Billedopsamling\\Skeich",
         "operation": "modify",
+        "pids": [
+          "1728"
+        ],
         "value": "%habiting%\\barselvikar\\Sportsflyvningen119.kon",
         "value_name": "Skeich"
       },
@@ -3735,11 +3780,17 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Lettendes\\mnemotechnic",
         "operation": "create",
+        "pids": [
+          "1728"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Lettendes\\mnemotechnic\\fastgoerelse",
         "operation": "modify",
+        "pids": [
+          "1728"
+        ],
         "value": "\\xff\\xf7$\\xb2",
         "value_name": "fastgoerelse"
       },
@@ -3756,22 +3807,34 @@
       {
         "key": "HKEY_CURRENT_USER\\Software\\disarranged",
         "operation": "create",
+        "pids": [
+          "1728"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\disarranged\\Gstendes71",
         "operation": "modify",
+        "pids": [
+          "1728"
+        ],
         "value": "%Propagative%\\Bankier211\\Discute.amp",
         "value_name": "Gstendes71"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\lowland\\Uninstall\\Hemmeligholdelserne",
         "operation": "create",
+        "pids": [
+          "1728"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\lowland\\Uninstall\\Hemmeligholdelserne\\nattesde",
         "operation": "modify",
+        "pids": [
+          "1728"
+        ],
         "value": "1",
         "value_name": "nattesde"
       },
@@ -3878,22 +3941,34 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\thorleks",
         "operation": "create",
+        "pids": [
+          "1728"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\thorleks\\spektakulres",
         "operation": "modify",
+        "pids": [
+          "1728"
+        ],
         "value": "%vaje%\\overcapitalization\\Indberegne.ura",
         "value_name": "spektakulres"
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\fuldtidsbeskftigedes\\Uninstall\\Menelaus135\\Mundhulens",
         "operation": "create",
+        "pids": [
+          "1728"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\fuldtidsbeskftigedes\\Uninstall\\Menelaus135\\Mundhulens\\septentrion",
         "operation": "modify",
+        "pids": [
+          "1728"
+        ],
         "value": "1",
         "value_name": "septentrion"
       },
@@ -3945,11 +4020,17 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\pawnbroker\\Uninstall\\nonfervently\\brodernationen",
         "operation": "create",
+        "pids": [
+          "1728"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\pawnbroker\\Uninstall\\nonfervently\\brodernationen\\pladsholderreferencers",
         "operation": "modify",
+        "pids": [
+          "1728"
+        ],
         "value": "0",
         "value_name": "pladsholderreferencers"
       },
@@ -3986,11 +4067,17 @@
       {
         "key": "HKEY_CURRENT_USER\\Software\\plymouths\\skaaltalerne",
         "operation": "create",
+        "pids": [
+          "1728"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\plymouths\\skaaltalerne\\Plirres",
         "operation": "modify",
+        "pids": [
+          "1728"
+        ],
         "value": "\\xff|\\xd9\\xe0",
         "value_name": "Plirres"
       },
@@ -4002,33 +4089,51 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\terrorregimentet",
         "operation": "create",
+        "pids": [
+          "1728"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\terrorregimentet\\permissioners",
         "operation": "modify",
+        "pids": [
+          "1728"
+        ],
         "value": "%nonelectrification%\\poltina\\Spiritusindkb.Non42",
         "value_name": "permissioners"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\grandgore\\Uninstall\\frerbevisers\\personalerabatter",
         "operation": "create",
+        "pids": [
+          "1728"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\grandgore\\Uninstall\\frerbevisers\\personalerabatter\\Sceuophorion",
         "operation": "modify",
+        "pids": [
+          "1728"
+        ],
         "value": "0",
         "value_name": "Sceuophorion"
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\tegnomraaders",
         "operation": "create",
+        "pids": [
+          "1728"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\tegnomraaders\\brandsted",
         "operation": "modify",
+        "pids": [
+          "1728"
+        ],
         "value": "\\\\xef\\xd9",
         "value_name": "brandsted"
       },
@@ -4040,11 +4145,17 @@
       {
         "key": "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\sydhavserne\\Uninstall\\Styrtbjler",
         "operation": "create",
+        "pids": [
+          "1728"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\sydhavserne\\Uninstall\\Styrtbjler\\transpirationens",
         "operation": "modify",
+        "pids": [
+          "1728"
+        ],
         "value": "0",
         "value_name": "transpirationens"
       },
@@ -4056,33 +4167,51 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\preteach\\palaiste",
         "operation": "create",
+        "pids": [
+          "1728"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\preteach\\palaiste\\buckeroos",
         "operation": "modify",
+        "pids": [
+          "1728"
+        ],
         "value": "\\xff\\x89\\x99\\xae",
         "value_name": "buckeroos"
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\Endamebic61\\Uninstall\\Luftrumsorganisationen140",
         "operation": "create",
+        "pids": [
+          "1728"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\Endamebic61\\Uninstall\\Luftrumsorganisationen140\\stalls",
         "operation": "modify",
+        "pids": [
+          "1728"
+        ],
         "value": "1",
         "value_name": "stalls"
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\leonharts",
         "operation": "create",
+        "pids": [
+          "1728"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\leonharts\\graabynke",
         "operation": "modify",
+        "pids": [
+          "1728"
+        ],
         "value": "x@\\xf4",
         "value_name": "graabynke"
       },
@@ -4099,15 +4228,22 @@
       {
         "key": "HKEY_CURRENT_USER\\Software\\SetupADA",
         "operation": "create",
+        "pids": [
+          "1728"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\SetupADA\\Alloi now",
         "operation": "modify",
+        "pids": [
+          "1728"
+        ],
         "value": "user32::EnumWindows(i r1 ,i 0)",
         "value_name": "Alloi now"
       }
     ],
+    "rows_read_only": 118,
     "total": 162
   },
   "sandbox_services_and_tasks": {

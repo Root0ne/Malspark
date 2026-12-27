@@ -4519,7 +4519,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:04,668",
         "name": "1aab32f769ba3b4e2c65.exe",
-        "pid": null,
+        "pid": 4384,
         "ppid": 424,
         "sample_process_tree": true
       },
@@ -4528,7 +4528,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:10,141",
         "name": "RegSvcs.exe",
-        "pid": null,
+        "pid": 5144,
         "ppid": 4384,
         "sample_process_tree": true
       },
@@ -4537,7 +4537,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:34,358",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 816,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -4546,7 +4546,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:36,794",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 2848,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -4555,7 +4555,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:18,513",
         "name": "dllhost.exe",
-        "pid": null,
+        "pid": 2436,
         "ppid": 816,
         "sample_process_tree": false
       },
@@ -4564,7 +4564,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 22:24:28,899",
         "name": "1aab32f769ba3b4e2c65.exe",
-        "pid": null,
+        "pid": 424,
         "ppid": 2508,
         "sample_process_tree": true,
         "staged_by_sandbox": true
@@ -4574,6 +4574,12 @@
     "total": 6
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "2436": 226,
+      "424": 103,
+      "4384": 103,
+      "5144": 479
+    },
     "registry": [
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\SideBySide",
@@ -6298,12 +6304,18 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Tracing\\EnableConsoleTracing",
         "operation": "modify",
+        "pids": [
+          "5144"
+        ],
         "value": "0",
         "value_name": "EnableConsoleTracing"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Tracing\\RegSvcs_RASAPI32",
         "operation": "create",
+        "pids": [
+          "5144"
+        ],
         "value": null
       },
       {
@@ -6324,48 +6336,72 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Tracing\\RegSvcs_RASAPI32\\EnableFileTracing",
         "operation": "modify",
+        "pids": [
+          "5144"
+        ],
         "value": "0",
         "value_name": "EnableFileTracing"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Tracing\\RegSvcs_RASAPI32\\EnableAutoFileTracing",
         "operation": "modify",
+        "pids": [
+          "5144"
+        ],
         "value": "0",
         "value_name": "EnableAutoFileTracing"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Tracing\\RegSvcs_RASAPI32\\EnableConsoleTracing",
         "operation": "modify",
+        "pids": [
+          "5144"
+        ],
         "value": "0",
         "value_name": "EnableConsoleTracing"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Tracing\\RegSvcs_RASAPI32\\FileTracingMask",
         "operation": "modify",
+        "pids": [
+          "5144"
+        ],
         "value": "18446744073709486080",
         "value_name": "FileTracingMask"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Tracing\\RegSvcs_RASAPI32\\ConsoleTracingMask",
         "operation": "modify",
+        "pids": [
+          "5144"
+        ],
         "value": "18446744073709486080",
         "value_name": "ConsoleTracingMask"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Tracing\\RegSvcs_RASAPI32\\MaxFileSize",
         "operation": "modify",
+        "pids": [
+          "5144"
+        ],
         "value": "1048576",
         "value_name": "MaxFileSize"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Tracing\\RegSvcs_RASAPI32\\FileDirectory",
         "operation": "modify",
+        "pids": [
+          "5144"
+        ],
         "value": "%windir%\\tracing",
         "value_name": "FileDirectory"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Tracing\\RegSvcs_RASMANCS",
         "operation": "create",
+        "pids": [
+          "5144"
+        ],
         "value": null
       },
       {
@@ -6376,42 +6412,63 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Tracing\\RegSvcs_RASMANCS\\EnableFileTracing",
         "operation": "modify",
+        "pids": [
+          "5144"
+        ],
         "value": "0",
         "value_name": "EnableFileTracing"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Tracing\\RegSvcs_RASMANCS\\EnableAutoFileTracing",
         "operation": "modify",
+        "pids": [
+          "5144"
+        ],
         "value": "0",
         "value_name": "EnableAutoFileTracing"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Tracing\\RegSvcs_RASMANCS\\EnableConsoleTracing",
         "operation": "modify",
+        "pids": [
+          "5144"
+        ],
         "value": "0",
         "value_name": "EnableConsoleTracing"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Tracing\\RegSvcs_RASMANCS\\FileTracingMask",
         "operation": "modify",
+        "pids": [
+          "5144"
+        ],
         "value": "18446744073709486080",
         "value_name": "FileTracingMask"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Tracing\\RegSvcs_RASMANCS\\ConsoleTracingMask",
         "operation": "modify",
+        "pids": [
+          "5144"
+        ],
         "value": "18446744073709486080",
         "value_name": "ConsoleTracingMask"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Tracing\\RegSvcs_RASMANCS\\MaxFileSize",
         "operation": "modify",
+        "pids": [
+          "5144"
+        ],
         "value": "1048576",
         "value_name": "MaxFileSize"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Tracing\\RegSvcs_RASMANCS\\FileDirectory",
         "operation": "modify",
+        "pids": [
+          "5144"
+        ],
         "value": "%windir%\\tracing",
         "value_name": "FileDirectory"
       },
@@ -7303,6 +7360,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run\\sgxIb",
         "operation": "modify",
+        "pids": [
+          "5144"
+        ],
         "value": "C:\\Users\\Admin\\AppData\\Roaming\\sgxIb\\sgxIb.exe",
         "value_name": "sgxIb"
       },
@@ -7314,6 +7374,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run\\sgxIb",
         "operation": "modify",
+        "pids": [
+          "5144"
+        ],
         "value": "\\x02\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00",
         "value_name": "sgxIb"
       },
@@ -7980,12 +8043,18 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\DeliveryOptimization\\Config\\DownloadMode_BackCompat",
         "operation": "modify",
+        "pids": [
+          "2436"
+        ],
         "value": "0",
         "value_name": "DownloadMode_BackCompat"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\DeliveryOptimization\\Config\\DODownloadMode",
         "operation": "modify",
+        "pids": [
+          "2436"
+        ],
         "value": "0",
         "value_name": "DODownloadMode"
       },
@@ -8545,6 +8614,7 @@
         "value": null
       }
     ],
+    "rows_read_only": 769,
     "total": 790
   },
   "sandbox_services_and_tasks": {

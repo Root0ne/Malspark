@@ -2667,6 +2667,122 @@
       "Local\\SM0:3904:304:WilStaging_02",
       "Local\\SM0:3904:120:WilError_03"
     ],
+    "pids": {
+      "Global\\kso{BD4FB5CE-0229-4E6A-84B4-4FD331B648EF}": [
+        "5524"
+      ],
+      "Global\\update{E2D4DC74-B0A9-41D7-8899-2AD5A0FA32B4}": [
+        "5524",
+        "6848"
+      ],
+      "KdcDBGlobalMutexC:_Users_Admin_AppData_Roaming_Kingsoft_wps_dcsdk_cache.db": [
+        "5524",
+        "6848"
+      ],
+      "Local\\SM0:3904:120:WilError_03": [
+        "3904"
+      ],
+      "_KHDID3MGR_3E67DFEF-DF4E-4CC6-9413-5F71C7C96C04": [
+        "5524",
+        "6848"
+      ],
+      "_KHDIDMGR_3E67DFEF-DF4E-4CC6-9413-5F71C7C96C04": [
+        "6848"
+      ],
+      "__#_FIRST_START_PROCESS_KEY_#__": [
+        "6848"
+      ],
+      "__#_KSOLITE_DOMAIN_CONFIG_MUTEX_KEY_#__6848": [
+        "6848"
+      ],
+      "__#_PROME_INSTANCE_EXIST_KEY_#__": [
+        "5524"
+      ],
+      "configFileMutex_lang_128": [
+        "5524",
+        "6848"
+      ],
+      "configFileMutex_lang_60": [
+        "6848"
+      ],
+      "et_E545E9AF-51F8-41A3-9AAC-80FF7C9F23C1": [
+        "6848"
+      ],
+      "kcopilotentry_12.1.0.26886.lock": [
+        "6848"
+      ],
+      "kdiagnostictools_12.1.0.26886.lock": [
+        "6848"
+      ],
+      "kdocerjsapi20_12.1.0.26886.lock": [
+        "6848"
+      ],
+      "kipc_systemmutex_095E201B-8E77-477C-9F55-F499A7B3D3AA": [
+        "5524"
+      ],
+      "kwinfork_12.1.0.26886.lock": [
+        "6848"
+      ],
+      "officespace_12.1.0.26886.lock": [
+        "6848"
+      ],
+      "prometheus_E545E9AF-51F8-41A3-9AAC-80FF7C9F23C1": [
+        "5524"
+      ],
+      "shared_memory_mutex_RecordSubId_{DEB796DA-F98E-48A4-AE1E-71411184820E}": [
+        "5524"
+      ],
+      "shared_memory_mutex_et_starup_object_{DEB796DA-F98E-48A4-AE1E-71411184820E}": [
+        "6848"
+      ],
+      "shared_memory_mutex_wpsoffice_starup_object_{DEB796DA-F98E-48A4-AE1E-71411184820E}": [
+        "5524"
+      ],
+      "wps_icee_mutex_0_0_{3A78AA4B-2014-0718-0902-1E81BDD61561}": [
+        "6848"
+      ],
+      "wps_icee_mutex_0_1_{3A78AA4B-2014-0718-0902-1E81BDD61561}": [
+        "6848"
+      ],
+      "wps_icee_mutex_1_0_{3A78AA4B-2014-0718-0902-1E81BDD61561}": [
+        "6848"
+      ],
+      "wps_icee_mutex_1_1_{3A78AA4B-2014-0718-0902-1E81BDD61561}": [
+        "6848"
+      ],
+      "wps_icee_mutex_2_0_{3A78AA4B-2014-0718-0902-1E81BDD61561}": [
+        "6848"
+      ],
+      "wps_icee_mutex_2_1_{3A78AA4B-2014-0718-0902-1E81BDD61561}": [
+        "6848"
+      ],
+      "wps_icee_mutex_3_0_{3A78AA4B-2014-0718-0902-1E81BDD61561}": [
+        "6848"
+      ],
+      "wps_icee_mutex_3_1_{3A78AA4B-2014-0718-0902-1E81BDD61561}": [
+        "6848"
+      ],
+      "wps_icee_mutex_4_0_{3A78AA4B-2014-0718-0902-1E81BDD61561}": [
+        "6848"
+      ],
+      "wps_icee_mutex_4_1_{3A78AA4B-2014-0718-0902-1E81BDD61561}": [
+        "6848"
+      ],
+      "wps_kfpccomb_lang_128": [
+        "5524"
+      ],
+      "wps_kfpccomb_lang_60": [
+        "6848"
+      ],
+      "wps_kplugin_v3": [
+        "5524",
+        "6848"
+      ],
+      "{7B585BD5-8E73-4058-B7DF-F46EE9AB43BC}KDCSDK_SEND_DEVICE_INFO_MUTEX": [
+        "5524",
+        "6848"
+      ]
+    },
     "total": 67
   },
   "sandbox_network": {
@@ -5277,7 +5393,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:52:56,501",
         "name": "TextInputHost.exe",
-        "pid": null,
+        "pid": 5812,
         "ppid": 816,
         "sample_process_tree": false
       },
@@ -5286,7 +5402,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:21,699",
         "name": "wps.exe",
-        "pid": null,
+        "pid": 5524,
         "ppid": 716,
         "sample_process_tree": true
       },
@@ -5295,7 +5411,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:09,215",
         "name": "et.exe",
-        "pid": null,
+        "pid": 6848,
         "ppid": 5524,
         "sample_process_tree": true
       },
@@ -5304,7 +5420,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:13,812",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 4256,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -5313,7 +5429,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:26,561",
         "name": "WmiPrvSE.exe",
-        "pid": null,
+        "pid": 7608,
         "ppid": 816,
         "sample_process_tree": false
       },
@@ -5322,7 +5438,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:14,398",
         "name": "TiWorker.exe",
-        "pid": null,
+        "pid": 9272,
         "ppid": 816,
         "sample_process_tree": false
       },
@@ -5331,7 +5447,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:37,388",
         "name": "wps.exe",
-        "pid": null,
+        "pid": 10404,
         "ppid": 6848,
         "sample_process_tree": true
       },
@@ -5340,7 +5456,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 23:13:40,729",
         "name": "123b6141959b472dbbf2.exe",
-        "pid": null,
+        "pid": 3356,
         "ppid": 2508,
         "sample_process_tree": true,
         "staged_by_sandbox": true
@@ -5350,7 +5466,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 23:13:47,075",
         "name": "cmd.exe",
-        "pid": null,
+        "pid": 716,
         "ppid": 3356,
         "sample_process_tree": true
       },
@@ -5359,7 +5475,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 23:13:47,291",
         "name": "XXX??.exe",
-        "pid": null,
+        "pid": 3904,
         "ppid": 3356,
         "sample_process_tree": true
       },
@@ -5368,7 +5484,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 23:13:50,849",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 816,
         "ppid": 628,
         "sample_process_tree": false
       }
@@ -5377,6 +5493,16 @@
     "total": 11
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "10404": 556,
+      "3356": 11,
+      "3904": 202,
+      "5524": 1715,
+      "5812": 241,
+      "6848": 3406,
+      "716": 2464,
+      "9272": 159
+    },
     "registry": [
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Ole\\AppCompat",
@@ -6641,18 +6767,30 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\KBinLayoutOpt\\35\\ColdBooted",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "\\x01\\x00\\x00\\x00\\x00\\x00\\x00\\x00",
         "value_name": "ColdBooted"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\KBinLayoutOpt\\35\\BootTime",
         "operation": "modify",
+        "pids": [
+          "5524",
+          "6848"
+        ],
         "value": "\\xf6\\xd1\\xc5\\x10\\x00\\x00\\x00\\x00",
         "value_name": "BootTime"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\KBinLayoutOpt\\35\\BootComponent",
         "operation": "modify",
+        "pids": [
+          "10404",
+          "5524",
+          "6848"
+        ],
         "value": "\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00",
         "value_name": "BootComponent"
       },
@@ -6674,6 +6812,11 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\KBinLayoutOpt\\35\\BootDuration",
         "operation": "modify",
+        "pids": [
+          "10404",
+          "5524",
+          "6848"
+        ],
         "value": "G\\xdb\\x04\\xcb^\\x1c\\xdd\\x01",
         "value_name": "BootDuration"
       },
@@ -6760,6 +6903,10 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\Common\\KeccDatPath",
         "operation": "modify",
+        "pids": [
+          "5524",
+          "6848"
+        ],
         "value": null,
         "value_name": "KeccDatPath"
       },
@@ -7271,6 +7418,10 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\Common\\ResourceManager\\prereadimage_time_et_sync",
         "operation": "modify",
+        "pids": [
+          "5524",
+          "6848"
+        ],
         "value": "1785002054",
         "value_name": "prereadimage_time_et_sync"
       },
@@ -7462,6 +7613,10 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\Common\\ResourceManager\\prereadimage_time_et_async",
         "operation": "modify",
+        "pids": [
+          "5524",
+          "6848"
+        ],
         "value": "1785002063",
         "value_name": "prereadimage_time_et_async"
       },
@@ -7478,6 +7633,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\common\\AuthInfo\\",
         "operation": "create",
+        "pids": [
+          "6848"
+        ],
         "value": null
       },
       {
@@ -7603,6 +7761,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\kdcsdk\\lastUpdateDeviceInfoDate",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "2026/7/25",
         "value_name": "lastUpdateDeviceInfoDate"
       },
@@ -8364,18 +8525,30 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\officespace\\flogin\\processActiveTime",
         "operation": "modify",
+        "pids": [
+          "5524",
+          "6848"
+        ],
         "value": "1785002069",
         "value_name": "processActiveTime"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\officespace\\flogin\\alreadyHandleStockNewDeviceInfo",
         "operation": "modify",
+        "pids": [
+          "5524",
+          "6848"
+        ],
         "value": "true",
         "value_name": "alreadyHandleStockNewDeviceInfo"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\officespace\\flogin\\alreadyHandleRecordNewDeviceInfo",
         "operation": "modify",
+        "pids": [
+          "5524",
+          "6848"
+        ],
         "value": "true",
         "value_name": "alreadyHandleRecordNewDeviceInfo"
       },
@@ -8492,6 +8665,10 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\WPSCloud\\userinfo\\forceLoginState",
         "operation": "modify",
+        "pids": [
+          "5524",
+          "6848"
+        ],
         "value": "false",
         "value_name": "forceLoginState"
       },
@@ -8563,6 +8740,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\wpsoffice\\Application Settings\\coldStartup",
         "operation": "modify",
+        "pids": [
+          "5524"
+        ],
         "value": "r\\x10j\\x9a\\x9f\\x01\\x00\\x00",
         "value_name": "coldStartup"
       },
@@ -8634,6 +8814,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\wpsoffice\\Application Settings\\promelist\\5524",
         "operation": "modify",
+        "pids": [
+          "5524"
+        ],
         "value": "2026-07-25",
         "value_name": "5524"
       },
@@ -8660,6 +8843,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\wpsoffice\\Application Settings\\RestartAppInfo",
         "operation": "modify",
+        "pids": [
+          "5524"
+        ],
         "value": ",5524",
         "value_name": "RestartAppInfo"
       },
@@ -8701,6 +8887,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\wpsoffice\\Application Settings\\BackupSuccess",
         "operation": "modify",
+        "pids": [
+          "5524"
+        ],
         "value": "0",
         "value_name": "BackupSuccess"
       },
@@ -10192,6 +10381,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\Common\\DcWindowCount",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "1",
         "value_name": "DcWindowCount"
       },
@@ -10223,6 +10415,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\Common\\WindowCount",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "1",
         "value_name": "WindowCount"
       },
@@ -10259,6 +10454,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\Common\\lastwpsofficeact",
         "operation": "modify",
+        "pids": [
+          "5524"
+        ],
         "value": "1785002070724",
         "value_name": "lastwpsofficeact"
       },
@@ -10845,6 +11043,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\officespace\\flogin\\activeTimeReportTime",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "1785002070",
         "value_name": "activeTimeReportTime"
       },
@@ -10866,6 +11067,10 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\officespace\\flogin\\lastActiveTime",
         "operation": "modify",
+        "pids": [
+          "5524",
+          "6848"
+        ],
         "value": "1785002070",
         "value_name": "lastActiveTime"
       },
@@ -10907,6 +11112,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\prome\\HardAcc\\LastHardAccMode",
         "operation": "modify",
+        "pids": [
+          "5524"
+        ],
         "value": "Raster",
         "value_name": "LastHardAccMode"
       },
@@ -10933,6 +11141,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\prome\\HardAcc\\ManualHardAccDevice",
         "operation": "modify",
+        "pids": [
+          "5524"
+        ],
         "value": null,
         "value_name": "ManualHardAccDevice"
       },
@@ -11109,11 +11320,17 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\WPSCloud\\fileOpenSource\\",
         "operation": "create",
+        "pids": [
+          "5524"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\WPSCloud\\fileOpenSource\\6729e37e53820826f7936985aae35913",
         "operation": "modify",
+        "pids": [
+          "5524"
+        ],
         "value": "wps.exe",
         "value_name": "6729e37e53820826f7936985aae35913"
       },
@@ -11315,6 +11532,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\kpromeworkarea\\switchNewCrossV2",
         "operation": "modify",
+        "pids": [
+          "5524"
+        ],
         "value": "true",
         "value_name": "switchNewCrossV2"
       },
@@ -12121,11 +12341,17 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\common\\infoRec\\",
         "operation": "create",
+        "pids": [
+          "5524"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\Common\\infoRec\\tab_max",
         "operation": "modify",
+        "pids": [
+          "5524"
+        ],
         "value": "1",
         "value_name": "tab_max"
       },
@@ -12137,6 +12363,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\Common\\infoRec\\tab_ulk_max",
         "operation": "modify",
+        "pids": [
+          "5524"
+        ],
         "value": "1",
         "value_name": "tab_ulk_max"
       },
@@ -12323,6 +12552,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\workarea\\ActivePid",
         "operation": "modify",
+        "pids": [
+          "5524"
+        ],
         "value": "\\x94\\x15\\x00\\x00\\x00\\x00\\x00\\x00",
         "value_name": "ActivePid"
       },
@@ -12419,12 +12651,20 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\Common\\PluginMgr\\channelV3\\requestedTime",
         "operation": "modify",
+        "pids": [
+          "5524",
+          "6848"
+        ],
         "value": "\\=j\\x9a\\x9f\\x01\\x00\\x00",
         "value_name": "requestedTime"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\Common\\PluginMgr\\channelV3\\nextReuqestTime",
         "operation": "modify",
+        "pids": [
+          "5524",
+          "6848"
+        ],
         "value": "\\xedm\\x8f\\xfd\\x9f\\x01\\x00\\x00",
         "value_name": "nextReuqestTime"
       },
@@ -12481,6 +12721,10 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\kentrycontrol\\ControledIdList",
         "operation": "modify",
+        "pids": [
+          "5524",
+          "6848"
+        ],
         "value": "version:12.1.0.26886,pid:6848|app/aiocr2pdf,app/kdoctranslate,app/photoscanapp,entry/companyMiniPix,entry/DocPropPage",
         "value_name": "ControledIdList"
       },
@@ -12492,6 +12736,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\Common\\lastetact",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "1785002125318",
         "value_name": "lastetact"
       },
@@ -13003,6 +13250,10 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\Common\\PluginMgr\\channelV3\\requestFinishedTime",
         "operation": "modify",
+        "pids": [
+          "5524",
+          "6848"
+        ],
         "value": "\\xb3>j\\x9a\\x9f\\x01\\x00\\x00",
         "value_name": "requestFinishedTime"
       },
@@ -13039,12 +13290,18 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\kaccountsdk\\device\\deviceInfo\\x-kso-device-trademark",
         "operation": "modify",
+        "pids": [
+          "5524"
+        ],
         "value": "ml92fgMJfXO/3/6vsqr8UBKWyiNqe/wDbbXMM9t2ftF7b10FC1/5IDqbOBB98Ls7AUp0EBUruHPP0HDiu55FUVyu0ryzy99nCHZ0Z+42S1TFRSzvkbDbiGfNNaXuuYfy3Ty7EaEdY/xNt26JFyjDAqA4w16lTJCbFqpcdyOY1K5CkHTiJew1L4BKDT8ftDVQrwUcvyJ0MDdW5mh7kEZlEOAZeXD4TRjQQwi84RpMSxBIF63kk3PDdV7ixZevg+KR",
         "value_name": "x-kso-device-trademark"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\kaccountsdk\\device\\deviceInfo\\x-kso-device-version",
         "operation": "modify",
+        "pids": [
+          "5524"
+        ],
         "value": "Ps1HPPs9JUNG0lB5tQQfUdpTRUZde+A1GGbN11s7dc+KjBWPIX2hBUTM4EF0v07XnQmIUOPFoXIsMbsouyXQRFZP4DloHXA8n5F1J4F2xXgluxmi6+IoIWHgxDYhjc4nnXo3KH0O2dUw/gKrIROGPUSh9qouqOCOxoBXwuiKU5EKM9bY8keoW25znBhNjmrIL6gEwvx/RbeX4ApudDaNvmNx8WBVi1oJHO5FIQX/aGtZfOZmO8UF/jqrry+wRqyK",
         "value_name": "x-kso-device-version"
       },
@@ -14856,12 +15113,18 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\WPSCloud\\VLGDeviceKey",
         "operation": "modify",
+        "pids": [
+          "5524"
+        ],
         "value": "1785002099390",
         "value_name": "VLGDeviceKey"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\common\\OFInfo\\",
         "operation": "create",
+        "pids": [
+          "5524"
+        ],
         "value": null
       },
       {
@@ -14902,6 +15165,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\Common\\OFInfo\\et_2147483649",
         "operation": "delete",
+        "pids": [
+          "5524"
+        ],
         "value": null,
         "value_name": "et_2147483649"
       },
@@ -14913,6 +15179,10 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\WPSCloud\\usercenter\\overFileSizeUpload_yunkit",
         "operation": "modify",
+        "pids": [
+          "5524",
+          "6848"
+        ],
         "value": "true",
         "value_name": "overFileSizeUpload_yunkit"
       },
@@ -14959,6 +15229,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\qing\\whatsnewbubble\\wps_latest_version",
         "operation": "modify",
+        "pids": [
+          "5524"
+        ],
         "value": "12.1.0.26886",
         "value_name": "wps_latest_version"
       },
@@ -15020,6 +15293,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\kpromeworkarea\\lastActiveWorkAreaId",
         "operation": "modify",
+        "pids": [
+          "5524"
+        ],
         "value": null,
         "value_name": "lastActiveWorkAreaId"
       },
@@ -15046,6 +15322,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\Common\\infoRec\\dt",
         "operation": "modify",
+        "pids": [
+          "5524"
+        ],
         "value": "@\\x00V\\x00a\\x00r\\x00i\\x00a\\x00n\\x00t\\x00(\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x0e\\x00\\x00\\x00%\\x00\\x8e\\x00?\\x00)\\x00",
         "value_name": "dt"
       },
@@ -15292,12 +15571,18 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\kfpccomb\\60\\filters_lang",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "@\\x00V\\x00a\\x00r\\x00i\\x00a\\x00n\\x00t\\x00(\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x08\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x0c\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x0e\\x00\\x00\\x00v\\x00\\x00\\x00e\\x00\\x00\\x00r\\x00\\x00\\x00s\\x00\\x00\\x00i\\x00\\x00\\x00o\\x00\\x00\\x00n\\x00\\x00\\x00\\x00\\x00\\x00\\x00\n\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x18\\x00\\x00\\x001\\x00\\x00\\x002\\x00\\x00\\x00.\\x00\\x00\\x001\\x00\\x00\\x00.\\x00\\x00\\x000\\x00\\x00\\x00.\\x00\\x00\\x002\\x00\\x00\\x006\\x00\\x00\\x008\\x00\\x00\\x008\\x00\\x00\\x006\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x0e\\x00\\x00\\x00u\\x00\\x00\\x00s\\x00\\x00\\x00e\\x00\\x00\\x00r\\x00\\x00\\x00_\\x00\\x00\\x00i\\x00\\x00\\x00d\\x00\\x00\\x00\\x00\\x00\\x00\\x00\n\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x02\\x00\\x00\\x000\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x18\\x00\\x00\\x00p\\x00\\x00\\x00r\\x00\\x00\\x00o\\x00\\x00\\x00d\\x00\\x00\\x00u\\x00\\x00\\x00c\\x00\\x00\\x00t\\x00\\x00\\x00_\\x00\\x00\\x00t\\x00\\x00\\x00y\\x00\\x00\\x00p\\x00\\x00\\x00e\\x00\\x00\\x00\\x00\\x00\\x00\\x00\n\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x10\\x00\\x00\\x002\\x00\\x00\\x00c\\x00\\x00\\x00_\\x00\\x00\\x00i\\x00\\x00\\x00n\\x00\\x00\\x00t\\x00\\x00\\x00e\\x00\\x00\\x00r\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x12\\x00\\x00\\x00o\\x00\\x00\\x00s\\x00\\x00\\x00v\\x00\\x00\\x00e\\x00\\x00\\x00r\\x00\\x00\\x00s\\x00\\x00\\x00i\\x00\\x00\\x00o\\x00\\x00\\x00n\\x00\\x00\\x00\\x00\\x00\\x00\\x00\n\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x14\\x00\\x00\\x001\\x00\\x00\\x000\\x00\\x00\\x00.\\x00\\x00\\x000\\x00\\x00\\x00.\\x00\\x00\\x001\\x00\\x00\\x009\\x00\\x00\\x000\\x00\\x00\\x004\\x00\\x00\\x005\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x0c\\x00\\x00\\x00o\\x00\\x00\\x00s\\x00\\x00\\x00n\\x00\\x00\\x00a\\x00\\x00\\x00m\\x00\\x00\\x00e\\x00\\x00\\x00\\x00\\x00\\x00\\x00\n\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x14\\x00\\x00\\x00W\\x00\\x00\\x00i\\x00\\x00\\x00n\\x00\\x00\\x00d\\x00\\x00\\x00o\\x00\\x00\\x00w\\x00\\x00\\x00s\\x00\\x00\\x00 \\x00\\x00\\x001\\x00\\x00\\x000\\x00\\x00\\x00\\x00\\x00\\x00\\x00(\\x00\\x00\\x00l\\x00\\x00\\x00a\\x00\\x00\\x00t\\x00\\x00\\x00e\\x00\\x00\\x00s\\x00\\x00\\x00",
         "value_name": "filters_lang"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\Common\\AuthInfo\\AuthType",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "0",
         "value_name": "AuthType"
       },
@@ -15309,12 +15594,18 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\Common\\updateinfo\\cacheStatusInfo\\version_before",
         "operation": "modify",
+        "pids": [
+          "5524"
+        ],
         "value": null,
         "value_name": "version_before"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\Common\\updateinfo\\cacheStatusInfo\\preupgrade",
         "operation": "modify",
+        "pids": [
+          "5524"
+        ],
         "value": null,
         "value_name": "preupgrade"
       },
@@ -15326,6 +15617,10 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\photo\\ai_photoShow",
         "operation": "modify",
+        "pids": [
+          "5524",
+          "6848"
+        ],
         "value": "photo/TextPicService,app/photorepairapp,app/photoerasepen2,app/photobatchcompress,app/photomattingapp",
         "value_name": "ai_photoShow"
       },
@@ -15337,6 +15632,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\kfpccomb\\128\\filters_lang",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "@\\x00V\\x00a\\x00r\\x00i\\x00a\\x00n\\x00t\\x00(\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x08\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x0c\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x0e\\x00\\x00\\x00v\\x00\\x00\\x00e\\x00\\x00\\x00r\\x00\\x00\\x00s\\x00\\x00\\x00i\\x00\\x00\\x00o\\x00\\x00\\x00n\\x00\\x00\\x00\\x00\\x00\\x00\\x00\n\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x18\\x00\\x00\\x001\\x00\\x00\\x002\\x00\\x00\\x00.\\x00\\x00\\x001\\x00\\x00\\x00.\\x00\\x00\\x000\\x00\\x00\\x00.\\x00\\x00\\x002\\x00\\x00\\x006\\x00\\x00\\x008\\x00\\x00\\x008\\x00\\x00\\x006\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x0e\\x00\\x00\\x00u\\x00\\x00\\x00s\\x00\\x00\\x00e\\x00\\x00\\x00r\\x00\\x00\\x00_\\x00\\x00\\x00i\\x00\\x00\\x00d\\x00\\x00\\x00\\x00\\x00\\x00\\x00\n\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x02\\x00\\x00\\x000\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x18\\x00\\x00\\x00p\\x00\\x00\\x00r\\x00\\x00\\x00o\\x00\\x00\\x00d\\x00\\x00\\x00u\\x00\\x00\\x00c\\x00\\x00\\x00t\\x00\\x00\\x00_\\x00\\x00\\x00t\\x00\\x00\\x00y\\x00\\x00\\x00p\\x00\\x00\\x00e\\x00\\x00\\x00\\x00\\x00\\x00\\x00\n\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x10\\x00\\x00\\x002\\x00\\x00\\x00c\\x00\\x00\\x00_\\x00\\x00\\x00i\\x00\\x00\\x00n\\x00\\x00\\x00t\\x00\\x00\\x00e\\x00\\x00\\x00r\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x12\\x00\\x00\\x00o\\x00\\x00\\x00s\\x00\\x00\\x00v\\x00\\x00\\x00e\\x00\\x00\\x00r\\x00\\x00\\x00s\\x00\\x00\\x00i\\x00\\x00\\x00o\\x00\\x00\\x00n\\x00\\x00\\x00\\x00\\x00\\x00\\x00\n\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x14\\x00\\x00\\x001\\x00\\x00\\x000\\x00\\x00\\x00.\\x00\\x00\\x000\\x00\\x00\\x00.\\x00\\x00\\x001\\x00\\x00\\x009\\x00\\x00\\x000\\x00\\x00\\x004\\x00\\x00\\x005\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x0c\\x00\\x00\\x00o\\x00\\x00\\x00s\\x00\\x00\\x00n\\x00\\x00\\x00a\\x00\\x00\\x00m\\x00\\x00\\x00e\\x00\\x00\\x00\\x00\\x00\\x00\\x00\n\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x14\\x00\\x00\\x00W\\x00\\x00\\x00i\\x00\\x00\\x00n\\x00\\x00\\x00d\\x00\\x00\\x00o\\x00\\x00\\x00w\\x00\\x00\\x00s\\x00\\x00\\x00 \\x00\\x00\\x001\\x00\\x00\\x000\\x00\\x00\\x00\\x00\\x00\\x00\\x00(\\x00\\x00\\x00l\\x00\\x00\\x00a\\x00\\x00\\x00t\\x00\\x00\\x00e\\x00\\x00\\x00s\\x00\\x00\\x00",
         "value_name": "filters_lang"
       },
@@ -15358,6 +15656,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\kfpccomb\\60\\notify_lang\\notify_lang",
         "operation": "modify",
+        "pids": [
+          "5524"
+        ],
         "value": "\\x00\\x00\\x00\\x00\\x00\\x00",
         "value_name": "notify_lang"
       },
@@ -15369,6 +15670,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\kfpccomb\\128\\notify_lang\\notify_lang",
         "operation": "modify",
+        "pids": [
+          "5524"
+        ],
         "value": "\\x00\\x00\\x00\\x00\\x00\\x00",
         "value_name": "notify_lang"
       },
@@ -15465,6 +15769,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\Common\\ResourceManager\\Images\\35662412",
         "operation": "modify",
+        "pids": [
+          "5524"
+        ],
         "value": "1785002133",
         "value_name": "35662412"
       },
@@ -15476,6 +15783,10 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\Common\\kcrashdumper\\reginfo\\WerRet",
         "operation": "modify",
+        "pids": [
+          "10404",
+          "6848"
+        ],
         "value": "0",
         "value_name": "WerRet"
       },
@@ -15507,6 +15818,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\et\\HardAcc\\",
         "operation": "create",
+        "pids": [
+          "6848"
+        ],
         "value": null
       },
       {
@@ -15597,6 +15911,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\kconfigcentersdk\\db_path_type",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "0",
         "value_name": "db_path_type"
       },
@@ -15838,6 +16155,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\et\\Application Settings\\coldStartup",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "\\xa4\\x12j\\x9a\\x9f\\x01\\x00\\x00",
         "value_name": "coldStartup"
       },
@@ -15874,6 +16194,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\officespace\\flogin\\lastActiveTimeReportDate",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "2026-07-07",
         "value_name": "lastActiveTimeReportDate"
       },
@@ -16070,18 +16393,27 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\et\\Application Settings\\RestartAppInfo",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": ",6848",
         "value_name": "RestartAppInfo"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\et\\Application Settings\\AutoRecoverAppInfo",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": null,
         "value_name": "AutoRecoverAppInfo"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\et\\Application Settings\\BackupSuccess",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "1",
         "value_name": "BackupSuccess"
       },
@@ -16118,6 +16450,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\Common\\UserInfo\\UserName",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "Admin",
         "value_name": "UserName"
       },
@@ -16134,12 +16469,18 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\et\\HardAcc\\LastHardAccDevice",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": null,
         "value_name": "LastHardAccDevice"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\et\\HardAcc\\LastHardAccMode",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "Raster",
         "value_name": "LastHardAccMode"
       },
@@ -16151,6 +16492,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\et\\HardAcc\\ManualHardAccDevice",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": null,
         "value_name": "ManualHardAccDevice"
       },
@@ -16172,6 +16516,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Kingsoft\\Office\\6.0\\et\\Application Settings",
         "operation": "create",
+        "pids": [
+          "6848"
+        ],
         "value": null
       },
       {
@@ -17597,42 +17944,63 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\Common\\Backup\\EnableBackup",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "1",
         "value_name": "EnableBackup"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\Common\\Backup\\BackupInitMode",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "0",
         "value_name": "BackupInitMode"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\Common\\Backup\\EnableIncBackup",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "1",
         "value_name": "EnableIncBackup"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\Common\\Backup\\EnableTimeBackup",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "0",
         "value_name": "EnableTimeBackup"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\Common\\Backup\\TimeBackupInterval",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "10",
         "value_name": "TimeBackupInterval"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\Common\\Backup\\AutoRecoverFilePath",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "C:\\Users\\Admin\\AppData\\Roaming\\Kingsoft\\office6\\backup",
         "value_name": "AutoRecoverFilePath"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\Common\\Backup\\EtOldAutoRecoverFilePath",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "C:\\Users\\Admin\\AppData\\Roaming\\Kingsoft\\office6/backup",
         "value_name": "EtOldAutoRecoverFilePath"
       },
@@ -17664,6 +18032,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\et\\Application Settings\\ICExceptExitMode",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "promeembedding",
         "value_name": "ICExceptExitMode"
       },
@@ -17675,18 +18046,27 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\et\\Application Settings\\ICExceptExit",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "1",
         "value_name": "ICExceptExit"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\et\\Application Settings\\ICExceptExitDate",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "20260725",
         "value_name": "ICExceptExitDate"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\et\\Application Settings\\ICExceptExitEx",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "1",
         "value_name": "ICExceptExitEx"
       },
@@ -17753,12 +18133,18 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\et\\Application Settings\\ICExceptExit_12.1.0.26886",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "1",
         "value_name": "ICExceptExit_12.1.0.26886"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\et\\Application Settings\\ICExceptExitEx_12.1.0.26886",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "1",
         "value_name": "ICExceptExitEx_12.1.0.26886"
       },
@@ -17835,6 +18221,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\GrabScreen\\",
         "operation": "create",
+        "pids": [
+          "6848"
+        ],
         "value": null
       },
       {
@@ -17845,6 +18234,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\GrabScreen\\HideWhileGrabbingScreen",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "false",
         "value_name": "HideWhileGrabbingScreen"
       },
@@ -17861,6 +18253,9 @@
       {
         "key": "HKEY_CURRENT_USER\\Software\\Kingsoft\\Office\\6.0\\et\\bubble",
         "operation": "create",
+        "pids": [
+          "6848"
+        ],
         "value": null
       },
       {
@@ -17886,6 +18281,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\et\\Application Settings\\TabbarFloatWidgetHeight",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "81",
         "value_name": "TabbarFloatWidgetHeight"
       },
@@ -17972,12 +18370,18 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\wps\\Application Settings\\ICCTS",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "0",
         "value_name": "ICCTS"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\Common\\ICIsProofreadBottomSelectedUser",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "0",
         "value_name": "ICIsProofreadBottomSelectedUser"
       },
@@ -17989,6 +18393,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\Common\\ICCTS_IC",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "0",
         "value_name": "ICCTS_IC"
       },
@@ -18450,6 +18857,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\common\\et\\",
         "operation": "create",
+        "pids": [
+          "6848"
+        ],
         "value": null
       },
       {
@@ -18465,11 +18875,17 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\et\\ExceptExitOp",
         "operation": "create",
+        "pids": [
+          "6848"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\et\\ExceptExitOp\\info.6848.yst",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "1|0|0|0|1|0|f|f|1",
         "value_name": "info.6848.yst"
       },
@@ -18496,6 +18912,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\et\\ExceptExitOp\\yo",
         "operation": "delete",
+        "pids": [
+          "6848"
+        ],
         "value": null,
         "value_name": "yo"
       },
@@ -18517,6 +18936,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\et\\ExceptExitOp\\info.6848.yo",
         "operation": "delete",
+        "pids": [
+          "6848"
+        ],
         "value": null,
         "value_name": "info.6848.yo"
       },
@@ -18528,6 +18950,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\et\\ExceptExitOp\\sub.yo.yo_10",
         "operation": "delete",
+        "pids": [
+          "6848"
+        ],
         "value": null,
         "value_name": "sub.yo.yo_10"
       },
@@ -18594,6 +19019,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\Common\\et\\opencnt",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "1",
         "value_name": "opencnt"
       },
@@ -18760,12 +19188,18 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\et\\ExceptExitOp\\yoc",
         "operation": "delete",
+        "pids": [
+          "6848"
+        ],
         "value": null,
         "value_name": "yoc"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\et\\ExceptExitOp\\sub.yoc.ycc",
         "operation": "delete",
+        "pids": [
+          "6848"
+        ],
         "value": null,
         "value_name": "sub.yoc.ycc"
       },
@@ -18822,6 +19256,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\et\\Application Settings\\TabFileButtonClassicMenuDefault",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "false",
         "value_name": "TabFileButtonClassicMenuDefault"
       },
@@ -18848,6 +19285,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\ktipsclientmanager\\unifiedguide\\LastCleanDate",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "2026-07-25",
         "value_name": "LastCleanDate"
       },
@@ -20059,6 +20499,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\et\\etongmani\\taskpane\\barTextShow_v2",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "false",
         "value_name": "barTextShow_v2"
       },
@@ -20105,6 +20548,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\officespace\\RoamingStyleIndex",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "2",
         "value_name": "RoamingStyleIndex"
       },
@@ -20146,28 +20592,43 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\WPSCloud\\pluginfeaturetag",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "oldCacheUsing=12.1.0.26886&supportcmdopen=12.1.0.26886&supportroamingpush=12.1.0.26886",
         "value_name": "pluginfeaturetag"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\WPSCloud\\activeclient\\",
         "operation": "create",
+        "pids": [
+          "6848"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\WPSCloud\\activeclient\\6848",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "1",
         "value_name": "6848"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\officespace\\user_file_count\\",
         "operation": "create",
+        "pids": [
+          "6848"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\officespace\\user_file_count\\et.6848",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "0",
         "value_name": "et.6848"
       },
@@ -20179,6 +20640,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\officespace\\notifyMemberView",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "true",
         "value_name": "notifyMemberView"
       },
@@ -20190,6 +20654,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\officespace\\sendToShareFolder",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "true",
         "value_name": "sendToShareFolder"
       },
@@ -20301,23 +20768,35 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\WPSCloud\\limitGuide\\",
         "operation": "create",
+        "pids": [
+          "6848"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\WPSCloud\\limitGuide\\syncBtnGuideSwitch",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "false",
         "value_name": "syncBtnGuideSwitch"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\WPSCloud\\limitGuide\\tabCloseGuide",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "TurnOff",
         "value_name": "tabCloseGuide"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\WPSCloud\\limitGuide\\localFileSyncBtn",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "false",
         "value_name": "localFileSyncBtn"
       },
@@ -20329,6 +20808,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\Common\\AuthInfo\\launchedFlag",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "1",
         "value_name": "launchedFlag"
       },
@@ -20385,11 +20867,17 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\et\\RecentFiles\\Sequence\\",
         "operation": "create",
+        "pids": [
+          "6848"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\et\\RecentFiles\\Sequence\\C:/Users/Admin/AppData/Local/Temp/\\x7528\\x6237\\x7c7b\\x578b\\x9700\\x6c42\\x8c03\\x7814\\x8868.xlsx",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "1785002137",
         "value_name": "C:/Users/Admin/AppData/Local/Temp/\\x7528\\x6237\\x7c7b\\x578b\\x9700\\x6c42\\x8c03\\x7814\\x8868.xlsx"
       },
@@ -25181,6 +25669,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\Common\\first_detect_file_association_while_startup",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "true",
         "value_name": "first_detect_file_association_while_startup"
       },
@@ -25352,6 +25843,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\et\\ExceptExitOp\\ye_42003",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "1",
         "value_name": "ye_42003"
       },
@@ -25363,11 +25857,17 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\officespace\\ksavepopuptip",
         "operation": "create",
+        "pids": [
+          "6848"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\officespace\\ksavepopuptip\\fromCommand",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "true",
         "value_name": "fromCommand"
       },
@@ -25384,6 +25884,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\et\\ExceptExitOp\\sub.ye_42003.ys",
         "operation": "modify",
+        "pids": [
+          "6848"
+        ],
         "value": "1",
         "value_name": "sub.ye_42003.ys"
       },
@@ -25830,6 +26333,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\COMPONENTS\\ServicingStackVersions\\10.0.19041.5967 (WinBuild.160101.0800)",
         "operation": "modify",
+        "pids": [
+          "9272"
+        ],
         "value": "2026/7/25:17:55:21.885 10.0.19041.5967 (WinBuild.160101.0800)",
         "value_name": "10.0.19041.5967 (WinBuild.160101.0800)"
       },
@@ -27166,6 +27672,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\wpscloudsvr\\SupportStrictValidationForElevation",
         "operation": "modify",
+        "pids": [
+          "10404"
+        ],
         "value": "1",
         "value_name": "SupportStrictValidationForElevation"
       },
@@ -36522,6 +37031,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\ApplicationAssociationToasts\\ET.Xlsx.6_.xlsx",
         "operation": "modify",
+        "pids": [
+          "716"
+        ],
         "value": "0",
         "value_name": "ET.Xlsx.6_.xlsx"
       },
@@ -36583,6 +37095,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.xlsx\\OpenWithProgids\\ET.Xlsx.6",
         "operation": "modify",
+        "pids": [
+          "716"
+        ],
         "value": null,
         "value_name": "ET.Xlsx.6"
       },
@@ -38784,24 +39299,40 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\ZoneMap\\ProxyBypass",
         "operation": "modify",
+        "pids": [
+          "3904",
+          "716"
+        ],
         "value": "1",
         "value_name": "ProxyBypass"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\ZoneMap\\IntranetName",
         "operation": "modify",
+        "pids": [
+          "3904",
+          "716"
+        ],
         "value": "1",
         "value_name": "IntranetName"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\ZoneMap\\UNCAsIntranet",
         "operation": "modify",
+        "pids": [
+          "3904",
+          "716"
+        ],
         "value": "1",
         "value_name": "UNCAsIntranet"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\ZoneMap\\AutoDetect",
         "operation": "modify",
+        "pids": [
+          "3904",
+          "716"
+        ],
         "value": "0",
         "value_name": "AutoDetect"
       },
@@ -39901,6 +40432,7 @@
         "value": "\\x00"
       }
     ],
+    "rows_read_only": 6755,
     "total": 6882
   },
   "sandbox_services_and_tasks": {

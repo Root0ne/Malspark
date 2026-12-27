@@ -1334,6 +1334,11 @@
       "Local\\SM0:2588:168:WilStaging_02",
       "Global\\{AE26D19A-4639-F722-9BC0-CB5C84D5804A}"
     ],
+    "pids": {
+      "Global\\{AE26D19A-4639-F722-9BC0-CB5C84D5804A}": [
+        "2924"
+      ]
+    },
     "total": 2
   },
   "sandbox_network": {
@@ -4094,7 +4099,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 22:59:27,564",
         "name": "0014daeadce3a90746e8.exe",
-        "pid": null,
+        "pid": 2588,
         "ppid": 2508,
         "sample_process_tree": true
       },
@@ -4103,7 +4108,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 22:59:37,126",
         "name": "wermgr.exe",
-        "pid": null,
+        "pid": 2924,
         "ppid": 2588,
         "sample_process_tree": true
       }
@@ -4111,6 +4116,10 @@
     "total": 2
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "2588": 39,
+      "2924": 518
+    },
     "registry": [
       {
         "key": "HKEY_CURRENT_USER",
@@ -4125,16 +4134,25 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Local AppWizard-Generated Applications",
         "operation": "create",
+        "pids": [
+          "2588"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Local AppWizard-Generated Applications\\CDB",
         "operation": "create",
+        "pids": [
+          "2588"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Local AppWizard-Generated Applications\\CDB\\Recent File List",
         "operation": "create",
+        "pids": [
+          "2588"
+        ],
         "value": null
       },
       {
@@ -4160,6 +4178,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Local AppWizard-Generated Applications\\CDB\\Settings",
         "operation": "create",
+        "pids": [
+          "2588"
+        ],
         "value": null
       },
       {
@@ -6903,6 +6924,7 @@
         "value": null
       }
     ],
+    "rows_read_only": 554,
     "total": 558
   },
   "sandbox_services_and_tasks": {

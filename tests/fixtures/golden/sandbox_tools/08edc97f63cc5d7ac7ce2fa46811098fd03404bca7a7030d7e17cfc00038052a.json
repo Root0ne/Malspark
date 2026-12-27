@@ -2453,7 +2453,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 22:18:23,861",
         "name": "08edc97f63cc5d7ac7ce.exe",
-        "pid": null,
+        "pid": 4140,
         "ppid": 2508,
         "sample_process_tree": true
       }

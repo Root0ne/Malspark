@@ -1905,6 +1905,17 @@
       "Global\\C::Users:Admin:AppData:Local:Microsoft:Windows:Explorer:iconcache_idx.db!1fae48",
       "Local\\SM0:4308:168:WilStaging_02"
     ],
+    "pids": {
+      "Global\\C::Users:Admin:AppData:Local:Microsoft:Windows:Explorer:iconcache_idx.db!1ef3f8": [
+        "2508"
+      ],
+      "Global\\C::Users:Admin:AppData:Local:Microsoft:Windows:Explorer:iconcache_idx.db!1fae48": [
+        "2508"
+      ],
+      "Global\\C::Users:Admin:AppData:Local:Microsoft:Windows:Explorer:iconcache_idx.db!rwReaderRefs": [
+        "2508"
+      ]
+    },
     "total": 10
   },
   "sandbox_network": {
@@ -4370,7 +4381,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:31,787",
         "name": "powershell.exe",
-        "pid": null,
+        "pid": 6744,
         "ppid": 4308,
         "sample_process_tree": true
       },
@@ -4379,7 +4390,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:33,770",
         "name": "dllhost.exe",
-        "pid": null,
+        "pid": 2536,
         "ppid": 816,
         "sample_process_tree": false
       },
@@ -4388,7 +4399,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:38,841",
         "name": "dllhost.exe",
-        "pid": null,
+        "pid": 8032,
         "ppid": 816,
         "sample_process_tree": false
       },
@@ -4397,7 +4408,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:49,149",
         "name": "TiWorker.exe",
-        "pid": null,
+        "pid": 7816,
         "ppid": 816,
         "sample_process_tree": false
       },
@@ -4406,7 +4417,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:42,475",
         "name": "WmiPrvSE.exe",
-        "pid": null,
+        "pid": 8940,
         "ppid": 816,
         "sample_process_tree": false
       },
@@ -4415,7 +4426,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 18:58:11,403",
         "name": "aba7133b1ccdb78338fe.exe",
-        "pid": null,
+        "pid": 3676,
         "ppid": 2508,
         "sample_process_tree": true,
         "staged_by_sandbox": true
@@ -4425,7 +4436,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 18:58:25,032",
         "name": "explorer.exe",
-        "pid": null,
+        "pid": 2508,
         "ppid": 2484,
         "sample_process_tree": false
       },
@@ -4434,7 +4445,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 18:58:54,326",
         "name": "powershell.exe",
-        "pid": null,
+        "pid": 4308,
         "ppid": 3676,
         "sample_process_tree": true
       },
@@ -4443,7 +4454,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 18:58:59,409",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 816,
         "ppid": 628,
         "sample_process_tree": false
       }
@@ -4452,6 +4463,14 @@
     "total": 9
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "2508": 286,
+      "2536": 98,
+      "3676": 166,
+      "4308": 285,
+      "6744": 282,
+      "8032": 142
+    },
     "registry": [
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PowerShell",
@@ -6716,6 +6735,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\SystemProtectedUserData\\S-1-5-21-1795187001-776152809-4276559823-1000\\AnyoneRead\\ScaleFactors\\ScaleFactors",
         "operation": "modify",
+        "pids": [
+          "8032"
+        ],
         "value": "\\xa2\\xffP\\x83^\\x1c\\xdd\\x01d\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\xa8\\xf8\\x17\\x03\\x00\\x00\\x00\\x00 \\xad<\\x01\\x00\\x00\\x00\\x00",
         "value_name": "ScaleFactors"
       },
@@ -6767,11 +6789,17 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\replikken\\contrastiveness",
         "operation": "create",
+        "pids": [
+          "3676"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\replikken\\contrastiveness\\munkeordners",
         "operation": "modify",
+        "pids": [
+          "3676"
+        ],
         "value": "%associateship%\\Cucurbite.Lbe",
         "value_name": "munkeordners"
       },
@@ -7008,33 +7036,51 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\vibes",
         "operation": "create",
+        "pids": [
+          "3676"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\vibes\\senatsudvalget",
         "operation": "modify",
+        "pids": [
+          "3676"
+        ],
         "value": "%Cypraeid%\\lsesvagt.dom",
         "value_name": "senatsudvalget"
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\skudriglers\\Uninstall\\populationless\\profitmarginen",
         "operation": "create",
+        "pids": [
+          "3676"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\skudriglers\\Uninstall\\populationless\\profitmarginen\\Morphea",
         "operation": "modify",
+        "pids": [
+          "3676"
+        ],
         "value": "0",
         "value_name": "Morphea"
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\univalent\\sultanaterne",
         "operation": "create",
+        "pids": [
+          "3676"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\univalent\\sultanaterne\\voivodeship",
         "operation": "modify",
+        "pids": [
+          "3676"
+        ],
         "value": "\\xff\\x84\n^",
         "value_name": "voivodeship"
       },
@@ -7051,11 +7097,17 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Tisses146\\stourness",
         "operation": "create",
+        "pids": [
+          "3676"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Tisses146\\stourness\\Readjourning106",
         "operation": "modify",
+        "pids": [
+          "3676"
+        ],
         "value": "%farvefilmenes%\\overrendendes.Kat239",
         "value_name": "Readjourning106"
       },
@@ -7152,11 +7204,17 @@
       {
         "key": "HKEY_CURRENT_USER\\Software\\udvandrere",
         "operation": "create",
+        "pids": [
+          "3676"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\udvandrere\\Malduck194",
         "operation": "modify",
+        "pids": [
+          "3676"
+        ],
         "value": "c\\x16\\x08",
         "value_name": "Malduck194"
       },
@@ -7183,11 +7241,17 @@
       {
         "key": "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\autoinfusion\\Uninstall\\teknikken\\perlustrate",
         "operation": "create",
+        "pids": [
+          "3676"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\autoinfusion\\Uninstall\\teknikken\\perlustrate\\elevatorvogns",
         "operation": "modify",
+        "pids": [
+          "3676"
+        ],
         "value": "1",
         "value_name": "elevatorvogns"
       },
@@ -7199,11 +7263,17 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\cryptolunatic\\Inflammatorisk",
         "operation": "create",
+        "pids": [
+          "3676"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\cryptolunatic\\Inflammatorisk\\treskiftsarbejdes",
         "operation": "modify",
+        "pids": [
+          "3676"
+        ],
         "value": "alrighty",
         "value_name": "treskiftsarbejdes"
       },
@@ -7220,66 +7290,102 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\vaginolabial",
         "operation": "create",
+        "pids": [
+          "3676"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\vaginolabial\\iatrophysicist",
         "operation": "modify",
+        "pids": [
+          "3676"
+        ],
         "value": "allegorizing",
         "value_name": "iatrophysicist"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\Indberettes\\Uninstall\\crimea\\exorbital",
         "operation": "create",
+        "pids": [
+          "3676"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\Indberettes\\Uninstall\\crimea\\exorbital\\kontrolpunktets",
         "operation": "modify",
+        "pids": [
+          "3676"
+        ],
         "value": "1",
         "value_name": "kontrolpunktets"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\kontraktbruddenes\\unremotely",
         "operation": "create",
+        "pids": [
+          "3676"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\kontraktbruddenes\\unremotely\\Giovanna135",
         "operation": "modify",
+        "pids": [
+          "3676"
+        ],
         "value": "\\xff\\xec\\x99\\x98",
         "value_name": "Giovanna135"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\illuminationen\\oprettelsesdatoerne",
         "operation": "create",
+        "pids": [
+          "3676"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\illuminationen\\oprettelsesdatoerne\\breadness",
         "operation": "modify",
+        "pids": [
+          "3676"
+        ],
         "value": "\\xff\\xcbZ",
         "value_name": "breadness"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Arving255\\chroococcaceae",
         "operation": "create",
+        "pids": [
+          "3676"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Arving255\\chroococcaceae\\snathe",
         "operation": "modify",
+        "pids": [
+          "3676"
+        ],
         "value": "[Z",
         "value_name": "snathe"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Knoklendes",
         "operation": "create",
+        "pids": [
+          "3676"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Knoklendes\\Storeslemmene",
         "operation": "modify",
+        "pids": [
+          "3676"
+        ],
         "value": "lytteren",
         "value_name": "Storeslemmene"
       },
@@ -7481,22 +7587,34 @@
       {
         "key": "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\reindifferent\\Uninstall\\Thankworthiness",
         "operation": "create",
+        "pids": [
+          "3676"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\reindifferent\\Uninstall\\Thankworthiness\\stetikeres",
         "operation": "modify",
+        "pids": [
+          "3676"
+        ],
         "value": "1",
         "value_name": "stetikeres"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\musikradioerne\\Uninstall\\mattress\\faqir",
         "operation": "create",
+        "pids": [
+          "3676"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\musikradioerne\\Uninstall\\mattress\\faqir\\scalpel",
         "operation": "modify",
+        "pids": [
+          "3676"
+        ],
         "value": "0",
         "value_name": "scalpel"
       },
@@ -7508,11 +7626,17 @@
       {
         "key": "HKEY_CURRENT_USER\\Software\\lavenergihuse",
         "operation": "create",
+        "pids": [
+          "3676"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\lavenergihuse\\corabecan",
         "operation": "modify",
+        "pids": [
+          "3676"
+        ],
         "value": "%maximins%\\kortlaegning.und",
         "value_name": "corabecan"
       },
@@ -7549,28 +7673,43 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\scripula\\stiklagenet",
         "operation": "modify",
+        "pids": [
+          "3676"
+        ],
         "value": "V.\\xd8",
         "value_name": "stiklagenet"
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\ges",
         "operation": "create",
+        "pids": [
+          "3676"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\ges\\xylosma",
         "operation": "modify",
+        "pids": [
+          "3676"
+        ],
         "value": "%claudette%\\synderegister.for",
         "value_name": "xylosma"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\Filtervirkning\\Uninstall\\Amebiform",
         "operation": "create",
+        "pids": [
+          "3676"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\Filtervirkning\\Uninstall\\Amebiform\\scurry",
         "operation": "modify",
+        "pids": [
+          "3676"
+        ],
         "value": "0",
         "value_name": "scurry"
       },
@@ -7597,11 +7736,17 @@
       {
         "key": "HKEY_CURRENT_USER\\Software\\brtsejlere",
         "operation": "create",
+        "pids": [
+          "3676"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\brtsejlere\\Flanrs",
         "operation": "modify",
+        "pids": [
+          "3676"
+        ],
         "value": "%limning%\\Sprgetids.sam",
         "value_name": "Flanrs"
       },
@@ -7783,6 +7928,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\SessionInfo\\1\\ApplicationViewManagement\\W32:000000000006003E",
         "operation": "delete",
+        "pids": [
+          "2508"
+        ],
         "value": null
       },
       {
@@ -7993,6 +8141,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\SessionInfo\\1\\ApplicationViewManagement\\W32:000000000006003E\\VirtualDesktop",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": "\\x10\\x00\\x00\\x0000DV\\x90\\x12\\x15 \\x90mLJ\\xb3,\\x83\\x7f\\xb5\\xbb\\xb8\\x07",
         "value_name": "VirtualDesktop"
       },
@@ -8169,6 +8320,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Search\\TraySearchBoxVisible",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": "0",
         "value_name": "TraySearchBoxVisible"
       },
@@ -8645,6 +8799,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\SessionInfo\\1\\ApplicationViewManagement\\W32:000000000008024A",
         "operation": "create",
+        "pids": [
+          "2508"
+        ],
         "value": null
       },
       {
@@ -8655,6 +8812,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\SessionInfo\\1\\ApplicationViewManagement\\W32:000000000008024A\\VirtualDesktop",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": "\\x10\\x00\\x00\\x0000DV\\x90\\x12\\x15 \\x90mLJ\\xb3,\\x83\\x7f\\xb5\\xbb\\xb8\\x07",
         "value_name": "VirtualDesktop"
       },
@@ -8751,6 +8911,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\SessionInfo\\1\\ApplicationViewManagement\\W32:000000000007003E",
         "operation": "create",
+        "pids": [
+          "2508"
+        ],
         "value": null
       },
       {
@@ -8761,6 +8924,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\SessionInfo\\1\\ApplicationViewManagement\\W32:000000000007003E\\VirtualDesktop",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": "\\x10\\x00\\x00\\x0000DV\\x90\\x12\\x15 \\x90mLJ\\xb3,\\x83\\x7f\\xb5\\xbb\\xb8\\x07",
         "value_name": "VirtualDesktop"
       },
@@ -9012,6 +9178,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Security and Maintenance\\Checks\\{E8433B72-5842-4d43-8645-BC2C35960837}.check.106\\CheckSetting",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": "#\\x00A\\x00C\\x00B\\x00l\\x00o\\x00b\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x01\\x00\\x00\\x00\\xb5m\\xf7&\\x00\\x00\\x00\\x00",
         "value_name": "CheckSetting"
       },
@@ -9023,6 +9192,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Security and Maintenance\\Checks\\{E8433B72-5842-4d43-8645-BC2C35960837}.check.101\\CheckSetting",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": "#\\x00A\\x00C\\x00B\\x00l\\x00o\\x00b\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x01\\x00\\x00\\x00\\xb5m\\xf7&\\x00\\x00\\x00\\x00",
         "value_name": "CheckSetting"
       },
@@ -9034,6 +9206,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Security and Maintenance\\Checks\\{E8433B72-5842-4d43-8645-BC2C35960837}.check.100\\CheckSetting",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": "#\\x00A\\x00C\\x00B\\x00l\\x00o\\x00b\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x01\\x00\\x00\\x00\\xc8\\xde4\\xd9\\x00\\x00\\x00\\x00",
         "value_name": "CheckSetting"
       },
@@ -9045,6 +9220,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Security and Maintenance\\Checks\\{E8433B72-5842-4d43-8645-BC2C35960837}.check.102\\CheckSetting",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": "#\\x00A\\x00C\\x00B\\x00l\\x00o\\x00b\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x01\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00",
         "value_name": "CheckSetting"
       },
@@ -9056,6 +9234,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Security and Maintenance\\Checks\\{E8433B72-5842-4d43-8645-BC2C35960837}.check.104\\CheckSetting",
         "operation": "modify",
+        "pids": [
+          "2508"
+        ],
         "value": "#\\x00A\\x00C\\x00B\\x00l\\x00o\\x00b\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x01\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00",
         "value_name": "CheckSetting"
       },
@@ -9127,9 +9308,13 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\SessionInfo\\1\\ApplicationViewManagement\\W32:000000000007024C",
         "operation": "delete",
+        "pids": [
+          "2508"
+        ],
         "value": null
       }
     ],
+    "rows_read_only": 874,
     "total": 929
   },
   "sandbox_services_and_tasks": {

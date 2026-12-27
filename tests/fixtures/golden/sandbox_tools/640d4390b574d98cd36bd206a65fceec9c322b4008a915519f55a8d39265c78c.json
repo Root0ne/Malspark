@@ -1545,6 +1545,23 @@
       "Local\\MSCTF.Asm.MutexDefault1",
       "CicLoadWinStaWinSta0"
     ],
+    "pids": {
+      "Global\\891f1e01-4304-41d4-ae31-fc75fd97a061": [
+        "6920"
+      ],
+      "Global\\AmiProviderMutex_InventoryApplicationFile": [
+        "6920"
+      ],
+      "Local\\SM0:6920:64:WilError_03": [
+        "6920"
+      ],
+      "Local\\WERReportingForProcess6800": [
+        "6920"
+      ],
+      "Microsoft.Windows.Health.TestInProduction.RegistryStore.AggregateResults": [
+        "6920"
+      ]
+    },
     "total": 9
   },
   "sandbox_network": {
@@ -4137,7 +4154,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:27,691",
         "name": "640d4390b574d98cd36b.exe",
-        "pid": null,
+        "pid": 6800,
         "ppid": 2684,
         "sample_process_tree": true
       },
@@ -4146,7 +4163,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:46,497",
         "name": "WerFault.exe",
-        "pid": null,
+        "pid": 6920,
         "ppid": 6800,
         "sample_process_tree": true
       },
@@ -4155,7 +4172,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 23:02:50,955",
         "name": "640d4390b574d98cd36b.exe",
-        "pid": null,
+        "pid": 2684,
         "ppid": 2508,
         "sample_process_tree": true,
         "staged_by_sandbox": true
@@ -4165,6 +4182,11 @@
     "total": 3
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "2684": 77,
+      "6800": 15,
+      "6920": 456
+    },
     "registry": [
       {
         "key": "HKEY_CURRENT_USER",
@@ -5189,57 +5211,87 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\AmiOverridePath",
         "operation": "modify",
+        "pids": [
+          "6920"
+        ],
         "value": "C:\\Windows\\AppCompat\\Programs\\Amcache.hve.tmp",
         "value_name": "AmiOverridePath"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\AmiHivePermissionsCorrect",
         "operation": "modify",
+        "pids": [
+          "6920"
+        ],
         "value": "1",
         "value_name": "AmiHivePermissionsCorrect"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\AmiHiveOwnerCorrect",
         "operation": "modify",
+        "pids": [
+          "6920"
+        ],
         "value": "1",
         "value_name": "AmiHiveOwnerCorrect"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\{11517B7C-E79D-4e20-961B-75A811715ADD}",
         "operation": "create",
+        "pids": [
+          "6920"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\{11517B7C-E79D-4e20-961B-75A811715ADD}\\CreatingCommand",
         "operation": "modify",
+        "pids": [
+          "6920"
+        ],
         "value": "C:\\Windows\\SysWOW64\\WerFault.exe -u -p 6800 -s 580",
         "value_name": "CreatingCommand"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\{11517B7C-E79D-4e20-961B-75A811715ADD}\\CreatingModule",
         "operation": "modify",
+        "pids": [
+          "6920"
+        ],
         "value": "C:\\Windows\\SYSTEM32\\aepic.dll",
         "value_name": "CreatingModule"
       },
       {
         "key": "\\REGISTRY\\A\\{04070cf1-8351-7e47-2376-7bd671626291}\\Root",
         "operation": "create",
+        "pids": [
+          "6920"
+        ],
         "value": null
       },
       {
         "key": "\\REGISTRY\\A\\{04070cf1-8351-7e47-2376-7bd671626291}\\Root\\InventoryApplicationFile",
         "operation": "create",
+        "pids": [
+          "6920"
+        ],
         "value": null
       },
       {
         "key": "\\REGISTRY\\A\\{04070cf1-8351-7e47-2376-7bd671626291}\\Root\\InventoryApplicationFile\\WritePermissionsCheck",
         "operation": "modify",
+        "pids": [
+          "6920"
+        ],
         "value": "1",
         "value_name": "WritePermissionsCheck"
       },
       {
         "key": "\\REGISTRY\\A\\{04070cf1-8351-7e47-2376-7bd671626291}\\Root\\InventoryApplicationFile\\PermissionsCheckTestKey",
         "operation": "delete",
+        "pids": [
+          "6920"
+        ],
         "value": null
       },
       {
@@ -5250,6 +5302,9 @@
       {
         "key": "\\REGISTRY\\A\\{04070cf1-8351-7e47-2376-7bd671626291}\\Root\\InventoryApplicationFile\\640d4390b574d98c|12531fe4b5411d84",
         "operation": "create",
+        "pids": [
+          "6920"
+        ],
         "value": null
       },
       {
@@ -5270,120 +5325,180 @@
       {
         "key": "\\REGISTRY\\A\\{04070cf1-8351-7e47-2376-7bd671626291}\\Root\\InventoryApplicationFile\\ProviderSyncId",
         "operation": "modify",
+        "pids": [
+          "6920"
+        ],
         "value": "{d0324778-4e2d-40f2-9764-9b3bec2b34b2}",
         "value_name": "ProviderSyncId"
       },
       {
         "key": "\\REGISTRY\\A\\{04070cf1-8351-7e47-2376-7bd671626291}\\Root\\InventoryApplicationFile\\640d4390b574d98c|12531fe4b5411d84\\ProgramId",
         "operation": "modify",
+        "pids": [
+          "6920"
+        ],
         "value": "00060e879634c9160b02a108608ecfdb45a000000904",
         "value_name": "ProgramId"
       },
       {
         "key": "\\REGISTRY\\A\\{04070cf1-8351-7e47-2376-7bd671626291}\\Root\\InventoryApplicationFile\\640d4390b574d98c|12531fe4b5411d84\\FileId",
         "operation": "modify",
+        "pids": [
+          "6920"
+        ],
         "value": "000044b1f17c6716851075dd1a74aead174b7fcc976a",
         "value_name": "FileId"
       },
       {
         "key": "\\REGISTRY\\A\\{04070cf1-8351-7e47-2376-7bd671626291}\\Root\\InventoryApplicationFile\\640d4390b574d98c|12531fe4b5411d84\\LowerCaseLongPath",
         "operation": "modify",
+        "pids": [
+          "6920"
+        ],
         "value": "c:\\users\\admin\\appdata\\local\\temp\\640d4390b574d98cd36b.exe",
         "value_name": "LowerCaseLongPath"
       },
       {
         "key": "\\REGISTRY\\A\\{04070cf1-8351-7e47-2376-7bd671626291}\\Root\\InventoryApplicationFile\\640d4390b574d98c|12531fe4b5411d84\\LongPathHash",
         "operation": "modify",
+        "pids": [
+          "6920"
+        ],
         "value": "640d4390b574d98c|12531fe4b5411d84",
         "value_name": "LongPathHash"
       },
       {
         "key": "\\REGISTRY\\A\\{04070cf1-8351-7e47-2376-7bd671626291}\\Root\\InventoryApplicationFile\\640d4390b574d98c|12531fe4b5411d84\\Name",
         "operation": "modify",
+        "pids": [
+          "6920"
+        ],
         "value": "640d4390b574d98cd36b.exe",
         "value_name": "Name"
       },
       {
         "key": "\\REGISTRY\\A\\{04070cf1-8351-7e47-2376-7bd671626291}\\Root\\InventoryApplicationFile\\640d4390b574d98c|12531fe4b5411d84\\OriginalFileName",
         "operation": "modify",
+        "pids": [
+          "6920"
+        ],
         "value": "bredstaaende.exe",
         "value_name": "OriginalFileName"
       },
       {
         "key": "\\REGISTRY\\A\\{04070cf1-8351-7e47-2376-7bd671626291}\\Root\\InventoryApplicationFile\\640d4390b574d98c|12531fe4b5411d84\\Publisher",
         "operation": "modify",
+        "pids": [
+          "6920"
+        ],
         "value": null,
         "value_name": "Publisher"
       },
       {
         "key": "\\REGISTRY\\A\\{04070cf1-8351-7e47-2376-7bd671626291}\\Root\\InventoryApplicationFile\\640d4390b574d98c|12531fe4b5411d84\\Version",
         "operation": "modify",
+        "pids": [
+          "6920"
+        ],
         "value": null,
         "value_name": "Version"
       },
       {
         "key": "\\REGISTRY\\A\\{04070cf1-8351-7e47-2376-7bd671626291}\\Root\\InventoryApplicationFile\\640d4390b574d98c|12531fe4b5411d84\\BinFileVersion",
         "operation": "modify",
+        "pids": [
+          "6920"
+        ],
         "value": "3.1.0.0",
         "value_name": "BinFileVersion"
       },
       {
         "key": "\\REGISTRY\\A\\{04070cf1-8351-7e47-2376-7bd671626291}\\Root\\InventoryApplicationFile\\640d4390b574d98c|12531fe4b5411d84\\BinaryType",
         "operation": "modify",
+        "pids": [
+          "6920"
+        ],
         "value": "pe32_i386",
         "value_name": "BinaryType"
       },
       {
         "key": "\\REGISTRY\\A\\{04070cf1-8351-7e47-2376-7bd671626291}\\Root\\InventoryApplicationFile\\640d4390b574d98c|12531fe4b5411d84\\ProductName",
         "operation": "modify",
+        "pids": [
+          "6920"
+        ],
         "value": null,
         "value_name": "ProductName"
       },
       {
         "key": "\\REGISTRY\\A\\{04070cf1-8351-7e47-2376-7bd671626291}\\Root\\InventoryApplicationFile\\640d4390b574d98c|12531fe4b5411d84\\ProductVersion",
         "operation": "modify",
+        "pids": [
+          "6920"
+        ],
         "value": "3.1.0.0",
         "value_name": "ProductVersion"
       },
       {
         "key": "\\REGISTRY\\A\\{04070cf1-8351-7e47-2376-7bd671626291}\\Root\\InventoryApplicationFile\\640d4390b574d98c|12531fe4b5411d84\\LinkDate",
         "operation": "modify",
+        "pids": [
+          "6920"
+        ],
         "value": "12/15/2018 22:24:46",
         "value_name": "LinkDate"
       },
       {
         "key": "\\REGISTRY\\A\\{04070cf1-8351-7e47-2376-7bd671626291}\\Root\\InventoryApplicationFile\\640d4390b574d98c|12531fe4b5411d84\\BinProductVersion",
         "operation": "modify",
+        "pids": [
+          "6920"
+        ],
         "value": "3.1.0.0",
         "value_name": "BinProductVersion"
       },
       {
         "key": "\\REGISTRY\\A\\{04070cf1-8351-7e47-2376-7bd671626291}\\Root\\InventoryApplicationFile\\640d4390b574d98c|12531fe4b5411d84\\AppxPackageFullName",
         "operation": "modify",
+        "pids": [
+          "6920"
+        ],
         "value": null,
         "value_name": "AppxPackageFullName"
       },
       {
         "key": "\\REGISTRY\\A\\{04070cf1-8351-7e47-2376-7bd671626291}\\Root\\InventoryApplicationFile\\640d4390b574d98c|12531fe4b5411d84\\AppxPackageRelativeId",
         "operation": "modify",
+        "pids": [
+          "6920"
+        ],
         "value": null,
         "value_name": "AppxPackageRelativeId"
       },
       {
         "key": "\\REGISTRY\\A\\{04070cf1-8351-7e47-2376-7bd671626291}\\Root\\InventoryApplicationFile\\640d4390b574d98c|12531fe4b5411d84\\Size",
         "operation": "modify",
+        "pids": [
+          "6920"
+        ],
         "value": "tz\\x07\\x00\\x00\\x00\\x00\\x00",
         "value_name": "Size"
       },
       {
         "key": "\\REGISTRY\\A\\{04070cf1-8351-7e47-2376-7bd671626291}\\Root\\InventoryApplicationFile\\640d4390b574d98c|12531fe4b5411d84\\Language",
         "operation": "modify",
+        "pids": [
+          "6920"
+        ],
         "value": "1033",
         "value_name": "Language"
       },
       {
         "key": "\\REGISTRY\\A\\{04070cf1-8351-7e47-2376-7bd671626291}\\Root\\InventoryApplicationFile\\640d4390b574d98c|12531fe4b5411d84\\Usn",
         "operation": "modify",
+        "pids": [
+          "6920"
+        ],
         "value": "\\x18\\xaa\\xf5\\x01\\x00\\x00\\x00\\x00",
         "value_name": "Usn"
       },
@@ -6690,6 +6805,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\Software\\Microsoft\\TIP\\AggregateResults\\data",
         "operation": "modify",
+        "pids": [
+          "6920"
+        ],
         "value": "_7\\x11\\x02\\x01\\x00\\x00\\x80\\x85mw\\xff\\x00\\x00\\x00\\x00\\x03\\x00\\x00\\x00{\n\\x00\\x00\\xe4\\xf0\\x8e\\x02\\x01\\x00\\x01\\x00O%\\\\xbe\\x00\\x00\\x00\\x00\\x03\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\xe9\\xf0\\x8e\\x02\\x01\\x00\\x01\\x00\\xceL\\x0bb\\x00\\x00\\x00\\x00\\x03\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\xdb\\xba\\x91\\x02\\x01\\x00\\x00\\x80I.C\\x0e\\x00\\x00\\x00\\x00\\x02\\x00\\x00\\x00.~\\x01\\x00\\xdb\\xba\\x91\\x02\\x03\\x00\\x04\\x00W1K\\xeb\\x00\\x00\\x00\\x00\\x01\\x00\\x00\\x00t:\\x01\\x00\\xd0N\\x98\\x02\\x01\\x00\\x03\\x00\\xb1\\x01w\\xde\\x00\\x00\\x00\\x00@\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x1c\\xcf\\x9a\\x02\\x01\\x00\\x01\\x00\\x87\\xae\\xb6\\xbe\\x0c\\x00\\x00\\x00\\x04\\x00\\x00\\x00v\\x07\\x00\\x00\\x1c\\xcf\\x9a\\x02\\x01\\x00\\x03\\x00\\xb5\\xb9\\xb1r\\x00\\x00\\x00\\x00\\x14\\x00\\x00\\x00\\x14\\x04\\x00\\x00\\x1c\\xcf\\x9a\\x02\\x01\\x00\\x00\\x80\\x1e\\xb4\\xe8\\xd5\\xe5\\x07\\x00\\x00\\x03\\x00\\x00\\x00\t\\x00\\x00\\x00\\x1c\\xcf\\x9a\\x02\\x01\\x00\\x00\\x80\\x1e\\xb4\\xe8\\xd5\\xe6\\x07\\x00\\x00\\x03\\x00\\x00\\x00\\x0b\\x00\\x00\\x00\\x9b\\xe7\\x9f\\x02\\x01\\xa9\\x00\\x80\\x89u\\xb2\\x80\\x00\\x00\\x00\\x00\\x01\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\xcd\\xf7\\xca\\x02\\x01\\x00\\x00\\x00\\xd3\\xb5\\x9b}\\x00\\x00\\x00\\x00\\x01\\x00\\x00\\x00\\x04\\x00\\x00\\x00\\x9e\\x96\\x03\\x03\\x01\\x00\\x00\\x80\\xc0\\xf2\\xcc\\xa9\\x00\\x00\\x00\\x00\\xe8\\x0c\\x00\\x00J\\x00\\x00\\x00\\x1a\\xee\\x08\\x03\\x01\\x00\\x00\\x80\\x84_\\x18\\xca\\x00\\x00\\x00\\x00\\x01\\x00\\x00\\x00k`\\x00\\x00\\x1a\\xee\\x08\\x03\\x02\\x00\\x01\\x00\\xfc~\\xfe\\x9d\\x00\\x00\\x00\\x00\\x01\\x00\\x00\\x00\\x95\\x02\\x00\\x00\\x1a\\xee\\x08\\x03\\x03\\x00\\x07\\x00U\\xb5!\\xf7\\x00\\x00\\x00\\x00\\x01\\x00\\x00\\x00\\x01\\x00\\x00\\x00\\x87\\x91\\x0b\\x03\\x01\\x00\\x00\\x80\\xadA\\xff\\x86\\x00\\x00\\x00\\x00\\x08\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x91K\\x1b\\x03\\x04\\x00\\x02\\x00:\\x0f\\x1e\\xf7\\x00\\x00\\x00\\x00\\x14\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\xa9K\\x1b\\x03\\x01\\x00\\x00\\x80w\\x04\\xf5\\xa6\\x00\\x00\\x00\\x00\\x14\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x02\\xb55\\x03\\x01\\x00\\x01\\x00Uu\\x14\\xdf\\x00\\x00\\x00\\x00\\x03\\x00\\x00\\x00`J\\x04\\x00\\xa6\\xd55\\x03\\x01\\x00\\x0b\\x00;\\x14\\x9f1\\x00\\x00\\x00\\x00\\x03\\x00\\x00\\x00]\\xd2\\x06\\x00",
         "value_name": "data"
       },
@@ -6916,11 +7034,17 @@
       {
         "key": "HKEY_CURRENT_USER\\justitssekretrerne\\Uninstall\\Ablativen",
         "operation": "create",
+        "pids": [
+          "2684"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\justitssekretrerne\\Uninstall\\Ablativen\\Prognostic",
         "operation": "modify",
+        "pids": [
+          "2684"
+        ],
         "value": "0",
         "value_name": "Prognostic"
       },
@@ -6955,6 +7079,7 @@
         "value": null
       }
     ],
+    "rows_read_only": 518,
     "total": 552
   },
   "sandbox_services_and_tasks": {

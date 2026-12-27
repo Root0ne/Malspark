@@ -1460,6 +1460,20 @@
       "Local\\SM0:3360:168:WilStaging_02",
       "Local\\SM0:3360:64:WilError_03"
     ],
+    "pids": {
+      "DCPERSFWBP": [
+        "6544"
+      ],
+      "DC_MUTEX-L7W6249": [
+        "5900"
+      ],
+      "Local\\SM0:4380:64:WilError_03": [
+        "4380"
+      ],
+      "Local\\SM0:5900:64:WilError_03": [
+        "5900"
+      ]
+    },
     "total": 10
   },
   "sandbox_network": {
@@ -3895,7 +3909,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:03,611",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 816,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -3904,7 +3918,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:12,894",
         "name": "msdcsc.exe",
-        "pid": null,
+        "pid": 5900,
         "ppid": 4380,
         "sample_process_tree": true
       },
@@ -3913,7 +3927,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:13,588",
         "name": "notepad.exe",
-        "pid": null,
+        "pid": 6544,
         "ppid": 5900,
         "sample_process_tree": true
       },
@@ -3922,7 +3936,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:11,931",
         "name": "TiWorker.exe",
-        "pid": null,
+        "pid": 1132,
         "ppid": 816,
         "sample_process_tree": false
       },
@@ -3931,7 +3945,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 21:12:01,414",
         "name": "113936749f6b08da5245.exe",
-        "pid": null,
+        "pid": 4380,
         "ppid": 2508,
         "sample_process_tree": true,
         "staged_by_sandbox": true
@@ -3941,7 +3955,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 21:12:04,592",
         "name": "notepad.exe",
-        "pid": null,
+        "pid": 3360,
         "ppid": 4380,
         "sample_process_tree": true
       }
@@ -3950,6 +3964,13 @@
     "total": 6
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "1132": 159,
+      "3360": 225,
+      "4380": 386,
+      "5900": 560,
+      "6544": 225
+    },
     "registry": [
       {
         "key": "HKEY_CURRENT_USER",
@@ -4764,6 +4785,10 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run\\MicroUpdate",
         "operation": "modify",
+        "pids": [
+          "4380",
+          "5900"
+        ],
         "value": "C:\\Users\\Admin\\Documents\\MSDCSC\\msdcsc.exe",
         "value_name": "MicroUpdate"
       },
@@ -4885,6 +4910,9 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\DC3_FEXEC",
         "operation": "create",
+        "pids": [
+          "4380"
+        ],
         "value": null
       },
       {
@@ -8245,6 +8273,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\COMPONENTS\\ServicingStackVersions\\10.0.19041.5967 (WinBuild.160101.0800)",
         "operation": "modify",
+        "pids": [
+          "1132"
+        ],
         "value": "2026/7/25:17:55:20.101 10.0.19041.5967 (WinBuild.160101.0800)",
         "value_name": "10.0.19041.5967 (WinBuild.160101.0800)"
       },
@@ -8521,6 +8552,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\\UserInit",
         "operation": "modify",
+        "pids": [
+          "4380"
+        ],
         "value": "C:\\Windows\\system32\\userinit.exe,C:\\Users\\Admin\\Documents\\MSDCSC\\msdcsc.exe",
         "value_name": "UserInit"
       },
@@ -9475,6 +9509,7 @@
         "value": null
       }
     ],
+    "rows_read_only": 1100,
     "total": 1104
   },
   "sandbox_services_and_tasks": {

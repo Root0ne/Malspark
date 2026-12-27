@@ -45,10 +45,12 @@ from malspark.schemas.sandbox_document import (
     MEMBER_FACT_KEY,
     MOVED_KEY,
     PROCESS_ID_KEYS,
+    PROCESS_PARENT_KEYS,
     moved_rows,
     pid_of,
     place,
     signature_pids,
+    stated_id,
 )
 from malspark.schemas.sandbox_report import (
     LINEAGE_KEY,
@@ -63,12 +65,15 @@ from malspark.schemas.sandbox_report import (
     STAGED_KEY,
     STAGED_NOTE_KEY,
     ProcessTrees,
+    copies_of_the_submitted,
     dropped_size,
     dropped_split,
     is_memory_region,
     network_rows_stating,
     process_lineage,
     reading_of_run,
+    runs_a_copy,
+    runs_the_submitted_file,
     sample_process_trees,
     side_of_processes,
     staged_note,
@@ -441,7 +446,7 @@ def sandbox_processes(
     # the whole listing whichever page is asked for, and the row of the same
     # process marked. Whose each process is, the rows' statement says
     # (:func:`_tree_statements`), never a flag of the sandbox's own.
-    stated = _tree_statements(report, processes)
+    stated = _tree_statements(report, processes, _reading(normalised_by))
     indicators = getattr(_reading(normalised_by), "signature_indicators", None)
     guest_fields = indicators.guest_pid if indicators is not None else ()
     built = [
@@ -557,8 +562,8 @@ def _process_row(
     guest's pid (``IndicatorFields.guest_pid``).
     """
     row = {
-        "pid": proc.get("pid"),
-        "ppid": proc.get("ppid") or proc.get("parent_id"),
+        "pid": stated_id(proc),
+        "ppid": stated_id(proc, PROCESS_PARENT_KEYS) or None,
         "name": proc.get("process_name") or proc.get("name") or "",
         "command_line": proc.get("command_line") or proc.get("cmd") or "",
         "first_seen": proc.get("first_seen"),
@@ -591,7 +596,9 @@ def _process_row(
     return row
 
 
-def _tree_statements(report: dict[str, Any], processes: list[Any]) -> list[bool | None]:
+def _tree_statements(
+    report: dict[str, Any], processes: list[Any], reading: Any
+) -> list[bool | None]:
     """Whether each listed process is in the sample's process tree; ``None`` where not said.
 
     What the rows state (``SAMPLE_TREE_KEY``, on a row's ``extra``) where the
@@ -599,8 +606,10 @@ def _tree_statements(report: dict[str, Any], processes: list[Any]) -> list[bool 
     lineage alone in a document kept before the rows stated it. In any other
     report the same rule is read from the listing itself, each task on its
     own (``sandbox_report.tree_statements``), by the name and digest the
-    target states. A generated launcher's run whose rows state no lineage says
-    nothing: which process is the launcher's is not known.
+    target states, a process whose image is a dropped file with that digest
+    included (``sandbox_report.copies_of_the_submitted``). A generated
+    launcher's run whose rows state no lineage says nothing: which process is
+    the launcher's is not known.
     """
     rows = [proc if isinstance(proc, dict) else {} for proc in processes]
     extras = [row["extra"] if isinstance(row.get("extra"), dict) else {} for row in rows]
@@ -615,12 +624,28 @@ def _tree_statements(report: dict[str, Any], processes: list[Any]) -> list[bool 
         return [said.get(_launch_lineage(row)) for row in rows]
     by_task: dict[str, list[int]] = {}
     lineage = process_lineage(processes)
+    name, sha256 = _submitted(report)
+    dropped: dict[str, list[dict[str, Any]]] = {}
+    for row in _list_at(report, "dropped_files") or [] if sha256 else ():
+        if isinstance(row, dict):
+            dropped.setdefault(str(row.get(PROCESS_TASK_KEY) or ""), []).append(row)
     for position, node in enumerate(lineage):
         if node:
             by_task.setdefault(node["task"], []).append(position)
     out: list[bool | None] = [None] * len(processes)
     for positions in by_task.values():
-        placed = tree_statements([lineage[at] for at in positions], *_submitted(report))
+        nodes = [lineage[at] for at in positions]
+        copies = copies_of_the_submitted(dropped.get(nodes[0]["task"], []), [sha256], reading)
+        started = [runs_a_copy(node["image_path"] or node["name"], copies) for node in nodes]
+        if any(started):
+            # A row's own statement of its place stands before the listing's
+            # reading, so every process that runs the file is given one.
+            for node, copy in zip(nodes, started, strict=True):
+                if copy or runs_the_submitted_file(
+                    node["name"], node["command_line"], name, sha256
+                ):
+                    node[SAMPLE_TREE_KEY] = True
+        placed = tree_statements(nodes, name, sha256)
         for at, in_tree in zip(positions, placed, strict=True):
             out[at] = in_tree
     return out
@@ -899,7 +924,9 @@ class SignatureIndicators:
         self._listing = {key.task for key in self._rows}
         self._in_tree = {
             id(proc): in_tree
-            for proc, in_tree in zip(processes, _tree_statements(report, processes), strict=True)
+            for proc, in_tree in zip(
+                processes, _tree_statements(report, processes, reading), strict=True
+            )
         }
         fields = self.fields
         named: dict[str, None] = {}
@@ -1569,7 +1596,7 @@ def _trees_of(report: dict[str, Any], reading: Any) -> ProcessTrees:
     rows = zip(
         processes,
         process_lineage(processes),
-        _tree_statements(report, processes),
+        _tree_statements(report, processes, reading),
         strict=True,
     )
     nodes = [
@@ -1790,7 +1817,9 @@ def sandbox_registry_ops(
     stands; that order is the report's process by process, not time. A row
     is a key and the value an operation names: two values written to one
     key are a row each, with the value's name, what was done to it and the
-    pids of the calls that did it; a delete of one value is that value's
+    pids of the calls that did it; a row that only reads or opens a key names
+    no process, and the answer says once how many such rows each process is
+    behind (``read_by``, ``rows_read_only``); a delete of one value is that value's
     row; an operation that names no value is the key's own row, which a read
     leaves out beside a value's write.
 
@@ -1850,6 +1879,10 @@ def sandbox_registry_ops(
         if named:
             own[named]["value_name"] = named
     ordered = []
+    # The processes behind the rows that change nothing, and how many of those
+    # rows each is behind: said once beside the rows, which are most of a report's.
+    readers: Counter[str] = Counter()
+    read_rows = 0
     for key, own in rows.items():
         # A read that names no value says nothing beside a value's write.
         most = max(_REGISTRY_OP_WEIGHT[row["operation"]] for row in own.values())
@@ -1857,14 +1890,38 @@ def sandbox_registry_ops(
             if not named and len(own) > 1 and _REGISTRY_OP_WEIGHT[row["operation"]] < most:
                 continue
             made_by = pids.get((key, named, row["operation"]))
+            if made_by and row["operation"] not in _VALUE_OPERATIONS | {"create"}:
+                readers.update(made_by)
+                read_rows += 1
+                made_by = None
             ordered.append({**row, "pids": sorted(made_by)} if made_by else row)
     page, meta = _page(ordered, offset, limit)
     return {
         "registry": page,
         "total": len(ordered),
         **meta,
+        **_readers_said(readers, read_rows),
         **_calls_not_read(report, "registry", normalised_by=normalised_by),
     }
+
+
+def _readers_said(readers: Counter[str], rows: int) -> dict[str, Any]:
+    """What the registry answer says of the processes whose calls only read or opened a key.
+
+    How many rows name none for that reason, and how many of them each process
+    is behind (:data:`SIGNATURE_PIDS_SHOWN` of them, the busiest first, with
+    how many there are where that is not all). ``{}`` where there is no such row.
+    """
+    if not rows:
+        return {}
+    shown = sorted(readers.items(), key=lambda one: (-one[1], len(one[0]), one[0]))
+    out: dict[str, Any] = {
+        "rows_read_only": rows,
+        "read_by": dict(shown[:SIGNATURE_PIDS_SHOWN]),
+    }
+    if len(shown) > SIGNATURE_PIDS_SHOWN:
+        out["read_by_total"] = len(shown)
+    return out
 
 
 # How many of an API's calling processes one row names, in name order.
@@ -1881,11 +1938,11 @@ def _calls_by_process(report: dict[str, Any]) -> list[tuple[str, dict[str, Any]]
     """
     flat = place(report, "calls")
     if isinstance(flat, list) and flat:
-        return [(str(row.get("pid") or ""), row) for row in flat if isinstance(row, dict)]
+        return [(str(stated_id(row) or ""), row) for row in flat if isinstance(row, dict)]
     out: list[tuple[str, dict[str, Any]]] = []
     for proc in _list_at(report, "processes") or []:
         if isinstance(proc, dict):
-            pid = str(proc.get("pid") or "")
+            pid = str(stated_id(proc) or "")
             out.extend((pid, row) for row in _calls_of(proc) if isinstance(row, dict))
     return out
 

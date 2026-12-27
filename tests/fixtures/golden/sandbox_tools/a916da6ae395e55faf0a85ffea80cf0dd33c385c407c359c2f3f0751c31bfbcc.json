@@ -2778,7 +2778,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 21:23:25,325",
         "name": "a916da6ae395e55faf0a.exe",
-        "pid": null,
+        "pid": 4712,
         "ppid": 2508,
         "sample_process_tree": true,
         "staged_by_sandbox": true
@@ -2788,6 +2788,9 @@
     "total": 1
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "4712": 151
+    },
     "registry": [
       {
         "key": "HKEY_CURRENT_USER",
@@ -3545,6 +3548,7 @@
         "value": null
       }
     ],
+    "rows_read_only": 151,
     "total": 151
   },
   "sandbox_services_and_tasks": {

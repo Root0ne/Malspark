@@ -773,6 +773,11 @@
     "mutexes": [
       "AdminvK6n_X2aQ3vS_3rZ1e"
     ],
+    "pids": {
+      "AdminvK6n_X2aQ3vS_3rZ1e": [
+        "1132"
+      ]
+    },
     "total": 1
   },
   "sandbox_network": {
@@ -3358,7 +3363,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 23:35:39,920",
         "name": "dcd86f777408e7767b91.exe",
-        "pid": null,
+        "pid": 1132,
         "ppid": 2508,
         "sample_process_tree": true,
         "staged_by_sandbox": true
@@ -3368,6 +3373,9 @@
     "total": 1
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "1132": 114
+    },
     "registry": [
       {
         "key": "HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Control\\Lsa\\FipsAlgorithmPolicy",
@@ -3940,6 +3948,7 @@
         "value": "cfe32330-a09f-42e5-8633-d98234719f7e"
       }
     ],
+    "rows_read_only": 114,
     "total": 114
   },
   "sandbox_services_and_tasks": {

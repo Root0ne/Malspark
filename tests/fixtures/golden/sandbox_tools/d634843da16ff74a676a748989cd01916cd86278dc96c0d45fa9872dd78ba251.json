@@ -2556,6 +2556,30 @@
       "CicLoadWinStaWinSta0",
       "Local\\SM0:5212:120:WilError_03"
     ],
+    "pids": {
+      "Global\\MoUsoCoreworkerRunning": [
+        "6968"
+      ],
+      "KdcDBGlobalMutexC:_Users_Admin_AppData_Roaming_Kingsoft_wps_dcsdk_cache.db": [
+        "8152"
+      ],
+      "_#_UPD_LogFile_Z_MutxName_#_": [
+        "8152"
+      ],
+      "_KHDID3MGR_3E67DFEF-DF4E-4CC6-9413-5F71C7C96C04": [
+        "6216",
+        "8152"
+      ],
+      "__#_FIRST_START_PROCESS_KEY_#__": [
+        "8152"
+      ],
+      "__#_KSOLITE_DOMAIN_CONFIG_MUTEX_KEY_#__6216": [
+        "6216"
+      ],
+      "__#_KSOLITE_DOMAIN_CONFIG_MUTEX_KEY_#__8152": [
+        "8152"
+      ]
+    },
     "total": 26
   },
   "sandbox_network": {
@@ -4896,7 +4920,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:02,778",
         "name": "TextInputHost.exe",
-        "pid": null,
+        "pid": 5876,
         "ppid": 816,
         "sample_process_tree": false
       },
@@ -4905,7 +4929,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:21,374",
         "name": "services.exe",
-        "pid": null,
+        "pid": 628,
         "ppid": 488,
         "sample_process_tree": false
       },
@@ -4914,7 +4938,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:24,239",
         "name": "mousocoreworker.exe",
-        "pid": null,
+        "pid": 6968,
         "ppid": 816,
         "sample_process_tree": false
       },
@@ -4923,7 +4947,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:43,196",
         "name": "WmiPrvSE.exe",
-        "pid": null,
+        "pid": 6440,
         "ppid": 816,
         "sample_process_tree": false
       },
@@ -4932,7 +4956,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:43,415",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 2196,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -4941,7 +4965,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:02,614",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 956,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -4950,7 +4974,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:09,754",
         "name": "wpscloudsvr.exe",
-        "pid": null,
+        "pid": 6944,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -4959,7 +4983,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:16,798",
         "name": "ksomisc.exe",
-        "pid": null,
+        "pid": 8152,
         "ppid": 6944,
         "sample_process_tree": false
       },
@@ -4968,7 +4992,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:28,207",
         "name": "wpscloudsvr.exe",
-        "pid": null,
+        "pid": 9056,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -4977,7 +5001,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:33,937",
         "name": "DynamicDependencyLifetimeManagerShadow.exe",
-        "pid": null,
+        "pid": 8636,
         "ppid": 1832,
         "sample_process_tree": false
       },
@@ -4986,7 +5010,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:34,140",
         "name": "ksomisc.exe",
-        "pid": null,
+        "pid": 6216,
         "ppid": 9056,
         "sample_process_tree": false
       },
@@ -4995,7 +5019,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:35,296",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 9596,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -5004,7 +5028,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:39,447",
         "name": "regsvr32.exe",
-        "pid": null,
+        "pid": 7620,
         "ppid": 8152,
         "sample_process_tree": false
       },
@@ -5013,7 +5037,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:55:44,473",
         "name": "DynamicDependencyLifetimeManagerShadow.exe",
-        "pid": null,
+        "pid": 10140,
         "ppid": 10016,
         "sample_process_tree": false
       },
@@ -5022,7 +5046,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 23:05:10,178",
         "name": "d634843da16ff74a676a.exe",
-        "pid": null,
+        "pid": 5104,
         "ppid": 2508,
         "sample_process_tree": true,
         "staged_by_sandbox": true
@@ -5032,7 +5056,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 23:05:13,622",
         "name": "Fondue.exe",
-        "pid": null,
+        "pid": 312,
         "ppid": 5104,
         "sample_process_tree": true
       },
@@ -5041,7 +5065,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 23:05:18,514",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 816,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -5050,7 +5074,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 23:05:22,556",
         "name": "Fondue.exe",
-        "pid": null,
+        "pid": 5212,
         "ppid": 312,
         "sample_process_tree": true
       }
@@ -5059,6 +5083,19 @@
     "total": 18
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "312": 158,
+      "5212": 96,
+      "5876": 1377,
+      "6216": 693,
+      "6944": 565,
+      "6968": 4927,
+      "7620": 24,
+      "8152": 1653,
+      "9056": 565,
+      "9596": 197
+    },
+    "read_by_total": 12,
     "registry": [
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Ole\\AppCompat",
@@ -12223,6 +12260,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WindowsUpdate\\Orchestrator\\UpdateManagerCtorFailures",
         "operation": "modify",
+        "pids": [
+          "6968"
+        ],
         "value": "0",
         "value_name": "UpdateManagerCtorFailures"
       },
@@ -13489,6 +13529,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Wosc\\Client\\Persistent\\ClientState\\FCON\\ETag",
         "operation": "modify",
+        "pids": [
+          "6968"
+        ],
         "value": "\"39929200:7A635E280B89B0B95EB986F8B998A652:2F2C55510A\"",
         "value_name": "ETag"
       },
@@ -13510,12 +13553,18 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Wosc\\Client\\Persistent\\ClientState\\FCON\\LastUpdated",
         "operation": "modify",
+        "pids": [
+          "6968"
+        ],
         "value": "\\x86\\x9e\\xde\\xd2\\x94\\x1c\\xdd\\x01",
         "value_name": "LastUpdated"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Wosc\\Client\\Persistent\\ClientState\\FCON\\LastRefreshAttempted",
         "operation": "modify",
+        "pids": [
+          "6968"
+        ],
         "value": "\\x88\\xb8\\xd2\\xbb^\\x1c\\xdd\\x01",
         "value_name": "LastRefreshAttempted"
       },
@@ -13527,36 +13576,54 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Wosc\\Client\\Persistent\\ClientState\\FCON\\RefreshInterval",
         "operation": "modify",
+        "pids": [
+          "6968"
+        ],
         "value": "240",
         "value_name": "RefreshInterval"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Wosc\\Client\\Persistent\\ClientState\\FCON\\LastHTTPCode",
         "operation": "modify",
+        "pids": [
+          "6968"
+        ],
         "value": "304",
         "value_name": "LastHTTPCode"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Wosc\\Client\\Persistent\\ClientState\\FCON\\LastDeviceTokenResult",
         "operation": "modify",
+        "pids": [
+          "6968"
+        ],
         "value": "0",
         "value_name": "LastDeviceTokenResult"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Wosc\\Client\\Persistent\\ClientState\\FCON\\LastUserTokenResult",
         "operation": "modify",
+        "pids": [
+          "6968"
+        ],
         "value": "1",
         "value_name": "LastUserTokenResult"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Wosc\\Client\\Persistent\\ClientState\\FCON\\QueryStringHash",
         "operation": "modify",
+        "pids": [
+          "6968"
+        ],
         "value": "-\\xa16\\x90\\x02\\xe0\\x80;\\x19y\\xd6\\xa9\\x14\\xd4n\\xca9jS#D\\xc7,\\xcd\\xaa\\xb9\\\\xf1\\xc5n\\x94\\xfa",
         "value_name": "QueryStringHash"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Wosc\\Client\\Persistent\\ClientState\\FCON\\Version",
         "operation": "modify",
+        "pids": [
+          "6968"
+        ],
         "value": null,
         "value_name": "Version"
       },
@@ -13583,6 +13650,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Wosc\\Client\\Persistent\\ClientState\\FCON\\LastForceRefresh",
         "operation": "modify",
+        "pids": [
+          "6968"
+        ],
         "value": "\\x88\\xb8\\xd2\\xbb^\\x1c\\xdd\\x01",
         "value_name": "LastForceRefresh"
       },
@@ -13624,6 +13694,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Wosc\\Client\\Persistent\\ClientState\\FSS\\ETag",
         "operation": "modify",
+        "pids": [
+          "6968"
+        ],
         "value": "\"08B305699F5149C4::2F2C5577B6\"",
         "value_name": "ETag"
       },
@@ -13645,54 +13718,81 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Wosc\\Client\\Persistent\\ClientState\\FSS\\LastUpdated",
         "operation": "modify",
+        "pids": [
+          "6968"
+        ],
         "value": "\\xb4\\x0f\\xb7\\xbd\\x94\\x1c\\xdd\\x01",
         "value_name": "LastUpdated"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Wosc\\Client\\Persistent\\ClientState\\FSS\\LastRefreshAttempted",
         "operation": "modify",
+        "pids": [
+          "6968"
+        ],
         "value": "\\x82\\xdap\\xb7^\\x1c\\xdd\\x01",
         "value_name": "LastRefreshAttempted"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Wosc\\Client\\Persistent\\ClientState\\FSS\\LastRefreshByApp",
         "operation": "modify",
+        "pids": [
+          "6968"
+        ],
         "value": "\\x82\\xdap\\xb7^\\x1c\\xdd\\x01",
         "value_name": "LastRefreshByApp"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Wosc\\Client\\Persistent\\ClientState\\FSS\\RefreshInterval",
         "operation": "modify",
+        "pids": [
+          "6968"
+        ],
         "value": "1357",
         "value_name": "RefreshInterval"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Wosc\\Client\\Persistent\\ClientState\\FSS\\LastHTTPCode",
         "operation": "modify",
+        "pids": [
+          "6968"
+        ],
         "value": "200",
         "value_name": "LastHTTPCode"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Wosc\\Client\\Persistent\\ClientState\\FSS\\LastDeviceTokenResult",
         "operation": "modify",
+        "pids": [
+          "6968"
+        ],
         "value": "0",
         "value_name": "LastDeviceTokenResult"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Wosc\\Client\\Persistent\\ClientState\\FSS\\LastUserTokenResult",
         "operation": "modify",
+        "pids": [
+          "6968"
+        ],
         "value": "1",
         "value_name": "LastUserTokenResult"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Wosc\\Client\\Persistent\\ClientState\\FSS\\QueryStringHash",
         "operation": "modify",
+        "pids": [
+          "6968"
+        ],
         "value": "\\x87\\x02\\xe4`\\xdcl\\x11\\xdb\\x03\\x8d\\xde\\x0c\\x18\\xccc\\x9f\\xd7\\x02\\x11'\\xae\\xf3\\xd2\\xdb\\xf4v\\xa7T\\x181{\\x89",
         "value_name": "QueryStringHash"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Wosc\\Client\\Persistent\\ClientState\\FSS\\Version",
         "operation": "modify",
+        "pids": [
+          "6968"
+        ],
         "value": "10.0",
         "value_name": "Version"
       },
@@ -14949,6 +15049,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Wosc\\Client\\Persistent\\ClientState\\WOSC\\ETag",
         "operation": "modify",
+        "pids": [
+          "6968"
+        ],
         "value": "\"724070FA6927138869F231205DC2D053::2F2C55510A\"",
         "value_name": "ETag"
       },
@@ -14970,12 +15073,18 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Wosc\\Client\\Persistent\\ClientState\\WOSC\\LastUpdated",
         "operation": "modify",
+        "pids": [
+          "6968"
+        ],
         "value": "[\\xbc\\xf4\\xa7\\x94\\x1c\\xdd\\x01",
         "value_name": "LastUpdated"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Wosc\\Client\\Persistent\\ClientState\\WOSC\\LastRefreshAttempted",
         "operation": "modify",
+        "pids": [
+          "6968"
+        ],
         "value": "\\xa9U\\xbc\\xbb^\\x1c\\xdd\\x01",
         "value_name": "LastRefreshAttempted"
       },
@@ -14987,30 +15096,45 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Wosc\\Client\\Persistent\\ClientState\\WOSC\\RefreshInterval",
         "operation": "modify",
+        "pids": [
+          "6968"
+        ],
         "value": "1292",
         "value_name": "RefreshInterval"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Wosc\\Client\\Persistent\\ClientState\\WOSC\\LastHTTPCode",
         "operation": "modify",
+        "pids": [
+          "6968"
+        ],
         "value": "200",
         "value_name": "LastHTTPCode"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Wosc\\Client\\Persistent\\ClientState\\WOSC\\LastDeviceTokenResult",
         "operation": "modify",
+        "pids": [
+          "6968"
+        ],
         "value": "0",
         "value_name": "LastDeviceTokenResult"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Wosc\\Client\\Persistent\\ClientState\\WOSC\\LastUserTokenResult",
         "operation": "modify",
+        "pids": [
+          "6968"
+        ],
         "value": "1",
         "value_name": "LastUserTokenResult"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Wosc\\Client\\Persistent\\ClientState\\WOSC\\QueryStringHash",
         "operation": "modify",
+        "pids": [
+          "6968"
+        ],
         "value": "\\xe1\\xe6Mw\\x01\\xc6\\xe6d\\x8a\\x8d\\xad\\xaa\\x10\\xbe\\x04\\xe0yY\\xa4\\xd0\\xff\n\\xa1\\x1e\\xd803XE\\x9a\\x95W",
         "value_name": "QueryStringHash"
       },
@@ -36057,6 +36181,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\WindowsSelfHost\\ClientState\\CurrentCallsPerDayCount",
         "operation": "modify",
+        "pids": [
+          "6968"
+        ],
         "value": "2",
         "value_name": "CurrentCallsPerDayCount"
       },
@@ -36103,6 +36230,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\WindowsUpdate\\Orchestrator\\ShutdownFlyoutOptions",
         "operation": "modify",
+        "pids": [
+          "6968"
+        ],
         "value": "0",
         "value_name": "ShutdownFlyoutOptions"
       },
@@ -39124,6 +39254,10 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\Common\\kcrashdumper\\reginfo\\WerRet",
         "operation": "modify",
+        "pids": [
+          "6216",
+          "8152"
+        ],
         "value": "0",
         "value_name": "WerRet"
       },
@@ -39430,18 +39564,30 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\officespace\\flogin\\processActiveTime",
         "operation": "modify",
+        "pids": [
+          "6216",
+          "8152"
+        ],
         "value": "1785002140",
         "value_name": "processActiveTime"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\officespace\\flogin\\alreadyHandleStockNewDeviceInfo",
         "operation": "modify",
+        "pids": [
+          "6216",
+          "8152"
+        ],
         "value": "true",
         "value_name": "alreadyHandleStockNewDeviceInfo"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\officespace\\flogin\\alreadyHandleRecordNewDeviceInfo",
         "operation": "modify",
+        "pids": [
+          "6216",
+          "8152"
+        ],
         "value": "true",
         "value_name": "alreadyHandleRecordNewDeviceInfo"
       },
@@ -39563,6 +39709,10 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\Office\\6.0\\plugins\\kconfigcentersdk\\db_path_type",
         "operation": "modify",
+        "pids": [
+          "6216",
+          "8152"
+        ],
         "value": "0",
         "value_name": "db_path_type"
       },
@@ -39584,6 +39734,10 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\kingsoft\\WPSCloud\\userinfo\\forceLoginState",
         "operation": "modify",
+        "pids": [
+          "6216",
+          "8152"
+        ],
         "value": "false",
         "value_name": "forceLoginState"
       },
@@ -42815,24 +42969,36 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\ZoneMap\\ProxyBypass",
         "operation": "modify",
+        "pids": [
+          "8152"
+        ],
         "value": "1",
         "value_name": "ProxyBypass"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\ZoneMap\\IntranetName",
         "operation": "modify",
+        "pids": [
+          "8152"
+        ],
         "value": "1",
         "value_name": "IntranetName"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\ZoneMap\\UNCAsIntranet",
         "operation": "modify",
+        "pids": [
+          "8152"
+        ],
         "value": "1",
         "value_name": "UNCAsIntranet"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\ZoneMap\\AutoDetect",
         "operation": "modify",
+        "pids": [
+          "8152"
+        ],
         "value": "0",
         "value_name": "AutoDetect"
       },
@@ -44874,6 +45040,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{A3DA03D4-2B35-4072-83DC-5E5631AF019D}\\(Default)",
         "operation": "modify",
+        "pids": [
+          "7620"
+        ],
         "value": "Archive Preview Handler"
       },
       {
@@ -44884,23 +45053,35 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{A3DA03D4-2B35-4072-83DC-5E5631AF019D}\\InProcServer32\\(Default)",
         "operation": "modify",
+        "pids": [
+          "7620"
+        ],
         "value": "C:\\Users\\Admin\\AppData\\Roaming\\Kingsoft\\wps_intl\\addons\\pool\\win-x64\\wpscompresspv_3.1.0.5863\\wpscompresspv.dll"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{A3DA03D4-2B35-4072-83DC-5E5631AF019D}\\InProcServer32\\ThreadingModel",
         "operation": "modify",
+        "pids": [
+          "7620"
+        ],
         "value": "Apartment",
         "value_name": "ThreadingModel"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{A3DA03D4-2B35-4072-83DC-5E5631AF019D}\\AppID",
         "operation": "modify",
+        "pids": [
+          "7620"
+        ],
         "value": "{B02DA394-9290-4FA5-80B7-17A47A357F2C}",
         "value_name": "AppID"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{A3DA03D4-2B35-4072-83DC-5E5631AF019D}\\DisableLowILProcessIsolation",
         "operation": "modify",
+        "pids": [
+          "7620"
+        ],
         "value": "1",
         "value_name": "DisableLowILProcessIsolation"
       },
@@ -44912,6 +45093,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\.zip\\ShellEx\\{8895b1c6-b41f-4c1c-a562-0d564250836f}\\(Default)",
         "operation": "modify",
+        "pids": [
+          "7620"
+        ],
         "value": "{A3DA03D4-2B35-4072-83DC-5E5631AF019D}"
       },
       {
@@ -44922,6 +45106,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\.rar\\ShellEx\\{8895b1c6-b41f-4c1c-a562-0d564250836f}\\(Default)",
         "operation": "modify",
+        "pids": [
+          "7620"
+        ],
         "value": "{A3DA03D4-2B35-4072-83DC-5E5631AF019D}"
       },
       {
@@ -44932,6 +45119,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\.7z\\ShellEx\\{8895b1c6-b41f-4c1c-a562-0d564250836f}\\(Default)",
         "operation": "modify",
+        "pids": [
+          "7620"
+        ],
         "value": "{A3DA03D4-2B35-4072-83DC-5E5631AF019D}"
       },
       {
@@ -44942,6 +45132,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\AppID\\{B02DA394-9290-4FA5-80B7-17A47A357F2C}\\DllSurrogate",
         "operation": "modify",
+        "pids": [
+          "7620"
+        ],
         "value": "%SystemRoot%\\System32\\prevhost.exe",
         "value_name": "DllSurrogate"
       },
@@ -44953,6 +45146,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\PreviewHandlers\\{A3DA03D4-2B35-4072-83DC-5E5631AF019D}",
         "operation": "modify",
+        "pids": [
+          "7620"
+        ],
         "value": "ArchivePreviewHandler",
         "value_name": "{A3DA03D4-2B35-4072-83DC-5E5631AF019D}"
       },
@@ -45777,6 +45973,7 @@
         "value": null
       }
     ],
+    "rows_read_only": 8083,
     "total": 8134
   },
   "sandbox_services_and_tasks": {

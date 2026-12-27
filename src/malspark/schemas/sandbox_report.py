@@ -48,6 +48,7 @@ from malspark.schemas.sandbox_document import (
     LAUNCHER_SIGNATURES_CHANNEL,
     LINEAGE_KEY,
     MEMBER_FACT_KEY,
+    PROCESS_PARENT_KEYS,
     UNATTRIBUTED_SIGNATURES_KEY,
     UNPLACED_MEMBER_FILES_KEY,
     UNSETTLED_LAUNCHER_FILES_KEY,
@@ -55,6 +56,7 @@ from malspark.schemas.sandbox_document import (
     kept_source,
     pid_of,
     signature_pids,
+    stated_id,
 )
 from malspark.schemas.sandbox_document import (
     SUMMARY_KEYS as _DOCUMENT_SUMMARY_KEYS,
@@ -940,8 +942,8 @@ def cape_report_to_sandbox_report(
 
     processes = [
         SandboxProcess(
-            pid=_int(p.get("pid")),
-            ppid=_int(p.get("ppid")),
+            pid=_int(stated_id(p)),
+            ppid=_int(stated_id(p, PROCESS_PARENT_KEYS)),
             name=str(p.get("process_name") or p.get("name") or ""),
             command_line=str(p.get("command_line") or p.get("cmd") or ""),
             first_seen=str(p.get("first_seen") or ""),
@@ -1688,7 +1690,6 @@ def process_lineage(processes: list[Any]) -> list[dict[str, Any]]:
         PROCESS_ID_KEYS,
         PROCESS_IMAGE_PATH_KEYS,
         PROCESS_NAME_KEYS,
-        PROCESS_PARENT_KEYS,
     )
 
     out: list[dict[str, Any]] = []
@@ -1772,6 +1773,47 @@ def written_during_the_run(document: Any, reading: Reading | None) -> list[str] 
             elif isinstance(row, str) and row.strip():
                 out.append(row)
     return out if held else None
+
+
+def copies_of_the_submitted(
+    rows: Iterable[Any], digests: Iterable[str], reading: Reading | None = None
+) -> frozenset[str]:
+    """The guest paths, as :func:`_whole_path` writes them, of the dropped files among ``rows``
+    that are the submitted file.
+
+    By a SHA-256 the row states that is one of ``digests``, and by a whole
+    path: a file name alone names no file, since a copy called like a system
+    process would claim every one of them. A process whose image is one of
+    these paths runs the submitted file, whoever started it.
+    """
+    wanted = {str(one).strip().lower() for one in digests} - {""}
+    guest = reading.guest_path_fields if reading is not None else ()
+    out: set[str] = set()
+    for row in rows if wanted else ():
+        if (
+            not isinstance(row, Mapping)
+            or str(row.get("sha256") or "").strip().lower() not in wanted
+            or is_memory_region(row, reading)
+        ):
+            continue
+        stated = [*_dropped_paths(row), *(str(row[f]) for f in guest if row.get(f))]
+        out.update(_whole_path(one) for one in stated if _GUEST_PATH_RE.match(one.strip()))
+    return frozenset(out)
+
+
+def runs_a_copy(image: str, copies: Collection[str]) -> bool:
+    """Whether a process whose image is ``image`` runs one of :func:`copies_of_the_submitted`."""
+    return bool(copies) and _whole_path(image) in copies
+
+
+def _whole_path(text: str) -> str:
+    """A path as two of them are compared whole: lower case, backslashes, unquoted.
+
+    Nothing of it is taken for a listing's note: ``Program Files (x86)`` is
+    part of a path.
+    """
+    quoted = _QUOTED.match(text.strip())
+    return (quoted.group(1) if quoted else text).strip().replace("/", "\\").lower()
 
 
 def _image_path(name: str) -> str:
@@ -1999,9 +2041,12 @@ def _sample_process_tree(task: dict[str, Any], sample: dict[str, Any]) -> _Linea
     chain (``procid_parent``) reaches one, by :func:`sample_process_tree`'s
     rule. ``orig``, the flag the report gives a process, is not read: the
     desktop's own processes carry it and the submitted program's first
-    process does not. Where no process runs the file, nothing is stated.
+    process does not. A process whose image is a file the task dumped with the
+    submitted digest runs it too (:func:`copies_of_the_submitted`), started by
+    whomever. Where no process runs the file, nothing is stated.
     """
     submitted = _submitted_as(task, sample)
+    copies = copies_of_the_submitted(_rows(task.get("dumped")), [one[1] for one in submitted])
     nodes: list[dict[str, Any]] = []
     for proc in _rows(task.get("processes")):
         # Each process by its id in one text form (``pid_of``): an id of a
@@ -2015,7 +2060,9 @@ def _sample_process_tree(task: dict[str, Any], sample: dict[str, Any]) -> _Linea
             "ppid": pid_of(proc.get("procid_parent" if own else "ppid")),
             "name": name,
         }
-        if any(runs_the_submitted_file(name, command_line, *one) for one in submitted):
+        if runs_a_copy(name, copies) or any(
+            runs_the_submitted_file(name, command_line, *one) for one in submitted
+        ):
             node[SAMPLE_TREE_KEY] = True
         nodes.append(node)
     tree, stated = sample_process_tree(nodes), tree_statements(nodes)
@@ -2358,6 +2405,11 @@ _PATH_FIELDS: tuple[str, ...] = ("path", "filepath", "guest_paths")
 _WHOLE_PATH_RE = re.compile(r"[A-Za-z]:[\\/]|[\\/%]")
 
 
+# A path from the root of a drive or of the system: never a bare file name, nor
+# a path below a folder the row does not name.
+_GUEST_PATH_RE = re.compile(r"""["']?(?:[A-Za-z]:[\\/]|[\\/])""")
+
+
 def is_memory_region(row: Mapping[str, Any], reading: Reading | None) -> bool:
     """Whether a row of the dropped files' list is a dumped memory region, no written file.
 
@@ -2619,6 +2671,15 @@ def _the_member(name: str, sha256: str, files: set[str], digest: str, folder_kno
     return named and (same or not sha256 or not digest)
 
 
+def _by_task(rows: Iterable[Any]) -> dict[str, list[dict[str, Any]]]:
+    """``rows`` by the task each states (:data:`PROCESS_TASK_KEY`), ``""`` for none."""
+    out: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        if isinstance(row, dict):
+            out.setdefault(str(row.get(PROCESS_TASK_KEY) or ""), []).append(row)
+    return out
+
+
 def attribute_the_launcher(report: SandboxReport, launcher: Any) -> None:
     """Mark, in place, what in ``report`` is the generated launcher's and what the sample's.
 
@@ -2629,7 +2690,8 @@ def attribute_the_launcher(report: SandboxReport, launcher: Any) -> None:
     its task (:data:`PROCESS_TASK_KEY`) and its id:
 
     * the sample's tree is rooted at each process whose image's file name is
-      the sample member, and holds everything those started
+      the sample member, or whose image is a dropped file with its digest
+      (:func:`copies_of_the_submitted`), and holds everything those started
       (``lineage: "sample"``), a script host the sample itself started
       included;
     * a process whose image is one of the record's script host images and
@@ -2693,6 +2755,9 @@ def attribute_the_launcher(report: SandboxReport, launcher: Any) -> None:
     names = _launcher_names(launcher)
     if names is None:
         return
+    # Which fields name a written file's writer, as the report's reader declares.
+    provider, source_format, read_from = reader_of(report)
+    reading = normaliser_reading(source_format, provider, read_from)
     parent: dict[_Node, _Node | None] = {}
     images: dict[_Node, str] = {}
     by_pid: dict[str, set[_Node]] = {}
@@ -2701,6 +2766,10 @@ def attribute_the_launcher(report: SandboxReport, launcher: Any) -> None:
     # The folders the archive was unpacked into, as the launcher's and the
     # sample's processes show them (:func:`_archive_root`).
     folders: set[str] = set()
+    copies = {
+        task: copies_of_the_submitted(held, [names.sample_sha256], reading)
+        for task, held in _by_task(report.dropped_files).items()
+    }
     for proc in report.processes:
         proc.extra.pop(LINEAGE_KEY, None)
         proc.extra.pop(SAMPLE_TREE_KEY, None)
@@ -2721,6 +2790,9 @@ def attribute_the_launcher(report: SandboxReport, launcher: Any) -> None:
             quoted = _QUOTED.search(proc.name)
             folder = _folder(quoted.group(1) if quoted else proc.name.split("(", 1)[0])
             folders.add(_archive_root(folder, names.sample_path))
+        elif runs_a_copy(proc.name, copies.get(task, ())):
+            # The sample's copy of itself, under another name.
+            roots.add(node)
         elif image in names.hosts:
             # A quoted path keeps its spaces; an unquoted one is a word.
             scripts = [
@@ -2878,9 +2950,6 @@ def attribute_the_launcher(report: SandboxReport, launcher: Any) -> None:
     reached = _reached_launcher_tasks(report, by_pid, launcher_nodes)
     tasked = any(node[0] for node in parent)
     places = _member_places(names, folders)
-    # Which fields name a written file's writer, as the report's reader declares.
-    provider, source_format, read_from = reader_of(report)
-    reading = normaliser_reading(source_format, provider, read_from)
     unplaced = credited = unsettled = 0
     for index, dropped in enumerate(report.dropped_files):
         if not isinstance(dropped, dict):

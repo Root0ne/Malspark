@@ -1093,6 +1093,17 @@
       "Global\\WerMgrUploadingLock",
       "43654745345353465"
     ],
+    "pids": {
+      "43654745345353465": [
+        "3736"
+      ],
+      "Global\\WerMgrUploadingLock": [
+        "744"
+      ],
+      "Local\\SM0:744:120:WilError_03": [
+        "744"
+      ]
+    },
     "total": 3
   },
   "sandbox_network": {
@@ -3906,7 +3917,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:52:54,375",
         "name": "svchost.exe",
-        "pid": null,
+        "pid": 956,
         "ppid": 628,
         "sample_process_tree": false
       },
@@ -3915,7 +3926,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:52:57,246",
         "name": "schtasks.exe",
-        "pid": null,
+        "pid": 3348,
         "ppid": 3736,
         "sample_process_tree": true
       },
@@ -3924,7 +3935,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:52:57,642",
         "name": "schtasks.exe",
-        "pid": null,
+        "pid": 5308,
         "ppid": 3736,
         "sample_process_tree": true
       },
@@ -3933,7 +3944,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:15,586",
         "name": "wermgr.exe",
-        "pid": null,
+        "pid": 744,
         "ppid": 956,
         "sample_process_tree": false
       },
@@ -3942,7 +3953,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:14,647",
         "name": "DynamicDependencyLifetimeManagerShadow.exe",
-        "pid": null,
+        "pid": 6100,
         "ppid": 4532,
         "sample_process_tree": false
       },
@@ -3951,7 +3962,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:54:19,407",
         "name": "DynamicDependencyLifetimeManagerShadow.exe",
-        "pid": null,
+        "pid": 1096,
         "ppid": 6784,
         "sample_process_tree": false
       },
@@ -3960,7 +3971,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 19:26:36,390",
         "name": "d58a832f0f2ad0d394c0.exe",
-        "pid": null,
+        "pid": 3736,
         "ppid": 2508,
         "sample_process_tree": true,
         "staged_by_sandbox": true
@@ -3970,7 +3981,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 19:26:39,918",
         "name": "schtasks.exe",
-        "pid": null,
+        "pid": 2740,
         "ppid": 3736,
         "sample_process_tree": true
       }
@@ -3979,6 +3990,15 @@
     "total": 8
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "1096": 3,
+      "2740": 31,
+      "3348": 31,
+      "3736": 3,
+      "5308": 31,
+      "6100": 3,
+      "744": 144
+    },
     "registry": [
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Session Manager",
@@ -4796,6 +4816,7 @@
         "value": "0"
       }
     ],
+    "rows_read_only": 163,
     "total": 163
   },
   "sandbox_services_and_tasks": {
