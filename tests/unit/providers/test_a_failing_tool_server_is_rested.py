@@ -22,8 +22,14 @@ from mcp.types import CONNECTION_CLOSED, INVALID_PARAMS, ErrorData
 
 from malspark.agents.mcp_client import MCPLangChainToolkit
 from malspark.core.config import Settings
-from malspark.providers.server_guard import ServerGuard, guard_from_settings, transport_failure
-from malspark.tools.errors import SERVER_RESTING, error_parts
+from malspark.providers.server_guard import (
+    CLIENT_METADATA_KEY,
+    ServerGuard,
+    guard_from_settings,
+    may_answer,
+    transport_failure,
+)
+from malspark.tools.errors import SERVER_RESTING, TIMEOUT, error_parts
 
 
 class _Clock:
@@ -439,9 +445,63 @@ class TestAHungServerIsCounted:
 
         toolkit = MCPLangChainToolkit(guard=guard)
         toolkit.session = _TimesOut()  # type: ignore[assignment]
-        asyncio.run(_tool(toolkit).ainvoke({}))
+        answer = asyncio.run(_tool(toolkit).ainvoke({}))
         assert seen["read_timeout_seconds"].total_seconds() == pytest.approx(30.01)
+        assert error_parts(answer) == (
+            TIMEOUT,
+            "exception: Timed out. One call is given no longer time than that.",
+            None,
+        )
+        assert json.loads(answer)["code"] == TIMEOUT
         assert len(opened) == 1
+
+    def test_a_connection_that_ended_under_the_deadline_is_said_after_one_full_stop(self) -> None:
+        guard, _clock, _opened = _guard()
+        guard.call_timeout_seconds = 0.01
+        toolkit = MCPLangChainToolkit(guard=guard)
+
+        class _Ends:
+            async def call_tool(self, name: str, arguments: dict[str, Any], **_: Any) -> Any:
+                toolkit._lost = True
+                raise McpError(ErrorData(code=408, message="Timed out"))
+
+        async def again() -> None:
+            raise AssertionError
+
+        toolkit.session = _Ends()  # type: ignore[assignment]
+        toolkit.attach_again = again
+        detail = json.loads(asyncio.run(_tool(toolkit).ainvoke({})))["detail"]
+        assert "no longer time than that. The server's process" in detail
+        assert ".." not in detail
+        assert not toolkit.may_answer("tool")
+
+    @pytest.mark.parametrize("met", [httpx.ConnectTimeout, httpx.PoolTimeout])
+    def test_a_connection_not_made_in_time_spent_no_deadline(self, met: type[Exception]) -> None:
+        guard, _clock, _opened = _guard()
+        guard.call_timeout_seconds = 0.01
+
+        class _NotReached:
+            async def call_tool(self, name: str, arguments: dict[str, Any], **_: Any) -> Any:
+                raise met("no connection")
+
+        toolkit = MCPLangChainToolkit(guard=guard)
+        toolkit.session = _NotReached()  # type: ignore[assignment]
+        answer = json.loads(asyncio.run(_tool(toolkit).ainvoke({})))
+        assert answer["detail"] == "no connection"
+        assert answer["code"] == TIMEOUT
+
+    def test_a_toolkit_says_whether_its_server_may_answer_now(self) -> None:
+        guard, clock, _opened = _guard(failures_to_open=1)
+        toolkit = MCPLangChainToolkit(guard=guard)
+        assert not toolkit.may_answer("tool"), "no session, and nothing opens one"
+        toolkit.session = object()  # type: ignore[assignment]
+        token = (_tool(toolkit).metadata or {})[CLIENT_METADATA_KEY]
+        assert may_answer(token, "tool")
+        guard.failed("x")
+        assert not may_answer(token, "tool")
+        clock.now += 61
+        assert may_answer(token, "tool")
+        assert guard.admit("tool") == (None, True), "the look left the trial unclaimed"
 
 
 class TestTheCallDeadline:

@@ -72,6 +72,7 @@ from malspark.schemas.evidence import (
 if TYPE_CHECKING:
     from langchain_core.tools import BaseTool
 
+    from malspark.agents.failed_call_notes import OfferedTool
     from malspark.agents.image_range import ImageRange
 
 
@@ -540,7 +541,8 @@ class EvidenceRecorder:
 
         ``failure_note`` is asked, only when the entry is a failure, for a
         sentence the platform adds to its remediation (an address outside the
-        loaded image, ``agents.image_range``), after the server's own
+        loaded image, ``agents.image_range``; another call that could answer,
+        ``agents.failed_call_notes``), after the server's own
         remediation, which keeps the headline.
 
         ``beside`` is what the answer holds beside ``output``, its own text
@@ -2112,11 +2114,12 @@ def earlier_chunk_sentence(tool: str, entry_id: str, *, origin: str = EARLIER_CH
 # What the model is told when its call ran on arguments that were closed off.
 # It is on the result rather than only in the ledger, because the model is the
 # one that can look at the answer and say the brackets were not what it meant.
-def out_of_image_notice(noted: Sequence[str]) -> str:
-    """The platform's line beside a failed answer given an address outside the image, else ``""``.
+def failure_notice(noted: Sequence[str]) -> str:
+    """The platform's line beside a failed answer it has something to add to, else ``""``.
 
-    ``noted`` holds the note the entry's remediation was given
-    (``agents.image_range``), asked only of a failed entry.
+    ``noted`` holds the note the entry's remediation was given (an address
+    outside the image, ``agents.image_range``; another call that could answer,
+    ``agents.failed_call_notes``), asked only of a failed entry.
     """
     note = noted[-1] if noted else ""
     return f"\n\n[platform] {note}" if note else ""
@@ -2417,6 +2420,7 @@ def record_tools(
     context_budget: Any | None = None,
     on_question: Callable[[str], None] | None = None,
     image_range: Callable[[], ImageRange | None] | None = None,
+    earlier: Callable[[], Sequence[Any]] | None = None,
 ) -> list[BaseTool]:
     """Every tool, each writing its call to ``recorder`` and stamping the id.
 
@@ -2424,10 +2428,25 @@ def record_tools(
     instead of being run, so the run summary counts what the model was asked.
     ``image_range`` answers, when a call failed, the loaded image's range by
     the facts the run holds (``agents.image_range``): a failed call given an
-    address outside it is told so.
+    address outside it is told so. A failed call is told of the other tools of
+    ``tools`` that could answer it (``agents.failed_call_notes``), read against
+    this loop's entries and the agent's ``earlier`` ones.
     """
+    from malspark.agents.failed_call_notes import offered_tools
+
+    offered = offered_tools(tools)
     return [
-        _record_tool(tool, recorder, repeats, repairs, context_budget, on_question, image_range)
+        _record_tool(
+            tool,
+            recorder,
+            repeats,
+            repairs,
+            context_budget,
+            on_question,
+            image_range,
+            offered,
+            earlier,
+        )
         for tool in tools
     ]
 
@@ -2440,6 +2459,8 @@ def _record_tool(
     context_budget: Any | None = None,
     on_question: Callable[[str], None] | None = None,
     image_range: Callable[[], ImageRange | None] | None = None,
+    offered: Sequence[OfferedTool] = (),
+    earlier: Callable[[], Sequence[Any]] | None = None,
 ) -> Any:
     """One tool, rebuilt so its result is recorded and stamped.
 
@@ -2560,17 +2581,46 @@ def _record_tool(
 
     locates = image_range is not None and locates_in_image(facts)
 
-    def _outside(kwargs: dict[str, Any], noted: list[str]) -> Callable[[], str] | None:
-        """The failure note for this call (``EvidenceRecorder.record``), kept in ``noted``."""
+    # What a failed call is told of the tools that could answer it.
+    from malspark.agents.failed_call_notes import handed_out_note, other_readers_note
+
+    itself = next((o for o in offered if o.name == name), None)
+
+    def _outside(kwargs: dict[str, Any], said: str) -> str:
         if not locates or image_range is None:
-            return None
+            return ""
+        return out_of_image_note(facts, kwargs, image_range())
+
+    def _readers(kwargs: dict[str, Any], said: str) -> str:
+        return other_readers_note(itself, offered, said) if itself is not None else ""
+
+    def _handed_out(kwargs: dict[str, Any], said: str) -> str:
+        if itself is None:
+            return ""
+        entries = [*(earlier() if earlier is not None else ()), *recorder.entries]
+        return handed_out_note(itself, offered, kwargs, said, entries)
+
+    def _notes(kwargs: dict[str, Any], said: str) -> list[str]:
+        """What the platform adds to a failed call: each note that has something to say.
+
+        Each is read on its own: one that cannot be read costs no other.
+        """
+        found: list[str] = []
+        for read in (_outside, _readers, _handed_out):
+            try:
+                note = read(kwargs, said)
+            except Exception as exc:  # noqa: BLE001 — a note is never worth a lost call
+                logger.debug("a note on a failed '%s' was not read (%s).", name, exc)
+                continue
+            if note:
+                found.append(note)
+        return found
+
+    def _beside_failure(kwargs: dict[str, Any], said: str, noted: list[str]) -> Callable[[], str]:
+        """The failure note for this call (``EvidenceRecorder.record``), kept in ``noted``."""
 
         def _note() -> str:
-            try:
-                note = out_of_image_note(facts, kwargs, image_range())
-            except Exception as exc:  # noqa: BLE001 — a note is never worth a lost call
-                logger.debug("image range for '%s' not read (%s).", name, exc)
-                note = ""
+            note = "; ".join(_notes(kwargs, said))
             noted.append(note)
             return note
 
@@ -3306,7 +3356,7 @@ def _record_tool(
             source=source,
             declared_name=declared_name,
             hints=hints,
-            failure_note=_outside(kwargs, noted),
+            failure_note=_beside_failure(kwargs, text, noted),
             # A repeat keeps the note, not a second copy of the listing the
             # entry it names already holds.
             output=same or text,
@@ -3409,7 +3459,7 @@ def _record_tool(
         text = fenced(entry.id, text)
         if raw is not None:
             text = f"{text}{REPAIRED_NOTICE}"
-        text = f"{text}{shortened}{complete}{under}{_charged(out_of_image_notice(noted))}"
+        text = f"{text}{shortened}{complete}{under}{_charged(failure_notice(noted))}"
         # ``text``, not ``entry.output``: the ledger trims what it stores, and
         # what the model reads is not the ledger's business. The size of a tool
         # result in a prompt is decided where it has always been decided —
@@ -3456,7 +3506,7 @@ def _record_tool(
             source=source,
             declared_name=declared_name,
             hints=hints,
-            failure_note=_outside(kwargs, noted),
+            failure_note=_beside_failure(kwargs, message, noted),
             output=message,
             ok=False,
             error=message,
@@ -3483,7 +3533,7 @@ def _record_tool(
         # is shown as a tool answer is (``agents.tool_fence``), never as a line
         # of the platform's own. A refusal the platform composed is its own
         # sentence and stays as written (``platform_refusal``).
-        outside = _charged(out_of_image_notice(noted))
+        outside = _charged(failure_notice(noted))
         if platform_refusal(exc):
             return f"[{entry.id}] tool call failed: {message}{outside}{said_before}"
         said = str(exc)

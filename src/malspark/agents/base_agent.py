@@ -7585,6 +7585,7 @@ class BaseAnalyst(BudgetMeter, ABC):
                 list(getattr(self, "pack_entries", None) or ()),
                 [*(getattr(self, "_evidence_entries", None) or ()), *recorder.entries],
             ),
+            earlier=lambda: list(getattr(self, "_evidence_entries", None) or ()),
         )
         # Sent with every request of this loop, so counted with its conversation.
         self._tool_definition_chars = tool_definition_chars(recorded)
