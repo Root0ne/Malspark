@@ -45,7 +45,7 @@ def test_docker_waits_as_long_as_the_worker_s_own_shutdown_bounds_add_up_to() ->
 def test_docker_waits_as_long_for_the_enrichment_worker_s() -> None:
     services = yaml.safe_load(COMPOSE.read_text())["services"]
     grace = _seconds(str(services["enrichment-worker"]["stop_grace_period"]))
-    assert grace == enrich_worker.enrichment_shutdown_budget_seconds()
+    assert grace == enrich_worker.enrichment_shutdown_budget_seconds() == 70
 
 
 @pytest.fixture(autouse=True)

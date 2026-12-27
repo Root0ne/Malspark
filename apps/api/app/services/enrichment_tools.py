@@ -197,12 +197,17 @@ class ServerToolCaller:
         return answer if isinstance(answer, dict | list) else str(answer)
 
     async def aclose(self) -> None:
-        for handle in self._handles.values():
+        """Close every attached server, side by side: a slow one takes no other's time."""
+
+        async def _close(handle: Any) -> None:
             try:
                 await handle.aclose()
             except Exception as exc:  # noqa: BLE001 — closing never fails the enrichment
                 logger.warning("enrich: closing a server failed (%s).", type(exc).__name__)
+
+        handles = list(self._handles.values())
         self._handles.clear()
+        await asyncio.gather(*(_close(handle) for handle in handles))
 
 
 def _required_arguments(handle: Any) -> dict[str, set[str]]:
