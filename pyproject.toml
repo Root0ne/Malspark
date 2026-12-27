@@ -1,6 +1,6 @@
 [project]
 name = "malspark"
-version = "1.0.0"
+version = "2.0.0"
 description = "Multi-Agent Malware Analysis Pipeline powered by LangGraph"
 readme = "README.md"
 license = "AGPL-3.0-only"

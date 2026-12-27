@@ -43,10 +43,12 @@ arm64 Linux build. The list's digest, which the tags name, is signed together
 with each architecture's image (`cosign sign --recursive`), and the list and
 each architecture's image carry a provenance attestation of their own.
 
-A published `<version>` tag keeps its digest: the workflow fails rather than
-push another build under it. `<major>.<minor>` moves only for the highest
-version of its line and `latest` only for the highest version of all, so a fix
-for an older line, or a rerun of an older release, moves neither backwards.
+No image gets a tag before every image is built and the sdist and the wheel are
+signed, so a build that fails uses no version up. A published `<version>` tag
+keeps its digest: the workflow fails rather than push another build under it.
+`<major>.<minor>` moves only for the highest version of its line and `latest`
+only for the highest version of all, so a fix for an older line, or a rerun of
+an older release, moves neither backwards.
 
 The sdist and the wheel are built in a job that can neither sign nor attest,
 with the build backend and what it needs held to the hashes in
