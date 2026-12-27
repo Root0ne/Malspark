@@ -1286,6 +1286,12 @@ def _runs_keeping_answers() -> list[Path]:
     )
 
 
+def _stored_codes(run: Path) -> set[str]:
+    """The codes the run counted as it stored them."""
+    summary = json.loads((run / "report.json").read_bytes()).get("run_summary") or {}
+    return set((summary.get("validation") or {}).get("by_code") or {})
+
+
 @pytest.mark.skipif(
     not _runs_keeping_answers(),
     reason="a stored run keeping the round's answers is not on this machine",
@@ -1308,6 +1314,15 @@ def test_a_stored_run_whose_first_turn_is_reproduced_replays_to_its_stored_repor
             assert harness.REPLAY_NOTE in harness.run_notes(found.record)
         record = found.record
         assert found.case is not None and record is not None
-        assert harness.against_stored(run, found.case, record) == [], found.run
+        differing = harness.against_stored(run, found.case, record)
+        if section_agreement._STANDS_CODES & (set(record["by_code"]) - _stored_codes(run)) or any(
+            "an open question says what an analyst did not settle" in str(row["message"])
+            for row in record["records"]
+        ):
+            # Stored before the round held a rewrite to the run's record and refused one on an
+            # open question alone: what it applied is refused now, and the report says so.
+            assert differing, found.run
+            continue
+        assert differing == [], found.run
         checked += 1
     assert checked

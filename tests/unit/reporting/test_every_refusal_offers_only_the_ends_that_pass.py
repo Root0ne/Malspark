@@ -2475,6 +2475,10 @@ def _cannot(kind: str, code: str, decision: str) -> str:
         )
     if code in _PROCEDURE:
         return "a procedure's own checks hold an ATT&CK procedure alone, none of these kinds"
+    if code == agreement.REWRITE_DENIES_ENTRY_CODE:
+        return "no sentence here names, denying nothing, a value an answered entry it cites holds"
+    if code == agreement.REWRITE_DENIES_JUDGE_CODE:
+        return "no judge's decision is shown with these sentences"
     if code in _REWRITE_ONLY and decision != "rewrite":
         return "only a rewrite is read for what it cites and states"
     if code in (

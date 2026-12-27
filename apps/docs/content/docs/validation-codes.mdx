@@ -46,7 +46,7 @@ not prove the test makes the platform raise it. The tests are not listed here:
 one nothing raises and stored runs carry; the comment on that
 name says what reads it.
 
-**140 codes in 12 families:** [agreement](#agreement) 21 · [attck](#attck) 8 · [attribution](#attribution) 1 · [composer](#composer) 4 · [isr](#isr) 17 · [narrative](#narrative) 5 · [question](#question) 9 · [report](#report) 24 · [stix](#stix) 32 · [tool](#tool) 1 · [validation](#validation) 1 · [verdict](#verdict) 17. 15 code positions the register could not resolve are [listed at the end](#unresolved-code-positions).
+**142 codes in 12 families:** [agreement](#agreement) 23 · [attck](#attck) 8 · [attribution](#attribution) 1 · [composer](#composer) 4 · [isr](#isr) 17 · [narrative](#narrative) 5 · [question](#question) 9 · [report](#report) 24 · [stix](#stix) 32 · [tool](#tool) 1 · [validation](#validation) 1 · [verdict](#verdict) 17. 15 code positions the register could not resolve are [listed at the end](#unresolved-code-positions).
 
 ## agreement
 
@@ -154,6 +154,22 @@ A rewrite cites an id that neither its sources nor its passage cite.
 - **Constant** `malspark.reporting.section_agreement:REWRITE_CITES_ELSEWHERE_CODE`
 - **Docs** none
 
+### `agreement.rewrite_denies_entry`
+
+A rewrite that denies, on another section's words, a value its sentence affirms and an entry the sentence cites holds; or that makes the same denial on the same source.
+
+- **Raised at** `malspark.reporting.section_agreement:_denies_its_entry`, `malspark.reporting.section_agreement:_repeats_a_refuted_denial`
+- **Constant** `malspark.reporting.section_agreement:REWRITE_DENIES_ENTRY_CODE`
+- **Docs** [Validation loops](/docs/architecture/validation-loops/)
+
+### `agreement.rewrite_denies_judge`
+
+A rewrite that turns a sentence giving the family the judge decided into a denial of it on a debate round, a step before that decision.
+
+- **Raised at** `malspark.reporting.section_agreement:_lowers_the_judge`
+- **Constant** `malspark.reporting.section_agreement:REWRITE_DENIES_JUDGE_CODE`
+- **Docs** [Validation loops](/docs/architecture/validation-loops/)
+
 ### `agreement.rewrite_drops_citation`
 
 A rewrite that leaves out an id the sentence it replaces cites.
@@ -206,7 +222,7 @@ A row names a passage the round was not shown as one it may answer for.
 
 A row names a source the round was not shown, or answers a section 5 passage with a source that is not a platform fact (a held absence of section 5 rests a rewrite on any source that speaks of it too, a passage written without the code where it names an address the sentence's passage names and a fact holds).
 
-- **Raised at** `malspark.reporting.section_agreement:_answer_violations`, `malspark.reporting.section_agreement:_judge_refusal`, `malspark.reporting.section_agreement:_row_violations`
+- **Raised at** `malspark.reporting.section_agreement:_answer_violations`, `malspark.reporting.section_agreement:_judge_refusal`, `malspark.reporting.section_agreement:_open_question_alone`, `malspark.reporting.section_agreement:_row_violations`
 - **Constant** `malspark.reporting.section_agreement:UNKNOWN_SOURCE_CODE`
 - **Docs** none
 
