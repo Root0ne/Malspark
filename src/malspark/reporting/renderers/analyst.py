@@ -1664,7 +1664,7 @@ class _Analyst:
         if report.verdict_not_assessed:
             lines.append(
                 "\n> **[NO VERDICT]** No verdict was assessed: "
-                f"{_one_line(report.verdict_not_assessed)}, so no judge ran."
+                f"{_one_line(report.verdict_not_assessed)}, so no judge stated one."
             )
         elif report.overall_confidence is None:
             lines.append(

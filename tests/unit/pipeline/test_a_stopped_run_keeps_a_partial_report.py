@@ -97,15 +97,32 @@ class TestThePartialReport:
         assert "**Verdict:** not assessed (the run was stopped" in markdown
         assert "Assessed by the judge" not in markdown
         assert "Suspicious" not in markdown
-        # Every sentence about the verdict states that no judge ran.
+        # Every sentence about the verdict states that no judge stated one.
         assert (
             "**[NO VERDICT]** No verdict and no confidence were assessed: the run was stopped "
-            "before its verdict stage ran, so no judge ran."
+            "before its verdict stage ran, so no judge stated one."
         ) in markdown
         assert "NO CONFIDENCE ASSESSED" not in markdown
         assert "a judge stated the verdict" not in markdown
         assert "so no judge stated a verdict or a STIX bundle" in markdown
         assert "the judge assessed none" not in markdown
+
+    @pytest.mark.parametrize("ends", ["interrupted", "finished"])
+    def test_a_run_stopped_inside_its_judge_is_not_said_to_have_stopped_before_it(
+        self, container: ServiceContainer, ends: str
+    ) -> None:
+        container.cancellation.node_started("judge")
+        getattr(container.cancellation, f"node_{ends}")("judge")
+        dump = partial_report(_state(), container, note=NOTE)
+        summary = stopped_run_summary(_state(), container, note=NOTE)
+        assert dump is not None
+        said = "the run was stopped while its verdict stage was running"
+        assert dump["verdict_not_assessed"] == said
+        reason = f"verdict not assessed: {said}, so no verdict was reached"
+        assert reason in dump["degradation_reasons"]
+        assert summary["degradation_reasons"] == [reason, NOTE]
+        markdown = MarkdownRenderer().render(MalwareReport.model_validate(dump))
+        assert "before its verdict stage" not in markdown
 
     def test_with_a_judge_the_verdict_is_the_judge_s(self, container: ServiceContainer) -> None:
         dump = partial_report(_state(final_decision="Malware"), container, note=NOTE)

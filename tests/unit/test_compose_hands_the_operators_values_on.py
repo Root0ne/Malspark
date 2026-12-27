@@ -144,3 +144,12 @@ def test_the_console_image_says_which_addresses_it_was_built_for() -> None:
     # A stage sees a build argument only after it declares it.
     for name in ("NEXT_PUBLIC_API_URL", "NEXT_PUBLIC_WS_URL"):
         assert runner.index(f"ARG {name}=") < runner.index("LABEL ")
+
+
+@pytest.mark.parametrize("service", ["backend-worker", "analysis-mcp", "network-mcp"])
+def test_how_long_staging_is_kept_reaches_whoever_sweeps_it(service: str) -> None:
+    services = yaml.safe_load((ROOT / "docker" / SHIPPED).read_text(encoding="utf-8"))["services"]
+    name = "MALSPARK_STAGING_TTL_HOURS"
+    # Unset it is empty, which every reader takes for the default.
+    assert services[service]["environment"][name] == f"${{{name}:-}}"
+    assert f"#{name}=" in (ROOT / "docker" / ".env.example").read_text(encoding="utf-8")

@@ -579,7 +579,7 @@ class MarkdownRenderer:
             # banner says what happened instead of naming a judge.
             lines.append(
                 "\n> **[NO VERDICT]** No verdict and no confidence were assessed: "
-                f"{_one_line(report.verdict_not_assessed)}, so no judge ran."
+                f"{_one_line(report.verdict_not_assessed)}, so no judge stated one."
             )
         elif report.overall_confidence is None:
             lines.append(
