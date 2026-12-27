@@ -403,6 +403,27 @@ class TestAnAnswerThatSaysItIsAPart:
         )
         assert printed.endswith("among the routines read from it")
 
+    @pytest.mark.parametrize("says", [{"total_count": 4000}, {"total_matched": 4000}])
+    @pytest.mark.parametrize("total", [3, None])
+    def test_more_routines_stated_under_another_count_leave_none_whole(
+        self, says: dict[str, Any], total: int | None
+    ) -> None:
+        more = _table(ROWS) | says | {"total": total}
+        text, printed = _said([_entry(31, _table(ROWS)), _entry(32, more, "second")])
+        assert "(ev_0031, ev_0032) lists no call to it among the routines read from it" in text
+        assert "it was read in part by reader, second, as a table (3 routines; it lists" in text
+        assert printed.endswith("among the routines read from it")
+
+    def test_routines_read_one_by_one_are_no_whole_of_more(self) -> None:
+        entries = [_entry(31 + n, _one(row) | {"total_count": 4000}) for n, row in enumerate(ROWS)]
+        text, printed = _said(entries)
+        assert "it was read in part by reader, one routine at a time (3 routines; it" in text
+        assert printed.endswith("among the routines read from it")
+
+    def test_a_routine_a_table_lists_with_nothing_of_its_own_is_one_it_listed(self) -> None:
+        text, _ = _said([_entry(31, _table([*ROWS, _row(0x7000)], 4))])
+        assert "as a table (4 routines; whether it lists others is not known)" in text
+
     def test_a_line_that_is_no_row_proves_nothing_whole(self) -> None:
         data = _table(ROWS)
         cut = row_line(_row(0x1000, calls=("SecretApi",)), "this answer").partition(");")[0]
@@ -470,6 +491,30 @@ class TestThePackSOwnRows:
         text, printed = _said([self._pack()])
         assert '"OtherThing": the function index (ev_0024) lists no call to it; ev_0005' in text
         assert printed == "the function index lists no call to OtherThing"
+
+    @pytest.mark.parametrize(
+        "more",
+        [
+            {"total": 4000, "truncated": True},
+            {"total": 4000},
+            {"total_count": 4000},
+        ],
+    )
+    def test_whole_rows_beside_an_answer_that_states_more_are_not_said_whole(
+        self, more: dict[str, Any]
+    ) -> None:
+        text, printed = _said([self._pack(), _entry(31, _table(ROWS) | more)])
+        assert "(ev_0024) lists no call to it among the routines it lists; ev_0005" in text
+        assert printed.endswith("among the routines it lists")
+
+    @pytest.mark.parametrize("more", [{"total": 4000}, {"total_count": 4000}])
+    def test_rows_fewer_than_the_pack_s_index_states_are_not_said_whole(
+        self, more: dict[str, Any]
+    ) -> None:
+        held = _answered(rows=ROWS, other_callees={}) | more
+        text, printed = _said([_entry(24, held, "pipeline", INDEX_TOOL)])
+        assert "(ev_0024) lists no call to it among the routines it lists; ev_0005" in text
+        assert printed.endswith("among the routines it lists")
 
     @pytest.mark.parametrize(
         ("rows", "total"),

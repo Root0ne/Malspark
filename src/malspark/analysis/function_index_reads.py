@@ -132,6 +132,8 @@ class IndexRead:
     # Routines the answer gave that hold nothing of their own.
     bare: frozenset[int] = frozenset()
     total: int | None = None
+    # The most routines any of the answer's counts states, 0 where it states none.
+    stated: int = 0
     # Whether the answer says itself that it is a part, and whether its count of
     # rows can prove an index whole (:func:`_extent`).
     part: bool = False
@@ -205,7 +207,7 @@ class IndexReads:
         # Every answer that states more routines than were read is named with those read.
         named = {read.entry for read in used}
         known = len(_routines_of(used))
-        used.extend(r for r in self.read if r.entry not in named and (r.total or 0) > known)
+        used.extend(r for r in self.read if r.entry not in named and r.stated > known)
         return tuple(used)
 
     def whole(self) -> tuple[IndexRead, ...]:
@@ -220,15 +222,20 @@ class IndexReads:
         return self._used
 
     def complete(self) -> bool:
-        """Whether every index a reader takes rows from is proven whole."""
-        return bool(self._used) and all(read.index in self._whole for read in self._used)
+        """Whether every index a reader takes rows from is proven whole, and no answer
+        states more routines than were read."""
+        known = len(_routines_of(self._used))
+        return bool(self._used) and all(
+            read.index in self._whole and read.stated <= known for read in self._used
+        )
 
     def said(self, *, ids: bool = True) -> str:
         """How the index was read, by whom and what the form lacks; ``""`` where none was."""
         reads = self.used()
         if not reads:
             return ""
-        listed = _routines_of(reads)
+        # A line of a table that holds nothing of its own is a routine it listed too.
+        listed = _routines_of(reads).union(*(read.bare for read in reads if read.form == TABLE))
         routines = listed.union(*(read.bare for read in reads))
         by = _listed(dict.fromkeys(_agent(read.agent) for read in reads))
         entries = _listed(dict.fromkeys(read.entry for read in reads))
@@ -243,7 +250,7 @@ class IndexReads:
             form = "as a table"
         if self.complete():
             how, others = "read whole", ""
-        elif any((read.total or 0) > len(listed) for read in reads) or (
+        elif any(read.stated > len(listed) for read in reads) or (
             # What one page leaves out another may list, so only a page alone says it.
             len(reads) == 1 and reads[0].part
         ):
@@ -525,6 +532,7 @@ def _read(entry: Any) -> IndexRead | str:
         rows=rows,
         bare=bare,
         total=_count(data.get("total")),
+        stated=max(_count(data.get(key)) or 0 for key in ("total", *_ROW_COUNTS)),
         part=part,
         proves=proves and not odd,
         index=repr(
