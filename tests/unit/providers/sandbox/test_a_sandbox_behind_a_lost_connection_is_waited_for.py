@@ -19,7 +19,7 @@ import pytest
 from pydantic import SecretStr
 
 from malspark.core.config import Settings
-from malspark.core.lost_connection import ConnectionWait
+from malspark.core.lost_connection import ANSWERED, CONNECTED, IN_VAIN, ConnectionWait
 from malspark.core.token_ledger import SANDBOX_WAITER, TokenLedger
 from malspark.loaders.cape2_client import CAPEv2Client
 from malspark.providers.errors import ArtefactFetchFailed, ProviderError
@@ -47,8 +47,8 @@ class _Job:
         self.told: list[dict[str, Any]] = []
         self.ledger.on_wait = self.told.append
         self.ledger.on_wait_over = self.told.append
-        # Whether the sandbox was said to be there, each change of it.
-        self.there: list[bool] = []
+        # What was noted of the sandbox's address, each change of it.
+        self.noted: list[str] = []
 
     def sleep(self, seconds: float) -> None:
         self.slept.append(seconds)
@@ -68,12 +68,12 @@ class _Job:
                 told=self.ledger.told_of_a_wait(agent=SANDBOX_WAITER),
                 now=lambda: self.now,
             ),
-            note_there=self._note_there,
+            note=self._note,
         )
 
-    def _note_there(self, there: bool) -> None:
-        if not self.there or self.there[-1] is not there:
-            self.there.append(there)
+    def _note(self, what: str) -> None:
+        if self.noted[-1:] != [what]:
+            self.noted.append(what)
 
 
 def _triage(handler: Handler, job: _Job, monkeypatch: pytest.MonkeyPatch) -> Any:
@@ -286,7 +286,7 @@ class _Line:
         self.ledger = self.app.container.get_token_ledger()
         self.slept: list[float] = []
         self.back_after = math.inf
-        self.breaks_a_post = False
+        self.breaks_a_post = self.breaks_all = False
         monkeypatch.setattr(self.app.container.cancellation, "wait", self.slept.append)
         self.provider = _triage(self._answer, _Job(), monkeypatch)
         self.path = tmp_path / "sample.bin"
@@ -294,6 +294,8 @@ class _Line:
         self.up = True
 
     def _answer(self, request: httpx.Request) -> httpx.Response:
+        if self.breaks_all:
+            raise httpx.ReadError("broken", request=request) from ConnectionResetError()
         if request.method == "POST" and self.breaks_a_post:
             self.breaks_a_post = False
             raise httpx.WriteError("broken", request=request) from ConnectionResetError()
@@ -335,6 +337,50 @@ def test_one_a_post_was_sent_to_is_waited_for(
     assert [row["outcome"] for row in line.waits()] == ["back"]
 
 
+def test_one_that_takes_every_connection_and_answers_none_is_waited_for_once(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    line = _Line(monkeypatch, tmp_path)
+    line.breaks_all = True
+    (first, long), (second, short) = line.submit(), line.submit()
+    assert not first and long >= 1800
+    assert not second and short < 60
+
+
+def test_what_a_model_answered_says_nothing_of_the_sandbox(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    line = _Line(monkeypatch, tmp_path)
+    line.up = False
+    line.ledger.note_address("https://models.example.com", ANSWERED)
+    taken, slept = line.submit()
+    assert not taken and slept < 60
+
+
+@pytest.mark.parametrize(
+    ("status", "noted"), [(401, [ANSWERED]), (503, [ANSWERED]), (None, [CONNECTED])]
+)
+def test_what_a_first_post_met_is_noted(
+    status: int | None, noted: list[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    job = _Job()
+
+    def _answer(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return _gone(request)
+        if status is None:
+            raise httpx.WriteError("broken", request=request) from ConnectionResetError()
+        return httpx.Response(status, json={})
+
+    provider = _triage(_answer, job, monkeypatch)
+    (path := tmp_path / "sample.bin").write_bytes(b"MZ")
+    budget = job.budget(math.inf)
+    budget.connection = lambda: None
+    with fetch_budget(budget), pytest.raises(ProviderError):
+        provider.submit(path)
+    assert job.noted == noted
+
+
 def test_one_that_answered_is_waited_for_and_not_again_after_a_whole_wait_in_vain(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -362,7 +408,36 @@ def test_a_poll_answered_after_a_whole_wait_in_vain_is_waited_for_again(
         said = provider.wait_for_completion("1", timeout_seconds=900, poll_interval_seconds=5)
     assert said == "reported"
     assert [row.get("outcome") for row in job.told] == [None, "given up"]
-    assert job.there == [True, False, True]
+    assert job.noted == [ANSWERED, IN_VAIN, ANSWERED]
+
+
+@pytest.mark.parametrize("build", PROVIDERS)
+def test_a_poll_whose_connections_only_break_was_not_answered(
+    build: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = _Job(limit=60)
+
+    def _answer(request: httpx.Request) -> httpx.Response:
+        if job.now < 600:
+            return _gone(request)
+        raise httpx.ReadTimeout("silent", request=request)
+
+    provider = build(_answer, job, monkeypatch)
+    with fetch_budget(job.budget(900)), pytest.raises(Exception, match="did not complete"):
+        provider.wait_for_completion("1", timeout_seconds=900, poll_interval_seconds=5)
+    assert job.noted == [IN_VAIN, CONNECTED]
+
+
+def test_a_download_that_was_refused_was_answered() -> None:
+    job = _Job(limit=60)
+
+    def _refused() -> None:
+        raise triage.status_failure(httpx.Response(404))
+
+    for attempt in (lambda: _gone(_request()), _refused):
+        with pytest.raises(ArtefactFetchFailed):
+            _fetch(job, attempt, 1e9)
+    assert job.noted == [IN_VAIN, ANSWERED]
 
 
 # --------------------------------------------------------------------------

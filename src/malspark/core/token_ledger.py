@@ -41,6 +41,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from malspark.core.lost_connection import ANSWERED, IN_VAIN
 from malspark.llm.context_window import tokens_for_chars
 
 
@@ -457,8 +458,10 @@ class TokenLedger:
         # How long one call of the job waits for a lost connection to come back
         # (``llm.connection_wait_seconds``); 0, the default, is not at all.
         self.connection_wait_s: float = 0.0
-        # The addresses such a wait is made for (``note_address``).
-        self._answering: set[str] = set()
+        # The addresses a call of the job reached, and those a whole wait has been
+        # in vain for since they last answered (``note_address``).
+        self._reached: set[str] = set()
+        self._in_vain: set[str] = set()
         # Per agent, the wait its calls are in now, and one row per wait that ended.
         self._waits_under_way: dict[str, dict[str, Any]] = {}
         self._connection_waits: list[dict[str, Any]] = []
@@ -623,25 +626,36 @@ class TokenLedger:
         """Who one call's wait for a lost connection is told to (``core.lost_connection``)."""
         return _ToldOfAWait(self, str(agent), str(model))
 
-    def note_address(self, address: str, *, there: bool) -> None:
-        """Keep whether a lost connection to ``address`` is waited out.
+    def note_address(self, address: str, what: str) -> None:
+        """Keep ``what`` a call learned of a model's ``address``, or of the job's sandbox.
 
-        A model's address, or :data:`SANDBOX_WAITER` for the job's sandbox. It is
-        once something there answered a call of the job (``there``): before that
-        the address may be a wrong one. It is not after a whole wait in vain,
-        until something answers there again: a job's calls would otherwise wait
-        that long one after another.
+        ``ANSWERED``, ``CONNECTED`` or ``IN_VAIN`` (``core.lost_connection``); the
+        sandbox's address is :data:`SANDBOX_WAITER`.
         """
         with self._lock:
-            if there:
-                self._answering.add(address)
-            else:
-                self._answering.discard(address)
+            if what == IN_VAIN:
+                self._in_vain.add(address)
+                return
+            self._reached.add(address)
+            if what == ANSWERED:
+                self._in_vain.discard(address)
 
-    def answers(self, address: str) -> bool:
-        """Whether a lost connection to ``address`` is waited out (:meth:`note_address`)."""
+    def waited_for(self, address: str) -> bool:
+        """Whether a lost connection to ``address`` is waited out.
+
+        One the job has reached is. One it has not may be a wrong one, so no model's is
+        while none was reached; after that each is, for the run has work to lose and
+        its first call to a second provider may fall into an outage. The sandbox's is
+        once it was reached itself: it is asked first of all, and a run goes on without
+        it. None is after a whole wait for it in vain, until it answers again: a job's
+        calls would otherwise wait that long one after another.
+        """
         with self._lock:
-            return address in self._answering
+            if address in self._in_vain:
+                return False
+            return address in self._reached or (
+                address != SANDBOX_WAITER and bool(self._reached - {SANDBOX_WAITER})
+            )
 
     def _connection_lost(self, agent: str, model: str, reason: str, limit: float) -> None:
         """A call of ``agent`` waits; told once while several of its calls wait together."""

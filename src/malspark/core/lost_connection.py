@@ -21,8 +21,9 @@ does not resolve is a server that is not running, which waiting does not start;
 a missing route or a connection not made in time is waited out as elsewhere.
 
 **An address that may be wrong.** Whether a call of a job waits at all is for its
-ledger to say (``TokenLedger.note_address``): for an address something answered
-from in the job, and not again after a whole wait in vain until it answers.
+ledger to say (``TokenLedger.waited_for``), by what the job's calls learned of
+the address: that it answered, that a connection to it was made
+(:func:`connection_made`), or that a whole wait for it was in vain.
 """
 
 from __future__ import annotations
@@ -73,6 +74,13 @@ BACK = "back"
 GIVEN_UP = "given up"
 STOPPED = "stopped"
 
+# What a call learned of an address: something there answered, an HTTP status
+# included; a connection to it was made and broke before that; a whole wait for
+# it was in vain.
+ANSWERED = "answered"
+CONNECTED = "connected"
+IN_VAIN = "in vain"
+
 _TRANSPORT_PACKAGES = frozenset({"httpx", "httpx2", "httpcore", "httpcore2"})
 # Windows' own numbers beside the portable ones: an error raised by its event
 # loop carries them as they are.
@@ -82,6 +90,18 @@ _NO_ROUTE = frozenset(
 )
 _REFUSED = "the connection was refused"
 _NO_NAME = "the host's name was not resolved"
+_UNACKNOWLEDGED = "nothing sent on the connection was acknowledged"
+_RESET = "the connection was reset"
+_BROKE = "the connection broke"
+# The transport's failures of a request that had its connection.
+_ON_A_CONNECTION = (
+    "ReadError",
+    "WriteError",
+    "CloseError",
+    "ReadTimeout",
+    "WriteTimeout",
+    "RemoteProtocolError",
+)
 
 
 def _links(exc: BaseException) -> Iterator[BaseException]:
@@ -142,6 +162,27 @@ def on_this_machine(host: str) -> bool:
     return address.is_loopback or address.is_unspecified
 
 
+def _connecting(links: list[BaseException]) -> bool:
+    """Whether the transport failed to make a connection."""
+    return any(
+        _transport_class(link, "ConnectError") or _transport_class(link, "ConnectTimeout")
+        for link in links
+    )
+
+
+def connection_made(exc: BaseException) -> bool:
+    """Whether the request that failed with ``exc`` had its connection. Never raises."""
+    try:
+        links = list(_links(exc))
+        if _connecting(links):
+            return False
+        return _what_failed(links) in (_UNACKNOWLEDGED, _RESET, _BROKE) or any(
+            _transport_class(link, name) for link in links for name in _ON_A_CONNECTION
+        )
+    except Exception:  # noqa: BLE001 — unreadable says nothing of a connection
+        return False
+
+
 def _what_failed(links: list[BaseException]) -> str | None:
     """What of the connection failed, in a few words, or ``None`` where something else did."""
     if any(
@@ -151,10 +192,7 @@ def _what_failed(links: list[BaseException]) -> str | None:
         return None
     if any(isinstance(link, socket.gaierror) for link in links):
         return _NO_NAME
-    connecting = any(
-        _transport_class(link, "ConnectError") or _transport_class(link, "ConnectTimeout")
-        for link in links
-    )
+    connecting = _connecting(links)
     numbers = {link.errno for link in links if isinstance(link, OSError)}
     if numbers & _NO_ROUTE:
         return "there was no route to the host"
@@ -165,16 +203,16 @@ def _what_failed(links: list[BaseException]) -> str | None:
     if any(isinstance(link, ConnectionRefusedError) for link in links):
         return _REFUSED
     if numbers & _TIMED_OUT:
-        return "nothing sent on the connection was acknowledged"
+        return _UNACKNOWLEDGED
     if any(
         isinstance(link, ConnectionResetError | ConnectionAbortedError | BrokenPipeError)
         for link in links
     ):
-        return "the connection was reset"
+        return _RESET
     if connecting:
         return "the connection could not be made"
     if any(_transport_class(link, "NetworkError") for link in links):
-        return "the connection broke"
+        return _BROKE
     return None
 
 

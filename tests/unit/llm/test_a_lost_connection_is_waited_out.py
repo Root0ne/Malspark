@@ -32,7 +32,8 @@ from pydantic import SecretStr
 from malspark.analysis.run_summary import RunSummaryBuilder
 from malspark.core import cancellation, lost_connection
 from malspark.core.config import Settings
-from malspark.core.token_ledger import TokenLedger
+from malspark.core.lost_connection import ANSWERED
+from malspark.core.token_ledger import SANDBOX_WAITER, TokenLedger
 from malspark.llm import fallback, transient
 from malspark.llm.fallback import FallbackChatModel, turn_model
 from malspark.llm.transient import (
@@ -62,6 +63,16 @@ def _refused(url: str = LOOPBACK) -> Exception:
     request = httpx.Request("POST", url)
     carried = httpx.ConnectError("failed", request=request)
     carried.__cause__ = ConnectionRefusedError(111, "refused")
+    exc = openai.APIConnectionError(request=request)
+    exc.__cause__ = carried
+    return exc
+
+
+def _reset(url: str = HOSTED) -> Exception:
+    """A connection that was made and broke before an answer was there."""
+    request = httpx.Request("POST", url)
+    carried = httpx.ReadError("failed", request=request)
+    carried.__cause__ = ConnectionResetError(104, "reset")
     exc = openai.APIConnectionError(request=request)
     exc.__cause__ = carried
     return exc
@@ -292,7 +303,7 @@ def test_calls_of_one_agent_that_wait_together_are_told_once() -> None:
 def _in_vain(ask: Any, ledger: TokenLedger, pauses: list[float], **more: Any) -> int:
     """The seconds a call of a model whose connection stays gone waits, over its three attempts."""
     pauses.clear()
-    model = Model(script=[_gone], for_ever=True, **more)
+    model = Model(**{"script": [_gone], "for_ever": True, **more})
     with pytest.raises(openai.APIConnectionError):
         ask(attach_retry_recorder(model, ledger, "static"))
     assert model.asked == 3 + len(pauses)
@@ -322,12 +333,36 @@ def test_an_address_that_answered_one_call_is_waited_for_by_the_next(
     assert [row.get("outcome") for row in told] == [None, "back"]
 
 
-def test_one_address_says_nothing_of_another(ask: Any, pauses: list[float]) -> None:
+def test_a_second_provider_s_first_call_is_waited_for_once(ask: Any, pauses: list[float]) -> None:
+    # The run has work to lose, and the line may be gone just now.
     ledger, _told = _ledger(60, answered=False)
     first, second = (f"https://{name}.example.com/v1" for name in ("a", "b"))
     ask(attach_retry_recorder(Model(base_url=first), ledger, "static"))
-    assert _in_vain(ask, ledger, pauses, base_url=second) == 0
+    assert [_in_vain(ask, ledger, pauses, base_url=second) for _call in range(2)] == [60, 0]
     assert _in_vain(ask, ledger, pauses, base_url=first) == 60
+
+
+def test_what_the_sandbox_answered_says_nothing_of_a_model_s_address(
+    ask: Any, pauses: list[float]
+) -> None:
+    ledger, _told = _ledger(60, answered=False)
+    ledger.note_address(SANDBOX_WAITER, ANSWERED)
+    assert _in_vain(ask, ledger, pauses) == 0
+
+
+def test_a_first_call_whose_connection_was_made_is_waited_for(ask: Any) -> None:
+    ledger, told = _ledger(answered=False)
+    model = Model(script=[_reset, *[_gone] * 5])
+    assert ask(attach_retry_recorder(model, ledger, "static")).content == "here"
+    assert [row.get("outcome") for row in told] == [None, "back"]
+
+
+def test_an_address_that_takes_every_connection_and_answers_none_is_waited_for_once(
+    ask: Any, pauses: list[float]
+) -> None:
+    ledger, _told = _ledger(60, answered=False)
+    waited = [_in_vain(ask, ledger, pauses, script=[_reset]) for _call in range(3)]
+    assert waited == [60, 0, 0]
 
 
 def test_a_whole_wait_in_vain_is_the_last_until_the_address_answers(
@@ -555,8 +590,24 @@ def comes_back() -> Iterator[tuple[str, Callable[[], None]]]:
         server.server_close()
 
 
+def _breaks_off_once(port: int) -> None:
+    """A server that takes one request, answers half of it and is gone."""
+    listening = socket.create_server(("127.0.0.1", port))
+
+    def _serve() -> None:
+        taken, _peer = listening.accept()
+        listening.close()
+        with taken:
+            taken.recv(65536)
+            taken.sendall(b"HTTP/1.1 200 OK\r\ncontent-length: 900\r\n\r\n{")
+
+    threading.Thread(target=_serve, daemon=True).start()
+
+
 @pytest.mark.parametrize("blocking", [False, True])
+@pytest.mark.parametrize("before", ["answered", "broke off"])
 def test_a_server_that_refuses_and_comes_back_answers(
+    before: str,
     blocking: bool,
     comes_back: tuple[str, Callable[[], None]],
     pauses: list[float],
@@ -582,11 +633,14 @@ def test_a_server_that_refuses_and_comes_back_answers(
     settings.llm.openai.api_key = SecretStr("k")
     settings.llm.openai.base_url = address
     settings.llm.openai.compat = "standard"
-    ledger, told = _ledger()
+    ledger, told = _ledger(answered=False)
     model = attach_retry_recorder(OpenAIProvider(settings).build_model("m", 0.0), ledger, "static")
     recorder = transient.recorder_of(model)
     assert recorder is not None and recorder.address == address.removesuffix("/v1")
-    ledger.note_address(recorder.address, there=True)
+    if before == "answered":
+        ledger.note_address(recorder.address, ANSWERED)
+    else:
+        _breaks_off_once(int(recorder.address.rpartition(":")[2]))
     answer = model.invoke("hi") if blocking else asyncio.run(model.ainvoke("hi"))
     assert answer.content == "here"
     assert len(pauses) == 2

@@ -28,6 +28,7 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 from malspark.agents import base_agent, judge_agent
 from malspark.agents.judge_agent import VERDICT_TIMEOUT_CODE, JudgeAgent
 from malspark.core import lost_connection
+from malspark.core.lost_connection import ANSWERED
 from malspark.core.token_ledger import TokenLedger
 from malspark.llm import fallback, transient
 from malspark.llm.fallback import FallbackChatModel, restart_models, turn_model
@@ -136,7 +137,7 @@ def _ledger(limit: float = 1800) -> TokenLedger:
     ledger = TokenLedger()
     ledger.connection_wait_s = limit
     # The models' address answered an earlier call of the job.
-    ledger.note_address(Behind.__name__, there=True)
+    ledger.note_address(Behind.__name__, ANSWERED)
     return ledger
 
 

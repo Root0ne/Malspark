@@ -245,9 +245,14 @@ the `openai` adapter the `LANGCHAIN_OPENAI_TCP_*` times do not apply;
 *Waiting it out.* After the usual attempts a call of a job goes on asking, at
 pauses that grow from five seconds to a minute, until the connection is back or
 `core.llm.connection_wait_seconds` (1800; 0 for not at all) are over; then it
-fails as it did. An address that has not answered in the job, by any HTTP status,
-may be a wrong one: it has the usual attempts alone. So has one after a whole wait
-in vain, until it answers again: a job waits that long once and not at every call.
+fails as it did. An address no call of the job has reached may be a wrong one; it
+is reached once a connection to it was made, whatever came of the request. Until
+the job has reached one model's address, a call has the usual attempts alone.
+From then on every model's address is waited for, that of a provider first asked
+during an outage included, so a wrong address beside a right one costs a job one
+such wait. After a whole wait in vain an address is not waited for until it answers
+again: a call made after that has the usual attempts alone, while one already
+waiting goes on to its own end. A wait the call's own clock ended was no whole one.
 The wait never outlasts the clock of the loop or the call it is
 in, and a cancel or the job's own limit ends it at once. A clock the platform
 sized by the time the model needs is moved by what the lost connection took, the
@@ -273,7 +278,8 @@ its own order: the agent's first model answers again if it is back.
 
 A sandbox's status poll, report and downloads wait the same way, told under
 `sandbox`, and so does the look-up of a sample whose submission was not answered,
-where that submission or an earlier call of the job reached the sandbox.
+where that submission or an earlier call of the job reached the sandbox. Until then
+the sandbox is not waited for, whatever model answered.
 The time the connection was gone, the tries that failed included, is not taken off
 the sandbox's own: the deadline moves by it, for the poll and for the fetches
 after it, by the limit of the wait at most for each.
