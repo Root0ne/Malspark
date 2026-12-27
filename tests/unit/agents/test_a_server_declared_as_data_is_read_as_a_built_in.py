@@ -278,7 +278,11 @@ class TestItsSampleLookup:
 
         report = _build()
         assert [(r.source, r.url, r.note) for r in report.references] == [
-            ("VirusTotal", f"https://www.virustotal.com/gui/file/{SHA256}", "VT detection summary"),
+            (
+                "VirusTotal",
+                f"https://www.virustotal.com/gui/file/{SHA256}",
+                "Link to the file's page by its SHA-256",
+            ),
             ("MalwareBazaar", f"https://bazaar.abuse.ch/sample/{SHA256}/", "Sample lookup"),
         ]
 

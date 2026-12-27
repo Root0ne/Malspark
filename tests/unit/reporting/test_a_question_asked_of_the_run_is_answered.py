@@ -611,6 +611,8 @@ class TestTheReport:
         # say only that it was written during the run: one row of the rich and hostile shapes.
         # Re-pinned when an observed request came to be listed with whose it is: the line
         # above the requests' table of every shape.
+        # Re-pinned when the link to the file's page on a lookup service came to be named as
+        # that link: the references of the rich and hostile shapes.
         name, build = shape
         golden = json.loads((GOLDEN / f"{name}.json").read_text(encoding="utf-8"))
         # The build stamps today's date into the report number, and the

@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from typing import Any
 
 from malspark.core.text_case import case_key
@@ -277,6 +277,67 @@ def registry_record(key: Any, name: Any) -> tuple[str, str, str]:
         return at[: -len(ending)].rstrip("\\"), called, at
     under = at.rstrip("\\")
     return under, called, f"{under}\\{called}" if under else called
+
+
+# What Windows' ``reg add`` takes after its key: the options that take the word
+# after them, beside ``/v`` with the value's name, and those that stand alone,
+# beside ``/ve``, the key's default value.
+_REG_WITH_A_WORD = frozenset({"/t", "/s", "/d"})
+_REG_ALONE = frozenset({"/f", "/reg:32", "/reg:64"})
+
+
+def registry_operands(words: Sequence[str], *, whole: bool = True) -> tuple[str, str | None] | None:
+    """The key and the value's name the words after ``reg add`` state, or ``None``.
+
+    The name is ``""`` for the key's default value (``/ve``) and ``None`` where
+    the words name no value. Words ``reg`` itself would refuse (an option it
+    does not have, one without its word, two values) state no write. With
+    ``whole`` false the words may be a piece of a command: they may open with
+    an option, the key then ``""``, and end before an option's word.
+    """
+    key, at = "", 0
+    if words and not words[0].startswith("/"):
+        key, at = words[0], 1
+    elif whole:
+        return None
+    name: str | None = None
+    while at < len(words):
+        option = words[at].lower()
+        at += 1
+        if option in _REG_ALONE:
+            continue
+        if option == "/ve" and name is None:
+            name = ""
+        elif option in _REG_WITH_A_WORD or (option == "/v" and name is None):
+            if at == len(words):
+                return None if whole else (key, name)
+            if option == "/v":
+                name = words[at]
+            at += 1
+        else:
+            return None
+    return key, name
+
+
+def registry_command_write(words: Sequence[str]) -> tuple[str, str, str] | None:
+    """The write a command's words record, read as :func:`registry_record` reads one, or ``None``.
+
+    The command is ``reg add <key>`` with ``/v <name>``, ``reg`` written with or
+    without its folder and its extension. It states the key and the name apart,
+    so a value named like the last part of its key is under that key. A key's
+    default value has no name of its own: such a write, as one naming no
+    value, is its key alone. A key that opens with no hive (another machine's)
+    is none, and what the command names is what it wrote: ``/reg:32`` leaves the
+    key as it is spelled.
+    """
+    if len(words) < 3 or words[1].lower() != "add":
+        return None
+    program = re.split(r"[\\/]", words[0])[-1].lower()
+    read = registry_operands(words[2:]) if program in ("reg", "reg.exe") else None
+    if read is None or _hive_and_rest(read[0]) is None:
+        return None
+    key, name = read[0].strip().rstrip("\\"), read[1] or ""
+    return key, name, f"{key}\\{name}" if name else key
 
 
 # The kinds whose whole value is one host, and those of them that are an address.

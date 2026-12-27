@@ -44,17 +44,19 @@
   },
   {
    "function": "malspark.reporting.stated_host_values:stated_refusal",
-   "condition": "why the rule refuses a host value the analysis states, printed in the identifier table, the analyst report and the full export list: the first of its checks that fails, a value no cited entry holds whole said by what the scan that wrote held_in found (with the count read and the count cited where the row cites more than are read), a stored row without that finding by what its record holds, and a service row every earlier check lets through by the rule: a service is not published on the analysis's statement alone, since the statement does not tell a service the sample installed from one that already existed",
+   "condition": "why the rule refuses a host value the analysis states, printed in the identifier table, the analyst report and the full export list: the first of its checks that fails, a value no cited entry holds whole said by what the scan that wrote held_in found (with the count read and the count cited where the row cites more than are read), a stored row without that finding by what its record holds, a registry key or value that is a piece of a command and that no record settles in the words of a text held nowhere as the whole value, and a service row every earlier check lets through by the rule: a service is not published on the analysis's statement alone, since the statement does not tell a service the sample installed from one that already existed",
    "basis": [
     "the row's kind, use and value",
     "held_in and unheld_as, written by stated_host_values.scan_cited",
+    "the command lines and registry writes on record, read by stated_host_values.command_piece",
     "the verdict and its confidence",
     "the declared catalogue"
    ],
    "test": [
     "tests/unit/reporting/test_a_cited_command_line_argument_holds_a_value_and_a_refusal_says_what_the_scan_found.py::TestOneScanOneAnswerOnEverySurface::test_every_surface_prints_the_one_answer",
     "tests/unit/reporting/test_a_cited_command_line_argument_holds_a_value_and_a_refusal_says_what_the_scan_found.py::TestOneScanOneAnswerOnEverySurface::test_a_value_no_cited_entry_holds_in_any_spelling_keeps_the_earlier_words",
-    "tests/unit/reporting/test_a_stated_service_is_not_published_on_the_statement_alone.py::TestAStatedServiceIsRefused::test_held_whole_and_stated_as_created_it_is_refused_with_the_rule_s_words"
+    "tests/unit/reporting/test_a_stated_service_is_not_published_on_the_statement_alone.py::TestAStatedServiceIsRefused::test_held_whole_and_stated_as_created_it_is_refused_with_the_rule_s_words",
+    "tests/unit/reporting/test_a_registry_value_has_a_key_and_a_name.py::TestAStatedPieceOfARegistryWrite::test_what_no_record_settles_is_not_published"
    ],
    "text_digest": "c665d0ec2543b847d5019c2457e25a80977f1a0f074f04ccb39f39613fc0f35f"
   },

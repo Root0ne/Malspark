@@ -4721,7 +4721,7 @@ DEFAULT_REFERENCE_LOOKUPS: tuple[ReferenceLookup, ...] = (
     ReferenceLookup(
         url="https://www.virustotal.com/gui/file/{sha256}",
         source="VirusTotal",
-        note="VT detection summary",
+        note="Link to the file's page by its SHA-256",
         sigma=True,
     ),
     ReferenceLookup(
