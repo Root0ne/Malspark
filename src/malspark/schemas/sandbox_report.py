@@ -799,7 +799,7 @@ def reading_of_run(normalised_by: Sequence[str] | None) -> Reading | None:
     job's record holds it (``DetonationRecord.normalised_by``, the
     container's ``sandbox_normalised``).
     """
-    if not normalised_by or len(normalised_by) not in (2, 3):
+    if not isinstance(normalised_by, (list, tuple)) or len(normalised_by) not in (2, 3):
         return None
     provider, source_format, *rest = (str(part or "").strip() for part in normalised_by)
     return normaliser_reading(source_format, provider, rest[0] if rest else "")

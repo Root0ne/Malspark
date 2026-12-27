@@ -319,8 +319,9 @@ A request record's User-Agent header is read in one place
 it (`Reading.request_user_agent_fields`: a CAPE report's `user-agent`), then
 `user_agent`. The network view states each record as it is, the agent once,
 and the report reads the agent through that one place with the job's reader
-(the job's record holds it); a later detonation's request is read by
-`user_agent`. Every sandbox view is read through one entry
+(the job's record holds it); a later detonation's request is read with that
+detonation's reader, which the platform's read of it states
+(`normalised_by`), and by `user_agent` in a run stored without it. Every sandbox view is read through one entry
 point that takes the reader's declaration (`sandbox_tools.read_view`): the
 pack, the read of a later detonation and an agent's call each read a view with
 the reader that built its report. A long answer is sized by the job's

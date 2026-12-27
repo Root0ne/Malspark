@@ -235,6 +235,11 @@ _ROWS_NOT_READ = (
     "{unread} of {total} `{channel}` rows of the report were not read, as they do not hold "
     "the fields the channel needs."
 )
+# The same of a mapping path cut at the report's size.
+_ROWS_CUT = (
+    "The mapping path of `{channel}` matches more than the report holds, so its matches repeat "
+    "or nest: those after the first {total} were not read."
+)
 _CALLS_NOT_READ = (
     "The calls of {unread} of {total} processes were not read, as the report holds no list "
     "of them there: what those processes did is not known, and this is not the same as none."
@@ -257,10 +262,13 @@ def _rows_not_read(report: dict[str, Any], *parts: str) -> dict[str, Any]:
     found = {part: name for part, name in channels.items() if name in in_part}
     if not found:
         return {}
-    said = [
-        _ROWS_NOT_READ.format(unread=in_part[name][0], total=in_part[name][1], channel=name)
-        for name in found.values()
-    ]
+    said = []
+    for name in found.values():
+        unread, total, *cut = in_part[name]
+        if unread:
+            said.append(_ROWS_NOT_READ.format(unread=unread, total=total, channel=name))
+        if any(cut):
+            said.append(_ROWS_CUT.format(total=total, channel=name))
     return {"rows_statement": " ".join(said), "read_in_part": list(found)}
 
 

@@ -2014,7 +2014,12 @@ def network_from_ledger(
     resolved: set[str] = set()
     tls_names: set[str] = set()
 
-    from malspark.schemas.sandbox_document import ADDRESS_TYPES, DnsAnswers, dns_row_name
+    from malspark.schemas.sandbox_document import (
+        ADDRESS_TYPES,
+        ENTRY_READER_KEY,
+        DnsAnswers,
+        dns_row_name,
+    )
 
     # The addresses each name already holds, so a value is added once, and
     # each address as an answer first recorded it, which a name's sentence
@@ -2037,7 +2042,13 @@ def network_from_ledger(
     later_read = any(view.mark.detonation != FIRST_DETONATION for view in read)
     viewing = ["", ""]
     for index, (data, whole, mark, view_entry) in enumerate(read):
-        read_by = reading if view_entry is None or not later_detonation(view_entry) else None
+        # A further detonation's own reader, which the platform's read of it
+        # states; none in a run stored without it.
+        read_by = (
+            reading_of_run(data.get(ENTRY_READER_KEY))
+            if view_entry is not None and later_detonation(view_entry)
+            else reading
+        )
         marking[0] = mark
         viewing[0] = mark.detonation
         viewing[1] = (

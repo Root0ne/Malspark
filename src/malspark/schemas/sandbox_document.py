@@ -271,8 +271,13 @@ UNSETTLED_LAUNCHER_FILES_KEY = "launcher_unsettled_written_files"
 # a count of the calls read is then a floor.
 CALLS_NOT_COUNTED_KEY = "api_calls_not_all_counted"
 # The channels the mapping reader read in part, each to how many of its rows
-# were not read and how many there were: said in the channel's own view.
+# were not read, how many there were, and whether its path was cut there (then
+# there were more matches than that): said in the channel's own view.
 CHANNELS_READ_IN_PART_KEY = "channels_read_in_part"
+# The reader that built a detonation's report (``DetonationRecord.normalised_by``),
+# in the platform's own read of its network view: the report reads the rows
+# with it.
+ENTRY_READER_KEY = "normalised_by"
 # Every platform mark a document can carry at its top level: the one list. A
 # sandbox's own report holding a key under one of these words is not the
 # platform's mark, and a reader that does not set the mark itself never passes

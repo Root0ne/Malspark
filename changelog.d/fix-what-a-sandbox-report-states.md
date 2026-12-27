@@ -32,3 +32,11 @@
 - **An id several processes carry names none of them in a launched run too.** What such an id started is
   not settled, and the report says that the attribution was not established, where the first process
   listed under the id was taken for all of them.
+- **A later detonation's request keeps its user agent.** The platform's read of a later detonation states
+  the reader that built its report (`normalised_by`), and the report reads the request's user agent where
+  that reader declares it, as it does for the job's own detonation.
+- **A mapped sandbox channel cut at its limit says so.** A path of a REST mapping that matches more than the
+  report holds is cut there; the run's record and the channel's view say so, where only the log did.
+- **Without the triage pack, whether the file is signed is unknown.** `triage.has_signature` read as "not
+  signed" in a stage's condition where the pack is off, had not run or had failed; it is now `None`
+  there, so `not triage.has_signature` does not hold and `triage.has_signature != True` does.
