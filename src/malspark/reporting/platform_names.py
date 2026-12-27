@@ -109,13 +109,18 @@ def given_names_record(
     summary (:func:`uploads_of`), as a rebuild from a stored run does. A
     name's holders are the entries that hold it whole (``EntryTexts.holds``,
     in either separator) outside the reads of every detonation whose archive
-    holds it (a further detonation's by ``later_detonation_name``, the job's
-    own by ``own_detonation_read``), outside what their own call asked for
+    holds it (a further detonation's by ``later_detonation_name``, or by its
+    call where the ledger holds its answer no more, the job's own by
+    ``own_detonation_read``), outside what their own call asked for
     (``validation.held_only_in_its_echo``) and with a call not given one of
     those detonations' launch texts (``launch_echo._holders``). ``[]`` where
     no upload record carries a launcher record.
     """
-    from malspark.analysis.detonation_reads import later_detonation_name, own_detonation_read
+    from malspark.analysis.detonation_reads import (
+        asked_detonation_name,
+        later_detonation_name,
+        own_detonation_read,
+    )
     from malspark.pipeline.validation import EntryTexts
     from malspark.reporting.launch_echo import _holders
     from malspark.reporting.ledger_projection import FIRST_DETONATION
@@ -126,8 +131,10 @@ def given_names_record(
     entries_in = list(ledger or ())
     reads: dict[str, set[str]] = {}
     for entry in entries_in:
-        name = later_detonation_name(entry) or (
-            FIRST_DETONATION if own_detonation_read(entry) else ""
+        name = (
+            later_detonation_name(entry)
+            or asked_detonation_name(entry)
+            or (FIRST_DETONATION if own_detonation_read(entry) else "")
         )
         if name:
             reads.setdefault(name, set()).add(str(getattr(entry, "id", "") or "").lower())
@@ -218,6 +225,21 @@ def platform_given_refusal(
         if row_detonations(report).get(launch_form(value), frozenset()) - detonations:
             continue
         return _refusal_words(rows, relation)
+    return ""
+
+
+def named_by_the_platform(report: Any, value: Any) -> str:
+    """The name the platform gave that a path's last part is, or begins with, or ``""``.
+
+    What a drafted rule asks of a file it would match on: a rule is run on
+    other machines, where a name this run's launcher chose is no sign of the
+    sample, whatever else of the run holds it (:func:`platform_given_refusal`
+    asks more, of the value the report publishes).
+    """
+    file_name = file_name_of(value).casefold()
+    for row in getattr(report, "platform_given_names", None) or ():
+        if _relation(file_name, row.name.casefold()):
+            return str(row.name)
     return ""
 
 

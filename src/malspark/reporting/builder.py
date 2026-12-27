@@ -59,6 +59,7 @@ from malspark.reporting.models import (
     JudgeIndicator,
     KeyFinding,
     MalwareReport,
+    ObservedIn,
     ReportFrontMatter,
     ReputationAnswer,
     SeverityAssessment,
@@ -374,7 +375,7 @@ class MalwareReportBuilder:
         self.run_summary["dedupe"] = merges.as_dict(
             extra_indicators=_indicators_merged_in_the_bundle(self.run_summary)
         )
-        report.evidence_index = [evidence_index_row(entry) for entry in self.evidence_ledger]
+        report.evidence_index = evidence_index_rows(self.evidence_ledger)
         # The published techniques a further detonation observed, marked with
         # the detonations that did: by the sandbox signatures that tag them and
         # by the reads behind them, which the evidence index marks.
@@ -1694,6 +1695,28 @@ def evidence_index_row(entry: Any) -> EvidenceIndexRow:
         agent_tab=entry.agent_tab,
         observed_in=[observed_mark(entry)] if later_detonation(entry) else [],
     )
+
+
+def evidence_index_rows(ledger: Iterable[Any]) -> list[EvidenceIndexRow]:
+    """The report's evidence index over ``ledger``, one row per entry (:func:`evidence_index_row`).
+
+    A further detonation's read whose answer the ledger holds no more states no
+    launch of its own: it is marked with the detonation its call asked for, as
+    that detonation's other reads are.
+    """
+    from malspark.analysis.detonation_reads import asked_detonation_name
+
+    entries = list(ledger)
+    rows = [evidence_index_row(entry) for entry in entries]
+    launches: dict[str, ObservedIn] = {}
+    for row in rows:
+        for mark in row.observed_in:
+            launches.setdefault(mark.detonation, mark)
+    for entry, row in zip(entries, rows, strict=True):
+        asked = asked_detonation_name(entry)
+        if asked in launches:
+            row.observed_in = [launches[asked]]
+    return rows
 
 
 def _in_the_index(ids: Iterable[str], index: Mapping[str, int]) -> list[str]:

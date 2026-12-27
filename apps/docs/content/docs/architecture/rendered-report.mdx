@@ -456,8 +456,15 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   `kept_by` (the analysts whose artifact lists the value) and `mentioned_by`
   (an analyst's claim holding the value). A value is listed by an analyst's
   artifact (`ledger_projection.kept_network_values`) of a keeping kind only — `endpoints`, `network`, `iocs`, `c2` and their plain
-  spellings (`network_iocs`, `c2_endpoints`, `indicators`); a table of
-  contacted hosts is an observation and keeps nothing. A row has one type
+  spellings (`network_iocs`, `c2_endpoints`, `indicators`), and any kind whose
+  words say the same (`ioc`, `indicator`, `c2`, `endpoint`, `contact`,
+  `address`, `url`, `domain` or their plurals, or a `note`'s table, joined by
+  `_`, `-` or a space), read only where a row types its value, a note's also
+  where a cell is a whole URL. A kind with the word `observed`, `traffic`,
+  `flow` or `flows` is a copy of observed traffic and keeps nothing, whatever
+  its other words are. A table that types addresses, names or URLs and is
+  still not read is named in section 11 with its kind and how many of its rows
+  type one (`LimitationInventory.tables_not_read`). A row has one type
   cell: the column a heading names `type`, or else the first short cell (at
   most three words; a longer one is a note) naming a type, read by its last
   word with a `:port` taken off ("C2 domain" is `domain`, "ip:port" is `ip`).
@@ -911,7 +918,21 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   selected value lies under, or a longer spelling of a selected `contains`
   value, is taken out for the narrower one, case and separators folded
   (`_contained`). Each value taken out of a built draft is kept on the rule's
-  record (`DetectionRule.values_left_out`, not printed). A draft is tagged
+  record (`DetectionRule.values_left_out`, not printed). **`file_event` selects
+  the creation of a file**, so a file or a folder is selected only where the
+  record does not say otherwise (`reporting.file_acts`): where a signature's
+  indicator says a process of the sample's tree created the file, or where it
+  is listed as dropped, no row says it was renamed or opened for modification,
+  and its name is no other file's whole name with an ending appended. A file
+  dropped with one content in several folders is a new file whatever act stands
+  beside it, and a name only the sample's own code or text states, which no
+  detonation shows, is selected on that reading. The files left out are counted
+  by why at the end of the rule's description. A name the platform's launcher
+  gave, and one that carries one of several different appended endings
+  (`analysis.appended_endings`), is in no Sigma selection and is no YARA
+  string; a YARA string of a file only a detonation showed is taken out when
+  the draft's check scans the sample and does not find it, and the draft's
+  closing comment counts them. A draft is tagged
   only with the techniques whose evidence quotes or roots name a selected
   value (`delimited_in`, a code mark read as a quote), and the tactics of
   their published cells. With no value left the report records why

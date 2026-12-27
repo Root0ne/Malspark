@@ -34,6 +34,7 @@ from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
+from malspark.analysis.appended_endings import APPENDED_ENDINGS_KEY, endings_of
 from malspark.analysis.sandbox_sections import ITEMS_TOOL
 from malspark.core.logger import logger
 from malspark.pipeline.sandbox_status import NOT_RUN, sandbox_status
@@ -1443,7 +1444,10 @@ def sandbox_dropped_files(
     Not the sample's files alone: each row names its process, and says whether
     that process is in the sample's process tree where the report settles it.
     A file's process is its writer; a memory region's row says it is a memory
-    dump, and its process is the one whose memory was dumped.
+    dump, and its process is the one whose memory was dumped. Where files carry
+    an ending behind a complete file name, one line before the rows says how
+    many do over the whole list, with how many different endings
+    (``analysis.appended_endings``).
     """
     if report is None or _no_sandbox_ran(report):
         return _no_report(report)
@@ -1510,7 +1514,15 @@ def sandbox_dropped_files(
             if isinstance(entry.get(MEMBER_FACT_KEY), dict):
                 row[MEMBER_FACT_KEY] = entry[MEMBER_FACT_KEY]
             rows.append(row)
+    # Said before the rows: a page of them shows neither how many files carry
+    # an ending nor how many endings there are.
+    endings = endings_of(
+        _name_of(_path(entry)) or str(entry.get("name") or "")
+        for entry in dropped
+        if isinstance(entry, dict) and not is_memory_region(entry, reading)
+    ).sentence()
     answer: dict[str, Any] = {
+        **({APPENDED_ENDINGS_KEY: endings} if endings else {}),
         "dropped": rows,
         "total": len(dropped),
         **_regions_counted(dropped, reading),
@@ -1534,6 +1546,12 @@ def sandbox_dropped_files(
             for entry in platform
         ]
     return answer
+
+
+def _name_of(path: Any) -> str:
+    """A row's path as one text: the first it states, where it states several."""
+    first = path[0] if isinstance(path, list) and path else path
+    return first if isinstance(first, str) else ""
 
 
 # The labels a sandbox puts on a dropped file's row, kept as the row states

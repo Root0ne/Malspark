@@ -39,7 +39,7 @@ import unicodedata
 import uuid
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlsplit
@@ -54,6 +54,14 @@ from malspark.reporting.dedupe import (
     hive_names,
     printed_signatures,
     registry_record,
+)
+from malspark.reporting.file_acts import (
+    NOT_IN_THE_FILE,
+    counted_reasons,
+    file_record,
+    left_out_of_file_events,
+    never_matched_on,
+    seen_only_in_a_detonation,
 )
 from malspark.reporting.models import (
     DetectionRule,
@@ -93,6 +101,8 @@ _MAX_SURICATA_RULES = 12
 LEFT_OUT_COMMENT = (
     "{rest} more published {what} are not in this draft; the report's IOC table carries every one."
 )
+# Each file name a draft does not match on, counted by why (``file_acts``).
+FILES_LEFT_OUT = "File names left out: {counted}."
 # How many of the values the sample stores (``report.code_constants``) one
 # draft matches on: a decoder's seeds (``$dN``), and the name hashes
 # (``$hN``) that count only beside them. A name hash is how a program
@@ -695,7 +705,48 @@ def _yara_gate_reason(report: MalwareReport) -> str | None:
 # ---------------------------------------------------------------------------
 
 
-def _build_yara(report: MalwareReport, sample: OwnSample | None = None) -> DetectionRule | None:
+def _yara_rows(
+    report: MalwareReport, absent: Collection[str]
+) -> tuple[list[Any], list[tuple[str, str]]]:
+    """The published rows a YARA draft declares as strings, and each file name left out, with why.
+
+    ``absent`` are the names a check of the draft found nowhere in the file.
+    With any, a name only a detonation showed that was past the draft's cap,
+    and so not looked for, stands behind every other row.
+    """
+    rows = [row for row in _matchable_rows(report) if _yara_string_eligible(row)]
+    if not any(row.kind == "path" for row in rows):
+        return rows, []
+    record = file_record(report)
+    allowed: list[Any] = []
+    left_out: list[tuple[str, str]] = []
+    for row in rows:
+        why = never_matched_on(report, record, row.value) if row.kind == "path" else ""
+        if why:
+            left_out.append((row.value, why))
+        else:
+            allowed.append(row)
+    if not absent:
+        return allowed, left_out
+    kept, not_looked_for = [], []
+    for at, row in enumerate(allowed):
+        if row.value in absent:
+            left_out.append((row.value, NOT_IN_THE_FILE))
+        elif at >= _MAX_YARA_STRINGS and _run_only_file(report, row):
+            not_looked_for.append(row)
+        else:
+            kept.append(row)
+    return [*kept, *not_looked_for], left_out
+
+
+def _run_only_file(report: MalwareReport, row: Any) -> bool:
+    """Whether a row names a file that only a detonation showed."""
+    return row.kind == "path" and seen_only_in_a_detonation(report, row)
+
+
+def _build_yara(
+    report: MalwareReport, sample: OwnSample | None = None, absent: Collection[str] = ()
+) -> DetectionRule | None:
     """Build a single YARA rule that matches the sample by hash and IOC strings.
 
     Conditions chained with ``or`` so any one fingerprint triggers the rule:
@@ -718,6 +769,13 @@ def _build_yara(report: MalwareReport, sample: OwnSample | None = None) -> Detec
     keeps encoded is in no byte of the file, and a draft of such values alone
     matched its sample by its hash only.
 
+    A file's name the platform's launcher gave, or that carries one of many
+    different endings, is no string (``file_acts.never_matched_on``), and
+    neither is one only a detonation showed that the check then finds nowhere
+    in the file: the rule is drafted again without it. Each is counted in the
+    draft's closing comment. Where the file could not be scanned nothing says
+    that it lacks a name, and the name stays.
+
     The rule that compiles is checked against ``sample``, the file it was
     drafted from, through the probe ruleset rendered beside it
     (:func:`_render_yara`), and the record carries what that found or why the
@@ -733,10 +791,12 @@ def _build_yara(report: MalwareReport, sample: OwnSample | None = None) -> Detec
     reasons: dict[str, str] = {}  # slot -> why the value is published
     sources: list[str] = [f"sha256:{sha256}"]
 
-    eligible = [row for row in _matchable_rows(report) if _yara_string_eligible(row)]
+    eligible, files_left_out = _yara_rows(report, absent)
+    drafted: dict[str, Any] = {}  # slot -> the row it is of
     for row in eligible[:_MAX_YARA_STRINGS]:
         slot = f"$s{len(strings)}"
         strings.append((slot, _as_exported(row)))
+        drafted[slot] = row
         if row.kind in REGISTRY_KINDS:
             registry.add(slot)
         reasons[slot] = _why_published(row)
@@ -780,6 +840,9 @@ def _build_yara(report: MalwareReport, sample: OwnSample | None = None) -> Detec
         )
     if chosen.left_out:
         body += "\n// " + chosen.comment()
+    if files_left_out:
+        counted = counted_reasons(why for _value, why in files_left_out)
+        body += "\n// " + FILES_LEFT_OUT.format(counted=counted)
     compiled, compile_error = _compile_yara(body)
     if compiled is None:
         check = _SampleCheck(
@@ -788,6 +851,15 @@ def _build_yara(report: MalwareReport, sample: OwnSample | None = None) -> Detec
     else:
         slots = [slot for slot, _value in strings] + [slot for slot, _raw in [*seeds, *hashes]]
         check = _run_on_sample(rendered, slots, sample)
+    not_found = {
+        drafted[item.identifier].value
+        for item in check.strings or ()
+        if item.offset is None
+        and item.identifier in drafted
+        and _run_only_file(report, drafted[item.identifier])
+    }
+    if not_found and not absent:
+        return _build_yara(report, sample, not_found)
     if check.not_checked:
         logger.info(
             "detection_signatures: the YARA draft was not checked against its sample: %s.",
@@ -803,6 +875,7 @@ def _build_yara(report: MalwareReport, sample: OwnSample | None = None) -> Detec
         matched_by=check.matched_by,
         sample_strings=check.strings,
         sample_not_checked=check.not_checked,
+        values_left_out=[ValueLeftOut(value=value, why=why) for value, why in files_left_out],
     )
 
 
@@ -1303,6 +1376,7 @@ def _build_sigma(report: MalwareReport) -> list[DetectionRule]:
             signatures=None if draft.suffix else _collect_signature_names(report),
             observed=draft.observed,
             left_out=draft.left_out,
+            files_left_out=draft.files_left_out,
         )
         for draft in _sigma_drafts(report)[0]
     ]
@@ -1318,6 +1392,7 @@ def _sigma_rule(
     signatures: list[str] | None = None,
     observed: list[str] | None = None,
     left_out: list[tuple[str, str]] | None = None,
+    files_left_out: list[tuple[str, str]] | None = None,
 ) -> DetectionRule:
     """One Sigma draft over one log source; ``suffix`` names a draft after the first.
 
@@ -1325,7 +1400,9 @@ def _sigma_rule(
     with the detonation and its launch; the description says them after
     everything else it says, and YAML sets them as it sets any text.
     ``left_out`` is each value narrowing took out of the draft, with why: kept
-    on the record and not printed.
+    on the record and not printed. ``files_left_out`` is each file or folder
+    no rule over the creation of files selects, with why (``file_acts``): kept
+    likewise, and counted by why at the end of the description.
     """
     sha256 = report.identity.hashes.sha256
     family = _rule_name_seed(report)
@@ -1362,7 +1439,8 @@ def _sigma_rule(
         "status": "experimental",
         "description": f"Auto-generated for sha256 {sha256[:12]}"
         + _signatures_named(signatures or [])
-        + _observed_named(observed or []),
+        + _observed_named(observed or [])
+        + _files_named(files_left_out or []),
         "author": "Malspark Auto-Generator",
         "date": report.generated_at.strftime("%Y/%m/%d"),
         **({"references": lookups} if lookups else {}),
@@ -1382,7 +1460,10 @@ def _sigma_rule(
         body=body,
         source_evidence=sources,
         compile_error=compile_error,
-        values_left_out=[ValueLeftOut(value=value, why=why) for value, why in left_out or []],
+        values_left_out=[
+            ValueLeftOut(value=value, why=why)
+            for value, why in [*(left_out or []), *(files_left_out or [])]
+        ],
     )
 
 
@@ -1426,6 +1507,9 @@ class _SigmaDraft:
     held: _Held = field(default_factory=dict)
     # Each value narrowing took out of the draft, with why (:func:`selection_specific`).
     left_out: list[tuple[str, str]] = field(default_factory=list)
+    # Each file or folder the record does not show created, with why
+    # (``file_acts``); on the first draft built where no file is selected on.
+    files_left_out: list[tuple[str, str]] = field(default_factory=list)
     # The form a selected value was named in where it is not the value
     # itself, by its selection and folded value: what a reason is true of.
     stated: dict[tuple[str, str], str] = field(default_factory=dict)
@@ -1558,14 +1642,19 @@ def _stated_drafts(report: MalwareReport) -> tuple[list[_SigmaDraft], int]:
 
     Each draft holds, for each selected value, every row that reduces to it
     (``held``), which the value's further detonations are read over once the
-    draft is narrowed (:func:`_sigma_drafts`).
+    draft is narrowed (:func:`_sigma_drafts`). ``file_event`` selects the
+    creation of a file, so a file or a folder is selected on only where the
+    record does not say otherwise (``file_acts.left_out_of_file_events``); a
+    draft every value was left out of holds no selection and their reasons.
     """
     from malspark.reporting.ledger_projection import marks_of
 
     drafts: dict[str, _SigmaDraft] = {}
     seen: set[tuple[str, str]] = set()
     generic = 0
-    for row in _stated_rows(report):
+    rows = _stated_rows(report)
+    files = file_record(report) if any(row.kind in ("path", "folder") for row in rows) else None
+    for row in rows:
         kind = str(row.kind or "")
         placed = _STATED_FIELDS.get(kind)
         if placed is None:
@@ -1586,6 +1675,13 @@ def _stated_drafts(report: MalwareReport) -> tuple[list[_SigmaDraft], int]:
         if draft is None:
             draft = _SigmaDraft(suffix, dict(_STATED_LOGSOURCES[suffix]), {}, [])
             drafts[suffix] = draft
+        if files is not None and suffix == "file":
+            folder = kind == "folder"
+            why = left_out_of_file_events(report, files, row, value, folder=folder)
+            if why:
+                seen.add((selection, value.lower()))
+                draft.files_left_out.append((_as_exported(row), why))
+                continue
         event = _STATED_EVENT_IDS.get(suffix)
         values = draft.selections.setdefault(
             selection, {"EventID": event} if event is not None else {}
@@ -2347,12 +2443,14 @@ def _sigma_drafts(report: MalwareReport) -> tuple[list[_SigmaDraft], int, list[s
     stated, generic = _stated_drafts(report)
     drafts: list[_SigmaDraft] = []
     reasons: list[str] = []
+    files_left_out: list[tuple[str, str]] = []
     for draft in [first, *stated] if first.selections else stated:
         selections, left_out = _narrowed(draft)
         if not draft.suffix:
             left_out = [*left_out, *unheld]
-        reasons.extend(why for _, why in left_out)
+        reasons.extend(why for _, why in [*left_out, *draft.files_left_out])
         if not selections:
+            files_left_out.extend(draft.files_left_out)
             continue
         kept = {
             (name, value.lower())
@@ -2378,8 +2476,11 @@ def _sigma_drafts(report: MalwareReport) -> tuple[list[_SigmaDraft], int, list[s
                 sources,
                 _observed_values(held for key, held in draft.held.items() if key in kept),
                 left_out=left_out,
+                files_left_out=draft.files_left_out,
             )
         )
+    if files_left_out and drafts:
+        drafts[0] = replace(drafts[0], files_left_out=files_left_out)
     return drafts, generic, reasons
 
 
@@ -2544,6 +2645,13 @@ def _observed_named(observed: list[str]) -> str:
     if not observed:
         return ""
     return ". Selected values only a later detonation observed: " + "; ".join(observed)
+
+
+def _files_named(left_out: list[tuple[str, str]]) -> str:
+    """The description's last sentence: the files not selected on, counted by why, or ``""``."""
+    if not left_out:
+        return ""
+    return ". " + FILES_LEFT_OUT.format(counted=counted_reasons(why for _, why in left_out))
 
 
 def _collect_signature_names(report: MalwareReport) -> list[str]:
