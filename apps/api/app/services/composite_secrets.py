@@ -33,7 +33,7 @@ from app.services.server_map import SERVER_MAP_KEY, TOKEN_MASK, server_env_key, 
 logger = get_logger("composite_secrets")
 
 
-async def _repair_composite_secrets(
+async def _move_nested_fields_into_rows(
     db: AsyncSession,
     *,
     composite_key: str,
@@ -140,7 +140,7 @@ async def _repair_composite_secrets(
 
 async def repair_frontier_arm_keys(db: AsyncSession) -> int:
     """Move any clear-text frontier arm API key into its own encrypted row."""
-    return await _repair_composite_secrets(
+    return await _move_nested_fields_into_rows(
         db,
         composite_key=ARMS_KEY,
         field="api_key",
@@ -159,7 +159,7 @@ async def repair_server_auth_tokens(db: AsyncSession) -> int:
     token ``**********`` -- which is why the masked entries are warned about by
     name rather than passed off as configured.
     """
-    return await _repair_composite_secrets(
+    return await _move_nested_fields_into_rows(
         db,
         composite_key=SERVER_MAP_KEY,
         field="auth_token",
