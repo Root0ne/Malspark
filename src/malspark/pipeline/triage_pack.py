@@ -213,6 +213,7 @@ from malspark.schemas.sandbox_report import (
     LINEAGE_LAUNCHER,
     MEMORY_REGIONS_KEY,
     SAMPLE_TREE_KEY,
+    WHOSE_ACT_KEY,
     dropped_split,
     dropped_words,
     dumped_from_memory,
@@ -5454,6 +5455,8 @@ def _sandbox_signatures(data: dict[str, Any]) -> str:
     names = [
         f"{name} (outside the sample's process tree)"
         if name and r.get(SAMPLE_TREE_KEY) is False
+        else f"{name} (names no process)"
+        if name and r.get(WHOSE_ACT_KEY)
         else name
         for name, r in zip(names, rows, strict=True)
     ]

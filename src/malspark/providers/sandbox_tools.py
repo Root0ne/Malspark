@@ -66,6 +66,8 @@ from malspark.schemas.sandbox_report import (
     SAMPLE_TREE_KEY,
     STAGED_KEY,
     STAGED_NOTE_KEY,
+    WHOSE_ACT_KEY,
+    WHOSE_ACT_NOT_STATED,
     ProcessTrees,
     copies_of_the_submitted,
     dropped_size,
@@ -833,7 +835,7 @@ INDICATOR_TASK = "task"
 INDICATOR_TIMES = "times"
 # On an indicator that states values and no word of what was done with them.
 INDICATOR_ACT = "act"
-INDICATOR_ACT_NOT_STATED = "written, opened or only read: not stated"
+INDICATOR_ACT_NOT_STATED = "not stated (neither written nor opened is said)"
 INDICATOR_KEYS: tuple[str, ...] = (
     INDICATOR_SIGNATURE,
     INDICATOR_TASK,
@@ -1412,7 +1414,9 @@ def sandbox_signatures(
     only there (:func:`_with_indicators`): the rows are the rows an answer
     without indicators gives, so no row is left out for them. A row states
     itself only whether a process its indicators name is in the sample's
-    process tree (:meth:`SignatureIndicators.in_tree`). A call naming a
+    process tree (:meth:`SignatureIndicators.in_tree`); one that tags
+    techniques and names no process says that whose act they are is not stated
+    (``act_of``). A call naming a
     ``signature``, a ``process`` id or a text it ``contains`` answers the
     matching indicators instead, one page from ``offset``
     (:func:`_indicator_page`).
@@ -1480,6 +1484,11 @@ def sandbox_signatures(
                 in_tree = indicators.in_tree(_signature_name(sig))
                 if in_tree is not None:
                     row[SAMPLE_TREE_KEY] = in_tree
+            # Only where the reader declares where indicators stand: without it, a
+            # process one names is not read.
+            if tags and not pids and indicators is not None and indicators.fields is not None:
+                if not indicators.process_ids(_signature_name(sig)):
+                    row[WHOSE_ACT_KEY] = WHOSE_ACT_NOT_STATED
             rows.append(row)
     answer: dict[str, Any] = {
         "signatures": rows,

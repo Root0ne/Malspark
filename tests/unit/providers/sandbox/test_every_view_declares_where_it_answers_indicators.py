@@ -176,7 +176,14 @@ def test_the_writer_writes_no_key_beyond_its_declaration() -> None:
     }
     stated = indicators._stated("behavioral1", every, 3)
 
-    assert set(stated) == set(sandbox_tools.INDICATOR_KEYS) - {sandbox_tools.INDICATOR_SIGNATURE}
-    assert _is_indicator(stated)
+    # What was done is not stated only where neither an event nor a description is.
+    act = sandbox_tools.INDICATOR_ACT
+    assert set(stated) == set(sandbox_tools.INDICATOR_KEYS) - {
+        sandbox_tools.INDICATOR_SIGNATURE,
+        act,
+    }
+    bare = indicators._stated("behavioral1", {VALUES: every[VALUES]}, 1)
+    assert set(bare) == {sandbox_tools.INDICATOR_TASK, VALUES, act}
+    assert _is_indicator(stated) and _is_indicator(bare)
     # And a values-only one is one too, wherever it stands.
     assert _resolved_at({"rows": [{VALUES: {"domain": "relay-beta-1a2b.top"}}]}) == ["rows"]

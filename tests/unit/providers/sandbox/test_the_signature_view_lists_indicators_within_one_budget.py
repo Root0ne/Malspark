@@ -242,8 +242,10 @@ class TestTheLiveReport:
 
         document = sandbox_document(_read())
         answer = sandbox_signatures(document, normalised_by=TRIAGE)
-        # The row states its processes' place itself, so that is all that differs.
+        # The row states its processes' place itself, or that it names none: all that differs.
         assert [row.pop("sample_process_tree", None) for row in answer["signatures"]].count(True)
+        for row in answer["signatures"]:
+            row.pop("act_of", None)
         assert json.dumps(answer["signatures"]) == json.dumps(
             sandbox_signatures(document)["signatures"]
         )

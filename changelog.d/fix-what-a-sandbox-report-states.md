@@ -26,3 +26,6 @@
 - **Launch arguments are read task by task.** Where a sandbox opened several tasks for one submission
   and some ran the sample without the arguments, the run's record names them (`launch_by_task`), and
   what such a task observed is no longer refused as a value the launch text supplied.
+- **A technique tag that names no process is offered as that.** A sandbox signature that tags a
+  technique and names no process says that whose act it describes is not stated, on its row, in the
+  pack's line and in the judge's summary; the technique stays offered.

@@ -2196,6 +2196,11 @@ TASK_SIGNATURES_CHANNEL = "task.signatures"
 # archive run from the launcher, which was seen to start the sample, or which
 # was not.
 CTI_ANALYSED_KEY = "analysed"
+# On a signature's row of the view that tags techniques and names no process, by
+# its marks or its indicators: the sandbox watches the whole guest, so whose act
+# the tag describes is not stated.
+WHOSE_ACT_KEY = "act_of"
+WHOSE_ACT_NOT_STATED = "not stated: it names no process"
 # Which of the sandbox's tasks its score and its family come from, where the
 # report holds several: ``{"score": [...], "family": [...]}``, each task by its
 # name and its kind, an empty list where the report names none.
@@ -2782,8 +2787,6 @@ def attribute_the_launcher(report: SandboxReport, launcher: Any) -> None:
             continue
         task = str(proc.extra.get(PROCESS_TASK_KEY) or "")
         node = (task, pid)
-        if node in parent:
-            continue
         ppid = pid_text(proc.ppid)
         parent[node] = (task, ppid) if ppid else None
         by_pid.setdefault(pid, set()).add(node)
