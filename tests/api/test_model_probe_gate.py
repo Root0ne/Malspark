@@ -784,6 +784,34 @@ class TestOneAddressUnderBothHalves:
         assert await unprobed_models(store, settings, ["static", "network"]) == []
 
 
+@pytest.mark.asyncio
+async def test_a_test_that_says_the_same_again_moves_when_the_model_was_last_tested() -> None:
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+
+    from app.models.model_probe import ModelProbe
+    from app.services.model_probes import record_probe
+
+    engine = create_engine("sqlite://")
+    ModelProbe.__table__.create(engine)
+    with Session(engine, expire_on_commit=False) as session:
+        db = MagicMock(add=session.add)
+        db.execute = AsyncMock(side_effect=session.execute)
+        db.commit = AsyncMock(side_effect=session.commit)
+        said = {"endpoint": "http://box/v1", "model": "m", "provider": "openai", "ok": True}
+        await record_probe(db, **said, detail="ok")
+        row = session.query(ModelProbe).one()
+        long_ago = datetime(2026, 1, 1, tzinfo=UTC)
+        row.updated_at = long_ago
+        session.commit()
+
+        await record_probe(db, **said, detail="ok")
+
+        session.expire_all()
+        (row,) = session.query(ModelProbe).all()
+        assert row.updated_at.replace(tzinfo=UTC) > long_ago
+
+
 class TestAnEntrysOwnEffort:
     """A per-agent effort is part of what was probed, and only when it is set.
 
