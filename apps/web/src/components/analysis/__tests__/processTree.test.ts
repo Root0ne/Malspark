@@ -99,7 +99,7 @@ describe("a process stored without its lists", () => {
   it("opens in the side panel with no children and nothing injected", () => {
     const row = processRows([bare], new Map(), CLOSED)[0] as Extract<ProcessRow, { kind: "process" }>;
     const html = renderToStaticMarkup(createElement(ProcessDetail, { row }));
-    expect(html).toContain("Nothing recorded");
+    expect(html).not.toContain("Injects into");
     expect(html).toMatch(/Child processes<\/dt><dd[^>]*>0</);
   });
 });
@@ -119,5 +119,10 @@ describe("the side panel's words for a process nothing ties to the sample", () =
   it("says it is outside the tree only where the row states so", () => {
     expect(said({ sample_process_tree: false })).toContain("Outside the sample");
     expect(said({ sample_process_tree: false })).not.toContain(UNSAID);
+  });
+
+  it("names an injection only where one is recorded", () => {
+    expect(said({})).not.toContain("Injects into");
+    expect(said({ injected_into: [9] })).toContain("Injects into");
   });
 });

@@ -118,15 +118,19 @@ export interface MarkPart {
   launch: string | null;
 }
 
+/** A detonation in words: "the job's own detonation", or "detonation 2". */
+export const detonationName = (name: string): string =>
+  name === FIRST_DETONATION ? "the job's own detonation" : `detonation ${name.slice(1)}`;
+
 /** A row's mark in parts, one per detonation it names, or `null` where it names none. */
 export function observedParts(marks: readonly ObservedIn[] | null | undefined): MarkPart[] | null {
   const parts: MarkPart[] = [];
   for (const mark of marks ?? []) {
     const name = String(mark?.detonation ?? "");
     if (name === FIRST_DETONATION) {
-      parts.push({ detonation: "the job's own detonation", launch: null });
+      parts.push({ detonation: detonationName(name), launch: null });
     } else if (LATER_DETONATION_RE.test(name)) {
-      parts.push({ detonation: `detonation ${name.slice(1)}`, launch: launchText(mark.launched_with) });
+      parts.push({ detonation: detonationName(name), launch: launchText(mark.launched_with) });
     }
   }
   return parts.length ? parts : null;

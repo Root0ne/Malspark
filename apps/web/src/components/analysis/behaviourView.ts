@@ -18,7 +18,7 @@
  */
 
 import type { MalwareReport, ObservedIn, ProcessNode, SandboxSignature, SeverityRating } from "@/types/malware-report";
-import { FIRST_DETONATION } from "@/lib/detonationMarks";
+import { detonationName, FIRST_DETONATION } from "@/lib/detonationMarks";
 import { SEVERITY_LADDER, signatureScore, type SignatureScale } from "@/lib/severity";
 import { parseTechniques } from "./capabilityHeatmap";
 
@@ -81,26 +81,82 @@ export function viewKeeps(
   return techniqueIds.some((id) => techniqueUnder(id, tactic, tactics));
 }
 
-/** A signature row by everything it states but the detonations that observed it and its side. */
-function rowKey(signature: SandboxSignature): string {
-  const rest = Object.entries(signature).filter(([field]) => field !== "observed_in" && field !== "sample_process_tree");
-  return JSON.stringify(rest.sort(([a], [b]) => (a < b ? -1 : 1)));
+/** The processes one detonation's hits of a signature were seen in. */
+export interface SeenIn {
+  /** `d1` for the job's own, `d2`, `d3`… for a further one. */
+  detonation: string;
+  pids: string[];
+  /** How many processes it was seen in, more than `pids` where the lists were cut. */
+  total: number;
+  /** Several cut lists were read together, so `total` is the least it can be. */
+  atLeast: boolean;
 }
 
-/** One row for the hits of one signature: every detonation of them, and the side they state together. */
-function oneRow(hits: readonly SandboxSignature[]): SandboxSignature {
+/** A signature as the console lists it: its hits as one row, their process ids kept per detonation. */
+export interface ListedSignature extends SandboxSignature {
+  seen_in?: SeenIn[];
+}
+
+/** A detonation's place in the run: 1 for the job's own. */
+const ordinal = (detonation: string) => Number(detonation.slice(1)) || 0;
+
+const detonationsOf = (signature: SandboxSignature): ObservedIn[] =>
+  signature.observed_in?.length ? signature.observed_in : [{ detonation: FIRST_DETONATION }];
+
+/** The processes a signature was seen in, per detonation in their order: a process id is one detonation's own. */
+export function seenIn(signature: ListedSignature): SeenIn[] {
+  if (signature.seen_in) return signature.seen_in;
+  const pids = [...new Set(signature.pids ?? [])];
+  if (pids.length === 0) return [];
+  const total = Math.max(pids.length, signature.pids_total ?? 0);
+  return detonationsOf(signature)
+    .map(({ detonation }) => ({ detonation, pids, total, atLeast: false }))
+    .sort((a, b) => ordinal(a.detonation) - ordinal(b.detonation));
+}
+
+/** The processes several rows of one signature name, joined within each detonation alone. */
+function seenTogether(hits: readonly SandboxSignature[]): SeenIn[] {
+  const held = new Map<string, SeenIn[]>();
+  for (const seen of hits.flatMap(seenIn)) held.set(seen.detonation, [...(held.get(seen.detonation) ?? []), seen]);
+  return [...held.entries()]
+    .sort(([a], [b]) => ordinal(a) - ordinal(b))
+    .map(([detonation, rows]) => {
+      const pids = [...new Set(rows.flatMap((row) => row.pids))];
+      const total = Math.max(pids.length, ...rows.map((row) => row.total));
+      const cut = rows.some((row) => row.total > row.pids.length);
+      return { detonation, pids, total, atLeast: cut && rows.length > 1 };
+    });
+}
+
+/** A signature row by what the report's table prints of it (`dedupe.signature_identity_without_processes`). */
+function rowKey(signature: SandboxSignature): string {
+  return JSON.stringify([
+    signature.name ?? "",
+    signature.description ?? "",
+    signature.severity ?? null,
+    signature.technique_ids ?? [],
+    signature.marks ?? [],
+  ]);
+}
+
+/** One row for the hits of one signature: every detonation of them, the processes each saw, and the side they
+ *  state together. */
+function oneRow(hits: readonly SandboxSignature[]): ListedSignature {
   const marks = new Map<string, ObservedIn>();
   for (const hit of hits) {
-    for (const mark of hit.observed_in?.length ? hit.observed_in : [{ detonation: FIRST_DETONATION }]) {
+    for (const mark of detonationsOf(hit)) {
       if (!marks.has(mark.detonation)) marks.set(mark.detonation, mark);
     }
   }
-  const row = { ...hits[0] };
+  const row: ListedSignature = { ...hits[0] };
+  const seen = seenTogether(hits);
+  if (seen.length > 0) row.seen_in = seen;
+  delete row.pids;
+  delete row.pids_total;
   delete row.observed_in;
   delete row.sample_process_tree;
   if ([...marks.keys()].some((name) => name !== FIRST_DETONATION)) {
-    const ordinal = (mark: ObservedIn) => Number(mark.detonation.slice(1)) || 0;
-    row.observed_in = [...marks.values()].sort((a, b) => ordinal(a) - ordinal(b));
+    row.observed_in = [...marks.values()].sort((a, b) => ordinal(a.detonation) - ordinal(b.detonation));
   }
   if (hits.some((hit) => hit.sample_process_tree === true)) row.sample_process_tree = true;
   else if (hits.every((hit) => hit.sample_process_tree === false)) row.sample_process_tree = false;
@@ -110,15 +166,15 @@ function oneRow(hits: readonly SandboxSignature[]): SandboxSignature {
 /**
  * The report's sandbox signatures as the console lists and counts them.
  *
- * The report stores a signature once per side of the sample's process tree
- * its hits state, because a technique's mark says each detonation's own. Rows
- * that differ in nothing else but the detonations that observed them are one
- * here, as they are in the report's own table, so the tab, the tiles, the
- * findings and the list never count a signature otherwise than the report
- * does. The one row says "in the tree" where any hit is, "outside" only where
- * each is (`dedupe.side_of_hits`).
+ * The report stores a signature once per set of processes and per side of the
+ * sample's process tree its hits state. Rows that agree in what the report's
+ * own table prints are one here, as they are there (`dedupe.printed_signatures`),
+ * so the tab, the tiles, the findings and the list never count a signature
+ * otherwise than the report does. The one row says "in the tree" where any hit
+ * is, "outside" only where each is (`dedupe.side_of_hits`), and keeps the
+ * processes of each detonation apart (`seenIn`).
  */
-export function listedSignatures(signatures: readonly SandboxSignature[] | null | undefined): SandboxSignature[] {
+export function listedSignatures(signatures: readonly SandboxSignature[] | null | undefined): ListedSignature[] {
   const hits = new Map<string, SandboxSignature[]>();
   for (const s of signatures ?? []) {
     const key = rowKey(s);
@@ -130,7 +186,7 @@ export function listedSignatures(signatures: readonly SandboxSignature[] | null 
 }
 
 export interface SignatureRow {
-  signature: SandboxSignature;
+  signature: ListedSignature;
   /** The rung the sandbox's number means, or null when its scale is unknown. */
   rung: SeverityRating | null;
   /** The sandbox's own reading ("High, 8/10", "unrated, 3", "unknown"). */
@@ -194,6 +250,8 @@ export const SPAN_PROCESSES = 3;
 export type ProcessGroup =
   | {
       kind: "process";
+      /** The detonation the process is of. */
+      detonation: string;
       /** The pid the sandbox saw the hits in. */
       pid: string;
       /** The process's name where the run's process tree lists the pid. */
@@ -214,18 +272,24 @@ export type ProcessGroup =
       count: number;
     };
 
-/** How many processes the sandbox saw one signature's hit in. */
-export function signatureSpan(signature: SandboxSignature): number {
-  return Math.max(new Set(signature.pids ?? []).size, signature.pids_total ?? 0);
+/** How many processes the sandbox saw one signature's hit in, each detonation's own counted. */
+export function signatureSpan(signature: ListedSignature): number {
+  return seenIn(signature).reduce((n, seen) => n + seen.total, 0);
 }
 
-/** "Seen in pid 4", "Seen in pids 4, 9", with the count where the list is cut; "" for none. */
-export function seenInText(signature: SandboxSignature): string {
-  const pids = [...new Set(signature.pids ?? [])];
-  if (pids.length === 0) return "";
-  const total = signature.pids_total ?? 0;
-  const more = total > pids.length ? ` (${pids.length} of ${total} listed)` : "";
-  return `Seen in pid${pids.length === 1 && !more ? "" : "s"} ${pids.join(", ")}${more}`;
+/** "Seen in pid 4", "Seen in pids 4, 9", with the count where the list is cut; "" for none. Where a further
+ *  detonation observed the signature, each detonation's processes are said apart, under its name. */
+export function seenInText(signature: ListedSignature): string {
+  const seen = seenIn(signature);
+  if (seen.length === 0) return "";
+  const named = seen.some((one) => one.detonation !== FIRST_DETONATION);
+  const said = seen.map(({ detonation, pids, total, atLeast }) => {
+    const cut = total > pids.length || atLeast;
+    const more = cut ? ` (${pids.length} of ${atLeast ? "at least " : ""}${total} listed)` : "";
+    const where = named ? ` in ${detonationName(detonation)}` : "";
+    return `pid${pids.length === 1 && !more ? "" : "s"} ${pids.join(", ")}${more}${where}`;
+  });
+  return `Seen in ${said.join("; in ")}`;
 }
 
 /** Each pid of the tree, in the order the tree lists its processes, with the process's name. */
@@ -253,43 +317,58 @@ function byDigits(a: string, b: string): number {
  * come in the order the run's process tree lists them, the ones it does not
  * list after them by pid, then the wide signatures (widest first), then those
  * that name no process.
+ *
+ * A pid is one detonation's own: the same number in two detonations is two
+ * processes, each named from its own detonation's tree (`tree` the job's own,
+ * `further` each later one's) and by none where that one is not held.
  */
 export function processGroups(
-  signatures: readonly SandboxSignature[],
+  signatures: readonly ListedSignature[],
   scale: SignatureScale | null | undefined,
   tree: readonly ProcessNode[] | null | undefined,
+  further?: Readonly<Record<string, readonly ProcessNode[]>> | null,
 ): ProcessGroup[] | null {
-  if (!signatures.some((s) => (s.pids ?? []).length > 0)) return null;
-  const byPid = new Map<string, SandboxSignature[]>();
-  const bySpan = new Map<number, SandboxSignature[]>();
-  const none: SandboxSignature[] = [];
-  const push = <K>(map: Map<K, SandboxSignature[]>, key: K, s: SandboxSignature) => {
+  if (!signatures.some((s) => seenIn(s).length > 0)) return null;
+  const byPid = new Map<string, Map<string, ListedSignature[]>>();
+  const bySpan = new Map<number, ListedSignature[]>();
+  const none: ListedSignature[] = [];
+  const push = <K>(map: Map<K, ListedSignature[]>, key: K, s: ListedSignature) => {
     const rows = map.get(key) ?? [];
     rows.push(s);
     map.set(key, rows);
   };
   for (const signature of signatures) {
-    const pids = [...new Set(signature.pids ?? [])];
+    const seen = seenIn(signature);
     const span = signatureSpan(signature);
-    if (pids.length === 0) none.push(signature);
+    if (seen.length === 0) none.push(signature);
     else if (span > SPAN_PROCESSES) push(bySpan, span, signature);
-    else for (const pid of pids) push(byPid, pid, signature);
+    else
+      for (const { detonation, pids } of seen) {
+        const processes = byPid.get(detonation) ?? new Map<string, ListedSignature[]>();
+        byPid.set(detonation, processes);
+        for (const pid of pids) push(processes, pid, signature);
+      }
   }
-  const names = treeNames(tree ?? []);
-  const listed = new Map([...names.keys()].map((pid, i) => [pid, i]));
-  // Listed processes in the tree's order, then the unlisted ones by pid.
-  const pids = [...byPid.keys()].sort((a, b) => {
-    const ia = listed.get(a);
-    const ib = listed.get(b);
-    if (ia !== undefined && ib !== undefined) return ia - ib;
-    if (ia !== undefined) return -1;
-    if (ib !== undefined) return 1;
-    return byDigits(a, b);
-  });
-  const groups: ProcessGroup[] = pids.map((pid) => {
-    const rows = byPid.get(pid)!;
-    return { kind: "process", pid, name: names.get(pid) || null, severities: signatureGroups(rows, scale), count: rows.length };
-  });
+  const groups: ProcessGroup[] = [];
+  for (const detonation of [...byPid.keys()].sort((a, b) => ordinal(a) - ordinal(b))) {
+    const processes = byPid.get(detonation)!;
+    const names = treeNames((detonation === FIRST_DETONATION ? tree : further?.[detonation]) ?? []);
+    const listed = new Map([...names.keys()].map((pid, i) => [pid, i]));
+    // Listed processes in the tree's order, then the unlisted ones by pid.
+    const pids = [...processes.keys()].sort((a, b) => {
+      const ia = listed.get(a);
+      const ib = listed.get(b);
+      if (ia !== undefined && ib !== undefined) return ia - ib;
+      if (ia !== undefined) return -1;
+      if (ib !== undefined) return 1;
+      return byDigits(a, b);
+    });
+    for (const pid of pids) {
+      const rows = processes.get(pid)!;
+      const name = names.get(pid) || null;
+      groups.push({ kind: "process", detonation, pid, name, severities: signatureGroups(rows, scale), count: rows.length });
+    }
+  }
   for (const span of [...bySpan.keys()].sort((a, b) => b - a)) {
     const rows = bySpan.get(span)!;
     groups.push({ kind: "spans", processes: span, severities: signatureGroups(rows, scale), count: rows.length });

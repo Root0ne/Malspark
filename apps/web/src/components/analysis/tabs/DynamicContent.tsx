@@ -16,7 +16,7 @@ import { hasSection, sectionsForTab } from "@/components/analysis/reportSections
 import { dynamicAnalystClaims } from "@/components/analysis/dynamicClaims";
 import AnalystFindings from "@/components/analysis/AnalystFindings";
 import DetonationMark from "@/components/analysis/DetonationMark";
-import { observedParts, RAISED_OUTSIDE, writtenText } from "@/lib/detonationMarks";
+import { detonationName, FIRST_DETONATION, observedParts, RAISED_OUTSIDE, writtenText } from "@/lib/detonationMarks";
 import {
   listedSignatures,
   processGroups,
@@ -47,8 +47,13 @@ const GROUPINGS: { key: Grouping; label: string }[] = [
 ];
 
 /** The words a process group is headed and named by, for the groups that are no one process. */
+/** The detonation a process is of, said where it is a further one. */
+const laterDetonation = (name: string) => (name === FIRST_DETONATION ? "" : ` in ${detonationName(name)}`);
+
 function processGroupTitle(group: ProcessGroup): string {
-  if (group.kind === "process") return `Process ${group.pid}${group.name ? ` (${writtenText(group.name)})` : ""}`;
+  if (group.kind === "process") {
+    return `Process ${group.pid}${group.name ? ` (${writtenText(group.name)})` : ""}${laterDetonation(group.detonation)}`;
+  }
   if (group.kind === "spans") return `Seen in ${group.processes} processes`;
   return "No process named";
 }
@@ -162,7 +167,7 @@ export function BehavioursBlock({
   const groups = signatureGroups(signatures, scale);
   // Per process, on the reader's asking, where the sandbox named the
   // processes it saw the hits in; by severity otherwise and by default.
-  const byProcess = processGroups(signatures, scale, dyn?.process_tree);
+  const byProcess = processGroups(signatures, scale, dyn?.process_tree, dyn?.detonation_trees);
   const [grouping, setGrouping] = useState<Grouping>("severity");
   const keptPersistence = view === "defence-evasion" ? [] : persistence;
   // The registry exists on Windows and nowhere else; the table is drawn from
@@ -237,7 +242,7 @@ export function BehavioursBlock({
             {byProcess && grouping === "process"
               ? byProcess.map((proc) => (
                   <div
-                    key={proc.kind === "process" ? `pid-${proc.pid}` : proc.kind === "spans" ? `spans-${proc.processes}` : "none"}
+                    key={proc.kind === "process" ? `pid-${proc.detonation}-${proc.pid}` : proc.kind === "spans" ? `spans-${proc.processes}` : "none"}
                     className="space-y-2"
                     role="group"
                     aria-label={processGroupTitle(proc)}
@@ -245,7 +250,7 @@ export function BehavioursBlock({
                     <h3 className="text-xs font-semibold text-text-primary">
                       {proc.kind === "process" ? (
                         <>
-                          {writtenText(proc.name) || "Process"} <span className="font-mono text-text-muted">pid {proc.pid}</span>
+                          {writtenText(proc.name) || "Process"} <span className="font-mono text-text-muted">pid {proc.pid}{laterDetonation(proc.detonation)}</span>
                         </>
                       ) : (
                         processGroupTitle(proc)
