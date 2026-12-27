@@ -172,7 +172,8 @@ def _declared_the_same(tool: OfferedTool, failed: OfferedTool) -> bool:
 
 
 def _reads_another_way(tool: OfferedTool, failed: OfferedTool) -> bool:
-    if tool.name == failed.name or not tool.code:
+    # One with no source is of no server: an agent of the team, asked by a tool.
+    if tool.name == failed.name or not tool.code or not tool.source:
         return False
     if _same_server(tool, failed):
         # The same server's decompiler is the one that ran out, except that a

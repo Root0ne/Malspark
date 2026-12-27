@@ -134,7 +134,7 @@ def test_a_tool_that_takes_no_time_says_so() -> None:
 
     (answer,), _ = _run(silent, [("/batch_decompile", UNTIMED, {})], _guard())
 
-    assert _detail(answer).endswith("This tool takes no argument that asks for a longer time.")
+    assert _detail(answer).endswith("No argument of this tool is known to ask for a longer time.")
 
 
 def test_the_limit_of_one_call_holds_a_longer_stated_time() -> None:
@@ -156,7 +156,7 @@ def test_a_server_that_answers_nothing_is_given_up_after_the_ordinary_wait_and_r
     answers, asked = _run(silent, [call] * 4, guard)
 
     assert [_detail(a).partition("; ")[2] for a in answers[:3]] == [
-        "the last request for its tool list was not answered in time either."
+        "a request for its tool list was not answered in time either."
     ] * 3
     assert "resting" in answers[3]
     # One look at the server per call: none was held for a second stretch.
@@ -176,7 +176,7 @@ def test_a_server_that_stops_answering_under_a_long_call_is_given_up() -> None:
 
     assert len(looks) == 3
     assert _detail(answer).endswith(
-        "s; the last request for its tool list was not answered in time either."
+        "s; a request for its tool list was not answered in time either."
     )
 
 

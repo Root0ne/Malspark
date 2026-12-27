@@ -136,6 +136,12 @@ def test_another_server_s_reader_is_named_by_what_both_declare(
     assert other_readers_note(tools[0], tools, TIMED_OUT) == note
 
 
+def test_a_tool_of_no_server_is_not_named_as_a_server_s_reader() -> None:
+    # A team's agent is asked, not called on a server, whatever its name says.
+    asked = _reader("ask_disassembler", source="")
+    assert other_readers_note(_reader("decompile_function"), [asked], TIMED_OUT) == ""
+
+
 @pytest.mark.parametrize("state", ["resting", "silent"])
 def test_a_tool_of_a_server_that_would_not_answer_is_not_named(state: str) -> None:
     guard = ServerGuard("ghidra", failures_to_open=1, cooldown_seconds=600.0)

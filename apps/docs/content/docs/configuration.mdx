@@ -5226,11 +5226,11 @@ request for its tool list in time either; a call to an MCP server that reached
 its deadline says that no longer time is given. For a call that reads code, the
 platform adds which of the agent's other tools read the same code, and which
 readers of code other servers offer without declaring that they read the same;
-a tool of a server that is resting, or was last seen not to answer, is not
-named. A call its caller's budget cut short is counted too,
-under its own reason, rather than let go. After that many in a row the
-server rests: a call is not sent, and the model is answered with a tool error
-in the structured shape —
+a tool of a server that is resting, whose connection is lost, or that did not
+answer a request for its tool list is not named. A call its caller's budget cut
+short is counted too, under its own reason, rather than let go. After that many
+in a row the server rests: a call is not sent, and the model is answered with a
+tool error in the structured shape —
 
 ```json
 {"error": {"code": "server_resting",

@@ -57,9 +57,9 @@ REQUEST_WAIT_SECONDS = 60.0
 # any other.
 LIVENESS_SECONDS = 10.0
 
-# What such a server's failure says beside the time waited: the last look alone,
-# since an earlier one, or another call, may have been answered.
-_LOOK_UNANSWERED = "the last request for its tool list was not answered in time either"
+# What such a server's failure says beside the time waited: this call's one look,
+# since an earlier one, or one another call made, may have been answered.
+_LOOK_UNANSWERED = "a request for its tool list was not answered in time either"
 
 # The names an argument that states a call's own time has, written without
 # case or ``_``, and how many of its units make a second.
@@ -113,7 +113,7 @@ class CallTime:
         if longest <= self.wait():
             return NO_LONGER_TIME
         if not self.argument:
-            return "This tool takes no argument that asks for a longer time."
+            return "No argument of this tool is known to ask for a longer time."
         if unlimited:
             above = math.ceil(self.wait() * self.per_second)
             return f"With {self.argument} above {above} the call is waited for longer."
