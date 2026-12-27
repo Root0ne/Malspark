@@ -40,8 +40,8 @@ it ended. A model list waits as a whole, after every model on it was asked
 (``llm.fallback``). Nothing is waited for before the job has reached a model's
 address, nor again for one a whole wait was in vain for until it answers
 (``TokenLedger.waited_for``): a job whose address is wrong fails as fast as it
-did, a wrong one beside a right one costs it one wait, and a line that is down
-for good does not cost every call one.
+did, a wrong one beside a right one costs it one wait (or a loop's own shorter
+clock, each time), and a line that is down for good does not cost every call one.
 
 A retry repeats one model request and nothing else. No tool runs inside a
 model request, so no tool call and no ledger entry is made twice.

@@ -246,11 +246,12 @@ the `openai` adapter the `LANGCHAIN_OPENAI_TCP_*` times do not apply;
 pauses that grow from five seconds to a minute, until the connection is back or
 `core.llm.connection_wait_seconds` (1800; 0 for not at all) are over; then it
 fails as it did. An address no call of the job has reached may be a wrong one; it
-is reached once a connection to it was made, whatever came of the request. Until
-the job has reached one model's address, a call has the usual attempts alone.
-From then on every model's address is waited for, that of a provider first asked
-during an outage included, so a wrong address beside a right one costs a job one
-such wait. After a whole wait in vain an address is not waited for until it answers
+is reached once it answered a call, or a connection to it was seen to be made and
+to break. Until the job has reached one model's address, a call has the usual
+attempts alone. From then on every model's address is waited for, that of a
+provider first asked during an outage included, so a wrong address beside a right
+one costs a job one such wait, or, where a loop's own time limit is shorter, up to
+that limit in each loop. After a whole wait in vain an address is not waited for until it answers
 again: a call made after that has the usual attempts alone, while one already
 waiting goes on to its own end. A wait the call's own clock ended was no whole one.
 The wait never outlasts the clock of the loop or the call it is
