@@ -1,8 +1,8 @@
 """An answer about a part the platform moved rows out of says how many, and to which channel.
 
 A signature seen only in the generated launcher's processes is moved to a
-channel of its own. The signatures view, the item reader, the section index
-and the pack's lines of them say so, so an emptied part is never read as one
+channel of its own. The signatures view, the item reader, a section read by its
+name, the section index and the pack's lines of them say so, so an emptied part is never read as one
 the sandbox recorded nothing in. A report nothing was moved in answers as it
 always did. Every value is made up.
 """
@@ -13,7 +13,12 @@ from typing import Any
 
 from malspark.analysis.sandbox_sections import section_index
 from malspark.pipeline.triage_pack import _sandbox_sections, _sandbox_signatures
-from malspark.providers.sandbox_tools import sandbox_channels, sandbox_items, sandbox_signatures
+from malspark.providers.sandbox_tools import (
+    sandbox_channels,
+    sandbox_items,
+    sandbox_report_section,
+    sandbox_signatures,
+)
 from malspark.schemas.sandbox_document import (
     LAUNCHER_SIGNATURES_CHANNEL,
     MOVED_KEY,
@@ -57,6 +62,27 @@ def test_a_part_that_keeps_rows_says_it_too() -> None:
     assert answer["total"] == 2 and answer[MOVED_KEY] == {LAUNCHER_SIGNATURES_CHANNEL: 1}
 
 
+def test_the_section_read_by_its_name_says_it() -> None:
+    document = _only_the_launcher_s()
+    answer = sandbox_report_section(document, "signatures")
+    assert answer["rows"] == [] and answer["total"] == 0
+    assert answer[MOVED_KEY] == {LAUNCHER_SIGNATURES_CHANNEL: 1}
+    assert answer["moved_statement"] == sandbox_signatures(document)["moved_statement"]
+    assert MOVED_KEY not in sandbox_report_section(document, "processes")
+
+
+def test_the_indicators_asked_for_by_a_moved_signature_s_name_say_it() -> None:
+    document = _only_the_launcher_s()
+    (moved,) = document["channels"][LAUNCHER_SIGNATURES_CHANNEL]
+    answer = sandbox_signatures(document, normalised_by=BY, signature=moved["name"])
+    assert answer["matched"] == 0 and answer[MOVED_KEY] == {LAUNCHER_SIGNATURES_CHANNEL: 1}
+    assert answer["moved_statement"] == sandbox_signatures(document)["moved_statement"]
+    # What cannot be read counts nothing, and a report nothing was moved in says nothing.
+    assert set(sandbox_signatures(document, normalised_by=BY, process="x")) == {"error"}
+    plain = sandbox_document(_report())
+    assert MOVED_KEY not in sandbox_signatures(plain, normalised_by=BY, signature="any")
+
+
 def test_the_count_is_the_channel_s_own() -> None:
     document = _only_the_launcher_s()
     channel = sandbox_channels(document, LAUNCHER_SIGNATURES_CHANNEL)
@@ -94,6 +120,7 @@ def test_nothing_moved_answers_as_before() -> None:
     assert MOVED_KEY not in sandbox_signatures(document)
     assert "moved_statement" not in sandbox_signatures(document)
     assert MOVED_KEY not in sandbox_items(document, "signatures", normalised_by=BY)
+    assert MOVED_KEY not in sandbox_report_section(document, "signatures")
     assert MOVED_KEY not in section_index(document, BY)["sections"]["signatures"]
     kept = {"signatures": [{"name": "any"}]}
     assert _sandbox_signatures(sandbox_signatures(kept)) == "1 signatures (any)"

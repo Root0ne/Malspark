@@ -1791,13 +1791,15 @@ class InventoryTool(BaseModel):
 class InventorySection(BaseModel):
     """One section of the sandbox report's index: its item count, or why it holds none
     (``unavailable``: the report lists it as unavailable from its sandbox; else the report
-    does not carry it)."""
+    does not carry it). ``moved``: the rows the platform moved out of it, by the channel
+    they were moved to; left out of the dump where there are none."""
 
     model_config = _STRICT_CONFIG
 
     name: str
     items: int | None = None
     unavailable: bool = False
+    moved: dict[str, int] = Field(default_factory=dict, exclude_if=lambda value: not value)
 
 
 class InventoryCapture(BaseModel):

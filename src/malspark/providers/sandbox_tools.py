@@ -390,7 +390,13 @@ def sandbox_report_section(
     value = report[key]
     if isinstance(value, list):
         rows, meta = _page(value, offset, limit)
-        return {"section": key, "rows": rows, "total": len(value), **meta}
+        return {
+            "section": key,
+            "rows": rows,
+            "total": len(value),
+            **meta,
+            **_moved(report, key),
+        }
     return {"section": key, "value": _without_host_paths(value)}
 
 
@@ -1356,9 +1362,12 @@ def sandbox_signatures(
     ):
         return _absent("signatures")
     if str(signature or "").strip() or process not in (None, "") or str(contains or ""):
-        return _indicator_page(
-            SignatureIndicators(report, normalised_by), signature, process, contains, offset, room
+        moved = _moved(report, "signatures")
+        kept = room - (_size(moved) if moved else 0)
+        found = _indicator_page(
+            SignatureIndicators(report, normalised_by), signature, process, contains, offset, kept
         )
+        return {**found, **moved} if "matched" in found else found
     rows: list[dict[str, Any]] = []
     page, meta = _page(signatures, offset, limit)
     indicators = SignatureIndicators(report, normalised_by) if page else None

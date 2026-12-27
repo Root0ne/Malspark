@@ -18,6 +18,7 @@ consumer can iterate a fresh ``SandboxReport()`` without a null check.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 from collections import deque
@@ -536,10 +537,12 @@ REPORT_LIST_FIELDS: tuple[str, ...] = (
 # How a row of one network list states what another list would hold, whichever
 # sandbox wrote it: by a protocol it names, by a TLS fact it carries, by its
 # peer's address, or by the host name it was made to. Read from the row and
-# from the source's own fields beside it (``extra``).
-_PROTOCOL_FIELDS = ("protocols", "protocol", "app_proto", "app_protocol", "proto", "service")
+# from the source's own fields beside it (``extra``). A service name is no
+# protocol a row states: it is often the port's label alone.
+_PROTOCOL_FIELDS = ("protocols", "protocol", "app_proto", "app_protocol", "proto")
+_VERSION = r"v?\d+(?:\.\d+)*"
 _PROTOCOL_WORDS: dict[str, re.Pattern[str]] = {
-    kind: re.compile(rf"(?:{words})(?:v?\d+(?:\.\d+)*)?")
+    kind: re.compile(rf"(?:{words})(?:{_VERSION})?")
     for kind, words in {
         "dns": "dns",
         "http": "https?",
@@ -550,9 +553,10 @@ _PROTOCOL_WORDS: dict[str, re.Pattern[str]] = {
     }.items()
 }
 # A DNS row's name is read by its one reader (``dns_row_name``); on any other
-# row a plain ``name`` may be a file's or a service's, and says nothing.
+# row a plain ``name`` may be a file's or a service's, a ``request`` or a
+# ``query`` a path's or a URL's, and says nothing.
 _NAMED_HOST_FIELDS = (
-    *(key for key in DNS_NAME_KEYS if key != "name"),
+    *(key for key in DNS_NAME_KEYS if key != "name" and key != "request" and key != "query"),
     "host",
     "sni",
     "tls_sni",
@@ -571,6 +575,39 @@ def _names_a_host(text: str) -> bool:
     return bool(last[0]) and any(ch.isalpha() for ch in last[2]) and not re.search(r"[\s/:]", text)
 
 
+def _names_an_address(text: str) -> bool:
+    """Whether ``text`` is an IP address, with or without a port."""
+    try:
+        ipaddress.ip_address(_split_host_port(text)[0])
+    except ValueError:
+        return False
+    return True
+
+
+# What a stated field's text must hold to state its kind: a TLS fact at least a
+# letter or a digit, as a mark of an empty value has neither.
+_STATED_BY: dict[str, Callable[[str], bool]] = {
+    "tls": lambda text: any(ch.isalnum() for ch in text),
+    "hosts": _names_an_address,
+    "domains": _names_a_host,
+}
+
+
+def _protocols_named(text: str) -> list[str]:
+    """The protocol words ``text`` names, lower-cased.
+
+    Between commas, semicolons and slashes, each part counts only where every
+    word of it is a protocol or a version (``TLS 1.3``), so one that says
+    something about a protocol (``not tls``) names none.
+    """
+    named: list[str] = []
+    for part in re.split(r"[,;/]", text.lower()):
+        words = [word for word in part.split() if not re.fullmatch(_VERSION, word)]
+        if all(any(one.fullmatch(word) for one in _PROTOCOL_WORDS.values()) for word in words):
+            named += words
+    return named
+
+
 def _states(kind: str, row: Any, listed: str) -> bool:
     """Whether one row of the network list ``listed`` states content of the list ``kind``."""
     if not isinstance(row, Mapping):
@@ -581,7 +618,7 @@ def _states(kind: str, row: Any, listed: str) -> bool:
     held = [row, extra] if isinstance(extra, Mapping) else [row]
     for value in (fields.get(name) for fields in held for name in _STATING_FIELDS.get(kind, ())):
         text = value.strip() if isinstance(value, str) else ""
-        if text and (kind != "domains" or _names_a_host(text)):
+        if text and _STATED_BY[kind](text):
             return True
     protocol = _PROTOCOL_WORDS.get(kind)
     if protocol is None:
@@ -592,7 +629,7 @@ def _states(kind: str, row: Any, listed: str) -> bool:
         protocol.fullmatch(word)
         for one in said
         if isinstance(one, str)
-        for word in re.split(r"[\s,;/]+", one.lower())
+        for word in _protocols_named(one)
     )
 
 

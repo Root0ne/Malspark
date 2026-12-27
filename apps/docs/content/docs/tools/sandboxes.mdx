@@ -275,9 +275,9 @@ nothing.
 A network kind the report has no list of is named `absent` (whether there was
 any is not known) only where no row of its other network lists states it. A
 row states a kind by a protocol it names (`protocols`, `protocol`, `app_proto`,
-`service`), by a TLS server name or fingerprint, by its peer's address (the
-hosts) or by the host name it was made to (the domains), never by a port alone.
-Such a kind is named under `stands_in` instead, with the lists whose rows state
+`app_protocol`, `proto`), by a TLS server name or fingerprint, by its peer's IP
+address (the hosts) or by the host name it was made to (the domains), never by a
+port or a service name alone. Such a kind is named under `stands_in` instead, with the lists whose rows state
 it and how many of them (`{"network.tls": {"tcp": 2}}`), and the report does not
 name it as not provided by the sandbox.
 
@@ -959,10 +959,11 @@ process is marked as the launcher's and is not the sample's. A signature seen
 only in launcher processes, in every task that lists them, is moved, marked, to
 the `launcher.signatures` channel, so its techniques and indicators are never
 read as the sample's. Every answer about the signatures then says how many rows
-were moved and to which channel (`moved_by_the_platform`: the signatures view,
-the item reader and the section index, and the pack's lines of them), so an
-emptied part never reads as one the sandbox recorded nothing in. One that names
-no process takes its processes from the task's own signature of that name, whose
+were moved and to which channel (`moved_by_the_platform`: the signatures view
+and its page of indicators, the item reader, the section read by its name and
+the section index, and the pack's lines of them; the report's limitations inventory says it beside the
+count), so an emptied part never reads as one the sandbox recorded nothing in.
+One that names no process takes its processes from the task's own signature of that name, whose
 launcher rows are marked the same way, and one that still names none is left
 where it is, attributed to no one, and counted
 (`launcher_unattributed_signatures`): it may be the launcher's. A file

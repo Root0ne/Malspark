@@ -25,7 +25,8 @@ before the report's prose is written, and stored on the report
   was built is read in by the same split (:func:`with_reasons_as_recorded`).
 * **Sandbox**: whether a sandbox recorded the sample, and the sections of the
   sandbox report's index (the entry of the declared kind ``sandbox_sections``):
-  each one's item count, or whether the report lists it as unavailable from its
+  each one's item count, with how many more rows the platform moved out of it
+  and to which channel, or whether the report lists it as unavailable from its
   sandbox or does not carry it; and each sandbox task the sandbox granted less
   analysis time than its submission asked, as the run's detonation record
   states both times (``run_summary.environment.detonations``, ``analysis_time``).
@@ -279,6 +280,7 @@ def _first_on_the_start_path(
 def _sandbox_index(entries: Sequence[Any]) -> dict[str, Any]:
     """The sandbox report's index entry (declared kind ``sandbox_sections``) and its sections."""
     from malspark.analysis.sandbox_sections import index_entry, listed_unavailable
+    from malspark.schemas.sandbox_document import MOVED_KEY
 
     entry = index_entry(entries)
     if entry is None:
@@ -293,7 +295,13 @@ def _sandbox_index(entries: Sequence[Any]) -> dict[str, Any]:
                 InventorySection(name=str(name), unavailable=listed_unavailable(str(row["no"])))
             )
         elif isinstance(row.get("items"), int):
-            out.append(InventorySection(name=str(name), items=int(row["items"])))
+            held = row.get(MOVED_KEY)
+            moved = {
+                str(channel): count
+                for channel, count in (held.items() if isinstance(held, Mapping) else ())
+                if isinstance(count, int) and count > 0
+            }
+            out.append(InventorySection(name=str(name), items=int(row["items"]), moved=moved))
     return {"sandbox_entry": str(getattr(entry, "id", "") or ""), "sandbox_sections": out}
 
 
@@ -560,6 +568,14 @@ def _recorded_rows(
     return out
 
 
+def _held_count(section: InventorySection, name: Callable[[str], str]) -> str:
+    """A section's item count, then the rows the platform moved out of it, by channel."""
+    return _number(section.items or 0) + "".join(
+        f"; {_number(count)} more moved to the channel {name(channel)}"
+        for channel, count in section.moved.items()
+    )
+
+
 def _sandbox_rows(
     inv: LimitationInventory, name: Callable[[str], str], written: Callable[[str], str] = str
 ) -> list[InventoryRow]:
@@ -571,7 +587,7 @@ def _sandbox_rows(
             InventoryRow(
                 SANDBOX_HELD,
                 f"Sandbox report [{written(entry)}]: holds "
-                + ", ".join(f"{name(s.name)} ({_number(s.items or 0)})" for s in held)
+                + ", ".join(f"{name(s.name)} ({_held_count(s, name)})" for s in held)
                 + ".",
                 (entry,),
             )
