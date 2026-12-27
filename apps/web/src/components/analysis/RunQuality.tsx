@@ -4,6 +4,7 @@ import { useRun } from "@/lib/useRun";
 import { rosterNames } from "@/lib/rosterNames";
 import {
   bundleLossSentence,
+  connectionWaitSentence,
   corpusHeldSentence,
   serverRestSentence,
   tokensSentence,
@@ -12,6 +13,7 @@ import {
   partialGroundingSentence,
 } from "@/lib/report-utils";
 import { enrichmentAskSentence, enrichmentAsks } from "@/lib/enrichment";
+import { writtenText } from "@/lib/detonationMarks";
 import { degradedBannerText } from "@/lib/degradedBanner";
 import { validationRowClass, validationRowText } from "@/lib/validationRows";
 import {
@@ -371,6 +373,7 @@ function RunRecord({
     (block?.fallbacks ?? []).map((row) => ({ agent, reason: row.reason })),
   );
   const rests = runSummary.server_rests ?? [];
+  const connectionWaits = runSummary.connection_waits ?? [];
   const operatorChoices = runSummary.operator_choices ?? [];
   const enrichmentAsked = enrichmentAsks(runSummary);
   const configRows = Object.entries(config ?? {});
@@ -436,6 +439,11 @@ function RunRecord({
             {fallbacks.map((row, i) => (
               <li key={`fallback-${i}`} className="text-text-muted">
                 {row.agent} fell back to another model — {row.reason}.
+              </li>
+            ))}
+            {connectionWaits.map((row, i) => (
+              <li key={`wait-${i}`} className="text-status-orange break-words" data-testid="connection-wait">
+                Waited for a lost connection: {writtenText(connectionWaitSentence(row))}.
               </li>
             ))}
             {rests.map((row, i) => (

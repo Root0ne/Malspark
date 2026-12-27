@@ -16,6 +16,7 @@
 import { CornerDownRight } from "lucide-react";
 
 import type { Participant, ParticipantState } from "@/lib/conversation";
+import { writtenText } from "@/lib/detonationMarks";
 import { progressTone } from "@/lib/status";
 import { toneOf, type AgentTone } from "./agentIdentity";
 import Avatar from "./Avatar";
@@ -42,10 +43,11 @@ export function work(
 ): string {
   const said = participant.messages;
   // A ledger that could not be read is not a count of zero.
-  if (unavailable) return `${said} said \u00b7 tool count unavailable`;
+  const waits = participant.state === "waiting" && participant.waitingFor ? " \u00b7 waiting" : "";
+  if (unavailable) return `${said} said \u00b7 tool count unavailable${waits}`;
   const tools = toolCounts[participant.key] ?? 0;
   const floor = partial ? "+" : "";
-  return `${said} said · ${tools}${floor} tool${tools === 1 && !partial ? "" : "s"}`;
+  return `${said} said · ${tools}${floor} tool${tools === 1 && !partial ? "" : "s"}${waits}`;
 }
 
 export default function ParticipantsBar({
@@ -87,6 +89,10 @@ export default function ParticipantsBar({
         const tone = toneOf(tones, participant.key);
         const active = selected.has(participant.key);
         const via = participant.stages.length === 0 ? participant.via : [];
+        const state =
+          participant.state === "waiting" && participant.waitingFor
+            ? `waiting: ${writtenText(participant.waitingFor)}`
+            : STATE_LABEL[participant.state].toLowerCase();
         return (
           <button
             key={participant.key}
@@ -95,8 +101,8 @@ export default function ParticipantsBar({
             aria-pressed={active}
             title={
               via.length > 0
-                ? `${participant.name} — tasked by ${via.join(", ")}`
-                : `${participant.name} — ${STATE_LABEL[participant.state].toLowerCase()}`
+                ? `${participant.name} — tasked by ${via.join(", ")}${participant.waitingFor ? `, ${state}` : ""}`
+                : `${participant.name} — ${state}`
             }
             className={`flex items-center gap-2 rounded-full border py-1 pl-1 pr-3 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${
               active ? "border-accent bg-bg-active" : "border-border-light bg-bg-surface hover:border-border"

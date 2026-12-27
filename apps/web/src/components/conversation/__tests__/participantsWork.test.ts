@@ -11,4 +11,9 @@ describe("participant work line (WB-L7)", () => {
     expect(work(p, { a: 1 }, false)).toBe("2 said · 1 tool");
     expect(work(p, { a: 3 }, true)).toBe("2 said · 3+ tools");
   });
+  it("says that it waits only while a wait is open", () => {
+    const waiting = { ...(p as object), state: "waiting", waitingFor: "the connection is gone" } as never;
+    expect(work(waiting, { a: 1 }, false)).toBe("2 said · 1 tool · waiting");
+    expect(work({ ...(p as object), state: "waiting" } as never, { a: 1 }, false)).toBe("2 said · 1 tool");
+  });
 });
