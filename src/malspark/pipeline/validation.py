@@ -8885,6 +8885,9 @@ ABSENCE_CONTRADICTS_LEDGER_CODE = "report.absence_contradicts_ledger"
 # (``option_number_violations``). The code cannot tell which row is right: each
 # section is asked once, shown both rows, and a row kept stands with the finding.
 OPTION_NUMBERS_DIFFER_CODE = "report.option_numbers_differ"
+# A section that says the records that could show an act were not read for it, and denies the
+# act (``reporting.unread_denials``): the section is asked once for the denial to go.
+DENIAL_WITHOUT_READING_CODE = "section.denial_without_reading"
 
 # The codes a report round's answer is kept with. A broken shape leaves nothing
 # to print; each of these leaves a printable answer with a finding beside it.
@@ -8957,6 +8960,7 @@ KEPT_WITH_A_FINDING: frozenset[str] = frozenset(
         REPEATED_ITEMS_CODE,
         COMMAND_VALUES_CODE,
         OPTION_NUMBERS_DIFFER_CODE,
+        DENIAL_WITHOUT_READING_CODE,
         UNPUBLISHED_RECOMMENDATION_CODE,
         UNPUBLISHED_RECOMMENDATION_TECHNIQUE_CODE,
         PERSISTENCE_NOT_OBSERVED_CODE,
@@ -11688,6 +11692,7 @@ def wrong_entry_citations(
             Violation(
                 code=CITATION_WRONG_ENTRY_CODE,
                 message=_wrong_entry_message(group, values, runs, entries, found),
+                shown=_denied_beside_its_row(values, holders, entries, spans.get(group, [])),
                 path="citation",
                 quoted=tuple(places),
                 labels=tuple(
@@ -11700,6 +11705,37 @@ def wrong_entry_citations(
             )
         )
     return violations
+
+
+def _denied_beside_its_row(
+    values: Sequence[str], holders: Sequence[str], entries: EntryTexts, spans: Sequence[Span]
+) -> str:
+    """What a question of :func:`wrong_entry_citations` adds where an entry holds a value in a
+    row of the sample's process tree and the text denies the act that row shows; else ``""``.
+
+    The row by the platform's own mark on it (``sandbox_report.SAMPLE_TREE_KEY``), the denial
+    by :func:`~malspark.reporting.unread_denials.denied_act_beside`: an id added to such a
+    sentence leaves its denial standing beside the row.
+    """
+    from malspark.reporting.entry_denials import held_rows
+    from malspark.reporting.unread_denials import denied_act_beside
+
+    for value in values:
+        denial = next(
+            (said for text, a, b in spans if (said := denied_act_beside(text, a, b, value))), ""
+        )
+        if not denial:
+            continue
+        for holder in holders:
+            rows = held_rows(entries.entries.get(entries.holder_of.get(holder) or holder), [value])
+            if any(row.in_tree for row in rows):
+                return (
+                    f"{safe_finding_value(entries.named_whole(holder), whole=True)} holds "
+                    f"{safe_finding_value(repr(value))} in a row of the sample's process tree, "
+                    f"and the text denies the act: {safe_finding_value(denial)!r}. Correct the "
+                    "denial to what the row shows, not the citation alone."
+                )
+    return ""
 
 
 def _an_echo_holding_inside(entries: EntryTexts, holder: str, value: str) -> bool:

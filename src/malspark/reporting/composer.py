@@ -66,6 +66,7 @@ from malspark.llm.transient import TimeLost
 from malspark.pipeline.feedback_mode import feeds_back
 from malspark.pipeline.validation import (
     CHANNEL_BINDING_CODE,
+    DENIAL_WITHOUT_READING_CODE,
     KEPT_WITH_A_FINDING,
     MARKED_IN_PLACE,
     NUMERIC_CONFIDENCE_CODE,
@@ -166,6 +167,7 @@ from malspark.reporting.models import (
 )
 from malspark.reporting.round_clock import RoundClock, correction_held, round_clock, within
 from malspark.reporting.stated_host_values import with_held_in
+from malspark.reporting.unread_denials import denial_without_reading_violations
 from malspark.schemas.evidence import read_text
 from malspark.utils.json_cleaner import safe_parse_json
 from malspark.utils.marked_cut import marked_cut
@@ -1110,6 +1112,7 @@ ASKED_ON_A_PARSED_ANSWER: frozenset[str] = frozenset(
         PROSE_SHAPE_CODE,
         CHANNEL_BINDING_CODE,
         VALUE_NOT_CARRIED_CODE,
+        DENIAL_WITHOUT_READING_CODE,
     }
 )
 # The fact a channel section is shown: each recovered network value and the
@@ -1708,6 +1711,7 @@ class ReportComposer:
                             if section == "persistence_detail"
                             else []
                         ),
+                        denial_without_reading_violations,
                         _checks(section),
                     ],
                     _prose(section, title),

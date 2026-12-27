@@ -46,7 +46,7 @@ not prove the test makes the platform raise it. The tests are not listed here:
 one nothing raises and stored runs carry; the comment on that
 name says what reads it.
 
-**142 codes in 12 families:** [agreement](#agreement) 23 · [attck](#attck) 8 · [attribution](#attribution) 1 · [composer](#composer) 4 · [isr](#isr) 17 · [narrative](#narrative) 5 · [question](#question) 9 · [report](#report) 24 · [stix](#stix) 32 · [tool](#tool) 1 · [validation](#validation) 1 · [verdict](#verdict) 17. 15 code positions the register could not resolve are [listed at the end](#unresolved-code-positions).
+**143 codes in 13 families:** [agreement](#agreement) 23 · [attck](#attck) 8 · [attribution](#attribution) 1 · [composer](#composer) 4 · [isr](#isr) 17 · [narrative](#narrative) 5 · [question](#question) 9 · [report](#report) 24 · [section](#section) 1 · [stix](#stix) 32 · [tool](#tool) 1 · [validation](#validation) 1 · [verdict](#verdict) 17. 15 code positions the register could not resolve are [listed at the end](#unresolved-code-positions).
 
 ## agreement
 
@@ -792,6 +792,16 @@ A quoted value that its cited entries hold only inside the echo of their own cal
 - **Raised at** `malspark.pipeline.validation:echoed_argument_citations`
 - **Constant** `malspark.pipeline.validation:VALUE_ONLY_IN_CALL_ARGUMENTS_CODE`
 - **Docs** none
+
+## section
+
+### `section.denial_without_reading`
+
+A section that says the records that could show an act were not read for it, and denies the act (`reporting.unread_denials`): the section is asked once for the denial to go.
+
+- **Raised at** `malspark.reporting.unread_denials:denial_without_reading_violations`
+- **Constant** `malspark.pipeline.validation:DENIAL_WITHOUT_READING_CODE`
+- **Docs** [Validation loops](/docs/architecture/validation-loops/)
 
 ## stix
 
