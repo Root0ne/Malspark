@@ -23,6 +23,7 @@ from malspark.core.lost_connection import (
     PAUSE_JITTER,
     STOPPED,
     ConnectionWait,
+    connection_made,
     lost_connection,
 )
 
@@ -91,6 +92,31 @@ def _status(code: int) -> Exception:
 )
 def test_no_other_failure_is_one(exc: Exception) -> None:
     assert lost_connection(exc) is None
+
+
+@pytest.mark.parametrize(
+    ("exc", "made"),
+    [
+        (_behind(RESET, HOSTED, httpx.ReadError), True),
+        (_behind(None, HOSTED, httpx.WriteError), True),
+        (_behind(TIMED_OUT, HOSTED, httpx.ReadTimeout), True),
+        (_behind(None, HOSTED, httpx.ReadTimeout), True),
+        (_behind(None, HOSTED, httpx.RemoteProtocolError), True),
+        (RESET, True),
+        (_behind(RESET, HOSTED), False),
+        (_behind(REFUSED, HOSTED), False),
+        (_behind(UNRESOLVED, HOSTED), False),
+        (_behind(NO_ROUTE, HOSTED), False),
+        (_behind(None, HOSTED, httpx.ConnectTimeout), False),
+        (_behind(None, HOSTED, httpx.PoolTimeout), False),
+        (_behind(None, HOSTED, httpx.ProxyError), False),
+        (REFUSED, False),
+        (_status(503), False),
+        (ValueError("an answer that does not parse"), False),
+    ],
+)
+def test_a_connection_that_broke_is_told_from_one_never_made(exc: Exception, made: bool) -> None:
+    assert connection_made(exc) is made
 
 
 @pytest.mark.parametrize("cause", [REFUSED, RESET, TIMED_OUT, NO_ROUTE])

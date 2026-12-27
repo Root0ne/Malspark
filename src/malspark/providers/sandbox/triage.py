@@ -98,10 +98,14 @@ import httpx
 
 from malspark.core.logger import logger
 from malspark.core.lost_connection import (
+    ANSWERED,
     BACK,
+    CONNECTED,
     GIVEN_UP,
+    IN_VAIN,
     STOPPED,
     ConnectionWait,
+    connection_made,
     lost_connection,
 )
 from malspark.providers.base import ProviderProbe, SandboxCapabilities, SandboxProvider
@@ -327,7 +331,7 @@ class PollConnection:
         lost = lost_connection(exc)
         if lost is None:
             # Something was reached and failed another way.
-            self.answered()
+            self.answered(CONNECTED)
         if self._budget is None or self._wait is None or lost is None:
             return False
         self._failed += 1
@@ -343,14 +347,14 @@ class PollConnection:
             raise ProviderError(f"{self._what}: the job was cancelled while its status was polled")
         return True
 
-    def answered(self) -> None:
-        """The sandbox answered something: the connection is there."""
+    def answered(self, what: str = ANSWERED) -> None:
+        """The sandbox answered something, or was reached: the connection is there."""
         if self._failed:
             self._give_back()
         self._failed = 0
         if self._budget is not None:
             self._since = self._budget.now()
-            self._budget.note_there(True)
+            self._budget.note(what)
         if self._wait is not None:
             self._wait.over(BACK)
 
@@ -392,9 +396,8 @@ class FetchBudget:
     # The patience with a connection that is gone (``core.lost_connection``), a
     # new one per call, or ``None`` for none.
     connection: Callable[[], ConnectionWait | None] = lambda: None
-    # Told whether the sandbox is there: one that was reached is, one a whole
-    # wait was in vain for is not (``TokenLedger.note_address``).
-    note_there: Callable[[bool], None] = lambda _there: None
+    # Told what a call learned of the sandbox's address (``TokenLedger.note_address``).
+    note: Callable[[str], None] = lambda _what: None
     _waits: list[ConnectionWait] = field(default_factory=list, init=False, repr=False)
 
     def give_back(self, seconds: float) -> None:
@@ -412,7 +415,7 @@ class FetchBudget:
         """``wait``'s next pause; ``None`` once it was in vain, which is noted."""
         pause = wait.pause(lost)
         if wait.used_up:
-            self.note_there(False)
+            self.note(IN_VAIN)
         return pause
 
     def close(self) -> None:
@@ -431,6 +434,13 @@ class FetchBudget:
 
 # The budget of the fetch running in this context; ``None`` outside a job.
 _FETCH_BUDGET: ContextVar[FetchBudget | None] = ContextVar("malspark_fetch_budget", default=None)
+
+
+def _note_of_the_address(what: str) -> None:
+    """Tell the job around this call, where there is one, what it learned of the address."""
+    budget = _FETCH_BUDGET.get()
+    if budget is not None:
+        budget.note(what)
 
 
 @contextmanager
@@ -720,12 +730,14 @@ def _with_fetch_retries(
             else:
                 answer = attempt()
                 if budget is not None:
-                    budget.note_there(True)
+                    budget.note(ANSWERED)
                 if patience is not None:
                     patience.over(BACK)
                 return answer
         except ArtefactAttemptFailed as exc:
             failure = exc
+            if budget is not None:
+                budget.note(ANSWERED)
         except Exception as exc:  # noqa: BLE001 — named by its type, never re-raised raw
             label = f"{step} {type(exc).__name__}" if step else type(exc).__name__
             failure = ArtefactAttemptFailed(label, transient=isinstance(exc, POLL_TRANSPORT_ERRORS))
@@ -1361,7 +1373,10 @@ class TriageSandboxProvider(SandboxProvider):
                 sent=False,
             ) from exc
         except httpx.TransportError as exc:
+            if connection_made(exc):
+                _note_of_the_address(CONNECTED)
             raise _SubmitUnanswered(f"Triage submit failed: {exc}", str(exc)) from exc
+        _note_of_the_address(ANSWERED)
         try:
             self._raise_for_status(
                 response,
@@ -1395,10 +1410,6 @@ class TriageSandboxProvider(SandboxProvider):
         and posting it again could detonate it twice.
         """
         logger.warning("Triage: submit was not answered (%s); reconciling.", lost.what)
-        budget = _FETCH_BUDGET.get()
-        if lost.sent and budget is not None:
-            # A connection was made, so the address is no wrong one.
-            budget.note_there(True)
         self._wait_after(lost)
         try:
             existing = self._find_owned_sample_since(sha256, headers, posted_at)

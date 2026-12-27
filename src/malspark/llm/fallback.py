@@ -43,6 +43,7 @@ from pydantic import ConfigDict, Field, PrivateAttr
 from malspark.core.logger import logger
 from malspark.core.lost_connection import (
     BACK,
+    IN_VAIN,
     STOPPED,
     ConnectionWait,
     lost_connection,
@@ -907,7 +908,7 @@ class _Asking:
         if pause is None:
             if self._line.used_up:
                 for recorder in gone:
-                    note_address(recorder, there=False)
+                    note_address(recorder, IN_VAIN)
             return None
         self._behind_round = {index: exc for index, (_lost, exc) in self._gone.items()}
         order, self._gone = sorted(self._gone), {}

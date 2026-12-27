@@ -876,13 +876,14 @@ class MalsparkApp:
         follows it. No deadline: the job's sandbox time starts once the sample
         is submitted.
         """
+        from malspark.core.lost_connection import ANSWERED
         from malspark.providers.sandbox.triage import fetch_budget
 
         with fetch_budget(bounds := self._fetch_bounds(math.inf)):
             # The call a run without launch arguments has always made, so a
             # provider written before ``options`` existed takes it as it did.
             task = provider.submit(path, options=options) if options else provider.submit(path)
-            bounds.note_there(True)
+            bounds.note(ANSWERED)
             return task
 
     def _poll_status(self, provider: Any, task_id: str, budget: dict[str, Any], bounds: Any) -> Any:
@@ -911,26 +912,26 @@ class MalsparkApp:
             cancelled=lambda: cancellation.is_cancelled,
             track=cancellation.track,
             connection=self._patience_with_the_line,
-            note_there=self._note_the_sandbox,
+            note=self._note_of_the_sandbox,
         )
 
-    def _note_the_sandbox(self, there: bool) -> None:
-        """Keep whether the job's sandbox is waited for (``TokenLedger.note_address``)."""
+    def _note_of_the_sandbox(self, what: str) -> None:
+        """Keep what a call learned of the sandbox's address (``TokenLedger.note_address``)."""
         from malspark.core.token_ledger import SANDBOX_WAITER
 
-        self.container.get_token_ledger().note_address(SANDBOX_WAITER, there=there)
+        self.container.get_token_ledger().note_address(SANDBOX_WAITER, what)
 
     def _patience_with_the_line(self) -> Any:
         """How long a sandbox call waits for a connection that is gone; ``None`` for not at all.
 
-        As for a model, only a sandbox that was reached in the job is waited
-        for, and not again after a whole wait in vain until it answers.
+        Only a sandbox that was reached in the job is waited for, and not again
+        after a whole wait in vain until it answers (``TokenLedger.waited_for``).
         """
         from malspark.core.lost_connection import ConnectionWait
         from malspark.core.token_ledger import SANDBOX_WAITER
 
         ledger = self.container.get_token_ledger()
-        if ledger.connection_wait_s <= 0 or not ledger.answers(SANDBOX_WAITER):
+        if ledger.connection_wait_s <= 0 or not ledger.waited_for(SANDBOX_WAITER):
             return None
         return ConnectionWait(
             ledger.connection_wait_s, told=ledger.told_of_a_wait(agent=SANDBOX_WAITER)
