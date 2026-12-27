@@ -30,7 +30,8 @@ import {
   urlHost,
   type HostRow,
 } from "@/components/analysis/networkView";
-import type { NetworkURL, ObservedIn, StringIOC } from "@/types/malware-report";
+import { orderedRequests, requestMaker } from "@/components/analysis/requestMakers";
+import type { NetworkIOCs, NetworkURL, ObservedIn, StringIOC } from "@/types/malware-report";
 
 type Detail =
   | { kind: "host"; row: HostRow; opener: HTMLElement }
@@ -68,7 +69,7 @@ export default function NetworkContent({ report }: { report: ReportDetailDTO }) 
   const otherSections = evidenceSections.filter((s) => !covering.includes(s));
   const showsStaticIocs = staticIocs.length > 0 && !isCoveredBySection(reportSections, ["iocs"]);
   const hosts = hostRows(net, forms);
-  const urls = net?.urls ?? [];
+  const urls = orderedRequests(net);
   const domains = net?.domains ?? [];
   const tls: { kind: string; value: unknown }[] = [
     ...(net?.ja3_fingerprints ?? []).map((v) => ({ kind: "JA3", value: v as unknown })),
@@ -137,6 +138,7 @@ export default function NetworkContent({ report }: { report: ReportDetailDTO }) 
         <div {...scrollRegion("HTTP requests")} className={`-mx-4 -my-3 overflow-x-auto ${SCROLL_REGION_FOCUS}`}>
           <RequestTable
             urls={urls.slice(0, shownOf("http"))}
+            net={net}
             onOpen={(url, opener) => setDetail({ kind: "request", url, opener })}
           />
           <ShowMoreRows shown={Math.min(shownOf("http"), urls.length)} total={urls.length} onShow={show("http")} step={NETWORK_ROWS_STEP} />
@@ -279,8 +281,8 @@ export default function NetworkContent({ report }: { report: ReportDetailDTO }) 
         onClose={() => setDetail(null)}
         returnFocusTo={detail?.opener ?? null}
       >
-        {detail?.kind === "host" && <HostDetail row={detail.row} />}
-        {detail?.kind === "request" && <RequestDetail url={detail.url} hosts={hosts} />}
+        {detail?.kind === "host" && <HostDetail row={detail.row} net={net} />}
+        {detail?.kind === "request" && <RequestDetail url={detail.url} hosts={hosts} net={net} />}
       </Drawer>
     </div>
   );
@@ -289,9 +291,11 @@ export default function NetworkContent({ report }: { report: ReportDetailDTO }) 
 
 function RequestTable({
   urls,
+  net,
   onOpen,
 }: {
   urls: NetworkURL[];
+  net: NetworkIOCs | null;
   onOpen?: (url: NetworkURL, opener: HTMLElement) => void;
 }) {
   return (
@@ -302,6 +306,7 @@ function RequestTable({
           <Th>Status</Th>
           <Th>URL</Th>
           <Th>User agent</Th>
+          <Th>Made by</Th>
         </tr>
       </thead>
       <tbody className="divide-y divide-border-light">
@@ -327,6 +332,9 @@ function RequestTable({
             <td className="max-w-[14rem] truncate px-4 py-2 align-top text-xs text-text-muted" title={writtenText(u.user_agent) || undefined}>
               {writtenText(u.user_agent) || "-"}
             </td>
+            <td className="max-w-[20rem] px-4 py-2 align-top text-xs text-text-secondary break-words">
+              {writtenText(requestMaker(net, u))}
+            </td>
           </tr>
         ))}
       </tbody>
@@ -334,7 +342,7 @@ function RequestTable({
   );
 }
 
-function HostDetail({ row }: { row: HostRow }) {
+function HostDetail({ row, net }: { row: HostRow; net: NetworkIOCs | null }) {
   const rep = hostReputation(row);
   const source = hostSource(row);
   const facts = row.kind === "domain" ? domainFacts(row.domain) : ipFacts(row.ip);
@@ -398,7 +406,7 @@ function HostDetail({ row }: { row: HostRow }) {
           <p className="text-xs text-text-muted">Not found</p>
         ) : (
           <div {...scrollRegion("Requests to this host")} className={`-mx-4 overflow-x-auto ${SCROLL_REGION_FOCUS}`}>
-            <RequestTable urls={row.requests} />
+            <RequestTable urls={orderedRequests({ ips: net?.ips ?? [], urls: row.requests })} net={net} />
           </div>
         )}
       </div>
@@ -406,7 +414,7 @@ function HostDetail({ row }: { row: HostRow }) {
   );
 }
 
-function RequestDetail({ url, hosts }: { url: NetworkURL; hosts: HostRow[] }) {
+function RequestDetail({ url, hosts, net }: { url: NetworkURL; hosts: HostRow[]; net: NetworkIOCs | null }) {
   const host = urlHost(url.url);
   const known = hosts.find((h) => h.host.trim().toLowerCase() === host);
   return (
@@ -417,6 +425,7 @@ function RequestDetail({ url, hosts }: { url: NetworkURL; hosts: HostRow[] }) {
       <Pair label="Method">{writtenText(url.method) || "Not recorded"}</Pair>
       <Pair label="Response status">{url.status ?? "Not recorded"}</Pair>
       <Pair label="User agent">{writtenText(url.user_agent) || "Not recorded"}</Pair>
+      <Pair label="Made by">{writtenText(requestMaker(net, url))}</Pair>
       {url.source && (
         <Pair label="Seen by">
           {url.source} — {sourceExplanation(url.source)}
