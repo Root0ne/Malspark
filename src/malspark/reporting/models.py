@@ -1876,6 +1876,8 @@ class LimitationInventory(BaseModel):
     # Routines whose code an entry lists, the routines they call that no entry lists,
     # and the first of those on the path from a start the answers state, by rank.
     listed: int = 0
+    # How many of the listed ones no entry keeps the whole code of.
+    listed_in_part: int = Field(default=0, exclude_if=lambda value: not value)
     unread: int = 0
     unread_first: list[int] = Field(default_factory=list)
     not_offered: list[InventoryTool] = Field(default_factory=list)

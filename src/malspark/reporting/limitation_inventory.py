@@ -200,6 +200,9 @@ def build_inventory(report: MalwareReport, entries: Iterable[Any]) -> Limitation
     read = limitation_facts(report, entries, found.answered, bases, found.redone)
     unread = {one_spelling(callee.address, bases) for callee in found.unread}
     listed = {routine.address: list(routine.listed_in) for routine in found.listed}
+    # A question about a routine is not answered by a part of its code.
+    in_part = {routine.address for routine in found.listed if routine.in_part}
+    whole = {address: ids for address, ids in listed.items() if address not in in_part}
     return LimitationInventory(
         entries=len(entries),
         trimmed=_count(evidence.get("trimmed")) or 0,
@@ -216,13 +219,14 @@ def build_inventory(report: MalwareReport, entries: Iterable[Any]) -> Limitation
             for call in read.failed
         ],
         listed=len(listed),
+        listed_in_part=len(in_part),
         unread=len(unread),
         unread_first=_first_on_the_start_path(entries, unread, bases),
         **_reasons(report),
         sandbox_observed=sandbox_recorded(report),
         **_sandbox_index(entries),
         capture=_capture(entries),
-        questions=_questions(read.questions, listed, entries),
+        questions=_questions(read.questions, whole, entries),
         short_analyses=_short_analyses(report),
     )
 
@@ -511,6 +515,7 @@ def _code_row(inv: LimitationInventory) -> list[InventoryRow]:
     listed = (
         f"Code read: {_number(inv.listed)} {_plural(inv.listed, 'routine has', 'routines have')} "
         "listed code"
+        + (f" ({_number(inv.listed_in_part)} of them only in part)" if inv.listed_in_part else "")
     )
     if not inv.unread:
         text = f"{listed}; no routine they call is without one."

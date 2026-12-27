@@ -14,7 +14,10 @@ What is shortened here is the document. In order: elements come off the end of
 its largest lists, largest first; then, if that was not enough, characters come
 off the end of its largest long strings, largest first. Lists before strings
 because a list has natural units and a string does not, and largest first
-because that is where the characters are. No key is ever dropped, so whatever
+because that is where the characters are. A list whose next element alone is
+larger than the room left keeps that element cut the same way, down to its own
+longest values, so one large row does not cost the answer every character it
+could still hold. No key is ever dropped, so whatever
 the answer says about itself — which file it read, how many rows exist, where
 the next page starts — survives however long its list was.
 
@@ -24,10 +27,11 @@ mapping each shortened value's path to what was kept and what was left out, so
 a count can be reconciled without guessing which of the answer's own numbers it
 should be read against and without a tool's own key being overwritten.
 
-**Cost.** Deciding what to drop is arithmetic: one walk measures every element
-and every string, and prefix sums say what a given cut saves. The document is
-serialised once at the start, once at the end, and at most twice more to
-correct an estimate. A document the shortening cannot help — its keys alone
+**Cost.** Deciding what to drop is arithmetic: one walk measures every list
+and every long string whole, and prefix sums, measured only as far as the part
+that is kept, say what a given cut saves. The document is serialised once at
+the start, once at the end, once more to use the room an estimate left over,
+and a few times more at most to correct one. A document the shortening cannot help — its keys alone
 over the limit — is recognised by one subtraction before any of that work, so
 the hopeless case costs a parse rather than minutes of re-serialising.
 
@@ -50,6 +54,8 @@ import math
 import re
 import time
 import unicodedata
+from bisect import bisect_right
+from collections.abc import Callable
 from typing import Any, NamedTuple
 
 from malspark.agents.tool_fence import json_view
@@ -142,67 +148,112 @@ class Shortening(NamedTuple):
     compacted: bool = False
 
 
-# How many leading units of one value are measured one by one. Beyond it a cut
-# is not offered: a list this long against a limit of a few thousand characters
-# keeps a small prefix or nothing, and measuring a hundred and fifty thousand
-# elements individually is the cost this module exists to avoid. Keeping the
-# cap rather than the exact optimum drops a few units more than strictly
-# necessary in the one case where the cap binds, which is a case that was
-# keeping four thousand of them.
-_MEASURED_UNITS = 4096
+# How a document, or any value of it, is written for the model.
+_Write = Callable[[Any], str]
+
+# How many units of a value are measured with one serialisation. What a prefix
+# costs is read block by block, and unit by unit only inside the one block the
+# cut falls in, so neither the length of a value nor that of its kept part
+# bounds what may be kept of it.
+_BLOCK_UNITS = 4096
+
+# A list's next element is kept in part only where at least this much of it
+# would be: under it, dropping the element whole costs less than a row read as
+# a fragment. A list or a string within it is cut by the same rule, down to
+# ``_PART_DEPTH`` containers.
+_MIN_PART_CHARS = 2000
+_PART_DEPTH = 12
+
+# The room a used-up estimate leaves aside when the kept part is grown into
+# what is left: the counts of the map may each be a digit longer.
+_GROWTH_MARGIN = 16
+
+# How often a document still over its limit is cut a little further.
+_CORRECTIONS = 6
 
 
 class _Candidate:
-    """One value that could give, and what each unit of it costs.
+    """One value that could give, and what each prefix of it costs.
 
     ``whole`` is measured for every candidate, because the floor probe needs
-    it and it is one serialisation each. The per-unit breakdown is measured
-    only for a candidate that is actually going to be cut, which is normally
-    one of them: the walk over a document with twenty thousand lists must not
-    pay for twenty thousand breakdowns to discover it can help none of them.
+    it and it is one serialisation each. The prefix sums are measured only for
+    a candidate that is actually going to be cut, and only as far as the cut:
+    the walk over a document with twenty thousand lists must not pay for
+    twenty thousand breakdowns to discover it can help none of them.
     """
 
-    __slots__ = ("holder", "key", "path", "is_list", "value", "whole", "units", "_cumulative")
+    __slots__ = ("holder", "key", "path", "is_list", "value", "whole", "units", "_blocks", "_fine")
 
     def __init__(
         self,
-        holder: dict[str, Any],
-        key: str,
+        holder: Any,
+        key: Any,
         path: str,
         *,
-        is_list: bool,
         value: Any,
         whole: int,
     ) -> None:
         self.holder = holder
         self.key = key
         self.path = path
-        self.is_list = is_list
+        self.is_list = isinstance(value, list)
         self.value = value
         self.whole = whole
         self.units = len(value)
-        self._cumulative: list[int] | None = None
+        # The cost of the first ``n`` blocks, by ``n``, as far as measured.
+        self._blocks: list[int] = [0]
+        # The block measured unit by unit last, and its own prefix sums.
+        self._fine: tuple[int, list[int]] = (-1, [0])
 
-    def cumulative(self, separators: tuple[str, str] | None) -> list[int]:
-        """Serialised cost of each of the first ``_MEASURED_UNITS`` units."""
-        if self._cumulative is None:
-            head = self.value[:_MEASURED_UNITS]
-            if self.is_list:
-                costs = [_cost_of(item, separators) + 1 for item in head]
-            else:
-                costs = _string_unit_costs(head)
-            self._cumulative = _cumulative(costs)
-        return self._cumulative
+    def _cost(self, units: Any, write: _Write) -> int:
+        # Two quotes or brackets are the value's own; an element also has its
+        # separator, one more than there are between the elements.
+        return len(write(units)) - (1 if self.is_list else 2)
 
-    def cut_points(self, separators: tuple[str, str] | None) -> int:
-        """The largest prefix this candidate offers to keep."""
-        return min(self.units, len(self.cumulative(separators)) - 1)
+    def _measure_block(self, write: _Write) -> bool:
+        """Measure one block more; ``False`` where every unit is measured."""
+        start = (len(self._blocks) - 1) * _BLOCK_UNITS
+        if start >= self.units:
+            return False
+        block = self.value[start : start + _BLOCK_UNITS]
+        self._blocks.append(self._blocks[-1] + self._cost(block, write))
+        return True
 
-    def saving_from(self, kept: int, separators: tuple[str, str] | None) -> int:
+    def _units_of(self, block: int, write: _Write) -> list[int]:
+        """The prefix sums of one block, unit by unit."""
+        if self._fine[0] != block:
+            start = block * _BLOCK_UNITS
+            sums = [0]
+            for unit in self.value[start : start + _BLOCK_UNITS]:
+                sums.append(sums[-1] + self._cost([unit] if self.is_list else unit, write))
+            self._fine = (block, sums)
+        return self._fine[1]
+
+    def cost_of(self, kept: int, write: _Write) -> int:
+        """What the first ``kept`` units cost."""
+        block, rest = divmod(kept, _BLOCK_UNITS)
+        while len(self._blocks) <= block and self._measure_block(write):
+            pass
+        cost = self._blocks[block]
+        return cost + self._units_of(block, write)[rest] if rest else cost
+
+    def fits(self, room: int, write: _Write) -> int:
+        """The largest prefix that costs no more than ``room``."""
+        if room <= 0:
+            return 0
+        while self._blocks[-1] <= room and self._measure_block(write):
+            pass
+        if self._blocks[-1] <= room:
+            return self.units
+        block = bisect_right(self._blocks, room) - 1
+        sums = self._units_of(block, write)
+        return block * _BLOCK_UNITS + bisect_right(sums, room - self._blocks[block]) - 1
+
+    def saving_from(self, kept: int, write: _Write) -> int:
         """What keeping ``kept`` units instead of all of them saves."""
         if kept >= self.units:
             return 0
-        return self.whole - self.cumulative(separators)[kept]
+        return self.whole - self.cost_of(kept, write)
 
 
 def _parsed(text: str) -> tuple[Any, bool]:
@@ -267,34 +318,37 @@ def _encodable(compact: str, document: Any) -> str:
     return compact
 
 
-def _cost_of(value: Any, separators: tuple[str, str] | None) -> int:
-    return len(json.dumps(value, ensure_ascii=False, separators=separators))
+def _writer(document: Any) -> tuple[_Write, str]:
+    """``(how every part of ``document`` is written for the model, the whole so written)``.
 
-
-def _cumulative(costs: list[int]) -> list[int]:
-    out = [0]
-    for cost in costs:
-        out.append(out[-1] + cost)
-    return out
-
-
-def _string_unit_costs(value: str) -> list[int]:
-    """The serialised width of each character of ``value``, in order.
-
-    A character is one to six characters of JSON depending on what it is, so a
-    prefix of ``n`` characters is not ``n`` characters of budget. Measured once
-    here; every later question about a cut is a lookup.
+    The way the document as a whole is written, decided once: with everything
+    outside ASCII escaped where it holds a lone surrogate, and through the view
+    a model is shown (``tool_fence.json_view``) where that changes anything, so
+    what a part is measured at is what it will weigh.
     """
-    encoder = json.JSONEncoder(ensure_ascii=False).encode
-    return [len(encoder(char)) - 2 for char in value]
+
+    def plain(value: Any) -> str:
+        return json.dumps(value, ensure_ascii=False, separators=_COMPACT)
+
+    def escaped(value: Any) -> str:
+        return json.dumps(value, ensure_ascii=True, separators=_COMPACT)
+
+    compact = plain(document)
+    encodable = _encodable(compact, document)
+    raw = plain if encodable is compact else escaped
+    whole = json_view(encodable)
+    if whole == encodable:
+        return raw, whole
+    return lambda value: json_view(raw(value)), whole
 
 
-def _walk(document: dict[str, Any], separators: tuple[str, str] | None) -> list[_Candidate]:
+def _walk(document: dict[str, Any], write: _Write, at: str = "") -> list[_Candidate]:
     """Every value that could give, with its whole cost, in one pass.
 
     Depth-first in declaration order, so the result is deterministic. A value
     under ``error`` is skipped whole, and so is anything that is neither a list
-    nor a string long enough to be a payload rather than a label.
+    nor a string long enough to be a payload rather than a label. ``at`` is the
+    path of ``document`` itself, for one that is an element of the answer.
     """
     found: list[_Candidate] = []
 
@@ -303,7 +357,7 @@ def _walk(document: dict[str, Any], separators: tuple[str, str] | None) -> list[
     # iterator over one container's children and the path of that container;
     # a child is visited, after it is judged, before its next sibling, which
     # is the depth-first declaration order a recursion gives.
-    stack: list[tuple[Any, str, dict[str, Any] | None]] = [(iter(document.items()), "", document)]
+    stack: list[tuple[Any, str, dict[str, Any] | None]] = [(iter(document.items()), at, document)]
     while stack:
         children, path, holder = stack[-1]
         step = next(children, None)
@@ -323,9 +377,8 @@ def _walk(document: dict[str, Any], separators: tuple[str, str] | None) -> list[
                         holder,
                         name,
                         here,
-                        is_list=is_list,
                         value=value,
-                        whole=_cost_of(value, separators) - 2,
+                        whole=len(write(value)) - 2,
                     )
                 )
         else:
@@ -642,6 +695,9 @@ def _bookkeeping(rows: list[tuple[_Candidate, int]]) -> dict[str, Any]:
     otherwise answer with ten thousand rows of bookkeeping, which is the
     budget spent on saying what happened to the budget.
     """
+    # A list whose last element was cut and nothing else left out is whole by
+    # its count; the row of that element says what is missing.
+    rows = [(candidate, kept) for candidate, kept in rows if kept < candidate.units]
     ordered = sorted(rows, key=lambda pair: -(pair[0].units - pair[1]))
     out: dict[str, Any] = {}
     for candidate, kept in ordered[:_MAX_BOOKKEEPING_ROWS]:
@@ -656,7 +712,7 @@ def _bookkeeping(rows: list[tuple[_Candidate, int]]) -> dict[str, Any]:
     return out
 
 
-def _room_for_bookkeeping(candidates: list[_Candidate], separators: tuple[str, str] | None) -> int:
+def _room_for_bookkeeping(candidates: list[_Candidate], write: _Write) -> int:
     """What the bookkeeping and the flag are expected to cost, as an estimate.
 
     Priced before anything is decided, so the room they need is room the
@@ -665,35 +721,18 @@ def _room_for_bookkeeping(candidates: list[_Candidate], separators: tuple[str, s
     descendant\'s row is folded into when its ancestor gives everything.
     Normally an over-estimate — every number is at its widest — and sometimes a
     small under-estimate, when a partial cut of an ancestor leaves room for
-    descendants to be recorded as well. Either way the three correction passes
-    below absorb it: this decides how much to cut, and the dump decides whether
+    descendants to be recorded as well. Either way the passes below absorb it: this decides how much to cut, and the dump decides whether
     that was enough.
     """
-    rows = [(candidate, candidate.units) for candidate in _topmost(candidates)]
+    # Kept at one unit short of whole, whose two counts are as wide as any.
+    rows = [(candidate, candidate.units - 1) for candidate in _topmost(candidates)]
     block = _bookkeeping(rows)
     # The map, its key, the quotes and separators around it, and the flag.
-    return _cost_of(block, separators) + len(BOOKKEEPING_KEY) + 8 + len(_TRUNCATED) + 10
+    return len(write(block)) + len(BOOKKEEPING_KEY) + 8 + len(_TRUNCATED) + 10
 
 
-def _keep_for(candidate: _Candidate, must_save: int, separators: tuple[str, str] | None) -> int:
-    """The largest prefix of ``candidate`` that saves at least ``must_save``.
-
-    Arithmetic over the prefix sums measured for this one candidate, so it
-    costs a binary search over a list of integers rather than a serialisation
-    of the whole document per step. Keeping more would not save enough;
-    keeping fewer would throw away units nobody had to lose.
-    """
-    sums = candidate.cumulative(separators)
-    low, high = 0, candidate.cut_points(separators)
-    best = 0
-    while low <= high:
-        middle = (low + high) // 2
-        if candidate.whole - sums[middle] >= must_save:
-            best = middle
-            low = middle + 1
-        else:
-            high = middle - 1
-    return best
+# The most marks one letter is taken to carry when a cut is backed off.
+_MAX_MARKS = 32
 
 
 def _safe_string_cut(value: str, kept: int) -> int:
@@ -702,11 +741,136 @@ def _safe_string_cut(value: str, kept: int) -> int:
     A Python string is code points, so a slice cannot split a surrogate pair.
     What it can split is a combining sequence — a letter and its accent — and
     that is cheap to see: step back while the next character is a combining
-    mark.
+    mark. A run of marks longer than any letter carries is cut where it is.
     """
-    while 0 < kept < len(value) and unicodedata.combining(value[kept]):
-        kept -= 1
-    return kept
+    back = kept
+    while 0 < back < len(value) and unicodedata.combining(value[back]):
+        back -= 1
+        if kept - back > _MAX_MARKS:
+            return kept
+    return back
+
+
+class _OutOfTime(Exception):
+    """The deadline passed while the cuts were being decided."""
+
+
+def _kept_within(candidate: _Candidate, room: int, write: _Write) -> int:
+    """The largest prefix of ``candidate`` that costs at most ``room`` and is a sound cut."""
+    kept = candidate.fits(room, write)
+    return kept if candidate.is_list else _safe_string_cut(candidate.value, kept)
+
+
+def _in_an_emptied(path: str, emptied: set[str]) -> bool:
+    """Whether a list that gave everything held the value at ``path``."""
+    while emptied and path:
+        path = path.rpartition("/")[0]
+        if path in emptied:
+            return True
+    return False
+
+
+def _cut_values(
+    candidates: list[_Candidate], must_save: int, write: _Write, deadline: float, depth: int = 0
+) -> list[tuple[_Candidate, int]]:
+    """Cut ``candidates`` in their holders until ``must_save`` characters are saved.
+
+    Lists before strings, largest first inside each: a list has units the tool
+    chose and a string has only characters, so the one that loses less meaning
+    per character saved goes first. Returns each cut value with what it keeps;
+    a cut inside a list's last element stands before the list's own.
+    """
+    cut: list[tuple[_Candidate, int]] = []
+    emptied: set[str] = set()
+    for candidate in sorted(candidates, key=lambda c: (not c.is_list, -c.whole, c.path)):
+        if must_save <= 0:
+            break
+        if time.monotonic() >= deadline:
+            raise _OutOfTime
+        # Gone with the list that held it: it has nothing left to save.
+        if _in_an_emptied(candidate.path, emptied):
+            continue
+        kept = _kept_within(candidate, candidate.whole - must_save, write)
+        if kept >= candidate.units:
+            continue
+        value = candidate.value[:kept]
+        must_save -= candidate.saving_from(kept, write)
+        if candidate.is_list:
+            part = _part_of(
+                candidate.value[kept],
+                f"{candidate.path}/{kept}",
+                -must_save,
+                write,
+                deadline,
+                depth + 1,
+            )
+            if part is not None:
+                value.append(part[0])
+                for inner, _kept in part[1]:
+                    if inner.path == f"{candidate.path}/{kept}":
+                        # The element itself was cut: the list holds it now.
+                        inner.holder, inner.key = value, kept
+                cut.extend(part[1])
+                kept += 1
+            if not kept:
+                emptied.add(candidate.path)
+        candidate.holder[candidate.key] = value
+        cut.append((candidate, kept))
+    return cut
+
+
+def _part_of(
+    element: Any, path: str, room: int, write: _Write, deadline: float, depth: int
+) -> tuple[Any, list[tuple[_Candidate, int]]] | None:
+    """A list's element cut to ``room`` characters, its rows of the map included.
+
+    ``None`` where it holds nothing that may be cut, or too little of it would
+    be left. An object keeps every key and gives from its lists and long
+    strings as the answer itself does; a string or a list gives from its end.
+    """
+    if room < _MIN_PART_CHARS or depth > _PART_DEPTH:
+        return None
+    holder: list[Any] = [element]
+    size = len(write(element)) + 1
+    if isinstance(element, dict):
+        if _NEVER_TOUCHED in element:
+            return None
+        candidates = _walk(element, write, path)
+    elif isinstance(element, str | list):
+        candidates = [_Candidate(holder, 0, path, value=element, whole=size - 3)]
+    else:
+        return None
+    if not candidates:
+        return None
+    must_save = size + _room_for_bookkeeping(candidates, write) - room
+    if must_save > sum(candidate.whole for candidate in _topmost(candidates)):
+        return None
+    cut = _cut_values(candidates, must_save, write, deadline, depth)
+    # An element emptied of what it held says less than a row left out does.
+    if not any(kept for _candidate, kept in cut):
+        return None
+    return holder[0], cut
+
+
+def _grow(cut: list[tuple[_Candidate, int]], room: int, write: _Write) -> tuple[int, int] | None:
+    """Which of ``cut`` can keep more in ``room`` characters, and how much; ``None`` for none.
+
+    A list whose last element is kept in part has nothing after it to add: the
+    cut inside that element stands before it and is the one that grows. A value
+    kept in part grows before one that gave everything, so no emptied value
+    comes back as a fragment while another can be read further.
+    """
+    paths = {candidate.path for candidate, _kept in cut}
+    for index, (candidate, kept) in sorted(enumerate(cut), key=lambda row: row[1][1] == 0):
+        if candidate.is_list and any(p.startswith(f"{candidate.path}/{kept - 1}/") for p in paths):
+            continue
+        if candidate.is_list and f"{candidate.path}/{kept - 1}" in paths:
+            continue
+        more = _kept_within(candidate, candidate.cost_of(kept, write) + room, write)
+        # Never whole: a value whole again would be a row about nothing.
+        if kept < more < candidate.units:
+            return index, more
+    return None
 
 
 def shorten_json_document(
@@ -750,10 +914,7 @@ def shorten_json_document(
     if not faithful:
         return Shortening(text, False)
     try:
-        compact = json.dumps(document, ensure_ascii=False, separators=_COMPACT)
-        # Written as a model is shown it (``tool_fence.json_view``): a raw
-        # break character inside a value is its escape, the value unchanged.
-        whole = json_view(_encodable(compact, document))
+        write, whole = _writer(document)
     except (ValueError, TypeError, RecursionError):
         return Shortening(text, False)
     if len(whole) <= whole_cap:
@@ -768,83 +929,89 @@ def shorten_json_document(
     if our_key_in(document):
         return Shortening(text, False)
 
-    separators = _COMPACT
-    candidates = _walk(document, separators)
+    candidates = _walk(document, write)
     if not candidates:
         return Shortening(text, False)
     if time.monotonic() >= deadline:
         return Shortening(text, False, True)
 
-    base = len(compact)
-    room = _room_for_bookkeeping(candidates, separators)
+    base = len(whole)
+    room = _room_for_bookkeeping(candidates, write)
     # Everything that could give, given entirely, against what the document
     # would still weigh: one subtraction, before a single unit is measured.
     # This is the shape that used to run to the end of every list. Only the
-    # top-most candidates are summed — a nested list\'s cost is already inside
-    # its ancestor\'s, and counting it twice says the document can shrink
+    # top-most candidates are summed — a nested list's cost is already inside
+    # its ancestor's, and counting it twice says the document can shrink
     # further than it can.
     if base - sum(candidate.whole for candidate in _topmost(candidates)) + room > limit:
         return Shortening(text, False)
 
-    # Lists before strings, largest first inside each: a list has units the
-    # tool chose and a string has only characters, so the one that loses less
-    # meaning per character saved goes first.
-    order = sorted(candidates, key=lambda c: (not c.is_list, -c.whole, c.path))
-    must_save = base + room - limit
-    cut: list[tuple[_Candidate, int]] = []
-    for candidate in order:
-        if must_save <= 0:
-            break
-        if time.monotonic() >= deadline:
-            return Shortening(text, False, True)
-        kept = _keep_for(candidate, must_save, separators)
-        if not candidate.is_list:
-            kept = _safe_string_cut(candidate.value, kept)
-        if kept >= candidate.units:
-            continue
-        candidate.holder[candidate.key] = candidate.value[:kept]
-        must_save -= candidate.saving_from(kept, separators)
-        cut.append((candidate, kept))
-
-    # A candidate an ancestor\'s cut removed is not something this answer can
-    # be asked about, so it is not something the answer claims to have.
-    cut = [
-        (candidate, kept)
-        for candidate, kept in cut
-        if _still_there(document, candidate.path) is not None
-    ]
-    if not cut:
+    ours = _our_key(document)
+    try:
+        cut = _cut_values(candidates, base + room - limit, write, deadline)
+        result = _written_within(document, ours, cut, limit, write, deadline)
+    except _OutOfTime:
+        return Shortening(text, False, True)
+    if result is None:
         return Shortening(text, False)
 
-    ours = _our_key(document)
-    document[ours] = _bookkeeping(cut)
-    if document.get(_TRUNCATED) is not True:
-        document[_TRUNCATED] = True
+    # The room the map was given is an estimate, and what it did not use is
+    # the answer's: the last cut gives that much less, where it still fits.
+    grown = _grow(cut, limit - len(result) - _GROWTH_MARGIN, write)
+    if grown is not None and time.monotonic() < deadline:
+        index, more = grown
+        candidate = cut[index][0]
+        candidate.holder[candidate.key] = candidate.value[:more]
+        cut[index] = (candidate, more)
+        document[ours] = _bookkeeping(cut)
+        longer = write(document)
+        if len(longer) <= limit:
+            result = longer
+    return Shortening(result, True)
 
-    # One dump, then at most two corrections: ``room`` is an upper bound and
-    # the per-unit costs are exact, so the result is normally inside the limit
-    # on the first try and never far outside it.
-    for _ in range(3):
-        result = json_view(json.dumps(document, ensure_ascii=False, separators=separators))
+
+def _written_within(
+    document: dict[str, Any],
+    ours: str,
+    cut: list[tuple[_Candidate, int]],
+    limit: int,
+    write: _Write,
+    deadline: float,
+) -> str | None:
+    """``document`` written with its map, cut a little further while it is over ``limit``.
+
+    ``cut`` is changed in place to what the document then keeps. ``None`` where
+    nothing was cut, or where it does not fit. The estimate is normally inside
+    the limit on the first try and never far outside it.
+    """
+    for _ in range(_CORRECTIONS + 1):
+        # A value an ancestor's cut removed is not something this answer can
+        # be asked about, so it is not something the answer claims to have.
+        cut[:] = [
+            (candidate, kept)
+            for candidate, kept in cut
+            if _still_there(document, candidate.path) is not None
+        ]
+        if not cut:
+            return None
+        document[ours] = _bookkeeping(cut)
+        if document.get(_TRUNCATED) is not True:
+            document[_TRUNCATED] = True
+        result = write(document)
         if len(result) <= limit:
-            return Shortening(result, True)
+            return result
         if time.monotonic() >= deadline:
-            return Shortening(text, False, True)
+            raise _OutOfTime
         over = len(result) - limit
-        shaved = False
         for index, (candidate, kept) in enumerate(cut):
             if kept == 0:
                 continue
-            fewer = _keep_for(candidate, candidate.saving_from(kept, separators) + over, separators)
-            if not candidate.is_list:
-                fewer = _safe_string_cut(candidate.value, fewer)
+            fewer = _kept_within(candidate, candidate.cost_of(kept, write) - over, write)
             if fewer >= kept:
                 fewer = max(0, kept - max(1, math.ceil(kept / 8)))
             candidate.holder[candidate.key] = candidate.value[:fewer]
             cut[index] = (candidate, fewer)
-            shaved = True
             break
-        if not shaved:
-            return Shortening(text, False)
-        document[ours] = _bookkeeping(cut)
-    return Shortening(text, False)
+        else:
+            return None
+    return None

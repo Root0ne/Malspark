@@ -2514,7 +2514,8 @@ def _branch_sense_passages(
         cut = f" [shown in part: {len(shown)} of {len(code)} characters]" if shown != code else ""
         text = (
             f"{spelled(routine.address, bases)}: "
-            f"{', '.join(sorted(_ids(routine.listed_in)))} list its code: "
+            f"{', '.join(sorted(_ids(routine.listed_in)))} list "
+            f"{f'only part of its code ({routine.in_part})' if routine.in_part else 'its code'}: "
             f"{quoted_value(shown)}{cut}"
         )
         if used + len(text) > _LISTINGS_PER_QUESTION:
@@ -3634,9 +3635,11 @@ def _name_passages(
 _LISTED_AS = "decompiled or disassembled"
 
 
-def listed_routine_clause(routine: str, ids: str, verb: str) -> str:
-    """The clause a section 5 sentence qualified on a listed routine gains, in its words."""
-    return f"{ids} {verb} the code of the routine at {routine} ({_LISTED_AS})"
+def listed_routine_clause(routine: str, ids: str, verb: str, in_part: str = "") -> str:
+    """The clause a section 5 sentence qualified on a listed routine gains, in its words:
+    ``in_part`` is how much of its code is kept, where no entry keeps it whole."""
+    some = f"only part of the code ({in_part})" if in_part else "the code"
+    return f"{ids} {verb} {some} of the routine at {routine} ({_LISTED_AS})"
 
 
 def unread_callee_clause(routine: str, callers: str, plural: str) -> str:
@@ -3737,12 +3740,21 @@ def _ledger_passages(
             Passage(
                 id=f"listed.{listed_facts}",
                 label="routine whose code an entry lists",
-                text=f"{spelled(listed.address, bases)}: {ids} {verb} its code ({_LISTED_AS})",
+                text=(
+                    f"{spelled(listed.address, bases)}: {ids} {verb} "
+                    + (
+                        f"only part of its code ({listed.in_part}; {_LISTED_AS})"
+                        if listed.in_part
+                        else f"its code ({_LISTED_AS})"
+                    )
+                ),
                 kind=FACT,
                 cites=cites,
                 addresses=_spelled_both([listed.address], bases),
                 on_absence=True,
-                qualifier=listed_routine_clause(_offsets([listed.address], bases), ids, verb),
+                qualifier=listed_routine_clause(
+                    _offsets([listed.address], bases), ids, verb, listed.in_part
+                ),
                 lists_code=True,
             )
         )

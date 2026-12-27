@@ -1187,12 +1187,12 @@ _OWN_STEPS: Any = object()
 
 
 class OfferReadAgainFirst(Exception):  # noqa: N818 — a signal, not a failure
-    """Raised by the refresher before the request that would carry a loop's first clear.
+    """Raised by the refresher before the request that shows a loop's first cut or cleared answer.
 
     The loop's graph knows nothing of ``read_evidence`` until then; the loop
     catches this, builds its graph again with the tool, and sends the turn
-    again, so the request that carries the first clear offers the tool that
-    reads a cleared answer.
+    again, so the request that carries the first clear, or the first answer
+    shortened to fit whose whole copy is kept, offers the tool that reads it.
     """
 
 
@@ -1213,6 +1213,21 @@ def _stored_answer_of(recorder: Any) -> Callable[[str], str | None]:
         return None
 
     return stored
+
+
+def keeps_a_cut_answer(recorder: Any) -> bool:
+    """Whether this loop was handed an answer cut to fit whose whole copy the job's store holds.
+
+    The copy is what ``read_evidence`` pages through; an answer cut where
+    nothing kept the rest has nothing more to read.
+    """
+    from malspark.schemas.evidence_spill import ANSWER
+
+    return any(
+        ref.get("part") == ANSWER and ref.get("key")
+        for entry in getattr(recorder, "entries", None) or ()
+        for ref in getattr(entry, "spilled", None) or ()
+    )
 
 
 def _stored_copy_of(recorder: Any) -> Callable[[str], Any]:
@@ -7217,6 +7232,13 @@ class BaseAnalyst(BudgetMeter, ABC):
             if clearing is not None:
                 # Each answer is measured, and a cleared one named, without the
                 # catalogue note it carries; every note goes back after it.
+                if (
+                    clearing.enabled
+                    and offered is not None
+                    and not offered()
+                    and keeps_a_cut_answer(recorder)
+                ):
+                    raise OfferReadAgainFirst()
                 bare, noted_chars = without_tool_answer_notes(sent)
                 sent, cleared_chars = self._cleared_request(
                     clearing, bare, on_clear, offered, noted_chars=noted_chars
@@ -7603,8 +7625,9 @@ class BaseAnalyst(BudgetMeter, ABC):
         turn_holds: dict[int, int | None] = {}
         # Old tool answers cleared to references (``tool_answer_clearing``),
         # and the tool that reads one again. Until the request that carries
-        # the loop's first clear, the tool is nowhere: not in the graph, the
-        # request or any list a model reads. Before that request the graph is
+        # the loop's first clear, or its first answer cut to fit whose whole
+        # copy is kept, the tool is nowhere: not in the graph, the request or
+        # any list a model reads. Before that request the graph is
         # built again with it (``_offer_read_again``), from public calls only.
         self._offered_after_clear = []
         clearing: ToolAnswerClearing | None = self._tool_answer_clearing()
@@ -8061,9 +8084,10 @@ class BaseAnalyst(BudgetMeter, ABC):
                             exc.__cause__, OfferReadAgainFirst
                         ):
                             # The request about to be sent carries the loop's
-                            # first clear: the graph is built again with the
-                            # tool that reads a cleared answer, and the turn
-                            # is sent again; without it no clear is made.
+                            # first clear or its first cut answer: the graph
+                            # is built again with the tool that reads either,
+                            # and the turn is sent again; without it no clear
+                            # is made.
                             _offer_read_again()
                             resend = True
                         elif (refusal := refused_repeat(exc)) is not None:

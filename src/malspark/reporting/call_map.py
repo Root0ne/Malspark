@@ -40,10 +40,9 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
-from malspark.agents.function_callees import call_edges
+from malspark.agents.function_callees import call_edges, kept_listing
 from malspark.agents.function_map import build_function_map, one_spelling, same_function
-from malspark.core.undeclared_tools import function_address
-from malspark.pipeline.validation import _one_function, generic_function_name
+from malspark.pipeline.validation import generic_function_name
 from malspark.schemas import entry_reading as reading
 from malspark.schemas.evidence import repeat_holders
 
@@ -86,9 +85,8 @@ _NOT_IN_TEXT = "not in the ledger's text"
 _NOT_RECORDED = "extent not recorded"
 _KEPT_EMPTY = "kept at 0 characters"
 _FAILED = "the answer also reads as a failure"
-# The entries a listing may be cut in, and those that keep no text of it, each
-# with its note and whether a model read the answer before it was left out.
-_CUT = frozenset({reading.SHORTENED, reading.CUT_AS_TEXT})
+# The entries that keep no text of a listing, each with its note and whether a
+# model read the answer before it was left out.
 _LEFT_OUT = {
     reading.NOT_SHOWN: (f"{_NOT_IN_TEXT}: the conversation had no room for it", False),
     reading.BLANKED_UNREAD: (
@@ -126,15 +124,11 @@ def _kept(
 ) -> tuple[bool, str | None]:
     """Whether a model was shown some of one function's listing in ``read``, and its note.
 
-    The note is ``None`` for a listing the entry keeps whole. The function is
-    the member whose key writes its address or one of its names. In a cut
-    entry whose members are each keyed by an address, a function no member can
-    be was shown to no model (with no image base read, a member the
-    platform's one-function test joins to it may be it: its extent is not
-    recorded); an entry with no such container keeps the listing
-    as it keeps its text, in part by the entry's own count where the listing
-    is ``alone`` in it (the only function the entry lists). Every note names
-    the store's copy where the reading says one is held.
+    The note is ``None`` for a listing the entry keeps whole. What an entry
+    that keeps text keeps of the function is ``function_callees.kept_listing``;
+    a function a cut answer does not hold was shown to no model. ``alone`` says
+    the function is the only one the entry lists. Every note names the store's
+    copy where the reading says one is held.
     """
     note: str | None
     states = set(read.states)
@@ -146,7 +140,7 @@ def _kept(
     elif reading.FAILED in states:
         shown, note = True, _FAILED
     else:
-        shown, note = _member_note(read, states, address, names, bases, alone)
+        shown, note = _member_note(read, address, names, bases, alone)
     if note is None:
         return shown, None
     stored = _stored(read)
@@ -155,36 +149,13 @@ def _kept(
 
 def _member_note(
     read: reading.EntryReading,
-    states: set[str],
     address: int | None,
     names: list[str],
     bases: tuple[int, ...],
     alone: bool,
 ) -> tuple[bool, str | None]:
-    """``_kept`` of an entry that keeps text: by the function's member, else by the entry."""
-    member = next(
-        (
-            held
-            for held in read.members
-            if held.key in names or same_function(function_address(held.key), address, bases)
-        ),
-        None,
-    )
-    if member is None:
-        if not states & _CUT:
-            return True, None
-        keyed = [function_address(held.key) for held in read.members]
-        known = [key for key in keyed if key is not None]
-        if keyed and len(known) == len(keyed):
-            if address is not None and not bases and any(_one_function(k, address) for k in known):
-                # With no image base read, a member may be this function by its other address.
-                return True, _NOT_RECORDED
-            # The answer's members are its functions, and this one is none of them.
-            return False, _NOT_IN_TEXT
-        if alone and reading.CUT_AS_TEXT in states and read.text_extent is not None:
-            kept, total = read.text_extent
-            return True, f"in part: {kept:,} of {total:,} {reading.CHARACTERS}"
-        return True, _NOT_RECORDED
+    """``_kept`` of an entry that keeps text, in the words of ``kept_listing``'s states."""
+    member = kept_listing(read, address, names, bases, alone=alone)
     if member.state == reading.MEMBER_WHOLE:
         return True, None
     if member.state == reading.MEMBER_UNMEASURED:
