@@ -23,13 +23,11 @@ one of these holds:
   A name, a folder or a file name counts only where both its ends are a value
   delimiter (:func:`delimited_in`): never a word of running text, never a
   URL's path; a path component and a stream after its file's name count.
-* **A value, not a piece of a command.** A text that runs over several
-  arguments of a recorded command line (``a.exe /y``) is no value of its kind,
-  unless an entry of the run holds it whole beside its command lines
-  (:func:`with_held_in`). A registry key or value written the way ``reg`` takes
-  it (``<key> /v <name>``) is brought to the key or the value the record of
-  that write names, and one no record settles is not exported
-  (:func:`command_piece`).
+* **A registry key or value, not a piece of a command.** One written the way
+  ``reg`` takes it (``<key> /v <name>``) is brought to the key or the value the
+  record of that write names, and one no record settles is not exported
+  (:func:`command_piece`), unless a cited entry lists that very text as a key
+  or value of its own (:func:`with_held_in`).
 * **Not a template.** A value holding a format placeholder (``%x``, ``%s``,
   ``{0}``) is a pattern the code fills in, which no log records whole.
 * **Not every host's.** Not a path made only of drives, names Windows gives
@@ -55,16 +53,15 @@ Bounds: at most :data:`MAX_STATED_ROWS` rows of a report are read, at most
 :data:`MAX_CITED` cited entries of a row, and a value longer than
 :data:`MAX_VALUE_CHARS` is refused unread. The checks are linear in the value;
 the whole-value check reads only the cited entries the run's text index says
-may hold the value, each once, and, for a text the command lines hold over
-several arguments, the run's other entries the index says may hold it; a URL is
-looked for at most ``_URL_LOOKBACK`` characters before an occurrence.
+may hold the value, each once; a URL is looked for at most ``_URL_LOOKBACK``
+characters before an occurrence.
 """
 
 from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any, NamedTuple
@@ -894,9 +891,8 @@ def read_stated(item: Any, report: Any = None, *, beyond_rows: bool = False) -> 
 
 def _piece_of(item: Any, report: Any) -> CommandPiece | None:
     """The piece of a registry command a row's value is, as the row records it settled, else
-    as ``report`` tells (:func:`command_piece`). A piece of any other command is the check's
-    alone to tell, which reads the run's entries: such a row is held nowhere
-    (:func:`with_held_in`), and one stored before the check told it stays as it is."""
+    as ``report`` tells (:func:`command_piece`). A row whose own text a cited entry lists as
+    a key or value records that text (:func:`with_held_in`)."""
     settled = str(getattr(item, "recorded_as", None) or "")
     if settled:
         return CommandPiece(settled)
@@ -1686,11 +1682,10 @@ def command_line_arguments(text: str) -> tuple[tuple[str, ...], ...]:
 
 
 class RecordedLine(NamedTuple):
-    """A process's recorded command line, with the process's name and what its row states of
-    the sample's process tree (``sandbox_report.SAMPLE_TREE_KEY``), ``None`` where nothing."""
+    """A process's recorded command line, with what its row states of the sample's process tree
+    (``sandbox_report.SAMPLE_TREE_KEY``), ``None`` where nothing."""
 
     line: str
-    image: str
     in_tree: bool | None = None
 
 
@@ -1711,13 +1706,14 @@ def recorded_command_lines(text: str) -> tuple[RecordedLine, ...]:
     a command line: a launch argument the document records beside the rows, a
     signature's text, a strings entry.
     """
-    from malspark.schemas.sandbox_document import PROCESS_NAME_KEYS
-    from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY
+    from malspark.reporting.ledger_projection import _stated_in_tree
+    from malspark.schemas.sandbox_document import PROCESS_COMMAND_LINE_PATHS
 
     try:
         document = json.loads(text)
     except (TypeError, ValueError, RecursionError):
         return ()
+    paths = [tuple(step.lower() for step in path) for path in PROCESS_COMMAND_LINE_PATHS]
     out: list[RecordedLine] = []
     stack: list[Any] = [document]
     while stack:
@@ -1729,11 +1725,8 @@ def recorded_command_lines(text: str) -> tuple[RecordedLine, ...]:
             continue
         folded = {str(key).lower(): held for key, held in node.items()}
         if _is_process_row(folded):
-            names = (folded.get(key) for key in PROCESS_NAME_KEYS)
-            image = next((name.lower() for name in names if isinstance(name, str) and name), "")
-            stated = folded.get(SAMPLE_TREE_KEY)
-            in_tree = stated if isinstance(stated, bool) else None
-            for path in _command_line_paths():
+            in_tree = _stated_in_tree(folded)
+            for path in paths:
                 held: Any = folded
                 for step in path:
                     held = (
@@ -1742,7 +1735,7 @@ def recorded_command_lines(text: str) -> tuple[RecordedLine, ...]:
                         else None
                     )
                 if isinstance(held, str) and held.strip():
-                    out.append(RecordedLine(held.lower(), image, in_tree))
+                    out.append(RecordedLine(held.lower(), in_tree))
         stack.extend(reversed(list(node.values())))
     return tuple(out)
 
@@ -1756,44 +1749,25 @@ def _is_process_row(folded: Mapping[str, Any]) -> bool:
     )
 
 
-def _command_line_paths() -> list[tuple[str, ...]]:
-    """The fields a process row states its command line under, in lower case."""
-    from malspark.schemas.sandbox_document import PROCESS_COMMAND_LINE_PATHS
-
-    return [tuple(step.lower() for step in path) for path in PROCESS_COMMAND_LINE_PATHS]
-
-
-# The field the platform's sandbox document lists the commands of a run under.
-_COMMANDS_FIELD = "executed_commands"
-
-
-def _strings_beside_command_lines(text: str) -> Iterator[str]:
-    """Each string and field name of a JSON document but the command lines of its process rows
-    (:func:`recorded_command_lines`) and the document's list of them; a text that is no JSON
-    document as one string."""
+def _strings_beside_commands(text: str) -> Iterator[str]:
+    """Each string and field name of a JSON document, lower case, but those of its process rows
+    (:func:`recorded_command_lines`) and of its list of the commands run; none for a text that
+    is no JSON document."""
     try:
-        document = json.loads(text)
+        stack: list[Any] = [json.loads(text)]
     except (TypeError, ValueError, RecursionError):
-        yield text
         return
-    # Each node, with the field paths below it that hold its process row's command line.
-    stack: list[tuple[Any, list[tuple[str, ...]]]] = [(document, [])]
     while stack:
-        node, lines = stack.pop()
+        node = stack.pop()
         if isinstance(node, str):
-            yield node
+            yield node.strip().lower()
         elif isinstance(node, list):
-            stack.extend((item, []) for item in node)
+            stack.extend(node)
         elif isinstance(node, dict):
-            if _is_process_row({str(key).lower(): None for key in node}):
-                lines = [*lines, *_command_line_paths()]
-            for key, held in node.items():
-                if str(key).lower() == _COMMANDS_FIELD:
-                    continue
-                yield str(key)
-                below = [path[1:] for path in lines if path[0] == str(key).lower()]
-                if not (isinstance(held, str) and () in below):
-                    stack.append((held, [path for path in below if path]))
+            fields = [(str(key).strip().lower(), held) for key, held in node.items()]
+            if not _is_process_row(dict(fields)):
+                yield from (key for key, _held in fields)
+                stack.extend(held for key, held in fields if key != "executed_commands")
 
 
 def _arguments(line: str) -> tuple[str, ...]:
@@ -1856,36 +1830,36 @@ _SHELL_RE = re.compile(
 )
 
 
-def _shell_text(line: str) -> tuple[str, str]:
-    """A line up to what its ``cmd /c`` (or ``/k``) is given to run, and that text; two empty
-    ones for a line that starts no shell.
+def _shell_text(line: str) -> str:
+    """What a line's ``cmd /c`` (or ``/k``) is given to run, or ``""`` for a line that starts
+    no shell.
 
     The text's outer quotes are the shell's own and are taken off, the first
     and the last, as the shell takes them.
     """
     found = _SHELL_RE.match(line)
     if found is None:
-        return "", ""
+        return ""
     program = re.split(r"[\\/]", found.group(1) or found.group(2) or "")[-1].lower()
     if program not in ("cmd", "cmd.exe", "%comspec%"):
-        return "", ""
+        return ""
     at = found.end()
     while at < len(line):
         if line[at].isspace():
             at += 1
         elif line[at] != "/":
-            return "", ""
+            return ""
         elif line[at + 1 : at + 2].lower() in ("c", "k"):
             text = line[at + 2 :].strip()
             last = text.rfind('"')
             if text[:1] == '"' and last > 0:
                 text = text[1:last] + text[last + 1 :]
-            return line[: at + 2], text
+            return text
         else:
             at += 1
             while at < len(line) and not line[at].isspace() and line[at] != "/":
                 at += 1
-    return "", ""
+    return ""
 
 
 def _shell_commands(text: str) -> list[str]:
@@ -1936,62 +1910,38 @@ def _shell_commands(text: str) -> list[str]:
     return [command for command in (part.strip().lstrip("@") for part in out) if command]
 
 
-@dataclass(frozen=True)
-class CommandLine:
-    """One recorded command line as a stated value is read against it."""
+def recorded_writes(line: str) -> tuple[tuple[str, str, str], ...]:
+    """The registry writes a process's command line records (``dedupe.registry_command_write``),
+    read through the shells it starts.
 
-    # The arguments of the line, a shell's text in it read as its own words, and
-    # of each command of that text, each split as Windows splits a command line.
-    arguments: tuple[tuple[str, ...], ...] = ()
-    # The registry writes it records (``dedupe.registry_command_write``).
-    writes: tuple[tuple[str, str, str], ...] = ()
-
-
-def read_command_line(line: str) -> CommandLine:
-    """A process's command line, read through the shells it starts.
-
-    A registry write inside a shell whose key or name holds a ``%name%`` is not
-    read: the shell writes another text in its place. The process the shell
-    starts has a command line of its own, which holds that text.
+    A write inside a shell whose key or name holds a ``%name%`` is not read: the
+    shell writes another text in its place. The process the shell starts has a
+    command line of its own, which holds that text.
 
     Nothing of a line is kept here: a reader of many lines reads each once and
     keeps what it asked of it.
     """
-    arguments: list[tuple[str, ...]] = []
-    writes: list[tuple[str, str, str]] = []
-    for depth, command, before, text in _commands_of(line):
-        words = (*_arguments(before), *_arguments(text)) if text else _arguments(command)
-        arguments.append(words)
-        if text:
-            # The text as it stands too, before the shell ends a command in it.
-            arguments.append(_arguments(text))
-        else:
-            writes.extend(_write_of(words, depth))
-    return CommandLine(tuple(dict.fromkeys(arguments)), tuple(dict.fromkeys(writes)))
-
-
-def recorded_writes(line: str) -> tuple[tuple[str, str, str], ...]:
-    """The registry writes of :func:`read_command_line`, read without the line's other commands."""
     if "add" not in line.lower().replace("^", "").replace('"', ""):
         return ()
     writes: list[tuple[str, str, str]] = []
-    for depth, command, _before, text in _commands_of(line):
-        if not text and "add" in command.lower().replace('"', ""):
+    for depth, command in _commands_of(line):
+        if "add" in command.lower().replace('"', ""):
             writes.extend(_write_of(_arguments(command), depth))
     return tuple(dict.fromkeys(writes))
 
 
-def _commands_of(line: str) -> Iterator[tuple[int, str, str, str]]:
-    """Each command of a line, the ones the shells it starts are given among them: how many
-    shells it is in, its text and, for one that starts a shell, :func:`_shell_text`'s two."""
+def _commands_of(line: str) -> Iterator[tuple[int, str]]:
+    """Each command of a line but the shells it starts, which are read through: how many shells
+    it is in, and its text."""
     texts = [line] if len(line) <= MAX_COMMAND_LINE else []
     for depth in range(_MAX_SHELLS + 1):
         inside: list[str] = []
         for command in texts:
-            before, text = _shell_text(command)
-            yield depth, command, before, text
+            text = _shell_text(command)
             if text:
                 inside.extend(_shell_commands(text))
+            else:
+                yield depth, command
         texts = inside
 
 
@@ -2012,15 +1962,6 @@ class CommandPiece:
     settles it is, or ``""``."""
 
     recorded_as: str = ""
-
-
-# How an argument opens that is no part of the value before it: a mark of the
-# shell, an option, a path from its root, or a variable.
-_SHELL_MARK_RE = re.compile(r"[0-9]?[<>]|[|&]")
-_OPTION_RE = re.compile(r"[/-][a-z?]", re.IGNORECASE)
-_ROOT_RE = re.compile(r"[a-z]:[\\/]|\\\\|%", re.IGNORECASE)
-# How the file name of a program ends.
-_PROGRAM_RE = re.compile(r"\.(?:exe|com|bat|cmd|scr|pif)\Z", re.IGNORECASE)
 
 
 class _Write(NamedTuple):
@@ -2175,121 +2116,9 @@ def _report_lines(report: Any) -> list[RecordedLine]:
     while stack:
         node = stack.pop()
         if node.command_line.strip():
-            out[RecordedLine(node.command_line, node.name, node.sample_process_tree)] = None
+            out[RecordedLine(node.command_line, node.sample_process_tree)] = None
         stack.extend(node.children)
     return list(out)
-
-
-class _OverArguments:
-    """Whether the recorded command lines hold a stated text as several of their arguments and
-    none as one value: each line is read once, for every text asked.
-
-    One of the arguments is an option, a path from its root or a mark of the
-    shell, or the first of them is the command itself (``copy a.exe b.exe``). A
-    line holds a text as one value where it is one argument, stands between
-    single quotes, is the name of the process the line started, or is a command
-    that is a program's path and nothing else: a path with a space in it,
-    written without quotes, is no piece.
-    """
-
-    def __init__(self, stated: str) -> None:
-        words = _arguments(stated)
-        self.said = " ".join(words).lower()
-        self.words = [word.lower() for word in words]
-        self.piece = "\0".join(self.words)
-        self.opens = any(
-            _SHELL_MARK_RE.match(word) or _OPTION_RE.match(word) or (at and _ROOT_RE.match(word))
-            for at, word in enumerate(words)
-        )
-        self.command = bool(words) and not re.search(r"[\\/]", words[0])
-        # A path whose folders hold spaces: no word before its last ends a
-        # program's name, and none after its first opens a path of its own.
-        self.program = (
-            bool(words)
-            and _ROOT_RE.match(words[0]) is not None
-            and _PROGRAM_RE.search(words[-1]) is not None
-            and not any(_PROGRAM_RE.search(word) for word in words[:-1])
-            and not any(_ROOT_RE.match(word) for word in words[1:])
-        )
-        self.may_be_one = len(words) > 1 or _SHELL_MARK_RE.match(stated) is not None
-        self.whole = self.found = False
-
-    def asks(self, line: str) -> bool:
-        """Whether ``line``, lower case, can still tell of the text."""
-        return not self.whole and all(word in line for word in self.words)
-
-    def read(self, line: str, image: str, arguments: Iterable[Sequence[str]]) -> None:
-        """What one line of the process ``image``, both lower case, holds of the text."""
-        name = re.split(r"[\\/]", image)[-1]
-        if (
-            self.said in (image, name)
-            or (line.startswith(self.said) and re.split(r"[\\/]", self.said)[-1] == name)
-            or f"'{self.said}'" in line
-        ):
-            self.whole = True
-            return
-        for held in arguments:
-            joined = "\0".join(held)
-            if self.said in held or (self.program and joined == self.piece):
-                self.whole = True
-                return
-            if self.opens:
-                self.found = self.found or self.piece in joined
-            elif self.command:
-                self.found = (
-                    self.found or joined == self.piece or joined.startswith(self.piece + "\0")
-                )
-
-
-def _pieces_of_commands(
-    asked: Mapping[int, tuple[str, Sequence[str]]],
-    lines_in: Callable[[str], Iterable[RecordedLine]],
-    report: Any,
-) -> set[int]:
-    """The rows of ``asked`` whose text a command line holds over several arguments and none as
-    one value (:class:`_OverArguments`): each its text and the entries holding it, whose lines
-    (``lines_in``) are read beside the report's."""
-    texts = {index: _OverArguments(stated) for index, (stated, _held) in asked.items()}
-    texts = {index: text for index, text in texts.items() if text.may_be_one}
-    readers: dict[tuple[str, str], set[int]] = {}
-    for row in _report_lines(report) if texts else ():
-        readers.setdefault((row.line.lower(), row.image.lower()), set()).update(texts)
-    of_entry: dict[str, set[int]] = {}
-    for index in texts:
-        for ref in asked[index][1]:
-            of_entry.setdefault(ref, set()).add(index)
-    for ref, rows in of_entry.items():
-        for row in lines_in(ref):
-            readers.setdefault((row.line, row.image), set()).update(rows)
-    for (line, image), rows in readers.items():
-        asking = [texts[index] for index in rows if texts[index].asks(line)]
-        arguments = read_command_line(line).arguments if asking else ()
-        for text in asking:
-            text.read(line, image, arguments)
-    return {index for index, text in texts.items() if text.found and not text.whole}
-
-
-def _held_beside_command_lines(
-    entries: Any, kind: HostKind, stated: str, held: Iterable[str]
-) -> bool:
-    """Whether an entry of the run holds ``stated`` as a value of its own outside the command
-    lines of its process rows (:func:`_strings_beside_command_lines`): a whole string of its
-    document (a file list, a mutex list, a strings entry), or delimited in one as the scan
-    reads its kind, a path and a registry key by their separators too. The entries in
-    ``held`` are read first, then any other the text index says may hold it; never the echo
-    of an entry's own call."""
-    lowered = stated.lower()
-    read = _Spellings(lowered, *_named_parts(kind, lowered), kind, False)
-    forms = [*read.forms, *read.names, *read.stream]
-    others = {ref for form in forms for ref in entries.may_hold(form)}
-    return any(
-        _delimited_value_in(text, read, separators=kind.shape != "name")
-        for ref in dict.fromkeys((*held, *sorted(others)))
-        for part in _echo_free_parts_of(entries, ref)
-        if any(form in part for form in forms)
-        for text in _strings_beside_command_lines(part)
-        if any(form in text for form in forms)
-    )
 
 
 def written_name(report: Any, path: str) -> str:
@@ -2415,16 +2244,13 @@ def with_held_in(rows: list[Any], entries: Any, report: Any = None) -> list[Any]
     a read of a further detonation also echoes that detonation's launch text.
     And ``recorded_as``, for a registry key or value stated as a piece of a command
     (:func:`command_piece`): the value the command lines its holders record, or
-    ``report`` does, settle it is. A piece they do not settle is held nowhere.
+    ``report`` does, settle it is; else the row's own text, where one of its holders
+    lists it whole beside its commands (:func:`_strings_beside_commands`): a name may
+    look like an option. Any other piece is held nowhere.
 
     A registry value stated as its key and name that no cited entry writes whole
-    is held by the cited entries that record the write of it as a command. A text
-    of any other form that the command lines hold over several arguments
-    (:class:`_OverArguments`) is held nowhere either, unless an entry of the run
-    holds it whole beside its command lines (:func:`_held_beside_command_lines`):
-    what a command does with a value takes nothing from the record that lists it.
-    That is told here alone, where the entries are; every later reader reads
-    ``held_in``.
+    is held by the cited entries that record the write of it as a command. A value
+    of any other kind is held as the scan says, whatever a command does with it.
     """
     from malspark.reporting.renderers.stix_renderer import one_reading
 
@@ -2438,14 +2264,21 @@ def with_held_in(rows: list[Any], entries: Any, report: Any = None) -> list[Any]
 
 def _write_held_in(rows: list[Any], entries: Any, report: Any) -> None:
     """:func:`with_held_in` on the index the publish route reads; each entry's command lines
-    are read once for all the rows."""
-    lines: dict[str, list[RecordedLine]] = {}
+    and its strings beside them are read once for all the rows."""
     writes: dict[tuple[str, bool], list[_Write]] = {}
 
-    def _lines_in(ref: str) -> list[RecordedLine]:
-        if ref not in lines:
-            lines[ref] = _command_lines_in(entries, ref)
-        return lines[ref]
+    # The strings of each entry a piece may be one of: no longer than a value, with an option.
+    listed: dict[str, frozenset[str]] = {}
+
+    def _listed_in(ref: str) -> frozenset[str]:
+        if ref not in listed:
+            listed[ref] = frozenset(
+                text
+                for part in _echo_free_parts_of(entries, ref)
+                for text in _strings_beside_commands(part)
+                if "/" in text and len(text) <= MAX_VALUE_CHARS
+            )
+        return listed[ref]
 
     def _writes_in(ref: str, *, echo_free: bool = False) -> list[_Write]:
         if (ref, echo_free) not in writes:
@@ -2456,12 +2289,11 @@ def _write_held_in(rows: list[Any], entries: Any, report: Any) -> None:
                     for row in recorded_command_lines(part)
                 ]
                 if echo_free
-                else _lines_in(ref),
+                else _command_lines_in(entries, ref),
                 report,
             )
         return writes[ref, echo_free]
 
-    asked: dict[int, tuple[str, tuple[str, ...]]] = {}
     for index, item in enumerate(rows):
         scan = (
             scan_cited(entries, item) if entries is not None and index < MAX_STATED_ROWS else None
@@ -2492,14 +2324,9 @@ def _write_held_in(rows: list[Any], entries: Any, report: Any) -> None:
         )
         if piece is not None and piece.recorded_as:
             item.recorded_as = piece.recorded_as
+        elif piece is not None and any(stated.lower() in _listed_in(ref) for ref in scan.held):
+            item.recorded_as = stated
         elif piece is not None:
-            item.held_in, item.unheld_as = [], NOT_WHOLE
-        elif kind is not None and kind.table_kind:
-            asked[index] = (stated, scan.held)
-    for index in _pieces_of_commands(asked, _lines_in, report):
-        item = rows[index]
-        kind = typed_kind(item.kind)
-        if kind is None or not _held_beside_command_lines(entries, kind, *asked[index]):
             item.held_in, item.unheld_as = [], NOT_WHOLE
 
 

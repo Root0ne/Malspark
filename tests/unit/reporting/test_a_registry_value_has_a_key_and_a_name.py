@@ -3,10 +3,10 @@
 ``reg add <key> /v <name>`` states a value's key and its name apart. A stated
 value that is a piece of such a command is the value the recorded write names,
 ``<key>\\<name>``, on every surface; one no recorded write settles is not
-published. A text that runs over several arguments of a recorded command line
-is no file, folder or task either, and is not published as one. A value a
-record holds as itself stays as it is written, whatever a command line does
-with it, and a write of a process outside the sample's tree settles nothing.
+published, unless an entry it cites lists that very text as a key or value of
+its own. A write of a process outside the sample's tree settles nothing. A
+value of any other kind stays as it is written, whatever a command line does
+with it.
 """
 
 from __future__ import annotations
@@ -49,10 +49,10 @@ from malspark.reporting.stated_host_values import (
     UNHELD_WORDS,
     identifier_answers,
     identifier_value,
-    read_command_line,
+    recorded_writes,
     with_held_in,
 )
-from malspark.schemas.sandbox_document import sandbox_document
+from malspark.schemas.sandbox_document import LINEAGE_KEY, sandbox_document
 from malspark.schemas.sandbox_report import SandboxProcess, SandboxReport
 from tests.linear_cost import assert_scales_grown
 
@@ -133,16 +133,61 @@ def _answer(report: MalwareReport) -> tuple[str, str]:
     return stated.value, answer
 
 
-# A value of each kind, the part of an entry that lists it whole, and a command
-# line that holds it over several arguments.
-HELD_WHOLE = [
-    ("file path", "C:\\d\\a7731 -x.exe", "files", "cmd /c del C:\\d\\a7731 -x.exe"),
-    ("file path", "C:\\d\\a7731 -x.exe", "strings", "cmd /c C:\\d\\a7731 -x.exe"),
-    ("file path", "C:\\d\\my7731 -run.ps1", "files_written", "x.exe -File C:\\d\\my7731 -run.ps1"),
-    ("file path", "C:\\d\\a7731 & b.exe", "files", "cmd /c del C:\\d\\a7731 & b.exe"),
-    ("folder", "C:\\Dir7731 -A", "directories", "cmd /c md C:\\Dir7731 -A"),
-    ("mutex", "Global\\a7731 -b", "mutexes", "x.exe Global\\a7731 -b"),
-    ("mutex", "run once7731", "mutexes", "run once7731"),
+PATH_X = "C:\\d\\a7731 -x.exe"
+PATH_AND = "C:\\R7731 & D\\a.exe"
+DIR_D = "C:\\My7731 -d"
+KEY_X = f"{KEY} -x"
+# A value of another kind that a command line holds over several arguments: its
+# kind, the value, the line, the process's name and what else the entry holds.
+OF_ANOTHER_KIND: list[tuple[str, str, str, str, Any]] = [
+    # Whole in a list beside the command lines.
+    ("file path", PATH_X, f"cmd /c del {PATH_X}", "cmd.exe", {"files": ["b", PATH_X]}),
+    ("file path", PATH_X, f"cmd /c {PATH_X}", "cmd.exe", {"strings": ["b", PATH_X]}),
+    ("file path", PATH_AND, f"cmd /c del {PATH_AND}", "cmd.exe", {"files": ["b", PATH_AND]}),
+    ("folder", DIR_D, f"cmd /c md {DIR_D}", "cmd.exe", {"directories": ["b", DIR_D]}),
+    ("mutex", "Global\\a7731 -b", "x.exe Global\\a7731 -b", "x.exe", {"m": ["Global\\a7731 -b"]}),
+    ("mutex", "run once7731", "run once7731", "cmd.exe", {"mutexes": ["run once7731"]}),
+    (
+        "file path",
+        "C:\\d\\my7731 -run.ps1",
+        "x.exe -File C:\\d\\my7731 -run.ps1",
+        "x.exe",
+        {"files_written": ["C:\\d\\my7731 -run.ps1"]},
+    ),
+    # Inside running text.
+    ("file path", PATH_X, f"cmd /c del {PATH_X}", "cmd.exe", {"note": f"wrote file: {PATH_X}"}),
+    (
+        "file path",
+        PATH_X,
+        f"cmd /c del {PATH_X}",
+        "cmd.exe",
+        {"note": f"the sample dropped {PATH_X} and ran it"},
+    ),
+    ("file path", PATH_AND, f"cmd /c start {PATH_AND}", "cmd.exe", {"note": f"file: {PATH_AND}"}),
+    ("registry key", KEY_X, f"x.exe {KEY_X}", "x.exe", {"note": f"opened key {KEY_X}"}),
+    # The folder or the file name of a path a command line holds.
+    ("folder", DIR_D, f"{DIR_D}\\a.exe", "cmd.exe", None),
+    ("folder", DIR_D, f'cmd /c "{DIR_D}\\a.exe"', "cmd.exe", None),
+    ("folder", DIR_D, f"{DIR_D}\\a.exe /s", "a.exe", None),
+    ("folder", "C:\\R7731 & D", PATH_AND, "cmd.exe", None),
+    ("folder", DIR_D, f"powershell md '{DIR_D}\\'", "powershell.exe", None),
+    ("file name", "a7731 -x.exe", f'cmd /c "{PATH_X}"', "cmd.exe", None),
+    ("file name", "a7731 -x.exe", f"powershell Start-Process '{PATH_X}'", "powershell.exe", None),
+    # Read as a command line these may be a value or more than one.
+    ("file path", PATH_X, f"x.exe --out={PATH_X}", "x.exe", None),
+    ("file path", PATH_X, f"{PATH_X} /s", "cmd.exe", None),
+    ("file name", "a7731 -x.exe", f"cmd /c del {PATH_X}", "cmd.exe", None),
+    ("file path", "C:\\d\\my7731 -run.ps1", "C:\\d\\my7731 -run.ps1", "cmd.exe", None),
+    ("scheduled task", "My -x Task7731", "x.exe -TaskName 'My -x Task7731' -Force", "x.exe", None),
+    # A command, which this check does not judge.
+    ("file path", "C:\\a7731.exe /y", "C:\\a7731.exe /y", "a7731.exe", None),
+    (
+        "scheduled task",
+        "schtasks /create /tn Task7731",
+        "schtasks /create /tn Task7731",
+        "schtasks.exe",
+        None,
+    ),
 ]
 
 
@@ -164,17 +209,17 @@ class TestACommandSWrite:
         ],
     )
     def test_is_read_as_its_key_and_its_name(self, line: str) -> None:
-        assert read_command_line(line).writes == ((KEY, NAME, PATH),)
+        assert recorded_writes(line) == ((KEY, NAME, PATH),)
 
     def test_a_name_with_a_space_and_a_key_with_one(self) -> None:
         line = 'reg add "HKCU\\Software\\My App" /v "My Mode" /f'
 
-        assert read_command_line(line).writes == (
+        assert recorded_writes(line) == (
             ("HKCU\\Software\\My App", "My Mode", "HKCU\\Software\\My App\\My Mode"),
         )
 
     def test_a_bracket_inside_a_key_is_the_key_s(self) -> None:
-        assert read_command_line(f"cmd /c reg add {KEY}(x86) /v {NAME}").writes == (
+        assert recorded_writes(f"cmd /c reg add {KEY}(x86) /v {NAME}") == (
             (f"{KEY}(x86)", NAME, f"{KEY}(x86)\\{NAME}"),
         )
 
@@ -187,7 +232,7 @@ class TestACommandSWrite:
 
     @pytest.mark.parametrize("tail", ["/ve /d x", "/f", ""])
     def test_a_write_that_names_no_value_is_its_key(self, tail: str) -> None:
-        assert read_command_line(f"reg add {KEY} {tail}").writes == ((KEY, "", KEY),)
+        assert recorded_writes(f"reg add {KEY} {tail}") == ((KEY, "", KEY),)
 
     @pytest.mark.parametrize(
         "line",
@@ -215,7 +260,7 @@ class TestACommandSWrite:
         ],
     )
     def test_any_other_command_writes_none(self, line: str) -> None:
-        assert read_command_line(line).writes == ()
+        assert recorded_writes(line) == ()
 
     @pytest.mark.parametrize("unit", ['"', "\\", "^", ">", "a ", "& ", "(", "/c ", 'cmd /c "'])
     def test_is_read_in_linear_time(self, unit: str, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -225,13 +270,13 @@ class TestACommandSWrite:
         assert_scales_grown(
             lambda size: "cmd /c reg add " + unit * (size // len(unit)),
             2048,
-            read_command_line,
+            recorded_writes,
         )
 
     def test_keeps_no_line_it_read(self) -> None:
         def _read_each(start: int) -> None:
             for at in range(start, start + 8):
-                read_command_line(f"cmd /c reg add {KEY} /v N{at} & echo " + "a " * 16000)
+                recorded_writes(f"cmd /c reg add {KEY} /v N{at} & echo " + "a " * 16000)
 
         _read_each(0)
         tracemalloc.start()
@@ -366,6 +411,38 @@ class TestAWriteOfAProcessOutsideTheSampleSTree:
         assert publishes(answer) is settles
         assert value == (PATH if settles else stated)
 
+    @pytest.mark.parametrize(("lineage", "settles"), [("sample", True), ("launcher", False)])
+    def test_a_cited_row_that_states_only_its_lineage_is_marked_by_it(
+        self, lineage: str, settles: bool
+    ) -> None:
+        row = {"pid": 7, "ppid": 1, "command_line": WRITE, LINEAGE_KEY: lineage}
+        text = json.dumps({"processes": [row]}).lower()
+
+        assert publishes(_answer(_report("registry value", STATED, text=text))[1]) is settles
+
+    @pytest.mark.parametrize(
+        ("cited", "in_report", "settled"),
+        [
+            (True, False, {STATED, PATH}),
+            (None, False, set()),
+            # The key and name stated apart are read in the report's rows too.
+            (False, None, {STATED}),
+            (False, True, {STATED}),
+        ],
+    )
+    def test_two_records_of_one_write_are_read_by_their_marks(
+        self, cited: bool | None, in_report: bool | None, settled: set[str]
+    ) -> None:
+        text = _entry(WRITE, mark=cited)
+
+        assert settled == {
+            stated
+            for stated in (STATED, PATH)
+            if publishes(
+                _answer(_report("registry value", stated, WRITE, mark=in_report, text=text))[1]
+            )
+        }
+
     def test_the_same_write_of_the_sample_s_settles_it(self) -> None:
         report = _report("registry value", STATED, f"{WRITE} ", WRITE, mark=False)
         report.dynamic.process_tree[1].sample_process_tree = True  # type: ignore[union-attr]
@@ -477,144 +554,101 @@ class TestTheRecordsAreReadOnce:
         assert read["_report_lines"] == 1
 
 
-class TestAPieceOfAnyCommand:
-    @pytest.mark.parametrize(
-        ("kind", "stated", "line"),
-        [
-            ("scheduled task", "schtasks /create /tn Task7731", "schtasks /create /tn Task7731"),
-            ("file path", "C:\\a7731.exe C:\\b7731.exe", "cmd /c copy C:\\a7731.exe C:\\b7731.exe"),
-            ("file path", "C:\\a7731.exe /y", "cmd /c move C:\\a7731.exe /y"),
-            ("file path", "del C:\\a7731.exe", "cmd /c del C:\\a7731.exe"),
-            ("file path", "> C:\\a7731.txt", "cmd /c echo hello > C:\\a7731.txt"),
-            ("file name", "del a7731.exe", 'cmd /c "del a7731.exe"'),
-            ("folder", "rd /s /q C:\\Dir7731", "rd /s /q C:\\Dir7731"),
-            ("mutex", "start Mx7731", "start Mx7731"),
-            # A program with its arguments is no path of a program.
-            ("file path", "C:\\a7731.exe /y", "C:\\a7731.exe /y"),
-            ("file path", "C:\\a7731.exe -x b.exe", "C:\\a7731.exe -x b.exe"),
-            ("file path", "C:\\a7731.exe /o\\b.exe", "C:\\a7731.exe /o\\b.exe"),
-            ("file path", "C:\\a7731 C:\\b.exe", "C:\\a7731 C:\\b.exe"),
-        ],
-    )
-    def test_is_no_value_of_its_kind(self, kind: str, stated: str, line: str) -> None:
-        report = _report(kind, stated, line)
+# A key and two values whose own names look like an option of ``reg``.
+NAMED_LIKE_AN_OPTION = [
+    ("registry value", f"{KEY}\\My App /v 2", "write_keys"),
+    ("registry value", f"{KEY}\\My /ve", "write_keys"),
+    ("registry key", f"{KEY} /f", "keys"),
+]
 
-        assert _answer(report) == (stated, REFUSED)
-        # The row's own record says so, whatever the report still holds.
-        report.dynamic = None
-        assert _answer(report) == (stated, REFUSED)
 
-    @pytest.mark.parametrize(
-        ("kind", "stated", "line"),
-        [
-            ("scheduled task", "My -x Task7731", "x.exe -TaskName 'My -x Task7731' -Force"),
-            ("file path", "C:\\My -d\\a7731.exe", "C:\\My -d\\a7731.exe"),
-            ("file path", "C:\\My -d\\a7731.exe", 'cmd /c "C:\\My -d\\a7731.exe"'),
-        ],
-    )
-    def test_a_value_a_command_writes_whole_stays(self, kind: str, stated: str, line: str) -> None:
-        value, answer = _answer(_report(kind, stated, line))
-
-        assert value == stated
-        assert publishes(answer)
-
-    @pytest.mark.parametrize(
-        ("kind", "stated", "line", "image"),
-        [
-            ("scheduled task", "Task7731", "schtasks /create /tn Task7731 /f", "cmd.exe"),
-            ("file path", "C:\\a7731.txt", "cmd /c echo hello >C:\\a7731.txt", "cmd.exe"),
-            # A path with a space, quoted, and as a line writes one without quotes.
-            ("file path", "C:\\My Dir\\a7731.exe", '"C:\\My Dir\\a7731.exe" /s', "a7731.exe"),
-            ("file path", "C:\\My Dir\\a7731.exe", "C:\\My Dir\\a7731.exe /s", "a7731.exe"),
-            ("file path", "C:\\My -d\\a7731.exe", "C:\\My -d\\a7731.exe /s", "a7731.exe"),
-            ("file name", "My a7731.exe", "My a7731.exe", "My a7731.exe"),
-            ("registry key", KEY, f"reg add {KEY} /f", "reg.exe"),
-        ],
-    )
-    def test_a_value_a_line_holds_as_itself_stays(
-        self, kind: str, stated: str, line: str, image: str
+class TestANameThatLooksLikeAnOption:
+    @pytest.mark.parametrize(("kind", "stated", "part"), NAMED_LIKE_AN_OPTION)
+    def test_is_the_name_where_a_cited_entry_lists_it_whole(
+        self, kind: str, stated: str, part: str
     ) -> None:
-        value, answer = _answer(_report(kind, stated, line, image=image))
+        text = json.dumps({"summary": {part: ["other", stated]}}).lower()
+        report = _report(kind, stated, text=text)
+        (item,) = report.technical_analysis.host_identifiers  # type: ignore[union-attr]
 
-        assert value == stated
-        assert publishes(answer)
-
-    @pytest.mark.parametrize(("kind", "stated", "part", "line"), HELD_WHOLE)
-    def test_a_value_a_cited_entry_holds_whole_too_stays(
-        self, kind: str, stated: str, part: str, line: str
-    ) -> None:
-        other = json.dumps({part: ["other", stated]}).lower()
-        report = _report(kind, stated, line, text=f'{{"a": {_entry(line)}, "b": {other}}}')
-
-        value, answer = _answer(report)
-        assert value == stated
-        assert publishes(answer)
+        assert _answer(report)[0] == stated
+        assert publishes(_answer(report)[1])
+        assert (item.held_in, item.recorded_as) == (["ev_0001"], stated)
         assert [r.value for r in report.consolidated_iocs if r.source == "analysis"] == [stated]
 
+    @pytest.mark.parametrize(("kind", "stated", "part"), NAMED_LIKE_AN_OPTION)
+    def test_is_a_piece_of_a_command_without_such_a_list(
+        self, kind: str, stated: str, part: str
+    ) -> None:
+        listed = json.dumps({part: [stated]}).lower()
+
+        # An entry the row does not cite is no record of it.
+        report = _report(kind, stated, f"x.exe {stated}", uncited=listed)
+        assert _answer(report) == (stated, REFUSED)
+
     @pytest.mark.parametrize(
-        ("kind", "stated", "held", "line"),
+        "beside",
         [
-            # As the last part of a path, under a namespace, and as the key of a value.
-            ("file name", "a7731 -x.exe", "C:\\d\\a7731 -x.exe", "del a7731 -x.exe"),
-            ("mutex", "a7731 -b", "Global\\a7731 -b", "a7731 -b"),
-            ("registry key", f"{KEY} -x", f"{KEY} -x\\Mode", f"x.exe {KEY} -x"),
+            {"summary": {"executed_commands": [STATED]}},
+            {"pid": 7, "ppid": 1, "command_line": STATED, "arguments": [STATED]},
+            {"note": f"ran {STATED}"},
         ],
     )
-    def test_it_is_read_there_as_its_kind_is_written(
-        self, kind: str, stated: str, held: str, line: str
-    ) -> None:
-        text = f'{{"a": {_entry(line)}, "b": {json.dumps([held]).lower()}}}'
+    def test_a_command_the_entry_lists_as_one_is_no_name(self, beside: dict[str, Any]) -> None:
+        text = json.dumps([beside]).lower()
 
-        assert publishes(_answer(_report(kind, stated, line, text=text))[1])
+        assert _answer(_report("registry value", STATED, text=text)) == (STATED, REFUSED)
 
-    @pytest.mark.parametrize("part", ["files", "strings"])
-    def test_a_value_an_entry_the_row_does_not_cite_holds_whole_stays(self, part: str) -> None:
-        stated = "C:\\d\\a7731 -x.exe"
-        other = json.dumps({part: ["other", stated]}).lower()
-
-        value, answer = _answer(_report("file path", stated, f"cmd /c del {stated}", uncited=other))
-        assert value == stated
-        assert publishes(answer)
-
-    @pytest.mark.parametrize(("kind", "stated", "part", "line"), HELD_WHOLE)
-    def test_a_row_stored_without_the_reading_reads_as_it_did(
-        self, kind: str, stated: str, part: str, line: str
-    ) -> None:
-        report = _report(kind, stated, line, checked=False)
+    def test_the_echo_of_a_question_is_no_list(self) -> None:
+        report = _report("registry value", STATED)
         (item,) = report.technical_analysis.host_identifiers  # type: ignore[union-attr]
-
-        assert publishes(_answer(report)[1])
-        item.held_in = None
-        assert _answer(report) == (
-            stated,
-            "no: no whole-value check against its cited entries is recorded for this row",
-        )
-
-    def test_a_list_of_the_commands_run_is_no_record_of_the_value(self) -> None:
-        stated = "schtasks /create /tn Task7731"
-        listed = json.dumps({"summary": {"executed_commands": [stated]}}).lower()
-
-        assert _answer(_report("scheduled task", stated, stated, uncited=listed)) == (
-            stated,
-            REFUSED,
-        )
-
-    def test_a_question_s_echo_is_no_record_of_the_value(self) -> None:
-        stated = "del C:\\a7731.exe"
-        report = _report("file path", stated)
-        (item,) = report.technical_analysis.host_identifiers  # type: ignore[union-attr]
-        item.evidence_refs = ["ev_0001", "ev_0002"]
-        asked = {"pattern": stated}
+        asked = {"pattern": STATED}
+        answer = {**asked, "found": json.loads(_entry(f"cmd /c echo {STATED}"))}
         entries = EntryTexts(
-            texts={
-                "ev_0001": _entry(f"cmd /c {stated}"),
-                "ev_0002": json.dumps({**asked, "found": 0}).lower(),
-            },
-            entries={"ev_0002": SimpleNamespace(id="ev_0002", args=asked, arguments=asked)},
+            texts={"ev_0001": json.dumps(answer).lower()},
+            entries={"ev_0001": SimpleNamespace(id="ev_0001", args=asked, arguments=asked)},
         )
         with_held_in([item], entries, report)
 
-        assert _answer(report) == (stated, REFUSED)
+        assert _answer(report) == (STATED, REFUSED)
+
+    def test_a_recorded_write_is_read_before_the_list(self) -> None:
+        text = json.dumps([json.loads(_entry(WRITE)), {"write_keys": [STATED]}]).lower()
+
+        assert _answer(_report("registry value", STATED, text=text))[0] == PATH
+
+    def test_an_entry_is_read_once_for_all_its_rows(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        stated = [f"{KEY}\\My App /v {at}" for at in range(12)]
+        rows = [
+            HostIdentifier(kind="registry value", value=value, evidence_refs=["ev_0001"])
+            for value in stated
+        ]
+        read: Counter[str] = Counter()
+        of = stated_host_values._strings_beside_commands
+
+        def _counted(text: str) -> Any:
+            read["texts"] += 1
+            return of(text)
+
+        monkeypatch.setattr(stated_host_values, "_strings_beside_commands", _counted)
+        text = json.dumps({"write_keys": stated}).lower()
+        with_held_in(rows, EntryTexts(texts={"ev_0001": text}), _report("registry value", PATH))
+
+        assert [row.recorded_as for row in rows] == stated
+        assert read["texts"] == 1
+
+
+class TestAValueOfAnotherKind:
+    @pytest.mark.parametrize(("kind", "stated", "line", "image", "beside"), OF_ANOTHER_KIND)
+    def test_stays_whatever_a_command_does_with_it(
+        self, kind: str, stated: str, line: str, image: str, beside: Any
+    ) -> None:
+        text = json.dumps([json.loads(_entry(line, image=image)), beside]).lower()
+        report = _report(kind, stated, line, image=image, text=text)
+
+        assert _answer(report)[0] == stated
+        assert publishes(_answer(report)[1])
+        assert [r.value for r in report.consolidated_iocs if r.source == "analysis"] == [stated]
 
     def test_a_key_recorded_with_such_a_name_stays(self) -> None:
         mod = RegistryMod(key=STATED, operation="create")

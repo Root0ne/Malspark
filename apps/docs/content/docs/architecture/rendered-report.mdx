@@ -834,33 +834,29 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   where the row cites more entries than were read, the count read and the
   count cited. A row of a report stored before the scan recorded what it
   found says only that no cited entry is recorded as holding its whole value
-  (`NOT_RECORDED_AS_HELD`). A value written as a piece of a command is no
-  value of its kind. A registry key or value written the way `reg` takes it
-  (`<key> /v <name>`, `stated_host_values.command_piece`) is brought to
-  `<key>\<name>` (a registry key to its key) where the record holds that write:
-  the sandbox's registry channel, or a recorded `reg add`, read through the
-  `cmd /c` around it (`dedupe.registry_command_write`). The key is written as
-  the command spells it: with `/reg:32`, 64-bit Windows keeps the value under
-  the key's `WOW6432Node` copy, which the published path does not name. A
-  command of a process marked as outside the sample's process tree
-  (`sample_process_tree` false, in the report or in the cited row) settles
-  nothing; one without a mark does. Every table, export and
-  drafted rule writes that one form, and the composer records it beside the
-  row's own text (`HostIdentifier.recorded_as`, never in the model's schema). A
-  piece the record does not settle, a key's default value (`/ve`) among them,
-  is not published: a cited entry holds the text, but nowhere counted as the
-  whole value. A registry value stated as `<key>\<name>` that the cited entries
-  hold only as such a command is held whole by them. Any other text that runs
-  over several arguments of a recorded command line, one of them an option, a
-  rooted path or a mark of the shell, or that opens with the command itself
-  (`a.exe /y`, `schtasks /create /tn x`), is refused with the same words, by the
-  scan alone (`with_held_in`). It stays as written where a command line holds it
-  as one argument, between single quotes, as its process's name or as a whole
-  command that is a program's path, and where any entry of the run holds it as
-  a value of its own outside its command lines (a file, folder or mutex list, a
-  strings entry), whatever a command does with it. A row stored before the scan
-  told such a text reads as it did. The rule
-  answers such a row under source `analysis` (`indicator_publish_reason`'s `stated`): a
+  (`NOT_RECORDED_AS_HELD`). A registry key or value written as a piece of a
+  command is no value of its kind. A registry key or value written the way
+  `reg` takes it (`<key> /v <name>`, `stated_host_values.command_piece`) is
+  brought to `<key>\<name>` (a registry key to its key) where the record holds
+  that write: the sandbox's registry channel, or a recorded `reg add`, read
+  through the `cmd /c` around it (`dedupe.registry_command_write`). The key is
+  written as the command spells it: with `/reg:32`, 64-bit Windows keeps the
+  value under the key's `WOW6432Node` copy, which the published path does not
+  name. A command of a process marked as outside the sample's process tree
+  (`sample_process_tree` false) settles nothing, unless the report also
+  records it for a process without that mark, or a cited entry for one marked
+  as inside the tree; a cited row that states no mark takes the report's.
+  Every table, export and drafted rule writes that one form, and the composer
+  records it beside the row's own text (`HostIdentifier.recorded_as`, never in
+  the model's schema). A piece the record does not settle, a key's default
+  value (`/ve`) among them, is not published: a cited entry holds the text,
+  but nowhere counted as the whole value. It is published as written where a
+  cited entry lists that very text, as one whole string, outside its process
+  rows and its `executed_commands`: a key or value may have a name that looks
+  like an option. A registry value stated as `<key>\<name>` that the cited
+  entries hold only as such a command is held whole by them, where their own
+  rows settle it. The rule answers such a row under source `analysis`
+  (`indicator_publish_reason`'s `stated`): a
   typed kind with an object on some surface, created or written, held whole by
   a cited entry, no format placeholder, not in the declared catalogue of values
   every Windows host holds (`data/host_benign_locations_v1.json`, each list
