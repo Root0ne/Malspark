@@ -568,6 +568,9 @@ def run_names(entries: Iterable[Any], bases: Sequence[int] = ()) -> RunNames:
     if not isinstance(data, Mapping) or found.index_cut:
         stated = data.get("total") if isinstance(data, Mapping) else None
         _index_read_again(names, reads, stated if isinstance(stated, int) else 0)
+    if any(read.stated > len(names.rows) for read in (*reads.read, *reads.listed)):
+        # Beside an answer that states more routines than were read no index is whole.
+        names.index_whole = False
     _calls_listed_elsewhere(names, reads)
     for entry in entries:
         if not getattr(entry, "ok", True):
