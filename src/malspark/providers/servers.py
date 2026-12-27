@@ -1083,6 +1083,9 @@ class ServerHandle:
         # A connection that ends while the handle is attached is opened again
         # beneath the tools already bound, on the next use of one.
         toolkit.attach_again = functools.partial(self._attach_again, toolkit)
+        from malspark.agents.sample_staging import paths_now
+
+        toolkit.paths_now = functools.partial(paths_now, self._job_id, self.name)
 
     async def _attach_again(self, toolkit: Any) -> None:
         """Attach the server again beneath the tools already bound to agents.
@@ -1092,8 +1095,9 @@ class ServerHandle:
         their next call. What the old one held is not assumed of the new one:
         the attach counts as a change of the server, the sample staged to it
         is uploaded again, and the job's notes of what was open on it are
-        dropped or checked by opening the job's current program again. What
-        the server declared and its manifest are kept from the first attach.
+        dropped or checked by opening the job's current program again. Its
+        tools, what it declares of them and its manifest are read again, for
+        every agent that asks for them from here on.
 
         Asked for by one call at a time (``MCPLangChainToolkit._live_session``)
         inside the breaker's admission, so a server that keeps ending is
@@ -1122,6 +1126,11 @@ class ServerHandle:
             self._release_claims()
             raise RuntimeError(f"mcp server '{self.name}' was closed while it was attached again")
         self._note_isolation()
+        self.server_info = dict(getattr(toolkit, "server_info", None) or {})
+        self._all_tools = list(toolkit.get_tools())
+        self._note_served_declarations(toolkit)
+        await self._read_capabilities_again(toolkit)
+        self._attach_count += 1
         self._note_attach()
         await self._stage_again(toolkit)
         await self._open_the_sample_again(toolkit)
@@ -1148,22 +1157,20 @@ class ServerHandle:
         """Upload the job's sample again to a server it was staged to. Never raises.
 
         A server that ended may have lost what was staged to it, and the path
-        the agents' tools are pinned to names that file.
+        the agents' tools are pinned to names that file. That path stays its
+        name here, wherever the server puts it now (``sample_staging.paths_now``).
         """
         from malspark.agents.sample_staging import stage_again
 
         ask = self._asks(toolkit)
         try:
-            moved = await stage_again(self._job_id, self.name, self, ask)
+            await stage_again(self._job_id, self.name, self, ask)
         except Exception as exc:  # noqa: BLE001 — the call that follows is answered by the server
             logger.warning(
                 "mcp server '%s': the sample could not be staged again (%s).",
                 self.name,
                 type(exc).__name__,
             )
-            return
-        if moved is not None and self.held_sample_path == moved[0]:
-            self.held_sample_path = moved[1]
 
     async def _open_the_sample_again(self, toolkit: Any) -> None:
         """Open the job's current program on a server attached again. Never raises.
@@ -1797,6 +1804,29 @@ class ServerHandle:
             logger.warning("mcp server '%s': capabilities could not be read (%s).", self.name, exc)
             return
         self._keep_capabilities(payload)
+
+    async def _read_capabilities_again(self, toolkit: Any) -> None:
+        """Read the manifest of a server attached again. Never raises.
+
+        Asked past the breaker, as everything an attach asks is. The manifest
+        read before stands where the server lists the tool and does not answer
+        it with one.
+        """
+        held = self.capabilities
+        if self._capabilities_tool() is None:
+            self.capabilities = None
+            return
+        try:
+            payload = await asyncio.wait_for(
+                self._asks(toolkit)(CAPABILITIES_TOOL, {}), CAPABILITIES_TIMEOUT_SECONDS
+            )
+            self._keep_capabilities(payload)
+        except Exception as exc:  # noqa: BLE001 — a manifest is never worth a lost attach
+            logger.warning(
+                "mcp server '%s': capabilities could not be read again (%s).", self.name, exc
+            )
+        if self.capabilities is None:
+            self.capabilities = held
 
     def _held_path(self) -> str | None:
         """The job's own copy of the sample on this server: the path the job

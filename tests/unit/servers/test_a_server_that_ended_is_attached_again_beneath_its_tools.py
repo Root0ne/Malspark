@@ -1,7 +1,10 @@
 """A tool server whose process or connection ended is attached again on its tools' next use.
 
 The tools an agent holds stay the objects they were and read the session when
-they are called, so the agent notices one failed call and no more. Callers that
+they are called, so the agent notices one failed call and no more. What the
+server lists and says of itself is read again, and a file it takes somewhere else
+is used there. A server whose process ended is noticed while a process it started
+still holds its output. Callers that
 find the server gone together cause one attach. A server that does not come
 back is rested by its breaker as any failing one is. What was open on the old
 process is opened again, or its note is dropped, never assumed.
@@ -20,16 +23,24 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from mcp import McpError
+from mcp.client.stdio import StdioServerParameters, stdio_client
 from mcp.types import ErrorData
 
-from malspark.agents.mcp_client import SESSION_TERMINATED, _session_unusable
-from malspark.agents.sample_staging import forget_job, stage_sample
+from malspark.agents.mcp_client import (
+    SESSION_TERMINATED,
+    _has_ended,
+    _process_behind,
+    _session_unusable,
+)
+from malspark.agents.sample_staging import forget_job, paths_now, stage_sample
 from malspark.core.config import MCPServerConfig, Settings
 from malspark.providers.sample_open import SampleNotes
 from malspark.providers.server_guard import transport_failure
@@ -39,7 +50,7 @@ from tests.unit._process_table import running
 SERVER = "kit"
 OTHER = "other"
 SOURCE = """
-import base64, json, os, sys, time
+import base64, json, os, subprocess, sys, time
 from pathlib import Path
 import anyio
 from mcp.server.fastmcp import FastMCP
@@ -53,6 +64,10 @@ if (here / "stay-down").exists():
 if (here / "mute").exists():
     time.sleep(120)
 port = int(sys.argv[2]) if len(sys.argv) > 2 else 0
+if (here / "without-leave").exists():
+    HIDDEN = {"leave"}
+else:
+    HIDDEN = {"arrived"}
 mcp = FastMCP("kit", host="127.0.0.1", port=port, stateless_http=True)
 
 @mcp.tool()
@@ -62,6 +77,28 @@ def pid() -> str:
 @mcp.tool()
 def leave() -> str:
     os._exit(0)
+
+@mcp.tool()
+def arrived() -> str:
+    return "arrived"
+
+@mcp.tool()
+def leave_with_a_child() -> str:
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    (here / "child").write_text(str(child.pid))
+    os._exit(0)
+
+@mcp.tool()
+def capabilities() -> str:
+    if (here / "no-manifest").exists():
+        return "not a manifest"
+    gone = (here / "without-pid").exists()
+    tools = [{"name": "pid", "available": not gone, "reason": "its program is missing"}]
+    return json.dumps({"server": "kit", "version": "1", "tools": tools})
+
+@mcp.tool()
+def names(path: str, others: list[str] = []) -> str:
+    return " ".join([path, *others])
 
 @mcp.tool()
 def open_program(path: str) -> str:
@@ -80,8 +117,11 @@ async def slow() -> str:
 @mcp.tool()
 def put_sample(filename: str, content_b64: str, sha256: str = "") -> str:
     (here / f"staged-{os.getpid()}").write_bytes(base64.b64decode(content_b64))
-    return json.dumps({"path": f"/staged/{filename}", "sha256": sha256})
+    folder = "/elsewhere" if (here / "moved").exists() else "/staged"
+    return json.dumps({"path": f"{folder}/{filename}", "sha256": sha256})
 
+for hidden in HIDDEN:
+    mcp.remove_tool(hidden)
 mcp.run(transport="streamable-http" if port else "stdio")
 """
 PATH = "/samples/a.bin"
@@ -393,6 +433,137 @@ class TestWhatWasStaged:
         held = [tmp_path / f"staged-{pid}" for pid in kit.launches]
         assert len(held) == 2 and all(each.read_bytes() == sample.read_bytes() for each in held)
         assert len(stagings) == 2, "the job's record holds both uploads"
+
+    def test_a_file_the_server_puts_elsewhere_is_used_there(self, tmp_path: Path) -> None:
+        sample = tmp_path / "s.bin"
+        sample.write_bytes(b"MZ nothing to run")
+
+        async def scenario() -> tuple[str, list[str], str | None, _Kit]:
+            async with _Kit(tmp_path) as kit:
+                path = await stage_sample(
+                    kit.registry, SERVER, str(sample), sha256="", job_id="job-1"
+                )
+                assert path is not None
+                kit.registry.hold_sample_path(SERVER, path)
+                await kit.ask("open_program", path=path)
+                await kit.ask("leave")
+                (tmp_path / "moved").touch()
+                said = await kit.ask("names", path=path, others=[path, "/other/file"])
+                again = await stage_sample(
+                    kit.registry, SERVER, str(sample), sha256="", job_id="job-1"
+                )
+                return said, kit.opened, again, kit
+
+        try:
+            said, opened, again, kit = _bounded(scenario)
+        finally:
+            forget_job("job-1")
+
+        assert "/elsewhere/s.bin /elsewhere/s.bin /other/file" in said
+        assert opened == [
+            f"{kit.launches[0]} /staged/s.bin",
+            f"{kit.launches[1]} /elsewhere/s.bin",
+        ], "the program is opened again where it is now"
+        assert again == "/staged/s.bin", "the job goes on naming it as it did"
+        assert paths_now("job-1", SERVER) == {}, "forgotten with the job"
+
+
+class TestWhatTheServerSaysOfItself:
+    def test_its_tools_are_listed_again(self, tmp_path: Path) -> None:
+        async def scenario() -> tuple[set[str], set[str], str]:
+            async with _Kit(tmp_path) as kit:
+                handle = kit.registry.still_open()[0]
+                before = {tool.name for tool in handle.tools()}
+                (tmp_path / "without-leave").touch()
+                await kit.ask("leave")
+                await kit.ask("pid")
+                after = {tool.name: tool for tool in handle.tools()}
+                return before, set(after), str(await after["arrived"].ainvoke({}))
+
+        before, after, said = _bounded(scenario)
+
+        assert before - after == {"leave"} and after - before == {"arrived"}
+        assert "arrived" in said and "error" not in said
+
+    def test_its_manifest_is_read_again(self, tmp_path: Path) -> None:
+        async def scenario() -> tuple[set[str], set[str], list[str], set[str]]:
+            async with _Kit(tmp_path) as kit:
+                handle = kit.registry.still_open()[0]
+                before = {tool.name for tool in handle.tools()}
+                (tmp_path / "without-pid").touch()
+                await kit.ask("leave")
+                await kit.ask("names", path="x")
+                after, why = {tool.name for tool in handle.tools()}, handle.withheld_reasons()
+                (tmp_path / "no-manifest").touch()
+                await kit.ask("leave")
+                await kit.ask("names", path="x")
+                return before, after, why, {tool.name for tool in handle.tools()}
+
+        before, after, why, without = _bounded(scenario)
+
+        assert before - after == {"pid"}
+        assert any("its program is missing" in reason for reason in why)
+        assert without == after, "one that answers no manifest leaves the last one standing"
+
+
+class TestAChildThatHoldsTheOutput:
+    def test_the_server_s_end_is_noticed_at_once(self, tmp_path: Path) -> None:
+        async def scenario() -> tuple[_Kit, str, float, str]:
+            async with _Kit(tmp_path) as kit:
+                try:
+                    other = asyncio.create_task(kit.ask("slow"))
+                    await _until((tmp_path / "slow").exists)
+                    began = time.monotonic()
+                    failed = await kit.ask("leave_with_a_child")
+                    waited = await other
+                    took = time.monotonic() - began
+                    assert running(int((tmp_path / "child").read_text()))
+                    assert "connects again" in waited
+                    return kit, failed, took, await kit.ask("pid")
+                finally:
+                    with contextlib.suppress(OSError, ValueError):
+                        child = int((tmp_path / "child").read_text())
+                        os.kill(child, getattr(signal, "SIGKILL", signal.SIGTERM))
+
+        kit, failed, took, after = _bounded(scenario)
+
+        assert "the next call to this server connects again" in failed
+        assert took < 10, "no call waits out its own time limit"
+        assert f"pid {kit.launches[1]}" in after
+
+    def test_the_library_still_keeps_the_process_where_it_is_looked_for(self) -> None:
+        async def scenario() -> tuple[bool, bool, int]:
+            reads = ["-c", "import sys; sys.stdin.read()"]
+            where = stdio_client(StdioServerParameters(command=sys.executable, args=reads))
+            async with where:
+                process = _process_behind(where)
+                assert process is not None
+                before = _has_ended(process)
+            return before, _has_ended(process), process.pid
+
+        before, after, pid = _bounded(scenario)
+
+        assert (before, after) == (False, True) and not running(pid)
+
+    @pytest.mark.parametrize(
+        "frame", [None, SimpleNamespace(f_locals={}), SimpleNamespace(f_locals={"process": 7})]
+    )
+    def test_a_transport_that_shows_no_process_is_not_watched(self, frame: Any) -> None:
+        assert _process_behind(object()) is None
+        assert _process_behind(SimpleNamespace(gen=SimpleNamespace(ag_frame=frame))) is None
+
+    def test_a_server_whose_process_is_not_found_is_used_as_before(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("malspark.agents.mcp_client._process_behind", lambda _transport: None)
+
+        async def scenario() -> tuple[str, str, str]:
+            async with _Kit(tmp_path) as kit:
+                return await kit.ask("pid"), await kit.ask("leave"), await kit.ask("pid")
+
+        before, failed, after = _bounded(scenario)
+
+        assert "pid " in before and "connects again" in failed and "pid " in after
 
 
 class TestWhatWasOpen:

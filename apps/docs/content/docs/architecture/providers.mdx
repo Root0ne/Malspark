@@ -344,6 +344,13 @@ After the cooldown one call is let through, and a success ends the rest; that
 call's own failure is the only one that starts another rest, and only while the
 rest it was let through for is still on. A tool that answers with its own error —
 a bad argument, a missing file — has answered, and never counts.
+A server whose process or connection ended is attached again by the next call to
+it. A stdio server counts as ended when its own process is, also while a process
+it started still holds its output, so no call waits out its deadline on it. Its
+tool list, what it declares of its tools and its `capabilities` are then read
+again, for every agent that asks for its tools from there on. The sample is sent
+to it again where it had been staged; if the server puts it at another path,
+calls that name the first one are sent with the new one.
 `core.mcp.breaker.max_concurrent_calls` caps how many calls one server has in
 flight for one job, so parallel analysts queue rather than pile onto one slow
 sidecar. Each rest is published as `tool_server_rested` and kept in
