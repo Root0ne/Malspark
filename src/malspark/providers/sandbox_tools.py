@@ -494,9 +494,11 @@ def sandbox_processes(
 
 # What a process page says before its rows of the whole list's command lines:
 # at most this many characters of them, and at most a quarter of the answer.
-COMMAND_KINDS_CHARS = 8_000
+COMMAND_KINDS_CHARS = 10_000
 # A longer command line is cut in the list of kinds, and its row holds it whole.
 COMMAND_EXAMPLE_CHARS = 1_000
+# A value at a place where the lines of one kind differ is cut here.
+COMMAND_VALUE_CHARS = 80
 # The programs named among the kinds left out for room.
 _PROGRAMS_LEFT_OUT = 12
 # The room kept for the view's own words beside its rows: the counts, the
@@ -507,7 +509,9 @@ COMMAND_KINDS_KEY = "command_line_kinds"
 COMMAND_KINDS_NOTE = (
     "every kind of command line in the whole process list{whose}, not in this page alone. Lines "
     "that differ only in a number, or in a name or path at a place where more than {few} "
-    "different ones stand, are one kind, shown by its first line; different_lines counts them. "
+    "different ones stand, are one kind, shown by its first line; different_lines counts them, "
+    "and differs_in gives, for each such place, how many different values stand there and the "
+    "first of them, as far as they fit (they may be different commands). "
     "rows: how many processes ran it; first_row: the offset of the first; rows_on_this_page: 0 "
     "where this answer shows none of them"
 )
@@ -551,7 +555,8 @@ def _command_kinds(
 
     Where not every kind fits, those of the programs with the fewest rows are
     listed first: what ran once is what a page of repeats hides. The rest are
-    counted, with their programs.
+    counted, with their programs. The values a kind's lines differ in take
+    what room the kinds leave; their number is always said.
     """
     ran: Counter[str] = Counter()
     for kind in kinds:
@@ -566,12 +571,31 @@ def _command_kinds(
             "first_row": kind.rows[0],
             "rows_on_this_page": sum(at in page for at in kind.rows),
         }
+        if kind.differs_in:
+            item["differs_in"] = [
+                {"different": differing.different, "first_values": []}
+                for differing in kind.differs_in
+            ]
         cost = _size(item)
         if cost > room:
             left_out.append(kind)
             continue
         room -= cost
         listed.append((kind, item))
+    places = [
+        (differing.values, held["first_values"])
+        for kind, item in listed
+        for differing, held in zip(kind.differs_in, item.get("differs_in", ()), strict=True)
+    ]
+    # The first value of every place before the second of any.
+    for at in range(FEW_VALUES):
+        for values, first_values in places:
+            if at < len(values) and len(first_values) == at:
+                shown = marked_cut(values[at], COMMAND_VALUE_CHARS)
+                cost = _size(shown)
+                if cost <= room:
+                    room -= cost
+                    first_values.append(shown)
     listed.sort(key=lambda one: one[0].rows[0])
     unplaced = any(row is not None and SAMPLE_TREE_KEY not in row for row in built)
     whose = _KINDS_NOT_ALL_PLACED if unplaced else _KINDS_OF_THE_TREE

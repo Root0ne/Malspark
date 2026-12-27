@@ -139,7 +139,12 @@ Two lines are one kind where the program and its options are the same and they
 differ only in a number, or in a name, word or path at a place where more than 8
 different ones stand in the list (`command_kinds.FEW_VALUES`); a place of fewer
 values keeps its lines apart, so `/SC ONCE` and `/SC ONSTART` are two kinds and
-`stop <service>` over seventy services is one. The list takes at most 8,000
+`stop <service>` over seventy services is one. A quoted text of several words is
+read as a command of its own, whose program tells kinds apart by its name. The
+values that differ may be commands themselves (`net <verb>`, `cmd /c <tool>`), so
+such a kind carries `differs_in`: for each place, how many different values stand
+there and the first 8 of them, each cut at 80 characters, as far as the list's
+room holds them. The list takes at most 10,000
 characters (`COMMAND_KINDS_CHARS`) and a quarter of the answer; an example over
 1,000 is cut and marked. Where not every kind fits, those of the programs with
 the fewest rows are listed first, and `kinds_left_out` counts the rest by

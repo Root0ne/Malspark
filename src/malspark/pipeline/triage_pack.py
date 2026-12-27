@@ -5263,9 +5263,10 @@ def _where_given(
     return line
 
 
-# How many different command lines the processes line shows of one image, and
-# how much of each.
+# How many different command lines the processes line shows of one image, how
+# many where each is of a kind of its own, and how much of each.
 COMMAND_LINES_SHOWN = 6
+COMMAND_KINDS_SHOWN = 12
 COMMAND_LINE_CHARS = 300
 
 # The searches of the sandbox's processes a pack written for the report's
@@ -5319,38 +5320,55 @@ def _searches_said() -> str:
     return f"; searches of these processes stand in {_names(said, _SEARCHES_NAMED, 'entries')}"
 
 
+def _command_line_width() -> int:
+    detail = _detail().text_head
+    return COMMAND_LINE_CHARS if detail is None else min(detail, COMMAND_LINE_CHARS)
+
+
 def _command_line(line: str) -> str:
     """A process's command line, quoted, at most :data:`COMMAND_LINE_CHARS` of it."""
-    detail = _detail().text_head
-    width = COMMAND_LINE_CHARS if detail is None else min(detail, COMMAND_LINE_CHARS)
-    return f'"{_sample_text(line, width, quoted=True)}"'
+    return f'"{_sample_text(line, _command_line_width(), quoted=True)}"'
 
 
-def _image_commands(image: str, rows: list[dict[str, Any]], entry: str) -> str:
-    """One image: how many processes ran it and its first different command lines.
+def _image_commands(image: str, rows: list[dict[str, Any]], entry: str) -> tuple[str, bool]:
+    """One image: how many processes ran it, its first command lines, and whether that is all.
 
-    The first line of each kind (``command_kinds``) comes before a second line
-    of any, so a command repeated over many names hides no other. Where more
-    stand in the entry, the head says how many of how many are shown.
+    The first line of each kind (``command_kinds``), up to
+    :data:`COMMAND_KINDS_SHOWN` of them, comes before a second line of any. The
+    head says how many rows state no command line and, where more lines stand
+    in the entry, how many of how many are shown, kinds too where one is left
+    out.
     """
     lines = [str(row.get("command_line") or "").strip() for row in rows]
     first = {line: at for at, line in reversed(list(enumerate(lines))) if line}
     distinct = sorted(first, key=first.__getitem__)
     kinds = [kind.example for kind in command_kinds((first[line], line) for line in distinct)]
     head = _detail().list_head
-    most = COMMAND_LINES_SHOWN if head is None else min(head, COMMAND_LINES_SHOWN)
-    picked = list(dict.fromkeys([*kinds, *distinct]))[:most]
+    most = min(COMMAND_KINDS_SHOWN, max(COMMAND_LINES_SHOWN, len(kinds)))
+    picked = list(dict.fromkeys([*kinds, *distinct]))[: most if head is None else min(head, most)]
     text = f"{image} ×{_n(len(rows))}"
+    said = []
     if not distinct:
-        return text
+        said.append("no command line recorded")
+    elif unstated := lines.count(""):
+        said.append(f"{_n(unstated)} with no command line recorded")
     if len(picked) < len(distinct):
         where = f" in {entry}" if entry else ""
-        text += (
-            f" ({len(picked)} of {_n(len(distinct))} distinct command lines, "
-            f"{_n(len(distinct) - len(picked))} more{where})"
+        of_kinds = f" and {len(picked)} of {_n(len(kinds))} kinds"
+        said.append(
+            f"{len(picked)} of {_n(len(distinct))} distinct command lines"
+            f"{of_kinds if len(picked) < len(kinds) else ''}, "
+            f"{_n(len(distinct) - len(picked))} more{where}"
         )
+    if said:
+        text += f" ({'; '.join(said)})"
+    whole = len(picked) == len(distinct) and all(
+        len(line) <= _command_line_width() for line in picked
+    )
     shown = sorted(picked, key=first.__getitem__)
-    return f"{text}: {', '.join(_command_line(line) for line in shown)}" if shown else text
+    if shown:
+        text += f": {', '.join(_command_line(line) for line in shown)}"
+    return text, whole
 
 
 def _sandbox_processes(data: dict[str, Any]) -> str:
@@ -5385,6 +5403,7 @@ def _processes_by_image(data: dict[str, Any], rows: list[dict[str, Any]]) -> str
     total = sum(map(len, groups.values()))
     head = _detail().list_head
     left = total if head is None else min(head, total)
+    whole = left == total
     text = f"{_n(data.get('total', len(rows)))} processes"
     if left < total:
         text += f", {_part_of(left, total, 'images listed').removesuffix(': ')}"
@@ -5403,9 +5422,17 @@ def _processes_by_image(data: dict[str, Any], rows: list[dict[str, Any]]) -> str
             for (name, words), held in list(images.items())[:left]
         ]
         left -= len(said)
+        whole = whole and all(all_of_it for _text, all_of_it in said)
         # A report that places no process says nothing of the tree.
         text += f"; {whose}: " if len(groups) > 1 or side is not None else ": "
-        text += " | ".join(said)
+        text += " | ".join(image for image, _all_of_it in said)
+    # A line cut to its count alone is an entry left out, which the pack says itself.
+    if not whole and head != 0 and current is not None:
+        from malspark.analysis.detonation_reads import later_detonation_name
+
+        name = later_detonation_name(current)
+        of = f" with detonation {name}" if name else ""
+        text += f"; `{current.tool}`{of} lists every row, its command line whole"
     return text + _searches_said()
 
 
