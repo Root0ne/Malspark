@@ -12,13 +12,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextvars import ContextVar
 from typing import Any
 
 from malspark.core.context_reset import reset_in_own_context
 from malspark.llm.fallback import MIN_TURN_DEADLINE_SECONDS
-from malspark.llm.transient import NoTimeLeft
+from malspark.llm.transient import NoTimeLeft, answered_by
 
 # How long before the round's own end its correction ends, in seconds: time to
 # close the request and to check the answer that stands. A tenth of a short wait.
@@ -76,8 +77,11 @@ _CLOCK: ContextVar[RoundClock | None] = ContextVar("malspark_report_round_clock"
 def round_clock(clock: RoundClock | None) -> Iterator[None]:
     """Make ``clock`` the one the corrections made inside the block are held to."""
     token = _CLOCK.set(clock)
+    ends = None if clock is None else lambda: time.monotonic() + clock.left()
     try:
-        yield
+        # A lost connection is not waited for past the round's end either.
+        with answered_by(ends):
+            yield
     finally:
         reset_in_own_context(_CLOCK, token)
 

@@ -294,12 +294,16 @@ class CAPEv2Client:
         last_error: str | None = None
         consecutive_errors = 0
         withheld = self._withheld()
+        from malspark.providers.sandbox.triage import PollConnection
+
+        connection = PollConnection(f"CAPEv2Client: task {task_id}")
 
         while time.monotonic() < deadline:
             transient: str | None = None
             status = ""
             try:
                 response = self._http.get(f"/apiv2/tasks/view/{task_id}/")
+                connection.answered()
                 code = int(response.status_code)
                 if (code >= 500 and code not in PERMANENT_SERVER_STATUSES) or code == 429:
                     # "Come back later" — a loaded CAPE, not a verdict.
@@ -325,6 +329,11 @@ class CAPEv2Client:
             except Exception as exc:
                 # Transport-level: timeout, connection reset, unparsable body.
                 transient = f"{type(exc).__name__}: {exc}"
+                waited = connection.waited_out(exc)
+                if waited is not None:
+                    last_error = transient
+                    deadline += waited
+                    continue
 
             if transient is not None:
                 last_error = transient

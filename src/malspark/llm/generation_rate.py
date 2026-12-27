@@ -1086,8 +1086,13 @@ def _transport_read_timeout(exc: BaseException) -> bool:
     ``APITimeoutError`` exported by a package a registered adapter declares,
     ``LLMProvider.sdk_packages``), anywhere in its cause chain.
     """
+    from malspark.core.lost_connection import unacknowledged
     from malspark.llm.provider_base import provider_error_packages
 
+    if unacknowledged(exc):
+        # The system gave the connection up; a blocking client words that as a
+        # timeout of its own.
+        return False
     packages = provider_error_packages()
     seen: set[int] = set()
     current: BaseException | None = exc

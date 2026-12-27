@@ -107,7 +107,13 @@ from malspark.llm.context_window import (
     window_full_error,
 )
 from malspark.llm.generation_rate import GenerationRates, ModelCallDeadline, model_name_of
-from malspark.llm.transient import NOT_REPEATED, answer_lost, as_call, refused_repeat
+from malspark.llm.transient import (
+    NOT_REPEATED,
+    answer_lost,
+    answered_within,
+    as_call,
+    refused_repeat,
+)
 from malspark.memory.attck_loader import technique_label
 from malspark.memory.long_term_memory import (
     StoredCase,
@@ -4188,7 +4194,7 @@ class JudgeAgent(BudgetMeter):
             # With the turns kept whole, the loop's tools go with it, withheld
             # (``tool_choice`` none), so the re-sent history is the loop's.
             model = self._salvage_model(keeps_turns)
-            response = await asyncio.wait_for(model.ainvoke(asked, **held), timeout)
+            response = await answered_within(model.ainvoke(asked, **held), timeout)
             self._record_usage(response, call="reasoning salvage")
         except Exception as exc:  # noqa: BLE001 — a salvage that fails leaves no reasoning
             self.logger.warning("JudgeAgent reasoning salvage failed (%s).", type(exc).__name__)
@@ -4990,7 +4996,7 @@ class JudgeAgent(BudgetMeter):
                 model = self.llm if reading is None else reading
                 return await as_call(what, model.ainvoke(conversation, **kept))
 
-            response = await asyncio.wait_for(
+            response = await answered_within(
                 _turn(turns)
                 if reads is None or reading is None
                 else reads.answer(

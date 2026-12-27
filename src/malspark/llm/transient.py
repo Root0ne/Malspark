@@ -31,6 +31,14 @@ to spend. Where the rest does not pay for it, the failure is the answer, and it
 carries the refusal (:func:`refused_repeat`), so a caller that ends well at the
 ceiling ends the same way.
 
+A lost connection is waited out. Where the connection itself is gone
+(``core.lost_connection``), the attempts above are over in seconds and the
+connection is back in minutes: a call of a job then goes on asking at growing
+pauses, for ``llm.connection_wait_seconds`` in all, never past the clock it runs
+under and no longer than its job. The job's events say when that begins and how
+it ended. A model list waits as a whole, after every model on it was asked
+(``llm.fallback``).
+
 A retry repeats one model request and nothing else. No tool runs inside a
 model request, so no tool call and no ledger entry is made twice.
 """
@@ -51,6 +59,14 @@ from langchain_core.tracers.context import register_configure_hook
 
 from malspark.core.context_reset import reset_in_own_context
 from malspark.core.logger import logger
+from malspark.core.lost_connection import (
+    BACK,
+    STOPPED,
+    ConnectionWait,
+    lost_connection,
+    wait_here,
+    wait_on_the_loop,
+)
 
 if TYPE_CHECKING:
     from malspark.core.spend import SpendCeilingStop
@@ -107,6 +123,10 @@ NOT_REPEATED_ATTRIBUTE = "malspark_not_repeated"
 # :func:`refused_repeat`.
 REFUSED_REPEAT_ATTRIBUTE = "malspark_refused_repeat"
 
+# Set on an exception of a lost connection that was waited out in vain: a policy
+# around the call that waited does not wait again.
+WAITED_OUT_ATTRIBUTE = "malspark_waited_out"
+
 # Set on an exception that left a model's own call (:class:`_FailedCalls`).
 CALL_FAILED_ATTRIBUTE = "malspark_call_failed"
 
@@ -135,6 +155,77 @@ _REPEATING: contextvars.ContextVar[BaseException | None] = contextvars.ContextVa
 _LOOP_ENDS: contextvars.ContextVar[float | None] = contextvars.ContextVar(
     "malspark_transient_loop_ends", default=None
 )
+
+
+# When the wait the running code's model call is in ends, on the monotonic clock
+# (:func:`answered_by`), and the loop clock that stood where it began; ``None``
+# where nothing said.
+_CALL_ENDS: contextvars.ContextVar[tuple[Callable[[], float], float | None] | None] = (
+    contextvars.ContextVar("malspark_transient_call_ends", default=None)
+)
+
+# How a model list has its models treat a lost connection, which the list waits
+# out itself: ``"asked"`` is the usual attempts and no wait, ``"asked again"``
+# one attempt, made because the list waited. ``""`` for a call of no list.
+IN_A_LIST = "asked"
+IN_A_LIST_AGAIN = "asked again"
+_LIST_WAITS: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "malspark_transient_list_waits", default=""
+)
+
+
+@contextlib.contextmanager
+def answered_by(ends: Callable[[], float] | None) -> Iterator[None]:
+    """No wait for a lost connection inside the block outlasts ``ends()``, a monotonic time."""
+    token = _CALL_ENDS.set(None if ends is None else (ends, _LOOP_ENDS.get()))
+    try:
+        yield
+    finally:
+        reset_in_own_context(_CALL_ENDS, token)
+
+
+async def answered_within(awaitable: Awaitable[Any], seconds: float | None) -> Any:
+    """``asyncio.wait_for``, with the calls inside told when it ends (:func:`answered_by`)."""
+    if seconds is None:
+        return await awaitable
+    ends = time.monotonic() + float(seconds)
+    with answered_by(lambda: ends):
+        return await asyncio.wait_for(awaitable, timeout=float(seconds))
+
+
+@contextlib.contextmanager
+def list_waits(how: str) -> Iterator[None]:
+    """Leave a lost connection inside the block to the model list that asks."""
+    token = _LIST_WAITS.set(how)
+    try:
+        yield
+    finally:
+        reset_in_own_context(_LIST_WAITS, token)
+
+
+def _clock_ends() -> float | None:
+    """When the clock the running call is under ends, or ``None`` where none was said.
+
+    A call with a wait of its own is under that one, and under a loop's too
+    where the loop started inside it.
+    """
+    call, loop = _CALL_ENDS.get(), _LOOP_ENDS.get()
+    if call is None:
+        return loop
+    ends, before = call
+    return ends() if loop is None or loop == before else min(ends(), loop)
+
+
+def connection_wait(recorder: RetryRecorder | None) -> ConnectionWait | None:
+    """The patience a call has with a lost connection, or ``None`` where it has none.
+
+    A call no job's ledger follows has none: nobody would be told of the wait.
+    """
+    limit = getattr(getattr(recorder, "ledger", None), "connection_wait_s", 0.0)
+    if recorder is None or not isinstance(limit, int | float) or limit <= 0:
+        return None
+    told = recorder.ledger.told_of_a_wait(agent=recorder.agent, model=recorder.model)
+    return ConnectionWait(limit, told=told, ends=_clock_ends)
 
 
 def note_loop_clock(seconds: float | None) -> None:
@@ -317,6 +408,8 @@ def transient_failure(exc: BaseException) -> str | None:
     the caller exactly as it did before.
     """
     try:
+        if lost_connection(exc) is not None:
+            return "connection error"
         if _a_stall(exc):
             return None
         # A server saying the request did not fit its window (some llama.cpp
@@ -1032,6 +1125,28 @@ class _Attempts:
         self.asked: list[RetryRecorder] = []
         # The retries no recorder took, carried by the answer or the error.
         self.retried: list[str] = []
+        self.attempt = 0
+        self.line: ConnectionWait | None = None
+
+    @property
+    def waiting(self) -> bool:
+        """Whether the next attempt is made because a lost connection is waited out."""
+        return self.line is not None and self.line.under_way
+
+    def over(self, outcome: str) -> None:
+        if self.line is not None:
+            self.line.over(outcome)
+
+    def _wait_out(self, exc: BaseException, lost: str) -> float | None:
+        """The pause before a lost connection is tried again, ``None`` where none is made."""
+        if _LIST_WAITS.get():
+            return None
+        if self.line is None:
+            self.line = connection_wait(self._writer())
+        pause = self.line.pause(lost) if self.line is not None else None
+        if pause is None and self.line is not None and self.line.tries:
+            note_waited_out(exc)
+        return pause
 
     def _writer(self) -> RetryRecorder | None:
         return self.recorder or (self.asked[-1] if self.asked else None)
@@ -1043,9 +1158,26 @@ class _Attempts:
         else:
             self.retried.append(line)
 
-    def failed(self, exc: BaseException, attempt: int) -> float | None:
+    def failed(self, exc: BaseException) -> float | None:
         """The delay before the next attempt, or ``None`` when ``exc`` is to be raised."""
-        if attempt:
+        if getattr(exc, WAITED_OUT_ATTRIBUTE, False):
+            return None
+        lost = lost_connection(exc)
+        if lost is not None and not getattr(exc, NOT_REPEATED_ATTRIBUTE, False):
+            if _LIST_WAITS.get() == IN_A_LIST_AGAIN:
+                return None
+            if self.waiting:
+                pause = self._wait_out(exc, lost)
+                if pause is not None:
+                    return pause
+                self.attempt = self.attempts - 1
+        repeated = self.attempt > 0 or self.waiting
+        if self.waiting and refused_repeat(exc) is None and not _refused_by_a_ceiling(exc):
+            # Something answered: what it said has the attempts of its own.
+            self.over(BACK)
+            self.attempt = 0
+        attempt = self.attempt
+        if repeated:
             from malspark.core.spend import SpendCeilingStop
 
             # A ceiling met at the repeat: the attempt before it was sent and billed.
@@ -1069,6 +1201,9 @@ class _Attempts:
         if kind == "connection error":
             cause_clause, cause_args = " (caused by %s)", (cause_chain(exc),)
         if attempt >= self.attempts - 1:
+            pause = self._wait_out(exc, lost) if lost is not None else None
+            if pause is not None:
+                return pause
             # Written by their names (``RETRIED_ATTRIBUTE``, ``RETRIES_ATTRIBUTE``),
             # never computed ones.
             if self.attempts > 1:
@@ -1099,7 +1234,21 @@ class _Attempts:
         )
         self._record(f"{self.what}: {kind} (attempt {attempt + 1} of {self.attempts})")
         announce_long_wait(self._writer(), asked_wait(exc), wait, kind)
+        self.attempt += 1
         return wait
+
+
+def note_waited_out(exc: BaseException) -> None:
+    """Mark ``exc`` as the failure of a connection that was waited for in vain. Never raises."""
+    # Written by its name (``WAITED_OUT_ATTRIBUTE``), never a computed one.
+    with contextlib.suppress(Exception):
+        exc.malspark_waited_out = True  # type: ignore[attr-defined]
+
+
+def _refused_by_a_ceiling(exc: BaseException) -> bool:
+    from malspark.core.spend import SpendCeilingStop
+
+    return isinstance(exc, SpendCeilingStop)
 
 
 async def retry_on_connection_error(
@@ -1125,20 +1274,27 @@ async def retry_on_connection_error(
     asked = _ASKED.set(state.asked)
     repeating = _REPEATING.set(None)
     try:
-        for attempt in range(state.attempts):
+        while True:
             try:
-                return _stamp(await make_awaitable(), state.retried)
+                answer = await make_awaitable()
             except Exception as exc:
-                wait = state.failed(exc, attempt)
+                wait = state.failed(exc)
                 if wait is None:
                     raise
                 _REPEATING.set(exc)
-                await asyncio.sleep(wait)
+                if state.waiting:
+                    await wait_on_the_loop(wait)
+                else:
+                    await asyncio.sleep(wait)
+            else:
+                state.over(BACK)
+                return _stamp(answer, state.retried)
     finally:
+        # A wait still under way here was ended from outside.
+        state.over(STOPPED)
         _REPEATING.reset(repeating)
         _ASKED.reset(asked)
         _INSIDE.reset(token)
-    raise AssertionError("unreachable")  # pragma: no cover
 
 
 def retry_on_connection_error_sync(
@@ -1155,20 +1311,27 @@ def retry_on_connection_error_sync(
     asked = _ASKED.set(state.asked)
     repeating = _REPEATING.set(None)
     try:
-        for attempt in range(state.attempts):
+        while True:
             try:
-                return _stamp(make_call(), state.retried)
+                answer = make_call()
             except Exception as exc:
-                wait = state.failed(exc, attempt)
+                wait = state.failed(exc)
                 if wait is None:
                     raise
                 _REPEATING.set(exc)
-                time.sleep(wait)
+                if state.waiting:
+                    wait_here(wait)
+                else:
+                    time.sleep(wait)
+            else:
+                state.over(BACK)
+                return _stamp(answer, state.retried)
     finally:
+        # A wait still under way here was ended from outside.
+        state.over(STOPPED)
         _REPEATING.reset(repeating)
         _ASKED.reset(asked)
         _INSIDE.reset(token)
-    raise AssertionError("unreachable")  # pragma: no cover
 
 
 _RETRYING_CLASSES: dict[type, type] = {}

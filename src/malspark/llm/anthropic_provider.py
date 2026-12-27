@@ -397,7 +397,9 @@ def with_loop_bound_async_client(chat_class: Any) -> Any:
     connection the analysts had opened failed with "bound to a different event
     loop". The client is built by the same function, uncached, once per event
     loop (``malspark.llm.loop_clients``), and shared per endpoint as before; the
-    SDK client and every request it builds are unchanged.
+    SDK client and every request it builds are unchanged. Its connections, and
+    the blocking client's, are held as every provider's are
+    (``core.lost_connection.hold_connections``).
     """
     if not isinstance(chat_class, type) or "_async_client" not in dir(chat_class):
         return chat_class
@@ -411,6 +413,7 @@ def with_loop_bound_async_client(chat_class: Any) -> Any:
         import anthropic
         from langchain_anthropic import chat_models
 
+        from malspark.core.lost_connection import hold_connections
         from malspark.llm.loop_clients import (
             loop_bound_async_client,
             shared_loop_bound_async_client,
@@ -426,7 +429,7 @@ def with_loop_bound_async_client(chat_class: Any) -> Any:
         build = getattr(cached_build, "__wrapped__", cached_build)
 
         def make() -> Any:
-            return build(**http_params)
+            return hold_connections(build(**http_params), http_params["base_url"])
 
         try:
             key = (build, tuple(sorted(http_params.items())))
@@ -437,9 +440,21 @@ def with_loop_bound_async_client(chat_class: Any) -> Any:
             http_client = shared_loop_bound_async_client(key, make)
         return anthropic.AsyncClient(**client_params, http_client=http_client)
 
-    prop = cached_property(_async_client)
-    prop.__set_name__(chat_class, "_async_client")
-    bound = type(chat_class.__name__, (chat_class,), {"_async_client": prop})
+    base: Any = chat_class
+
+    def _client(self: Any) -> Any:
+        from malspark.core.lost_connection import hold_connections
+
+        made = base._client.func(self)
+        hold_connections(getattr(made, "_client", None), self._client_params["base_url"])
+        return made
+
+    members: dict[str, Any] = {"_async_client": cached_property(_async_client)}
+    if isinstance(getattr(base, "_client", None), cached_property):
+        members["_client"] = cached_property(_client)
+    for name, prop in members.items():
+        prop.__set_name__(chat_class, name)
+    bound = type(chat_class.__name__, (chat_class,), members)
     bound.__module__ = __name__
     bound.__qualname__ = chat_class.__qualname__
     _LOOP_BOUND_CLASSES[chat_class] = bound

@@ -724,7 +724,7 @@ class MalsparkApp:
                 budget.get("timeout_seconds", self.config.sandbox.cape2.timeout_seconds)
             )
             status = await asyncio.to_thread(
-                lambda: provider.wait_for_completion(task_id, **budget)
+                self._poll_status, provider, task_id, budget, sandbox_deadline
             )
             if status == "reported":
                 stage = "fetching the report"
@@ -884,6 +884,15 @@ class MalsparkApp:
             # provider written before ``options`` existed takes it as it did.
             return provider.submit(path)
 
+    def _poll_status(
+        self, provider: Any, task_id: str, budget: dict[str, Any], deadline: float
+    ) -> Any:
+        """The status poll under the job's bounds, as :meth:`_fetch_capture`'s are."""
+        from malspark.providers.sandbox.triage import fetch_budget
+
+        with fetch_budget(self._fetch_bounds(deadline)):
+            return provider.wait_for_completion(task_id, **budget)
+
     def _fetch_run(self, provider: Any, task_id: str, deadline: float) -> Any:
         """``provider.fetch`` under the job's bounds, as :meth:`_fetch_capture`'s are."""
         from malspark.providers.sandbox.triage import fetch_budget
@@ -902,6 +911,19 @@ class MalsparkApp:
             sleep=cancellation.wait,
             cancelled=lambda: cancellation.is_cancelled,
             track=cancellation.track,
+            connection=self._patience_with_the_line,
+        )
+
+    def _patience_with_the_line(self) -> Any:
+        """How long a sandbox call waits for a connection that is gone; ``None`` for not at all."""
+        from malspark.core.lost_connection import ConnectionWait
+        from malspark.core.token_ledger import SANDBOX_WAITER
+
+        ledger = self.container.get_token_ledger()
+        if ledger.connection_wait_s <= 0:
+            return None
+        return ConnectionWait(
+            ledger.connection_wait_s, told=ledger.told_of_a_wait(agent=SANDBOX_WAITER)
         )
 
     def _fetch_capture(

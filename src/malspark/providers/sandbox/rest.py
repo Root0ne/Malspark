@@ -36,6 +36,7 @@ from malspark.providers.sandbox.triage import (
     _BACKOFF_FACTOR,
     _MAX_INTERVAL_SECONDS,
     POLL_TRANSPORT_ERRORS,
+    PollConnection,
     _parse_retry_after,
     _safe_path_component,
     fetch_artefact,
@@ -393,6 +394,7 @@ class RestSandboxProvider(SandboxProvider):
         failed = {v.lower() for v in self._cfg.status.failed_values}
         what = f"Sandbox task {task_id}"
         last_error = ""
+        connection = PollConnection(what)
         while True:
             # Checked at the top of every iteration, including the rate-limit
             # branch: a server that keeps answering 429 past the deadline must
@@ -405,10 +407,15 @@ class RestSandboxProvider(SandboxProvider):
                 response = http.get(url)
             except POLL_TRANSPORT_ERRORS as exc:
                 last_error = f"{type(exc).__name__}: {exc}"
+                waited = connection.waited_out(exc)
+                if waited is not None:
+                    deadline += waited
+                    continue
                 interval = wait_after_poll_failure(
                     self._sleep, self._now, interval, deadline, what, last_error
                 )
                 continue
+            connection.answered()
             if response.status_code in (429, 503):
                 retry_after = response.headers.get("Retry-After")
                 parsed = _parse_retry_after(retry_after, self._now()) if retry_after else None

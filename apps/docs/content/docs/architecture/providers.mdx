@@ -221,6 +221,44 @@ the ledger entry, the `model_fallback` event and the run summary read. Every mod
 does, and the context-window budget counts every model on every list — the
 smallest window governs.
 
+**A connection that is gone is noticed, and waited out.** One rule for the model
+providers and the sandboxes (`malspark.core.lost_connection`). A connection is
+gone where the host's name does not resolve, there is no route, or the
+connection is refused, reset, not made in time, or carries sent data nobody
+acknowledges. An HTTP status, a refused certificate and a server that was reached
+and stays silent are not: they are treated as above.
+
+*Noticing it.* Every provider's client opens its connections with keepalive (the
+first probe after 60 s of silence, then every 10 s) and, for a hosted address,
+with `TCP_USER_TIMEOUT` at 120 s, which keepalive needs beside it: it sends no
+probe while sent data waits to be acknowledged, and the system goes on sending
+that for a quarter of an hour. A model that thinks for many minutes is not ended
+by either, because its system acknowledges what it is sent. `TCP_USER_TIMEOUT` also
+ends a connection whose server is there and reads nothing for as long, which a busy
+server of your own may do: an address on this machine or the local network has
+keepalive alone. An option the system does not offer (macOS and Windows have no
+`TCP_USER_TIMEOUT`) is left out.
+
+*Waiting it out.* After the usual attempts a call of a job goes on asking, at
+pauses that grow from five seconds to a minute, until the connection is back or
+`core.llm.connection_wait_seconds` (1800; 0 for not at all) are over; then it
+fails as it did. The wait never outlasts the clock of the loop or the call it is
+in, and a cancel or the job's own limit ends it at once. Under a spend ceiling
+each try is admitted again as every repeat is. A status after the connection is back
+has the usual attempts. Two `agent_progress` events tell it, one of phase
+`waiting` when it begins and one when it ended, and `run_summary.connection_waits`
+lists it. Nothing is waited for with a server on this machine, nor where a server
+on a private address or under a local name refuses the connection or does not
+resolve: that server is not running, and waiting does not start it.
+
+A model list waits as a whole. Each of its models has the usual attempts first, so
+a model that can be reached, on this machine above all, answers at once. Where
+none did, the list waits and then asks the models whose connection was gone, in
+its own order: the agent's first model answers again if it is back.
+
+A sandbox's status poll, report and downloads wait the same way, told under
+`sandbox`. The time the connection was gone is not taken off the sandbox's own.
+
 **What a run spent.** Every model call's usage, as the provider reported it —
 prompt and completion tokens, and the cost an OpenAI-compatible router reports
 where it reports one — is added to the run's `TokenLedger` under the agent that

@@ -413,6 +413,24 @@ ANNOTATIONS: dict[str, Annotation] = {
         ),
         "advanced": True,
     },
+    "llm.connection_wait_seconds": {
+        "title": "Wait for a lost connection (seconds)",
+        "description": (
+            "How long one call of a job waits for a connection that is gone to come back, in "
+            "all, before it fails: a name that does not resolve, no route, a connection "
+            "refused, reset or not made in time, or sent data nobody acknowledges. It is "
+            "tried again at growing pauses, up to a minute apart, for the model providers "
+            "and for the sandbox's status, report and downloads. The wait ends at once when "
+            "the job is cancelled and never outlasts the time limit of the loop or the call "
+            "it is in, or the job's. The job's progress says when it begins and how it ended, "
+            "and the run summary lists it. Nothing is waited out for a server on this "
+            "machine, nor for a refused connection or an unknown name of one on the local "
+            "network: that server is not running. An HTTP status, a refusal and a server "
+            "that is reached and stays silent are not a lost connection. 0 waits for "
+            "nothing beyond the usual attempts of a few seconds."
+        ),
+        "advanced": True,
+    },
     "llm.anthropic.api_key": {
         "title": "Anthropic API key",
         "description": (

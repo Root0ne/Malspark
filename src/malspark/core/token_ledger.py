@@ -336,6 +336,9 @@ LANDED_AFTER_END = "landed_after_job_ended"
 # The ``call`` of a record that is a retry of a model request, not a call.
 RETRY_RECORD = "retry"
 
+# Who a wait for the sandbox's lost connection is told as: no agent makes its calls.
+SANDBOX_WAITER = "sandbox"
+
 # The calls an analyst's validation turn makes after its answer: asking again
 # for an answer that failed a check, asking for the whole answer when a retry's
 # could not be merged, and asking which of the items a kept retry left out were
@@ -389,6 +392,21 @@ def _with_charge(
     return row
 
 
+class _ToldOfAWait:
+    """One call's wait for a lost connection, told to the ledger of its job."""
+
+    def __init__(self, ledger: TokenLedger, agent: str, model: str) -> None:
+        self._ledger = ledger
+        self._agent = agent
+        self._model = model
+
+    def began(self, reason: str, limit: float) -> None:
+        self._ledger._connection_lost(self._agent, self._model, reason, limit)
+
+    def over(self, outcome: str, seconds: float, tries: int) -> None:
+        self._ledger._connection_wait_over(self._agent, outcome, seconds, tries)
+
+
 class TokenLedger:
     """Thread-safe tally of what one run's model calls spent, per agent and per model."""
 
@@ -421,6 +439,14 @@ class TokenLedger:
         # Told of every long wait before a model is asked again (``tell_wait``):
         # nothing recorded, only said while the agent is silent.
         self.on_wait: Callable[[dict[str, Any]], None] | None = None
+        # Told how a wait for a lost connection ended, and how long it took.
+        self.on_wait_over: Callable[[dict[str, Any]], None] | None = None
+        # How long one call of the job waits for a lost connection to come back
+        # (``llm.connection_wait_seconds``); 0, the default, is not at all.
+        self.connection_wait_s: float = 0.0
+        # Per agent, the wait its calls are in now, and one row per wait that ended.
+        self._waits_under_way: dict[str, dict[str, Any]] = {}
+        self._connection_waits: list[dict[str, Any]] = []
         # Set when the job has ended (``end``): a charge that lands later
         # (an abandoned call's answer, billed in full) is in no run summary,
         # whose figures are sealed. It is kept here, marked, and handed to the
@@ -578,6 +604,55 @@ class TokenLedger:
                     }
                 )
 
+    def told_of_a_wait(self, *, agent: str, model: str = "") -> _ToldOfAWait:
+        """Who one call's wait for a lost connection is told to (``core.lost_connection``)."""
+        return _ToldOfAWait(self, str(agent), str(model))
+
+    def _connection_lost(self, agent: str, model: str, reason: str, limit: float) -> None:
+        """A call of ``agent`` waits; told once while several of its calls wait together."""
+        with self._lock:
+            wait = self._waits_under_way.get(agent)
+            if wait is not None:
+                wait["calls"] += 1
+                return
+            self._waits_under_way[agent] = {
+                "calls": 1,
+                "seconds": 0.0,
+                "tries": 0,
+                "model": model,
+                "reason": reason,
+            }
+        said = (
+            f"the connection is gone ({reason}); waiting for it to come back, {limit:.0f} s at most"
+        )
+        self.tell_wait(agent=agent, model=model, seconds=limit, reason=said)
+
+    def _connection_wait_over(self, agent: str, outcome: str, seconds: float, tries: int) -> None:
+        """One call's wait ended; the last of its agent's to end is told, and kept as a row."""
+        with self._lock:
+            wait = self._waits_under_way.get(agent)
+            if wait is None:
+                return
+            wait["calls"] -= 1
+            wait["seconds"] = max(wait["seconds"], float(seconds))
+            wait["tries"] += int(tries)
+            if wait["calls"] > 0:
+                return
+            del self._waits_under_way[agent]
+            row = {
+                "agent": agent,
+                "model": wait["model"],
+                "reason": wait["reason"],
+                "waited_s": round(wait["seconds"], 1),
+                "tries": wait["tries"],
+                "outcome": outcome,
+            }
+            self._connection_waits.append(row)
+        listener = self.on_wait_over
+        if listener is not None:
+            with contextlib.suppress(Exception):
+                listener(dict(row))
+
     def _tell(self, row: dict[str, Any]) -> None:
         """Hand one record to the listener (``on_call``), where one listens. Never raises."""
         listener = self.on_call
@@ -714,6 +789,8 @@ class TokenLedger:
             # one reads as it always did.
             if self._retries:
                 out["retries"] = [dict(row) for row in self._retries]
+            if self._connection_waits:
+                out["connection_waits"] = [dict(row) for row in self._connection_waits]
             if self._refusals:
                 out["refusals"] = [dict(row) for row in self._refusals]
             # Which calls reported no usage, one row each, present only when

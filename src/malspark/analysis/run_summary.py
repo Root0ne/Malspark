@@ -577,6 +577,20 @@ def usage_totals(calls: Iterable[Any], meter: Callable[[], Any]) -> dict[str, An
     }
 
 
+def connection_wait_sentence(row: dict[str, Any]) -> str:
+    """One wait for a lost connection: whose, what was lost, how long, and how it ended."""
+    model = str(row.get("model") or "")
+    ended = {
+        "back": "the connection came back",
+        "given up": "it did not come back and the call failed",
+    }.get(str(row.get("outcome") or ""), "the wait was ended from outside")
+    return (
+        f"`{row.get('agent', '')}`{f' ({model})' if model else ''}: {row.get('reason', '')}; "
+        f"waited {float(row.get('waited_s') or 0):.0f} s, "
+        f"{count_label(int(row.get('tries') or 0), 'try', 'tries')}; {ended}"
+    )
+
+
 def server_rest_sentence(row: dict[str, Any]) -> str:
     """One rested tool server, in the words the report and the console print.
 
@@ -1428,6 +1442,10 @@ class RunSummary:
     # ``[{server, failures, cooldown_s, reason}]`` in the order they opened.
     # ``None`` when no server was rested.
     server_rests: list[dict[str, Any]] | None = None
+    # The waits for a connection that was gone (``core.lost_connection``):
+    # ``[{agent, model, reason, waited_s, tries, outcome}]`` in the order they
+    # ended, the sandbox's under ``sandbox``. ``None`` when none was waited for.
+    connection_waits: list[dict[str, Any]] | None = None
     # What the run's sandbox report is, when it is not a live sandbox's:
     # ``{status, statement}`` from ``pipeline.sandbox_status`` — no sandbox
     # ran, or the report is a recorded fixture. ``None`` when a sandbox
@@ -1756,6 +1774,11 @@ class RunSummary:
 
         lines += refusal_lines(self.models)
 
+        if self.connection_waits:
+            lines += ["## Waits for a Lost Connection", ""]
+            lines += [f"- {connection_wait_sentence(row)}" for row in self.connection_waits]
+            lines.append("")
+
         if self.server_rests:
             lines += ["## Tool Servers Rested", ""]
             for row in self.server_rests:
@@ -1983,6 +2006,9 @@ class RunSummary:
         result["models"] = dict(self.models) if self.models else None
         result["server_rests"] = [dict(row) for row in self.server_rests or []] or None
 
+        if self.connection_waits:
+            result["connection_waits"] = [dict(row) for row in self.connection_waits]
+
         if self.generation:
             result["generation"] = dict(self.generation)
 
@@ -2117,6 +2143,7 @@ class RunSummaryBuilder:
         self._tool_latency: dict[str, Any] | None = None
         self._models: dict[str, Any] | None = None
         self._server_rests: list[dict[str, Any]] | None = None
+        self._connection_waits: list[dict[str, Any]] | None = None
         self._environment: dict[str, Any] | None = None
 
     def set_budget(self, records: dict[str, list[dict[str, Any]]] | None) -> RunSummaryBuilder:
@@ -2388,6 +2415,8 @@ class RunSummaryBuilder:
         """
         if not snapshot:
             return self
+        waits = snapshot.get("connection_waits") or []
+        self._connection_waits = [dict(row) for row in waits if isinstance(row, dict)] or None
         if not snapshot.get("llm_calls"):
             # No call answered, and a provider may still have been asked
             # again: those retries are counted even so.
@@ -2851,6 +2880,7 @@ class RunSummaryBuilder:
             tokens=self._tokens,
             models=self._models,
             server_rests=self._server_rests,
+            connection_waits=self._connection_waits,
             truncation=self._truncation,
             degraded_mode=self._degraded_mode,
             degradation_reasons=self._degradation_reasons,

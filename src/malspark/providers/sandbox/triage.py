@@ -87,7 +87,7 @@ from collections import Counter, deque
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from pathlib import Path
@@ -97,6 +97,7 @@ from urllib.parse import quote
 import httpx
 
 from malspark.core.logger import logger
+from malspark.core.lost_connection import BACK, STOPPED, ConnectionWait, lost_connection
 from malspark.providers.base import ProviderProbe, SandboxCapabilities, SandboxProvider
 from malspark.providers.errors import PACKET_CAPTURE, ArtefactFetchFailed, ProviderError
 from malspark.providers.launcher import (
@@ -286,6 +287,45 @@ def wait_after_poll_failure(
     return min(interval * _BACKOFF_FACTOR, _MAX_INTERVAL_SECONDS)
 
 
+class PollConnection:
+    """A status poll's patience with a connection that is gone, for every provider's poll.
+
+    The poll waits out a failed answer by its own backoff until its deadline.
+    A connection that failed :data:`ARTEFACT_FETCH_ATTEMPTS` times in a row is
+    waited out as a model call's is (``core.lost_connection``), and that time is
+    not the sandbox's: the caller moves its deadline by it. Outside a job
+    (:func:`fetch_budget`) there is none.
+    """
+
+    def __init__(self, what: str) -> None:
+        self._what = what
+        self._budget = _FETCH_BUDGET.get()
+        self._wait = self._budget.connection() if self._budget is not None else None
+        self._failed = 0
+
+    def waited_out(self, exc: BaseException) -> float | None:
+        """The seconds waited after ``exc``, or ``None`` where the poll's own backoff applies."""
+        lost = lost_connection(exc)
+        if self._budget is None or self._wait is None or lost is None:
+            return None
+        self._failed += 1
+        pause = self._wait.pause(lost) if self._failed >= ARTEFACT_FETCH_ATTEMPTS else None
+        if pause is None:
+            return None
+        began = self._budget.now()
+        self._budget.sleep(pause)
+        if self._budget.cancelled():
+            self._wait.over(STOPPED)
+            raise ProviderError(f"{self._what}: the job was cancelled while its status was polled")
+        return max(0.0, self._budget.now() - began)
+
+    def answered(self) -> None:
+        """The sandbox answered something: the connection is there."""
+        self._failed = 0
+        if self._wait is not None:
+            self._wait.over(BACK)
+
+
 def poll_deadline_error(what: str, budget: float, last_error: str) -> ProviderError:
     """The deadline's failure, naming the last transient poll error when there was one."""
     suffix = f" Last poll error: {last_error}" if last_error else ""
@@ -318,6 +358,9 @@ class FetchBudget:
     sleep: Callable[[float], Any] = time.sleep
     cancelled: Callable[[], bool] = lambda: False
     track: Callable[[Callable[[], None]], Callable[[], None]] = lambda _stop: lambda: None
+    # The patience with a connection that is gone (``core.lost_connection``), a
+    # new one per call, or ``None`` for none.
+    connection: Callable[[], ConnectionWait | None] = lambda: None
 
     def stop_cause(self, *, retry: bool) -> str:
         """Why no further try is made, or ``""``: the job was cancelled, or a retry is late."""
@@ -546,12 +589,48 @@ def with_fetch_retries(
     While a try runs, the job's cancel ends the requests ``client`` has in
     flight (:func:`abort_requests`), and a try that fails once the job is
     cancelled is said as ``cancelled``, never as the error the cancel caused.
+    A connection that is gone after the last try is waited out
+    (:attr:`FetchBudget.connection`), and that time is not the sandbox's: the
+    deadline moves by it.
     """
     budget = _FETCH_BUDGET.get()
-    if budget is not None:
-        sleep = budget.sleep
+    patience = budget.connection() if budget is not None else None
+    try:
+        return _with_fetch_retries(
+            attempt,
+            artefact=artefact,
+            what=what,
+            sleep=sleep if budget is None else budget.sleep,
+            interval=interval,
+            step=step,
+            client=client,
+            budget=budget,
+            patience=patience,
+        )
+    finally:
+        # A wait still under way here was ended by the job.
+        if patience is not None:
+            patience.over(STOPPED)
+
+
+def _with_fetch_retries(
+    attempt: Callable[[], Any],
+    *,
+    artefact: str,
+    what: str,
+    sleep: Callable[[float], Any],
+    interval: float,
+    step: str,
+    client: httpx.Client | None,
+    budget: FetchBudget | None,
+    patience: ConnectionWait | None,
+) -> Any:
+    """:func:`with_fetch_retries` under ``budget``, a lost connection waited out by ``patience``."""
     wait = float(interval)
-    for tried in range(1, ARTEFACT_FETCH_ATTEMPTS + 1):
+    tried = 0
+    while True:
+        tried += 1
+        lost: str | None = None
         stop = budget.stop_cause(retry=tried > 1) if budget is not None else ""
         if stop:
             logger.warning("%s: %s not fetched (%s).", what, artefact, stop)
@@ -567,12 +646,16 @@ def with_fetch_retries(
                 # Cancelled since the check above, before anything was asked.
                 failure = ArtefactAttemptFailed("before the try", transient=False)
             else:
-                return attempt()
+                answer = attempt()
+                if patience is not None:
+                    patience.over(BACK)
+                return answer
         except ArtefactAttemptFailed as exc:
             failure = exc
         except Exception as exc:  # noqa: BLE001 — named by its type, never re-raised raw
             label = f"{step} {type(exc).__name__}" if step else type(exc).__name__
             failure = ArtefactAttemptFailed(label, transient=isinstance(exc, POLL_TRANSPORT_ERRORS))
+            lost = lost_connection(exc) if failure.transient else None
         finally:
             if untrack is not None:
                 untrack()
@@ -588,7 +671,20 @@ def with_fetch_retries(
                 failure.cause,
             )
             raise ArtefactFetchFailed(artefact, "cancelled")
-        if not failure.transient or tried == ARTEFACT_FETCH_ATTEMPTS:
+        if patience is not None and budget is not None:
+            if lost is None and patience.under_way:
+                # The sandbox answered: what it said has the tries of its own.
+                patience.over(BACK)
+                tried = 1
+            elif lost is not None and tried >= ARTEFACT_FETCH_ATTEMPTS:
+                pause = patience.pause(lost)
+                if pause is not None:
+                    began = budget.now()
+                    sleep(pause)
+                    waited = max(0.0, budget.now() - began)
+                    budget = replace(budget, deadline=budget.deadline + waited)
+                    continue
+        if not failure.transient or tried >= ARTEFACT_FETCH_ATTEMPTS:
             logger.warning(
                 "%s: %s not fetched (%s) after %d attempt%s.",
                 what,
@@ -616,7 +712,6 @@ def with_fetch_retries(
         if delay > 0:
             sleep(delay)
         wait = min(wait * _BACKOFF_FACTOR, _MAX_INTERVAL_SECONDS)
-    raise AssertionError("unreachable")  # pragma: no cover
 
 
 class _SubmitUnanswered(ProviderError):
@@ -1280,6 +1375,7 @@ class TriageSandboxProvider(SandboxProvider):
         url = STATUS_PATH.format(sample_id=url_path_segment(str(task_id)))
         what = f"Triage task {task_id}"
         last_error = ""
+        connection = PollConnection(what)
         while True:
             # Checked at the top of every iteration, including the rate-limit
             # branch below: a server that keeps answering 429/503 past the
@@ -1290,10 +1386,15 @@ class TriageSandboxProvider(SandboxProvider):
                 response = http.get(url, headers=headers)
             except POLL_TRANSPORT_ERRORS as exc:
                 last_error = f"{type(exc).__name__}: {exc}"
+                waited = connection.waited_out(exc)
+                if waited is not None:
+                    deadline += waited
+                    continue
                 interval = wait_after_poll_failure(
                     self._sleep, self._now, interval, deadline, what, last_error
                 )
                 continue
+            connection.answered()
             if response.status_code in (429, 503):
                 # "Come back later" — no documented rate limit was reachable
                 # (see the module docstring), so a Retry-After header is

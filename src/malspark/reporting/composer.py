@@ -62,6 +62,7 @@ from malspark.core.truncation_ledger import ended_at_the_window, limit_reached
 from malspark.llm.answer_text import structured_answer_text
 from malspark.llm.anthropic_history import SENT_AGAIN, SHARED_HEAD
 from malspark.llm.registry import schema_tool_worth_offering, structured_output_supported_for_llm
+from malspark.llm.transient import answered_within
 from malspark.pipeline.feedback_mode import feeds_back
 from malspark.pipeline.validation import (
     CHANNEL_BINDING_CODE,
@@ -2527,7 +2528,7 @@ class ReportComposer:
             if not mine:
                 continue
             try:
-                sent, out = await asyncio.wait_for(ask(mine), timeout=self._section_timeout())
+                sent, out = await answered_within(ask(mine), self._section_timeout())
             except Exception as exc:  # noqa: BLE001 — the section's answer stands
                 logger.warning(
                     "ReportComposer: section '%s' was not asked about the other option table "
