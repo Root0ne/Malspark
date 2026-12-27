@@ -5,7 +5,7 @@ import { buttonClass } from "@/components/ui/Button";
 import { api } from "@/lib/api";
 import { getErrorMessage } from "@/lib/errors";
 import { countLabel } from "@/lib/report-utils";
-import { SettingsValidationError } from "@/types/settings";
+import { SettingsConflictError, SettingsValidationError } from "@/types/settings";
 import type { PatchResult, SettingValue } from "@/types/settings";
 import { usableFields } from "./declarationFields";
 import { buildImportPreview, type ImportDoc, type ImportPreview } from "./importPreview";
@@ -29,6 +29,12 @@ async function parseImportFile(file: File): Promise<ImportDoc> {
   }
   const record = parsed as Record<string, unknown>;
   return { format: String(record.format ?? ""), values: record.values };
+}
+
+/** Said where a key of the file was saved by somebody else since the preview; `again` whether the preview was made again. */
+function changedSincePreview(keys: string[], again = true): string {
+  const next = again ? "The preview is new; check it again." : "Choose the file again to compare it anew.";
+  return `${keys.join(", ")} changed since this preview, so nothing was imported. ${next}`;
 }
 
 /** Everything inside `container` a Tab key could land on — the same
@@ -191,8 +197,9 @@ export default function ImportDialog({ onClose }: { onClose: () => void }) {
     setSubmitError(null);
     setServerErrors(null);
     try {
-      // The endpoint checks no versions, so a save by somebody else since the
-      // preview is looked for here.
+      // A save by somebody else since the preview is looked for here, so the
+      // new preview is drawn at once, and by the endpoint, which is sent the
+      // versions the preview was made from.
       const mine = chosen.current;
       const stored = await ctx.reload();
       if (chosen.current !== mine) return;
@@ -205,20 +212,25 @@ export default function ImportDialog({ onClose }: { onClose: () => void }) {
         .filter((key) => (stored[key]?.updated_at ?? null) !== (comparedWith[key]?.updated_at ?? null));
       if (moved.length > 0) {
         compare(doc, stored);
-        setSubmitError(
-          `${moved.join(", ")} changed since this preview, so nothing was imported. The preview is new; check it again.`
-        );
+        setSubmitError(changedSincePreview(moved));
         return;
       }
+      const versions = Object.fromEntries(preview.lines.map(({ key }) => [key, stored[key]?.updated_at ?? null]));
       const res = await api.importSettings(
         policyKeys.length > 0
-          ? { format: doc.format, values, current_password: currentPassword }
-          : { format: doc.format, values }
+          ? { format: doc.format, values, versions, current_password: currentPassword }
+          : { format: doc.format, values, versions }
       );
       setResult(res);
       await ctx.reload();
     } catch (e) {
-      if (e instanceof SettingsValidationError) setServerErrors(e.errors);
+      if (e instanceof SettingsConflictError) {
+        const mine = chosen.current;
+        const stored = await ctx.reload();
+        if (chosen.current !== mine) return;
+        if (stored) compare(doc, stored);
+        setSubmitError(changedSincePreview(Object.keys(e.errors), Boolean(stored)));
+      } else if (e instanceof SettingsValidationError) setServerErrors(e.errors);
       else setSubmitError(getErrorMessage(e));
     } finally {
       setCurrentPassword("");

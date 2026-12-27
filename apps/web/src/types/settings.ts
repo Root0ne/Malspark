@@ -688,6 +688,9 @@ export interface ExportResponse {
 export interface ImportRequest {
   format: string;
   values: Record<string, unknown>;
+  /** Per key, the `updated_at` it was served with when the file was compared
+   *  (`null`: no stored row); a key changed since is refused with a 409. */
+  versions?: Record<string, string | null>;
   /** Sent when `values` changes a setting marked `needs_current_password`. */
   current_password?: string;
 }

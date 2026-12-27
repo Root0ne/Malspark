@@ -179,6 +179,10 @@ class ExportResponse(BaseModel):
 class ImportRequest(BaseModel):
     format: str
     values: dict[str, Any] = Field(default_factory=dict)
+    # Per imported key, the ``updated_at`` it was served with when the document
+    # was compared with it, as on ``PatchRequest``: a key saved or reset since is
+    # refused with 409 and nothing is imported; one left out is not checked.
+    versions: dict[str, datetime | None] = Field(default_factory=dict)
     # As on ``PatchRequest``: asked when ``values`` changes the sign-in policy.
     current_password: str | None = Field(None, max_length=128)
 

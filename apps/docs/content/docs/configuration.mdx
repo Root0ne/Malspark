@@ -5781,7 +5781,11 @@ fails. A key of a setting retired with no effect — `core.preprocessing.summari
 `core.preprocessing.summarizer_model`, `core.reporting.narrative_max_tokens` —
 is refused the same way, and its error says it is retired, what replaced it and
 to delete that key from the file and import again. A successful import
-writes one audit row (`settings.import`) naming the applied keys. The console previews the document against the current
+writes one audit row (`settings.import`) naming the applied keys. `versions` in
+the body names, per key, the `updated_at` that `GET /api/v1/settings` served it
+with (`null` for no stored row), as on `PATCH /api/v1/settings`: a key saved or
+reset since is refused with 409 and a per-key error, and nothing is imported. The
+console sends the versions its preview was made from. The console previews the document against the current
 configuration before sending it.
 
 ## Secrets
