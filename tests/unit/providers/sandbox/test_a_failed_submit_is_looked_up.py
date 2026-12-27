@@ -185,21 +185,23 @@ REFUSED = [httpx.ConnectError("refused"), httpx.ConnectTimeout("no route")]
 
 @pytest.mark.parametrize("refused", REFUSED, ids=["refused", "timeout"])
 class TestAConnectionNeverMade:
-    """The file was not sent, so a lookup that fails as well leaves nothing unknown."""
+    """The file was not sent, so no sample is its: nothing is looked up, and it is posted again."""
 
-    def test_the_file_is_posted_once_more(self, tmp_path: Path, refused: Exception) -> None:
+    def test_a_sample_of_the_same_file_is_not_taken_for_it(
+        self, tmp_path: Path, refused: Exception
+    ) -> None:
         name = f"reached-the-second-time-{type(refused).__name__}"
-        service = _Triage([refused, {"id": name}], [refused])
+        service = _Triage([refused, {"id": name}], [_listed("another-process-s")])
         assert service.provider.submit(_sample(tmp_path)) == name
-        assert service.asked == ["POST", *["GET"] * ARTEFACT_FETCH_ATTEMPTS, "POST"]
+        assert service.asked == ["POST", "POST"]
 
-    def test_twice_says_the_service_was_not_reached(
+    def test_never_says_the_service_was_not_reached(
         self, tmp_path: Path, refused: Exception
     ) -> None:
         service = _Triage([refused], [refused])
         with pytest.raises(ProviderError) as failed:
             service.provider.submit(_sample(tmp_path))
-        assert service.asked.count("POST") == 2
+        assert service.asked == ["POST"] * ARTEFACT_FETCH_ATTEMPTS
         assert "the service could not be reached" in str(failed.value)
         assert "unknown" not in str(failed.value)
 
@@ -211,7 +213,7 @@ class TestAConnectionNeverMade:
             service.provider.submit(_sample(tmp_path))
         assert service.asked.count("POST") == 2
 
-    def test_a_cancel_in_the_lookup_posts_nothing(self, tmp_path: Path, refused: Exception) -> None:
+    def test_a_cancel_in_the_wait_posts_nothing(self, tmp_path: Path, refused: Exception) -> None:
         service = _Triage([refused], [refused])
         slept: list[float] = []
         budget = FetchBudget(
@@ -219,7 +221,7 @@ class TestAConnectionNeverMade:
         )
         with fetch_budget(budget), pytest.raises(ProviderError, match="the job was cancelled"):
             service.provider.submit(_sample(tmp_path))
-        assert service.asked == ["POST", "GET"]
+        assert service.asked == ["POST", "POST"]
 
 
 class TestACancel:

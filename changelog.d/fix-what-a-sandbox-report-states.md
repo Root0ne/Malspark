@@ -8,6 +8,12 @@
 - **A command line the listing does not settle is said as such.** The line under the sample's
   commands counted a process whose parent's id several processes carry as "not attributed to the
   sample"; it now says that the listing does not say whether it is the sample's.
+- **A sample whose submission lost its connection is looked up, or said to be there twice.** CAPE is
+  asked for its tasks of the file before the file is sent again, and the one the submission made is
+  gone on with. A generic REST sandbox names no such call: the file is sent once more, and the run's
+  record says that a second task may exist (`submission_note`). A submission no connection was made
+  for sent nothing: it is waited for and made again, and Triage's samples are no longer searched for
+  it, where another process's sample of the same file could be taken for this run's.
 - **A renamed copy of the submitted file runs the sample.** A process whose whole image path is one the
   report lists a dropped file with the submitted digest at is the sample's, and so is what it
   started, also where a service or a scheduled task started it. A file name alone says nothing.

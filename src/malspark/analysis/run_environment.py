@@ -915,6 +915,8 @@ def _detonation_row(record: Any) -> dict[str, Any]:
                 row.pop(key, None)
     _read(row, "provider", lambda: _said(record.provider) if record.provider else NOT_REPORTED)
     _read(row, "task_id", lambda: _stated_text(record.task_id))
+    if not _read(row, "submission_note", lambda: _said(record.submission_note or "", prose=True)):
+        row.pop("submission_note", None)
     reported = _read(row, "reported", lambda: bool(record.reported))
     if not _read(
         row, "failure", lambda: _said(record.failure, prose=True) if record.failure else ""
@@ -959,8 +961,10 @@ def detonations_record(container: Any) -> list[dict[str, Any]] | None:
       ``arguments_honoured`` and ``arguments_via`` from the launch record;
       absent where none was asked for;
     * ``provider``, the sandbox provider's declared id; ``task_id``, the task
-      its submission answered; ``reported``, whether a report came back, and
-      ``failure``, why not, where none did;
+      its submission answered; ``submission_note``, only where the sample was
+      posted a second time, that the sandbox may hold a second task of it;
+      ``reported``, whether a report came back, and ``failure``, why not,
+      where none did;
     * what the provider stated of the run (``SandboxProvider.detonation_facts``,
       kept on the record by ``providers.detonation.stated_by``): ``detonated``,
       ``task_ids``, ``guest``, ``sandbox_version``, ``sandbox_commit``,

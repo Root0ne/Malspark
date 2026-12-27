@@ -928,6 +928,16 @@ class SandboxProvider(ServerOfItsOwn, ABC):
         """
         return None
 
+    def submission_note(self, task_id: str) -> str:
+        """What the job's record says of how ``task_id`` was submitted; ``""``, the default, for
+        nothing.
+
+        A submission posted a second time, where whether the sandbox had taken
+        the first could not be established, says that a second task of the
+        sample may exist (``providers.submission.SECOND_SUBMISSION_NOTE``).
+        """
+        return ""
+
     def attach_report(self, blob: bytes, *, filename: str) -> SandboxRun:
         raise ProviderError("this sandbox does not accept uploaded reports")
 

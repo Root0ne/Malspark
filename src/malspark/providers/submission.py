@@ -235,6 +235,13 @@ def not_honoured_reason(record: Any) -> str | None:
     return f"launch arguments requested, not honoured by {provider}" + (f": {note}" if note else "")
 
 
+# What a job's record says of a submission posted a second time where whether the
+# sandbox had taken the first could not be established.
+SECOND_SUBMISSION_NOTE = (
+    "the connection broke during the submission and it is not known whether the sandbox had "
+    "taken the sample, so it was submitted once more: a second task of it may exist, not read"
+)
+
 _ARGUMENTS_MASK = "[the launch arguments, withheld]"
 _LAUNCHER_MASK = "[the launcher text, withheld]"
 # The shortest value the masking looks for: a shorter one (``1``, ``-v``) is

@@ -78,6 +78,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import socket
 import threading
@@ -309,9 +310,12 @@ class PollConnection:
     (:func:`fetch_budget`) nothing is waited out and nothing moves.
     """
 
-    def __init__(self, what: str, deadline: float) -> None:
+    def __init__(
+        self, what: str, deadline: float, during: str = "while its status was polled"
+    ) -> None:
         self.deadline = deadline
         self._what = what
+        self._during = during
         self._budget = _FETCH_BUDGET.get()
         self._wait = self._budget.patience() if self._budget is not None else None
         self._failed = 0
@@ -344,8 +348,13 @@ class PollConnection:
         self._give_back()
         if self._budget.cancelled():
             self._wait.over(STOPPED)
-            raise ProviderError(f"{self._what}: the job was cancelled while its status was polled")
+            raise ProviderError(f"{self._what}: the job was cancelled {self._during}")
         return True
+
+    def reached(self) -> None:
+        """End a wait under way, noting nothing of the address: the caller has."""
+        if self._wait is not None:
+            self._wait.over(BACK)
 
     def answered(self, what: str = ANSWERED) -> None:
         """The sandbox answered something, or was reached: the connection is there."""
@@ -816,6 +825,84 @@ class _SubmitUnanswered(ProviderError):
         self.sent = sent
 
 
+def never_connected(exc: BaseException) -> bool:
+    """Whether the request that failed with ``exc`` had no connection, so nothing of it was sent."""
+    return isinstance(exc, httpx.ConnectError | httpx.ConnectTimeout) or (
+        isinstance(exc, _SubmitUnanswered) and not exc.sent
+    )
+
+
+def post_until_connected(
+    post: Callable[[], Any], *, what: str, sleep: Callable[[float], Any]
+) -> Any:
+    """``post()``'s answer, for every provider's submission.
+
+    A post no connection was made for sent nothing, so it cannot have made a
+    task and is made again: :data:`ARTEFACT_FETCH_ATTEMPTS` times in all, and
+    where the connection is gone it is waited out as a status poll's is
+    (:class:`PollConnection`). Any other failure is raised at once, and so is
+    the last one. Under a :class:`FetchBudget` the job's cancel ends a wait,
+    and no post follows it.
+    """
+    budget = _FETCH_BUDGET.get()
+    unposted = "and the file is not posted again"
+    connection = PollConnection(what, math.inf, during=unposted)
+    delay = _SUBMIT_RETRY_DELAY_SECONDS
+    tries = 0
+    try:
+        while True:
+            tries += 1
+            try:
+                return post()
+            except Exception as exc:
+                if not never_connected(exc):
+                    raise
+                if lost_connection(exc) is not None and connection.waited_out(exc):
+                    continue
+                if tries >= ARTEFACT_FETCH_ATTEMPTS:
+                    raise
+                logger.warning(
+                    "%s: no connection was made, so nothing was sent; it is posted again.", what
+                )
+                (budget.sleep if budget is not None else sleep)(delay)
+                delay = min(delay * _BACKOFF_FACTOR, _MAX_INTERVAL_SECONDS)
+                if budget is not None and budget.cancelled():
+                    raise ProviderError(f"{what}: the job was cancelled {unposted}") from None
+    finally:
+        connection.reached()
+
+
+def wait_to_post_again(lost: Exception, *, what: str, sleep: Callable[[float], Any]) -> None:
+    """The pause after a post that was sent and not answered; raises once the job is cancelled."""
+    logger.warning("%s: the post was not answered (%s).", what, type(lost).__name__)
+    if connection_made(lost):
+        _note_of_the_address(CONNECTED)
+    budget = _FETCH_BUDGET.get()
+    (budget.sleep if budget is not None else sleep)(_SUBMIT_RETRY_DELAY_SECONDS)
+    if budget is not None and budget.cancelled():
+        raise ProviderError(f"{what}: the job was cancelled, and the file is not posted again")
+
+
+def clock_ahead(response: httpx.Response, now: datetime) -> timedelta:
+    """How far the sandbox's clock runs ahead of ``now``, by the answer's ``Date`` header.
+
+    A cache's answer adds the seconds it is old (``Age``). Negative where
+    the clock runs behind; zero where either header cannot be read or no
+    ``Date`` is given. A proxy that writes a ``Date`` of its own cannot be
+    told from the sandbox: one whose clock runs ahead can cost one more
+    detonation.
+    """
+    try:
+        said = parsedate_to_datetime(response.headers.get("Date") or "")
+        age = int(response.headers.get("Age", "0"))
+        if age < 0:
+            return timedelta()
+        there = (said if said.tzinfo else said.replace(tzinfo=UTC)) + timedelta(seconds=age)
+    except (TypeError, ValueError, OverflowError):
+        return timedelta()
+    return there - now
+
+
 def fetch_report(
     attempt: Callable[[], Any],
     *,
@@ -1242,23 +1329,8 @@ class TriageSandboxProvider(SandboxProvider):
         return candidates.pop() if len(candidates) == 1 else None
 
     def _clock_ahead(self, response: httpx.Response) -> timedelta:
-        """How far the sandbox's clock runs ahead of this one, by the answer's ``Date`` header.
-
-        A cache's answer adds the seconds it is old (``Age``). Negative where
-        the clock runs behind; zero where either header cannot be read or no
-        ``Date`` is given. A proxy that writes a ``Date`` of its own cannot be
-        told from the sandbox: one whose clock runs ahead can cost one more
-        detonation.
-        """
-        try:
-            said = parsedate_to_datetime(response.headers.get("Date") or "")
-            age = int(response.headers.get("Age", "0"))
-            if age < 0:
-                return timedelta()
-            now = (said if said.tzinfo else said.replace(tzinfo=UTC)) + timedelta(seconds=age)
-        except (TypeError, ValueError, OverflowError):
-            return timedelta()
-        return now - self._now_utc()
+        """How far the sandbox's clock runs ahead of this one (:func:`clock_ahead`)."""
+        return clock_ahead(response, self._now_utc())
 
     def _launcher_for(self, path: Path, options: SubmissionOptions | None) -> BuiltLauncher | None:
         """The launcher archive of a submission that carries arguments; ``None`` without.
@@ -1318,8 +1390,10 @@ class TriageSandboxProvider(SandboxProvider):
         options: SubmissionOptions | None,
         sha256: str,
     ) -> str:
-        """The sample id of one submission of the file, posted at most twice.
+        """The sample id of one submission of the file, sent at most twice.
 
+        A post no connection was made for cannot have made a sample: nothing is
+        looked up for it, and it is made again (:func:`post_until_connected`).
         A post nothing answered for (:class:`_SubmitUnanswered`) can have been
         accepted in full, so its sample is looked up first: one found is gone
         on with and leaves no orphan behind. Where there is none the file is
@@ -1328,9 +1402,17 @@ class TriageSandboxProvider(SandboxProvider):
         exactly as it is: a 401 or a 400 means the request itself was refused.
         """
         posted_at = self._now_utc()
-        try:
+
+        def first_post() -> str:
+            nonlocal posted_at
+            posted_at = self._now_utc()
             return self._post_once(path, headers, built, options)
+
+        try:
+            return str(post_until_connected(first_post, what="Triage submit", sleep=self._sleep))
         except _SubmitUnanswered as exc:
+            if not exc.sent:
+                raise
             first = exc
         existing = self._sample_of_the_unanswered(first, sha256, headers, posted_at)
         if existing:
@@ -1343,15 +1425,9 @@ class TriageSandboxProvider(SandboxProvider):
                 f"{first}; posted once more: {exc}",
                 exc.what,
                 retry_after=exc.retry_after,
-                sent=first.sent or exc.sent,
             )
             second.__cause__ = exc
-        # A file no post sent has no sample to look up.
-        existing = (
-            self._sample_of_the_unanswered(second, sha256, headers, posted_at)
-            if second.sent
-            else None
-        )
+        existing = self._sample_of_the_unanswered(second, sha256, headers, posted_at)
         if existing:
             return existing
         raise second
@@ -1405,17 +1481,15 @@ class TriageSandboxProvider(SandboxProvider):
         """The sample the post behind ``lost`` made, or ``None`` where none is known to be it.
 
         Looked up after a wait (:meth:`_wait_after`), so that a sample listed a
-        little late is found. Raises where the samples could not be listed and
-        the file may have been sent: whether it was taken is then not known,
-        and posting it again could detonate it twice.
+        little late is found. Raises where the samples could not be listed:
+        whether the file was taken is then not known, and posting it again
+        could detonate it twice.
         """
         logger.warning("Triage: submit was not answered (%s); reconciling.", lost.what)
         self._wait_after(lost)
         try:
             existing = self._find_owned_sample_since(sha256, headers, posted_at)
         except ArtefactFetchFailed as exc:
-            if not lost.sent:
-                return None
             raise ProviderError(
                 f"{lost}; the account's samples could not be listed ({exc.cause}), so whether "
                 "Triage took the file is unknown, and it is not posted again"
