@@ -14,7 +14,8 @@ of their own were read. Several answers count together only where they are
 answers of one index (the same image base, counts and joined sources). A line
 that does not read as a row, a routine that holds nothing of its own, an
 answer about another file, and one that says itself, or was asked in a way,
-that it is a page, a cut or a filtered part (:func:`_extent`) prove nothing.
+that it is a page, a cut or a filtered part (:func:`_extent`) prove nothing,
+and beside an answer that states more routines than were read none is whole.
 
 Where two answers list different routines, or name different calls in one, the
 rows of both are read, each name under the entry that lists it
@@ -93,7 +94,7 @@ _NAME_CHARS = 60
 _NAME_KEYS = {"slot_calls": CALLS, "imports": CALLS, "resolved": "resolves"}
 # Counts of rows an answer may state beside its ``total``: one that differs says
 # the answer holds a part.
-_ROW_COUNTS = ("total_matched", "matched", "returned")
+_ROW_COUNTS = ("total_matched", "matched", "returned", "total_count", "totalCount")
 # The most a count can be: past it a number is no count of anything in a file.
 _MOST = 1 << 63
 
@@ -201,6 +202,10 @@ class IndexReads:
             adds = [unlisted(at, row, seen) is not None for at, row in read.rows.items()]
             if read.entry in first or any(adds):
                 used.append(read)
+        # Every answer that states more routines than were read is named with those read.
+        named = {read.entry for read in used}
+        known = len(_routines_of(used))
+        used.extend(r for r in self.read if r.entry not in named and (r.total or 0) > known)
         return tuple(used)
 
     def whole(self) -> tuple[IndexRead, ...]:
@@ -210,7 +215,8 @@ class IndexReads:
 
     def used(self) -> tuple[IndexRead, ...]:
         """The answers a reader takes rows from: the whole ones first, then each that lists a
-        routine or a name those before it do not; every one where none is whole."""
+        routine or a name those before it do not, and each that states more routines than all
+        of them list; every one where none is whole."""
         return self._used
 
     def complete(self) -> bool:
@@ -222,7 +228,8 @@ class IndexReads:
         reads = self.used()
         if not reads:
             return ""
-        routines = {at for read in reads for at in (*read.rows, *read.bare)}
+        listed = _routines_of(reads)
+        routines = listed.union(*(read.bare for read in reads))
         by = _listed(dict.fromkeys(_agent(read.agent) for read in reads))
         entries = _listed(dict.fromkeys(read.entry for read in reads))
         where = f" in {entries}" if ids else ""
@@ -236,10 +243,11 @@ class IndexReads:
             form = "as a table"
         if self.complete():
             how, others = "read whole", ""
-        elif any(
-            read.part or (read.total or 0) > len(self._routines[read.index]) for read in reads
+        elif any((read.total or 0) > len(listed) for read in reads) or (
+            # What one page leaves out another may list, so only a page alone says it.
+            len(reads) == 1 and reads[0].part
         ):
-            how, others = "read in part", "; the others were not read"
+            how, others = "read in part", "; it lists others too"
         else:
             how, others = "read", "; whether it lists others is not known"
         said = f"{how}{where} by {by}, {form} ({count}{others})"
@@ -250,6 +258,11 @@ class IndexReads:
         if ids:
             return _listed((f"{entry}: {why}" for entry, _by, why in self.unread), "; ")
         return _listed(dict.fromkeys(why for _entry, _by, why in self.unread), "; ")
+
+
+def _routines_of(reads: Iterable[IndexRead]) -> set[int]:
+    """The distinct routines the answers list."""
+    return {at for read in reads for at in read.rows}
 
 
 def _lacks(reads: Sequence[IndexRead]) -> str:
@@ -378,19 +391,25 @@ def _take(rows: dict[int, dict[str, Any]], at: int, row: Mapping[str, Any]) -> N
         held[key].extend(cells if isinstance(cells, list) else ())
 
 
-def _rows(lines: Iterable[str]) -> tuple[dict[int, dict[str, Any]], frozenset[int]]:
+def _rows(lines: Iterable[str]) -> tuple[dict[int, dict[str, Any]], frozenset[int], bool]:
+    """The rows the lines hold, the routines that hold nothing, and whether a line is a
+    routine's and does not read as a row: what it lists is not known."""
     rows: dict[int, dict[str, Any]] = {}
     bare: set[int] = set()
+    odd = False
     for line in lines:
-        read = table_row(line) if line.startswith("- 0x") else None
+        if not line.startswith("- 0x"):
+            continue
+        read = table_row(line)
         if read is None:
+            odd = True
             continue
         at, row = read
         if row.pop("own"):
             _take(rows, at, row)
         else:
             bare.add(at)
-    return rows, frozenset(bare)
+    return rows, frozenset(bare), odd
 
 
 def _answer(entry: Any) -> Any:
@@ -474,6 +493,8 @@ def _read(entry: Any) -> IndexRead | str:
         return NO_CODE
     rows: dict[int, dict[str, Any]] = {}
     bare: frozenset[int] = frozenset()
+    odd = False
+    unreadable = CUT if getattr(entry, "truncated", False) else OTHER_FORM
     if isinstance(data.get("rows"), list):
         form = ROWS
         for row in data["rows"]:
@@ -482,14 +503,14 @@ def _read(entry: Any) -> IndexRead | str:
                 _take(rows, at, row)
     elif isinstance(data.get("table"), str):
         form = TABLE
-        rows, bare = _rows(data["table"].split("\n"))
+        rows, bare, odd = _rows(data["table"].split("\n"))
         if not rows and data.get("total") != 0:
-            return CUT if getattr(entry, "truncated", False) else OTHER_FORM
+            return unreadable
     elif isinstance(data.get("row"), str):
         form = ROUTINE
-        rows, bare = _rows([data["row"]])
+        rows, bare, odd = _rows([data["row"]])
         if not rows and not bare:
-            return NO_ROUTINE
+            return unreadable if odd else NO_ROUTINE
     else:
         return OTHER_FORM
     part, proves = (
@@ -505,7 +526,7 @@ def _read(entry: Any) -> IndexRead | str:
         bare=bare,
         total=_count(data.get("total")),
         part=part,
-        proves=proves,
+        proves=proves and not odd,
         index=repr(
             (
                 data.get("image_base"),

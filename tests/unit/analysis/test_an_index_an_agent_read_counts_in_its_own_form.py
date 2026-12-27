@@ -163,7 +163,7 @@ class TestWhatTheWriterIsTold:
         assert (
             "the function index (ev_0031, ev_0032) lists no call to it among the routines read "
             "from it; it was read in part by reader, second, one routine at a time "
-            "(2 routines; the others were not read)" in text
+            "(2 routines; it lists others too)" in text
         )
         assert printed.endswith("among the routines read from it")
 
@@ -207,6 +207,14 @@ class TestWhatTheWriterIsTold:
             (_entry(31, _answered(not_read="no: another machine")), "none of this file's code"),
             (_entry(31, _answered(row="no: no function holds it")), "it answered no routine"),
             (_entry(31, {"listing": [1, 2]}), "a form the platform reads no routines from"),
+            (
+                _entry(31, _answered(row='- 0x401000: calls "A'), truncated=True),
+                "its answer was cut, and no routine can be read from it",
+            ),
+            (
+                _entry(31, _answered(row="- 0x401000: jumps nowhere")),
+                "a form the platform reads no routines from",
+            ),
         ],
     )
     def test_an_answer_that_lists_nothing_is_said_with_why(
@@ -263,7 +271,7 @@ class TestACallAnyAnswerListsIsListed:
         assert (
             "the function index (ev_0031, ev_0032) lists no call to it among the routines read "
             "from it; it was read in part by reader, second, as a table and one routine at a time "
-            "(4 routines; the others were not read)" in text
+            "(4 routines; it lists others too)" in text
         )
         assert printed.endswith("among the routines read from it")
 
@@ -318,13 +326,15 @@ class TestAnAnswerThatSaysItIsAPart:
             ({"offset": 40}, {}),
             ({"total_matched": 4000}, {}),
             ({"returned": 2}, {}),
+            ({"total_count": 4000}, {}),
+            ({"totalCount": 4000}, {}),
         ],
     )
     def test_its_count_proves_nothing_whole(
         self, says: dict[str, Any], args: dict[str, Any]
     ) -> None:
         text, printed = _said([_entry(31, _table(ROWS) | says, args=args)])
-        assert "it was read in part by reader, as a table (3 routines; the others were" in text
+        assert "it was read in part by reader, as a table (3 routines; it lists others too)" in text
         assert printed.endswith("among the routines read from it")
 
     @pytest.mark.parametrize(
@@ -359,6 +369,49 @@ class TestAnAnswerThatSaysItIsAPart:
     ) -> None:
         text, _ = _said([_entry(31, _table(ROWS) | says, args=args)])
         assert "it was read whole by reader" in text
+
+    def test_pages_read_to_the_end_are_not_said_to_leave_routines_out(self) -> None:
+        pages = [
+            _entry(31, _table(ROWS[:2], 4) | {"next_offset": 2}),
+            _entry(32, _table([ROWS[2], SECRET], 4) | {"offset": 2}),
+        ]
+        text, printed = _said(pages)
+        assert "as a table (4 routines; whether it lists others is not known)" in text
+        assert printed.endswith("among the routines read from it")
+        assert (
+            "it was read in part by reader, as a table (2 routines; it lists others too)"
+            in (_said(pages[:1])[0])
+        )
+
+    def test_a_table_and_the_one_routine_it_left_out_are_not_said_in_part(self) -> None:
+        # The two state their joined sources differently, so no count of theirs proves a whole.
+        alone = _one(ROWS[2]) | {"joined": ["header", "decoder"]}
+        text, _ = _said([_entry(31, _table(ROWS[:2])), _entry(32, alone)])
+        assert "(3 routines; whether it lists others is not known)" in text
+
+    @pytest.mark.parametrize("says", [{"truncated": True}, {}])
+    def test_an_answer_that_states_more_routines_leaves_none_whole(
+        self, says: dict[str, Any]
+    ) -> None:
+        more = _table(ROWS, 4000) | says
+        text, printed = _said([_entry(31, _table(ROWS)), _entry(32, more, "second")])
+        # The entry the larger number stands in is named with the one the rows are from.
+        assert (
+            "the function index (ev_0031, ev_0032) lists no call to it among the routines read "
+            "from it; it was read in part by reader, second, as a table "
+            "(3 routines; it lists others too)" in text
+        )
+        assert printed.endswith("among the routines read from it")
+
+    def test_a_line_that_is_no_row_proves_nothing_whole(self) -> None:
+        data = _table(ROWS)
+        cut = row_line(_row(0x1000, calls=("SecretApi",)), "this answer").partition(");")[0]
+        data["table"] = f"{data['table']}\n{cut}"
+        text, printed = _said([_entry(31, data)], "SecretApi")
+        assert "(3 routines; whether it lists others is not known)" in text
+        assert printed == (
+            "the function index lists no call to SecretApi among the routines read from it"
+        )
 
     def test_more_routines_than_an_index_states_prove_its_count_wrong(self) -> None:
         entries = [_entry(31, _table(ROWS)), _entry(32, _one(SECRET))]
@@ -416,6 +469,32 @@ class TestThePackSOwnRows:
     def test_whole_rows_are_said_as_they_were(self) -> None:
         text, printed = _said([self._pack()])
         assert '"OtherThing": the function index (ev_0024) lists no call to it; ev_0005' in text
+        assert printed == "the function index lists no call to OtherThing"
+
+    @pytest.mark.parametrize(
+        ("rows", "total"),
+        [
+            # The pack's own index counts more routines than the whole table lists.
+            (ROWS[:2], 5),
+            # Its rows hold a routine the whole table does not.
+            ([ROWS[0], _row(0x6000)], None),
+        ],
+    )
+    def test_cut_rows_a_whole_table_does_not_cover_are_not_said_whole(
+        self, rows: list[dict[str, Any]], total: int | None
+    ) -> None:
+        held = _answered(rows=rows) | {"total": total}
+        pack = _entry(24, held, "pipeline", INDEX_TOOL, truncated=True)
+        text, printed = _said([pack, _entry(31, _table(ROWS))])
+        assert (
+            "the function index (ev_0024, ev_0031) lists no call to it among the routines read "
+            "from it; it was read whole in ev_0031 by reader" in text
+        )
+        assert printed.endswith("among the routines read from it")
+
+    def test_cut_rows_a_whole_table_covers_are_whole_with_it(self) -> None:
+        pack = _entry(24, _answered(rows=ROWS[:2]), "pipeline", INDEX_TOOL, truncated=True)
+        _, printed = _said([pack, _entry(31, _table(ROWS))])
         assert printed == "the function index lists no call to OtherThing"
 
     def test_an_answer_about_one_routine_takes_the_place_of_no_index(self) -> None:

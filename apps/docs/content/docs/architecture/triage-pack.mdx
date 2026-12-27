@@ -373,15 +373,18 @@ the answer states it lacks: sources it did not include, functions the decoder
 stopped early in, a doubtful import table. An answer, or several of one index,
 is whole only when as many distinct routines were read as the answer states it
 lists, so `total` must be the index's own number of routines holding artefacts,
-never the number a page or a filter returned. An answer that says itself it is
-a page, a cut or a filtered part (`truncated`, `next_offset`, a page number, a
-`total_matched` or `returned` that differs from `total`), or that was asked for
-with a filter, an offset or a limit it reached, proves nothing whole. Where two
-answers list different routines, or different calls in one routine, both are
-read and each call is cited to the answer that lists it; this holds beside the
-pack's own whole rows too, so a call one answer lists is never said to be listed
-nowhere. The writer's line is left out where its bound has no room for it
-beside the pack.
+never the number a page or a filter returned. An answer proves nothing whole
+when it says itself that it is a page or a cut (`truncated`, `next_offset`, a
+page number, a `total_matched`, `returned` or `total_count` that differs from
+`total`), when it holds a routine's line the platform cannot read, or when it
+was asked for with a filter or a start the platform knows by name (`query`,
+`filter`, `pattern`, `offset`) or a limit it reached. Where an answer, or a cut
+pack entry, states more routines than were read, a name is denied only among
+the routines read. Where two answers list different routines, or different calls
+in one routine, both are read and each call is cited to the answer that lists
+it; this holds beside the pack's own whole rows too, so a call one answer lists
+is never said to be listed nowhere. The writer's line is left out where its
+bound has no room for it beside the pack.
 "No function index was read" is said only where no answer is there; an entry
 that lists no routine is named with why (dropped, failed, not shown, no code
 read). A text line counts a routine's strings without writing them, so its

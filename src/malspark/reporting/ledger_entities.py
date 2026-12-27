@@ -333,12 +333,14 @@ def _named_in(names: RunNames, routine: int, row: Mapping[str, Any], entry_id: s
             held.resolved_in[routine] = None
 
 
-def _index_read_again(names: RunNames, reads: IndexReads) -> None:
+def _index_read_again(names: RunNames, reads: IndexReads, stated: int) -> None:
     """The routines the index answers of another form list, where the pack's rows are not whole.
 
     Every answer that lists a routine, or a name in one, that those before it do not is
     read, the pack's own rows first: a row of theirs writes more than a text line does.
-    Each name is held under the entry that lists it.
+    Each name is held under the entry that lists it. The index is whole where these
+    answers are and list every routine the pack's rows do, and as many as it states
+    (``stated``, 0 where it states no number).
     """
     names.index_reads = reads
     used = reads.used()
@@ -348,14 +350,14 @@ def _index_read_again(names: RunNames, reads: IndexReads) -> None:
     # What the pack's own rows list stays theirs.
     names.row_entry = dict.fromkeys(names.callees, entry_id)
     seen = _names_listed(names)
-    rows = set(names.rows)
+    rows: set[int] = set()
     for read in used:
         for at, listed in read.rows.items():
             routine = one_spelling(at, names.bases)
+            rows.add(routine)
             row = unlisted(routine, listed, seen)
             if row is None:
                 continue
-            rows.add(routine)
             names.row_entry.setdefault(routine, read.entry)
             if row.get(STRINGS_COUNTED):
                 names.strings_counted.setdefault(routine, read.entry)
@@ -364,11 +366,12 @@ def _index_read_again(names: RunNames, reads: IndexReads) -> None:
     for read in reads.read:
         for at in read.bare:
             names.rows_bare.setdefault(one_spelling(at, names.bases), read.entry)
-    names.rows = frozenset(rows)
+    covered = names.rows <= rows and stated <= len(rows)
+    names.rows |= rows
     names.index_entry = ", ".join(
         dict.fromkeys([*([entry_id] if entry_id else []), *(read.entry for read in used)])
     )
-    names.index_whole = reads.complete()
+    names.index_whole = covered and reads.complete()
     names.index_cut = not names.index_whole
 
 
@@ -563,7 +566,8 @@ def run_names(entries: Iterable[Any], bases: Sequence[int] = ()) -> RunNames:
         names.index_whole = not found.index_cut and isinstance(data.get("other_callees"), Mapping)
     reads = index_reads(entries, of_the_sample)
     if not isinstance(data, Mapping) or found.index_cut:
-        _index_read_again(names, reads)
+        stated = data.get("total") if isinstance(data, Mapping) else None
+        _index_read_again(names, reads, stated if isinstance(stated, int) else 0)
     _calls_listed_elsewhere(names, reads)
     for entry in entries:
         if not getattr(entry, "ok", True):
