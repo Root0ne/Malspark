@@ -1582,10 +1582,26 @@ def taken_and_unsettled(
     return taken, stops
 
 
+def _redis_user(url: str) -> str:
+    """The user a REDIS_URL signs in as, decoded: its own, or its query's where it names none."""
+    with contextlib.suppress(ValueError):
+        parts = urllib.parse.urlsplit(url)
+        asked = urllib.parse.parse_qs(parts.query).get("username", [""])
+        return urllib.parse.unquote(parts.username or "") or asked[0]
+    return ""
+
+
 def _derived(
-    root: Path, environ: Mapping[str, str], docker_env: Mapping[str, str]
+    root: Path,
+    environ: Mapping[str, str],
+    docker_env: Mapping[str, str],
+    old: Mapping[str, str],
 ) -> dict[str, str]:
-    """bootstrap.env's values as docker/.env and the published ports give them."""
+    """bootstrap.env's values as docker/.env and the published ports give them.
+
+    docker/.env has no name for a Redis user, so the one the REDIS_URL of
+    ``old`` (bootstrap.env as it is) names is kept.
+    """
     host = _host(environ, docker_env)
     quote = urllib.parse.quote
     user = docker_env.get("POSTGRES_USER") or _DATABASE_DEFAULT
@@ -1593,6 +1609,8 @@ def _derived(
     postgres = port_of("POSTGRES_PORT", root, environ, docker_env)
     redis = port_of("REDIS_PORT", root, environ, docker_env)
     minio = port_of("MINIO_API_PORT", root, environ, docker_env)
+    login = f"{quote(_redis_user(old.get('REDIS_URL', '')), safe='')}:"
+    login += quote(docker_env["REDIS_PASSWORD"], safe="")
     return {
         "DATABASE_URL": (
             f"postgresql+asyncpg://{quote(user, safe='')}"
@@ -1600,7 +1618,7 @@ def _derived(
             # As written: SQLAlchemy does not decode it, nor does compose encode it.
             f"@{host}:{postgres}/{database}"
         ),
-        "REDIS_URL": f"redis://:{quote(docker_env['REDIS_PASSWORD'], safe='')}@{host}:{redis}/0",
+        "REDIS_URL": f"redis://{login}@{host}:{redis}/0",
         "MINIO_ENDPOINT": f"{host}:{minio}",
         "MINIO_ACCESS_KEY": docker_env["MINIO_ROOT_USER"],
         "MINIO_SECRET_KEY": docker_env["MINIO_ROOT_PASSWORD"],
@@ -1804,7 +1822,7 @@ def _env_init(root: Path, environ: Mapping[str, str], force: bool) -> int:
             for note in _unset_notes(docker_env, taken, stops):
                 _say(f"  warn     {note}")
             return 1
-        derived = _derived(root, environ, docker_env)
+        derived = _derived(root, environ, docker_env, old)
         kept = _set_lines(bootstrap_path)
         exported = _exported(kept)
         for key in derived:

@@ -149,6 +149,25 @@ class TestASecretOnlyBootstrapEnvHolds:
         line = next(ln for ln in capsys.readouterr().out.splitlines() if "taken from" in ln)
         assert "POSTGRES_DB" in line and "POSTGRES_USER" in line and "ops" not in line
 
+    @pytest.mark.parametrize("asked", [False, True], ids=["in the url", "in its query"])
+    @pytest.mark.parametrize("held", [None, ""], ids=["taken from the url", "generated"])
+    def test_a_redis_url_derived_again_keeps_its_user(
+        self, checkout: Path, asked: bool, held: str | None
+    ) -> None:
+        user, word = "ops%40site", OTHER if held is None else held
+        login = f"{user}:{word}@"
+        host = "127.0.0.1:6379/0"
+        url = (
+            f"redis://{host}?username={user}&password={word}" if asked else f"redis://{login}{host}"
+        )
+        _write(checkout, "bootstrap.env", REDIS_URL=url)
+        assert dev.env_init(checkout, {}, force=True) == 0
+
+        written = urllib.parse.urlsplit(_boot(checkout)["REDIS_URL"])
+        assert written.username == user
+        assert written.password == _docker(checkout)["REDIS_PASSWORD"]
+        assert held is not None or written.password == word
+
     @pytest.mark.parametrize("held", [{"POSTGRES_USER": "app"}, {"POSTGRES_PASSWORD": OTHER}])
     def test_a_user_or_a_password_docker_env_holds_is_not_mixed_with_the_url_s(
         self, checkout: Path, held: dict[str, str]

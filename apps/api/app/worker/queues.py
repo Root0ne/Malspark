@@ -6,7 +6,7 @@ both need lives here rather than in either of them.
 
 from __future__ import annotations
 
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from arq.connections import RedisSettings
 from arq.constants import default_queue_name
@@ -26,25 +26,28 @@ ATTCK_QUEUE = f"{default_queue_name}:attck"
 
 
 def build_redis_settings(redis_url: str) -> RedisSettings:
-    """Build arq's RedisSettings from a redis:// URL, credentials included.
+    """arq's RedisSettings from ``REDIS_URL``, read as the Redis client reads it.
 
-    ``redis://:${REDIS_PASSWORD}@redis:6379/0`` (the compose default once Redis
-    runs with --requirepass) carries a password. arq's own ``RedisSettings.
-    from_dsn`` parses that password correctly; the bug this function fixed
-    was in ``WorkerSettings``'s previous hand-rolled URL parsing, which
-    dropped it — every queue command the worker issued then came back NOAUTH
-    against a password-protected Redis.
+    The job queue and every other connection of the platform open the same
+    URL, so both take the same user, password and database from it: the user
+    and the password of the URL's own part, percent-decoded, before those of
+    its query (``?username=…&password=…``), and the query's ``db`` before the
+    path. arq's own ``RedisSettings.from_dsn`` reads neither the credentials
+    of a query nor an encoded one.
     """
     parsed = urlparse(redis_url)
+    asked = {name: unquote(values[0]) for name, values in parse_qs(parsed.query).items()}
+    unix = parsed.scheme == "unix"
+    path = "" if unix else parsed.path.strip("/")
     return RedisSettings(
         host=parsed.hostname or "localhost",
         port=parsed.port or 6379,
-        database=int((parsed.path or "/0").strip("/") or 0),
+        unix_socket_path=unquote(parsed.path) if unix else None,
+        database=int(asked.get("db") or path or 0),
         # The userinfo is percent-encoded in a URL (a password with ``@``,
-        # ``:`` or ``/`` has to be): ``urlparse`` leaves it so, and the server
-        # then received the encoded text as the password.
-        username=unquote(parsed.username) if parsed.username else None,
-        password=unquote(parsed.password) if parsed.password else None,
+        # ``:`` or ``/`` has to be), and the server takes it decoded.
+        username=unquote(parsed.username or "") or asked.get("username") or None,
+        password=unquote(parsed.password or "") or asked.get("password") or None,
         # ``rediss://`` is Redis over TLS; connecting in the clear to a
         # TLS-only endpoint fails every queue command.
         ssl=parsed.scheme == "rediss",

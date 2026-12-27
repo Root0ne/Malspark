@@ -503,9 +503,11 @@ class ReportService:
     async def _get_arq_redis(self) -> ArqRedis:
         """Lazy-initialize ARQ Redis connection for job enqueueing."""
         if self._arq_redis is None:
-            from arq.connections import RedisSettings, create_pool
+            from arq.connections import create_pool
 
-            self._arq_redis = await create_pool(RedisSettings.from_dsn(settings.redis_url))
+            from app.worker.queues import build_redis_settings
+
+            self._arq_redis = await create_pool(build_redis_settings(settings.redis_url))
         return self._arq_redis
 
     async def list_reports(
