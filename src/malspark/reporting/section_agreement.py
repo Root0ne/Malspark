@@ -3048,9 +3048,11 @@ def _no_index_read(names: Any, ids: bool) -> str:
 
 def _how_index_read(names: Any) -> str:
     """How an index of another form than the pack's rows was read, and what is not kept of
-    the others; ``""`` where the pack's own rows are read whole."""
+    the others; ``""`` where the pack's own rows are read whole. The entries are named only
+    where they are not the ones the sentence names as the index already."""
     reads = names.index_reads
-    said = reads.said()
+    entries = ", ".join(dict.fromkeys(read.entry for read in reads.used()))
+    said = reads.said(ids=entries != names.index_entry)
     if not said:
         return ""
     missing = reads.missing()
@@ -3068,7 +3070,7 @@ def _index_entries(names: Any) -> str:
 def _index_named(names: Any, routines: Iterable[int]) -> str:
     """The entries whose index rows list ``routines``."""
     held = names.row_entry
-    return ", ".join(dict.fromkeys(held.get(at, names.index_entry) for at in routines))
+    return ", ".join(dict.fromkeys(held.get(at) or _index_entries(names) for at in routines))
 
 
 def _no_call_listed(name: str, names: Any, said: Sequence[str]) -> tuple[str, str]:
@@ -3109,16 +3111,18 @@ def _api_fact(
         return None
     bases = names.bases
     routines: dict[int, int | None] = {}
+    listing: dict[int, str] = {}
     sources: dict[str, None] = {}
     for call in held.calls:
         routines.setdefault(call.routine, call.slot)
+        listing.setdefault(call.routine, call.entry or names.index_entry)
         sources.update(dict.fromkeys(call.named_by))
     rows: list[str] = []
     listings: list[str] = []
     index = names.index_entry
     if routines:
         shown = list(routines.items())[:_CALLERS_SHOWN]
-        index = _index_named(names, [routine for routine, _slot in shown])
+        index = ", ".join(dict.fromkeys(listing[routine] for routine, _slot in shown))
         where = ", ".join(
             f"the routine at {_offsets([routine], bases)}"
             + (f" through the slot at {_offsets([slot], bases)}" if slot is not None else "")
@@ -3313,17 +3317,20 @@ def _calls_said(called: Sequence[int], data: int, bases: Sequence[int]) -> str:
 
 def _no_text_tied(names: Any, routine: int) -> str:
     """What the function index says of a routine it writes no text for: that it ties none to
-    it, that its row counts strings and writes none, or that no row of it was read."""
-    if routine in names.strings_counted:
+    it, that its row counts strings and writes none, that it holds nothing of its own, or
+    that no row of it was read."""
+    if counted := names.strings_counted.get(routine):
         return (
-            f"the function index ({_index_named(names, [routine])}) counts that routine's strings "
-            "and does not write them"
+            f"the function index ({counted}) counts that routine's strings and does not write them"
         )
-    if names.index_cut and routine not in names.rows:
-        return (
-            f"the function index ({_index_entries(names)}) was read in part, and no row of that "
-            "routine was read"
-        )
+    if routine not in names.rows:
+        if bare := names.rows_bare.get(routine):
+            return f"the function index ({bare}) lists no string for that routine"
+        if names.index_cut:
+            return (
+                f"no row of that routine was read from the function index "
+                f"({_index_entries(names)}), so whether it ties a text to it is not known"
+            )
     return f"the function index ({_index_named(names, [routine])}) ties no text to that routine"
 
 
@@ -3388,6 +3395,8 @@ def _text_at_fact(key: str, names: Any) -> _NameFact | None:
         qualifier=tail.split(" (", 1)[0],
         cites=_ids(
             [names.index_entry, *ref.listed_in, *names.decoded_entries]
+            # The answer that says the routine holds nothing may be no index named.
+            + ([] if texts or routine in names.rows else [names.rows_bare.get(routine, "")])
             + [source for t in texts for source in t.sources]
         ),
         rows=rows,

@@ -8,12 +8,17 @@ its address. Each is an index somebody read, and the writer of the report is
 told of it as such: which entries, read by whom, whole or in part, and what the
 form does not hold.
 
-An answer is whole only where that is proven: the answer states how many
-routines its index lists (``total``), and as many distinct routines holding
-artefacts of their own were read. Several answers count together only where
-they are answers of one index (the same image base, counts and joined
-sources). A line that does not read as a row, a routine that holds nothing of
-its own, and an answer about another file prove nothing.
+An index is whole only where that is proven: its answers state how many
+routines it lists (``total``), and as many distinct routines holding artefacts
+of their own were read. Several answers count together only where they are
+answers of one index (the same image base, counts and joined sources). A line
+that does not read as a row, a routine that holds nothing of its own, an
+answer about another file, and one that says itself, or was asked in a way,
+that it is a page, a cut or a filtered part (:func:`_extent`) prove nothing.
+
+Where two answers list different routines, or name different calls in one, the
+rows of both are read, each name under the entry that lists it
+(:func:`unlisted`).
 
 A text line names each call and resolved name, and counts the strings a
 routine refers to without writing them, so a row read from one holds no text
@@ -31,12 +36,22 @@ import json
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import cached_property
 from typing import Any
 
+from malspark.agents.output_shortening import bounding_arguments, narrowing_arguments
 from malspark.core.declared_reading import kind_of
 from malspark.core.platform_sources import PIPELINE_AGENT
+from malspark.schemas.answer_completeness import read_answer
 from malspark.schemas.evidence import answer_not_shown
-from malspark.tools.artefact_index import NOT_READ, SELF, SLOT_CALLS_SAID
+from malspark.tools.artefact_index import (
+    IMPORTS_CUT,
+    NOT_JOINED,
+    NOT_READ,
+    SELF,
+    SLOT_CALLS_SAID,
+    UNDECODED_FUNCTIONS,
+)
 from malspark.utils.written_forms import pack_escaped, pack_reads
 
 __all__ = [
@@ -45,8 +60,8 @@ __all__ = [
     "IndexRead",
     "IndexReads",
     "index_reads",
-    "rows_for_names",
     "table_row",
+    "unlisted",
 ]
 
 INDEX_KIND = "function_index"
@@ -61,13 +76,26 @@ DROPPED = "its answer was dropped (evidence byte budget)"
 NOT_SHOWN = "its answer was not shown to the agent that asked (no room in its conversation)"
 NO_CODE = "it read none of this file's code"
 NO_ROUTINE = "it answered no routine"
+CUT = "its answer was cut, and no routine can be read from it"
 OTHER_FORM = "its answer is in a form the platform reads no routines from"
+
+# What a routine does with an API its row names, as :func:`unlisted` keeps it apart.
+CALLS = "calls"
 
 # The key a row read from a text line holds its number of strings under.
 STRINGS_COUNTED = "strings_counted"
 
 # How many entries, and sources not joined, one sentence names; the rest are counted.
 _NAMED = 6
+# How many characters of an agent's or a source's name a sentence writes.
+_NAME_CHARS = 60
+# The keys a row names APIs under, and what each says the routine does with one.
+_NAME_KEYS = {"slot_calls": CALLS, "imports": CALLS, "resolved": "resolves"}
+# Counts of rows an answer may state beside its ``total``: one that differs says
+# the answer holds a part.
+_ROW_COUNTS = ("total_matched", "matched", "returned")
+# The most a count can be: past it a number is no count of anything in a file.
+_MOST = 1 << 63
 
 _QUOTED = r'"(?:[^"\\]|\\.)*+"'
 _ROW_HEAD = re.compile(
@@ -103,9 +131,17 @@ class IndexRead:
     # Routines the answer gave that hold nothing of their own.
     bare: frozenset[int] = frozenset()
     total: int | None = None
+    # Whether the answer says itself that it is a part, and whether its count of
+    # rows can prove an index whole (:func:`_extent`).
+    part: bool = False
+    proves: bool = True
     # What the answers of one index state alike.
     index: str = ""
     not_joined: tuple[str, ...] = ()
+    # What the answer states it lacks: how many functions the decoder stopped
+    # in, and whether something is said of its import table.
+    undecoded: int = 0
+    imports_cut: bool = False
 
 
 @dataclass(frozen=True)
@@ -115,38 +151,77 @@ class IndexReads:
     read: tuple[IndexRead, ...] = ()
     # The entries that list no routine, each with why.
     unread: tuple[tuple[str, str, str], ...] = ()
+    # The answers in the pack's own form (``rows``): their readers are others, and
+    # only the calls they list count here.
+    listed: tuple[IndexRead, ...] = ()
 
-    def whole(self) -> tuple[IndexRead, ...]:
-        """The answers that together list every routine of one index, the fewest that do:
-        one alone where one does. Empty where none is proven whole."""
+    @cached_property
+    def _routines(self) -> dict[str, set[int]]:
+        """The distinct routines read of each index."""
+        found: dict[str, set[int]] = {}
+        for read in self.read:
+            found.setdefault(read.index, set()).update(read.rows)
+        return found
+
+    @cached_property
+    def _whole(self) -> dict[str, tuple[IndexRead, ...]]:
+        """The indexes proven whole, each with the fewest answers that list all of it: one
+        alone where one does. An index more routines were read of than it states is none."""
         groups: dict[str, list[IndexRead]] = {}
         for read in self.read:
-            if read.total is None:
+            if read.proves and read.total == len(self._routines[read.index]):
+                groups.setdefault(read.index, []).append(read)
+        found: dict[str, tuple[IndexRead, ...]] = {}
+        for index, reads in groups.items():
+            total = reads[0].total
+            alone = next((read for read in reads if len(read.rows) == total), None)
+            if alone is not None:
+                found[index] = (alone,)
                 continue
-            if len(read.rows) == read.total:
-                return (read,)
-            groups.setdefault(read.index, []).append(read)
-        for reads in groups.values():
             seen: set[int] = set()
             used: list[IndexRead] = []
             for read in reads:
                 if not seen.issuperset(read.rows):
                     seen.update(read.rows)
                     used.append(read)
-            if used and len(seen) == used[0].total:
-                return tuple(used)
-        return ()
+            if len(seen) == total:
+                found[index] = tuple(used)
+        return found
+
+    @cached_property
+    def _used(self) -> tuple[IndexRead, ...]:
+        whole = self.whole()
+        if not whole:
+            return self.read
+        first = {read.entry for read in whole}
+        seen: set[tuple[Any, ...]] = set()
+        used: list[IndexRead] = []
+        for read in (*whole, *(read for read in self.read if read.entry not in first)):
+            # Every row is taken in, so a list and not a generator that stops at one.
+            adds = [unlisted(at, row, seen) is not None for at, row in read.rows.items()]
+            if read.entry in first or any(adds):
+                used.append(read)
+        return tuple(used)
+
+    def whole(self) -> tuple[IndexRead, ...]:
+        """The answers that together list every routine of one index, the fewest that do:
+        one alone where one does. Empty where none is proven whole."""
+        return min(self._whole.values(), key=len, default=())
 
     def used(self) -> tuple[IndexRead, ...]:
-        """The answers a reader takes rows from: the whole ones, else every one."""
-        return self.whole() or self.read
+        """The answers a reader takes rows from: the whole ones first, then each that lists a
+        routine or a name those before it do not; every one where none is whole."""
+        return self._used
+
+    def complete(self) -> bool:
+        """Whether every index a reader takes rows from is proven whole."""
+        return bool(self._used) and all(read.index in self._whole for read in self._used)
 
     def said(self, *, ids: bool = True) -> str:
         """How the index was read, by whom and what the form lacks; ``""`` where none was."""
         reads = self.used()
         if not reads:
             return ""
-        whole = bool(self.whole())
         routines = {at for read in reads for at in (*read.rows, *read.bare)}
         by = _listed(dict.fromkeys(_agent(read.agent) for read in reads))
         entries = _listed(dict.fromkeys(read.entry for read in reads))
@@ -159,13 +234,16 @@ class IndexReads:
             form = "as a table and one routine at a time"
         else:
             form = "as a table"
-        said = f"read {'whole' if whole else 'in part'}{where} by {by}, {form} ({count}"
-        said += "" if whole else "; the others were not read"
-        said += "); it counts a routine's strings without their texts"
-        missing = dict.fromkeys(name for read in reads for name in read.not_joined)
-        if missing:
-            said += f"; not joined in it: {_listed(pack_escaped(m, ids=True) for m in missing)}"
-        return said
+        if self.complete():
+            how, others = "read whole", ""
+        elif any(
+            read.part or (read.total or 0) > len(self._routines[read.index]) for read in reads
+        ):
+            how, others = "read in part", "; the others were not read"
+        else:
+            how, others = "read", "; whether it lists others is not known"
+        said = f"{how}{where} by {by}, {form} ({count}{others})"
+        return f"{said}; it counts a routine's strings without their texts{_lacks(reads)}"
 
     def missing(self, *, ids: bool = True) -> str:
         """The entries that list no routine and why, one clause; ``""`` where there is none."""
@@ -174,16 +252,80 @@ class IndexReads:
         return _listed(dict.fromkeys(why for _entry, _by, why in self.unread), "; ")
 
 
+def _lacks(reads: Sequence[IndexRead]) -> str:
+    """What the answers state they do not hold: sources, code the decoder stopped in, imports."""
+    said = ""
+    absent = dict.fromkeys(name for read in reads for name in read.not_joined)
+    if absent:
+        alike = len({frozenset(read.not_joined) for read in reads}) == 1
+        head = "sources it did not include" if alike else "sources not every answer included"
+        said += f"; {head}: {_listed(_short(name) for name in absent)}"
+    stopped = {read.undecoded for read in reads}
+    if most := max(stopped):
+        said += (
+            f"; in {'' if len(stopped) == 1 else 'at least '}{most} "
+            f"{'function' if most == 1 else 'functions'} the decoder stopped early, so calls and "
+            "strings past that point are not in it"
+        )
+    if any(read.imports_cut for read in reads):
+        said += "; its import table was read with gaps or doubts, which the answer states"
+    return said
+
+
+def _short(name: str) -> str:
+    """A name a server or a configuration wrote, escaped and cut to ``_NAME_CHARS``."""
+    kept = name[:_NAME_CHARS]
+    said = pack_escaped(kept, ids=True)
+    while len(said) > _NAME_CHARS:
+        kept = kept[: len(kept) * 3 // 4]
+        said = pack_escaped(kept, ids=True)
+    return said if kept == name else f"{said}…"
+
+
 def _agent(name: str) -> str:
     if not name:
         return "an agent"
-    return "the triage pack" if name == PIPELINE_AGENT else pack_escaped(name, ids=True)
+    return "the triage pack" if name == PIPELINE_AGENT else _short(name)
 
 
 def _listed(values: Iterable[str], mark: str = ", ") -> str:
     every = list(values)
     shown = mark.join(every[:_NAMED])
     return f"{shown} and {len(every) - _NAMED} more" if len(every) > _NAMED else shown
+
+
+def name_key(name: Any) -> str:
+    """An API's name as names are compared: without its library, case aside."""
+    return str(name or "").rpartition("!")[2].strip().lower()
+
+
+def unlisted(at: int, row: Mapping[str, Any], seen: set[tuple[Any, ...]]) -> dict[str, Any] | None:
+    """``row`` with the names ``seen`` does not hold for the routine at ``at``, ``None`` where
+    it adds nothing; what it lists is ``seen`` from then on.
+
+    ``seen`` holds ``(at,)`` for a routine, ``(at, CALLS or "resolves", name_key)`` for a
+    name and ``(at, STRINGS_COUNTED)`` for a count of strings.
+    """
+    said = {key: value for key, value in row.items() if key not in _NAME_KEYS}
+    new = (at,) not in seen
+    seen.add((at,))
+    if row.get(STRINGS_COUNTED) and (at, STRINGS_COUNTED) not in seen:
+        new = True
+        seen.add((at, STRINGS_COUNTED))
+    for key, does in _NAME_KEYS.items():
+        cells = row.get(key)
+        kept = []
+        for cell in cells if isinstance(cells, list) else ():
+            if not isinstance(cell, Mapping):
+                continue
+            held = (at, does, name_key(cell.get("name")))
+            if held not in seen:
+                seen.add(held)
+                kept.append(cell)
+        if kept:
+            said[key] = kept
+            new = True
+    return said if new else None
 
 
 def _plain(quoted: str) -> str:
@@ -224,6 +366,18 @@ def table_row(line: str) -> tuple[int, dict[str, Any]] | None:
     return int(head.group(1), 16), row
 
 
+def _take(rows: dict[int, dict[str, Any]], at: int, row: Mapping[str, Any]) -> None:
+    """``row`` into ``rows``; one more row of the same routine adds the names it lists."""
+    held = rows.get(at)
+    if held is None:
+        held = rows[at] = {**row, **{key: [] for key in _NAME_KEYS}}
+    elif row.get(STRINGS_COUNTED):
+        held[STRINGS_COUNTED] = row[STRINGS_COUNTED]
+    for key in _NAME_KEYS:
+        cells = row.get(key)
+        held[key].extend(cells if isinstance(cells, list) else ())
+
+
 def _rows(lines: Iterable[str]) -> tuple[dict[int, dict[str, Any]], frozenset[int]]:
     rows: dict[int, dict[str, Any]] = {}
     bare: set[int] = set()
@@ -233,7 +387,7 @@ def _rows(lines: Iterable[str]) -> tuple[dict[int, dict[str, Any]], frozenset[in
             continue
         at, row = read
         if row.pop("own"):
-            rows[at] = row
+            _take(rows, at, row)
         else:
             bare.add(at)
     return rows, frozenset(bare)
@@ -249,8 +403,60 @@ def _answer(entry: Any) -> Any:
         return None
 
 
+def _address(value: Any) -> int | None:
+    try:
+        return value if isinstance(value, int) else int(str(value).strip(), 16)
+    except ValueError:
+        return None
+
+
 def _count(value: Any) -> int | None:
-    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+    if not isinstance(value, int) or isinstance(value, bool):
+        return None
+    return value if 0 <= value < _MOST else None
+
+
+def _narrowed(args: Any, given: int) -> bool:
+    """Whether the call's arguments may have kept routines out of an answer of ``given``.
+
+    A filter or a place to start from may (``output_shortening.narrowing_arguments``); a
+    bound may only where the answer reached it.
+    """
+    held = args if isinstance(args, Mapping) else {}
+    bounds = bounding_arguments(held)
+    for name in narrowing_arguments(held):
+        value = held[name].strip() if isinstance(held[name], str) else held[name]
+        if not value or value in ("0", "null"):
+            continue
+        if isinstance(value, str) and value.isdecimal() and len(value) < 19:
+            value = int(value)
+        bound = _count(value) if name in bounds else None
+        if bound is None or given >= bound:
+            return True
+    return False
+
+
+def _extent(entry: Any, data: Mapping[str, Any], form: str, given: int) -> tuple[bool, bool]:
+    """Whether the answer says it is a part, and whether its count can prove an index whole.
+
+    Read off the answer's own paging words (``schemas.answer_completeness``), its lists
+    left out: the routines are text here, and that module would hold ``total`` against
+    another list. A document the platform shortened may carry the platform's own flag, so
+    that proves nothing and says nothing.
+    """
+    args = getattr(entry, "args", None)
+    reading = read_answer({k: v for k, v in data.items() if not isinstance(v, list)})
+    marks = [top for *_, top in (*reading.flags, *reading.nexts, *reading.pages)]
+    total = _count(data.get("total"))
+    counts = [_count(data.get(key)) for key in _ROW_COUNTS]
+    part = any(marks) and not reading.shortened
+    proves = not (marks or reading.malformed or reading.page_unknown)
+    if form == TABLE:
+        differs = any(count is not None and count != total for count in counts)
+        after = any(start > 0 for start, _top in (*reading.starts, *reading.block_starts))
+        part = part or differs or after
+        proves = proves and not _narrowed(args, given)
+    return part, proves and not part
 
 
 def _read(entry: Any) -> IndexRead | str:
@@ -261,19 +467,24 @@ def _read(entry: Any) -> IndexRead | str:
         return NOT_SHOWN
     data = _answer(entry)
     if not isinstance(data, Mapping):
-        dropped = getattr(entry, "truncated", False) and not getattr(entry, "output", "")
-        return DROPPED if dropped else OTHER_FORM
+        if not getattr(entry, "truncated", False):
+            return OTHER_FORM
+        return CUT if getattr(entry, "output", "") else DROPPED
     if data.get(NOT_READ):
         return NO_CODE
     rows: dict[int, dict[str, Any]] = {}
     bare: frozenset[int] = frozenset()
     if isinstance(data.get("rows"), list):
         form = ROWS
+        for row in data["rows"]:
+            at = _address(row.get("function")) if isinstance(row, Mapping) else None
+            if at is not None:
+                _take(rows, at, row)
     elif isinstance(data.get("table"), str):
         form = TABLE
         rows, bare = _rows(data["table"].split("\n"))
         if not rows and data.get("total") != 0:
-            return OTHER_FORM
+            return CUT if getattr(entry, "truncated", False) else OTHER_FORM
     elif isinstance(data.get("row"), str):
         form = ROUTINE
         rows, bare = _rows([data["row"]])
@@ -281,7 +492,10 @@ def _read(entry: Any) -> IndexRead | str:
             return NO_ROUTINE
     else:
         return OTHER_FORM
-    absent = data.get("absent")
+    part, proves = (
+        (False, False) if form == ROWS else _extent(entry, data, form, len(rows) + len(bare))
+    )
+    absent = data.get(NOT_JOINED)
     joined = data.get("joined")
     return IndexRead(
         entry=str(getattr(entry, "id", "") or ""),
@@ -290,6 +504,8 @@ def _read(entry: Any) -> IndexRead | str:
         rows=rows,
         bare=bare,
         total=_count(data.get("total")),
+        part=part,
+        proves=proves,
         index=repr(
             (
                 data.get("image_base"),
@@ -300,6 +516,8 @@ def _read(entry: Any) -> IndexRead | str:
             )
         ),
         not_joined=tuple(map(str, absent)) if isinstance(absent, Mapping) else (),
+        undecoded=_count(data.get(UNDECODED_FUNCTIONS)) or 0,
+        imports_cut=bool(data.get(IMPORTS_CUT)),
     )
 
 
@@ -309,11 +527,12 @@ def index_reads(
     """The function index answers among ``entries`` (kind ``function_index``), read once.
 
     An answer in the pack's own form is left to its readers
-    (``agents.function_map.function_artefacts``) and is not among these.
+    (``agents.function_map.function_artefacts``) and is kept apart (``listed``).
     ``about_the_sample`` leaves out an answer about another file. A repeat
     holds a note in place of the answer the earlier entry holds.
     """
     read: list[IndexRead] = []
+    listed: list[IndexRead] = []
     unread: list[tuple[str, str, str]] = []
     for entry in entries:
         if kind_of(entry) != INDEX_KIND or getattr(entry, "repeated_of", None):
@@ -325,15 +544,6 @@ def index_reads(
             unread.append(
                 (str(getattr(entry, "id", "") or ""), str(getattr(entry, "agent", "") or ""), found)
             )
-        elif found.form != ROWS:
-            read.append(found)
-    return IndexReads(tuple(read), tuple(unread))
-
-
-def rows_for_names(reads: Sequence[IndexRead]) -> list[tuple[str, Mapping[str, Any]]]:
-    """Each routine the answers list once, with the entry that lists it first."""
-    out: dict[int, tuple[str, Mapping[str, Any]]] = {}
-    for read in reads:
-        for at, row in read.rows.items():
-            out.setdefault(at, (read.entry, row))
-    return list(out.values())
+        else:
+            (listed if found.form == ROWS else read).append(found)
+    return IndexReads(tuple(read), tuple(unread), tuple(listed))

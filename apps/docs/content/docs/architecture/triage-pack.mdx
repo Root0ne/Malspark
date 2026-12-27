@@ -368,9 +368,20 @@ declares the kind `function_index` may answer it as a table of text lines or
 one routine at a time, and where the pack's entry keeps no rows, or was cut,
 those answers are read (`analysis.function_index_reads`): the run-state line,
 the report writer's pack text and the report's check of a denied name say which
-entries were read, by which agent, whole or in part and in what form, and which
-sources that index did not join. An answer, or several of one index, is whole
-only when as many distinct routines were read as the answer states it lists.
+entries were read, by which agent, whole or in part and in what form, and what
+the answer states it lacks: sources it did not include, functions the decoder
+stopped early in, a doubtful import table. An answer, or several of one index,
+is whole only when as many distinct routines were read as the answer states it
+lists, so `total` must be the index's own number of routines holding artefacts,
+never the number a page or a filter returned. An answer that says itself it is
+a page, a cut or a filtered part (`truncated`, `next_offset`, a page number, a
+`total_matched` or `returned` that differs from `total`), or that was asked for
+with a filter, an offset or a limit it reached, proves nothing whole. Where two
+answers list different routines, or different calls in one routine, both are
+read and each call is cited to the answer that lists it; this holds beside the
+pack's own whole rows too, so a call one answer lists is never said to be listed
+nowhere. The writer's line is left out where its bound has no room for it
+beside the pack.
 "No function index was read" is said only where no answer is there; an entry
 that lists no routine is named with why (dropped, failed, not shown, no code
 read). A text line counts a routine's strings without writing them, so its

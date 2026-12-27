@@ -412,8 +412,8 @@ def index_sentence(entry_id: str, data: Any, *, dropped: bool = False, read_agai
 
     A count is stated only from a readable answer. An entry whose output the
     evidence byte budget dropped, or whose answer holds no readable rows, says
-    ``no:`` and why, how an agent read the index itself (``read_again``), and still
-    where the whole index is served.
+    ``no:`` and why, and still where the whole index is served. How an agent read the
+    index itself (``read_again``) is said wherever the entry does not keep its rows whole.
     """
     again = f" {AGENT_READ_IT.format(how=read_again)};" if read_again else ""
     rows = data.get("rows") if isinstance(data, Mapping) else None
@@ -428,7 +428,7 @@ def index_sentence(entry_id: str, data: Any, *, dropped: bool = False, read_agai
     return (
         f"function index: [{entry_id}] lists the {len(rows)} {noun} holding artefacts of their "
         f"own, each with its imports called, resolved names, strings, {_index_rules(rows)}, "
-        f"callers and callees; {SERVED_BY}."
+        f"callers and callees;{again} {SERVED_BY}."
     )
 
 

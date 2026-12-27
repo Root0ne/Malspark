@@ -3175,12 +3175,15 @@ def pack_text(
     normalised_by = _normalised_by_of(container)
     if for_reporter:
         # The writer is told who read an index the pack's own entry does not
-        # keep: from the pack line alone it reads as an index nobody saw.
+        # keep: from the pack line alone it reads as an index nobody saw. A bound
+        # with no room for both leaves the line out.
         again = index_read_line(state.get("evidence_ledger") or [], entries)
-        if again and chars > 0:
-            chars = max(1, chars - len(again) - 1)
-        pack = pack_block(entries, chars, normalised_by=normalised_by)
-        return f"{pack}\n{again}" if again else pack
+        room = chars - len(again) - 1
+        if again and (chars <= 0 or room > 0):
+            beside = pack_block(entries, max(room, 0), normalised_by=normalised_by)
+            if chars <= 0 or len(beside) <= room:
+                return f"{beside}\n{again}"
+        return pack_block(entries, chars, normalised_by=normalised_by)
     # An earlier run on this sample, after the pack, as hypotheses: the agents
     # check it; the report states only what this run found. The two share the
     # one bound, the earlier run taken off the pack's room with its break (a
