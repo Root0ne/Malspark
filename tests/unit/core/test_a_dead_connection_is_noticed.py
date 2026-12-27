@@ -349,7 +349,7 @@ def options_on_the_wire(proxy: _Proxy, monkeypatch: pytest.MonkeyPatch) -> list[
         except OSError:
             to_the_proxy = False
         if to_the_proxy:
-            tcp = [name for level, name, _value in socket_options(HOSTED) if level != 1]
+            tcp = [n for level, n, _v in socket_options(HOSTED) if level == socket.IPPROTO_TCP]
             seen.append({name: sock.getsockopt(socket.IPPROTO_TCP, name) for name in tcp})
         return done
 
