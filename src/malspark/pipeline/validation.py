@@ -5122,6 +5122,13 @@ _TERM_S_WORDS = rf"(?:any\s++)?{_TERM_S_KIND}"
 _PAIR_S_WORDS = r"(?:[\w-]++\s++){1,5}?"
 # A name with a stop or a colon inside it, which ends a clause for the readers above.
 _DOTTED_NAME = r"[\w\\/-]++(?:[.:][\w\\/-]++)++"
+# That name as a sentence writes it, with the space on both sides: after its kind, and bare or
+# in quotes or code marks, where a path may hold spaces. Where the text's values are blanked
+# (:func:`masked_values`) a run of spaces stands for it.
+_NAME_AS_WRITTEN = (
+    r"(?:\s++the\s++(?:file|process|program|script|library|module|binary))?+"
+    rf"(?:\s++(?:{_DOTTED_NAME}|`[^`\n]++`|\"[^\"\n]++\"|'[^'\n]++'|“[^”\n]++”)\s++| {{5,}}+)"
+)
 # "The sample cannot exfiltrate", "nor does it persist", "Unable to observe
 # persistence", "performs neither keylogging nor exfiltration", "no evidence that
 # a.exe is used for injection", "does not call a.dll for exfiltration".
@@ -5132,10 +5139,10 @@ _DENIED_BEFORE_RE = re.compile(
     rf"|performs?\s++neither\s++(?:{_PAIR_S_WORDS}nor\s++)?{_TERM_S_WORDS})"
     rf"|\bnor\s++(?:does|did|can)\s++{_SAMPLE_OR_RUN}\s++"
     rf"|{_OPENS_A_SENTENCE}unable\s++to\s++(?:observe|find|confirm|establish)\s++{_TERM_S_WORDS}"
-    rf"|\bno\s++(?:evidence|signs?|indications?|traces?)\s++that\s++{_DOTTED_NAME}\s++"
+    rf"|\bno\s++(?:evidence|signs?|indications?|traces?)\s++that{_NAME_AS_WRITTEN}"
     rf"(?:is|was)\s++used\s++(?:for|to)\s++{_TERM_S_WORDS}"
-    rf"|\b(?:does|did)(?:\s++not|n['’]t)\s++(?:call|use|run|load|import|contact)\s++"
-    rf"{_DOTTED_NAME}\s++(?:for|to)\s++{_TERM_S_WORDS})\Z",
+    rf"|\b(?:does|did)(?:\s++not|n['’]t)\s++(?:call|use|run|load|import|contact)"
+    rf"{_NAME_AS_WRITTEN}(?:for|to)\s++{_TERM_S_WORDS})\Z",
     re.IGNORECASE,
 )
 _ITS_OBJECT_ENDS_RE = re.compile(

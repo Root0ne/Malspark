@@ -46,6 +46,10 @@ DENIALS = (
     "The sandbox run cannot confirm data exfiltration.",
     "It opens a window, nor does it persist.",
     "No evidence that calc.exe is used for injection.",
+    "No evidence that `calc.exe` is used for injection.",
+    'There is no evidence that "C:\\Program Files\\a b\\calc.exe" is used for persistence.',
+    "No evidence that the file 'calc.exe' was used for data exfiltration.",
+    "It does not load `advapi32.dll` for data exfiltration.",
     "It does not call advapi32.dll for data exfiltration.",
     "It does not contact 10.0.0.1:8443 for data exfiltration.",
     "Data exfiltration: not observed.",
@@ -67,6 +71,8 @@ CLAIMS = (
     "Data exfiltration: no proxy is needed.",
     "The analysis cannot rule out data exfiltration.",
     "Data exfiltration cannot be excluded.",
+    "No evidence that `calc.exe` is benign; it is used for persistence.",
+    "No evidence that `calc.exe` is signed and `b.exe` is used for persistence.",
 )
 
 
@@ -100,6 +106,8 @@ def test_the_denial_forms_cost_linear_time() -> None:
         *("data exfiltration : ", "persistence | ", "persistence:\t\t", "a.b:c!d?"),
         *("neither a nor persistence ", "neither persistence nor a b ", "cannot establish a "),
         *("found.It persists ", "a.A1b2c3 ", "nor does the \t", "\n| persistence | none | "),
+        *("no evidence that `a.b` ", 'no evidence that "a persistence ', "no sign that the 'a "),
+        *("no evidence that      ", "does not call the file      "),
     )
     assert_scales(
         lambda n: [unit * (n // len(unit)) for unit in units],
