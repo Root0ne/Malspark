@@ -487,7 +487,8 @@ def test_the_narrative_asserts_no_absence_without_a_sandbox() -> None:
     assert "(none detected)" not in static_only
     watched = build_prompt_text(_report(dynamic=DynamicBehavior()))
     assert NO_SANDBOX_OBSERVATION not in watched
-    assert "Sandbox signatures:\n  (none)" in watched
+    # A row the platform moved to another channel is one the sandbox recorded.
+    assert "Sandbox signatures:\n  (none listed as the sample's)" in watched
     assert "Persistence:\n  (none detected)" in watched
 
 

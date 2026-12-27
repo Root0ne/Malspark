@@ -35,9 +35,9 @@ from malspark.providers.sandbox.triage import TriageSandboxProvider
 from tests.credential_shapes import password
 
 NOT_STATED = (
-    "The network the sandbox gives the guest is not known here: no setting or submission field "
-    "named `internet`, `internet_access`, `network`, `network_access`, `network_mode`, "
-    "`network_route`, `route` or `routing` is set."
+    "The network the sandbox gives the guest is not known here: the platform read no plain "
+    "value of a setting or submission field named `internet`, `internet_access`, `network`, "
+    "`network_access`, `network_mode`, `network_route`, `route` or `routing`."
 )
 NOT_KNOWN = "Under which name and in which folder the sample stands in the guest is not known."
 DIRECT = SimpleNamespace(can_submit=True, can_pass_launch_arguments=True)

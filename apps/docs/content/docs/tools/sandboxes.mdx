@@ -277,9 +277,10 @@ any is not known) only where no row of its other network lists states it. A
 row states a kind by a protocol it names (`protocols`, `protocol`, `app_proto`,
 `app_protocol`, `proto`), by a TLS server name or fingerprint, by its peer's IP
 address (the hosts) or by the host name it was made to (the domains), never by a
-port or a service name alone. Such a kind is named under `stands_in` instead, with the lists whose rows state
-it and how many of them (`{"network.tls": {"tcp": 2}}`), and the report does not
-name it as not provided by the sandbox.
+port or a service name alone. Such a kind is named under `stands_in` instead,
+with the lists whose rows state it and how many of them
+(`{"network.tls": {"tcp": 2}}`), and the report does not name it as not provided
+by the sandbox.
 
 A request record's User-Agent header is read in one place
 (`sandbox_report.request_user_agent`): every field the reader declares states
@@ -961,12 +962,13 @@ the `launcher.signatures` channel, so its techniques and indicators are never
 read as the sample's. Every answer about the signatures then says how many rows
 were moved and to which channel (`moved_by_the_platform`: the signatures view
 and its page of indicators, the item reader, the section read by its name and
-the section index, and the pack's lines of them; the report's limitations inventory says it beside the
-count), so an emptied part never reads as one the sandbox recorded nothing in.
-One that names no process takes its processes from the task's own signature of that name, whose
-launcher rows are marked the same way, and one that still names none is left
-where it is, attributed to no one, and counted
-(`launcher_unattributed_signatures`): it may be the launcher's. A file
+the section index, and the pack's lines of them; the report's limitations
+inventory says it beside the count), so an emptied part never reads as one the
+sandbox recorded nothing in; the report model and the console are told that none
+is listed for the sample. One that names no process takes its processes from the
+task's own signature of that name, whose launcher rows are marked the same way,
+and one that still names none is left where it is, attributed to no one, and
+counted (`launcher_unattributed_signatures`): it may be the launcher's. A file
 the sandbox lists as written or dumped that is the launcher or the unpacked
 sample at the member's own place (the folder the archive was unpacked into,
 as the script host's command line and the sample's image show it, joined with
@@ -1103,20 +1105,21 @@ sandbox gives the guest, as the provider's own block states it (a setting or a
 submission field named `network`, `network_mode`, `network_access`,
 `network_route`, `internet`, `internet_access`, `route` or `routing`, in
 `submit_options`, `submit.extra_fields` or `submit.submit_fields`; a credential
-in a URL is masked), or that it is not known, as none of them is set. It says
-where the sample stands in the guest: through a generated launcher, which starts
-a Windows program that is not a DLL and no other file, as `sample.exe`, started
-with its own folder as the working folder, so that relative name reaches it;
+in a URL is masked), or that it is not known, as the platform read no plain value
+of one. It says where the sample stands in the guest: through a generated
+launcher, which starts a Windows program that is not a DLL and no other file, as
+`sample.exe`, started with its own folder as the working folder, so that relative
+name reaches it;
 where the provider hands the arguments over itself, the path the job's own
 detonation showed the sample started from; and that it is not known where no
-report shows it. It also says when a request can
-still be carried out: while a step with an agent reading the sandbox is still
-ahead. "Ahead" is reachability in the graph from the step the request is filed in
-(held per step, so steps running at once never read each other's): a stage
-running beside the asker's is not after it. An accepted answer promises a further turn only
-where the debate's first negotiation is still ahead; a joined answer only where,
-besides, the joining agent is one the further turns are given to (an agent of
-an analysis step that reads the sandbox).
+report shows it. It also says when a request can still be carried out: while a
+step with an agent reading the sandbox is still ahead. "Ahead" is reachability in
+the graph from the step the request is filed in (held per step, so steps running
+at once never read each other's): a stage running beside the asker's is not after
+it. An accepted answer promises a further turn only where the debate's first
+negotiation is still ahead; a joined answer only where, besides, the joining agent
+is one the further turns are given to (an agent of an analysis step that reads the
+sandbox).
 
 **What a holder reads.** Every turn of an agent holding a tool of the request
 kind (`detonation_request`, read through the tool's declaration, never its

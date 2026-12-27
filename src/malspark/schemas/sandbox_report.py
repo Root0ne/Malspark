@@ -598,10 +598,11 @@ def _protocols_named(text: str) -> list[str]:
 
     Between commas, semicolons and slashes, each part counts only where every
     word of it is a protocol or a version (``TLS 1.3``), so one that says
-    something about a protocol (``not tls``) names none.
+    something about a protocol (``not tls``) names none. A remark in brackets
+    after it (``TLS 1.2 (0x0303)``) is not read.
     """
     named: list[str] = []
-    for part in re.split(r"[,;/]", text.lower()):
+    for part in re.split(r"[,;/]", re.sub(r"\([^()]*\)", " ", text.lower())):
         words = [word for word in part.split() if not re.fullmatch(_VERSION, word)]
         if all(any(one.fullmatch(word) for one in _PROTOCOL_WORDS.values()) for word in words):
             named += words

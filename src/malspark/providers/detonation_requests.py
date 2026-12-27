@@ -566,8 +566,9 @@ def _network_stated(block: Any) -> str:
     Read from the block's settings of such a name and from the fields it sends
     with every submission, each written as the operator wrote it but for a
     credential, which is masked (``settings_overrides.redact_url``), a field
-    replaced at submission by the one that is sent. Where none of them is set
-    the network is not known, and the sentence says so with the names read.
+    replaced at submission by the one that is sent. Where none of them holds a
+    plain value the network is not known, and the sentence says so with the
+    names read.
     """
     from malspark.core.settings_overrides import redact_url
     from malspark.reporting.detonation_marks import launch_text
@@ -590,8 +591,8 @@ def _network_stated(block: Any) -> str:
     if not stated:
         *names, last = (f"`{name}`" for name in sorted(_NETWORK_SETTINGS))
         return (
-            "The network the sandbox gives the guest is not known here: no setting or "
-            f"submission field named {', '.join(names)} or {last} is set."
+            "The network the sandbox gives the guest is not known here: the platform read no "
+            f"plain value of a setting or submission field named {', '.join(names)} or {last}."
         )
     return (
         "The network the sandbox gives the guest, as its settings state it: "

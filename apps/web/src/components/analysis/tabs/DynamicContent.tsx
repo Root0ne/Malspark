@@ -212,7 +212,7 @@ export function BehavioursBlock({
           <div className="space-y-3" aria-label="Sandbox signatures" role="group">
             {groups.length === 0 && (
               <p className="text-xs text-text-muted">
-                {view === "all" ? "No sandbox signature fired." : "No sandbox signature under this tactic."}
+                {view === "all" ? "No sandbox signature is listed for the sample." : "No sandbox signature under this tactic."}
               </p>
             )}
             {byProcess && (
