@@ -3034,23 +3034,64 @@ class _NameFact:
     addresses: frozenset[int] = frozenset()
 
 
+# What is said where the run holds no function index answer at all.
+NO_INDEX_READ = "no function index was read"
+_INDEX_ENTRIES_SHOWN = 6
+
+
+def _no_index_read(names: Any, ids: bool) -> str:
+    """Why no routine of a function index was read: none was asked for, or what became of
+    the answers there are."""
+    missing = names.index_reads.missing(ids=ids)
+    return f"no routine of a function index was read ({missing})" if missing else NO_INDEX_READ
+
+
+def _how_index_read(names: Any) -> str:
+    """How an index of another form than the pack's rows was read, and what is not kept of
+    the others; ``""`` where the pack's own rows are read whole."""
+    reads = names.index_reads
+    said = reads.said()
+    if not said:
+        return ""
+    missing = reads.missing()
+    return f"; it was {said}" + (f"; no routine was read from {missing}" if missing else "")
+
+
+def _index_entries(names: Any) -> str:
+    """The function index's entries as a sentence names them: the first few, the rest counted."""
+    every = names.index_entry.split(", ")
+    more = len(every) - _INDEX_ENTRIES_SHOWN
+    shown = ", ".join(every[:_INDEX_ENTRIES_SHOWN])
+    return f"{shown} and {more} more" if more > 0 else shown
+
+
+def _index_named(names: Any, routines: Iterable[int]) -> str:
+    """The entries whose index rows list ``routines``."""
+    held = names.row_entry
+    return ", ".join(dict.fromkeys(held.get(at, names.index_entry) for at in routines))
+
+
 def _no_call_listed(name: str, names: Any, said: Sequence[str]) -> tuple[str, str]:
     """What is stated of an API no routine is listed calling, and the clause printed of it.
 
     Both speak for what the index lists: of an index read in part, the routines it lists;
-    with no index read, only that is said: a listing may still show the call."""
+    with none read, only that is said, and why: a listing may still show the call. An index
+    read in another form than the pack's rows is said with its entries, who read it and what
+    that form lacks."""
     also = f"; {'; '.join(said)}" if said else ""
     if not names.index_entry:
         return (
-            f"{quoted_value(name)}: no function index was read, so none lists whether a routine "
-            f"calls it{also}",
-            "no function index was read, so none lists whether a routine calls "
+            f"{quoted_value(name)}: {_no_index_read(names, True)}, so none lists whether a "
+            f"routine calls it{also}",
+            f"{_no_index_read(names, False)}, so none lists whether a routine calls "
             f"{_sample_text(name)}",
         )
     part = "" if names.index_whole else " among the routines it lists"
+    if part and names.index_reads.used():
+        part = " among the routines read from it"
     return (
-        f"{quoted_value(name)}: the function index ({names.index_entry}) lists no call to it"
-        f"{part}{also}",
+        f"{quoted_value(name)}: the function index ({_index_entries(names)}) lists no call to it"
+        f"{part}{_how_index_read(names)}{also}",
         f"the function index lists no call to {_sample_text(name)}{part}",
     )
 
@@ -3067,7 +3108,6 @@ def _api_fact(
     if held is None:
         return None
     bases = names.bases
-    index = names.index_entry
     routines: dict[int, int | None] = {}
     sources: dict[str, None] = {}
     for call in held.calls:
@@ -3075,8 +3115,10 @@ def _api_fact(
         sources.update(dict.fromkeys(call.named_by))
     rows: list[str] = []
     listings: list[str] = []
+    index = names.index_entry
     if routines:
         shown = list(routines.items())[:_CALLERS_SHOWN]
+        index = _index_named(names, [routine for routine, _slot in shown])
         where = ", ".join(
             f"the routine at {_offsets([routine], bases)}"
             + (f" through the slot at {_offsets([slot], bases)}" if slot is not None else "")
@@ -3157,10 +3199,9 @@ def _export_fact(
                 _offsets([callee], bases)
                 + (f" (which calls {_offsets(theirs, bases)})" if theirs else "")
             )
-        parts.append(
-            f"the function index ({names.index_entry}) lists it calling {', '.join(nested)}"
-        )
-        cites[names.index_entry] = None
+        index = _index_named(names, [address])
+        parts.append(f"the function index ({index}) lists it calling {', '.join(nested)}")
+        cites[index] = None
     if address in listed:
         code = _routine_code(entries, address, listed[address], bases)
         if code.strip():
@@ -3195,8 +3236,9 @@ def _text_fact(key: str, names: Any) -> _NameFact | None:
     if held is None:
         return None
     bases = names.bases
+    index = _index_named(names, list(held.routines)[:_CALLERS_SHOWN])
     head = (
-        f"{quoted_value(held.text)}: the function index ({names.index_entry}) ties it to the "
+        f"{quoted_value(held.text)}: the function index ({index}) ties it to the "
         f"routine at {_offsets(list(held.routines)[:_CALLERS_SHOWN], bases)}"
         + (f", from {', '.join(sorted(_ids(held.sources)))}" if _ids(held.sources) else "")
     )
@@ -3206,7 +3248,7 @@ def _text_fact(key: str, names: Any) -> _NameFact | None:
             f"the function index ties the text {quoted_value(_sample_text(held.text))} to the "
             f"routine at {_offsets(list(held.routines)[:_CALLERS_SHOWN], bases)}"
         ),
-        cites=_ids([names.index_entry, *held.sources]),
+        cites=_ids([index, *held.sources]),
         rows=(head,),
         values=(held.text,),
         addresses=_spelled_both(held.routines, bases),
@@ -3269,6 +3311,22 @@ def _calls_said(called: Sequence[int], data: int, bases: Sequence[int]) -> str:
     return f" on one or more lines that call the routines at {listed}"
 
 
+def _no_text_tied(names: Any, routine: int) -> str:
+    """What the function index says of a routine it writes no text for: that it ties none to
+    it, that its row counts strings and writes none, or that no row of it was read."""
+    if routine in names.strings_counted:
+        return (
+            f"the function index ({_index_named(names, [routine])}) counts that routine's strings "
+            "and does not write them"
+        )
+    if names.index_cut and routine not in names.rows:
+        return (
+            f"the function index ({_index_entries(names)}) was read in part, and no row of that "
+            "routine was read"
+        )
+    return f"the function index ({_index_named(names, [routine])}) ties no text to that routine"
+
+
 def _text_at_fact(key: str, names: Any) -> _NameFact | None:
     """What the ledger holds of data addresses a routine's listing names (``key``: the routine
     and the addresses) that no decoded row holds a text at: the routines its lines naming
@@ -3312,9 +3370,10 @@ def _text_at_fact(key: str, names: Any) -> _NameFact | None:
     listed = ", ".join(sorted(_ids(ref.listed_in)))
     head = f"the routine at {_offsets([routine], bases)} {named} ({listed})"
     index = (
-        f"the function index ({names.index_entry}) ties to that routine the texts {tied}"
+        f"the function index ({_index_named(names, [routine])}) ties to that routine the texts "
+        f"{tied}"
         if texts
-        else f"the function index ({names.index_entry}) ties no text to that routine"
+        else _no_text_tied(names, routine)
         if names.index_entry
         else ""
     )

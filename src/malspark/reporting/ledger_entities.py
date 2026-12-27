@@ -45,6 +45,12 @@ from functools import lru_cache
 from typing import Any
 
 from malspark.agents.function_map import function_artefacts, one_spelling
+from malspark.analysis.function_index_reads import (
+    STRINGS_COUNTED,
+    IndexReads,
+    index_reads,
+    rows_for_names,
+)
 
 __all__ = [
     "RELATION_KEYS",
@@ -161,6 +167,15 @@ class RunNames:
     # Whether the index was read whole: only then does a routine it lists no call
     # in call nothing it lists.
     index_whole: bool = False
+    # Whether its rows were cut, so a routine it lists no row for may have one.
+    index_cut: bool = False
+    # The index answers of another form the rows come from
+    # (``function_index_reads``), where the pack's own rows are not whole, and
+    # the entries that list no routine; the entry that lists each routine.
+    index_reads: IndexReads = field(default_factory=IndexReads)
+    row_entry: dict[int, str] = field(default_factory=dict)
+    # The routines whose row counts strings and writes none of them.
+    strings_counted: frozenset[int] = frozenset()
     bases: tuple[int, ...] = ()
     # The text keys the index ties to each routine, in the order it lists them.
     texts_of: dict[int, list[str]] = field(default_factory=dict)
@@ -217,8 +232,11 @@ def _sources(cell: Mapping[str, Any]) -> list[str]:
     return [str(s) for s in found if s] if isinstance(found, list) else []
 
 
-def _index(names: RunNames, data: Mapping[str, Any], entry_id: str) -> None:
-    """The function index's rows: each routine's calls, names, texts and callees."""
+def _index(names: RunNames, data: Mapping[str, Any], index_entry: str) -> None:
+    """The function index's rows: each routine's calls, names, texts and callees.
+
+    A row is the index entry's, or the entry's ``row_entry`` names for its routine.
+    """
     spell = names.bases
     rows: set[int] = set()
     for row in data.get("rows") or []:
@@ -229,6 +247,7 @@ def _index(names: RunNames, data: Mapping[str, Any], entry_id: str) -> None:
             continue
         routine = one_spelling(start, spell)
         rows.add(routine)
+        entry_id = names.row_entry.get(routine, index_entry)
         callees = [one_spelling(a, spell) for a in map(_hex, row.get("callees") or []) if a]
         names.callees[routine] = tuple(dict.fromkeys(callees))
         for cell in row.get("slot_calls") or []:
@@ -283,7 +302,41 @@ def _index(names: RunNames, data: Mapping[str, Any], entry_id: str) -> None:
             )
     names.rows = frozenset(rows)
     names.called = frozenset(a for row in names.callees.values() for a in row)
-    names.index_entry = entry_id
+    names.index_entry = index_entry
+
+
+def _index_read_again(names: RunNames, reads: IndexReads) -> None:
+    """The routines the index answers of another form list, where the pack's rows are not whole.
+
+    Each row is held under the entry that lists it. A routine the rows already
+    hold keeps its row: it writes more than a text line does.
+    """
+    names.index_reads = reads
+    used = reads.used()
+    if not used:
+        return
+    held, entry_id = names.rows, names.index_entry
+    # What the pack's own rows list stays theirs.
+    names.row_entry = dict.fromkeys(names.callees, entry_id)
+    rows: list[Mapping[str, Any]] = []
+    counted: set[int] = set()
+    for source, row in rows_for_names(used):
+        at = _hex(row.get("function"))
+        routine = one_spelling(at, names.bases) if at is not None else None
+        if routine is None or routine in held:
+            continue
+        rows.append(row)
+        names.row_entry[routine] = source
+        if row.get(STRINGS_COUNTED):
+            counted.add(routine)
+    _index(names, {"rows": rows}, entry_id)
+    names.rows = held | names.rows
+    names.strings_counted = frozenset(counted)
+    names.index_entry = ", ".join(
+        dict.fromkeys([*([entry_id] if entry_id else []), *(read.entry for read in used)])
+    )
+    names.index_whole = bool(reads.whole())
+    names.index_cut = not names.index_whole
 
 
 def _unset(value: Any) -> bool:
@@ -317,6 +370,21 @@ def _about_the_sample(entry: Any, sample: Callable[[], tuple[str, ...]]) -> bool
         if not any(same_program(str(value), name) for name in sample()):
             return False
     return True
+
+
+def about_the_sample(pack: Callable[[], Iterable[Any]]) -> Callable[[Any], bool]:
+    """Whether an answer is about the sample (:func:`_about_the_sample`), its own names read
+    from the ``pack``'s answers once and only when an answer names a file."""
+    held: list[tuple[str, ...]] = []
+
+    def sample() -> tuple[str, ...]:
+        if not held:
+            from malspark.agents.image_range import _sample_names
+
+            held.append(_sample_names(pack()))
+        return held[0]
+
+    return lambda entry: _about_the_sample(entry, sample)
 
 
 def _format_rows(names: RunNames, entry: Any, data: Mapping[str, Any]) -> None:
@@ -425,18 +493,11 @@ def run_names(entries: Iterable[Any], bases: Sequence[int] = ()) -> RunNames:
     (``function_map.one_spelling``)."""
     entries = list(entries)
     names = RunNames(bases=tuple(bases))
-    held: list[tuple[str, ...]] = []
-
-    def _sample() -> tuple[str, ...]:
-        # The sample's own file names by the pipeline's pack answers, read once.
-        if not held:
-            from malspark.agents.image_range import _sample_names
-            from malspark.pipeline.triage_pack import pack_entries
-
-            held.append(_sample_names(pack_entries(entries)))
-        return held[0]
+    # The sample's own file names by the pipeline's pack answers, read once.
+    of_the_sample = about_the_sample(lambda: pack_entries(entries))
 
     from malspark.analysis.evidence_roots import placed_texts
+    from malspark.pipeline.triage_pack import pack_entries
 
     names.layouts, placed = placed_texts(entries)
     for text in placed:
@@ -445,7 +506,10 @@ def run_names(entries: Iterable[Any], bases: Sequence[int] = ()) -> RunNames:
     data = found.index_data
     if isinstance(data, Mapping):
         _index(names, data, str(found.index_entry or ""))
+        names.index_cut = found.index_cut
         names.index_whole = not found.index_cut and isinstance(data.get("other_callees"), Mapping)
+    if not isinstance(data, Mapping) or found.index_cut:
+        _index_read_again(names, index_reads(entries, of_the_sample))
     for entry in entries:
         if not getattr(entry, "ok", True):
             continue
@@ -454,6 +518,6 @@ def run_names(entries: Iterable[Any], bases: Sequence[int] = ()) -> RunNames:
         if not isinstance(data, Mapping) or ("export_rows" not in data and "imports" not in data):
             continue
         # Another file's exports and imports are none of the sample's.
-        if _about_the_sample(entry, _sample):
+        if of_the_sample(entry):
             _format_rows(names, entry, data)
     return names

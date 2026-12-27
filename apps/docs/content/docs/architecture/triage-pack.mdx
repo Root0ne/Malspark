@@ -363,6 +363,20 @@ entry holds it, how many rows it has, and that the analysis server's
 from a readable answer: an entry whose output the evidence byte budget dropped,
 or with no readable rows, says `no:` and why instead.
 
+An index an agent read itself counts beside the pack's. Any server whose tool
+declares the kind `function_index` may answer it as a table of text lines or
+one routine at a time, and where the pack's entry keeps no rows, or was cut,
+those answers are read (`analysis.function_index_reads`): the run-state line,
+the report writer's pack text and the report's check of a denied name say which
+entries were read, by which agent, whole or in part and in what form, and which
+sources that index did not join. An answer, or several of one index, is whole
+only when as many distinct routines were read as the answer states it lists.
+"No function index was read" is said only where no answer is there; an entry
+that lists no routine is named with why (dropped, failed, not shown, no code
+read). A text line counts a routine's strings without writing them, so its
+strings are said counted, never absent, and the function claim check, which
+needs the strings and the callees, does not read these lines.
+
 A sample that resolves its imports by hash calls each through a pointer it
 fills itself, so its import cells alone name almost nothing. The index reads
 which slot each hashed name fills, in the straight-line run of code that holds
