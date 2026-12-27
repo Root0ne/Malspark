@@ -5256,13 +5256,20 @@ def _sandbox_processes(data: dict[str, Any]) -> str:
     return f"{text} ({_names(names)})" if names else text
 
 
+# What the network line says of a view with no row: a sandbox's lists are what
+# it chose to state, so none is no proof that nothing was contacted.
+NO_NETWORK_ROW = (
+    "no network activity recorded (the sandbox's lists need not hold every contact there was)"
+)
+
+
 def _sandbox_network(data: dict[str, Any]) -> str:
     parts = [
         f"{key} {data.get(f'{key}_total', len(data[key]))}"
         for key in sandbox_tools.NETWORK_VIEW_KINDS
         if data.get(key)
     ]
-    none = "no row of the kinds given" if data.get("absent") else "no network activity recorded"
+    none = "no row of the kinds given" if data.get("absent") else NO_NETWORK_ROW
     text = ", ".join(parts) or none
     # Whose rows they are is said in the room the pack leaves its words.
     makers = _network_makers() if _FURTHER_WORDS.get() else ""
@@ -5330,6 +5337,8 @@ def _indicator(indicator: Any) -> str:
     values = indicator.get("values")
     if isinstance(values, dict):
         said += [f"{_sample(k)}={_sample(v)}" for k, v in values.items()]
+    if indicator.get(sandbox_tools.INDICATOR_ACT):
+        said.append(sandbox_tools.INDICATOR_ACT_NOT_STATED)
     text = ": ".join(part for part in (acted, "; ".join(said)) if part) or "stated"
     if indicator.get("task"):
         text += f" [{_sample(indicator['task'])}]"

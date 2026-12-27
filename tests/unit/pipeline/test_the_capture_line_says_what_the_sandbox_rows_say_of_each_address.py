@@ -122,7 +122,7 @@ class TestTheWordsSayWhatWasRead:
         said = _rows(_capture_line(_view()))[NO_ROW]
         assert said.endswith(
             "; no flow row of the sandbox's network view holds it, so the record does not say "
-            "which process made this traffic"
+            "which process made this traffic; a missing row does not mean there was no contact"
         )
 
     def test_an_address_only_a_dns_answer_holds_is_held_by_no_flow_row(self) -> None:

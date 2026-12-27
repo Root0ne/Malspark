@@ -2196,6 +2196,10 @@ TASK_SIGNATURES_CHANNEL = "task.signatures"
 # archive run from the launcher, which was seen to start the sample, or which
 # was not.
 CTI_ANALYSED_KEY = "analysed"
+# Which of the sandbox's tasks its score and its family come from, where the
+# report holds several: ``{"score": [...], "family": [...]}``, each task by its
+# name and its kind, an empty list where the report names none.
+CTI_TASKS_KEY = "from_tasks"
 CTI_ANALYSED_LAUNCHER = (
     "the submitted archive, run from its picked launcher script, which started the sample: "
     "the launcher's own behaviour is part of what the sandbox scored"
@@ -3400,6 +3404,47 @@ def name_unavailable(report: SandboxReport, fields: Iterable[str]) -> None:
     report.unavailable = [*report.unavailable, *new]
 
 
+# On a host row: the sandbox lists the address as contacted, and no flow it
+# states reaches it, so neither the process nor whose traffic it was is known.
+HOST_WITHOUT_FLOW_KEY = "listed_without_flow"
+HOSTS_WITHOUT_FLOW_STATEMENT = (
+    f"a host marked {HOST_WITHOUT_FLOW_KEY} is one the sandbox lists as contacted while no flow "
+    "it states reaches it: which process did is not stated, so it is not shown to be the "
+    "sample's traffic"
+)
+# The tasks whose list names such a host.
+HOST_TASKS_KEY = "tasks"
+
+
+def _host_listed(hosts: dict[str, dict[str, Any]], address: str, facts: Any, task: str) -> None:
+    """Add to ``hosts`` an address a task lists as contacted, with its AS and country where stated.
+
+    A fact a flow to the address states already is kept. The AS number is kept
+    without its ``AS``, as every reader of a host row writes it before it.
+    """
+    if not _names_an_address(address):
+        return
+    row = hosts.setdefault(address, {"ip": address})
+    stated = facts if isinstance(facts, dict) else {}
+    for key, name in (("asn", "asn"), ("cc", "country_name")):
+        if _scalar_id(stated.get(key)):
+            row.setdefault(name, re.sub(r"^AS(?=\d)", "", str(stated[key]).strip()))
+    row.setdefault(HOST_TASKS_KEY, []).append(task)
+
+
+def _hosts_marked(
+    hosts: dict[str, dict[str, Any]], flows: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """The host rows, each no flow of ``flows`` reaches marked :data:`HOST_WITHOUT_FLOW_KEY`."""
+    reached = {flow.get("dst") for flow in flows}
+    return [
+        {k: v for k, v in row.items() if k != HOST_TASKS_KEY}
+        if address in reached
+        else {**row, HOST_WITHOUT_FLOW_KEY: True}
+        for address, row in hosts.items()
+    ]
+
+
 def triage_overview_to_sandbox_report(
     overview: dict[str, Any],
     *,
@@ -3425,7 +3470,9 @@ def triage_overview_to_sandbox_report(
     fixture shape confirmed against Triage's "Dynamic Report" docs page on
     2026-09-04: each task's ``network.flows`` (tcp/udp, split by ``proto``,
     plus a synthesised ``network.hosts`` row per destination carrying that
-    flow's ASN/country) and ``network.requests`` (DNS and HTTP exchanges,
+    flow's ASN/country, and one per address the task lists as contacted
+    (``network.ips``), marked :data:`HOST_WITHOUT_FLOW_KEY` where no flow
+    reaches it) and ``network.requests`` (DNS and HTTP exchanges,
     each part read under every name the task report writes it under,
     :data:`_TRIAGE_REQUEST_PARTS`; a row with no part read is kept whole in a
     channel of its kind, :data:`TRIAGE_UNREAD_REQUESTS_CHANNEL`, and so is an
@@ -3522,6 +3569,9 @@ def triage_overview_to_sandbox_report(
             if block not in ("flows", "requests"):
                 _keep_task_block(channels, f"task.network.{block}", str(task_name), value)
 
+        ips = net.get("ips")
+        listed = ips if isinstance(ips, dict) else {}
+
         # Each flow's process facts by its id, which an HTTP request riding on
         # it takes; every flow of an id the task lists twice is kept. What an
         # id's flows give a request is worked out once per id (``id_made``),
@@ -3557,6 +3607,9 @@ def triage_overview_to_sandbox_report(
                 host_row["asn"] = " ".join(str(x) for x in (as_num, as_org) if x)
             if flow.get("country"):
                 host_row["country_name"] = str(flow["country"])
+
+        for address, facts in listed.items():
+            _host_listed(hosts_by_ip, str(address), facts, str(task_name))
 
         exchanges, unread = _triage_exchanges(_rows(net.get("requests")))
         unread_kinds: dict[str, list[dict[str, Any]]] = {}
@@ -3674,7 +3727,7 @@ def triage_overview_to_sandbox_report(
                     http_row["extra"] = http_extra
                 network.http.append(http_row)
         _keep_task_block(channels, TRIAGE_UNREAD_URLS_CHANNEL, str(task_name), unread_urls)
-    network.hosts = list(hosts_by_ip.values())
+    network.hosts = _hosts_marked(hosts_by_ip, [*network.tcp, *network.udp])
 
     report = SandboxReport(
         provider=provider,
@@ -3718,7 +3771,11 @@ def triage_overview_to_sandbox_report(
         dropped_files=dropped_files,
         registry=[],
         screenshots=[],
-        cti={"family": _as_str_list(analysis.get("family")), "score": analysis.get("score")},
+        cti={
+            "family": _as_str_list(analysis.get("family")),
+            "score": analysis.get("score"),
+            **_triage_judged_by(overview, task_reports or {}),
+        },
         unavailable=list(TriageSandboxProvider.UNAVAILABLE),
         run_limit_seconds=_triage_run_limit(overview),
         read_from=READ_FROM_TASKS if tasks_read else READ_FROM_OVERVIEW,
@@ -3727,6 +3784,55 @@ def triage_overview_to_sandbox_report(
     )
     name_unavailable(report, unread_fields)
     return report
+
+
+def _triage_judged_by(
+    overview: dict[str, Any], task_reports: Mapping[str, Any]
+) -> dict[str, dict[str, list[str]]]:
+    """Which tasks the overview's score and family come from (:data:`CTI_TASKS_KEY`).
+
+    The score's are the tasks stating that same score. The family's are those
+    that state the family themselves, whose report does, or that an item
+    extracted with it names. ``{}`` where the overview states neither, or
+    lists no task.
+    """
+    analysis = overview.get("analysis")
+    analysis = analysis if isinstance(analysis, dict) else {}
+    listed = overview.get("tasks")
+    rows = (
+        [{"name": name, **row} for name, row in listed.items() if isinstance(row, dict)]
+        if isinstance(listed, dict)
+        else _rows(listed)
+    )
+    kinds = {str(row.get("name") or ""): str(row.get("kind") or "") for row in rows}
+    kinds.pop("", None)
+    if not kinds:
+        return {}
+    out: dict[str, list[str]] = {}
+
+    def _named(names: Iterable[str]) -> list[str]:
+        held = set(names)
+        return [f"{n} ({kind})" if kind else n for n, kind in kinds.items() if n in held]
+
+    score = analysis.get("score")
+    if _scalar_id(score) or isinstance(score, float):
+        out["score"] = _named(str(row.get("name")) for row in rows if row.get("score") == score)
+    families = {name.lower() for name in _as_str_list(analysis.get("family"))}
+    if families:
+
+        def _names_it(row: Any) -> bool:
+            stated = row.get("family") if isinstance(row, dict) else None
+            return any(name.lower() in families for name in _as_str_list(stated))
+
+        makers = [str(row.get("name")) for row in rows if _names_it(row)]
+        for name, task in task_reports.items():
+            if isinstance(task, dict) and _names_it(task.get("analysis")):
+                makers.append(str(name))
+        for item in _rows(overview.get("extracted")):
+            if _names_it(item.get("config")) or _names_it(item):
+                makers.extend(_as_str_list(item.get("tasks")))
+        out["family"] = _named(makers)
+    return {CTI_TASKS_KEY: out} if out else {}
 
 
 def _triage_indicator_pids(indicators: Any) -> list[str]:

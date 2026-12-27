@@ -300,6 +300,20 @@ with the lists whose rows state it and how many of them
 (`{"network.tls": {"tcp": 2}}`), and the report does not name it as not provided
 by the sandbox.
 
+An address a sandbox lists as contacted while none of its flows reaches it (a
+Triage task's `network.ips`) is a host row of its own, with the country and AS
+number the list states, the `tasks` that list it and `listed_without_flow`;
+`hosts_statement` says that which process reached it is not stated. A sandbox's
+flow rows need not be all it saw, so an address without one is not an address
+nothing contacted. Times that are bare numbers (`first_seen`, `at`, `time`, …)
+are named once per answer under `times_unit`, as numbers whose unit the sandbox
+does not state; a written date settles its own.
+
+Where a report holds several tasks, `cti.from_tasks` names those its score and
+its family come from, each with its kind, as far as the report says. A family
+the report takes from the sandbox, because the judge named none, carries that in
+its note: a static task names families too.
+
 A request record's User-Agent header is read in one place
 (`sandbox_report.request_user_agent`): every field the reader declares states
 it (`Reading.request_user_agent_fields`: a CAPE report's `user-agent`), then
@@ -388,7 +402,9 @@ states, under its own name, a nested value as its compact JSON (`values`).
 Equal indicators of one task are listed once with how many times the report
 states them (`times`); a text is cut at 256 characters and a name at 64, at
 most 8 values are kept, and what was cut is counted on the indicator
-(`chars_left_out`, `values_left_out`). Every text is the report's and is
+(`chars_left_out`, `values_left_out`). An indicator with values and neither an
+event nor a description says so (`act`): the value alone does not say whether it
+was written, opened or only read. Every text is the report's and is
 written out: control and direction characters as escapes, a ledger id so that
 it cites nothing; the signature's name, the task and the image too.
 

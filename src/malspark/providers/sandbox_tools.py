@@ -53,6 +53,8 @@ from malspark.schemas.sandbox_document import (
     stated_id,
 )
 from malspark.schemas.sandbox_report import (
+    HOST_WITHOUT_FLOW_KEY,
+    HOSTS_WITHOUT_FLOW_STATEMENT,
     LINEAGE_KEY,
     LINEAGE_LAUNCHER,
     LINEAGE_LAUNCHER_UNSETTLED,
@@ -117,6 +119,33 @@ def _page(rows: Sequence[Any], offset: Any = 0, limit: Any = 0) -> tuple[list[An
     if stop < len(rows):
         meta["next_offset"] = stop
     return shown, meta
+
+
+# Beside rows whose times are bare numbers: a number states no unit, and only a
+# written date settles its own.
+TIMES_UNIT_KEY = "times_unit"
+TIMES_UNIT_NOT_STATED = "unit not stated by the sandbox: {names}"
+_TIME_KEYS = ("first_seen", "last_seen", "started", "terminated", "at", "time", "timestamp")
+_BARE_NUMBER = re.compile(r"[+-]?[0-9]+(?:\.[0-9]+)?")
+
+
+def _times_unit(rows: Sequence[Any]) -> dict[str, Any]:
+    """What an answer says of the times its ``rows`` state as bare numbers; ``{}`` for none."""
+    bare: set[str] = set()
+    for row in rows:
+        for held in (row, row.get("extra")) if isinstance(row, dict) else ():
+            if not isinstance(held, dict):
+                continue
+            for key in _TIME_KEYS:
+                value = held.get(key)
+                if isinstance(value, bool) or not isinstance(value, int | float | str):
+                    continue
+                if not isinstance(value, str) or _BARE_NUMBER.fullmatch(value.strip()):
+                    bare.add(key)
+    if not bare:
+        return {}
+    names = ", ".join(key for key in _TIME_KEYS if key in bare)
+    return {TIMES_UNIT_KEY: TIMES_UNIT_NOT_STATED.format(names=names)}
 
 
 def _count(value: Any) -> int:
@@ -469,6 +498,7 @@ def sandbox_processes(
         "processes": rows,
         "total": len(processes),
         **meta,
+        **_times_unit(rows),
         **_rows_not_read(report, "processes"),
     }
     count = sum(STAGED_KEY in row for row in rows)
@@ -731,6 +761,9 @@ def sandbox_network(
     elsewhere = {f"network.{key}": lists for key, lists in stated.items() if lists}
     if elsewhere:
         out.update({STANDS_IN_KEY: elsewhere, "stands_in_statement": _STANDS_IN_STATEMENT})
+    if any(isinstance(h, dict) and h.get(HOST_WITHOUT_FLOW_KEY) for h in out.get("hosts") or []):
+        out["hosts_statement"] = HOSTS_WITHOUT_FLOW_STATEMENT
+    out.update(_times_unit([row for kind in NETWORK_VIEW_KINDS for row in out.get(kind) or []]))
     out.update(_rows_not_read(report, *(f"network.{kind}" for kind in NETWORK_VIEW_KINDS)))
     return out
 
@@ -798,6 +831,9 @@ SIGNATURE_PIDS_SHOWN = 10
 INDICATOR_SIGNATURE = "signature"
 INDICATOR_TASK = "task"
 INDICATOR_TIMES = "times"
+# On an indicator that states values and no word of what was done with them.
+INDICATOR_ACT = "act"
+INDICATOR_ACT_NOT_STATED = "written, opened or only read: not stated"
 INDICATOR_KEYS: tuple[str, ...] = (
     INDICATOR_SIGNATURE,
     INDICATOR_TASK,
@@ -809,6 +845,7 @@ INDICATOR_KEYS: tuple[str, ...] = (
     VALUES_LEFT_OUT,
     CHARS_LEFT_OUT,
     INDICATOR_TIMES,
+    INDICATOR_ACT,
 )
 
 # Where an indicator's process is listed more than once: no row is chosen.
@@ -1064,6 +1101,8 @@ class SignatureIndicators:
             out[CHARS_LEFT_OUT] = {sample_written_out(k): n for k, n in cut.items()}
         if times > 1:
             out[INDICATOR_TIMES] = times
+        if out.get(VALUES) and not (out.get(EVENT) or out.get(DESCRIPTION)):
+            out[INDICATOR_ACT] = INDICATOR_ACT_NOT_STATED
         return out
 
     def resolved(self, name: str) -> tuple[list[dict[str, Any]], list[int]]:
@@ -1543,6 +1582,7 @@ def sandbox_dropped_files(
         **_regions_counted(dropped, reading),
         **_rows_not_read(report, "dropped_files"),
         **meta,
+        **_times_unit(rows),
     }
     if platform:
         answer["platform_files_total"] = len(platform)

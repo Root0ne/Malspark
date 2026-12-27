@@ -3803,7 +3803,10 @@ def network_from_sandbox_report(
 # sentence (``stix_renderer.address_flow_reason``).
 SAMPLE_TREE_FLOW = "the sandbox attributes a flow to it to the sample's process tree"
 NO_FLOW_ROW_HOLDS = "no flow row of the sandbox's network view holds it"
-NO_FLOW_ROW = f"{NO_FLOW_ROW_HOLDS}, so the record does not say which process made this traffic"
+NO_FLOW_ROW = (
+    f"{NO_FLOW_ROW_HOLDS}, so the record does not say which process made this traffic; "
+    "a missing row does not mean there was no contact"
+)
 # What follows those words for an address only another task's flows reached,
 # where the capture is one task's.
 OTHER_TASK_FLOW = "; that flow is of another task than the capture"

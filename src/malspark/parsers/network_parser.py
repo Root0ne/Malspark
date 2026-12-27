@@ -6,7 +6,7 @@ from malspark.extractors.network_extractor import _is_emittable_ip, is_private_f
 from malspark.parsers.base_parser import BaseParser
 from malspark.parsers.registry import register_parser
 from malspark.schemas.sandbox_document import DnsAnswers, dns_row_name, place
-from malspark.schemas.sandbox_report import _as_str_list
+from malspark.schemas.sandbox_report import HOST_WITHOUT_FLOW_KEY, _as_str_list
 
 # What a flow table writes in the ASN / Country column of a flow to a private,
 # loopback or link-local address.
@@ -209,6 +209,8 @@ class NetworkParser(BaseParser):
             if isinstance(h, dict):
                 ip = str(h.get("ip") or h.get("address") or "N/A")
                 ports = ",".join(_as_str_list(h.get("ports"))) or "—"
+                if h.get(HOST_WITHOUT_FLOW_KEY):
+                    ports = "no flow listed"
                 host_rows.append([ip, self._host_ctx(h), ports])
             elif isinstance(h, str):
                 host_rows.append([h, "—", "—"])

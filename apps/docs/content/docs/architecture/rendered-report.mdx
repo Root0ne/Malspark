@@ -542,8 +542,9 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   (`stix_renderer.address_flow_reason`: what the rule read in the flow rows
   to it, `NetworkIP.flow_reading`), as a flow of the sample's process tree,
   or as "no flow row of the sandbox's network view holds it, so the record does
-  not say which process made this traffic" (without the second half where any
-  row of the view names the address and a process), whatever a DNS
+  not say which process made this traffic; a missing row does not mean there was
+  no contact" (without what follows the first clause where any row of the view
+  names the address and a process), whatever a DNS
   answer or the host list holds. A view not read whole (a page, a bounded or shortened answer, a
   truncated entry, or any of several answers being one) says nothing of any
   address; a value that does not parse as an address gets no words. The

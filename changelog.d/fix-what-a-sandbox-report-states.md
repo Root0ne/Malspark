@@ -17,3 +17,9 @@
 - **A renamed copy of the submitted file runs the sample.** A process whose whole image path is one the
   report lists a dropped file with the submitted digest at is the sample's, and so is what it
   started, also where a service or a scheduled task started it. A file name alone says nothing.
+- **An address a sandbox lists as contacted without a flow is shown as one.** It is a host row with its
+  country and AS number that says no flow reaches it, and the words for an address without a flow
+  row say that a missing row does not mean there was no contact.
+- **What a sandbox's fields leave open is said.** Times written as bare numbers say that their unit is
+  not stated, a family taken from the sandbox names the task it comes from, and a signature's value
+  without a description says that it does not tell written from opened.

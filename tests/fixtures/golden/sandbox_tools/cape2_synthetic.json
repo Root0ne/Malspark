@@ -269,6 +269,7 @@
         "time": 2.6
       }
     ],
+    "times_unit": "unit not stated by the sandbox: first_seen, time",
     "tls": [
       {
         "dstip": "198.51.100.20",

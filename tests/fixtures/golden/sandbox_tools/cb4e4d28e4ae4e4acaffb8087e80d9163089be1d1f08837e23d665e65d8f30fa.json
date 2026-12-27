@@ -2668,6 +2668,7 @@
         "time": 133.37012910842896
       }
     ],
+    "times_unit": "unit not stated by the sandbox: first_seen, time",
     "udp": [
       {
         "dport": 53,
