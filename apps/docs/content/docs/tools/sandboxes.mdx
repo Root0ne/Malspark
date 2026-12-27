@@ -128,6 +128,25 @@ it was. A copy the sample makes of itself and runs is never marked: a process
 running the file started it. A sandbox that starts the file under a name neither
 reading knows marks nothing, and its rows read as before.
 
+An answer of the process view that does not show every row, because a page was
+asked for or because the rows pass what the model's copy holds, says before its
+rows what the whole list holds, under `command_line_kinds`: each kind of command
+line in the sample's process tree (of every row not placed outside it, where the
+report does not place them all), with its first line as the example, how many
+rows ran it, how many different lines it stands for, the offset of its first row
+and how many of its rows this answer shows, 0 where they all lie on another page.
+Two lines are one kind where the program and its options are the same and they
+differ only in a number, or in a name, word or path at a place where more than 8
+different ones stand in the list (`command_kinds.FEW_VALUES`); a place of fewer
+values keeps its lines apart, so `/SC ONCE` and `/SC ONSTART` are two kinds and
+`stop <service>` over seventy services is one. The list takes at most 8,000
+characters (`COMMAND_KINDS_CHARS`) and a quarter of the answer; an example over
+1,000 is cut and marked. Where not every kind fits, those of the programs with
+the fewest rows are listed first, and `kinds_left_out` counts the rest by
+program. Rows past the room are left to the next page, named by `next_offset`.
+An answer of every row, and one of a sandbox that states no command line, is as
+it was.
+
 Every surface that shows a model or the report that row, or its image path,
 writes the same words beside it: the pack's process line, the behaviour links
 (the marked process's command line), the evidence table, the report's process
@@ -420,8 +439,10 @@ against what it carries. The pack's signatures line, which begins with its
 entry's id, lists each signature's indicators as the entry holds them, after
 the pack is rendered and fitted as it would be without them: they take only
 the room it leaves, each signature's whole or not at all, and the line counts
-the signatures whose indicators it does not show, held by that entry, and how
-many more indicators the report states than the entry lists. The reading is
+the signatures whose indicators it does not show, held by that entry. Each
+signature's head says how many of the indicators the report states are listed
+(`21 of 64 listed`, a repeat counted as often as the report states it), and
+nothing about it stands behind them. The reading is
 linear in the report: each name's indicators are gathered and resolved once,
 however many rows and calls read them. A value an analyst lists that an
 answer holds only in its resolved indicators keeps the analyst's standing:

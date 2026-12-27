@@ -4540,8 +4540,12 @@ def _short(text: str | None, limit: int | None = None) -> str:
     return flat if limit is None or len(flat) <= limit else flat[: max(1, limit - 1)] + "…"
 
 
-def _names(values: Any, head: int | None = None) -> str:
-    """The names, all of them, or the first ``head`` (the pack's detail) and how many more."""
+def _names(values: Any, head: int | None = None, what: str = "listed") -> str:
+    """The names, all of them, or how many of how many are listed and the first ``head``.
+
+    The count stands before the names (:func:`_part_of`), ``what`` its noun;
+    ``head`` is the pack's detail unless given.
+    """
     items = [str(v) for v in (values or []) if str(v).strip()]
     if not items:
         return ""
@@ -4549,7 +4553,18 @@ def _names(values: Any, head: int | None = None) -> str:
         head = _detail().list_head
     if head is None or len(items) <= head:
         return ", ".join(items)
-    return f"{', '.join(items[:head])} (+{len(items) - head} more)"
+    if head <= 0:
+        return f"0 of {_n(len(items))} {what}"
+    return _part_of(head, len(items), what) + ", ".join(items[:head])
+
+
+def _part_of(shown: int, total: int, what: str = "places") -> str:
+    """``2 of 7 places: ``, before a list that is not whole; ``""`` before a whole one.
+
+    A count of what is left out stands at the head of its own list: behind
+    the last item it reads as the next list's.
+    """
+    return f"{_n(shown)} of {_n(total)} {what}: " if shown < total else ""
 
 
 def _cut(raw: str, width: int | None, *, path: bool = False) -> str:
@@ -4876,9 +4891,8 @@ def _macho(data: dict[str, Any]) -> str:
     shown = slices if head is None else slices[:head]
     text = f"{'fat' if data.get('fat') else 'thin'}, {len(slices)} slices"
     if shown:
-        text += ": " + " | ".join(_macho_slice(row) for row in shown)
-        if len(shown) < len(slices):
-            text += f" (+{len(slices) - len(shown)} more)"
+        text += f": {_part_of(len(shown), len(slices), 'listed')}"
+        text += " | ".join(_macho_slice(row) for row in shown)
     if "entitlements_present" in data:
         text += f"; entitlements {'present' if data['entitlements_present'] else 'absent'}"
     return text
@@ -5049,7 +5063,9 @@ def _capa(data: dict[str, Any]) -> str:
     head = _detail().list_head
     shown = rows if head is None else rows[:head]
     items = [item for item in (_capa_item(r) for r in shown) if item.strip()]
-    text += f" ({', '.join(items)}{_rules_left_out(rows[len(shown) :])})"
+    text += _rules_left_out(rows[len(shown) :])
+    if items:
+        text += f" ({', '.join(items)})"
     if any(r.get("addresses") for r in rows):
         text += "; each rule @ the offsets from the image base where it matched"
     if any(technique_ids_in(r.get("attck")) for r in rows):
@@ -5077,14 +5093,13 @@ def _over_functions(data: dict[str, Any]) -> str:
 
 
 def _rules_left_out(rows: list[dict[str, Any]]) -> str:
-    """`` (+3 more rules, with T1027, T1140)``: the rules with no room, and the ids they assert."""
+    """``, 3 of them not listed (they assert T1027, T1140)``: the rules left out."""
     if not rows:
         return ""
     ids = technique_ids_in([i for row in rows for i in technique_ids_in(row.get("attck"))])
-    if not ids:
-        return f" (+{len(rows)} more)"
-    noun = "rule" if len(rows) == 1 else "rules"
-    return f" (+{len(rows)} more {noun}, with {_names(ids)})"
+    return f", {_n(len(rows))} of them not listed" + (
+        f" (they assert {_names(ids, what='ids')})" if ids else ""
+    )
 
 
 def _capa_item(row: dict[str, Any]) -> str:
@@ -5100,8 +5115,7 @@ def _capa_item(row: dict[str, Any]) -> str:
     shown = addresses if head is None or len(addresses) <= head else addresses[:head]
     if not shown:
         return f"{rule} @ {len(addresses)} places"
-    more = f" (+{len(addresses) - len(shown)} more)" if len(shown) < len(addresses) else ""
-    return f"{rule} @ {' '.join(shown)}{more}"
+    return f"{rule} @ {_part_of(len(shown), len(addresses))}{' '.join(shown)}"
 
 
 # Said beside a count read from the job's own detonation alone, in a pack that
@@ -5355,20 +5369,30 @@ LAUNCHER_S_SIGNATURE = "a signature of the platform's launcher, not in the count
 def _signature_indicators(
     name: str, held: list[dict[str, Any]], left_out: Any, launcher: bool = False
 ) -> str:
-    """A signature's indicators as its entry holds them, with what the entry left out.
+    """A signature's indicators as its entry holds them, how many of the report's before them.
 
+    An indicator the report repeats is counted as often as the report states it.
     ``launcher``: the entry's rows, and so the line's count, hold no such
     signature, and it is the generated launcher's.
     """
     head = _detail().list_head
     shown = held if head is None else held[:head]
-    whose = f" ({LAUNCHER_S_SIGNATURE})" if launcher else ""
-    text = f"{_sample(name)}{whose}: " + " | ".join(_indicator(i) for i in shown)
+    in_entry = _times_stated(held)
+    beyond = left_out if isinstance(left_out, int) and not isinstance(left_out, bool) else 0
+    counted = f"{_n(_times_stated(shown))} of {_n(in_entry + max(0, beyond))} listed"
     if len(shown) < len(held):
-        text += f" (+{len(held) - len(shown)} more held by this entry)"
-    if isinstance(left_out, int) and not isinstance(left_out, bool) and left_out > 0:
-        text += f" (+{left_out} more the report states, beyond this entry)"
-    return text
+        counted += f", {_n(in_entry)} in this entry"
+    if launcher:
+        counted += f"; {LAUNCHER_S_SIGNATURE}"
+    return f"{_sample(name)} ({counted}): " + " | ".join(_indicator(i) for i in shown)
+
+
+def _times_stated(indicators: list[dict[str, Any]]) -> int:
+    """How many indicators of the report the entry's rows stand for, each repeat counted."""
+    return sum(
+        times if isinstance(times := item.get("times"), int) and times > 1 else 1
+        for item in indicators
+    )
 
 
 def _indicator_groups(data: dict[str, Any]) -> list[str]:
@@ -5921,9 +5945,7 @@ def _hash_item(row: dict[str, Any]) -> str:
     places = [p for p in row.get("occurrences") or [] if isinstance(p, dict)]
     head = _detail().list_head
     shown = places if head is None else places[:head]
-    where = " ".join(_hash_place(p) for p in shown)
-    if len(shown) < len(places):
-        where += f" (+{len(places) - len(shown)} more places)"
+    where = _part_of(len(shown), len(places)) + " ".join(_hash_place(p) for p in shown)
     return f"{row.get('value')} = {readings}" + (f" @ {where}" if where else "")
 
 
@@ -6136,9 +6158,8 @@ def _blob_item(row: dict[str, Any]) -> str:
     places = [p for p in row.get("references") or [] if isinstance(p, dict)]
     head = _detail().list_head
     shown = places if head is None else places[:head]
-    refs = " ".join(f"{p.get('at')}{_around(p)}{_passed_to(p)}" for p in shown)
-    if len(shown) < len(places):
-        refs += f" (+{len(places) - len(shown)} more)"
+    refs = _part_of(len(shown), len(places))
+    refs += " ".join(f"{p.get('at')}{_around(p)}{_passed_to(p)}" for p in shown)
     where = row.get("rva") or f"file {row.get('offset')}"
     item = f"{text}@{where} [{scheme}]"
     if refs:
@@ -6280,9 +6301,7 @@ def _behaviour_item(
     items = [str(i) for i in row.get("items") or []]
     head = _detail().list_head
     shown = items if head is None else items[:head]
-    cited = ", ".join(shown) + (
-        f" +{len(items) - len(shown)} more" if len(shown) < len(items) else ""
-    )
+    cited = _part_of(len(shown), len(items), "items") + ", ".join(shown)
     said = f"{row.get('kind')} {_quoted(str(row.get('value') or ''))}"
     attribution = behaviour_code.attribution_words(row)
     if attribution and not with_words:
@@ -6299,9 +6318,8 @@ def _behaviour_item(
     if not held:
         return f"{said} {only}"
     places = held if head is None else held[:head]
-    words = " and ".join(_behaviour_holding(h, functions) for h in places)
-    if len(places) < len(held):
-        words += f" (+{len(held) - len(places)} more places)"
+    words = _part_of(len(places), len(held))
+    words += " and ".join(_behaviour_holding(h, functions) for h in places)
     return f"{said} held at {words}"
 
 
@@ -6603,10 +6621,7 @@ def _place(place: dict[str, Any]) -> str:
 def _places(places: list[dict[str, Any]]) -> str:
     head = _detail().list_head
     shown = places if head is None else places[:head]
-    said = " ".join(_place(p) for p in shown)
-    if len(shown) < len(places):
-        said += f" (+{len(places) - len(shown)} more places)"
-    return said
+    return _part_of(len(shown), len(places)) + " ".join(_place(p) for p in shown)
 
 
 def _constant_item(row: dict[str, Any]) -> str:
@@ -6680,9 +6695,7 @@ def _anti_analysis_item(group: tuple[tuple[str, str], list[dict[str, Any]]]) -> 
     ]
     head = _detail().list_head
     shown = places if head is None else places[:head]
-    said = " ".join(shown)
-    if len(shown) < len(places):
-        said += f" (+{len(places) - len(shown)} more places)"
+    said = _part_of(len(shown), len(places)) + " ".join(shown)
     rules = list(dict.fromkeys(str(c.get("rule")) for row in rows for c in _rule_marks(row)))
     agrees = f" (agrees with {_rules_named()}: {', '.join(rules)})" if rules else ""
     return f"{category}: {what} @ {said}{agrees}"
@@ -7085,8 +7098,8 @@ def _detection_labels(labels: list[str]) -> str:
     ranked = sorted(counts, key=lambda label: -counts[label])
     detail = _detail()
     shown = ranked if detail.labels_shown is None else ranked[: detail.labels_shown]
-    bound = f", {len(shown)} shown" if len(ranked) > len(shown) else ""
-    text = (
+    bound = f", {len(shown)} of {len(ranked)} listed" if len(ranked) > len(shown) else ""
+    return (
         f"{len(labels)} detection labels, {len(ranked)} distinct "
         f"(engines per label, most first{bound}): "
         + ", ".join(
@@ -7094,9 +7107,6 @@ def _detection_labels(labels: list[str]) -> str:
             for label in shown
         )
     )
-    if len(ranked) > len(shown):
-        text += f" (+{len(ranked) - len(shown)} more distinct labels)"
-    return text
 
 
 def _pack_kind(tool: str) -> str:

@@ -169,21 +169,27 @@ class TestTheLines:
         ]
         entry = _entry("capa", {"capabilities": rows})
         whole = render_pack([entry], 0)
-        assert "more rules" not in whole
+        assert "not listed" not in whole
         assert all(f"rule number {n} [T{1000 + n}] @ 0x1000" in whole for n in range(40))
         cut = render_pack([entry], 700)
         assert len(cut) <= 700
-        said = re.search(r"\(\+(\d+) more rules, with (T\d+(?:, T\d+)*) \(\+(\d+) more\)\)", cut)
+        said = re.search(
+            r"40 capabilities, (\d+) of them not listed "
+            r"\(they assert (\d+) of (\d+) ids: (T\d+(?:, T\d+)*)\) \(rule number 0 ",
+            cut,
+        )
         assert said, cut
         # Every id is on the line or counted: none is left out unsaid.
         shown = len(re.findall(r"\[T\d+\]", cut))
         assert shown + int(said[1]) == 40
-        assert said[2].count("T") + int(said[3]) == int(said[1])
+        assert int(said[3]) == int(said[1]) and said[4].count("T") == int(said[2])
 
     def test_rules_cut_that_assert_no_id_are_counted_alone(self) -> None:
         rows = [{"rule": f"a rule with a name {n}", "attck": []} for n in range(40)]
         cut = render_pack([_entry("capa", {"capabilities": rows})], 400)
-        assert re.search(r" \(\+\d+ more\)\)\Z", cut), cut
+        said = re.search(r"40 capabilities, (\d+) of them not listed \(a rule", cut)
+        assert said, cut
+        assert cut.count("a rule with a name") + int(said[1]) == 40
 
     @pytest.mark.parametrize(
         ("starts", "library", "said"),
@@ -276,7 +282,7 @@ class TestTheLines:
             "Gen:Variant.Ulise.482338 ×4, Trojan ( 005ef6721 ) ×2, Troj/Loader-CB ×2, "
             "W32.Malware.D0BC8737 ×1, Trojan.Win32.Latrodectus.m!c ×1, "
         )
-        assert "more distinct labels" not in line
+        assert " listed" not in line
         assert len(line.split("most first): ", 1)[1].split(" ×")) - 1 == 47
         # The members of the counts object come last, so a cut loses them first.
         members = (
@@ -288,8 +294,9 @@ class TestTheLines:
         # Within a room that cannot hold them all, as many as fit, the rest counted.
         bounded = render_pack([entry], len(line) // 2)
         assert len(bounded) <= len(line) // 2
-        assert bounded.endswith("more distinct labels)" + members)
-        assert "shown): Gen:Variant.Ulise.482338" in bounded
+        assert bounded.endswith(members)
+        shown = len(bounded.split("listed): ", 1)[1].split(" ×")) - 1
+        assert f"most first, {shown} of 47 listed): Gen:Variant.Ulise.482338" in bounded
 
     def test_every_label_is_shown_when_they_fit_the_bound(self) -> None:
         answer = {
@@ -458,7 +465,7 @@ class TestThePackShowsWhatItsRoomHolds:
             return line.count("Rule_")
 
         assert 0 < named(tight) < named(roomier) < 30
-        assert tight.endswith(f"(+{30 - named(tight)} more))")
+        assert f"({named(tight)} of 30 listed: Rule_00, " in tight
 
     def test_a_room_too_small_for_any_detail_leaves_whole_entries_out_and_says_so(self) -> None:
         entries = [self._yara_entry(30, seq=1), self._yara_entry(30, seq=2)]

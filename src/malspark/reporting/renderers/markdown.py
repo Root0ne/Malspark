@@ -3801,9 +3801,10 @@ def _sandbox_held(report: MalwareReport) -> list[str]:
     """What the report holds from a sandbox, as counts of its rows: the sandbox report's
     processes, signatures, the rows of its dropped-files list (a memory region apart from a
     file) and of its mutex list, any other file-operation row and its registry rows, and the
-    network rows the sandbox is the source of. Each is counted as held, whichever process it
-    names (T-780), and the rows of ``file_operations`` by what the projection recorded each
-    as (``operation`` ``write``, ``memory dump`` or ``mutex``, ``ledger_projection``): a row
+    domains, addresses and URLs the sandbox is the source of, each value once and never called
+    rows: the rows of the sandbox's network view are others. Each is counted as held, whichever
+    process it names (T-780), and the rows of ``file_operations`` by what the projection recorded
+    each as (``operation`` ``write``, ``memory dump`` or ``mutex``, ``ledger_projection``): a row
     of the dropped-files list is no file operation the record shows."""
     from malspark.schemas.sandbox_report import MEMORY_DUMP
 
@@ -3844,10 +3845,18 @@ def _sandbox_held(report: MalwareReport) -> list[str]:
             "name, file-operation row or registry row"
         )
     net = report.network
-    rows = [*(net.domains if net else []), *(net.ips if net else []), *(net.urls if net else [])]
-    sourced = sum(1 for row in rows if getattr(row, "source", None) == "sandbox")
+    kinds = (
+        (net.domains if net else [], "fqdn", "domain", "domains"),
+        (net.ips if net else [], "address", "IP address", "IP addresses"),
+        (net.urls if net else [], "url", "URL", "URLs"),
+    )
+    sourced = [
+        f"{n} {one if n == 1 else many}"
+        for rows, value, one, many in kinds
+        if (n := len({getattr(r, value) for r in rows if getattr(r, "source", None) == "sandbox"}))
+    ]
     if sourced:
-        out.append(f"the source of {sourced} network row{'' if sourced == 1 else 's'}")
+        out.append(f"the source of {_joined(sourced)}")
     return out
 
 

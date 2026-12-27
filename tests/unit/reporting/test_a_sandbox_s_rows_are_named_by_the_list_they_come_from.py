@@ -20,6 +20,8 @@ from malspark.reporting.models import (
     MalwareReport,
     NetworkDomain,
     NetworkIOCs,
+    NetworkIP,
+    NetworkURL,
     ProcessNode,
     SampleIdentity,
     SandboxSignature,
@@ -60,13 +62,13 @@ def test_rows_of_the_dropped_files_list_are_named_so() -> None:
     report = _report([_DROPPED, {**_DROPPED, "name": "b.bin"}])
     said = (
         "A sandbox report is held listing 2 processes, 1 signature and 2 rows of its "
-        "dropped-files list, and the sandbox is the source of 1 network row."
+        "dropped-files list, and the sandbox is the source of 1 domain."
     )
     assert said in MarkdownRenderer(layout=BUNDLE).render(report)
     assert said in MarkdownRenderer(layout=ANALYST).render(report)
     assert _line(MarkdownRenderer(layout=BUNDLE).render(report), "- Sandbox:") == (
         "- Sandbox: a report is held listing 2 processes, 1 signature and 2 rows of its "
-        "dropped-files list; the source of 1 network row"
+        "dropped-files list; the source of 1 domain"
     )
 
 
@@ -81,7 +83,7 @@ def test_one_row_of_each_list_is_named_by_its_list() -> None:
     assert _sandbox_held(report) == [
         "a report is held listing 2 processes, 1 signature, 1 row of its dropped-files list, "
         "1 mutex name and 1 file-operation row",
-        "the source of 1 network row",
+        "the source of 1 domain",
     ]
 
 
@@ -139,3 +141,20 @@ def test_no_model_reads_the_count() -> None:
         "src/malspark/reporting/renderers/analyst.py",
         "src/malspark/reporting/renderers/markdown.py",
     ]
+
+
+def test_the_sandbox_s_domains_addresses_and_urls_are_named_by_their_kind() -> None:
+    report = _report([])
+    report.network = NetworkIOCs(
+        domains=[
+            NetworkDomain(fqdn="a.example", source="sandbox"),
+            NetworkDomain(fqdn="b.example"),
+        ],
+        ips=[
+            NetworkIP(address="198.51.100.1", port=80, source="sandbox"),
+            NetworkIP(address="198.51.100.1", port=443, source="sandbox"),
+            NetworkIP(address="198.51.100.2", source="sandbox"),
+        ],
+        urls=[NetworkURL(url="http://a.example/x", source="sandbox")],
+    )
+    assert _sandbox_held(report)[1:] == ["the source of 1 domain, 2 IP addresses and 1 URL"]
