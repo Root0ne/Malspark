@@ -14,7 +14,10 @@ Usage:
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping, Sequence
+import math
+import time
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 import httpx
@@ -24,7 +27,11 @@ from malspark.agents.mcp_client import tool_error_marker
 from malspark.agents.null_arguments import argument_model, params_rules
 from malspark.agents.output_shortening import narrowing_arguments
 from malspark.core.logger import logger
-from malspark.providers.server_guard import transport_failure
+from malspark.providers.server_guard import (
+    CALL_TIMEOUT_GRACE_SECONDS,
+    NO_LONGER_TIME,
+    transport_failure,
+)
 from malspark.tools.errors import SERVER_WORDS_LIMIT
 
 # What a character cut leaves behind, and the room kept back for it.
@@ -37,6 +44,90 @@ from malspark.tools.errors import SERVER_WORDS_LIMIT
 # measurement sees the true size, and not self-correcting inside one, where
 # every answer of a wide fan-out leaked its own.
 TRUNCATION_MARKER = "\n\n[OUTPUT TRUNCATED]"
+
+
+# How long a request is waited for when its call states no time of its own.
+REQUEST_WAIT_SECONDS = 60.0
+
+# Of that wait, the last part, in which a call given a longer time asks the
+# server for its listing: only a server that answers that is waited for past
+# the ordinary wait, so one that answers nothing costs a call what it costs
+# any other.
+LIVENESS_SECONDS = 10.0
+
+# What such a server's failure says beside the time waited.
+_NOTHING_ELSE = "the server answered nothing else in that time either"
+
+# The names an argument that states a call's own time has, written without
+# case or ``_``, and the seconds one unit of it is.
+_TIME_ARGUMENTS: dict[str, float] = {
+    "timeout": 1.0,
+    "timeouts": 1.0,
+    "timeoutsec": 1.0,
+    "timeoutsecs": 1.0,
+    "timeoutseconds": 1.0,
+    "timeoutms": 0.001,
+    "timeoutmillis": 0.001,
+    "timeoutmilliseconds": 0.001,
+}
+
+
+@dataclass(frozen=True)
+class CallTime:
+    """The time one call asks for and may be given.
+
+    ``argument`` is the tool's own argument for it (``""``: it takes none),
+    ``stated`` the seconds the call gave there (``0``: none), and ``limit``
+    the most one call of the tool is given (infinity: no limit).
+    """
+
+    argument: str = ""
+    stated: float = 0.0
+    limit: float = 0.0
+
+    def wait(self) -> float:
+        """The seconds this call is waited for: the ordinary wait, or its own time where longer.
+
+        Its own time is held to the limit and given the grace every deadline
+        has, so a server that stops at that time can say so.
+        """
+        if self.stated <= 0:
+            return REQUEST_WAIT_SECONDS
+        return max(REQUEST_WAIT_SECONDS, min(self.stated, self.limit) + CALL_TIMEOUT_GRACE_SECONDS)
+
+    def advice(self) -> str:
+        """What a call that ran out of its time is told about asking for more."""
+        if self.limit <= max(self.stated, REQUEST_WAIT_SECONDS):
+            return NO_LONGER_TIME
+        if not self.argument:
+            return "This tool takes no argument that asks for a longer time."
+        most = "" if math.isinf(self.limit) else f", up to {self.limit:g} s"
+        return f"A longer time can be asked for with the argument {self.argument}{most}."
+
+
+def call_time(
+    params: Sequence[Mapping[str, Any]], given: Mapping[str, Any], limit: float
+) -> CallTime:
+    """The :class:`CallTime` of a call given ``given``, by the parameters its tool lists.
+
+    The first numeric parameter whose name says it is the call's time
+    (:data:`_TIME_ARGUMENTS`); one whose description says milliseconds is
+    read in them. A value that is not a positive number states none.
+    """
+    for param in params:
+        name = str(param.get("name") or "")
+        unit = _TIME_ARGUMENTS.get(name.replace("_", "").lower())
+        if unit is None or param.get("type") not in ("integer", "number"):
+            continue
+        if "millisecond" in str(param.get("description") or "").lower():
+            unit = 0.001
+        value = given.get(name)
+        stated = 0.0
+        if isinstance(value, int | float) and not isinstance(value, bool) and value > 0:
+            # Held to a number of seconds no call lasts, so any integer is one.
+            stated = float(min(value, 1e12)) * unit
+        return CallTime(name, stated, limit)
+    return CallTime(limit=limit)
 
 
 # The JSON schema type each ``/mcp/schema`` parameter type is, for a listing.
@@ -96,6 +187,14 @@ def no_program_as_error(text: str, tool: str) -> str:
     return text
 
 
+def _not_in_time(exc: httpx.ReadTimeout, waited: float, asked: CallTime | None) -> str:
+    """What a call whose answer did not come in time is told: the time waited, and what to ask."""
+    said = f"{type(exc).__name__}: no answer in {waited:.{0 if waited >= 10 else 1}f} s"
+    if str(exc) == _NOTHING_ELSE:
+        return f"{said}; {_NOTHING_ELSE}."
+    return f"{said}. {asked.advice() if asked is not None else NO_LONGER_TIME}"
+
+
 class GhidraHTTPClient:
     """Client that discovers and calls GhidraMCP headless REST endpoints."""
 
@@ -118,7 +217,8 @@ class GhidraHTTPClient:
         # analysis tools the server's block declares, ``sample_open``) waits as
         # long as Ghidra takes, unless the operator set a per-call budget
         # (``mcp.breaker.call_timeout_seconds``); every other call keeps the
-        # client's own request timeout.
+        # client's own request timeout, or the longer time it states itself, as
+        # far as the server's limit for one call allows (:class:`CallTime`).
         self._long_running = frozenset(t for t in long_running_tools if t)
         self._explicit_call_timeout = max(0.0, float(explicit_call_timeout or 0.0))
         # The job's breaker and call cap for this server, the one every other
@@ -155,7 +255,9 @@ class GhidraHTTPClient:
 
     async def _get_http(self) -> httpx.AsyncClient:
         if self._http is None:
-            self._http = httpx.AsyncClient(timeout=60.0, headers=self._auth_headers())
+            self._http = httpx.AsyncClient(
+                timeout=REQUEST_WAIT_SECONDS, headers=self._auth_headers()
+            )
         return self._http
 
     async def aclose(self) -> None:
@@ -297,12 +399,25 @@ class GhidraHTTPClient:
         timeout: Any,
         *,
         on_failure: Any = None,
+        asked: CallTime | None = None,
+        on_life: Callable[[], None] | None = None,
     ) -> str:
-        """One request, as the answer a model reads; ``on_failure`` hears of a transport failure."""
+        """One request, as the answer a model reads; ``on_failure`` hears of a transport failure.
+
+        ``asked`` is the time the call asks for and may be given: a longer
+        wait than the ordinary one is held by :meth:`_while_it_answers`, which
+        tells ``on_life`` each time the server is seen to answer, and an
+        answer that did not come in time says what may be asked for.
+        """
         client = await self._get_http()
+        wait = asked.wait() if asked is not None else 0.0
+        longer = wait > REQUEST_WAIT_SECONDS
+        if longer:
+            timeout = httpx.Timeout(REQUEST_WAIT_SECONDS, read=None)
+        began = time.monotonic()
         try:
             if method == "POST":
-                resp = await client.post(
+                request = client.post(
                     url,
                     params=query,
                     json=body,
@@ -310,7 +425,8 @@ class GhidraHTTPClient:
                     timeout=timeout,
                 )
             else:
-                resp = await client.get(url, params=query, timeout=timeout)
+                request = client.get(url, params=query, timeout=timeout)
+            resp = await (self._while_it_answers(request, wait, on_life) if longer else request)
             resp.raise_for_status()
             return no_program_as_error(resp.text, tool)
         except httpx.HTTPStatusError as exc:
@@ -324,7 +440,61 @@ class GhidraHTTPClient:
         except httpx.RequestError as exc:
             if on_failure is not None:
                 on_failure(exc)
-            return tool_error_marker("request_failed", tool, type=type(exc).__name__, path=path)
+            fields = {"type": type(exc).__name__, "path": path}
+            if isinstance(exc, httpx.ReadTimeout):
+                fields["detail"] = _not_in_time(exc, time.monotonic() - began, asked)
+            return tool_error_marker("request_failed", tool, **fields)
+
+    async def _while_it_answers(
+        self,
+        request: Awaitable[httpx.Response],
+        wait: float,
+        on_life: Callable[[], None] | None = None,
+    ) -> httpx.Response:
+        """``request``'s response, waited for ``wait`` seconds while the server is seen to answer.
+
+        Before each stretch as long as the ordinary wait is over, the server is
+        asked for its listing. One that answers is at work on the request and
+        is waited for further; one that does not is given up when the ordinary
+        wait ends, so a longer time is only ever spent on a server that is up.
+        """
+        began = time.monotonic()
+        task = asyncio.ensure_future(request)
+        try:
+            while (left := wait - (time.monotonic() - began)) > 0:
+                stretch = time.monotonic() + REQUEST_WAIT_SECONDS
+                await asyncio.wait(
+                    {task}, timeout=min(left, REQUEST_WAIT_SECONDS - LIVENESS_SECONDS)
+                )
+                if task.done():
+                    return task.result()
+                if wait <= time.monotonic() - began:
+                    break
+                answers = await self._answers()
+                if not answers:
+                    # Refused at once or not, the request has its whole ordinary wait.
+                    await asyncio.wait({task}, timeout=max(0.0, stretch - time.monotonic()))
+                if task.done():
+                    return task.result()
+                if not answers:
+                    raise httpx.ReadTimeout(_NOTHING_ELSE)
+                if on_life is not None:
+                    on_life()
+            raise httpx.ReadTimeout("")
+        finally:
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+    async def _answers(self) -> bool:
+        """Whether the server answers a request for its listing, with any status, right now."""
+        client = await self._get_http()
+        try:
+            async with asyncio.timeout(LIVENESS_SECONDS):
+                await client.get(f"{self.base_url}/mcp/schema")
+        except (httpx.HTTPError, TimeoutError):
+            return False
+        return True
 
     async def _send_guarded(
         self,
@@ -336,6 +506,7 @@ class GhidraHTTPClient:
         tool: str,
         path: str,
         timeout: Any,
+        asked: CallTime | None = None,
     ) -> str:
         """:meth:`_send` through the server's breaker and call cap.
 
@@ -345,7 +516,9 @@ class GhidraHTTPClient:
         counts as one the server did not answer, unless the tool is
         long-running (it has no clock of its own, so its caller stopping is no
         verdict on the server); one cancelled while it queued for a slot was
-        never sent and is nothing.
+        never sent and is nothing. A trial after a rest that is still at work
+        when the server answers something else ends the rest there: the other
+        calls do not wait out its longer time.
         """
         refused, trial = guard.admit(tool)
         if refused is not None:
@@ -360,6 +533,12 @@ class GhidraHTTPClient:
                 guard.failed(reason, trial=trial)
                 settled = True
 
+        def lives() -> None:
+            nonlocal trial
+            if trial:
+                guard.answered()
+                trial = False
+
         try:
             async with guard.slot():
                 if not trial:
@@ -368,7 +547,16 @@ class GhidraHTTPClient:
                         return str(refused)
                 sent = True
                 output = await self._send(
-                    method, url, query, body, tool, path, timeout, on_failure=failed
+                    method,
+                    url,
+                    query,
+                    body,
+                    tool,
+                    path,
+                    timeout,
+                    on_failure=failed,
+                    asked=asked,
+                    on_life=lives,
                 )
                 if not settled:
                     guard.answered()
@@ -409,13 +597,21 @@ class GhidraHTTPClient:
 
         tool = path.lstrip("/").replace("/", "_")
         timeout: Any = httpx.USE_CLIENT_DEFAULT
+        guard = self._guard
+        asked: CallTime | None = None
         if tool in self._long_running:
             timeout = self._explicit_call_timeout or None
-        guard = self._guard
-        if guard is None:
-            output = await self._send(method, url, query, body, tool, path, timeout)
         else:
-            output = await self._send_guarded(guard, method, url, query, body, tool, path, timeout)
+            # With no guard only a limit the operator set is known: a stated
+            # time past it, or with none, does not lengthen the wait.
+            limit = guard.call_limit(tool) if guard is not None else self._explicit_call_timeout
+            asked = call_time(param_defs, kwargs, limit)
+        if guard is None:
+            output = await self._send(method, url, query, body, tool, path, timeout, asked=asked)
+        else:
+            output = await self._send_guarded(
+                guard, method, url, query, body, tool, path, timeout, asked
+            )
 
         if path == "/load_program":
             await self._activate_loaded_program(output)

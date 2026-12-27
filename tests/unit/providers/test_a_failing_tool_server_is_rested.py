@@ -23,7 +23,7 @@ from mcp.types import CONNECTION_CLOSED, INVALID_PARAMS, ErrorData
 from malspark.agents.mcp_client import MCPLangChainToolkit
 from malspark.core.config import Settings
 from malspark.providers.server_guard import ServerGuard, guard_from_settings, transport_failure
-from malspark.tools.errors import SERVER_RESTING, error_parts
+from malspark.tools.errors import SERVER_RESTING, TIMEOUT, error_parts
 
 
 class _Clock:
@@ -439,8 +439,13 @@ class TestAHungServerIsCounted:
 
         toolkit = MCPLangChainToolkit(guard=guard)
         toolkit.session = _TimesOut()  # type: ignore[assignment]
-        asyncio.run(_tool(toolkit).ainvoke({}))
+        answer = asyncio.run(_tool(toolkit).ainvoke({}))
         assert seen["read_timeout_seconds"].total_seconds() == pytest.approx(30.01)
+        assert error_parts(answer) == (
+            TIMEOUT,
+            "exception: Timed out. One call is given no longer time than that.",
+            None,
+        )
         assert len(opened) == 1
 
 

@@ -1,0 +1,5 @@
+### Fixed
+
+- **A call to Ghidra is waited for as long as it asks.** Where a tool's own `timeout` argument states more than the ordinary 60 seconds, the wait follows it up to the budget of one tool call (`core.mcp.breaker.call_timeout_seconds`, the Ghidra block's `call_timeout_seconds`, else `core.mcp.breaker.default_call_timeout_seconds`, 300 s as shipped), plus the thirty seconds of grace. Past the 60 seconds a call is held only while Ghidra answers a request for its tool list, so a server that is down costs a run no more time than before.
+- **A call that timed out says what can be tried next.** The answer names the time waited and whether a longer one can be asked for, with which argument and up to what; a call that reads code also names the agent's other tools that read it. A call to an MCP server that reached its deadline says that no longer time is given.
+- **A refused import address names the call that takes the import.** Where a server refuses an address one of its own answers gave for a name, the failed call says which name that is and which of the server's tools look up references by a name.

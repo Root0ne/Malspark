@@ -1469,10 +1469,11 @@ class MCPLangChainToolkit:
         trial: bool = False,
     ) -> str:
         """Send one call and tell the guard whether the transport carried it."""
-        from malspark.providers.server_guard import transport_failure
+        from malspark.providers.server_guard import NO_LONGER_TIME, timed_out, transport_failure
 
         guard = self._guard
         settled = False
+        deadline: float | None = None
         try:
             session = await self._live_session()
             if session is None:
@@ -1565,6 +1566,9 @@ class MCPLangChainToolkit:
                     guard.failed(reason, trial=trial)
                 settled = True
             said = self._said(exc)
+            if deadline is not None and timed_out(exc):
+                # The deadline sent is the most the server's budget gives a call.
+                said = f"{said.rstrip('.') or 'the call timed out'}. {NO_LONGER_TIME}"
             if self.attach_again is not None and self.connection_lost():
                 after = _NOT_SENT if isinstance(exc, ServerGone) else _CONNECTION_ENDED
                 said = f"{said or 'no answer came'}. {after}"

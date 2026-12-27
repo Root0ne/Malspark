@@ -1573,7 +1573,10 @@ for as long as their caller asks (the triage pack passes
 `long_running`. A model's call of either is waited for with no client deadline
 unless you set `core.mcp.breaker.call_timeout_seconds`; every other call waits
 the `call_timeout_seconds` its server's block declares, or, where it declares
-none (every built-in), `core.mcp.breaker.default_call_timeout_seconds`; a timeout or a
+none (every built-in), `core.mcp.breaker.default_call_timeout_seconds` (a call
+to Ghidra's REST server waits 60 s, or the longer time its own `timeout`
+argument states, as far as that budget allows, and past the 60 s only while
+Ghidra answers a request for its tool list); a timeout or a
 cancellation of such a call is not counted by the breaker; a call the client
 gives up on, or a job that ends, is cancelled at the server, which kills the
 tool's child process with its process group (over HTTP the server notices the
@@ -5215,7 +5218,9 @@ An unanswered call is either a transport failure — a timeout, a refused or
 dropped connection, the server's process gone — or a call that did not finish
 within its caller's own budget (a loop's or an ask's) while it waited on the
 server. Every call is sent with a deadline (above), so a server that hangs
-times out and is counted; a call its caller's budget cut short is counted too,
+times out and is counted; the answer of a call that timed out says how long was
+waited, whether a longer time can be asked for and up to what, and, for a call
+that reads code, which of the agent's other tools read it; a call its caller's budget cut short is counted too,
 under its own reason, rather than let go. After that many in a row the
 server rests: a call is not sent, and the model is answered with a tool error
 in the structured shape —

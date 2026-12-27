@@ -271,7 +271,9 @@ resting and when it will be tried again. A timeout counts: every call is sent
 with a deadline — the larger of the tool's budget in the server's own
 `capabilities` manifest and the server's own budget (`call_timeout_seconds`
 on its block; for a block that declares none, every built-in, the longest budget configured, capa's; or `core.mcp.breaker.call_timeout_seconds`
-for every server where set), plus thirty seconds —
+for every server where set), plus thirty seconds; a call to Ghidra's REST
+server waits 60 s, or the time its own `timeout` argument states up to that
+budget, and past the 60 s only while Ghidra answers something else —
 and a call still waiting when its caller's own budget runs out counts too.
 After the cooldown one call is let through, and a success ends the rest; that
 call's own failure is the only one that starts another rest, and only while the
