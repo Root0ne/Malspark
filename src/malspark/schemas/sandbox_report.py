@@ -2382,6 +2382,8 @@ def is_memory_region(row: Mapping[str, Any], reading: Reading | None) -> bool:
 # answer and in the section index; an answer without it was written before the
 # view said which rows are.
 MEMORY_REGIONS_KEY = "memory_regions"
+# How many of the listed rows the platform's own launcher left, in the section index.
+PLATFORM_FILES_KEY = "platform_files"
 
 
 def dumped_from_memory(row: Mapping[str, Any], answer: Mapping[str, Any]) -> bool:
