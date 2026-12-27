@@ -2758,6 +2758,10 @@ def attribute_the_launcher(report: SandboxReport, launcher: Any) -> None:
       stated to be its analysis of the archive run from the launcher
       (:data:`CTI_ANALYSED_KEY`).
 
+    An id several processes of a task carry names none of them: each is read by
+    its own row, and where one is the sample's or the launcher's, what a
+    process under that id started, and its flows, state nothing.
+
     Run again on the same report, it gives the same report. A record that
     names no launcher leaves the report as it came.
     """
@@ -2772,6 +2776,12 @@ def attribute_the_launcher(report: SandboxReport, launcher: Any) -> None:
     by_pid: dict[str, set[_Node]] = {}
     roots: set[_Node] = set()
     hosts: set[_Node] = set()
+    # Each row's own parent and whether it runs the sample, and the ids that
+    # several rows of a task carry: such an id names no one process, so no
+    # chain is followed through it, as in the listing's own rule
+    # (:func:`process_placement`).
+    rows: dict[int, tuple[_Node | None, bool]] = {}
+    several: set[_Node] = set()
     # The folders the archive was unpacked into, as the launcher's and the
     # sample's processes show them (:func:`_archive_root`).
     folders: set[str] = set()
@@ -2788,16 +2798,25 @@ def attribute_the_launcher(report: SandboxReport, launcher: Any) -> None:
         task = str(proc.extra.get(PROCESS_TASK_KEY) or "")
         node = (task, pid)
         ppid = pid_text(proc.ppid)
-        parent[node] = (task, ppid) if ppid else None
-        by_pid.setdefault(pid, set()).add(node)
+        above = (task, ppid) if ppid else None
         image = _image_of(proc.name)
-        images[node] = flow_image(proc.name)
+        if node in parent:
+            several.add(node)
+            parent[node] = None
+            if images[node] != flow_image(proc.name):
+                images[node] = ""
+        else:
+            parent[node] = above
+            images[node] = flow_image(proc.name)
+        by_pid.setdefault(pid, set()).add(node)
+        runs_it = image == names.sample or runs_a_copy(proc.name, copies.get(task, ()))
+        rows[id(proc)] = (above, runs_it)
         if image == names.sample:
             roots.add(node)
             quoted = _QUOTED.search(proc.name)
             folder = _folder(quoted.group(1) if quoted else proc.name.split("(", 1)[0])
             folders.add(_archive_root(folder, names.sample_path))
-        elif runs_a_copy(proc.name, copies.get(task, ())):
+        elif runs_it:
             # The sample's copy of itself, under another name.
             roots.add(node)
         elif image in names.hosts:
@@ -2816,7 +2835,21 @@ def attribute_the_launcher(report: SandboxReport, launcher: Any) -> None:
                 folders.update(_archive_root(_folder(t), names.script_path) for t in scripts)
     folders.discard("")
     rooted = {node[0] for node in roots}
+    shared_hosts = hosts & several
+    roots, hosts = roots - several, hosts - several
     sample_tree = _reach(parent, roots)
+    # An id several rows carry, one of them the sample's or the launcher's:
+    # what it started is not settled, and neither is what is said under it.
+    shared = (
+        shared_hosts
+        | {
+            (str(proc.extra.get(PROCESS_TASK_KEY) or ""), pid_text(proc.pid))
+            for proc in report.processes
+            if (own := rows.get(id(proc))) and (own[1] or own[0] in sample_tree)
+        }
+        & several
+    )
+    open_nodes = _reach(parent, shared) - sample_tree
     # Where a task states the parent of a process running the sample as a
     # process it lists, the launcher's process is also an ancestor of a
     # process of the sample's tree: a script host the sample started outside
@@ -2839,7 +2872,20 @@ def attribute_the_launcher(report: SandboxReport, launcher: Any) -> None:
     }
     for proc in report.processes:
         node = (str(proc.extra.get(PROCESS_TASK_KEY) or ""), pid_text(proc.pid))
-        if node in sample_tree:
+        if node in several:
+            # Each of them by its own row.
+            above, runs_it = rows[id(proc)]
+            if runs_it or above in sample_tree:
+                proc.extra[LINEAGE_KEY] = LINEAGE_SAMPLE
+                proc.extra[SAMPLE_TREE_KEY] = True
+            elif above in launcher_nodes:
+                proc.extra[LINEAGE_KEY] = LINEAGE_LAUNCHER
+                proc.extra[SAMPLE_TREE_KEY] = False
+            elif node[0] in rooted and above not in open_nodes and node not in shared_hosts:
+                proc.extra[SAMPLE_TREE_KEY] = False
+        elif node in open_nodes:
+            continue
+        elif node in sample_tree:
             proc.extra[LINEAGE_KEY] = LINEAGE_SAMPLE
             proc.extra[SAMPLE_TREE_KEY] = True
         elif node in launcher_nodes:
@@ -2879,6 +2925,10 @@ def attribute_the_launcher(report: SandboxReport, launcher: Any) -> None:
             continue
         if node in sample_tree:
             row[SAMPLE_TREE_KEY] = True
+            row.pop(FLOW_PROCESS_KEY, None)
+            continue
+        if node in open_nodes:
+            # Its id, or one above it, names several processes.
             row.pop(FLOW_PROCESS_KEY, None)
             continue
         if node in unconfirmed:
@@ -3018,6 +3068,10 @@ def attribute_the_launcher(report: SandboxReport, launcher: Any) -> None:
             "process running "
             + f"{names.sample} in task "
             + ", ".join(sorted({node[0] for node in unconfirmed}))
+        )
+    elif shared:
+        said = attribution_not_established(
+            "several processes, one of them the sample's or the launcher's, carry one id"
         )
     else:
         said = ATTRIBUTION_ESTABLISHED

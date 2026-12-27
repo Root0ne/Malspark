@@ -29,3 +29,6 @@
 - **A technique tag that names no process is offered as that.** A sandbox signature that tags a
   technique and names no process says that whose act it describes is not stated, on its row, in the
   pack's line and in the judge's summary; the technique stays offered.
+- **An id several processes carry names none of them in a launched run too.** What such an id started is
+  not settled, and the report says that the attribution was not established, where the first process
+  listed under the id was taken for all of them.
