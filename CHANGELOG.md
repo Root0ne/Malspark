@@ -10,9 +10,9 @@ change landed on `main`.
 
 Malspark 2.0.0 is published under the GNU Affero General Public License. Agents
 can ask for further sandbox runs with launch arguments they found, the exports
-list the evidence behind each indicator and technique as the report does, and
-one script sets up and runs the stack on Windows, macOS and Linux. Read *Upgrading*
-before you pull: some settings, addresses and calls are refused now.
+name the evidence behind each indicator as the report does, and one script sets up
+and runs the stack on Windows, macOS and Linux. Read *Upgrading* before you pull:
+some settings, addresses and calls are refused now.
 
 ### Licence
 
@@ -65,12 +65,13 @@ MIT licence it came with.
 
 - **MISP export:** `GET /reports/{id}/misp-event`, the console's Export menu and
   the job package give a report as one MISP event with stable ids.
-- **The STIX, MISP and `/iocs` exports** carry the report's TLP level and name the
-  ledger entries behind each indicator and technique they hold, and the further
-  detonation it rests on.
-- **Host indicators:** a file, registry value, mutex, scheduled task, pipe or
-  stream the analysis says the sample creates or writes is exported when a cited
-  entry holds the whole value and not every Windows host has it. STIX has no
+- **The STIX, MISP and `/iocs` exports** carry the report's TLP level and name, for
+  each indicator, its ledger entries and the further detonation that observed it.
+  MISP names them for each technique as well, and STIX does where the bundle holds
+  a `malware` object.
+- **Host indicators:** a file, folder, registry key or value, mutex, scheduled task,
+  pipe or stream the analysis says the sample creates or writes is exported when a
+  cited entry holds the whole value and not every Windows host has it. STIX has no
   object for tasks, pipes and streams; `/iocs` and MISP carry them.
 - **Section 11 lists, from the run's record,** what the run could not do and what
   left the machine: who received what, and how many times.
@@ -132,10 +133,13 @@ MIT licence it came with.
 #### Reports
 
 - **One publish decision** holds for the report, `/iocs`, STIX, MISP and the
-  drafted rules. A value from the file's strings needs an independent second
-  source, or the judge to keep it when told that it has none; a host every system
-  contacts waits for the judge, unless a record ties the request to the sample's
-  processes; and a Benign verdict publishes only the sample's own digests.
+  drafted rules. A value read only from the file's strings needs an independent
+  second source. The name of a host every system contacts waits for the judge, and
+  so does a URL on it unless a record ties the request to the sample's processes.
+  A Benign verdict publishes only the sample's own digests.
+- **The judge is asked about what a record only mentions.** A file, digest, registry
+  key, mutex or mailbox that the judge names and no second source confirms is put
+  back to the judge once with that fact, and is published when the judge keeps it.
 - **What the sandbox ties only to other processes** is not published on the
   analysis's statement alone: a technique needs the judge to keep it, a value the
   judge's keep or another source.
@@ -220,9 +224,10 @@ Follow the [upgrade steps](https://malspark.com/docs/upgrades/), and at these po
 16. **STIX consumers.** The bundle of a Suspicious report can hold no `malware`
     object. Its techniques and indicators then stand without one, and the evidence
     of each technique is in the report and in `/reports/{id}/mitre`.
-17. **Large API requests.** A request body over 1 MiB is refused with 413. Raise
-    `request_body_max_bytes` if a client of yours sends more; uploads and the
-    settings routes have limits of their own.
+17. **Large API requests.** A request body over 1 MiB is refused with 413. If a
+    client of yours sends more, raise `request_body_max_bytes` in the settings (API
+    group, 256 MiB at most). Uploads and the routes that take settings documents
+    have limits of their own.
 
 ### Security
 
@@ -231,7 +236,7 @@ Follow the [upgrade steps](https://malspark.com/docs/upgrades/), and at these po
   long for an account that does not exist. A Redis outage revokes no session.
 - **Request bodies are bounded** by `request_body_max_bytes` (1 MiB by default)
   before the caller is authenticated; a larger one is answered with 413. The
-  settings routes take at least 8 MiB, and uploads keep their own limits.
+  routes that take settings documents and uploads have limits of their own.
 - **Stored credentials stay with their host:** a connection test refuses an
   address clients may read differently and shows no credential in its errors.
 - **Hostile files:** what a header declares is held to what the file can contain,
