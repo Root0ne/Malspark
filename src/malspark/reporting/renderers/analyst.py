@@ -2467,6 +2467,7 @@ class _Analyst:
         export the value.
         """
         from malspark.reporting.renderers.stix_renderer import publishes
+        from malspark.reporting.stated_host_values import identifier_value
 
         report, ctx = self.report, self.ctx
         rows: list[tuple[str, str, str]] = []
@@ -2506,8 +2507,9 @@ class _Analyst:
         carried = matched = 0
         for index, item in enumerate(identifiers, start=1):
             answer = answers[index - 1] if index <= len(answers) else ""
+            stated = identifier_value(item, report)
             # A row the rule publishes is the IOC table's row above.
-            if item.value.strip().lower() in seen or publishes(answer):
+            if stated.strip().lower() in seen or publishes(answer):
                 continue
             # A row that cites nothing, or whose value none of its cited entries
             # holds whole, is the bundle's, which prints it with the finding (T-555),
@@ -2529,9 +2531,9 @@ class _Analyst:
                 else:
                     matched += 1
                 continue
-            seen.add(item.value.strip().lower())
+            seen.add(stated.strip().lower())
             role = self._line(item.purpose, item.evidence_refs) if item.purpose.strip() else "-"
-            state = ctx.publish_state(item.value).strip()
+            state = ctx.publish_state(stated).strip()
             said = ctx.plain(_one_line(answer)).strip() or _IDENTIFIER_NOT_EXPORTED
             role += (
                 f" _({_inline_safe(said, pipes=False, plain=ctx.plain)}"
@@ -2543,7 +2545,7 @@ class _Analyst:
                 )
                 + ")_"
             )
-            rows.append((self._cell(item.kind), ctx.plain(_one_line(item.value)), role))
+            rows.append((self._cell(item.kind), ctx.plain(_one_line(stated)), role))
         lines = ["### 8.1 Indicators of compromise", ""]
         if not rows:
             lines.extend(["No indicator was extracted in this run.", ""])

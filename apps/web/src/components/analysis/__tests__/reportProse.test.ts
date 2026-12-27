@@ -182,6 +182,22 @@ describe("the host identifiers the report model read", () => {
     expect(hasTechnicalAnalysis(mr)).toBe(true);
   });
 
+  it("show the registry value a piece of a command names, where the record settled it", () => {
+    const mr = report({
+      technical_analysis: {
+        host_identifiers: [
+          {
+            kind: "registry value",
+            value: "HKLM\\Software\\Vendor7731 /v Mode7731",
+            recorded_as: "HKLM\\Software\\Vendor7731\\Mode7731",
+            evidence_refs: ["ev_0012"],
+          },
+        ],
+      },
+    });
+    expect(hostIdentifiers(mr)[0].value).toBe("HKLM\\Software\\Vendor7731\\Mode7731");
+  });
+
   it("are absent from a report stored before the field existed", () => {
     const mr = report({ technical_analysis: {} });
     expect(hostIdentifiers(mr)).toEqual([]);

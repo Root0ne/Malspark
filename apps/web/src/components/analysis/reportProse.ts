@@ -54,8 +54,12 @@ export function configuration(mr: MalwareReport | null | undefined): ConfigItem[
   return mr?.technical_analysis?.configuration ?? [];
 }
 
+/** Each identifier as every surface writes it: a piece of a command as the registry key or
+ *  value the record settled it is (`recorded_as`). */
 export function hostIdentifiers(mr: MalwareReport | null | undefined): HostIdentifier[] {
-  return mr?.technical_analysis?.host_identifiers ?? [];
+  return (mr?.technical_analysis?.host_identifiers ?? []).map((item) =>
+    item.recorded_as ? { ...item, value: item.recorded_as } : item,
+  );
 }
 
 export function commands(mr: MalwareReport | null | undefined): CommandRow[] {

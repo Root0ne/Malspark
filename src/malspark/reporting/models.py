@@ -1687,6 +1687,13 @@ class HostIdentifier(BaseModel):
     unheld_as: SkipJsonSchema[str | None] = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    # Code's too: the registry key or value a row's value names where it is
+    # written as a piece of a command (``<key> /v <name>``) and the record of
+    # that write settles it (``stated_host_values.command_piece``). Every
+    # surface writes it in place of ``value``; left out of the dump else.
+    recorded_as: SkipJsonSchema[str | None] = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class CommandRow(BaseModel):

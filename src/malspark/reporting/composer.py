@@ -1580,7 +1580,7 @@ class ReportComposer:
                 # All of them: the section holds what the model writes, each
                 # row with the cited entries code finds its whole value in,
                 # which the export reads (``stated_host_values``).
-                ta.host_identifiers = with_held_in(list(out.identifiers), self._entries)
+                ta.host_identifiers = with_held_in(list(out.identifiers), self._entries, report)
                 return 1
             return 0
 

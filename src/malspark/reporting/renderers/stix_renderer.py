@@ -7617,7 +7617,8 @@ def row_pattern(row: Any, report: Any = None) -> str | None:
     A digest is named by its length (a tool that recorded one without its
     algorithm is not taken at the label), and the sample's own by the table's
     type for it; every other kind by :func:`indicator_pattern`, a registry
-    value split where ``report``'s record of it says its name begins.
+    value split where ``report``'s record of it, its registry channel's or a
+    recorded command's, says its name begins.
     """
     kind = str(_field(row, "kind") or "")
     value = str(_field(row, "value") or "").strip()
@@ -7626,8 +7627,13 @@ def row_pattern(row: Any, report: Any = None) -> str | None:
         if str(_field(row, "source") or "") == "identity":
             return hash_pattern(label, value)
         return hash_pattern(digest_label(value) or "", value)
-    named = _recorded_value(report, value) if kind == "registry_value" else None
-    return indicator_pattern(kind, value, value_name=named.name if named is not None else "")
+    if kind != "registry_value":
+        return indicator_pattern(kind, value)
+    from malspark.reporting.stated_host_values import written_name
+
+    named = _recorded_value(report, value)
+    name = named.name if named is not None else written_name(report, value)
+    return indicator_pattern(kind, value, value_name=name)
 
 
 def _row_is_suspicious(row: Any, report: Any) -> bool:

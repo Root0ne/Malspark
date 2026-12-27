@@ -23,6 +23,11 @@ one of these holds:
   A name, a folder or a file name counts only where both its ends are a value
   delimiter (:func:`delimited_in`): never a word of running text, never a
   URL's path; a path component and a stream after its file's name count.
+* **A value, not a piece of a command.** A text that runs over several
+  arguments of a recorded command line (``<key> /v <name>``, ``a.exe /y``) is
+  no value of its kind (:func:`command_piece`). A registry write is brought to
+  the key or the value the record of that write names; any other piece, and
+  one no record settles, is not exported.
 * **Not a template.** A value holding a format placeholder (``%x``, ``%s``,
   ``{0}``) is a pattern the code fills in, which no log records whole.
 * **Not every host's.** Not a path made only of drives, names Windows gives
@@ -63,6 +68,13 @@ from typing import Any
 
 from malspark.agents._indicator_denylists import IOC_FILE_EXTENSIONS
 from malspark.core.paths import resolve_data
+from malspark.reporting.dedupe import (
+    hive_names,
+    indicator_fingerprint,
+    registry_command_write,
+    registry_operands,
+    registry_record,
+)
 
 DEFAULT_KINDS = "data/host_identifier_kinds_v1.json"
 DEFAULT_CATALOGUE = "data/host_benign_locations_v1.json"
@@ -831,6 +843,10 @@ class StatedHostValue:
     # launch text: what a refusal names where a cited read holds the value
     # only in that text (:data:`ONLY_IN_ITS_LAUNCH`).
     launches: tuple[tuple[str, str], ...] = ()
+    # Whether the value is a piece of a command and no value of its kind
+    # (:func:`command_piece`), and the value the record settles it is, or ``""``.
+    piece: bool = False
+    recorded_as: str = ""
 
     @property
     def table_kind(self) -> str:
@@ -854,11 +870,14 @@ def read_stated(item: Any, report: Any = None, *, beyond_rows: bool = False) -> 
     kind = typed_kind(getattr(item, "kind", ""))
     stated = str(getattr(item, "value", "") or "").strip()
     held = getattr(item, "held_in", None)
+    piece = _piece_of(item, report)
     return StatedHostValue(
         kind=kind,
         use=_written_use(getattr(item, "use", "")),
         stated=stated,
-        value=exported_value(kind, stated),
+        value=(piece.recorded_as if piece else "") or exported_value(kind, stated),
+        piece=piece is not None,
+        recorded_as=piece.recorded_as if piece else "",
         held_in=tuple(str(ref) for ref in held) if held is not None else None,
         beyond_rows=beyond_rows,
         sample_digests=_sample_digests(report),
@@ -868,6 +887,23 @@ def read_stated(item: Any, report: Any = None, *, beyond_rows: bool = False) -> 
         cited=len(_cited(getattr(item, "evidence_refs", None) or [], bound=None)),
         launches=_launches(report),
     )
+
+
+def _piece_of(item: Any, report: Any) -> CommandPiece | None:
+    """The piece of a command a row's value is, as the row records it settled, else as
+    ``report`` tells (:func:`command_piece`)."""
+    settled = str(getattr(item, "recorded_as", None) or "")
+    if settled:
+        return CommandPiece(settled)
+    stated = str(getattr(item, "value", "") or "").strip()
+    return command_piece(typed_kind(getattr(item, "kind", "")), stated, report)
+
+
+def identifier_value(item: Any, report: Any) -> str:
+    """A row's value as every table prints it: as written, or, for a piece of a command, the
+    key or value the record settles it is."""
+    piece = _piece_of(item, report)
+    return (piece.recorded_as if piece else "") or str(item.value)
 
 
 def _launches(report: Any) -> tuple[tuple[str, str], ...]:
@@ -953,6 +989,8 @@ def stated_refusal(stated: StatedHostValue, verdict: Any) -> str:
         return "no whole-value check against its cited entries is recorded for this row"
     if not stated.held_in:
         return _unheld_refusal(stated)
+    if stated.piece and not stated.recorded_as:
+        return UNHELD_WORDS[NOT_WHOLE]
     if is_template(stated.stated):
         return "it holds a format placeholder, so it is a template no log records whole"
     if kind.shape == "path" and not path_names_a_file(stated.value):
@@ -1595,15 +1633,26 @@ def _unheld_as(found: Sequence[str]) -> str:
 def _command_lines_of(entries: Any, ref: str) -> list[tuple[str, ...]]:
     """The arguments of every process command line a cited entry's texts record, each text
     read on its own (``EntryTexts.parts_of``, else its whole text)."""
+    return [_arguments(line) for line, _image in _command_lines_in(entries, ref)]
+
+
+def _command_lines_in(entries: Any, ref: str) -> list[tuple[str, str]]:
+    """:func:`recorded_command_lines` of a cited entry's texts, each text read on its own."""
     parts_of = getattr(entries, "parts_of", None)
     parts = parts_of(ref) if parts_of is not None else (entries.text_of(ref),)
-    return [line for part in parts for line in command_line_arguments(part)]
+    return [line for part in parts for line in recorded_command_lines(part)]
+
+
+def command_line_arguments(text: str) -> tuple[tuple[str, ...], ...]:
+    """The arguments of each process command line ``text`` records (:func:`recorded_command_lines`),
+    in order, split as Windows splits a command line (:func:`_arguments`)."""
+    return tuple(_arguments(line) for line, _image in recorded_command_lines(text))
 
 
 @lru_cache(maxsize=64)
-def command_line_arguments(text: str) -> tuple[tuple[str, ...], ...]:
-    """The arguments of each process command line ``text`` records as the platform's sandbox
-    document writes a process row, in order; ``()`` for a text that records none.
+def recorded_command_lines(text: str) -> tuple[tuple[str, str], ...]:
+    """Each process command line ``text`` records as the platform's sandbox document writes a
+    process row, lower case, with the row's process name; ``()`` for a text that records none.
 
     A text is read only as a JSON document. A process row is one object stating
     its own process id under one of the document's id fields
@@ -1615,12 +1664,12 @@ def command_line_arguments(text: str) -> tuple[tuple[str, ...], ...]:
     object with an id and a command line and no parent is no process row (a
     configuration's entry, a tool's echo of its own arguments). Nothing else is
     a command line: a launch argument the document records beside the rows, a
-    signature's text, a strings entry. A command line is split as Windows
-    splits one (:func:`_arguments`).
+    signature's text, a strings entry.
     """
     from malspark.schemas.sandbox_document import (
         PROCESS_COMMAND_LINE_PATHS,
         PROCESS_ID_KEYS,
+        PROCESS_NAME_KEYS,
         PROCESS_PARENT_KEYS,
     )
 
@@ -1631,7 +1680,7 @@ def command_line_arguments(text: str) -> tuple[tuple[str, ...], ...]:
     ids = {key.lower() for key in PROCESS_ID_KEYS}
     parents = {key.lower() for key in PROCESS_PARENT_KEYS}
     paths = [tuple(step.lower() for step in path) for path in PROCESS_COMMAND_LINE_PATHS]
-    out: list[tuple[str, ...]] = []
+    out: list[tuple[str, str]] = []
     stack: list[Any] = [document]
     while stack:
         node = stack.pop()
@@ -1642,6 +1691,8 @@ def command_line_arguments(text: str) -> tuple[tuple[str, ...], ...]:
             continue
         folded = {str(key).lower(): held for key, held in node.items()}
         if ids & folded.keys() and parents & folded.keys():
+            names = (folded.get(key) for key in PROCESS_NAME_KEYS)
+            image = next((name.lower() for name in names if isinstance(name, str) and name), "")
             for path in paths:
                 held: Any = folded
                 for step in path:
@@ -1651,7 +1702,7 @@ def command_line_arguments(text: str) -> tuple[tuple[str, ...], ...]:
                         else None
                     )
                 if isinstance(held, str) and held.strip():
-                    out.append(_arguments(held.lower()))
+                    out.append((held.lower(), image))
         stack.extend(reversed(list(node.values())))
     return tuple(out)
 
@@ -1701,6 +1752,339 @@ def _arguments(line: str) -> tuple[str, ...]:
     if started:
         out.append("".join(word))
     return tuple(out)
+
+
+# The longest command line Windows starts a process with: a longer text is none.
+MAX_COMMAND_LINE = 32767
+# How many shells inside one another a command line is read through.
+_MAX_SHELLS = 4
+_SHELL_RE = re.compile(r'\s*@?(?:"([^"]*)"|([^\s"]+))')
+
+
+def _shell_text(line: str) -> tuple[str, str]:
+    """A line up to what its ``cmd /c`` (or ``/k``) is given to run, and that text; two empty
+    ones for a line that starts no shell.
+
+    The text's outer quotes are the shell's own and are taken off, the first
+    and the last, as the shell takes them.
+    """
+    found = _SHELL_RE.match(line)
+    if found is None:
+        return "", ""
+    program = re.split(r"[\\/]", found.group(1) or found.group(2) or "")[-1].lower()
+    if program not in ("cmd", "cmd.exe", "%comspec%"):
+        return "", ""
+    at = found.end()
+    while at < len(line):
+        if line[at].isspace():
+            at += 1
+        elif line[at] != "/":
+            return "", ""
+        elif line[at + 1 : at + 2].lower() in ("c", "k"):
+            text = line[at + 2 :].strip()
+            last = text.rfind('"')
+            if text[:1] == '"' and last > 0:
+                text = text[1:last] + text[last + 1 :]
+            return line[: at + 2], text
+        else:
+            at += 1
+            while at < len(line) and not line[at].isspace() and line[at] != "/":
+                at += 1
+    return "", ""
+
+
+def _shell_commands(text: str) -> list[str]:
+    """The commands of a shell's text, each without its redirections and the shell's escapes.
+
+    ``&``, ``|`` and a line break outside quotes end a command, a ``(`` before a
+    command opens a group its ``)`` ends (either is text elsewhere), ``^`` makes
+    the next character plain, and ``<`` or ``>`` takes the word after it as the
+    file it reads or writes. One pass over the text.
+    """
+    out: list[str] = []
+    word: list[str] = []
+    quoted = started = False
+    groups = at = 0
+    while at < len(text):
+        char = text[at]
+        at += 1
+        opens = char == "(" and not started
+        closes = char == ")" and groups > 0
+        started = started or not (char.isspace() or char in "(@")
+        if char == '"':
+            quoted = not quoted
+        elif quoted:
+            pass
+        elif char == "^":
+            word.append(text[at : at + 1])
+            at += 1
+            continue
+        elif char in "&|\r\n" or opens or closes:
+            groups += opens - closes
+            out.append("".join(word))
+            word = []
+            started = False
+            continue
+        elif char in "<>":
+            if word and word[-1].isdigit() and (len(word) == 1 or word[-2].isspace()):
+                word.pop()
+            while at < len(text) and (text[at] in "<>&" or text[at].isspace()):
+                at += 1
+            inside = False
+            while at < len(text) and (inside or not (text[at].isspace() or text[at] in "&|()<>")):
+                inside ^= text[at] == '"'
+                at += 1
+            word.append(" ")
+            continue
+        word.append(char)
+    out.append("".join(word))
+    return [command for command in (part.strip().lstrip("@") for part in out) if command]
+
+
+@dataclass(frozen=True)
+class CommandLine:
+    """One recorded command line as a stated value is read against it."""
+
+    # The arguments of the line, a shell's text in it read as its own words, and
+    # of each command of that text, each split as Windows splits a command line.
+    arguments: tuple[tuple[str, ...], ...] = ()
+    # The registry writes it records (``dedupe.registry_command_write``).
+    writes: tuple[tuple[str, str, str], ...] = ()
+
+
+@lru_cache(maxsize=1024)
+def read_command_line(line: str) -> CommandLine:
+    """A process's command line, read through the shells it starts.
+
+    A registry write inside a shell whose key or name holds a ``%name%`` is not
+    read: the shell writes another text in its place. The process the shell
+    starts has a command line of its own, which holds that text.
+    """
+    if len(line) > MAX_COMMAND_LINE:
+        return CommandLine()
+    arguments: list[tuple[str, ...]] = []
+    writes: list[tuple[str, str, str]] = []
+    texts = [line]
+    for depth in range(_MAX_SHELLS + 1):
+        inside: list[str] = []
+        for command in texts:
+            before, text = _shell_text(command)
+            words = (*_arguments(before), *_arguments(text)) if text else _arguments(command)
+            arguments.append(words)
+            if text:
+                # The text as it stands too, before the shell ends a command in it.
+                arguments.append(_arguments(text))
+                inside.extend(_shell_commands(text))
+                continue
+            write = registry_command_write(words)
+            if write is not None and not (depth and is_expanded(write[2])):
+                writes.append(write)
+        texts = inside
+    return CommandLine(tuple(dict.fromkeys(arguments)), tuple(dict.fromkeys(writes)))
+
+
+def is_expanded(text: str) -> bool:
+    """Whether a shell writes another text in place of a part of ``text`` (``%name%``)."""
+    return text.count("%") > 1
+
+
+@dataclass(frozen=True)
+class CommandPiece:
+    """A stated value that is a piece of a command, and the value the record settles it is."""
+
+    recorded_as: str = ""
+
+
+# How an argument opens that is no part of the value before it: a mark of the
+# shell, an option, a path from its root, or a variable.
+_SHELL_MARK_RE = re.compile(r"[0-9]?[<>]|[|&]")
+_OPTION_RE = re.compile(r"[/-][a-z?]", re.IGNORECASE)
+_ROOT_RE = re.compile(r"[a-z]:[\\/]|\\\\|%", re.IGNORECASE)
+
+
+def command_piece(
+    kind: HostKind | None,
+    stated: str,
+    report: Any = None,
+    lines: Iterable[tuple[str, str]] = (),
+) -> CommandPiece | None:
+    """The piece of a command a stated value is, or ``None`` for a value of its kind.
+
+    A value is a piece where a recorded command line holds it over several of
+    its arguments, one of them an option, a path from its root or a mark of the
+    shell, or the first of them the command itself (``copy a.exe b.exe``). One a
+    recorded line holds as one argument, or the name of the process the line
+    started, is a value: a path with a space in it, written without quotes, is
+    no piece. A registry key or value written the way ``reg`` takes one
+    (``<key> /v <name>``) is a piece whatever holds it, unless the sandbox
+    recorded that very path.
+
+    A registry key or value is settled where the record holds the write it
+    names: a write of the sandbox's registry channel, or of a recorded ``reg
+    add`` (``dedupe.registry_command_write``). A piece without a key, or whose
+    key names no hive, is settled where the recorded writes of its name are one
+    value. The value is the piece's own key and name, spelled as stated, or the
+    record's where the piece does not state them whole. ``lines`` are the
+    command lines the cited entries record, each with its process's name, read
+    beside those ``report`` holds.
+    """
+    if kind is None or not kind.table_kind or len(stated) > MAX_VALUE_CHARS:
+        return None
+    words = _arguments(stated)
+    if len(words) < 2 and not _SHELL_MARK_RE.match(stated):
+        return None
+    operands = _stated_operands(stated) if kind.shape == "key" else None
+    if operands is not None and _a_recorded_path(report, stated):
+        return None
+    lines = [*_report_lines(report), *lines]
+    if operands is None and not _runs_over_arguments(words, lines):
+        return None
+    if operands is None:
+        return CommandPiece()
+    return CommandPiece(_settled(kind, operands, _registry_writes(report, lines)))
+
+
+def _stated_operands(stated: str) -> tuple[str, str | None] | None:
+    """The key and the name a text states the way ``reg`` takes them, or ``None``.
+
+    The whole of a ``reg add``, a shell around it or not, or a piece of one: a
+    key and an option after it, or ``/v`` and a name.
+    """
+    line = read_command_line(stated)
+    for key, name, _path in line.writes:
+        return key, name
+    words = _arguments(stated)
+    lowered = [word.lower() for word in words]
+    if "/v" not in lowered and "/ve" not in lowered:
+        named = bool(hive_names(words[0])[0]) and len(words) > 1 and words[1].startswith("/")
+        return registry_operands(words, whole=False) if named else None
+    if "add" in lowered[:-1]:
+        words = words[lowered.index("add") + 1 :]
+    return registry_operands(words, whole=False) or ("", None)
+
+
+def _a_recorded_path(report: Any, stated: str) -> bool:
+    """Whether the sandbox's registry channel recorded a key or a value at ``stated`` itself."""
+    said = indicator_fingerprint("registry", stated)
+    return any(
+        indicator_fingerprint("registry", at) == said
+        for key, _name, path in _channel_records(report)
+        for at in (key, path)
+    )
+
+
+def _channel_records(report: Any) -> list[tuple[str, str, str]]:
+    """Each key or value the sandbox recorded being created or changed, as one record, its
+    key under the hive the record states."""
+    mods = getattr(getattr(report, "dynamic", None), "registry_mods", None) or ()
+    return [
+        registry_record(
+            mod.key
+            if mod.hive == "UNKNOWN" or hive_names(mod.key)[0]
+            else f"{mod.hive}\\{mod.key}",
+            mod.value_name,
+        )
+        for mod in mods
+        if mod.operation in ("create", "modify")
+    ]
+
+
+def _report_lines(report: Any) -> list[tuple[str, str]]:
+    """Every command line of the report's process trees, a further detonation's too, with the
+    process's name."""
+    dynamic = getattr(report, "dynamic", None)
+    trees = getattr(dynamic, "detonation_trees", None) or {}
+    stack = [*(getattr(dynamic, "process_tree", None) or ())]
+    stack.extend(node for tree in trees.values() for node in tree)
+    out: dict[tuple[str, str], None] = {}
+    while stack:
+        node = stack.pop()
+        if node.command_line.strip():
+            out[(node.command_line, node.name)] = None
+        stack.extend(node.children)
+    return list(out)
+
+
+def _runs_over_arguments(words: Sequence[str], lines: Iterable[tuple[str, str]]) -> bool:
+    """Whether a recorded line holds ``words`` as several of its arguments and none as one value."""
+    said = " ".join(words).lower()
+    piece = "\0".join(words).lower()
+    opens = any(
+        _SHELL_MARK_RE.match(word) or _OPTION_RE.match(word) or (at and _ROOT_RE.match(word))
+        for at, word in enumerate(words)
+    )
+    command = not re.search(r"[\\/]", words[0])
+    found = False
+    for line, image in lines:
+        lowered = line.lower()
+        if any(word not in lowered for word in piece.split("\0")):
+            continue
+        name = re.split(r"[\\/]", image.lower())[-1]
+        if said in (image.lower(), name) or (
+            lowered.startswith(said) and re.split(r"[\\/]", said)[-1] == name
+        ):
+            return False
+        for held in read_command_line(line).arguments:
+            whole = [word.lower() for word in held]
+            if said in whole:
+                return False
+            joined = "\0".join(whole)
+            if opens:
+                found = found or piece in joined
+            elif command:
+                found = found or joined == piece or joined.startswith(piece + "\0")
+    return found
+
+
+def _registry_writes(report: Any, lines: Iterable[tuple[str, str]]) -> list[tuple[str, str, str]]:
+    """Every registry write on record: the sandbox's registry channel's, then the command lines'."""
+    out = dict.fromkeys(_channel_records(report))
+    for line, _image in lines:
+        if "add" in line.lower():
+            out.update(dict.fromkeys(read_command_line(line).writes))
+    return list(out)
+
+
+def written_name(report: Any, path: str) -> str:
+    """The name of the registry value at ``path`` as a recorded command that wrote it states it,
+    or ``""``: a name may hold separators of its own."""
+    said = indicator_fingerprint("registry", path)
+    for _key, called, at in _registry_writes(None, _report_lines(report)):
+        if called and indicator_fingerprint("registry", at) == said:
+            return called
+    return ""
+
+
+def _settled(
+    kind: HostKind, operands: tuple[str, str | None], writes: Iterable[tuple[str, str, str]]
+) -> str:
+    """The one key or value of ``kind`` the recorded ``writes`` say the operands name, or ``""``.
+
+    A key's default value has no name to write it by, so none is settled.
+    """
+    stated, name = operands[0].strip().rstrip("\\"), operands[1]
+    of_a_value = kind.table_kind == "registry_value"
+    if (of_a_value and not name) or (not of_a_value and not stated):
+        return ""
+    rooted = bool(hive_names(stated)[0])
+    said = indicator_fingerprint("registry", stated)
+    found: dict[Any, str] = {}
+    for key, called, path in writes:
+        if name and called.lower() != name.lower():
+            continue
+        same = (
+            indicator_fingerprint("registry", key) == said
+            if rooted
+            else not stated or key.lower().endswith("\\" + stated.lower().lstrip("\\"))
+        )
+        if same:
+            at = path if of_a_value else key
+            found.setdefault(indicator_fingerprint("registry", at), at)
+    if len(found) != 1:
+        return ""
+    if not rooted:
+        return next(iter(found.values()))
+    return f"{stated}\\{name}" if of_a_value else stated
 
 
 class _Spellings:
@@ -1776,7 +2160,7 @@ def _is_item(entries: Any, ref: str) -> bool:
     return ref.lower() not in getattr(entries, "texts", {}) and bool(entries.text_of(ref))
 
 
-def with_held_in(rows: list[Any], entries: Any) -> list[Any]:
+def with_held_in(rows: list[Any], entries: Any, report: Any = None) -> list[Any]:
     """The rows with ``held_in`` written by code: the cited entries holding each value whole.
 
     And ``unheld_as``, from the same scan (:func:`scan_cited`): what the cited
@@ -1785,6 +2169,9 @@ def with_held_in(rows: list[Any], entries: Any) -> list[Any]:
     :data:`MAX_STATED_ROWS`; whatever a model wrote there is replaced. The entries
     are read as the publish route reads them (``EntryTexts.with_launch_echoes``):
     a read of a further detonation also echoes that detonation's launch text.
+    And ``recorded_as``, for a value held as a piece of a command
+    (:func:`command_piece`): the value the command lines its holders record, or
+    ``report`` does, settle it is. A piece they do not settle is held nowhere.
     """
     with_launches = getattr(entries, "with_launch_echoes", None)
     if callable(with_launches):
@@ -1796,4 +2183,14 @@ def with_held_in(rows: list[Any], entries: Any) -> list[Any]:
         item.held_in = list(scan.held) if scan is not None else None
         # What the same scan found where nothing holds it whole: the refusal's words.
         item.unheld_as = (scan.unheld_as or None) if scan is not None else None
+        item.recorded_as = None
+        if scan is None or not scan.held:
+            continue
+        lines = [line for ref in scan.held for line in _command_lines_in(entries, ref)]
+        kind = typed_kind(getattr(item, "kind", ""))
+        piece = command_piece(kind, str(getattr(item, "value", "") or "").strip(), report, lines)
+        if piece is not None and piece.recorded_as:
+            item.recorded_as = piece.recorded_as
+        elif piece is not None:
+            item.held_in, item.unheld_as = [], NOT_WHOLE
     return rows

@@ -834,8 +834,22 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   where the row cites more entries than were read, the count read and the
   count cited. A row of a report stored before the scan recorded what it
   found says only that no cited entry is recorded as holding its whole value
-  (`NOT_RECORDED_AS_HELD`). The rule answers such
-  a row under source `analysis` (`indicator_publish_reason`'s `stated`): a
+  (`NOT_RECORDED_AS_HELD`). A value written as a piece of a command is no
+  value of its kind (`stated_host_values.command_piece`): a text that runs over
+  several arguments of a recorded command line, one of them an option, a rooted
+  path or a mark of the shell, or that opens with the command itself
+  (`a.exe /y`, `schtasks /create /tn x`), and a registry key or value written
+  the way `reg` takes it (`<key> /v <name>`). A registry write is brought to
+  `<key>\<name>` (a registry key to its key) where the record holds that write:
+  the sandbox's registry channel, or a recorded `reg add`, read through the
+  `cmd /c` around it (`dedupe.registry_command_write`). Every table, export and
+  drafted rule writes that one form, and the composer records it beside the
+  row's own text (`HostIdentifier.recorded_as`, never in the model's schema). A
+  piece the record does not settle, a key's default value (`/ve`) among them,
+  and a piece of any other command are not published: a cited entry holds the
+  text, but nowhere counted as the whole value. A value a command line holds as
+  one argument, and one its process is named by, stays as written. The rule
+  answers such a row under source `analysis` (`indicator_publish_reason`'s `stated`): a
   typed kind with an object on some surface, created or written, held whole by
   a cited entry, no format placeholder, not in the declared catalogue of values
   every Windows host holds (`data/host_benign_locations_v1.json`, each list

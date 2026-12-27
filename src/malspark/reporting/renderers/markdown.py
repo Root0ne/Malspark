@@ -7065,7 +7065,9 @@ def _host_identifier_table(identifiers: list[Any], ctx: _Context) -> list[str]:
     """The identifiers the report model read, as it wrote them, each with its entries.
 
     The model's own table, under its own voice: the platform copies no string
-    into it and publishes none of it. Host values are never defanged. A row
+    into it and publishes none of it, and writes a registry write stated as a
+    piece of a command as the key or value it is
+    (``stated_host_values.identifier_value``). Host values are never defanged. A row
     the validator asked about and the model kept says so beside its evidence.
     A row whose whole value the IOC table publishes names the table of this
     section that does (:func:`_published_in`). Every row carries the one
@@ -7073,6 +7075,8 @@ def _host_identifier_table(identifiers: list[Any], ctx: _Context) -> list[str]:
     (``stated_host_values.identifier_answers``): the IOC table holds a row for
     each one it publishes.
     """
+    from malspark.reporting.stated_host_values import identifier_value
+
     published = _published_in(ctx)
     answers = _identifier_answers(ctx)
     lines = [_subheading("", "Host identifiers read by the report model", REPORT_MODEL), ""]
@@ -7088,13 +7092,14 @@ def _host_identifier_table(identifiers: list[Any], ctx: _Context) -> list[str]:
             shown=index + 1 not in ctx.identifier_run_unshown,
         )
         cited += ctx.cited_row_mark(item)
-        where = published(item.value)
+        value = identifier_value(item, ctx.report)
+        where = published(value)
         lines.append(
             _row(
                 ctx.cell(item.kind),
-                _code_span(ctx.plain(_one_line(item.value)))
+                _code_span(ctx.plain(_one_line(value)))
                 + (f" (published in the {where} table)" if where else "")
-                + ctx.publish_state(item.value),
+                + ctx.publish_state(value),
                 ctx.cell(item.purpose)
                 if item.purpose.strip()
                 else PURPOSE_LEFT_OUT
