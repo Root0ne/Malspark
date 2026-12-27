@@ -900,8 +900,14 @@ def _sentence(block: _Block) -> str:
 
 
 def _sentence_values(block: _Block) -> frozenset[str]:
-    """The values a block's sentence states; its technique ids aside, which a fix may change."""
-    return claim_values(str(getattr(block.claims[0], "claim", "") or ""), "")
+    """The values a block's sentence states; its technique ids aside, which a fix may change.
+
+    A number written in groups is given without its separators, as the fix may write it.
+    """
+    values = claim_values(str(getattr(block.claims[0], "claim", "") or ""), "")
+    return frozenset(
+        value.replace(",", "") if value.replace(",", "").isdecimal() else value for value in values
+    )
 
 
 def _digits_key(number: str) -> tuple[int, str]:
