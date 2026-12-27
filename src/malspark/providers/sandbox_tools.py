@@ -43,7 +43,9 @@ from malspark.schemas.sandbox_document import (
     CALLS_NOT_COUNTED_KEY,
     CHANNELS_READ_IN_PART_KEY,
     MEMBER_FACT_KEY,
+    MOVED_KEY,
     PROCESS_ID_KEYS,
+    moved_rows,
     pid_of,
     place,
     signature_pids,
@@ -64,6 +66,7 @@ from malspark.schemas.sandbox_report import (
     dropped_size,
     dropped_split,
     is_memory_region,
+    network_rows_stating,
     process_lineage,
     reading_of_run,
     sample_process_trees,
@@ -181,6 +184,15 @@ def _absent(*parts: str) -> dict[str, Any]:
     return {"absent": list(parts), "statement": _ABSENT_STATEMENT}
 
 
+# Where the content of a part the report has no list of stands, by the rows of
+# its other lists that state it: each such part, to each list and how many.
+STANDS_IN_KEY = "stands_in"
+_STANDS_IN_STATEMENT = (
+    "The report has no list of its own for a part named in stands_in; that many rows of the "
+    "lists named there state it."
+)
+
+
 # What a view says where some rows of its channel, or some processes' calls it
 # is read out of, could not be read.
 _ROWS_NOT_READ = (
@@ -214,6 +226,29 @@ def _rows_not_read(report: dict[str, Any], *parts: str) -> dict[str, Any]:
         for name in found.values()
     ]
     return {"rows_statement": " ".join(said), "read_in_part": list(found)}
+
+
+# What a view says of rows the platform moved out of its part.
+_MOVED_ROWS = (
+    "Not counted here: {count} {rows} the platform moved to the channel `{channel}`, "
+    "seen only in the processes of its own launcher."
+)
+
+
+def _moved(report: dict[str, Any], part: str) -> dict[str, Any]:
+    """What an answer about ``part`` adds where the platform moved rows out of it, else ``{}``.
+
+    How many rows and to which channel (``sandbox_document.moved_rows``):
+    without it an emptied part reads as one the sandbox recorded nothing in.
+    """
+    moved = moved_rows(report, part)
+    if not moved:
+        return {}
+    said = [
+        _MOVED_ROWS.format(count=count, rows="row" if count == 1 else "rows", channel=channel)
+        for channel, count in moved.items()
+    ]
+    return {MOVED_KEY: moved, "moved_statement": " ".join(said)}
 
 
 def _calls_not_read(
@@ -633,7 +668,10 @@ def sandbox_network(
     Every row of every kind. A page (``offset``/``limit``) is taken per kind, so
     a sample that made a thousand DNS lookups cannot push its two HTTP requests
     off the page, and a kind cut short says ``<kind>_total`` and
-    ``<kind>_next_offset``.
+    ``<kind>_next_offset``. A kind the report has no list of is named absent
+    only where no row of the lists it has states it
+    (``sandbox_report.network_rows_stating``); else ``stands_in`` names the
+    lists whose rows do, with how many of them.
     """
     if report is None or _no_sandbox_ran(report):
         return _no_report(report)
@@ -641,20 +679,27 @@ def sandbox_network(
     if not isinstance(report.get("network"), dict) or "network" in unavailable:
         return _absent("network")
     out: dict[str, Any] = {}
-    absent: list[str] = []
+    unlisted: list[str] = []
+    held: dict[str, list[Any]] = {}
     for key in NETWORK_VIEW_KINDS:
         rows = _list_at(report, f"network.{key}")
         if rows is None or not _held(report, f"network.{key}", unavailable, fills):
-            absent.append(f"network.{key}")
+            unlisted.append(key)
         else:
+            held[key] = rows
             page, meta = _page(rows, offset, limit)
             out[key] = [_with_resolver_fact(row) for row in page]
             if meta:
                 out[f"{key}_total"] = len(rows)
                 if "next_offset" in meta:
                     out[f"{key}_next_offset"] = meta["next_offset"]
+    stated = {key: network_rows_stating(key, held) for key in unlisted}
+    absent = [f"network.{key}" for key, lists in stated.items() if not lists]
     if absent:
         out.update(_absent(*absent))
+    elsewhere = {f"network.{key}": lists for key, lists in stated.items() if lists}
+    if elsewhere:
+        out.update({STANDS_IN_KEY: elsewhere, "stands_in_statement": _STANDS_IN_STATEMENT})
     out.update(_rows_not_read(report, *(f"network.{kind}" for kind in NETWORK_VIEW_KINDS)))
     return out
 
@@ -1366,6 +1411,7 @@ def sandbox_signatures(
         "total": len(signatures),
         **meta,
         **_rows_not_read(report, "signatures"),
+        **_moved(report, "signatures"),
     }
     if indicators is not None and "next_offset" not in meta:
         # A signature only a task report lists has no row: on the page that
@@ -2317,7 +2363,12 @@ def sandbox_items(
         signature=str(signature or ""),
         ids=asked,
     )
-    answer: dict[str, Any] = {"section": name, "matched": len(kept.items), "items": kept.items}
+    answer: dict[str, Any] = {
+        "section": name,
+        "matched": len(kept.items),
+        "items": kept.items,
+        **_moved(report, name),
+    }
     if held.in_part:
         answer["read_in_part"] = True
     if kept.missing:

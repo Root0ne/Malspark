@@ -290,6 +290,31 @@ MEMBER_FACT_KEY = "platform_member_fact"
 # The channel the run moves a signature seen only in the launcher's processes
 # to; a reader's channel of this name is no such move.
 LAUNCHER_SIGNATURES_CHANNEL = "launcher.signatures"
+# Each part of the report the run moves rows out of, and the channel it moves
+# them to: the one list, which every answer about such a part reads
+# (:func:`moved_rows`). A later kind of moved row joins here.
+MOVED_TO: dict[str, str] = {"signatures": LAUNCHER_SIGNATURES_CHANNEL}
+# The key an answer about such a part states the moved rows under: the channel
+# to how many it holds.
+MOVED_KEY = "moved_by_the_platform"
+
+
+def moved_rows(report: Any, part: str) -> dict[str, int]:
+    """The channel the run moved rows of ``part`` to and how many; ``{}`` where it moved none.
+
+    Counted from the channel's own rows, each marked as the launcher's, so a
+    channel of that name nobody moved anything to counts nothing.
+    """
+    from malspark.schemas.sandbox_report import LINEAGE_LAUNCHER
+
+    channel = MOVED_TO.get(part, "")
+    channels = place(report, "channels") if channel else None
+    rows = channels.get(channel) if isinstance(channels, Mapping) else None
+    count = sum(
+        isinstance(row, Mapping) and row.get(LINEAGE_KEY) == LINEAGE_LAUNCHER
+        for row in (rows if isinstance(rows, list) else ())
+    )
+    return {channel: count} if count else {}
 
 
 def _forged_lineage_removed(report: SandboxReport) -> bool:
