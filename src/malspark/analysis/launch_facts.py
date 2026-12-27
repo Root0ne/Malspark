@@ -142,6 +142,27 @@ def launch_facts(record: Any) -> dict[str, Any]:
     return out
 
 
+def bare_tasks(facts: Any) -> frozenset[str]:
+    """The tasks that ran the sample without the arguments, by a read's facts or the record's row.
+
+    What such a task observed owes nothing to the launch text.
+    """
+    held = facts.get(LAUNCH_TASKS_KEY) if isinstance(facts, Mapping) else None
+    names = held.get(WITHOUT) if isinstance(held, Mapping) else None
+    return frozenset(str(name) for name in names) if isinstance(names, list) else frozenset()
+
+
+def ran_bare(facts: Any) -> bool:
+    """Whether every task the facts list ran the sample without the arguments."""
+    held = facts.get(LAUNCH_TASKS_KEY) if isinstance(facts, Mapping) else None
+    others = (
+        [tasks for how, tasks in held.items() if how != WITHOUT]
+        if isinstance(held, Mapping)
+        else []
+    )
+    return bool(bare_tasks(facts)) and not any(others)
+
+
 def _joined(items: list[str]) -> str:
     return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} and {items[-1]}"
 

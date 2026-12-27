@@ -49,7 +49,9 @@ from functools import partial
 from typing import Any, cast
 from urllib.parse import urlsplit
 
+from malspark.analysis.launch_facts import bare_tasks, ran_bare
 from malspark.reporting.models import LaunchedDetonation, LaunchValue
+from malspark.schemas.sandbox_report import PROCESS_TASK_KEY
 
 # The marks after which a switch writes its value against it: ``/D=X``, ``/path:X``.
 _SWITCH_MARKS = "=:"
@@ -307,21 +309,25 @@ def launch_record(
     (``EntryTexts.holds``, in either separator) outside the reads of the
     detonations supplying it, outside what its own call asked for
     (``validation.held_only_in_its_echo``) and with a call not given one of
-    their launch texts (``held_by``). ``[]`` where no further detonation
+    their launch texts (``held_by``); a read's rows of a task that ran the
+    sample without the arguments hold a value as any other entry does, since
+    no launch text reached that task. ``[]`` where no further detonation
     states an honoured launch: a run with one detonation records nothing.
     """
     from malspark.analysis.detonation_reads import later_detonation_name
-    from malspark.pipeline.validation import EntryTexts
+    from malspark.pipeline.validation import EntryTexts, _string_leaves
 
     entries_in = list(ledger or ())
     honoured = honoured_launches(report)
     launches: dict[str, str] = {}
     reads: dict[str, list[str]] = {}
+    bare: list[tuple[str, dict[str, Any]]] = []
     for entry in entries_in:
         name = later_detonation_name(entry)
         data = getattr(entry, "structured", None)
         stated = str(data.get("launched_with") or "") if isinstance(data, Mapping) else ""
-        if name and name in honoured and stated.strip():
+        if name and name in honoured and stated.strip() and not ran_bare(data):
+            bare += _bare_rows(entry)
             launches.setdefault(name, stated)
             reads.setdefault(name, []).append(str(getattr(entry, "id", "") or "").lower())
     if not launches:
@@ -350,6 +356,11 @@ def launch_record(
             for value in _expanded(tail, texts):
                 _add(value, name, "variable", variable)
     holders: dict[str, list[str]] = {}
+    unlaunched: dict[str, list[tuple[str, str]]] = {}
+    for entry_id, row in bare:
+        unlaunched.setdefault(entry_id, []).extend(
+            (text, text) for text in dict.fromkeys(t.lower() for t in _string_leaves(row))
+        )
 
     def _held_by(value: str) -> list[str]:
         if value not in holders:
@@ -357,6 +368,12 @@ def launch_record(
             given = [launches[name].strip().lower() for name in names]
             excluded = {read for name in names for read in reads[name]}
             holders[value] = _holders(entries, value, excluded, given)
+            # A task that ran without the arguments saw the sample's own.
+            holders[value] += [
+                entry_id
+                for entry_id, texts in unlaunched.items()
+                if entry_id not in holders[value] and _read_holds(texts, {}, value)
+            ]
         return holders[value]
 
     # An address is the launch's only for a host the launch supplies: a host
@@ -385,13 +402,34 @@ def launch_record(
     return list(out.values())
 
 
+def _bare_rows(entry: Any) -> list[tuple[str, dict[str, Any]]]:
+    """The rows of a detonation's read that a task run without the arguments states, by its id.
+
+    ``(entry id, row)`` for each row of the read's lists that names such a
+    task (``launch_facts.bare_tasks``); a row that names no task is none.
+    """
+    data = getattr(entry, "structured", None)
+    tasks = bare_tasks(data)
+    if not tasks or not isinstance(data, Mapping):
+        return []
+    known = str(getattr(entry, "id", "") or "").lower()
+    return [
+        (known, row)
+        for rows in data.values()
+        if isinstance(rows, list)
+        for row in rows
+        if isinstance(row, dict) and str(row.get("task") or row.get(PROCESS_TASK_KEY)) in tasks
+    ]
+
+
 def honoured_launches(report: Any) -> frozenset[str]:
     """The detonations whose launch the run's record states was honoured.
 
     Read from the run's record of its detonations
     (``run_environment.detonations_record``, ``arguments_honoured``) as every
     reader of the launch record reads its flag: honoured only where it says
-    so; a record that does not say, or no record, is not.
+    so; a record that does not say, or no record, is not. Nor is one whose
+    every task ran the sample without the arguments (``launch_by_task``).
     """
     summary = getattr(report, "run_summary", None)
     environment = summary.get("environment") if isinstance(summary, Mapping) else None
@@ -399,7 +437,7 @@ def honoured_launches(report: Any) -> frozenset[str]:
     return frozenset(
         str(row.get("detonation") or "")
         for row in (rows if isinstance(rows, list) else ())
-        if isinstance(row, Mapping) and row.get("arguments_honoured") is True
+        if isinstance(row, Mapping) and row.get("arguments_honoured") is True and not ran_bare(row)
     )
 
 

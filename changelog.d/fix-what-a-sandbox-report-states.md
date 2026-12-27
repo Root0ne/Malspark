@@ -23,3 +23,6 @@
 - **What a sandbox's fields leave open is said.** Times written as bare numbers say that their unit is
   not stated, a family taken from the sandbox names the task it comes from, and a signature's value
   without a description says that it does not tell written from opened.
+- **Launch arguments are read task by task.** Where a sandbox opened several tasks for one submission
+  and some ran the sample without the arguments, the run's record names them (`launch_by_task`), and
+  what such a task observed is no longer refused as a value the launch text supplied.

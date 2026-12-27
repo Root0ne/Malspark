@@ -71,6 +71,7 @@ import unicodedata
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
+from malspark.analysis.launch_facts import LAUNCH_TASKS_KEY, launch_facts
 from malspark.core.logger import logger
 from malspark.tools.capabilities import NOT_REPORTED
 
@@ -852,6 +853,14 @@ def _launch(row: dict[str, Any], record: Any) -> None:
     row["arguments_honoured"] = honoured if isinstance(honoured, bool) else NOT_REPORTED
     if launch.get("via"):
         row["arguments_via"] = _said(launch["via"])
+    # The provider's word is of the submission; a sandbox may open tasks that
+    # run the archive's sample on its own.
+    tasks = launch_facts(record).get(LAUNCH_TASKS_KEY)
+    if isinstance(tasks, Mapping):
+        row[LAUNCH_TASKS_KEY] = {
+            how: [_said(name, name=True) for name in names[:STATED_ENTRIES]]
+            for how, names in tasks.items()
+        }
 
 
 def _analysis_time(stated: Mapping[str, Any], task: Any) -> list[dict[str, Any]] | str:
@@ -911,7 +920,12 @@ def _detonation_row(record: Any) -> dict[str, Any]:
             _launch(row, record)
         except Exception as exc:  # noqa: BLE001 — what is not read is not reported
             logger.debug("run environment: a detonation's launch was not read (%s).", exc)
-            for key in ("launched_with", "arguments_honoured", "arguments_via"):
+            for key in (
+                "launched_with",
+                "arguments_honoured",
+                "arguments_via",
+                LAUNCH_TASKS_KEY,
+            ):
                 row.pop(key, None)
     _read(row, "provider", lambda: _said(record.provider) if record.provider else NOT_REPORTED)
     _read(row, "task_id", lambda: _stated_text(record.task_id))
@@ -958,8 +972,10 @@ def detonations_record(container: Any) -> list[dict[str, Any]] | None:
     * ``detonation`` (``d1`` for the job's own, ``d2``…), ``origin`` (``job``
       or ``agent``) and, for an agent's, ``requested_by``, the agents that asked;
     * ``launched_with``, the launch text asked for, exactly, with
-      ``arguments_honoured`` and ``arguments_via`` from the launch record;
-      absent where none was asked for;
+      ``arguments_honoured`` and ``arguments_via`` from the launch record,
+      which speak of the submission, and ``launch_by_task``, the tasks by
+      how each ran the sample, where the record and the report settle it
+      (``launch_facts.launch_by_task``); absent where none was asked for;
     * ``provider``, the sandbox provider's declared id; ``task_id``, the task
       its submission answered; ``submission_note``, only where the sample was
       posted a second time, that the sandbox may hold a second task of it;

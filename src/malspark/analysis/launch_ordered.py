@@ -15,6 +15,8 @@ from collections.abc import Iterable, Mapping
 from functools import lru_cache
 from typing import Any
 
+from malspark.analysis.launch_facts import bare_tasks
+
 # What a surface says of such a signature's techniques.
 ASKED_BY_THE_LAUNCH = "asked for by the launch arguments"
 
@@ -29,8 +31,9 @@ def launch_ordered(ledger: Iterable[Any] | None) -> dict[str, frozenset[str]]:
     answer lists every indicator the report states for it, each names a process,
     and the launch text holds the whole command line of every process they name,
     acting or acted on. A process no listing of that detonation gives a command
-    line, or one that names a program alone, is not supplied. Neither is
-    anything where no listed process was started with the launch text: the
+    line, one that names a program alone, or one of a task that ran the sample
+    without the arguments (``launch_facts.bare_tasks``) is not supplied. Neither
+    is anything where no listed process was started with the launch text: the
     listing does not show that it reached the sample.
     ``{}`` for a run without a further detonation. Linear in the answers.
     """
@@ -61,13 +64,15 @@ def _ordered(entries: list[Any]) -> frozenset[str]:
     commands: dict[_Process, set[str]] = {}
     every: set[str] = set()
     for entry in entries:
+        # No launch text reached a task that ran the sample without it.
+        bare = bare_tasks(entry.structured)
         if kind_of(entry) == "sandbox_processes":
             for row in _mappings(entry.structured.get("processes")):
                 process = (str(row.get("task") or ""), str(row.get("pid")))
-                command = launch_form(row.get("command_line"))
+                command, image = launch_form(row.get("command_line")), launch_form(row.get("name"))
                 every.add(command)
                 commands.setdefault(process, set()).add(
-                    "" if _names_only_a_program(command, launch_form(row.get("name"))) else command
+                    "" if process[0] in bare or _names_only_a_program(command, image) else command
                 )
     started_with = f" {launch_form(launch)}"
     if not any(command.endswith(started_with) for command in every):
