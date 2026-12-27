@@ -34,6 +34,7 @@ from malspark.core.lost_connection import (
     hold_connections,
     socket_options,
 )
+from malspark.llm import transient
 
 HOSTED = "https://models.example.com/v1"
 USER_TIMEOUT = getattr(socket, "TCP_USER_TIMEOUT", None)
@@ -288,14 +289,128 @@ def test_the_socket_a_provider_is_asked_on_carries_the_options(
         assert seen[-1][socket.TCP_KEEPIDLE] == KEEPALIVE_IDLE_SECONDS
 
 
-def test_a_proxy_of_the_environment_is_kept(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:3128")
+class _Proxy:
+    """A proxy on the loopback interface that notes what it is asked and answers ``502``."""
+
+    def __init__(self) -> None:
+        self.asked: list[bytes] = []
+        self._listener = socket.create_server(("127.0.0.1", 0))
+        self.port = self._listener.getsockname()[1]
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self) -> None:
+        while True:
+            try:
+                sock, _address = self._listener.accept()
+            except OSError:
+                return
+            with sock:
+                self.asked.append(sock.recv(65536).split(b"\r\n", 1)[0])
+                sock.sendall(b"HTTP/1.1 502 No\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+
+    def close(self) -> None:
+        self._listener.close()
+
+
+@pytest.fixture
+def proxy(monkeypatch: pytest.MonkeyPatch) -> Iterator[_Proxy]:
+    for name in ("HTTP_PROXY", "ALL_PROXY", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.lower(), raising=False)
+    held = _Proxy()
+    # No name is asked for: whoever does not go through the proxy fails here.
+    lookup = socket.getaddrinfo
+
+    def _loopback_alone(host: Any, *args: Any, **kwargs: Any) -> Any:
+        if host not in ("127.0.0.1", b"127.0.0.1"):
+            raise socket.gaierror(socket.EAI_NONAME, "only the proxy is reached")
+        return lookup(host, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", _loopback_alone)
+    monkeypatch.setattr(transient, "_wait_for", lambda _exc, _attempt: 0.0)
+    monkeypatch.setenv("HTTPS_PROXY", f"http://127.0.0.1:{held.port}")
+    monkeypatch.setenv("HTTP_PROXY", f"http://127.0.0.1:{held.port}")
+    try:
+        yield held
+    finally:
+        held.close()
+
+
+@pytest.fixture
+def options_on_the_wire(proxy: _Proxy, monkeypatch: pytest.MonkeyPatch) -> list[dict[int, int]]:
+    """What each connection to the proxy carries when its request is sent, read from its socket."""
+    seen: list[dict[int, int]] = []
+    setsockopt = socket.socket.setsockopt
+
+    def _note(sock: socket.socket, *args: Any) -> Any:
+        done = setsockopt(sock, *args)
+        try:
+            to_the_proxy = sock.getpeername()[1] == proxy.port
+        except OSError:
+            to_the_proxy = False
+        if to_the_proxy:
+            tcp = [name for level, name, _value in socket_options(HOSTED) if level != 1]
+            seen.append({name: sock.getsockopt(socket.IPPROTO_TCP, name) for name in tcp})
+        return done
+
+    monkeypatch.setattr(socket.socket, "setsockopt", _note, raising=False)
+    return seen
+
+
+@pytest.mark.parametrize("blocking", [False, True])
+@pytest.mark.parametrize("provider", ["openai", "anthropic", "ollama", "gemini"])
+def test_a_provider_behind_the_environment_s_proxy_is_asked_through_it(
+    provider: str,
+    blocking: bool,
+    proxy: _Proxy,
+    options_on_the_wire: list[dict[int, int]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """For the openai adapter through its library's own switch, a variable of the environment."""
+    monkeypatch.setenv("LANGCHAIN_OPENAI_TCP_KEEPALIVE", "0")
+    # A host of its own: a library may keep one blocking client per address.
+    host = f"{provider}-{blocking}.example.com".lower()
+    model = _model(provider, f"https://{host}")
+    with pytest.raises(Exception):  # noqa: B017 — the proxy's 502, in each client's own words
+        if blocking:
+            model.invoke("hi")
+        else:
+            asyncio.run(model.ainvoke("hi"))
+    assert proxy.asked[:1] == [f"CONNECT {host}:443 HTTP/1.1".encode()]
+    wanted = {n: v for level, n, v in socket_options(HOSTED) if level == socket.IPPROTO_TCP}
+    assert options_on_the_wire[-1] == wanted
+
+
+@pytest.mark.parametrize("address", ["http://models.example.com", "https://models.example.com"])
+def test_a_proxy_of_the_environment_is_kept(
+    address: str, proxy: _Proxy, options_on_the_wire: list[dict[int, int]]
+) -> None:
     with httpx.Client() as plain:
         before = dict(plain._mounts)
         assert hold_connections(plain, HOSTED) is plain
+        assert hold_connections(plain, HOSTED) is plain, "held twice is held once"
         assert plain._mounts == before and before
-        for transport in [plain._transport, *(t for t in before.values() if t is not None)]:
-            assert tuple(transport._pool._socket_options) == socket_options(HOSTED)
+        with pytest.raises(httpx.HTTPError):
+            plain.get(address).raise_for_status()
+    assert len(proxy.asked) == 1
+    wanted = {n: v for level, n, v in socket_options(HOSTED) if level == socket.IPPROTO_TCP}
+    assert options_on_the_wire[-1] == wanted
+
+
+def test_a_client_laid_out_another_way_is_told_of_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    said: list[str] = []
+    monkeypatch.setattr(
+        lost_connection.logger, "warning", lambda text, *args: said.append(text % args)
+    )
+
+    class _Odd(httpx.BaseTransport):
+        pass
+
+    for _ in range(2):
+        with httpx.Client(transport=_Odd()) as odd:
+            hold_connections(odd, HOSTED)
+    assert len(said) == 1
+    assert "_Odd" in said[0] and "keep" in said[0]
 
 
 def test_a_client_of_another_make_is_left_as_it_is() -> None:

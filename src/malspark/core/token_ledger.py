@@ -406,6 +406,19 @@ class _ToldOfAWait:
     def over(self, outcome: str, seconds: float, tries: int) -> None:
         self._ledger._connection_wait_over(self._agent, outcome, seconds, tries)
 
+    def together(self, reason: str, outcome: str, seconds: float, tries: int, waits: int) -> None:
+        self._ledger._connection_wait_row(
+            {
+                "agent": self._agent,
+                "model": self._model,
+                "reason": reason,
+                "waited_s": round(seconds, 1),
+                "tries": tries,
+                "outcome": outcome,
+                "waits": waits,
+            }
+        )
+
 
 class TokenLedger:
     """Thread-safe tally of what one run's model calls spent, per agent and per model."""
@@ -647,6 +660,11 @@ class TokenLedger:
                 "tries": wait["tries"],
                 "outcome": outcome,
             }
+        self._connection_wait_row(row)
+
+    def _connection_wait_row(self, row: dict[str, Any]) -> None:
+        """Keep one row of waits that ended, and tell it."""
+        with self._lock:
             self._connection_waits.append(row)
         listener = self.on_wait_over
         if listener is not None:

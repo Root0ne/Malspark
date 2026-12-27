@@ -56,6 +56,13 @@ LONGEST_PAUSE_SECONDS = 60.0
 # connection together do not all ask again together.
 PAUSE_JITTER = 0.1
 
+# How many waits of one call are told as each begins. A later one is told once it
+# has lasted this long, or this share of the limit where that is longer; the
+# shorter ones are told together when the call ends.
+TOLD_ONE_BY_ONE = 3
+TOLD_WHEN_LONGER_SECONDS = 60.0
+TOLD_WHEN_LONGER_SHARE = 1 / 30
+
 # How a wait ended.
 BACK = "back"
 GIVEN_UP = "given up"
@@ -237,30 +244,72 @@ def _accepted(options: list[SocketOption]) -> tuple[SocketOption, ...]:
         return ()
 
 
+class _HeldBackend:
+    """A connection pool's network backend, with ``options`` on every TCP connection it makes.
+
+    The one place every connection comes through: a pool hands its own socket
+    options to a direct connection and not to one it makes to a proxy.
+    """
+
+    def __init__(self, backend: Any, options: tuple[SocketOption, ...]) -> None:
+        self._backend = backend
+        self._options = options
+
+    def connect_tcp(self, *args: Any, **kwargs: Any) -> Any:
+        """The backend's own answer: a stream, or the coroutine that makes one."""
+        named = {option[:2] for option in self._options}
+        own = [one for one in kwargs.get("socket_options") or () if tuple(one[:2]) not in named]
+        kwargs["socket_options"] = [*own, *self._options]
+        return self._backend.connect_tcp(*args, **kwargs)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._backend, name)
+
+
 def hold_connections(client: Any, address: Any = None) -> Any:
     """Have every connection ``client`` opens from now on carry :func:`socket_options`.
 
     ``client`` is an httpx (or httpx2) client, sync or async; returned as it
     is otherwise: its own transport and each proxy's are kept, so a proxy read
-    from the environment still applies, and an option it set itself is
-    overridden only where one of these names it. Never raises.
+    from the environment still applies, and the connection to it is held too.
+    An option the client set itself is overridden only where one of these names
+    it. Never raises; a client laid out another way is told of once.
     """
     try:
         options = socket_options(address)
         mounts = getattr(client, "_mounts", None)
         held = [getattr(client, "_transport", None)]
         if isinstance(mounts, dict):
-            held += list(mounts.values())
+            # ``None`` is an address the environment excepts from its proxy.
+            held += [transport for transport in mounts.values() if transport is not None]
         for transport in held:
             pool = getattr(transport, "_pool", None)
-            if pool is None or not hasattr(pool, "_socket_options"):
+            backend = getattr(pool, "_network_backend", None)
+            if backend is None:
+                _not_held(client, transport)
                 continue
-            named = {option[:2] for option in options}
-            own = [one for one in pool._socket_options or () if tuple(one[:2]) not in named]
-            pool._socket_options = [*own, *options]
+            if isinstance(backend, _HeldBackend):
+                backend = backend._backend
+            pool._network_backend = _HeldBackend(backend, options)  # type: ignore[union-attr]
     except Exception as exc:  # noqa: BLE001 — a client laid out another way keeps its own options
-        logger.debug("socket options were not set on %s (%s).", type(client).__name__, exc)
+        _not_held(client, exc)
     return client
+
+
+_NOT_HELD: set[str] = set()
+
+
+def _not_held(client: Any, found: Any) -> None:
+    """Say once per kind of client that its connections keep the options it gives them."""
+    kind = f"{type(client).__name__} with {type(found).__name__}"
+    if kind in _NOT_HELD:
+        return
+    _NOT_HELD.add(kind)
+    logger.warning(
+        "the connections of an HTTP client (%s) keep the socket options it gives them, so one "
+        "that is dead may be noticed late: the client's layout is not the one expected.",
+        kind,
+    )
 
 
 # --------------------------------------------------------------------------
@@ -274,9 +323,14 @@ class ConnectionWait:
     The caller asks again after each pause (:meth:`pause`) and says how the
     wait ended (:meth:`over`). ``ends`` answers when the clock the call runs
     under ends, on ``now``'s clock, or ``None``: a try that could not begin
-    before it is not waited for. ``told`` receives ``began(reason, limit)`` and
-    ``over(outcome, seconds, tries)`` once each per wait. A call that loses the
-    connection again after it came back has what is left of the limit.
+    before it is not waited for. A call that loses the connection again after it
+    came back has what is left of the limit.
+
+    ``told`` receives ``began(reason, most)``, with the most seconds this wait
+    can take, and ``over(outcome, seconds, tries)`` once each per wait. After
+    :data:`TOLD_ONE_BY_ONE` of them only a long one is, and the short ones after
+    those are told together by :meth:`close`:
+    ``together(reason, outcome, seconds, tries, waits)``.
     """
 
     def __init__(
@@ -295,6 +349,13 @@ class ConnectionWait:
         self._began: float | None = None
         self._paused = 0.0
         self._next = FIRST_PAUSE_SECONDS
+        self._given_back = 0.0
+        self._waits = 0
+        self._said = False  # whether the wait under way was told
+        # The short waits not told one by one: how many, their seconds and tries,
+        # what the last was for and how it ended.
+        self._short: tuple[int, float, int, str, str] = (0, 0.0, 0, "", "")
+        self._reason = ""
         self.tries = 0
 
     @property
@@ -305,10 +366,19 @@ class ConnectionWait:
         """How long the wait under way has lasted; its pauses at least, whatever the clock says."""
         return 0.0 if self._began is None else max(self._paused, self._now() - self._began)
 
+    def gives_back(self, seconds: float) -> float:
+        """Of ``seconds`` the connection was gone, those a clock beside the call gets back.
+
+        All of them, the tries that failed included, until ``limit`` is reached.
+        """
+        given = max(0.0, min(seconds, self.limit - self._given_back))
+        self._given_back += given
+        return given
+
     def pause(self, reason: str) -> float | None:
         """The seconds to wait before the next try, or ``None`` once no more is waited.
 
-        The first begins the wait and tells it.
+        The first begins the wait.
         """
         left = self.limit - self._spent - self._seconds()
         pause = min(self._next * (1.0 + PAUSE_JITTER * random.random()), left)  # noqa: S311 — spacing
@@ -318,11 +388,17 @@ class ConnectionWait:
             return None
         if self._began is None:
             self._began, self._paused, self.tries = self._now(), 0.0, 0
-            self._tell("began", reason, left)
+            self._waits += 1
+            self._said, self._reason = False, reason
+        long = max(TOLD_WHEN_LONGER_SECONDS, TOLD_WHEN_LONGER_SHARE * self.limit)
+        if not self._said and (self._waits <= TOLD_ONE_BY_ONE or self._seconds() + pause >= long):
+            self._said = True
+            most = left if ends is None else min(left, ends - self._now())
+            self._tell("began", reason, most)
             logger.warning(
                 "the connection is gone (%s); waiting up to %.0f s for it to come back.",
                 reason,
-                left,
+                most,
             )
         self._paused += pause
         self._next = min(self._next * PAUSE_GROWTH, LONGEST_PAUSE_SECONDS)
@@ -336,6 +412,16 @@ class ConnectionWait:
         seconds = self._seconds()
         self._spent += seconds
         self._began, self._next = None, FIRST_PAUSE_SECONDS
+        if not self._said:
+            waits, waited, tries, _reason, _outcome = self._short
+            self._short = (
+                waits + 1,
+                waited + seconds,
+                tries + self.tries,
+                self._reason,
+                outcome,
+            )
+            return
         logger.warning(
             "the wait for the connection ended after %.0f s and %d tries: %s.",
             seconds,
@@ -343,6 +429,19 @@ class ConnectionWait:
             outcome,
         )
         self._tell("over", outcome, seconds, self.tries)
+
+    def close(self, outcome: str) -> None:
+        """End the call: a wait still under way as ``outcome``, and the short ones told."""
+        self.over(outcome)
+        (waits, seconds, tries, reason, ended), self._short = self._short, (0, 0.0, 0, "", "")
+        if waits:
+            logger.warning(
+                "%d more short waits for the connection took %.0f s and %d tries.",
+                waits,
+                seconds,
+                tries,
+            )
+            self._tell("together", reason, ended, seconds, tries, waits)
 
     def _tell(self, what: str, *said: Any) -> None:
         with contextlib.suppress(Exception):  # telling never ends a call

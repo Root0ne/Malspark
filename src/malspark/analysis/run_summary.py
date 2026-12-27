@@ -584,9 +584,11 @@ def connection_wait_sentence(row: dict[str, Any]) -> str:
         "back": "the connection came back",
         "given up": "it did not come back and the call failed",
     }.get(str(row.get("outcome") or ""), "the wait was ended from outside")
+    waits = int(row.get("waits") or 0)
+    more = f"{count_label(waits, 'more wait', 'more waits')} of the call, " if waits else ""
     return (
         f"`{row.get('agent', '')}`{f' ({model})' if model else ''}: {row.get('reason', '')}; "
-        f"waited {float(row.get('waited_s') or 0):.0f} s, "
+        f"{more}waited {float(row.get('waited_s') or 0):.0f} s, "
         f"{count_label(int(row.get('tries') or 0), 'try', 'tries')}; {ended}"
     )
 
@@ -1444,7 +1446,8 @@ class RunSummary:
     server_rests: list[dict[str, Any]] | None = None
     # The waits for a connection that was gone (``core.lost_connection``):
     # ``[{agent, model, reason, waited_s, tries, outcome}]`` in the order they
-    # ended, the sandbox's under ``sandbox``. ``None`` when none was waited for.
+    # ended, the sandbox's under ``sandbox``; ``waits`` on a row that stands for
+    # several short ones of one call. ``None`` when none was waited for.
     connection_waits: list[dict[str, Any]] | None = None
     # What the run's sandbox report is, when it is not a live sandbox's:
     # ``{status, statement}`` from ``pipeline.sandbox_status`` — no sandbox

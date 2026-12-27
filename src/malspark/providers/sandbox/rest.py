@@ -384,7 +384,6 @@ class RestSandboxProvider(SandboxProvider):
         budget = float(
             timeout_seconds if timeout_seconds is not None else self._cfg.timeout_seconds
         )
-        deadline = self._now() + budget
         http = self._get_http()
         # The task id came back from the sandbox's own submit response and is
         # sent as that id: encoded as one path segment, so a payload shaped
@@ -394,12 +393,12 @@ class RestSandboxProvider(SandboxProvider):
         failed = {v.lower() for v in self._cfg.status.failed_values}
         what = f"Sandbox task {task_id}"
         last_error = ""
-        connection = PollConnection(what)
+        connection = PollConnection(what, self._now() + budget)
         while True:
             # Checked at the top of every iteration, including the rate-limit
             # branch: a server that keeps answering 429 past the deadline must
             # raise rather than loop forever.
-            if self._now() >= deadline:
+            if self._now() >= connection.deadline:
                 raise poll_deadline_error(what, budget, last_error)
             # A poll that failed in transit, or a 5xx, is the sandbox busy and
             # not a verdict: waited out to the deadline, as Triage's is.
@@ -407,12 +406,10 @@ class RestSandboxProvider(SandboxProvider):
                 response = http.get(url)
             except POLL_TRANSPORT_ERRORS as exc:
                 last_error = f"{type(exc).__name__}: {exc}"
-                waited = connection.waited_out(exc)
-                if waited is not None:
-                    deadline += waited
+                if connection.waited_out(exc):
                     continue
                 interval = wait_after_poll_failure(
-                    self._sleep, self._now, interval, deadline, what, last_error
+                    self._sleep, self._now, interval, connection.deadline, what, last_error
                 )
                 continue
             connection.answered()
@@ -425,7 +422,9 @@ class RestSandboxProvider(SandboxProvider):
                 # for a positive wait, the same as when it is absent.
                 honoured = parsed is not None and parsed > 0
                 wait_seconds: float = parsed if parsed is not None and honoured else interval
-                clamped = min(wait_seconds, _MAX_INTERVAL_SECONDS, deadline - self._now())
+                clamped = min(
+                    wait_seconds, _MAX_INTERVAL_SECONDS, connection.deadline - self._now()
+                )
                 if clamped > 0:
                     self._sleep(clamped)
                 if not honoured:
@@ -441,7 +440,7 @@ class RestSandboxProvider(SandboxProvider):
             if failure is not None:
                 last_error = failure
                 interval = wait_after_poll_failure(
-                    self._sleep, self._now, interval, deadline, what, last_error
+                    self._sleep, self._now, interval, connection.deadline, what, last_error
                 )
                 continue
             state = self._select_one(self._cfg.status.state_path, payload, "status").lower()

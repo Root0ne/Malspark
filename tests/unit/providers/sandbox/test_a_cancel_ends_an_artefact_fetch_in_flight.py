@@ -243,7 +243,7 @@ def test_the_jobs_capture_fetch_is_bound_to_its_cancellation(tmp_path):
 
     app = MalsparkApp.__new__(MalsparkApp)
     app.container = SimpleNamespace(cancellation=cancellation)
-    app._fetch_capture(Provider(), "s1", str(tmp_path), time.monotonic() + 60)
+    app._fetch_capture(Provider(), "s1", str(tmp_path), app._fetch_bounds(time.monotonic() + 60))
     (budget,) = seen
     assert budget is not None
     assert budget.track == cancellation.track

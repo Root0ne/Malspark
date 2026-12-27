@@ -55,9 +55,12 @@ from malspark.llm.transient import (
     MODEL_LIST_TAG,
     connection_wait,
     list_waits,
+    note_reached,
+    note_time_lost,
     note_waited_out,
     recorder_of,
     refused_repeat,
+    time_lost,
 )
 
 # The keys an answer carries about the model that gave it: its label, the
@@ -516,6 +519,7 @@ class FallbackChatModel(BaseChatModel):
         never falls below :data:`MIN_TURN_DEADLINE_SECONDS` (or the share of
         the whole loop, for a loop shorter than that), because a deadline of
         nothing would move every turn at the end of a loop to the next model.
+        What a lost connection took of a clock that moves by it is left too.
         """
         if index + 1 >= len(self.models):
             return None
@@ -523,12 +527,12 @@ class FallbackChatModel(BaseChatModel):
         if own is not None and own[0] == id(self) and own[2] > 0:
             _owner, ends, share, whole = own
             floor = min(MIN_TURN_DEADLINE_SECONDS, whole)
-            return float(max(floor, share * max(0.0, ends - time.monotonic())))
+            return float(max(floor, share * max(0.0, ends + time_lost() - time.monotonic())))
         with self._lock:
             ends, share = self._loop_ends, self._share
         if ends is not None and share > 0:
             floor = min(MIN_TURN_DEADLINE_SECONDS, self.turn_deadline)
-            return max(floor, share * max(0.0, ends - time.monotonic()))
+            return max(floor, share * max(0.0, ends + time_lost() - time.monotonic()))
         if self.turn_deadline > 0:
             return self.turn_deadline
         return None
@@ -723,9 +727,24 @@ class FallbackChatModel(BaseChatModel):
                 asking.over(BACK)
                 return self._stamp(answer, index, asking.before(index), asking.retried)
         finally:
-            # A wait still under way here was ended from outside.
-            asking.over(STOPPED)
+            asking.close()
         raise RuntimeError(f"{self.agent or 'agent'} has no model to call")
+
+    async def ainvoke(self, *args: Any, **kwargs: Any) -> Any:
+        """LangChain's, with a cancel of the job during a wait raised as the cancel.
+
+        It reads what a call was ended by as a failed answer, and fails itself
+        over one that is no error of a model.
+        """
+        from malspark.core.cancellation import current
+
+        try:
+            return await super().ainvoke(*args, **kwargs)
+        except Exception:
+            job = current()
+            if job is not None:
+                job.check("while a model was asked")
+            raise
 
     async def _agenerate(
         self,
@@ -763,8 +782,7 @@ class FallbackChatModel(BaseChatModel):
                 asking.over(BACK)
                 return self._stamp(answer, index, asking.before(index), asking.retried)
         finally:
-            # A wait still under way here was ended from outside.
-            asking.over(STOPPED)
+            asking.close()
         raise RuntimeError(f"{self.agent or 'agent'} has no model to call")
 
 
@@ -793,6 +811,7 @@ class _Asking:
         self._gone: dict[int, tuple[str, Exception]] = {}
         self._behind_round: dict[int, Exception] = {}
         self._line: ConnectionWait | None = None
+        self._asked_at = time.monotonic()
 
     @property
     def again(self) -> bool:
@@ -811,6 +830,11 @@ class _Asking:
         if self._line is not None:
             self._line.over(outcome)
 
+    def close(self) -> None:
+        """The call is over; a wait still under way was ended from outside."""
+        if self._line is not None:
+            self._line.close(STOPPED)
+
     def before(self, index: int) -> list[str]:
         """The failures of the models before ``index``, in order."""
         return [said for at, said in sorted(self._failures.items()) if at < index]
@@ -820,6 +844,19 @@ class _Asking:
 
         Raises the failure the call ends with where no model is left to ask.
         """
+        recorder, since = recorder_of(self._list.models[self.index]), self._asked_at
+        pause: float | None = None
+        try:
+            pause = self._next_after(raised)
+        finally:
+            if lost_connection(raised) is not None:
+                note_time_lost(recorder, since, pause)
+            else:
+                note_reached()
+            self._asked_at = time.monotonic() + (pause or 0.0)
+        return pause
+
+    def _next_after(self, raised: Exception) -> float:
         models = self._list
         exc = _behind(raised, self._waited, bool(self._failures))
         if provider_failure(exc) is None:

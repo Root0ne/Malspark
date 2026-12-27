@@ -719,16 +719,17 @@ class MalsparkApp:
             budget = self._poll_arguments(provider, task_id)
             # The job's sandbox deadline: the poll's own budget, from when the
             # wait began. An artefact fetched after the report is retried only
-            # inside it (``_fetch_capture``).
-            sandbox_deadline = time.monotonic() + float(
-                budget.get("timeout_seconds", self.config.sandbox.cape2.timeout_seconds)
+            # inside it (``_fetch_capture``). One set of bounds for the poll and
+            # the fetches: what a lost connection took of one moves the deadline
+            # of those after it.
+            bounds = self._fetch_bounds(
+                time.monotonic()
+                + float(budget.get("timeout_seconds", self.config.sandbox.cape2.timeout_seconds))
             )
-            status = await asyncio.to_thread(
-                self._poll_status, provider, task_id, budget, sandbox_deadline
-            )
+            status = await asyncio.to_thread(self._poll_status, provider, task_id, budget, bounds)
             if status == "reported":
                 stage = "fetching the report"
-                run = await asyncio.to_thread(self._fetch_run, provider, task_id, sandbox_deadline)
+                run = await asyncio.to_thread(self._fetch_run, provider, task_id, bounds)
                 record.artefact_fetch_failures.extend(run.report.unread)
                 self._without_unearned_marks(run)
                 self._note_the_reader(provider, run, record)
@@ -790,7 +791,7 @@ class MalsparkApp:
                         # a retried fetch waits, and the worker's heartbeat,
                         # cancel poller and job clock run on this loop.
                         pcap_path = await asyncio.to_thread(
-                            self._fetch_capture, provider, task_id, str(pcap_dir), sandbox_deadline
+                            self._fetch_capture, provider, task_id, str(pcap_dir), bounds
                         )
                     except ArtefactFetchFailed as exc:
                         # Logged with its cause where it failed.
@@ -884,20 +885,18 @@ class MalsparkApp:
             # provider written before ``options`` existed takes it as it did.
             return provider.submit(path)
 
-    def _poll_status(
-        self, provider: Any, task_id: str, budget: dict[str, Any], deadline: float
-    ) -> Any:
+    def _poll_status(self, provider: Any, task_id: str, budget: dict[str, Any], bounds: Any) -> Any:
         """The status poll under the job's bounds, as :meth:`_fetch_capture`'s are."""
         from malspark.providers.sandbox.triage import fetch_budget
 
-        with fetch_budget(self._fetch_bounds(deadline)):
+        with fetch_budget(bounds):
             return provider.wait_for_completion(task_id, **budget)
 
-    def _fetch_run(self, provider: Any, task_id: str, deadline: float) -> Any:
+    def _fetch_run(self, provider: Any, task_id: str, bounds: Any) -> Any:
         """``provider.fetch`` under the job's bounds, as :meth:`_fetch_capture`'s are."""
         from malspark.providers.sandbox.triage import fetch_budget
 
-        with fetch_budget(self._fetch_bounds(deadline)):
+        with fetch_budget(bounds):
             return provider.fetch(task_id)
 
     def _fetch_bounds(self, deadline: float) -> Any:
@@ -926,19 +925,17 @@ class MalsparkApp:
             ledger.connection_wait_s, told=ledger.told_of_a_wait(agent=SANDBOX_WAITER)
         )
 
-    def _fetch_capture(
-        self, provider: Any, task_id: str, dest_dir: str, deadline: float
-    ) -> str | None:
-        """``provider.fetch_pcap`` under the job's bounds; run in a worker thread.
+    def _fetch_capture(self, provider: Any, task_id: str, dest_dir: str, bounds: Any) -> str | None:
+        """``provider.fetch_pcap`` under the job's ``bounds``; run in a worker thread.
 
-        Its retries stop at ``deadline`` (``time.monotonic``) and wait on the
+        Its retries stop at their deadline (:meth:`_fetch_bounds`) and wait on the
         job's cancellation, so a cancel ends a wait at once and no try follows
         it, and each try is tracked by it, so a cancel ends the request in
         flight too (``providers.sandbox.triage.FetchBudget``).
         """
         from malspark.providers.sandbox.triage import fetch_budget
 
-        with fetch_budget(self._fetch_bounds(deadline)):
+        with fetch_budget(bounds):
             return cast("str | None", provider.fetch_pcap(task_id, dest_dir))
 
     def _submission_options(

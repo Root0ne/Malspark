@@ -422,9 +422,10 @@ ANNOTATIONS: dict[str, Annotation] = {
             "tried again at growing pauses, up to a minute apart, for the model providers "
             "and for the sandbox's status, report and downloads. The wait ends at once when "
             "the job is cancelled and never outlasts the time limit of the loop or the call "
-            "it is in, or the job's. The job's progress says when it begins and how it ended, "
-            "and the run summary lists it. Nothing is waited out for a server on this "
-            "machine, nor for a refused connection or an unknown name of one on the local "
+            "it is in, or the job's; a report section's time, and the verdict's where none is "
+            "set for the judge, does not run meanwhile. The job's progress says when it begins "
+            "and how it ended, and the run summary lists it. Nothing is waited out for a server "
+            "on this machine, nor for a refused connection or an unknown name of one on the local "
             "network: that server is not running. An HTTP status, a refusal and a server "
             "that is reached and stays silent are not a lost connection. 0 waits for "
             "nothing beyond the usual attempts of a few seconds."
@@ -1555,8 +1556,10 @@ ANNOTATIONS: dict[str, Annotation] = {
     "reporting.composer_per_section_timeout": {
         "title": "Composer per-section timeout (s)",
         "description": (
-            "Wall-clock timeout in seconds for each report section's LLM call when "
-            "composer_enabled is true."
+            "Seconds each report section has for its answer and one correction when "
+            "composer_enabled is true. Where the model's measured pace needs longer, the "
+            "section has that time instead. What a lost connection took is not counted, up to "
+            "the seconds one call waits for it (llm.connection_wait_seconds)."
         ),
         "subgroup": "Report content",
     },

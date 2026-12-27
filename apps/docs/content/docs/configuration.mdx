@@ -243,7 +243,9 @@ A connection that is gone (no name, no route, refused, reset, not made in time,
 or sent data nobody acknowledges) is waited out after the usual attempts, by a
 list once every model on it was asked: `core.llm.connection_wait_seconds` (1800)
 is the most one call of a job waits in all, 0 is not at all. The sandbox's
-status, report and downloads wait by the same setting. A server on this machine,
+status, report and downloads wait by the same setting. What such a wait took is
+not counted against the time a report section has, nor against the verdict's where
+no time limit is set for the judge. A server on this machine,
 and one on the local network that is not running, is not waited for. See
 [Providers](/docs/architecture/providers/).
 

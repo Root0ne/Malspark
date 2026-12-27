@@ -290,6 +290,54 @@ def test_a_cancel_ends_the_wait_at_once(blocking: bool, monkeypatch: pytest.Monk
     assert model.asked == 3
 
 
+def test_a_cancel_of_a_list_that_waits_surfaces_as_the_cancel(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(fallback, "wait_on_the_loop", lost_connection.wait_on_the_loop)
+    ledger, _told = _ledger()
+    job = cancellation.Cancellation()
+    ledger.on_wait = lambda row: threading.Timer(0.1, job.cancel, ["the operator"]).start()
+    models = _list(ledger, *(Model(script=[_gone], for_ever=True) for _ in range(2)))
+    with cancellation.bound(job), pytest.raises(cancellation.JobCancelled):
+        asyncio.run(models.ainvoke("hi"))
+
+
+# --------------------------------------------------------------------------
+# What is told
+# --------------------------------------------------------------------------
+
+
+def test_the_length_told_is_the_one_the_clock_allows(ask: Any) -> None:
+    ledger, told = _ledger()
+    model = attach_retry_recorder(Model(script=[_gone] * 4), ledger, "static")
+    with answered_by(lambda: time.monotonic() + 100):
+        ask(model)
+    assert told[0]["wait_s"] == pytest.approx(100, abs=2)
+    assert " 100 s at most" in told[0]["reason"] or " 99 s at most" in told[0]["reason"]
+
+
+def test_a_line_that_flaps_is_told_a_bounded_number_of_times(ask: Any) -> None:
+    ledger, told = _ledger()
+    flaps = [_gone, _gone, _gone, lambda: _status(500)] * 40
+    model = attach_retry_recorder(Model(script=flaps), ledger, "static")
+    assert ask(model).content == "here"
+    rows = ledger.snapshot()["connection_waits"]
+    assert len(rows) == 4 and len(told) == 7
+    assert [row.get("waits") for row in rows] == [None, None, None, 37]
+    assert sum(row["tries"] for row in rows) >= 40
+    assert [row["outcome"] for row in rows] == ["back"] * 4
+    summary = RunSummaryBuilder(start_time=0.0).set_token_usage(ledger.snapshot()).build()
+    assert "37 more waits of the call" in summary.to_markdown()
+
+
+def test_a_long_wait_after_many_short_ones_is_told_while_it_lasts(ask: Any) -> None:
+    ledger, told = _ledger()
+    flaps = [_gone, _gone, _gone, lambda: _status(500)] * 5
+    model = attach_retry_recorder(Model(script=flaps + [_gone] * 12), ledger, "static")
+    assert ask(model).content == "here"
+    assert [row["phase"] for row in told] == ["waiting", "over"] * 4 + ["over"]
+
+
 # --------------------------------------------------------------------------
 # A model list
 # --------------------------------------------------------------------------

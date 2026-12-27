@@ -274,7 +274,6 @@ class CAPEv2Client:
                                  CAPE's ``{"error": true}`` envelope included.
         """
         terminal = {"reported", *FAILED_STATES}
-        deadline = time.monotonic() + timeout_seconds
 
         logger.info(
             "CAPEv2Client: polling task %s (timeout=%ds, interval=%ds).",
@@ -296,9 +295,11 @@ class CAPEv2Client:
         withheld = self._withheld()
         from malspark.providers.sandbox.triage import PollConnection
 
-        connection = PollConnection(f"CAPEv2Client: task {task_id}")
+        connection = PollConnection(
+            f"CAPEv2Client: task {task_id}", time.monotonic() + timeout_seconds
+        )
 
-        while time.monotonic() < deadline:
+        while time.monotonic() < connection.deadline:
             transient: str | None = None
             status = ""
             try:
@@ -329,10 +330,8 @@ class CAPEv2Client:
             except Exception as exc:
                 # Transport-level: timeout, connection reset, unparsable body.
                 transient = f"{type(exc).__name__}: {exc}"
-                waited = connection.waited_out(exc)
-                if waited is not None:
+                if connection.waited_out(exc):
                     last_error = transient
-                    deadline += waited
                     continue
 
             if transient is not None:

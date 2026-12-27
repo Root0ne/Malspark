@@ -87,7 +87,7 @@ from collections import Counter, deque
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from pathlib import Path
@@ -97,7 +97,13 @@ from urllib.parse import quote
 import httpx
 
 from malspark.core.logger import logger
-from malspark.core.lost_connection import BACK, STOPPED, ConnectionWait, lost_connection
+from malspark.core.lost_connection import (
+    BACK,
+    GIVEN_UP,
+    STOPPED,
+    ConnectionWait,
+    lost_connection,
+)
 from malspark.providers.base import ProviderProbe, SandboxCapabilities, SandboxProvider
 from malspark.providers.errors import PACKET_CAPTURE, ArtefactFetchFailed, ProviderError
 from malspark.providers.launcher import (
@@ -292,36 +298,57 @@ class PollConnection:
 
     The poll waits out a failed answer by its own backoff until its deadline.
     A connection that failed :data:`ARTEFACT_FETCH_ATTEMPTS` times in a row is
-    waited out as a model call's is (``core.lost_connection``), and that time is
-    not the sandbox's: the caller moves its deadline by it. Outside a job
-    (:func:`fetch_budget`) there is none.
+    waited out as a model call's is (``core.lost_connection``). The time from
+    the last answer to the next one is not the sandbox's, the tries that failed
+    included: :attr:`deadline`, the poll's own, moves by it, and the job's does
+    (:meth:`FetchBudget.give_back`), by the wait's limit at most. Outside a job
+    (:func:`fetch_budget`) nothing is waited out and nothing moves.
     """
 
-    def __init__(self, what: str) -> None:
+    def __init__(self, what: str, deadline: float) -> None:
+        self.deadline = deadline
         self._what = what
         self._budget = _FETCH_BUDGET.get()
-        self._wait = self._budget.connection() if self._budget is not None else None
+        self._wait = self._budget.patience() if self._budget is not None else None
         self._failed = 0
+        self._since = self._budget.now() if self._budget is not None else 0.0
 
-    def waited_out(self, exc: BaseException) -> float | None:
-        """The seconds waited after ``exc``, or ``None`` where the poll's own backoff applies."""
+    def _give_back(self) -> None:
+        """Move the deadlines by the time since the last answer, or since this was last done."""
+        if self._budget is None or self._wait is None:
+            return
+        now = self._budget.now()
+        given, self._since = self._wait.gives_back(now - self._since), now
+        self.deadline += given
+        self._budget.give_back(given)
+
+    def waited_out(self, exc: BaseException) -> bool:
+        """Whether ``exc`` was waited out; ``False`` where the poll's own backoff applies."""
         lost = lost_connection(exc)
+        if lost is None:
+            # Something was reached and failed another way.
+            self.answered()
         if self._budget is None or self._wait is None or lost is None:
-            return None
+            return False
         self._failed += 1
+        self._give_back()
         pause = self._wait.pause(lost) if self._failed >= ARTEFACT_FETCH_ATTEMPTS else None
         if pause is None:
-            return None
-        began = self._budget.now()
+            return False
         self._budget.sleep(pause)
+        self._give_back()
         if self._budget.cancelled():
             self._wait.over(STOPPED)
             raise ProviderError(f"{self._what}: the job was cancelled while its status was polled")
-        return max(0.0, self._budget.now() - began)
+        return True
 
     def answered(self) -> None:
         """The sandbox answered something: the connection is there."""
+        if self._failed:
+            self._give_back()
         self._failed = 0
+        if self._budget is not None:
+            self._since = self._budget.now()
         if self._wait is not None:
             self._wait.over(BACK)
 
@@ -343,12 +370,14 @@ ARTEFACT_FETCH_ATTEMPTS = 3
 CAPTURE_MIN_BYTES = 24
 
 
-@dataclass(frozen=True)
+@dataclass
 class FetchBudget:
     """What bounds a job's artefact fetch beyond its attempt count.
 
-    ``deadline`` is on ``now``'s clock (the job's sandbox deadline); ``sleep``
-    waits between tries and returns early once ``cancelled()`` holds.
+    ``deadline`` is on ``now``'s clock (the job's sandbox deadline), and moves by
+    what a lost connection took (:meth:`give_back`), for every call the same
+    budget bounds; ``sleep`` waits between tries and returns early once
+    ``cancelled()`` holds.
     ``track(stop)`` registers a try in flight, whose ``stop`` the job's cancel
     calls, and returns its unregister (``core.cancellation.Cancellation.track``).
     """
@@ -361,6 +390,23 @@ class FetchBudget:
     # The patience with a connection that is gone (``core.lost_connection``), a
     # new one per call, or ``None`` for none.
     connection: Callable[[], ConnectionWait | None] = lambda: None
+    _waits: list[ConnectionWait] = field(default_factory=list, init=False, repr=False)
+
+    def give_back(self, seconds: float) -> None:
+        """Move the deadline by ``seconds`` in which the sandbox could not be reached."""
+        self.deadline += seconds
+
+    def patience(self) -> ConnectionWait | None:
+        """:attr:`connection` for one call, closed with the block at the latest (:meth:`close`)."""
+        wait = self.connection()
+        if wait is not None:
+            self._waits.append(wait)
+        return wait
+
+    def close(self) -> None:
+        """End every wait still under way, however the call it was made in ended, and tell it."""
+        while self._waits:
+            self._waits.pop().close(STOPPED if self.cancelled() else GIVEN_UP)
 
     def stop_cause(self, *, retry: bool) -> str:
         """Why no further try is made, or ``""``: the job was cancelled, or a retry is late."""
@@ -377,12 +423,13 @@ _FETCH_BUDGET: ContextVar[FetchBudget | None] = ContextVar("malspark_fetch_budge
 
 @contextmanager
 def fetch_budget(budget: FetchBudget) -> Iterator[None]:
-    """Bound every artefact fetch made inside the block by ``budget``."""
+    """Bound every status poll and artefact fetch made inside the block by ``budget``."""
     token = _FETCH_BUDGET.set(budget)
     try:
         yield
     finally:
         _FETCH_BUDGET.reset(token)
+        budget.close()
 
 
 def stop_if_cancelled(artefact: str) -> None:
@@ -590,11 +637,11 @@ def with_fetch_retries(
     flight (:func:`abort_requests`), and a try that fails once the job is
     cancelled is said as ``cancelled``, never as the error the cancel caused.
     A connection that is gone after the last try is waited out
-    (:attr:`FetchBudget.connection`), and that time is not the sandbox's: the
-    deadline moves by it.
+    (:attr:`FetchBudget.connection`), and the time it was gone, the tries that
+    failed included, is not the sandbox's: the deadline moves by it.
     """
     budget = _FETCH_BUDGET.get()
-    patience = budget.connection() if budget is not None else None
+    patience = budget.patience() if budget is not None else None
     try:
         return _with_fetch_retries(
             attempt,
@@ -608,9 +655,9 @@ def with_fetch_retries(
             patience=patience,
         )
     finally:
-        # A wait still under way here was ended by the job.
-        if patience is not None:
-            patience.over(STOPPED)
+        # A wait still under way here was ended by the job, or by an error.
+        if patience is not None and budget is not None:
+            patience.close(STOPPED if budget.cancelled() else GIVEN_UP)
 
 
 def _with_fetch_retries(
@@ -628,9 +675,22 @@ def _with_fetch_retries(
     """:func:`with_fetch_retries` under ``budget``, a lost connection waited out by ``patience``."""
     wait = float(interval)
     tried = 0
+    lost: str | None = None
+    since = budget.now() if budget is not None else 0.0
+
+    def _give_back() -> None:
+        nonlocal since
+        if budget is not None and patience is not None:
+            now = budget.now()
+            budget.give_back(patience.gives_back(now - since))
+            since = now
+
     while True:
         tried += 1
-        lost: str | None = None
+        if lost is not None:
+            _give_back()
+        lost = None
+        since = budget.now() if budget is not None else 0.0
         stop = budget.stop_cause(retry=tried > 1) if budget is not None else ""
         if stop:
             logger.warning("%s: %s not fetched (%s).", what, artefact, stop)
@@ -671,7 +731,9 @@ def _with_fetch_retries(
                 failure.cause,
             )
             raise ArtefactFetchFailed(artefact, "cancelled")
-        if patience is not None and budget is not None:
+        if patience is not None:
+            if lost is not None:
+                _give_back()
             if lost is None and patience.under_way:
                 # The sandbox answered: what it said has the tries of its own.
                 patience.over(BACK)
@@ -679,10 +741,7 @@ def _with_fetch_retries(
             elif lost is not None and tried >= ARTEFACT_FETCH_ATTEMPTS:
                 pause = patience.pause(lost)
                 if pause is not None:
-                    began = budget.now()
                     sleep(pause)
-                    waited = max(0.0, budget.now() - began)
-                    budget = replace(budget, deadline=budget.deadline + waited)
                     continue
         if not failure.transient or tried >= ARTEFACT_FETCH_ATTEMPTS:
             logger.warning(
@@ -1370,28 +1429,25 @@ class TriageSandboxProvider(SandboxProvider):
         budget = float(
             timeout_seconds if timeout_seconds is not None else self._cfg.timeout_seconds
         )
-        deadline = self._now() + budget
         http = self._get_http()
         url = STATUS_PATH.format(sample_id=url_path_segment(str(task_id)))
         what = f"Triage task {task_id}"
         last_error = ""
-        connection = PollConnection(what)
+        connection = PollConnection(what, self._now() + budget)
         while True:
             # Checked at the top of every iteration, including the rate-limit
             # branch below: a server that keeps answering 429/503 past the
             # deadline must still raise rather than loop forever.
-            if self._now() >= deadline:
+            if self._now() >= connection.deadline:
                 raise poll_deadline_error(what, budget, last_error)
             try:
                 response = http.get(url, headers=headers)
             except POLL_TRANSPORT_ERRORS as exc:
                 last_error = f"{type(exc).__name__}: {exc}"
-                waited = connection.waited_out(exc)
-                if waited is not None:
-                    deadline += waited
+                if connection.waited_out(exc):
                     continue
                 interval = wait_after_poll_failure(
-                    self._sleep, self._now, interval, deadline, what, last_error
+                    self._sleep, self._now, interval, connection.deadline, what, last_error
                 )
                 continue
             connection.answered()
@@ -1413,7 +1469,7 @@ class TriageSandboxProvider(SandboxProvider):
                 # for a positive wait, the same as when it is absent.
                 honoured = parsed is not None and parsed > 0
                 wait_seconds: float = parsed if parsed is not None and honoured else interval
-                remaining = deadline - self._now()
+                remaining = connection.deadline - self._now()
                 clamped = min(wait_seconds, _MAX_INTERVAL_SECONDS, remaining)
                 if clamped > 0:
                     self._sleep(clamped)
@@ -1433,7 +1489,7 @@ class TriageSandboxProvider(SandboxProvider):
             if failure is not None:
                 last_error = failure
                 interval = wait_after_poll_failure(
-                    self._sleep, self._now, interval, deadline, what, last_error
+                    self._sleep, self._now, interval, connection.deadline, what, last_error
                 )
                 continue
             status = str(payload.get("status") or "")

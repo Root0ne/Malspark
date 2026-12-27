@@ -109,9 +109,11 @@ from malspark.llm.context_window import (
 from malspark.llm.generation_rate import GenerationRates, ModelCallDeadline, model_name_of
 from malspark.llm.transient import (
     NOT_REPEATED,
+    TimeLost,
     answer_lost,
     answered_within,
     as_call,
+    connection_patience,
     refused_repeat,
 )
 from malspark.memory.attck_loader import technique_label
@@ -5279,7 +5281,9 @@ class JudgeAgent(BudgetMeter):
                 # connection and the retry, opening a fresh one, always
                 # succeeded. See ``run_on_agent_loop`` for the same fault in
                 # the mediator, and for why one loop owns every LLM call.
-                return await run_on_agent_loop(_ask(turns), wait, label="judge:verdict")
+                return await self._answer_within(
+                    _ask(turns), wait, configured_timeout, label="judge:verdict"
+                )
             except TimeoutError:
                 self.logger.error("JudgeAgent verdict timed out after %s.", limit_text(wait, "s"))
                 timed_out = True
@@ -6065,8 +6069,9 @@ class JudgeAgent(BudgetMeter):
             SystemMessage(content=system),
             HumanMessage(content=head + question_text),
         ]
+        configured_timeout = _seconds_or_none(loop_limits("judge")[0])
         timeout = self._verdict_timeout(
-            _seconds_or_none(loop_limits("judge")[0]),
+            configured_timeout,
             sum(len(str(getattr(message, "content", ""))) for message in messages),
             call="judge:techniques",
         )
@@ -6193,7 +6198,9 @@ class JudgeAgent(BudgetMeter):
 
         try:
             try:
-                answer, parsed = await run_on_agent_loop(_ask(), timeout, label="judge:techniques")
+                answer, parsed = await self._answer_within(
+                    _ask(), timeout, configured_timeout, label="judge:techniques"
+                )
             finally:
                 self._spend_release(question_slot)
         except TimeoutError:
@@ -6959,6 +6966,26 @@ class JudgeAgent(BudgetMeter):
             prompt_tokens=tokens_for_chars(prompt_chars),
         )
         return None if seconds is None else float(seconds)
+
+    async def _answer_within(
+        self, call: Any, wait: float | None, configured: float | None, *, label: str
+    ) -> Any:
+        """``call``'s answer on the shared agent loop within ``wait``, or :class:`TimeoutError`.
+
+        A wait sized here is the time the model needs, so it is longer by what
+        a lost connection took (``round_clock.within``), up to the limit of that
+        wait. One the operator set stays as it is.
+        """
+        patience = connection_patience(self.llm) if configured is None else 0.0
+        if wait is None or patience <= 0:
+            return await run_on_agent_loop(call, wait, label=label)
+        from malspark.reporting.round_clock import RoundClock, within
+
+        async def _timed() -> Any:
+            return await within(call, RoundClock([wait], lost=TimeLost()))
+
+        # The clock inside ends it; this is for an agent loop that stands still.
+        return await run_on_agent_loop(_timed(), wait + patience + 30, label=label)
 
     def _supports_structured_output(self) -> bool:
         """Delegates to the registry — see ``structured_output_supported``.

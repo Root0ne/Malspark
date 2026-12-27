@@ -227,6 +227,9 @@ def unshared_async_client(base_url: str | None, timeout: Any) -> Any | None:
     by langchain's own builder; a version that no longer exposes it falls back
     to a plain client rather than to the shared one. The socket options are the
     ones every provider's connections carry (``core.lost_connection``).
+    ``LANGCHAIN_OPENAI_TCP_KEEPALIVE=0``, langchain's switch back to a transport
+    that reads the proxy of the environment, stays that: the options are then set
+    on the client it builds.
     """
     from malspark.core.lost_connection import hold_connections, socket_options  # noqa: PLC0415
     from malspark.llm.loop_clients import loop_bound_async_client  # noqa: PLC0415
@@ -234,11 +237,14 @@ def unshared_async_client(base_url: str | None, timeout: Any) -> Any | None:
     try:
         from langchain_openai.chat_models._client_utils import (  # noqa: PLC0415
             _build_async_httpx_client,
+            _default_socket_options,
         )
 
-        options = socket_options(base_url)
+        options = socket_options(base_url) if _default_socket_options() else ()
         return loop_bound_async_client(
-            lambda: _build_async_httpx_client(base_url, timeout, options)
+            lambda: hold_connections(
+                _build_async_httpx_client(base_url, timeout, options), base_url
+            )
         )
     except Exception as exc:  # noqa: BLE001 — a private helper is allowed to move
         logger.debug("openai provider: langchain's client builder is unavailable (%s).", exc)

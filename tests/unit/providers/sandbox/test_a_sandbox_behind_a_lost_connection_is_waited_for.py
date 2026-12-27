@@ -251,8 +251,154 @@ def test_the_job_bounds_its_poll_and_its_fetches_alike() -> None:
             seen.append(held.connection())
             return "reported"
 
-    assert app._poll_status(_Provider(), "1", {}, 5.0) == "reported"
+    assert app._poll_status(_Provider(), "1", {}, app._fetch_bounds(5.0)) == "reported"
     assert seen[0] is not None and seen[0].limit == 1800
     app.container.get_token_ledger().connection_wait_s = 0
-    app._poll_status(_Provider(), "1", {}, 5.0)
+    app._poll_status(_Provider(), "1", {}, app._fetch_bounds(5.0))
     assert seen[1] is None
+
+
+# --------------------------------------------------------------------------
+# The whole time the line was down is given back, the failing tries included
+# --------------------------------------------------------------------------
+
+OUTAGES = [pytest.param(minutes * 60, id=f"{minutes} min") for minutes in (5, 10, 20, 27)]
+# What a try costs before it fails: refused at once, a name asked for in vain, a client's own limit.
+COSTS = [pytest.param(cost, id=f"{cost:g} s a try") for cost in (0.1, 20.0, 60.0)]
+BEGAN = 300.0
+
+
+def _down(job: _Job, began: float, seconds: float, cost: float) -> Handler:
+    def _answer(request: httpx.Request) -> httpx.Response:
+        if job.now < began:
+            return httpx.Response(200, json={"status": "running", "data": {"status": "running"}})
+        if job.now >= began + seconds:
+            return _reported(request)
+        job.now += cost
+        return _gone(request)
+
+    return _answer
+
+
+@pytest.mark.parametrize("cost", COSTS)
+@pytest.mark.parametrize("outage", OUTAGES)
+@pytest.mark.parametrize("build", PROVIDERS)
+def test_a_poll_outlasts_an_outage_whatever_a_try_costs(
+    build: Any, outage: float, cost: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = _Job()
+    provider = build(_down(job, BEGAN, outage, cost), job, monkeypatch)
+    with fetch_budget(job.budget(900)):
+        said = provider.wait_for_completion("1", timeout_seconds=900, poll_interval_seconds=5)
+    assert said == "reported"
+    assert [row.get("outcome") for row in job.told] == [None, "back"]
+
+
+@pytest.mark.parametrize("cost", COSTS)
+@pytest.mark.parametrize("outage", OUTAGES)
+def test_a_download_outlasts_an_outage_whatever_a_try_costs(outage: float, cost: float) -> None:
+    job = _Job()
+    job.now = BEGAN
+    refusals = iter([503, 503])
+
+    def _attempt() -> str:
+        if job.now < BEGAN + outage:
+            job.now += cost
+            _gone(_request())
+        if (status := next(refusals, None)) is not None:
+            raise triage.status_failure(httpx.Response(status))
+        return "report"
+
+    with fetch_budget(budget := job.budget(900)):
+        fetched = [
+            with_fetch_retries(
+                _attempt, artefact="report", what="task 1", sleep=job.sleep, interval=2
+            )
+            for _ in range(2)
+        ]
+    assert fetched == ["report"] * 2
+    assert budget.deadline >= 900 + outage, "the next fetch has what the outage took"
+
+
+@pytest.mark.parametrize("build", PROVIDERS)
+def test_no_more_than_the_limit_is_given_back(build: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    job = _Job(limit=300)
+    provider = build(_down(job, 100, 1e9, 60), job, monkeypatch)
+    with fetch_budget(job.budget(600)), pytest.raises(Exception, match="did not complete"):
+        provider.wait_for_completion("1", timeout_seconds=600, poll_interval_seconds=5)
+    assert job.now <= 600 + 300 + 60
+
+
+@pytest.mark.parametrize("build", PROVIDERS)
+def test_a_wait_the_poll_ended_in_is_told_and_the_next_one_too(
+    build: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = _Job()
+
+    def _breaks(request: httpx.Request) -> httpx.Response:
+        if job.now > 100:
+            raise KeyboardInterrupt
+        return _gone(request)
+
+    provider = build(_breaks, job, monkeypatch)
+    with pytest.raises(KeyboardInterrupt), fetch_budget(job.budget(600)):
+        provider.wait_for_completion("1", timeout_seconds=600, poll_interval_seconds=5)
+    assert [row.get("outcome") for row in job.told] == [None, "given up"]
+
+    back = job.now + 200
+    assert _fetch(job, lambda: "report" if job.now >= back else _gone(_request()), 1e9) == "report"
+    assert [row.get("outcome") for row in job.told] == [None, "given up", None, "back"]
+    assert len(job.ledger.snapshot()["connection_waits"]) == 2
+
+
+@pytest.mark.parametrize("minutes", [5, 10, 20, 27])
+def test_what_the_poll_waited_is_the_fetches_too(
+    minutes: int, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An outage in the poll, one in the report's fetch and one in the capture's."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from malspark import app as app_module
+    from malspark.core import lost_connection
+    from malspark.pipeline.nodes import artefact_fetch_reasons
+    from tests.unit.test_sandbox_container import _stub_run, _StubProvider
+
+    sample = tmp_path / "s.exe"
+    sample.write_bytes(b"payload")
+    job = _Job()
+    clock = SimpleNamespace(monotonic=lambda: job.now, sleep=job.sleep)
+    monkeypatch.setattr(app_module, "time", clock)
+    now: Any = lost_connection.ConnectionWait.__init__.__kwdefaults__
+    monkeypatch.setitem(now, "now", clock.monotonic)
+    poll = _rest(_down(job, 100, minutes * 60, 20), job, monkeypatch)
+    lost: dict[str, float] = {}
+
+    def _fetched(what: str, seconds: float, answer: Any) -> Any:
+        back = lost.setdefault(what, job.now + seconds)
+
+        def _attempt() -> Any:
+            if job.now < back:
+                job.now += 20
+                _gone(_request())
+            return answer
+
+        return with_fetch_retries(
+            _attempt, artefact=what, what="task 1", sleep=job.sleep, interval=2
+        )
+
+    provider: Any = _StubProvider(can_fetch_pcap=True)
+    provider.wait_for_completion = lambda _task, **_budget: poll.wait_for_completion(
+        "1", timeout_seconds=300, poll_interval_seconds=5
+    )
+    provider.fetch = lambda task: _fetched("report", minutes * 60, _stub_run(task))
+    provider.fetch_pcap = lambda _task, _dir: _fetched("packet capture", minutes * 60, None)
+
+    app = app_module.MalsparkApp(mock=True)
+    app.container.mock = False
+    app.container._sandbox_provider_cache = provider
+    monkeypatch.setattr(app.container.cancellation, "wait", job.sleep)
+    report = asyncio.run(app._submit_to_sandbox(str(sample)))
+    assert report is not None, "the detonation was lost"
+    assert set(lost) == {"report", "packet capture"}
+    assert artefact_fetch_reasons(app.container) == []
