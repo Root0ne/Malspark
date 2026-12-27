@@ -11,6 +11,7 @@ ones; the pauses are recorded, not slept.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import socket
 import threading
@@ -75,6 +76,7 @@ class _Scripted(BaseChatModel):
     """Raises what its script holds, one per request, then answers; repeats the last for ever."""
 
     model_name: str = "hosted"
+    base_url: str = ""
     script: list[Any] = []
     for_ever: bool = False
     asked: int = 0
@@ -94,9 +96,15 @@ class _Scripted(BaseChatModel):
 Model: Any = with_transient_retries(_Scripted)
 
 
-def _ledger(limit: float = 1800) -> tuple[TokenLedger, list[dict[str, Any]]]:
+def _ledger(
+    limit: float = 1800, *, answered: bool = True
+) -> tuple[TokenLedger, list[dict[str, Any]]]:
+    """A job's ledger; ``answered`` where the models' address answered an earlier call."""
     ledger, told = TokenLedger(), list[dict[str, Any]]()
     ledger.connection_wait_s = limit
+    if answered:
+        attach_retry_recorder(model := Model(), ledger, "triage").invoke("hi")
+        assert model.asked == 1
     ledger.on_wait = lambda row: told.append({**row, "phase": "waiting"})
     ledger.on_wait_over = lambda row: told.append({**row, "phase": "over"})
     return ledger, told
@@ -236,6 +244,16 @@ def test_the_wait_never_outlasts_the_clock_it_is_under(ask: Any, pauses: list[fl
         assert _asked() == 0
 
 
+def test_a_wait_uses_the_clock_it_is_under_and_is_told_once(ask: Any, pauses: list[float]) -> None:
+    ledger, told = _ledger()
+    model = attach_retry_recorder(Model(script=[_gone], for_ever=True), ledger, "static")
+    with answered_by(lambda: time.monotonic() + 100 - sum(pauses)):
+        with pytest.raises(openai.APIConnectionError):
+            ask(model)
+    assert 100 - lost_connection.FIRST_PAUSE_SECONDS <= sum(pauses) < 100
+    assert [row.get("outcome") for row in told] == [None, "given up"]
+
+
 def test_a_call_held_to_a_time_is_told_of_it() -> None:
     async def _ends() -> float | None:
         return transient._clock_ends()
@@ -264,6 +282,88 @@ def test_calls_of_one_agent_that_wait_together_are_told_once() -> None:
     second.over("back", 55, 4)
     assert (told[1]["waited_s"], told[1]["tries"]) == (55, 7)
     assert len(ledger.snapshot()["connection_waits"]) == 1
+
+
+# --------------------------------------------------------------------------
+# Which address is waited for
+# --------------------------------------------------------------------------
+
+
+def _in_vain(ask: Any, ledger: TokenLedger, pauses: list[float], **more: Any) -> int:
+    """The seconds a call of a model whose connection stays gone waits, over its three attempts."""
+    pauses.clear()
+    model = Model(script=[_gone], for_ever=True, **more)
+    with pytest.raises(openai.APIConnectionError):
+        ask(attach_retry_recorder(model, ledger, "static"))
+    assert model.asked == 3 + len(pauses)
+    return round(sum(pauses))
+
+
+def test_an_address_that_never_answered_in_the_job_is_not_waited_for(
+    ask: Any, pauses: list[float]
+) -> None:
+    # It may be a wrong one: every call fails as fast as it did.
+    ledger, told = _ledger(answered=False)
+    assert [_in_vain(ask, ledger, pauses) for _call in range(3)] == [0, 0, 0]
+    assert told == [] and "connection_waits" not in ledger.snapshot()
+
+
+@pytest.mark.parametrize("status", [None, 401, 503])
+def test_an_address_that_answered_one_call_is_waited_for_by_the_next(
+    status: int | None, ask: Any
+) -> None:
+    ledger, told = _ledger(answered=False)
+    first = Model(script=[lambda: _status(status)] if status else [])
+    with contextlib.suppress(openai.APIStatusError):
+        ask(attach_retry_recorder(first, ledger, "static"))
+    # Another agent, asking another model there.
+    other = Model(model_name="other", script=[_gone] * 4)
+    assert ask(attach_retry_recorder(other, ledger, "judge")).content == "here"
+    assert [row.get("outcome") for row in told] == [None, "back"]
+
+
+def test_one_address_says_nothing_of_another(ask: Any, pauses: list[float]) -> None:
+    ledger, _told = _ledger(60, answered=False)
+    first, second = (f"https://{name}.example.com/v1" for name in ("a", "b"))
+    ask(attach_retry_recorder(Model(base_url=first), ledger, "static"))
+    assert _in_vain(ask, ledger, pauses, base_url=second) == 0
+    assert _in_vain(ask, ledger, pauses, base_url=first) == 60
+
+
+def test_a_whole_wait_in_vain_is_the_last_until_the_address_answers(
+    ask: Any, pauses: list[float]
+) -> None:
+    ledger, told = _ledger(60)
+    assert [_in_vain(ask, ledger, pauses) for _call in range(3)] == [60, 0, 0]
+    assert [row.get("outcome") for row in told] == [None, "given up"]
+    assert ask(attach_retry_recorder(Model(script=[_gone] * 2), ledger, "static"))
+    assert _in_vain(ask, ledger, pauses) == 60
+
+
+def test_a_wait_a_call_s_own_clock_ended_is_not_the_last(ask: Any, pauses: list[float]) -> None:
+    ledger, _told = _ledger(600)
+    with answered_by(lambda: time.monotonic() + 30 - sum(pauses)):
+        assert 0 < _in_vain(ask, ledger, pauses) < 30
+    assert _in_vain(ask, ledger, pauses) == 600
+
+
+def test_a_list_waits_where_one_address_answered_and_gives_all_of_them_up(
+    ask: Any, pauses: list[float]
+) -> None:
+    ledger, _told = _ledger(60, answered=False)
+    bases = [f"https://{name}.example.com/v1" for name in ("wrong", "a", "b")]
+
+    def _waited() -> int:
+        pauses.clear()
+        models = [Model(base_url=base, script=[_gone], for_ever=True) for base in bases]
+        with pytest.raises(openai.APIConnectionError):
+            ask(_list(ledger, *models))
+        return round(sum(pauses))
+
+    assert _waited() == 0
+    for base in bases[1:]:
+        ask(attach_retry_recorder(Model(base_url=base), ledger, "static"))
+    assert [_waited(), _waited()] == [60, 0]
 
 
 # --------------------------------------------------------------------------
@@ -484,6 +584,9 @@ def test_a_server_that_refuses_and_comes_back_answers(
     settings.llm.openai.compat = "standard"
     ledger, told = _ledger()
     model = attach_retry_recorder(OpenAIProvider(settings).build_model("m", 0.0), ledger, "static")
+    recorder = transient.recorder_of(model)
+    assert recorder is not None and recorder.address == address.removesuffix("/v1")
+    ledger.note_address(recorder.address, there=True)
     answer = model.invoke("hi") if blocking else asyncio.run(model.ainvoke("hi"))
     assert answer.content == "here"
     assert len(pauses) == 2

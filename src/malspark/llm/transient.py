@@ -37,7 +37,10 @@ connection is back in minutes: a call of a job then goes on asking at growing
 pauses, for ``llm.connection_wait_seconds`` in all, never past the clock it runs
 under and no longer than its job. The job's events say when that begins and how
 it ended. A model list waits as a whole, after every model on it was asked
-(``llm.fallback``).
+(``llm.fallback``). Only an address that answered a call of the job is waited
+for, and not again after a whole wait in vain until it answers
+(``TokenLedger.note_address``): a wrong address fails as fast as it did, and a
+line that is down for good costs a job one wait and not one a call.
 
 A retry repeats one model request and nothing else. No tool runs inside a
 model request, so no tool call and no ledger entry is made twice.
@@ -197,9 +200,9 @@ class TimeLost:
 
     def lost(self, since: float, pause: float | None) -> None:
         """The try made at ``since`` was lost; the next is after ``pause``, ``None`` for none."""
-        now = time.monotonic()
-        self._sum += max(0.0, now - max(since, self._until)) + (pause or 0.0)
-        self._until = now + (pause or 0.0)
+        ends = time.monotonic() + (pause or 0.0)
+        self._sum += max(0.0, ends - max(since, self._until))
+        self._until = max(self._until, ends)
         self._trying_again = pause is not None
 
     def reached(self) -> None:
@@ -297,12 +300,20 @@ def connection_wait(recorder: RetryRecorder | None) -> ConnectionWait | None:
     """The patience a call has with a lost connection, or ``None`` where it has none.
 
     A call no job's ledger follows has none: nobody would be told of the wait.
+    Nor has one to an address that is not waited for (``TokenLedger.note_address``).
     """
     limit = _patience(recorder)
-    if recorder is None or limit <= 0:
+    if recorder is None or limit <= 0 or not recorder.ledger.answers(recorder.address):
         return None
     told = recorder.ledger.told_of_a_wait(agent=recorder.agent, model=recorder.model)
     return ConnectionWait(limit, told=told, ends=_clock_ends)
+
+
+def note_address(recorder: RetryRecorder | None, *, there: bool) -> None:
+    """Keep for the job whether the address of ``recorder``'s model is waited for."""
+    note = getattr(getattr(recorder, "ledger", None), "note_address", None)
+    if recorder is not None and callable(note):
+        note(recorder.address, there=there)
 
 
 def note_loop_clock(seconds: float | None) -> None:
@@ -925,11 +936,13 @@ class RetryRecorder(BaseCallbackHandler):
     ignore_retry = True
     ignore_custom_event = True
 
-    def __init__(self, ledger: Any, agent: str, model: str) -> None:
+    def __init__(self, ledger: Any, agent: str, model: str, address: str = "") -> None:
         super().__init__()
         self.ledger = ledger
         self.agent = agent
         self.model = model
+        # What the model's connections go to, whichever model is asked there.
+        self.address = address or model
         # The agent's own ceiling on the same model (``llm.agent_ceiling``),
         # where it sets one: a billed failed attempt counts toward it too.
         self.ceiling: Any = None
@@ -1152,7 +1165,7 @@ def attach_retry_recorder(llm: Any, ledger: Any, agent: str) -> Any:
     """
     if ledger is None or llm is None:
         return llm
-    from malspark.llm.generation_rate import _fallback_list, model_name_of
+    from malspark.llm.generation_rate import _endpoint_of, _fallback_list, model_name_of
 
     models = _fallback_list(llm)
     if models is not None:
@@ -1163,7 +1176,9 @@ def attach_retry_recorder(llm: Any, ledger: Any, agent: str) -> Any:
         existing = list(getattr(llm, "callbacks", None) or [])
         if any(isinstance(cb, RetryRecorder) for cb in existing):
             return llm
-        recorder = RetryRecorder(ledger, agent, model_name_of(llm))
+        # Models of one class that name no address ask the one its library knows.
+        address = _endpoint_of(llm) or type(llm).__name__
+        recorder = RetryRecorder(ledger, agent, model_name_of(llm), address)
         object.__setattr__(llm, "callbacks", [*existing, recorder])
     except Exception:  # noqa: BLE001 — recording must never break a model
         return llm
@@ -1228,9 +1243,14 @@ class _Attempts:
             return None
         if self.line is None:
             self.line = connection_wait(self._writer())
-        pause = self.line.pause(lost) if self.line is not None else None
-        if pause is None and self.line is not None and self.line.tries:
-            note_waited_out(exc)
+        if self.line is None:
+            return None
+        pause = self.line.pause(lost)
+        if pause is None:
+            if self.line.tries:
+                note_waited_out(exc)
+            if self.line.used_up:
+                note_address(self._writer(), there=False)
         return pause
 
     def _writer(self) -> RetryRecorder | None:
@@ -1533,6 +1553,8 @@ def _failed_once(model: Any, exc: BaseException, prompt: Any) -> None:
     recorder = recorder_of(model)
     if recorder is None:
         return
+    if _status(exc) is not None:
+        note_address(recorder, there=True)
     recorder.charge_failed(exc, prompt)
     asked = _ASKED.get()
     if asked is not None and recorder not in asked:
@@ -1620,10 +1642,12 @@ def with_transient_retries(chat_class: Any) -> Any:
         async def _once() -> Any:
             call = _admitted_again(self, admission, kwargs)
             try:
-                return await base.ainvoke(self, input, config, **call)
+                answer = await base.ainvoke(self, input, config, **call)
             except BaseException as exc:  # a call cancelled from outside was billed too
                 _failed_once(self, exc, input)
                 raise
+            note_address(recorder_of(self), there=True)
+            return answer
 
         if _INSIDE.get():
             return await _once()
@@ -1635,10 +1659,12 @@ def with_transient_retries(chat_class: Any) -> Any:
         def _once() -> Any:
             call = _admitted_again(self, admission, kwargs)
             try:
-                return base.invoke(self, input, config, **call)
+                answer = base.invoke(self, input, config, **call)
             except BaseException as exc:  # an interrupted call was billed too
                 _failed_once(self, exc, input)
                 raise
+            note_address(recorder_of(self), there=True)
+            return answer
 
         if _INSIDE.get():
             return _once()

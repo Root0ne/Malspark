@@ -19,6 +19,10 @@ so nothing is waited out for it. On a private address or a name only a local
 resolver answers (``core.host_locality``), a refused connection or a name that
 does not resolve is a server that is not running, which waiting does not start;
 a missing route or a connection not made in time is waited out as elsewhere.
+
+**An address that may be wrong.** Whether a call of a job waits at all is for its
+ledger to say (``TokenLedger.note_address``): for an address something answered
+from in the job, and not again after a whole wait in vain until it answers.
 """
 
 from __future__ import annotations
@@ -27,6 +31,7 @@ import asyncio
 import contextlib
 import errno
 import ipaddress
+import math
 import random
 import socket
 import ssl
@@ -357,6 +362,8 @@ class ConnectionWait:
         self._short: tuple[int, float, int, str, str] = (0, 0.0, 0, "", "")
         self._reason = ""
         self.tries = 0
+        # Whether the whole limit is over, and not only the clock the call runs under.
+        self.used_up = False
 
     @property
     def under_way(self) -> bool:
@@ -383,7 +390,12 @@ class ConnectionWait:
         left = self.limit - self._spent - self._seconds()
         pause = min(self._next * (1.0 + PAUSE_JITTER * random.random()), left)  # noqa: S311 — spacing
         ends = self._ends()
-        if pause <= 0 or (ends is not None and pause >= ends - self._now()):
+        room = math.inf if ends is None else ends - self._now()
+        if pause >= room > FIRST_PAUSE_SECONDS:
+            # The clock ends inside the next pause: a try is still made before it does.
+            pause = room / 2
+        self.used_up = pause <= 0
+        if self.used_up or pause >= room:
             self.over(GIVEN_UP)
             return None
         if self._began is None:
@@ -393,7 +405,7 @@ class ConnectionWait:
         long = max(TOLD_WHEN_LONGER_SECONDS, TOLD_WHEN_LONGER_SHARE * self.limit)
         if not self._said and (self._waits <= TOLD_ONE_BY_ONE or self._seconds() + pause >= long):
             self._said = True
-            most = left if ends is None else min(left, ends - self._now())
+            most = min(left, room)
             self._tell("began", reason, most)
             logger.warning(
                 "the connection is gone (%s); waiting up to %.0f s for it to come back.",

@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import time
 from collections.abc import Callable, Coroutine, Iterator
 from types import SimpleNamespace
 from typing import Any
@@ -24,13 +25,17 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 
-from malspark.agents import judge_agent
+from malspark.agents import base_agent, judge_agent
 from malspark.agents.judge_agent import VERDICT_TIMEOUT_CODE, JudgeAgent
 from malspark.core import lost_connection
 from malspark.core.token_ledger import TokenLedger
 from malspark.llm import fallback, transient
 from malspark.llm.fallback import FallbackChatModel, restart_models, turn_model
-from malspark.llm.transient import attach_retry_recorder, with_transient_retries
+from malspark.llm.transient import (
+    TimeLost,
+    attach_retry_recorder,
+    with_transient_retries,
+)
 from malspark.reporting import round_clock as round_clock_module
 from malspark.reporting.composer import ReportComposer, _HostIdentifiersOut
 from tests.unit.agents.test_a_failed_judge_retry_keeps_the_first_bundle import FIRST
@@ -130,6 +135,8 @@ Behind: Any = with_transient_retries(_Behind)
 def _ledger(limit: float = 1800) -> TokenLedger:
     ledger = TokenLedger()
     ledger.connection_wait_s = limit
+    # The models' address answered an earlier call of the job.
+    ledger.note_address(Behind.__name__, there=True)
     return ledger
 
 
@@ -295,6 +302,35 @@ def test_the_first_model_of_a_list_keeps_its_share_of_the_moved_clock(
     )
     assert loop.run_until_complete(ask(listed))
     assert answered[0] == "p0/m0"
+
+
+def test_calls_that_wait_together_move_their_clock_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = [100.0]
+    monkeypatch.setattr(transient, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    lost = TimeLost()
+    lost.most = 1800
+    asked = now[0]
+    for pause in (60.0, 90.0):
+        # Two calls asked together fail a second later and make the same pause.
+        now[0] = asked + 1
+        lost.lost(asked, pause)
+        lost.lost(asked, pause)
+        asked = now[0] + pause
+    lost.reached()
+    assert lost.seconds() == asked - 100.0 == 152.0
+
+
+def test_an_agent_loop_that_stands_still_ends_with_the_verdict_s_time() -> None:
+    judge = JudgeAgent(attach_retry_recorder(Behind(), _ledger(), "judge"))
+    base_agent._get_agent_loop().call_soon_threadsafe(time.sleep, 4)
+
+    async def _asked() -> float:
+        began = time.monotonic()
+        with pytest.raises(TimeoutError):
+            await judge._answer_within(asyncio.sleep(0, "said"), 0.2, None, label="t")
+        return time.monotonic() - began
+
+    assert asyncio.run(_asked()) < 3
 
 
 def test_a_clock_that_can_move_ends_a_silent_call_on_the_shared_loop() -> None:

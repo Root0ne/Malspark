@@ -245,7 +245,10 @@ the `openai` adapter the `LANGCHAIN_OPENAI_TCP_*` times do not apply;
 *Waiting it out.* After the usual attempts a call of a job goes on asking, at
 pauses that grow from five seconds to a minute, until the connection is back or
 `core.llm.connection_wait_seconds` (1800; 0 for not at all) are over; then it
-fails as it did. The wait never outlasts the clock of the loop or the call it is
+fails as it did. An address that has not answered in the job, by any HTTP status,
+may be a wrong one: it has the usual attempts alone. So has one after a whole wait
+in vain, until it answers again: a job waits that long once and not at every call.
+The wait never outlasts the clock of the loop or the call it is
 in, and a cancel or the job's own limit ends it at once. A clock the platform
 sized by the time the model needs is moved by what the lost connection took, the
 tries that failed included, up to the same number of seconds: each report
@@ -269,7 +272,8 @@ none did, the list waits and then asks the models whose connection was gone, in
 its own order: the agent's first model answers again if it is back.
 
 A sandbox's status poll, report and downloads wait the same way, told under
-`sandbox`, and so does the look-up of a sample whose submission was not answered.
+`sandbox`, and so does the look-up of a sample whose submission was not answered,
+where that submission or an earlier call of the job reached the sandbox.
 The time the connection was gone, the tries that failed included, is not taken off
 the sandbox's own: the deadline moves by it, for the poll and for the fetches
 after it, by the limit of the wait at most for each.

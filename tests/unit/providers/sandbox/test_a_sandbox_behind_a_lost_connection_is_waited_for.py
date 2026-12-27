@@ -8,8 +8,10 @@ The time the connection was gone is not taken off the sandbox's own.
 
 from __future__ import annotations
 
+import math
 import socket
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -45,6 +47,8 @@ class _Job:
         self.told: list[dict[str, Any]] = []
         self.ledger.on_wait = self.told.append
         self.ledger.on_wait_over = self.told.append
+        # Whether the sandbox was said to be there, each change of it.
+        self.there: list[bool] = []
 
     def sleep(self, seconds: float) -> None:
         self.slept.append(seconds)
@@ -64,7 +68,12 @@ class _Job:
                 told=self.ledger.told_of_a_wait(agent=SANDBOX_WAITER),
                 now=lambda: self.now,
             ),
+            note_there=self._note_there,
         )
+
+    def _note_there(self, there: bool) -> None:
+        if not self.there or self.there[-1] is not there:
+            self.there.append(there)
 
 
 def _triage(handler: Handler, job: _Job, monkeypatch: pytest.MonkeyPatch) -> Any:
@@ -245,17 +254,115 @@ def test_the_job_bounds_its_poll_and_its_fetches_alike() -> None:
     seen: list[ConnectionWait | None] = []
 
     class _Provider:
+        def submit(self, _path: str) -> str:
+            return "1"
+
         def wait_for_completion(self, _task: str, **_budget: Any) -> str:
             held = triage._FETCH_BUDGET.get()
             assert held is not None
             seen.append(held.connection())
             return "reported"
 
+    assert app._submit_sample(_Provider(), "sample.bin", None) == "1"
     assert app._poll_status(_Provider(), "1", {}, app._fetch_bounds(5.0)) == "reported"
     assert seen[0] is not None and seen[0].limit == 1800
     app.container.get_token_ledger().connection_wait_s = 0
     app._poll_status(_Provider(), "1", {}, app._fetch_bounds(5.0))
     assert seen[1] is None
+
+
+# --------------------------------------------------------------------------
+# Which sandbox is waited for: one that was reached in the job
+# --------------------------------------------------------------------------
+
+
+class _Line:
+    """A sandbox behind a line that is up or down, asked by a job for submissions."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        from malspark.app import MalsparkApp
+
+        self.app = MalsparkApp(Settings())
+        self.ledger = self.app.container.get_token_ledger()
+        self.slept: list[float] = []
+        self.back_after = math.inf
+        self.breaks_a_post = False
+        monkeypatch.setattr(self.app.container.cancellation, "wait", self.slept.append)
+        self.provider = _triage(self._answer, _Job(), monkeypatch)
+        self.path = tmp_path / "sample.bin"
+        self.path.write_bytes(b"MZ")
+        self.up = True
+
+    def _answer(self, request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and self.breaks_a_post:
+            self.breaks_a_post = False
+            raise httpx.WriteError("broken", request=request) from ConnectionResetError()
+        if not self.up and sum(self.slept) < self.back_after:
+            return _gone(request)
+        return httpx.Response(200, json={"id": "s1", "data": []})
+
+    def waits(self) -> list[dict[str, Any]]:
+        return list(self.ledger.snapshot().get("connection_waits", []))
+
+    def submit(self) -> tuple[bool, float]:
+        """Whether the sample was taken, and how long the job slept for it."""
+        self.slept.clear()
+        try:
+            return self.app._submit_sample(self.provider, str(self.path), None) == "s1", sum(
+                self.slept
+            )
+        except ProviderError:
+            return False, sum(self.slept)
+
+
+def test_a_sandbox_never_reached_has_the_usual_tries_alone(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    line = _Line(monkeypatch, tmp_path)
+    line.up = False
+    taken, slept = line.submit()
+    assert not taken and slept < 60
+    assert line.waits() == []
+
+
+def test_one_a_post_was_sent_to_is_waited_for(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    line = _Line(monkeypatch, tmp_path)
+    line.up, line.breaks_a_post, line.back_after = False, True, 600
+    taken, slept = line.submit()
+    assert taken and 600 <= slept < 700
+    assert [row["outcome"] for row in line.waits()] == ["back"]
+
+
+def test_one_that_answered_is_waited_for_and_not_again_after_a_whole_wait_in_vain(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    line = _Line(monkeypatch, tmp_path)
+    assert line.submit() == (True, 0)
+    line.up = False
+    for _down in range(2):
+        taken, slept = line.submit()
+        assert not taken and slept >= 1800
+        taken, slept = line.submit()
+        assert not taken and slept < 60
+        line.up = True
+        assert line.submit() == (True, 0)
+        line.up = False
+    assert [row["outcome"] for row in line.waits()] == ["given up"] * 2
+
+
+@pytest.mark.parametrize("build", PROVIDERS)
+def test_a_poll_answered_after_a_whole_wait_in_vain_is_waited_for_again(
+    build: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = _Job(limit=300)
+    provider = build(_down(job, 100, 500, 1), job, monkeypatch)
+    with fetch_budget(job.budget(900)):
+        said = provider.wait_for_completion("1", timeout_seconds=900, poll_interval_seconds=5)
+    assert said == "reported"
+    assert [row.get("outcome") for row in job.told] == [None, "given up"]
+    assert job.there == [True, False, True]
 
 
 # --------------------------------------------------------------------------

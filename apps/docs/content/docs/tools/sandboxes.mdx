@@ -28,7 +28,7 @@ the documented answer that a task has no report (HTTP 404) leaves the task
 out. A connection that is gone is waited out, up to
 `core.llm.connection_wait_seconds`, for the task's status, its report and its
 downloads, and for Triage's look-up of the sample after a submission that was not
-answered. The time it was gone is not taken off the sandbox's: what the poll
+answered, once the job has reached the sandbox. The time it was gone is not taken off the sandbox's: what the poll
 waited is there for the report and the downloads too. A task report still not
 answered, larger than is read, or no usable JSON
 is a degradation of the run that names the task, and the parts only that

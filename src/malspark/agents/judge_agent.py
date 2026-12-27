@@ -111,6 +111,7 @@ from malspark.llm.transient import (
     NOT_REPEATED,
     TimeLost,
     answer_lost,
+    answered_by,
     answered_within,
     as_call,
     connection_patience,
@@ -6981,11 +6982,15 @@ class JudgeAgent(BudgetMeter):
             return await run_on_agent_loop(call, wait, label=label)
         from malspark.reporting.round_clock import RoundClock, within
 
-        async def _timed() -> Any:
-            return await within(call, RoundClock([wait], lost=TimeLost()))
+        clock = RoundClock([wait], lost=TimeLost())
 
-        # The clock inside ends it; this is for an agent loop that stands still.
-        return await run_on_agent_loop(_timed(), wait + patience + 30, label=label)
+        async def _told() -> Any:
+            # Said on the agent loop too, whose tasks need not have this one's context.
+            with answered_by(clock.ends, clock.lost):
+                return await call
+
+        # Waited for here, so the clock ends a call on an agent loop that stands still.
+        return await within(run_on_agent_loop(_told(), None, label=label), clock)
 
     def _supports_structured_output(self) -> bool:
         """Delegates to the registry — see ``structured_output_supported``.

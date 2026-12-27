@@ -457,6 +457,8 @@ class TokenLedger:
         # How long one call of the job waits for a lost connection to come back
         # (``llm.connection_wait_seconds``); 0, the default, is not at all.
         self.connection_wait_s: float = 0.0
+        # The addresses such a wait is made for (``note_address``).
+        self._answering: set[str] = set()
         # Per agent, the wait its calls are in now, and one row per wait that ended.
         self._waits_under_way: dict[str, dict[str, Any]] = {}
         self._connection_waits: list[dict[str, Any]] = []
@@ -620,6 +622,26 @@ class TokenLedger:
     def told_of_a_wait(self, *, agent: str, model: str = "") -> _ToldOfAWait:
         """Who one call's wait for a lost connection is told to (``core.lost_connection``)."""
         return _ToldOfAWait(self, str(agent), str(model))
+
+    def note_address(self, address: str, *, there: bool) -> None:
+        """Keep whether a lost connection to ``address`` is waited out.
+
+        A model's address, or :data:`SANDBOX_WAITER` for the job's sandbox. It is
+        once something there answered a call of the job (``there``): before that
+        the address may be a wrong one. It is not after a whole wait in vain,
+        until something answers there again: a job's calls would otherwise wait
+        that long one after another.
+        """
+        with self._lock:
+            if there:
+                self._answering.add(address)
+            else:
+                self._answering.discard(address)
+
+    def answers(self, address: str) -> bool:
+        """Whether a lost connection to ``address`` is waited out (:meth:`note_address`)."""
+        with self._lock:
+            return address in self._answering
 
     def _connection_lost(self, agent: str, model: str, reason: str, limit: float) -> None:
         """A call of ``agent`` waits; told once while several of its calls wait together."""

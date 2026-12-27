@@ -55,6 +55,7 @@ from malspark.llm.transient import (
     MODEL_LIST_TAG,
     connection_wait,
     list_waits,
+    note_address,
     note_reached,
     note_time_lost,
     note_waited_out,
@@ -895,11 +896,18 @@ class _Asking:
         """The pause before the models whose connection was gone are asked again, or ``None``."""
         if not self._gone:
             return None
-        first = min(self._gone)
+        gone = [recorder_of(self._list.models[index]) for index in sorted(self._gone)]
         if self._line is None:
-            self._line = connection_wait(recorder_of(self._list.models[first]))
-        pause = self._line.pause(self._gone[first][0]) if self._line is not None else None
+            # One address that is waited for is enough: all are asked again.
+            waits = map(connection_wait, gone)
+            self._line = next((wait for wait in waits if wait is not None), None)
+        if self._line is None:
+            return None
+        pause = self._line.pause(self._gone[min(self._gone)][0])
         if pause is None:
+            if self._line.used_up:
+                for recorder in gone:
+                    note_address(recorder, there=False)
             return None
         self._behind_round = {index: exc for index, (_lost, exc) in self._gone.items()}
         order, self._gone = sorted(self._gone), {}

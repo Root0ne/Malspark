@@ -332,7 +332,8 @@ class PollConnection:
             return False
         self._failed += 1
         self._give_back()
-        pause = self._wait.pause(lost) if self._failed >= ARTEFACT_FETCH_ATTEMPTS else None
+        tried = self._failed >= ARTEFACT_FETCH_ATTEMPTS
+        pause = self._budget.pause(self._wait, lost) if tried else None
         if pause is None:
             return False
         self._budget.sleep(pause)
@@ -349,6 +350,7 @@ class PollConnection:
         self._failed = 0
         if self._budget is not None:
             self._since = self._budget.now()
+            self._budget.note_there(True)
         if self._wait is not None:
             self._wait.over(BACK)
 
@@ -390,6 +392,9 @@ class FetchBudget:
     # The patience with a connection that is gone (``core.lost_connection``), a
     # new one per call, or ``None`` for none.
     connection: Callable[[], ConnectionWait | None] = lambda: None
+    # Told whether the sandbox is there: one that was reached is, one a whole
+    # wait was in vain for is not (``TokenLedger.note_address``).
+    note_there: Callable[[bool], None] = lambda _there: None
     _waits: list[ConnectionWait] = field(default_factory=list, init=False, repr=False)
 
     def give_back(self, seconds: float) -> None:
@@ -402,6 +407,13 @@ class FetchBudget:
         if wait is not None:
             self._waits.append(wait)
         return wait
+
+    def pause(self, wait: ConnectionWait, lost: str) -> float | None:
+        """``wait``'s next pause; ``None`` once it was in vain, which is noted."""
+        pause = wait.pause(lost)
+        if wait.used_up:
+            self.note_there(False)
+        return pause
 
     def close(self) -> None:
         """End every wait still under way, however the call it was made in ended, and tell it."""
@@ -707,6 +719,8 @@ def _with_fetch_retries(
                 failure = ArtefactAttemptFailed("before the try", transient=False)
             else:
                 answer = attempt()
+                if budget is not None:
+                    budget.note_there(True)
                 if patience is not None:
                     patience.over(BACK)
                 return answer
@@ -731,7 +745,7 @@ def _with_fetch_retries(
                 failure.cause,
             )
             raise ArtefactFetchFailed(artefact, "cancelled")
-        if patience is not None:
+        if patience is not None and budget is not None:
             if lost is not None:
                 _give_back()
             if lost is None and patience.under_way:
@@ -739,7 +753,7 @@ def _with_fetch_retries(
                 patience.over(BACK)
                 tried = 1
             elif lost is not None and tried >= ARTEFACT_FETCH_ATTEMPTS:
-                pause = patience.pause(lost)
+                pause = budget.pause(patience, lost)
                 if pause is not None:
                     sleep(pause)
                     continue
@@ -1381,6 +1395,10 @@ class TriageSandboxProvider(SandboxProvider):
         and posting it again could detonate it twice.
         """
         logger.warning("Triage: submit was not answered (%s); reconciling.", lost.what)
+        budget = _FETCH_BUDGET.get()
+        if lost.sent and budget is not None:
+            # A connection was made, so the address is no wrong one.
+            budget.note_there(True)
         self._wait_after(lost)
         try:
             existing = self._find_owned_sample_since(sha256, headers, posted_at)
