@@ -133,11 +133,11 @@ MIT licence it came with.
 #### Reports
 
 - **One publish decision** holds for the report, `/iocs`, STIX, MISP and the
-  drafted rules. A value read only from the file's strings is not published, unless
-  it is a valid Tor address or a host value the analysis states (*Host indicators*,
-  above). The name of a host every system contacts waits for the judge, and so does
-  a URL on it unless a record ties the request to the sample's processes. A Benign
-  verdict publishes only the sample's own digests.
+  drafted rules. A value read only from the file's strings needs an independent
+  second source, unless it is a valid Tor address or a host value the analysis
+  states (*Host indicators*, above). The name of a host every system contacts waits
+  for the judge, and so does a URL on it unless a record ties the request to the
+  sample's processes. A Benign verdict publishes only the sample's own digests.
 - **The judge is asked about what a record only mentions.** Where the judge names a
   file, digest, registry key, mutex or mailbox that the run's records mention but do
   not confirm, it is asked once with that fact, and the value is published when the
