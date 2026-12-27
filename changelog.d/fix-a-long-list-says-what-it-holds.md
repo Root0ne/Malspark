@@ -10,3 +10,7 @@
   behind the last item read as the next list's.
 - **The report names what it counts from the sandbox.** The sentence on what was held from the sandbox
   counts domains, IP addresses and URLs by their kind instead of calling them network rows.
+- **The triage pack says what each process was started with.** The sandbox's processes line gives each
+  image its count and its first command lines, the sample's own tree first, instead of every process's
+  name; the report's writers also read which entries hold searches of the processes. In a run with
+  thousands of processes the pack is much shorter.

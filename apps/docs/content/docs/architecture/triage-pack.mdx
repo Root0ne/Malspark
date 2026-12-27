@@ -899,6 +899,17 @@ agent was shown the pack, the pack's ids are citable by every agent:
 empty when a pack is present — only a run with nothing citable at all (the
 measurement baseline) is exempt.
 
+The sandbox's processes line lists each image with how many processes ran it
+and its first six different command lines, each cut at 300 characters with a
+mark, the sample's own process tree first and said to be so. The first line of
+each kind of command (`command_kinds`, as the process view counts them) comes
+before a second line of any, so a command repeated over many names hides no
+other; where more stand in the entry, the image's head says how many of how many
+are shown and names the entry. Where the sandbox recorded no command line, the
+line is the images' names. In the copy the report's writers read, who open no
+entry themselves, the line ends with the entries in which the analysts searched
+those processes, what each asked for and how many rows it found.
+
 The reputation line states the labels the answer carries. VirusTotal's own
 MCP server answers with `detections`, one result label per engine that
 detected the file, and no popular threat classification; the line counts those

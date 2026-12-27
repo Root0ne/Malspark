@@ -198,6 +198,7 @@ from malspark.pipeline.sandbox_status import (
     sandbox_status,
 )
 from malspark.providers import sandbox_tools
+from malspark.providers.command_kinds import command_kinds
 from malspark.schemas.answer_completeness import cut_note
 from malspark.schemas.evidence import (
     ENTRY_ID_AFTER_ESCAPE_RE,
@@ -4373,6 +4374,7 @@ def pack_block(
     later_chars: int | None = None,
     *,
     normalised_by: Sequence[str] | None | _Unstated = UNSTATED,
+    searches: Sequence[LedgerEntry] = (),
 ) -> str:
     """The heading and the rendered pack, or ``""`` when there is no pack.
 
@@ -4381,12 +4383,17 @@ def pack_block(
     reader of its sandbox report: with it, the capture line says what the
     pack's network view says of each conversation's address
     (:func:`_addresses_read`); a pack rendered with no reader stated says
-    nothing of them.
+    nothing of them. ``searches`` are the searches of the sandbox's processes
+    the processes line names (:func:`process_searches`).
     """
     if not entries and not unread_rows_sentence(entries):
         return ""
-    with _addresses_read(entries, normalised_by):
-        return f"{PACK_HEADING}\n{render_pack(entries, max_chars, later_chars)}"
+    token = _PROCESS_SEARCHES.set(searches)
+    try:
+        with _addresses_read(entries, normalised_by):
+            return f"{PACK_HEADING}\n{render_pack(entries, max_chars, later_chars)}"
+    finally:
+        _PROCESS_SEARCHES.reset(token)
 
 
 # What the pack's network view says of each address, while a pack rendered
@@ -5256,8 +5263,104 @@ def _where_given(
     return line
 
 
+# How many different command lines the processes line shows of one image, and
+# how much of each.
+COMMAND_LINES_SHOWN = 6
+COMMAND_LINE_CHARS = 300
+
+# The searches of the sandbox's processes a pack written for the report's
+# writers names (:func:`process_searches`), who open no entry themselves; none
+# outside. An agent's copy names none: it would change with every search.
+_PROCESS_SEARCHES: ContextVar[Sequence[LedgerEntry]] = ContextVar(
+    "pack_process_searches", default=()
+)
+_SEARCHES_NAMED = 30
+
+
+def process_searches(rows: Any) -> list[LedgerEntry]:
+    """The run's answers of the item reader asked for processes by a text or a process id."""
+    out: list[LedgerEntry] = []
+    for row in rows or []:
+        try:
+            entry = row if isinstance(row, LedgerEntry) else LedgerEntry.model_validate(row)
+        except Exception:  # noqa: BLE001 — :func:`pack_entries` counts and says an unreadable row
+            continue
+        if not entry.ok or kind_of(entry) != "sandbox_items" or not isinstance(entry.args, dict):
+            continue
+        asked = entry.args
+        if str(asked.get("section") or "").strip().lower() == "processes" and (
+            asked.get("contains") or asked.get("pid")
+        ):
+            out.append(entry)
+    return out
+
+
+def _searches_said() -> str:
+    """The searches of the detonation the line is of: each entry, what it asked and found."""
+    from malspark.analysis.detonation_reads import later_detonation_name
+
+    current = _CURRENT.get()
+    of = later_detonation_name(current) if current is not None else ""
+    said = []
+    for entry in _PROCESS_SEARCHES.get():
+        if later_detonation_name(entry) != of:
+            continue
+        asked = entry.args or {}
+        what = (
+            _quoted(_cut(str(asked["contains"]), 80))
+            if asked.get("contains")
+            else f"process id {_sample_text(asked.get('pid'), 20)}"
+        )
+        found = entry.structured.get("matched") if isinstance(entry.structured, dict) else None
+        rows = f", {_n(found)} row{'' if found == 1 else 's'}" if isinstance(found, int) else ""
+        said.append(f"[{entry.id}] ({what}{rows})")
+    if not said:
+        return ""
+    return f"; searches of these processes stand in {_names(said, _SEARCHES_NAMED, 'entries')}"
+
+
+def _command_line(line: str) -> str:
+    """A process's command line, quoted, at most :data:`COMMAND_LINE_CHARS` of it."""
+    detail = _detail().text_head
+    width = COMMAND_LINE_CHARS if detail is None else min(detail, COMMAND_LINE_CHARS)
+    return f'"{_sample_text(line, width, quoted=True)}"'
+
+
+def _image_commands(image: str, rows: list[dict[str, Any]], entry: str) -> str:
+    """One image: how many processes ran it and its first different command lines.
+
+    The first line of each kind (``command_kinds``) comes before a second line
+    of any, so a command repeated over many names hides no other. Where more
+    stand in the entry, the head says how many of how many are shown.
+    """
+    lines = [str(row.get("command_line") or "").strip() for row in rows]
+    first = {line: at for at, line in reversed(list(enumerate(lines))) if line}
+    distinct = sorted(first, key=first.__getitem__)
+    kinds = [kind.example for kind in command_kinds((first[line], line) for line in distinct)]
+    head = _detail().list_head
+    most = COMMAND_LINES_SHOWN if head is None else min(head, COMMAND_LINES_SHOWN)
+    picked = list(dict.fromkeys([*kinds, *distinct]))[:most]
+    text = f"{image} ×{_n(len(rows))}"
+    if not distinct:
+        return text
+    if len(picked) < len(distinct):
+        where = f" in {entry}" if entry else ""
+        text += (
+            f" ({len(picked)} of {_n(len(distinct))} distinct command lines, "
+            f"{_n(len(distinct) - len(picked))} more{where})"
+        )
+    shown = sorted(picked, key=first.__getitem__)
+    return f"{text}: {', '.join(_command_line(line) for line in shown)}" if shown else text
+
+
 def _sandbox_processes(data: dict[str, Any]) -> str:
+    """The processes: each image with its count and command lines, the sample's tree first.
+
+    The names alone where the sandbox recorded no command line.
+    """
     rows = [r for r in (data.get("processes") or []) if isinstance(r, dict)]
+    if any(str(r.get("command_line") or "").strip() for r in rows):
+        return _processes_by_image(data, rows)
     # A process's image name is the sample's to choose; the words beside a
     # row the view marks as where the sandbox started the submitted file from
     # are the platform's (``sandbox_report.staged_words``).
@@ -5268,6 +5371,42 @@ def _sandbox_processes(data: dict[str, Any]) -> str:
     ]
     text = f"{data.get('total', len(rows))} processes"
     return f"{text} ({_names(names)})" if names else text
+
+
+def _processes_by_image(data: dict[str, Any], rows: list[dict[str, Any]]) -> str:
+    groups: dict[bool | None, dict[tuple[str, str], list[dict[str, Any]]]] = {}
+    for row in rows:
+        side = row.get(SAMPLE_TREE_KEY)
+        side = side if isinstance(side, bool) else None
+        image = (str(row.get("name") or ""), staged_words(row))
+        groups.setdefault(side, {}).setdefault(image, []).append(row)
+    current = _CURRENT.get()
+    entry = f"[{current.id}]" if current is not None else ""
+    total = sum(map(len, groups.values()))
+    head = _detail().list_head
+    left = total if head is None else min(head, total)
+    text = f"{_n(data.get('total', len(rows)))} processes"
+    if left < total:
+        text += f", {_part_of(left, total, 'images listed').removesuffix(': ')}"
+    for side, whose in (
+        (True, "in the sample's process tree"),
+        (False, "outside the sample's process tree"),
+        (None, "not placed by the report"),
+    ):
+        images = groups.get(side)
+        if not images or left <= 0:
+            continue
+        said = [
+            _image_commands(
+                _sample(name, path=True) + (f" ({words})" if words else ""), held, entry
+            )
+            for (name, words), held in list(images.items())[:left]
+        ]
+        left -= len(said)
+        # A report that places no process says nothing of the tree.
+        text += f"; {whose}: " if len(groups) > 1 or side is not None else ": "
+        text += " | ".join(said)
+    return text + _searches_said()
 
 
 def _sandbox_network(data: dict[str, Any]) -> str:

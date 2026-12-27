@@ -218,6 +218,7 @@ from malspark.pipeline.triage_pack import (
     failure_reason,
     pack_block,
     pack_entries,
+    process_searches,
     reason_sentence,
     rules_already_recorded,
     run_is_degraded,
@@ -3179,11 +3180,15 @@ def pack_text(
         # with no room for both leaves the line out.
         again = index_read_line(state.get("evidence_ledger") or [], entries)
         room = chars - len(again) - 1
+        # The writer opens no entry: the processes line says which searched them.
+        searches = process_searches(state.get("evidence_ledger") or [])
         if again and (chars <= 0 or room > 0):
-            beside = pack_block(entries, max(room, 0), normalised_by=normalised_by)
+            beside = pack_block(
+                entries, max(room, 0), normalised_by=normalised_by, searches=searches
+            )
             if chars <= 0 or len(beside) <= room:
                 return f"{beside}\n{again}"
-        return pack_block(entries, chars, normalised_by=normalised_by)
+        return pack_block(entries, chars, normalised_by=normalised_by, searches=searches)
     # An earlier run on this sample, after the pack, as hypotheses: the agents
     # check it; the report states only what this run found. The two share the
     # one bound, the earlier run taken off the pack's room with its break (a

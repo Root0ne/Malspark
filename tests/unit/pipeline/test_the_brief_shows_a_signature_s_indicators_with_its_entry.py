@@ -117,7 +117,9 @@ class TestThePackLine:
             )
 
     def test_a_signature_whose_indicators_do_not_fit_is_counted_with_its_entry(self) -> None:
-        line = _signatures_line(pack_block(pack_entries(_rows(_document())), 600))
+        # Room for every line whole and for the count, and for no indicator.
+        bare = pack_block(pack_entries(_rows(_document(), bare=True)), 0).split("\n", 1)[1]
+        line = _signatures_line(pack_block(pack_entries(_rows(_document())), len(bare) + 80))
         assert "; the indicators of 5 signatures are held by this entry, not shown here" in line
 
     def test_what_the_entry_left_out_the_line_counts(self) -> None:

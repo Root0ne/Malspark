@@ -341,8 +341,8 @@ class TestALauncherSignatureNotInTheCount:
 
     def test_is_named_as_the_launcher_s(self) -> None:
         line = self._line("launcher")
-        assert f"Runs a script ({LAUNCHER_S_SIGNATURE}): " in line
-        assert "Writes a file (" not in line.split("indicators of", 1)[1]
+        assert f"Runs a script (1 of 1 listed; {LAUNCHER_S_SIGNATURE}): " in line
+        assert "Writes a file (1 of 1 listed): " in line.split("indicators of", 1)[1]
 
     def test_any_other_is_not(self) -> None:
         assert LAUNCHER_S_SIGNATURE not in self._line("sample")
