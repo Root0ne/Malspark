@@ -93,7 +93,13 @@ def _isrs(*claims: ClaimEvidence) -> dict[str, AgentISR]:
 
 def _ledger(*ids: str) -> list[LedgerEntry]:
     return [
-        LedgerEntry(id="ev_0004", agent="triage", tool="any_reader", output="POST /gate"),
+        LedgerEntry(
+            id="ev_0004",
+            agent="triage",
+            tool="any_reader",
+            output="POST /gate",
+            structured={"requests": [{"method": "POST", "uri": "/gate", "host": "a.example"}]},
+        ),
         LedgerEntry(id="ev_0005", agent="triage", tool="any_reader", output="counter=1&os=10"),
         LedgerEntry(
             id="ev_0010",
@@ -144,6 +150,8 @@ def _map(reason: str = DESCRIBES, entries: list[str] | None = None, tid: str = C
                 "id": tid,
                 "decision": "map",
                 "evidence_ids": ["ev_0004", "ev_0005"] if entries is None else entries,
+                "evidence_id": "ev_0004",
+                "row": "POST /gate",
                 "reason": reason,
             }
         ]
@@ -273,6 +281,8 @@ class TestTheAnswer:
                         "id": CHECKED,
                         "decision": "map",
                         "evidence_ids": ["ev_0004"],
+                        "evidence_id": "ev_0004",
+                        "row": "POST /gate",
                         "reason": DESCRIBES,
                     }
                 ]
@@ -441,7 +451,15 @@ class TestPublishing:
         assert cells[CHECKED].not_published == ""
 
     def test_every_published_technique_cites_a_ledger_entry(self) -> None:
-        review, _llm = _ask(_map())
+        # The carried one is asked about too: no claim describes it.
+        kept = {
+            "id": CARRIED,
+            "decision": "keep",
+            "evidence_id": "ev_0004",
+            "row": "POST /gate",
+            "reason": "the beacon posts to its server",
+        }
+        review, _llm = _ask(json.dumps([*json.loads(_map()), kept]))
         assert review is not None
         # A map with no entry, written straight onto a review, is not published either.
         bare = review.model_copy(

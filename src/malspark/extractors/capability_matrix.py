@@ -50,6 +50,7 @@ from malspark.analysis.corroboration import corroboration_row
 from malspark.analysis.evidence_roots import RootCount, layers_and_roots, run_roots
 from malspark.analysis.technique_ids import says_no_technique, written_technique_id
 from malspark.core.logger import logger
+from malspark.extractors.act_rows import NO_ROW_CODE, ActRows, OfferedEntry, ReadCode
 from malspark.reporting.models import CapabilityCell, TTPMapping
 from malspark.schemas.evidence import ENTRY_ID_RE, entry_ids_in
 from malspark.schemas.isr_models import (
@@ -57,6 +58,7 @@ from malspark.schemas.isr_models import (
     CAPABILITY_NOTE_JOINER,
     JUDGE_ONLY_TECHNIQUE_MARKER,
     JUDGE_UNCONFIRMED_TECHNIQUE_MARKER,
+    NO_ANSWER_AND_NO_ROW_REASON,
     beside_note,
     carried_marker,
     failed_calls_marker,
@@ -64,6 +66,8 @@ from malspark.schemas.isr_models import (
     judge_dropped_reason,
     judge_kept_note,
     judge_not_answered_reason,
+    judge_row_note,
+    judge_without_a_row_reason,
     retry_added_marker,
     with_beside_note,
 )
@@ -273,10 +277,16 @@ def build_capability_matrix(
         # (``techniques_for_the_judge``): one it dropped is not published and
         # says so in the judge's words, one it kept is published — a finding's
         # technique included, since the judge is the check that asked about
-        # it — and one it gave no answer for is what it would have been
-        # without the question, marked as not confirmed.
+        # it — on the row its answer names, and one it left out of an answer to
+        # a question that asked for that row is not published. One it gave no
+        # answer for at all is what it would have been without the question,
+        # marked as not confirmed, unless nothing cited for it can show an act.
         asked = review is not None and tid in review.asked
         decided = review.decision_for(tid) if review is not None and asked else None
+        kept = decided is not None and decided.decision == "keep" and not decided.declined_by_check
+        left_out = (
+            review is not None and review.rows_asked and not review.unanswered and decided is None
+        )
         # The check's finding the question carried, when it was asked with one.
         undescribed = (
             (review.undescribed.get(tid, "") if review is not None else "") if asked else ""
@@ -293,10 +303,16 @@ def build_capability_matrix(
             asked_after = " and ".join(fact for fact in (undescribed, foreign) if fact)
             if asked_after:
                 not_published = f"{not_published}, asked after {asked_after}"
-        elif foreign and decided is None:
+        elif decided is not None and decided.declined_by_check == NO_ROW_CODE:
+            not_published = judge_without_a_row_reason(
+                "keep" if decided.decision == "keep" else "map", decided.check_finding
+            )
+        elif (foreign and decided is None) or (asked and left_out):
             not_published = judge_not_answered_reason(foreign)
-        elif not info.get("claimed") and not (decided is not None and decided.decision == "keep"):
+        elif not info.get("claimed") and not kept:
             not_published = FINDING_ONLY_REASON
+        elif review is not None and tid in review.without_a_row:
+            not_published = NO_ANSWER_AND_NO_ROW_REASON
         else:
             not_published = ""
         notes: list[str] = []
@@ -357,8 +373,17 @@ def build_capability_matrix(
             notes.append(undescribed)
         if foreign and not not_published:
             notes.append(foreign)
+        row_note = (
+            judge_row_note(decided.evidence_id, not decided.check_finding)
+            if decided is not None and decided.evidence_id and not decided.declined_by_check
+            else ""
+        )
+        if row_note and decided is not None and decided.decision == "map":
+            notes.append(row_note)
         if decided is not None and decided.decision == "keep":
             notes.append(judge_kept_note(decided.reason))
+            if row_note:
+                notes.append(row_note)
         elif asked and decided is None and not not_published:
             notes.append(JUDGE_UNCONFIRMED_TECHNIQUE_MARKER)
         if benign:
@@ -965,6 +990,25 @@ def _collect_techniques(
         row["layers"].append(_JUDGE_SOURCE)
         if decision.reason.strip():
             row["evidence"].append(decision.reason.strip())
+    # 5. What the row check decided. A kept technique rests on the entry the
+    # judge named a row of too; one the judge mapped on no row that can show the
+    # act stands in the matrix with why it is not published, and is claimed by
+    # nobody.
+    review = technique_review(stix_output)
+    for kept in review.decisions if review is not None else []:
+        tid = kept.technique_id.strip().upper()
+        if tid in techniques and kept.decision == "keep" and kept.evidence_id:
+            if not kept.declined_by_check:
+                techniques[tid]["kept_entry"] = kept.evidence_id.lower()
+    for refused in review.checked_decisions if review is not None else []:
+        tid = refused.technique_id.strip().upper()
+        if refused.declined_by_check != NO_ROW_CODE or tid in techniques:
+            continue
+        row = _row(tid)
+        row["layers"].append(_JUDGE_SOURCE)
+        row["mapped_entries"] = [str(i).lower() for i in refused.evidence_ids]
+        if refused.reason.strip():
+            row["evidence"].append(refused.reason.strip())
     for row in techniques.values():
         row["evidence"].extend(dict.fromkeys(row.pop("earlier", ())))
 
@@ -986,15 +1030,16 @@ def _technique_evidence(
 
     The statements that name the technique are the analysts' claims and
     findings, a map the judge made, and an asserting tool's own entry; their
-    entries are its sources (``held``), the map's entries and those the
-    statements cite, each once. With a ledger, only the entries the run issued
-    (``entry_order``, which leaves out an entry that only looked the catalogue
-    up), in ledger order; without one, the ids as the statements cite them, in
-    that order.
+    entries are its sources (``held``), the map's entries, the one a keep names
+    a row of and those the statements cite, each once. With a ledger, only the
+    entries the run issued (``entry_order``, which leaves out an entry that only
+    looked the catalogue up), in ledger order; without one, the ids as the
+    statements cite them, in that order.
     """
     wanted = [
         *held,
         *(info.get("mapped_entries") or ()),
+        str(info.get("kept_entry") or ""),
         *(eid for _text, ids in info.get("cited") or () for eid in ids),
     ]
     ids = list(
@@ -1248,7 +1293,10 @@ class TechniqueQuestion:
     the entries each of those agents' final claims cite. ``foreign`` is the
     fact that only processes outside the sample's tree stand behind the
     technique (``extractors.foreign_techniques``), whatever the kind, and
-    ``""`` otherwise.
+    ``""`` otherwise. ``offered`` is the code read on the routines its claims
+    and cited entries name that none of them cites
+    (``extractors.act_rows.ReadCode``), when the question was built with the
+    ledger.
     """
 
     technique_id: str
@@ -1259,6 +1307,7 @@ class TechniqueQuestion:
     checked: list[tuple[str, str, str]] = field(default_factory=list)
     claim_entries: dict[str, list[str]] = field(default_factory=dict)
     foreign: str = ""
+    offered: list[OfferedEntry] = field(default_factory=list)
 
 
 def technique_review(stix_output: dict[str, Any] | None) -> TechniqueReview | None:
@@ -1573,7 +1622,46 @@ def judge_questions(
             question.roots = layers_and_roots(layers, counted.roots, counted.not_read)
             if processes is not None:
                 question.roots = processes.roots_said(question.roots, counted.roots)
+        _offer_read_code(asked, isr_reports, ledger, statements, by_id)
     return asked, not_asked
+
+
+def _offer_read_code(
+    questions: Sequence[TechniqueQuestion],
+    isr_reports: dict[str, Any] | None,
+    ledger: Sequence[Any],
+    statements: Mapping[str, tuple[Any, list[tuple[str, list[str]]]]],
+    by_id: Mapping[str, str],
+) -> None:
+    """Give each question the code read on its routines that nothing cites for it.
+
+    A technique an analyst claims is offered that analyst's own reads; one only
+    a finding or a tool names is offered any analyst's. Never raises: an offer
+    not read is none.
+    """
+    try:
+        read = ReadCode(ledger)
+        claiming: dict[str, set[str]] = {}
+        for agent_name, isr in (isr_reports or {}).items():
+            agent = str(getattr(isr, "agent_id", "") or agent_name)
+            for claim in getattr(isr, "claims", None) or []:
+                tid = str(getattr(claim, "technique_id", "") or "").strip().upper()
+                claiming.setdefault(tid, set()).add(agent)
+        for question in questions:
+            tid = question.technique_id
+            _said, cited = statements.get(tid) or statements.get(by_id.get(tid, ""), ([], []))
+            ids = [i for _text, held in cited for i in held]
+            ids += [i for _agent, _text, held in question.mentions for i in held]
+            if question.kind == "checked":
+                ids += [entry_id for _agent, entry_id, _place in question.checked]
+            question.offered = read.offered(
+                [text for text, _held in cited],
+                ids,
+                agents=claiming.get(tid),
+                rules_naming=tid,
+            )
+    except Exception as exc:  # noqa: BLE001 — the question is asked without them
+        logger.warning("capability_matrix: the read code was not offered (%s)", exc)
 
 
 def _sample_processes(
@@ -1742,6 +1830,61 @@ def _lookups(ledger: Sequence[Any] | None, ids: Collection[str]) -> dict[str, se
     return out
 
 
+def _settled_row(decision: Any, rows: ActRows) -> dict[str, str]:
+    """What the row check adds to one keep or map: nothing, a finding, or a refusal."""
+    checked = rows.check(decision.evidence_id, decision.row)
+    if checked.refused:
+        return {"declined_by_check": NO_ROW_CODE, "check_finding": checked.refused}
+    if not checked.found:
+        return {"check_finding": f"the row was not found in {decision.evidence_id} as quoted"}
+    return {}
+
+
+def settle_kept_techniques(
+    review: TechniqueReview,
+    ledger: Sequence[Any] | None,
+    texts: Mapping[str, str] | None = None,
+) -> TechniqueReview:
+    """``review`` with each keep whose row does not stand marked by the check (``act_rows``).
+
+    The judge's decision, entry, row and reason stay as written. Only for a
+    question that asked for the row (``TechniqueReview.rows_asked``).
+    """
+    if not review.rows_asked:
+        return review
+    rows = ActRows(ledger, texts)
+    return review.model_copy(
+        update={
+            "decisions": [
+                d.model_copy(update=_settled_row(d, rows)) if d.decision == "keep" else d
+                for d in review.decisions
+            ]
+        }
+    )
+
+
+def questions_without_a_row(
+    questions: Sequence[TechniqueQuestion],
+    stix_output: dict[str, Any] | None,
+    ledger: Sequence[Any] | None,
+    texts: Mapping[str, str] | None = None,
+) -> list[str]:
+    """The claimed techniques of ``questions`` no cited entry of which can show an act.
+
+    Read for a question that had no answer at all: what the bundle carries
+    stands on the verdict, and is not listed.
+    """
+    rows = ActRows(ledger, texts)
+    carried = bundle_technique_ids(stix_output)
+    return [
+        q.technique_id
+        for q in questions
+        if q.kind == "claimed"
+        and q.technique_id not in carried
+        and not any(rows.can_show(i) for _agent, _text, ids in q.mentions for i in ids)
+    ]
+
+
 def settle_mapped_techniques(
     review: TechniqueReview,
     stix_output: dict[str, Any] | None,
@@ -1750,6 +1893,7 @@ def settle_mapped_techniques(
     *,
     ledger: Sequence[Any] | None = None,
     attck: Any = None,
+    texts: Mapping[str, str] | None = None,
 ) -> TechniqueReview:
     """``review`` with each ``map`` that fails a check recorded as declined by that check.
 
@@ -1757,7 +1901,10 @@ def settle_mapped_techniques(
     (``validation.mapped_technique_violations``: entries this run's ledger
     holds, at least one, not all of them entries that only looked the id up;
     the catalogue, the absence reading, the sample's scope and the describe
-    check). Then, by the family rule, a mapped parent technique one of whose
+    check). Where the question asked for the row that shows the technique
+    (``TechniqueReview.rows_asked``), the row the map names is checked too
+    (``extractors.act_rows``; ``texts`` are the answers as the judge was shown
+    them). Then, by the family rule, a mapped parent technique one of whose
     sub-techniques the report publishes is declined
     (``validation.parent_beside_sub_technique_violation``): the published set
     is the matrix's own, built from the bundle with the review so far. The
@@ -1788,6 +1935,7 @@ def settle_mapped_techniques(
             if decision.decision == "map":
                 _declined(index, CHECK_NOT_RUN, NO_CATALOGUE_FINDING)
         return _settled()
+    rows: ActRows | None = None
     ledger_ids = [str(getattr(e, "id", "") or "") for e in ledger or ()]
     lookups = _lookups(ledger, [d.technique_id for d in decisions if d.decision == "map"])
     for index, decision in enumerate(decisions):
@@ -1813,6 +1961,15 @@ def settle_mapped_techniques(
             continue
         if found:
             _declined(index, found[0].code, found[0].message)
+            continue
+        if not review.rows_asked:
+            continue
+        rows = rows or ActRows(ledger, texts)
+        checked = _settled_row(decision, rows)
+        if checked.get("declined_by_check"):
+            _declined(index, checked["declined_by_check"], checked["check_finding"])
+        elif checked:
+            decisions[index] = decision.model_copy(update=checked)
     if not mapped_decisions(_settled()):
         return _settled()
     try:

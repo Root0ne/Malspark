@@ -990,6 +990,16 @@ class TechniqueDecision(_SpecConformantModel):
     decision: Literal["keep", "drop"]
     # The judge's reason as it wrote it, whole.
     reason: str = ""
+    # The ledger entry a keep names and the row of it, copied by the judge as it
+    # wrote it: never printed as the entry's own text. A keep whose row fails the
+    # check (``extractors.act_rows``) keeps the judge's words and carries the
+    # check's code and finding; one that stands on an entry its row was not found
+    # in as quoted carries the finding alone. Each is left out of the serialised
+    # decision when empty, so one written before it existed dumps as it did.
+    evidence_id: str = Field(default="", exclude_if=lambda value: not value)
+    row: str = Field(default="", exclude_if=lambda value: not value)
+    declined_by_check: str = Field(default="", exclude_if=lambda value: not value)
+    check_finding: str = Field(default="", exclude_if=lambda value: not value)
 
 
 class CheckedDecision(_SpecConformantModel):
@@ -1002,6 +1012,8 @@ class CheckedDecision(_SpecConformantModel):
     checked as an analyst's claim of it is; one that fails a check is recorded
     as ``decline`` with the check's code (``declined_by_check``) and finding
     (``check_finding``), the judge's own entries and reason kept beside them.
+    ``evidence_id`` and ``row`` are the one entry and row a map names, as on a
+    :class:`TechniqueDecision`.
     Kept apart from :class:`TechniqueDecision`, whose words an earlier reader
     of the review knows, so such a reader still reads every keep and drop.
     """
@@ -1013,6 +1025,8 @@ class CheckedDecision(_SpecConformantModel):
     evidence_ids: list[str] = Field(default_factory=list)
     declined_by_check: str = ""
     check_finding: str = ""
+    evidence_id: str = Field(default="", exclude_if=lambda value: not value)
+    row: str = Field(default="", exclude_if=lambda value: not value)
 
 
 class TechniqueReview(_SpecConformantModel):
@@ -1061,6 +1075,15 @@ class TechniqueReview(_SpecConformantModel):
     checked_decisions: list[CheckedDecision] = Field(
         default_factory=list, exclude_if=lambda value: not value
     )
+    # Whether the question asked for the row that shows each technique: a keep
+    # is then published on such a row alone, and a technique the answer leaves
+    # out is not published. A review written before the question asked for one
+    # says nothing here, dumps as it did, and its keeps stay published.
+    rows_asked: bool = Field(default=False, exclude_if=lambda value: not value)
+    # For a question that had no answer at all, the techniques no entry cited
+    # for which holds a row that can show an act: those are not published, and
+    # the others are, marked as not confirmed.
+    without_a_row: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
 
     def decision_for(self, technique_id: str) -> TechniqueDecision | CheckedDecision | None:
         """What the answer said of ``technique_id``, or ``None`` when it said nothing."""

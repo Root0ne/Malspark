@@ -280,8 +280,60 @@ JUDGE_NOT_ANSWERED_MARKER = "not answered: the judge was asked about it and gave
 
 
 def judge_not_answered_reason(fact: str) -> str:
-    """Why a technique that needs the judge's keep and got no answer is not published."""
-    return f"{JUDGE_NOT_ANSWERED_MARKER}, asked after {fact}"
+    """Why a technique that needs the judge's keep and got no answer is not published.
+
+    ``fact`` is what the judge was asked after, where the question said one.
+    """
+    return f"{JUDGE_NOT_ANSWERED_MARKER}, asked after {fact}" if fact else JUDGE_NOT_ANSWERED_MARKER
+
+
+# How the row of a technique opens that the judge kept or mapped on no row of an entry that
+# can show the act (``extractors.act_rows``), the check's finding following in brackets.
+JUDGE_KEPT_WITHOUT_A_ROW_MARKER = "the judge kept it and named no row that shows the act"
+JUDGE_MAPPED_WITHOUT_A_ROW_MARKER = "the judge mapped it and named no row that shows the act"
+
+# Why a technique is not published when the question to the judge had no answer at all and
+# nothing cited for it could have shown the judge the act.
+NO_ANSWER_AND_NO_ROW_REASON = (
+    "not confirmed: the question to the judge had no answer, and no entry cited for it "
+    "holds a row that can show the act"
+)
+
+
+def judge_without_a_row_reason(decision: str, finding: str) -> str:
+    """Why a technique the judge kept or mapped without a row that stands is not published."""
+    marker = (
+        JUDGE_MAPPED_WITHOUT_A_ROW_MARKER if decision == "map" else JUDGE_KEPT_WITHOUT_A_ROW_MARKER
+    )
+    said = str(finding or "").strip()
+    return f"{marker} ({said})" if said else marker
+
+
+def is_judge_without_a_row(not_published: str) -> bool:
+    """Whether a matrix row's ``not_published`` says no row that shows the act was named:
+    :func:`judge_without_a_row_reason`'s, or :data:`NO_ANSWER_AND_NO_ROW_REASON`."""
+    return (
+        str(not_published or "")
+        .strip()
+        .startswith(
+            (
+                JUDGE_KEPT_WITHOUT_A_ROW_MARKER,
+                JUDGE_MAPPED_WITHOUT_A_ROW_MARKER,
+                NO_ANSWER_AND_NO_ROW_REASON,
+            )
+        )
+    )
+
+
+# How the note on a kept or mapped technique names the entry whose row the judge copied, and
+# what follows where the entry does not hold the row as copied.
+JUDGE_ROW_NOTE = "the judge names a row of "
+JUDGE_ROW_NOT_FOUND = ", which was not found there as quoted"
+
+
+def judge_row_note(entry_id: str, found: bool = True) -> str:
+    """The note naming the entry a kept or mapped technique's row is of, never the row's text."""
+    return f"{JUDGE_ROW_NOTE}{entry_id}{'' if found else JUDGE_ROW_NOT_FOUND}"
 
 
 def is_judge_dropped(not_published: str) -> bool:

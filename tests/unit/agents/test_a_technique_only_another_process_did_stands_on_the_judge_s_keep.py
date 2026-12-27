@@ -12,6 +12,7 @@ Every value is synthetic.
 from __future__ import annotations
 
 import asyncio
+import json
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
@@ -245,8 +246,10 @@ class TestWhichTechniqueIsAskedAbout:
         with_it = technique_question_text([_asked(FOREIGN)[TID]])
         without = technique_question_text(judge_questions({}, _others())[0])
 
-        assert "you leave out, unless its own line says otherwise, is reported as it" in with_it
-        assert "you leave out is reported" not in with_it
+        # Leaving one out withholds it, on its own line and in the form.
+        assert "or one you leave out, is not published" in TECHNIQUE_ANSWER_FORM
+        assert "is reported" not in TECHNIQUE_ANSWER_FORM
+        assert with_it.endswith(TECHNIQUE_ANSWER_FORM)
         assert without.endswith(TECHNIQUE_ANSWER_FORM)
 
     def test_one_an_analyst_claimed_carries_the_fact_on_its_own_question(self) -> None:
@@ -862,17 +865,31 @@ NOWHERE = {"matrix": False, "bundle": False, "mitre": False}
 EVERYWHERE = {"matrix": True, "bundle": True, "mitre": True}
 
 
+def _kept(reason: str, entry: str = "ev_0002", row: str = "Key value set") -> str:
+    """The judge's answer keeping the technique on one row of one entry."""
+    said = {"id": TID, "decision": "keep", "evidence_id": entry, "row": row, "reason": reason}
+    return json.dumps([said])
+
+
 class TestWhatTheAnswerDecides:
     def test_a_keep_publishes_it_with_the_reason(self) -> None:
         # A service the sample installed runs outside its tree by parentage.
         ledger = [_listing(), _signatures(_row(110))]
-        review, llm = _review(f"{TID}: keep: ev_0001 installs the service", ledger=ledger)
+        review, llm = _review(_kept("ev_0001 installs the service"), ledger=ledger)
         cell, published, _report = _surfaces(review)
 
         assert llm.calls == 1 and review is not None and "services.exe" in review.foreign[TID]
         assert published == EVERYWHERE
         assert "kept by the judge when asked (ev_0001 installs the service)" in cell.note
         assert FACT in cell.note
+
+    def test_a_keep_that_names_no_row_publishes_it_nowhere(self) -> None:
+        review, _ = _review(f"{TID}: keep: the shell sets it\n{OTHER}: keep: read")
+        cell, published, report = _surfaces(review)
+
+        assert published == NOWHERE
+        assert cell.not_published.startswith("the judge kept it and named no row that shows")
+        assert "the judge kept it and named no row that shows the act" in report
 
     def test_the_system_text_says_what_the_line_is_only_where_one_is_shown(self) -> None:
         _review_, shown = _review(f"{TID}: keep: read")

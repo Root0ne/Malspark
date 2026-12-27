@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import re
 import threading
@@ -1571,8 +1572,9 @@ MEDIATOR_LOOKUP_ONCE = (
 # The question asked once after the verdict about the techniques the verdict's
 # bundle does not carry (the ones an analyst claimed, and the ones named only on
 # a finding) and the ones no claim naming them describes, by the ATT&CK check's
-# finding. The judge decides; with no answer nothing is withheld. The system
-# text says exactly what the question shows.
+# finding. The judge decides, on one row of one entry for each it keeps or
+# maps (``extractors.act_rows``). The system text says exactly what the
+# question shows.
 _TECHNIQUE_QUESTION_HEAD = (
     "You are the Chief Malware Judge. Your verdict is given. The analysts named some "
     "techniques that your bundle does not carry, some that appear only on an "
@@ -1582,7 +1584,8 @@ _TECHNIQUE_QUESTION_HEAD = (
     "publishes it. You are shown the run state and the pack, the analysts' reports as "
     "your verdict call was shown them, your verdict and the techniques your bundle "
     "carries, and for each technique the claims or findings that name it with the "
-    "text of every evidence entry they cite. "
+    "text of every evidence entry they cite. Code an analyst read on the same routine and "
+    "did not cite is listed under the technique. "
 )
 # The question offers ``read_evidence`` over the run's ledger
 # (``agents.ledger_reads``); a model that cannot bind it is asked with the
@@ -1597,15 +1600,17 @@ TECHNIQUE_QUESTION_SYSTEM_WITHOUT_TOOLS = (
 # The answer's form: a JSON array the reader parses.
 TECHNIQUE_ANSWER_FORM = (
     "Answer with one JSON array and nothing else, one object per technique above:\n"
-    '[{"id": "<technique id>", "decision": "keep", "reason": "<why>"}]\n'
-    'The decision is "keep" or "drop". Keep a technique the evidence shown here shows '
-    "the sample doing; drop one it does not, and say why in the reason. A technique "
-    "you leave out is reported as it would be without this question, marked as not "
-    "confirmed by you."
-)
-# The same where a technique's own line says that leaving it out withholds it.
-TECHNIQUE_ANSWER_FORM_BY_LINE = TECHNIQUE_ANSWER_FORM.replace(
-    "you leave out is reported", "you leave out, unless its own line says otherwise, is reported"
+    '[{"id": "<technique id>", "decision": "keep", "evidence_id": "<ledger entry id>", '
+    '"row": "<the line or field of that entry, copied as it stands>", '
+    '"reason": "<what the sample does in that row>"}]\n'
+    'The decision is "keep" or "drop". For each technique ask: which row shows the sample '
+    "doing this? Keep it only if you can name that row, and copy it. The row is a line of "
+    "code that does the act, or a record of the run in which a process of the sample does "
+    "it. A rule match, a signature's name, a stored string, or a routine that only starts "
+    "another routine nobody read shows no act by itself. A tool the sample started that "
+    "does this as a side effect of another job is not the sample doing it. If the rows show "
+    "a wider or a different act than the technique names, drop it. A technique with no such "
+    "row, or one you leave out, is not published, and the report says so."
 )
 # Said after the system text only when the question lists such a technique.
 TECHNIQUE_QUESTION_FOREIGN_NOTE = (
@@ -1622,8 +1627,10 @@ TECHNIQUE_QUESTION_CHECKED_NOTE = (
 )
 TECHNIQUE_MAP_FORM = (
     'A checked technique is decided "map" or "decline": {"id": "<technique id>", '
-    '"decision": "map", "evidence_ids": ["<ledger entry id>"], "reason": "<what those '
-    'entries show the sample doing>"}. A map cites at least one entry of this run and is '
+    '"decision": "map", "evidence_ids": ["<ledger entry id>"], "evidence_id": "<the one of '
+    'them that shows it>", "row": "<the line or field of that entry, copied as it stands>", '
+    '"reason": "<what those entries show the sample doing>"}. A map cites at least one entry '
+    "of this run, names the row that shows the act as a keep does, and is "
     "checked as a claim of the technique is; one that fails a check, or one you leave "
     "out, is not published. An entry that only passed the id in its call's arguments "
     "(a lookup of it) is not an entry it rests on."
@@ -1634,6 +1641,10 @@ CHECKED_LEFT_OUT_NOTICE = (
     "NOTE: {count} more technique(s) an agent checked are not asked here; each is "
     "recorded as not asked, with why, and is not published."
 )
+# Said under a technique some analyst read code for that nothing cites
+# (``extractors.act_rows.ReadCode``): the entries, by who read them.
+QUESTION_OFFERED = "also read by {agent} and not cited: {entries}. {ask}"
+QUESTION_OFFERED_ASK = "Name one of these if it shows the act."
 # The heading of the entries the final claims cite, of each agent that passed
 # a checked technique, listed once under the techniques.
 QUESTION_CLAIM_ENTRIES_HEADING = "ENTRIES THE FINAL CLAIMS OF THOSE AGENTS CITE"
@@ -1861,8 +1872,9 @@ def technique_question_text(
     by id, under the techniques, and the answer's form then says how a
     checked technique is mapped or declined (``TECHNIQUE_MAP_FORM``).
     ``checked_left_out`` is how many checked techniques the question left out,
-    said under the techniques. A list with no checked question reads as it did
-    before there were any.
+    said under the techniques. The entries a question offers (``offered``) are
+    listed under it by id; the text of one is listed with the cited entries'
+    only where ``evidence`` holds it.
     """
     from malspark.extractors.capability_matrix import checked_question_line
     from malspark.extractors.foreign_techniques import FOREIGN_ASK
@@ -1870,6 +1882,7 @@ def technique_question_text(
     shown = {str(k).lower(): _as_evidence(v) for k, v in (evidence or {}).items()}
     lines = ["TECHNIQUES TO DECIDE"]
     cited: list[str] = []
+    offered_ids: list[str] = []
     # Per agent that passed a checked technique, the entries its final claims cite.
     claim_entries: dict[str, list[str]] = {}
     for n, question in enumerate(questions, 1):
@@ -1890,6 +1903,8 @@ def technique_question_text(
             listed = ", ".join(ids) if ids else "none cited"
             lines.append(f"   - {agent}: {' '.join(str(text).split())} (evidence: {listed})")
             cited.extend(i.lower() for i in ids if i.lower() not in cited)
+        lines.extend(f"   {line}" for line in offered_lines(question))
+        offered_ids.extend(o.entry_id for o in getattr(question, "offered", None) or ())
         roots = str(getattr(question, "roots", "") or "")
         if roots:
             lines.append(f"   {QUESTION_ROOTS_LABEL} {roots}")
@@ -1914,6 +1929,7 @@ def technique_question_text(
             + (", ".join(ids) if ids else "its final claims cite no entry")
             for agent, ids in claim_entries.items()
         )
+    cited += [i for i in dict.fromkeys(offered_ids) if i in shown and i not in cited]
     if cited:
         lines += ["", "EVIDENCE CITED"]
         if any(needs_fence(e.text) for e in (shown.get(i) for i in cited) if e is not None):
@@ -1937,11 +1953,64 @@ def technique_question_text(
             if marks:
                 heading += " — " + "; ".join(marks)
             lines.append(f"{heading}\n{fenced(entry_id, entry.text)}")
-    by_line = any(getattr(question, "foreign", "") for question in questions)
-    form = TECHNIQUE_ANSWER_FORM_BY_LINE if by_line else TECHNIQUE_ANSWER_FORM
+    form = TECHNIQUE_ANSWER_FORM
     if any(question.kind == "checked" for question in questions):
         form += "\n" + TECHNIQUE_MAP_FORM
     return "\n".join(lines) + "\n\n" + form
+
+
+def offered_lines(question: Any) -> list[str]:
+    """What a question says of the code read on its routines and not cited, a line per reader."""
+    from malspark.pipeline.events import safe_finding_value
+
+    by_agent: dict[str, list[str]] = {}
+    for offer in getattr(question, "offered", None) or ():
+        routine = safe_finding_value(offer.routine)
+        what = (
+            f"{routine}, a routine its claims or entries name"
+            if offer.same
+            else f"refers to {routine}"
+        )
+        by_agent.setdefault(offer.agent or "an unnamed agent", []).append(
+            f"{offer.entry_id} ({offer.tool}, {what})"
+        )
+    return [
+        QUESTION_OFFERED.format(agent=agent, entries="; ".join(said), ask=QUESTION_OFFERED_ASK)
+        for agent, said in by_agent.items()
+    ]
+
+
+def _with_offered(
+    questions: Sequence[Any],
+    shown: Mapping[str, QuestionEvidence],
+    known: Mapping[str, QuestionEvidence],
+    room: int | None,
+) -> tuple[dict[str, QuestionEvidence], int]:
+    """``shown`` with the text of each offered entry that lists a named routine, where it fits.
+
+    Whole or not at all, in the order offered, and never in the place of a
+    cited entry's text: one left out is listed by its id under its technique,
+    to be read there. The second value is the characters they take of ``room``.
+    """
+    out = dict(shown)
+    taken = 0
+    for offer in (o for q in questions for o in getattr(q, "offered", None) or () if o.same):
+        entry = known.get(offer.entry_id)
+        if entry is None or not entry.text or offer.entry_id in out:
+            continue
+        # The fence, the entry's heading and its marks beside the text.
+        weight = len(fenced(offer.entry_id, entry.text)) + len(offer.tool) + _HEADING_ROOM
+        if room is not None and taken + weight > room:
+            continue
+        # The text as the cited ones hold it: put through the view, unfenced.
+        view = escaped(entry.text) if needs_fence(entry.text) else json_view(entry.text)
+        out[offer.entry_id] = entry._replace(text=view)
+        taken += weight
+    return out, taken
+
+
+# What an entry's heading under EVIDENCE CITED takes at most beside its tool's name.
+_HEADING_ROOM = 200
 
 
 def _without_reasoning(text: str) -> str:
@@ -2021,6 +2090,32 @@ def _as_decision(word: str) -> _Decision:
 
 # The keys a JSON row may name its technique under.
 _ID_KEYS = ("id", "technique_id", "technique")
+
+
+class _Named(NamedTuple):
+    """The entry and the row of it an answer names for a keep or a map, as it wrote them."""
+
+    evidence_id: str = ""
+    row: str = ""
+
+
+_NOTHING_NAMED = _Named()
+
+# The keys a JSON row may name its one entry and that entry's row under.
+_ENTRY_KEYS = ("evidence_id", "entry_id", "entry", "evidence_ids", "evidence", "entries")
+_ROW_KEYS = ("row", "line", "quote")
+
+
+def _row_named(row: Mapping[str, Any]) -> _Named:
+    """The entry and row one JSON row names: the first ledger id it writes, and the row's text."""
+    entries = next((ids for k in _ENTRY_KEYS if (ids := _entry_ids(row.get(k)))), [])
+    text = next((row[k] for k in _ROW_KEYS if row.get(k)), "")
+    if isinstance(text, list):
+        text = "\n".join(str(part) for part in text)
+    elif not isinstance(text, str):
+        # A row copied as the JSON object it is.
+        text = json.dumps(text, ensure_ascii=False)
+    return _Named(entries[0] if entries else "", text.strip())
 
 
 def _row_decision(row: Mapping[str, Any]) -> tuple[str, _Decision, str] | None:
@@ -2138,6 +2233,12 @@ _LEADING_ENTRIES_RE = re.compile(
 )
 
 
+# A quoted row right after those ids: in quotation marks or in backticks.
+_LEADING_ROW_RE = re.compile(
+    r"^[\s|*_:=\-\u2013\u2014\u2192>,;()\[\]]*(?:\"([^\"\n]+)\"|`([^`\n]+)`)"
+)
+
+
 def _line_map_decision(line: str) -> tuple[str, _MapDecision, str, list[str]] | None:
     """``(id, map|decline, reason, entries)`` for one line of a free answer, or ``None``.
 
@@ -2200,6 +2301,8 @@ class TechniqueAnswerRow(BaseModel):
 
     id: str
     decision: str
+    evidence_id: str = ""
+    row: str = ""
     reason: str = ""
 
 
@@ -2224,6 +2327,23 @@ class TechniqueMapAnswer(BaseModel):
 _Stated = tuple[str, _Decision | _MapDecision, str, list[str]]
 
 
+def _line_named(stated: _Stated) -> _Named:
+    """The entry and quoted row a free line's decision is led by; its reason keeps both.
+
+    ``keep: ev_0004 "the copied line": the reason``. A line that names no entry
+    there names none, whatever its reason writes.
+    """
+    _tid, _word, reason, entries = stated
+    if not entries:
+        leading = _LEADING_ENTRIES_RE.match(reason)
+        if leading is None:
+            return _Named()
+        entries, reason = _entry_ids(leading.group(1)), reason[leading.end() :]
+    quoted = _LEADING_ROW_RE.match(reason)
+    row = next((g for g in quoted.groups() if g), "") if quoted is not None else ""
+    return _Named(entries[0], row.strip())
+
+
 def _stated(
     kept: tuple[str, _Decision, str] | None,
     mapped: tuple[str, _MapDecision, str, list[str]] | None,
@@ -2241,16 +2361,37 @@ def _stated(
     return None
 
 
-def _decision(stated: _Stated) -> Any:
-    """One stated decision as the review records it: a keep or drop, or a map or decline."""
+def _decision(stated: _Stated, named: _Named = _NOTHING_NAMED) -> Any:
+    """One stated decision as the review records it: a keep or drop, or a map or decline.
+
+    ``named`` is the entry and row it names, kept on a keep and a map alone; a
+    map rests on that entry too, and one that names none there names the first
+    of its entries.
+    """
     from malspark.schemas.stix_models import CheckedDecision, TechniqueDecision
 
     tid, word, reason, entries = stated
     if word == "map" or word == "decline":
+        if word == "decline":
+            named = _Named()
+        listed = list(dict.fromkeys([*entries, *([named.evidence_id] if named[0] else [])]))
         return CheckedDecision(
-            technique_id=tid, decision=word, reason=reason, evidence_ids=list(entries)
+            technique_id=tid,
+            decision=word,
+            reason=reason,
+            evidence_ids=listed,
+            evidence_id=named.evidence_id,
+            row=named.row,
         )
-    return TechniqueDecision(technique_id=tid, decision=word, reason=reason)
+    if word == "drop":
+        named = _Named()
+    return TechniqueDecision(
+        technique_id=tid,
+        decision=word,
+        reason=reason,
+        evidence_id=named.evidence_id,
+        row=named.row,
+    )
 
 
 def _structured_decisions(
@@ -2276,7 +2417,7 @@ def _structured_decisions(
         if stated is None or stated[0] not in wanted:
             continue
         found.pop(stated[0], None)
-        found[stated[0]] = _decision(stated)
+        found[stated[0]] = _decision(stated, _row_named(read))
     return sorted(found.values(), key=lambda d: wanted.index(d.technique_id))
 
 
@@ -2343,7 +2484,8 @@ def read_technique_answer(
     technique that was not asked is not read. An id in ``mappable`` (a
     checked technique) is read only as ``map`` with its entries or
     ``decline``, and any other id only as ``keep`` or ``drop``: a row in the
-    other form states nothing, and the id is left undecided.
+    other form states nothing, and the id is left undecided. The entry and row
+    a keep or a map names are read beside it (``_row_named``, ``_line_named``).
     """
     body = _without_reasoning(text)
     wanted = {str(tid).upper() for tid in asked}
@@ -2353,22 +2495,22 @@ def read_technique_answer(
         # A JSON answer is read as JSON only: a row whose decision is not one
         # word states none, and the JSON's own lines are not read again.
         stated = [
-            d
+            (d, _row_named(row))
             for row in rows
             if (d := _stated(_row_decision(row), _row_map_decision(row), mapped)) is not None
         ]
     else:
         stated = [
-            d
+            (d, _line_named(d))
             for line in body.splitlines()
             if (d := _stated(_line_decision(line), _line_map_decision(line), mapped)) is not None
         ]
     found: dict[str, Any] = {}
-    for read in stated:
+    for read, named in stated:
         if read[0] not in wanted:
             continue
         found.pop(read[0], None)
-        found[read[0]] = _decision(read)
+        found[read[0]] = _decision(read, named)
     order = [str(t).upper() for t in asked]
     return sorted(found.values(), key=lambda d: order.index(d.technique_id))
 
@@ -5844,11 +5986,19 @@ class JudgeAgent(BudgetMeter):
         processes outside that tree stand behind is asked about with that
         fact, carried by the bundle or not.
 
+        Each keep and each map names one entry and the row of it that shows the
+        act (``extractors.act_rows``); one whose row does not stand is recorded
+        so and not published, and neither is a technique an answer leaves out.
+        A technique's question offers the code read on its routines that its
+        claims do not cite: by id, and with its text where the window has room
+        left after everything else.
+
         Returns the :class:`~malspark.schemas.stix_models.TechniqueReview`, or
         ``None`` when there is nothing to ask or record. A question that times
         out or fails, or an answer in no form that can be read, is recorded as
-        unanswered and withholds nothing but a technique put to the judge with
-        that last fact, which is published only on a keep. Never raises.
+        unanswered and withholds a technique put to the judge with that last
+        fact, which is published only on a keep, and a claimed one no cited
+        entry of which holds a row that can show an act. Never raises.
 
         One tool-free call with the verdict's framing — the run state and the
         pack leading its one human turn — and the verdict's sizing. A provider
@@ -5862,6 +6012,8 @@ class JudgeAgent(BudgetMeter):
             bundle_technique_ids,
             checked_question_line,
             judge_questions,
+            questions_without_a_row,
+            settle_kept_techniques,
             settle_mapped_techniques,
         )
         from malspark.pipeline.outcome import decide_from_bundle
@@ -5902,6 +6054,23 @@ class JudgeAgent(BudgetMeter):
             q.technique_id: checked_question_line(q) for q in questions if q.kind == "checked"
         }
         answer_model: type[BaseModel] = TechniqueMapAnswer if checked else TechniqueAnswer
+        known = {str(k).lower(): _as_evidence(v) for k, v in (evidence_texts or {}).items()}
+        known_texts = {i: e.text for i, e in known.items() if e.ok}
+        # Without the run's ledger no row can be checked: the answer then
+        # decides as its keeps, drops and maps say.
+        rows_asked = ledger is not None
+
+        def _no_row() -> list[str]:
+            # Which techniques no answer costs the report: the ones nothing
+            # cited for could have shown the judge the act.
+            if not rows_asked:
+                return []
+            try:
+                return questions_without_a_row(questions, dumped, ledger, known_texts)
+            except Exception as exc:  # noqa: BLE001 — unread, nothing is withheld
+                self.logger.warning("Judge technique rows not read (%s).", type(exc).__name__)
+                return []
+
         if verdict_timed_out:
             return TechniqueReview(
                 asked=asked,
@@ -5909,6 +6078,8 @@ class JudgeAgent(BudgetMeter):
                 unanswered=TECHNIQUE_QUESTION_NOT_ASKED,
                 not_asked=not_asked,
                 checked=checked,
+                rows_asked=rows_asked,
+                without_a_row=_no_row(),
             )
 
         carried = sorted(bundle_technique_ids(dumped))
@@ -5917,7 +6088,6 @@ class JudgeAgent(BudgetMeter):
             reports or {}, isr_reports, evidence_summary, degradation_note
         )
         lead = f"{_standing_blocks(run_state, facts_block)}{_identity_prefix(sample)}"
-        known = {str(k).lower(): _as_evidence(v) for k, v in (evidence_texts or {}).items()}
         cited = list(
             dict.fromkeys(i.lower() for q in questions for _a, _t, ids in q.mentions for i in ids)
         )
@@ -6047,6 +6217,14 @@ class JudgeAgent(BudgetMeter):
         # The technique cards are reference beside the claims: they go in only
         # where the window has room left after the reports and the evidence,
         # so they never shorten either.
+        fitted, offered_chars = _with_offered(
+            questions,
+            fitted,
+            known,
+            None
+            if evidence_room is None
+            else evidence_room - sum(len(t) for t in texts.values()) - checked_chars,
+        )
         question_text = technique_question_text(
             questions, fitted, notice=notice, checked_left_out=left_out
         )
@@ -6054,7 +6232,9 @@ class JudgeAgent(BudgetMeter):
             without_cards = technique_question_text(
                 questions, fitted, notice=notice, cards=False, checked_left_out=left_out
             )
-            left = evidence_room - sum(len(t) for t in texts.values()) - checked_chars
+            left = (
+                evidence_room - sum(len(t) for t in texts.values()) - checked_chars - offered_chars
+            )
             if len(question_text) - len(without_cards) > left:
                 self.logger.info(
                     "JudgeAgent technique question: the technique cards (%d characters) are "
@@ -6097,6 +6277,8 @@ class JudgeAgent(BudgetMeter):
                 unanswered=f"not asked: {stop}",
                 not_asked=not_asked,
                 checked=checked,
+                rows_asked=rows_asked,
+                without_a_row=_no_row(),
             )
         turns_sent = [0]
 
@@ -6195,6 +6377,8 @@ class JudgeAgent(BudgetMeter):
                 not_asked=not_asked,
                 shortened=notice or None,
                 checked=checked,
+                rows_asked=rows_asked,
+                without_a_row=_no_row(),
             )
 
         try:
@@ -6236,11 +6420,19 @@ class JudgeAgent(BudgetMeter):
             not_asked=not_asked,
             shortened=notice or None,
             checked=checked,
+            rows_asked=rows_asked,
         )
-        # Each map is checked as an analyst's claim of its technique is; one that
-        # fails a check is recorded as declined by it and never published.
+        # Each keep stands on the row it names, and each map is checked as an
+        # analyst's claim of its technique is, its row too; one that fails a
+        # check is recorded so and never published.
         return settle_mapped_techniques(
-            review, dumped, isr_reports, routed, ledger=ledger, attck=attck
+            settle_kept_techniques(review, ledger, known_texts),
+            dumped,
+            isr_reports,
+            routed,
+            ledger=ledger,
+            attck=attck,
+            texts=known_texts,
         )
 
     def _output_left(self, turns: list[Any]) -> int | None:

@@ -25,6 +25,7 @@ from malspark.agents.judge_agent import (
 )
 from malspark.agents.ledger_reads import LedgerReads, not_bound_reason
 from malspark.agents.tool_answer_clearing import READ_EVIDENCE_TOOL
+from malspark.extractors.act_rows import NO_ROW_CODE
 from malspark.schemas.evidence import LedgerEntry
 from tests.unit.agents.test_the_judge_decides_what_it_did_not_name import (
     EVIDENCE,
@@ -142,7 +143,13 @@ def _techniques(llm: Any, ledger: Any = LEDGER) -> tuple[Any, JudgeAgent]:
 def _technique_answer() -> str:
     return json.dumps(
         [
-            {"id": LEFT_OUT, "decision": "keep", "reason": "ev_0012 shows the routine"},
+            {
+                "id": LEFT_OUT,
+                "decision": "keep",
+                "evidence_id": "ev_0012",
+                "row": DECODED,
+                "reason": "ev_0012 shows the routine",
+            },
             {"id": "T1003", "decision": "drop", "reason": "nothing shows it"},
         ]
     )
@@ -256,8 +263,10 @@ class TestTheTechniqueQuestion:
 
         assert "resolver calls" in llm.calls[1][1][-1].content
         assert review is not None
-        decided = {d.technique_id: d.decision for d in review.decisions}
-        assert decided[LEFT_OUT] == "keep"
+        (kept,) = [d for d in review.decisions if d.technique_id == LEFT_OUT]
+        assert (kept.decision, kept.evidence_id, kept.row) == ("keep", "ev_0012", DECODED)
+        # A decoded text nobody declared as code shows no act: the row is checked too.
+        assert kept.declined_by_check == NO_ROW_CODE
 
     def test_the_question_is_unchanged_when_no_tool_is_called(self) -> None:
         reading = _ReadingLlm(_technique_answer())

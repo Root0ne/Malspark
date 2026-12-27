@@ -486,8 +486,17 @@ class TestTheEarlierReader:
     def test_a_new_review_with_a_keep_and_a_map_loads_with_its_keep(self) -> None:
         review = TechniqueReview(
             asked=["T1124", CHECKED],
-            decisions=[TechniqueDecision(technique_id="T1124", decision="keep", reason="k")],
+            decisions=[
+                TechniqueDecision(
+                    technique_id="T1124",
+                    decision="keep",
+                    reason="k",
+                    evidence_id="ev_0004",
+                    row="POST /gate",
+                )
+            ],
             checked_decisions=[_map("ev_0004")],
+            rows_asked=True,
             checked={CHECKED: "triage in the arguments of ev_0010"},
         )
 
