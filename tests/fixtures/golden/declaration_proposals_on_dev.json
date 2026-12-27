@@ -747,7 +747,7 @@
   },
   {
    "definition": {
-    "description": "List a zip, 7z, tar or gzip archive's members without extracting them.\n\nGive ``carved_path`` to read a file an earlier call in this run wrote instead of the sample: pass the ``carved_path`` value of an entry ``carve_payloads`` returned, or of the ``child`` ``unpack_upx`` returned, exactly as it was returned and with no quotes around it. Leave it out and the sample is read.",
+    "description": "List a zip, 7z, tar, gzip, bzip2 or xz archive's members without extracting them.\n\nGive ``carved_path`` to read a file an earlier call in this run wrote instead of the sample: pass the ``carved_path`` value of an entry ``carve_payloads`` returned, or of the ``child`` ``unpack_upx`` returned, exactly as it was returned and with no quotes around it. Leave it out and the sample is read.",
     "inputSchema": {
      "properties": {
       "carved_path": {

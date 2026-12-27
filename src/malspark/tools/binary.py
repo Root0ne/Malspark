@@ -15,6 +15,7 @@ still exists and answers ``{"error": "<module> is not installed"}``.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import hashlib
 import io
@@ -795,7 +796,9 @@ def apk_info(
     if not target.is_file():
         return _no_file(path, "apk_info")
     if not zipfile.is_zipfile(target):
-        return {"error": "not a zip-based APK", "tool": "apk_info"}
+        with target.open("rb") as fh:
+            cut = fh.read(4) in _ZIP_MAGICS
+        return {"error": NO_ZIP if cut else "not a zip-based APK", "tool": "apk_info"}
     limit = max(0, int(limit))
 
     out: dict[str, Any] = _apk_zip_facts(target, limit, native_libs=native_libs, certs=certs)
@@ -1196,7 +1199,7 @@ def _carve_into(path: str, destination: str | Path) -> dict[str, Any]:
 
 
 def archive_list(path: str, limit: int = 500) -> dict[str, Any]:
-    """Members of a zip, 7z, tar or gzip archive, without extracting anything.
+    """Members of a zip, 7z, tar, gzip, bzip2 or xz archive, without extracting anything.
 
     Listing is not extraction: nothing is written and no member is decompressed,
     so a zip bomb costs a directory read. A compressed tar is the exception the
@@ -1204,6 +1207,8 @@ def archive_list(path: str, limit: int = 500) -> dict[str, Any]:
     compressed stream, so reaching each header inflates the members before it,
     and that read stops at a stated bound (``_tar_members``). ``compressed``
     and ``crc`` are absent for the formats whose directory does not carry them.
+    A file that begins as one of them and holds no archive (a piece cut out at
+    those bytes) is answered so, never listed.
     """
     target = Path(path)
     if not target.is_file():
@@ -1218,12 +1223,88 @@ def archive_list(path: str, limit: int = 500) -> dict[str, Any]:
     listed = _tar_members(target, limit)
     if listed is not None:
         return listed
-    blob_head = target.open("rb").read(6)
-    if blob_head[:6] == b"7z\xbc\xaf\x27\x1c":
+    with target.open("rb") as fh:
+        head = fh.read(6)
+    if head[:6] == b"7z\xbc\xaf\x27\x1c":
         return _sevenzip_members(target, limit)
-    if blob_head[:2] == b"\x1f\x8b":
-        return _gzip_member(target)
+    if packed := _packed_format(head):
+        if broken := _stream_unread(target, packed):
+            return {"error": NO_ARCHIVE.format(format=packed, why=broken), "tool": "archive_list"}
+        return _gzip_member(target) if packed == "gzip" else _packed_member(target, packed)
+    if head[:4] in _ZIP_MAGICS:
+        return {"error": NO_ZIP, "tool": "archive_list"}
     return {"error": "unsupported archive format", "tool": "archive_list"}
+
+
+# What the answer says of a file that begins as an archive does and holds none.
+NO_ARCHIVE = (
+    "{format} read failed: the first bytes are those of a {format} archive and no {format} "
+    "archive follows them ({why})"
+)
+# A local file header, a central directory record, an empty archive's end record
+# and a spanned archive's marker: what a zip, or a piece cut out of one, begins with.
+_ZIP_MAGICS = (b"PK\x03\x04", b"PK\x01\x02", b"PK\x05\x06", b"PK\x07\x08")
+NO_ZIP = NO_ARCHIVE.format(format="zip", why="it has no end of central directory record")
+
+
+def _packed_format(head: bytes) -> str:
+    """The format of one compressed file ``head`` begins, or ``""``."""
+    if head[:2] == b"\x1f\x8b":
+        return "gzip"
+    if head[:3] == b"BZh" and b"1" <= head[3:4] <= b"9":
+        return "bzip2"
+    if head[:6] == b"\xfd7zXZ\x00":
+        return "xz"
+    return ""
+
+
+def _stream_unread(target: Path, packed: str) -> str:
+    """Why the bytes after a compressed file's magic are no stream of it, or ``""``.
+
+    The first byte is decompressed and no more. A stream that ends before it
+    gives one is a stream cut short, and one whose dictionary is larger than
+    the reader may hold is a stream all the same: both are listed.
+    """
+    try:
+        if packed == "gzip":
+            return _gzip_unread(target)
+        opened, _errors = _tar_openers()[1 if packed == "bzip2" else 2]
+        with contextlib.closing(opened(target)) as stream:
+            stream.read(1)
+    except EOFError:
+        return ""
+    except lzma.LZMAError as exc:
+        return "" if "memory" in str(exc).lower() else f"{type(exc).__name__}: {exc}"
+    except OSError as exc:
+        return f"{type(exc).__name__}: {exc}"
+    return ""
+
+
+def _gzip_unread(target: Path) -> str:
+    """:func:`_stream_unread` for a gzip stream, whose header may hold a name of any length.
+
+    Read block by block: the library's file reader takes a name byte by byte.
+    """
+    stream = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    with target.open("rb") as fh:
+        while block := fh.read(_GZIP_NAME_BLOCK):
+            try:
+                if stream.decompress(block, 1) or stream.eof:
+                    return ""
+            except zlib.error as exc:
+                # A wrong checksum of the header is damage to a gzip file.
+                return "" if "crc" in str(exc) else f"{type(exc).__name__}: {exc}"
+    return ""
+
+
+def _packed_member(target: Path, packed: str) -> dict[str, Any]:
+    """The one member of a bzip2 or xz file, which states no name: the file's own less its end."""
+    return {
+        "format": packed,
+        "members": [{"name": target.stem, "compressed": target.stat().st_size}],
+        "total": 1,
+        "truncated": False,
+    }
 
 
 # What reading a zip's directory or a member raises when the file is damaged:
@@ -1633,6 +1714,8 @@ def document_info(path: str) -> dict[str, Any]:
             }
     if head[:5] == b"%PDF-":
         return _pdf_info(target)
+    if head[:4] in _ZIP_MAGICS:
+        return {"error": NO_ZIP, "tool": "document_info"}
     return {"error": "not an OLE2, OOXML or PDF document", "tool": "document_info"}
 
 

@@ -5390,7 +5390,8 @@ raises:
 ```
 
 The codes are `missing_dependency`, `timeout`, `bad_argument`, `no_such_file`,
-`unsupported_format`, `not_configured` and `tool_failed`; a code of your own is
+`unsupported_format`, `broken_format` (the first bytes are a format's and the file
+does not read as one), `not_configured` and `tool_failed`; a code of your own is
 kept as written. `malspark.tools.errors.tool_error(code, message, tool=...)`
 builds the shape with the authored remediation for the code, and each sidecar's
 guard maps an exception it catches to a code. The flat shape, `{"error": "<text>"}`, is read too: the sidecars rewrite it into the
