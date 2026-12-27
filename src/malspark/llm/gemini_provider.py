@@ -144,8 +144,14 @@ class GeminiProvider(LLMProvider):
         # whatever the history it was built from (``malspark.llm.tool_replies``).
         from malspark.llm.tool_replies import with_answered_tool_calls
 
+        # The client asks again after a status itself; a connection that failed
+        # is asked again by the policy every provider's model uses.
+        from malspark.llm.transient import with_transient_retries
+
         chat_class = with_answered_tool_calls(
-            _with_gemini_tool_schemas(with_sized_request_timeout(ChatGoogleGenerativeAI)),
+            with_transient_retries(
+                _with_gemini_tool_schemas(with_sized_request_timeout(ChatGoogleGenerativeAI))
+            ),
             "gemini",
         )
         built = chat_class(
@@ -278,6 +284,7 @@ def _bind_async_client_per_loop(built: Any) -> None:
     A client that sends through aiohttp (per loop already) is left as it is;
     one this SDK no longer lays out this way is too, and a warning says so once.
     """
+    from malspark.core.lost_connection import hold_connections
     from malspark.llm.loop_clients import layout_not_recognised, loop_bound_async_client
 
     api_client: Any = getattr(getattr(built, "client", None), "_api_client", None)
@@ -287,6 +294,7 @@ def _bind_async_client_per_loop(built: Any) -> None:
     ):
         layout_not_recognised("gemini", "no _api_client with an async httpx client and its args")
         return
+    hold_connections(getattr(api_client, "_httpx_client", None))
     original = api_client._async_httpx_client
     if original is None:
         # The google-auth path, which sends through aiohttp sessions the SDK
@@ -296,7 +304,7 @@ def _bind_async_client_per_loop(built: Any) -> None:
     build_class = type(original)
     try:
         api_client._async_httpx_client = loop_bound_async_client(
-            lambda: build_class(**args), template=original
+            lambda: hold_connections(build_class(**args)), template=original
         )
     except TypeError as exc:
         layout_not_recognised("gemini", str(exc))

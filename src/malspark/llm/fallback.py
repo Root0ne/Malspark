@@ -41,7 +41,28 @@ from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import ConfigDict, Field, PrivateAttr
 
 from malspark.core.logger import logger
-from malspark.llm.transient import MODEL_LIST_TAG
+from malspark.core.lost_connection import (
+    BACK,
+    STOPPED,
+    ConnectionWait,
+    lost_connection,
+    wait_here,
+    wait_on_the_loop,
+)
+from malspark.llm.transient import (
+    IN_A_LIST,
+    IN_A_LIST_AGAIN,
+    MODEL_LIST_TAG,
+    connection_wait,
+    list_waits,
+    note_address,
+    note_reached,
+    note_time_lost,
+    note_waited_out,
+    recorder_of,
+    refused_repeat,
+    time_lost,
+)
 
 # The keys an answer carries about the model that gave it: its label, the
 # reason the list moved, and its place in the list (0 the first model).
@@ -321,6 +342,9 @@ class FallbackChatModel(BaseChatModel):
     on. The last model, which nothing follows, waits as long as the provider
     asks where the loop's own clock allows it.
 
+    **A lost connection is waited out by the list as a whole**, after every
+    model on it was asked (:class:`_Asking`).
+
     **Reasoning stays with its writer.** A model is sent the history without
     the reasoning blocks another provider's model wrote, which it cannot read;
     the history itself keeps them.
@@ -496,6 +520,7 @@ class FallbackChatModel(BaseChatModel):
         never falls below :data:`MIN_TURN_DEADLINE_SECONDS` (or the share of
         the whole loop, for a loop shorter than that), because a deadline of
         nothing would move every turn at the end of a loop to the next model.
+        What a lost connection took of a clock that moves by it is left too.
         """
         if index + 1 >= len(self.models):
             return None
@@ -503,12 +528,12 @@ class FallbackChatModel(BaseChatModel):
         if own is not None and own[0] == id(self) and own[2] > 0:
             _owner, ends, share, whole = own
             floor = min(MIN_TURN_DEADLINE_SECONDS, whole)
-            return float(max(floor, share * max(0.0, ends - time.monotonic())))
+            return float(max(floor, share * max(0.0, ends + time_lost() - time.monotonic())))
         with self._lock:
             ends, share = self._loop_ends, self._share
         if ends is not None and share > 0:
             floor = min(MIN_TURN_DEADLINE_SECONDS, self.turn_deadline)
-            return max(floor, share * max(0.0, ends - time.monotonic()))
+            return max(floor, share * max(0.0, ends + time_lost() - time.monotonic()))
         if self.turn_deadline > 0:
             return self.turn_deadline
         return None
@@ -594,7 +619,9 @@ class FallbackChatModel(BaseChatModel):
         # The label is added once, by ``_failed``, in front of this reason.
         return ModelStalled(f"did not answer within its turn deadline of {_duration(deadline)}")
 
-    def _ask_sync(self, index: int, runnable: Any, messages: Any, stop: Any, call: Any) -> Any:
+    def _ask_sync(
+        self, index: int, runnable: Any, messages: Any, stop: Any, call: Any, how: str = IN_A_LIST
+    ) -> Any:
         deadline = self._deadline(index)
         if deadline is None:
             return runnable.invoke(messages, stop=stop, **call)
@@ -616,7 +643,9 @@ class FallbackChatModel(BaseChatModel):
 
         def _run() -> None:
             try:
-                answer = runnable.invoke(messages, stop=stop, **call)
+                # The thread starts with no context of the caller's.
+                with list_waits(how):
+                    answer = runnable.invoke(messages, stop=stop, **call)
             except BaseException as exc:  # noqa: BLE001 — handed back to the caller
                 with settled:
                     outcome["error"] = exc
@@ -677,36 +706,46 @@ class FallbackChatModel(BaseChatModel):
     ) -> ChatResult:
         admission = _admission_of(kwargs)
         tools, tool_kwargs, call = self._split(kwargs)
-        failures: list[str] = []
-        retried: list[str] = []
-        index = self.answering
-        waited: Exception | None = None  # the failure this model is asked again after
-        while index < len(self.models):
-            runnable = self._runnable(self.models[index], tools, tool_kwargs)
-            try:
-                with self._attempt(index, admission, call, waited is not None) as attempt_call:
-                    readable = self._readable_by(index, messages)
-                    answer = self._ask_sync(index, runnable, readable, stop, attempt_call)
-            except Exception as raised:
-                exc = _behind(raised, waited, bool(failures))
-                if provider_failure(exc) is None:
-                    raise
-                pause = self._pause(index, exc, waited is not None)
-                if pause is not None:
-                    waited = exc
-                    time.sleep(pause)
+        asking = _Asking(self)
+        try:
+            while asking.index < len(self.models):
+                index = asking.index
+                runnable = self._runnable(self.models[index], tools, tool_kwargs)
+                try:
+                    with self._attempt(index, admission, call, asking.again) as attempt_call:
+                        readable = self._readable_by(index, messages)
+                        with list_waits(asking.how):
+                            answer = self._ask_sync(
+                                index, runnable, readable, stop, attempt_call, asking.how
+                            )
+                except Exception as raised:
+                    pause = asking.failed(raised)
+                    if pause and asking.waiting:
+                        wait_here(pause)
+                    elif pause:
+                        time.sleep(pause)
                     continue
-                failures.append(self._failed(index, exc))
-                retried.extend(_retries_given_up(exc))
-                if index + 1 >= len(self.models):
-                    _carry_retries(exc, retried)
-                    if exc is raised:
-                        raise
-                    raise exc from exc.__cause__
-                index, waited = index + 1, None
-                continue
-            return self._stamp(answer, index, failures, retried)
+                asking.over(BACK)
+                return self._stamp(answer, index, asking.before(index), asking.retried)
+        finally:
+            asking.close()
         raise RuntimeError(f"{self.agent or 'agent'} has no model to call")
+
+    async def ainvoke(self, *args: Any, **kwargs: Any) -> Any:
+        """LangChain's, with a cancel of the job during a wait raised as the cancel.
+
+        It reads what a call was ended by as a failed answer, and fails itself
+        over one that is no error of a model.
+        """
+        from malspark.core.cancellation import current
+
+        try:
+            return await super().ainvoke(*args, **kwargs)
+        except Exception:
+            job = current()
+            if job is not None:
+                job.check("while a model was asked")
+            raise
 
     async def _agenerate(
         self,
@@ -722,36 +761,159 @@ class FallbackChatModel(BaseChatModel):
     ) -> ChatResult:
         admission = _admission_of(kwargs)
         tools, tool_kwargs, call = self._split(kwargs)
-        failures: list[str] = []
-        retried: list[str] = []
-        index = self.answering
-        waited: Exception | None = None  # the failure this model is asked again after
-        while index < len(self.models):
-            runnable = self._runnable(self.models[index], tools, tool_kwargs)
-            try:
-                with self._attempt(index, admission, call, waited is not None) as attempt_call:
-                    readable = self._readable_by(index, messages)
-                    answer = await self._ask_async(index, runnable, readable, stop, attempt_call)
-            except Exception as raised:
-                exc = _behind(raised, waited, bool(failures))
-                if provider_failure(exc) is None:
-                    raise
-                pause = self._pause(index, exc, waited is not None)
-                if pause is not None:
-                    waited = exc
-                    await asyncio.sleep(pause)
+        asking = _Asking(self)
+        try:
+            while asking.index < len(self.models):
+                index = asking.index
+                runnable = self._runnable(self.models[index], tools, tool_kwargs)
+                try:
+                    with self._attempt(index, admission, call, asking.again) as attempt_call:
+                        readable = self._readable_by(index, messages)
+                        with list_waits(asking.how):
+                            answer = await self._ask_async(
+                                index, runnable, readable, stop, attempt_call
+                            )
+                except Exception as raised:
+                    pause = asking.failed(raised)
+                    if pause and asking.waiting:
+                        await wait_on_the_loop(pause)
+                    elif pause:
+                        await asyncio.sleep(pause)
                     continue
-                failures.append(self._failed(index, exc))
-                retried.extend(_retries_given_up(exc))
-                if index + 1 >= len(self.models):
-                    _carry_retries(exc, retried)
-                    if exc is raised:
-                        raise
-                    raise exc from exc.__cause__
-                index, waited = index + 1, None
-                continue
-            return self._stamp(answer, index, failures, retried)
+                asking.over(BACK)
+                return self._stamp(answer, index, asking.before(index), asking.retried)
+        finally:
+            asking.close()
         raise RuntimeError(f"{self.agent or 'agent'} has no model to call")
+
+
+class _Asking:
+    """Where one call is in its list: the model asked now, and what the ones before it failed of.
+
+    **A lost connection is waited out by the list, once every model was asked.**
+    Another provider behind the same dead line is no help, and one that is
+    reachable, a server on this machine above all, answers at once: so no model
+    waits by itself. Where the list came to its end and a model's connection was
+    gone, the list waits (``core.lost_connection``) and asks the models whose
+    connection it was again, in the list's own order. A model that failed for
+    another reason has said so and is not asked again.
+    """
+
+    def __init__(self, models: FallbackChatModel) -> None:
+        self._list = models
+        self.index = models.answering
+        self.retried: list[str] = []
+        self._failures: dict[int, str] = {}
+        # The failure the model at ``index`` is asked again after.
+        self._waited: Exception | None = None
+        # The models to ask after the one at ``index``, and those of this round
+        # whose connection was gone, with the failure of each.
+        self._next = list(range(self.index + 1, len(models.models)))
+        self._gone: dict[int, tuple[str, Exception]] = {}
+        self._behind_round: dict[int, Exception] = {}
+        self._line: ConnectionWait | None = None
+        self._asked_at = time.monotonic()
+
+    @property
+    def again(self) -> bool:
+        """Whether the model at ``index`` was asked before in this call."""
+        return self._waited is not None
+
+    @property
+    def waiting(self) -> bool:
+        return self._line is not None and self._line.under_way
+
+    @property
+    def how(self) -> str:
+        return IN_A_LIST_AGAIN if self.waiting else IN_A_LIST
+
+    def over(self, outcome: str) -> None:
+        if self._line is not None:
+            self._line.over(outcome)
+
+    def close(self) -> None:
+        """The call is over; a wait still under way was ended from outside."""
+        if self._line is not None:
+            self._line.close(STOPPED)
+
+    def before(self, index: int) -> list[str]:
+        """The failures of the models before ``index``, in order."""
+        return [said for at, said in sorted(self._failures.items()) if at < index]
+
+    def failed(self, raised: Exception) -> float:
+        """What to wait, in seconds, before the model at ``index`` is asked; ``index`` moved on.
+
+        Raises the failure the call ends with where no model is left to ask.
+        """
+        recorder, since = recorder_of(self._list.models[self.index]), self._asked_at
+        pause: float | None = None
+        try:
+            pause = self._next_after(raised)
+        finally:
+            if lost_connection(raised) is not None:
+                note_time_lost(recorder, since, pause)
+            else:
+                note_reached()
+            self._asked_at = time.monotonic() + (pause or 0.0)
+        return pause
+
+    def _next_after(self, raised: Exception) -> float:
+        models = self._list
+        exc = _behind(raised, self._waited, bool(self._failures))
+        if provider_failure(exc) is None:
+            raise raised
+        lost = None if refused_repeat(exc) is not None else lost_connection(exc)
+        if self.waiting and lost is None and refused_repeat(exc) is None:
+            # Something answered: the line is there again.
+            self.over(BACK)
+        pause = models._pause(self.index, exc, self._waited is not None)
+        if pause is not None:
+            self._waited = exc
+            return pause
+        if lost is not None:
+            self._gone[self.index] = (lost, exc)
+        if not (self.waiting and lost is not None):
+            self._failures[self.index] = models._failed(self.index, exc)
+            self.retried.extend(_retries_given_up(exc))
+        if self._next:
+            self._to(self._next.pop(0))
+            return 0.0
+        pause = self._wait_out()
+        if pause is not None:
+            return pause
+        if self._line is not None and self._line.tries:
+            note_waited_out(exc)
+        _carry_retries(exc, self.retried)
+        if exc is raised:
+            raise raised
+        raise exc from exc.__cause__
+
+    def _to(self, index: int) -> None:
+        self.index = index
+        self._waited = self._behind_round.get(index)
+
+    def _wait_out(self) -> float | None:
+        """The pause before the models whose connection was gone are asked again, or ``None``."""
+        if not self._gone:
+            return None
+        gone = [recorder_of(self._list.models[index]) for index in sorted(self._gone)]
+        if self._line is None:
+            # One address that is waited for is enough: all are asked again.
+            waits = map(connection_wait, gone)
+            self._line = next((wait for wait in waits if wait is not None), None)
+        if self._line is None:
+            return None
+        pause = self._line.pause(self._gone[min(self._gone)][0])
+        if pause is None:
+            if self._line.used_up:
+                for recorder in gone:
+                    note_address(recorder, there=False)
+            return None
+        self._behind_round = {index: exc for index, (_lost, exc) in self._gone.items()}
+        order, self._gone = sorted(self._gone), {}
+        self._next = order[1:]
+        self._to(order[0])
+        return pause
 
 
 def _provider_named(label: str) -> str:

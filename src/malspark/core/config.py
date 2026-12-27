@@ -894,6 +894,14 @@ class LLMConfig(BaseModel):
     # leaves the other half of the loop to the model that stays for it.
     fallback_turn_share: Annotated[float, Field(gt=0.0, lt=1.0)] = 0.5
 
+    # How long one call of a job waits for a connection that is gone to come
+    # back, in seconds in all (``malspark.core.lost_connection``): the model
+    # providers' and the sandbox's alike. A line that is down for some minutes
+    # otherwise ends a run the attempts of a few seconds cannot carry over. It
+    # never outlasts the clock the call runs under or the job. 0 waits for
+    # nothing: the usual attempts, then the failure.
+    connection_wait_seconds: Annotated[int, Field(ge=0, le=86400)] = 1800
+
     # The operator's spend ceiling for one job, in US dollars; ``None`` (the
     # default) is none. Spend is the provider-reported usage of every call —
     # cached input, input and output tokens — at the prices of the model that

@@ -62,6 +62,7 @@ from malspark.core.truncation_ledger import ended_at_the_window, limit_reached
 from malspark.llm.answer_text import structured_answer_text
 from malspark.llm.anthropic_history import SENT_AGAIN, SHARED_HEAD
 from malspark.llm.registry import schema_tool_worth_offering, structured_output_supported_for_llm
+from malspark.llm.transient import TimeLost
 from malspark.pipeline.feedback_mode import feeds_back
 from malspark.pipeline.validation import (
     CHANNEL_BINDING_CODE,
@@ -163,7 +164,7 @@ from malspark.reporting.models import (
     TechnicalAnalysis,
     TechnicalSubsection,
 )
-from malspark.reporting.round_clock import RoundClock, correction_held, round_clock
+from malspark.reporting.round_clock import RoundClock, correction_held, round_clock, within
 from malspark.reporting.stated_host_values import with_held_in
 from malspark.schemas.evidence import read_text
 from malspark.utils.json_cleaner import safe_parse_json
@@ -2274,34 +2275,19 @@ class ReportComposer:
 
         With ``resize``, a wait that runs out is sized again from the pace
         measured since (:meth:`_section_timeout`) and kept running while the
-        new wait is longer; it is never shortened. ``wait[0]`` holds the wait
-        that applied when the call ended. A correction inside ``call`` ends
-        before the wait does (``round_clock``).
+        new wait is longer; it is never shortened. What a lost connection took
+        is not the section's and makes the wait longer too. ``wait[0]`` holds
+        the wait that applied when the call ended. A correction inside ``call``
+        ends before the wait does (``round_clock``).
         """
-        if not resize:
-            with round_clock(RoundClock(wait)):
-                return await asyncio.wait_for(call, timeout=wait[0])
         clock = RoundClock(
             wait,
-            longer=lambda: self._section_timeout(prompt_chars),
+            longer=(lambda: self._section_timeout(prompt_chars)) if resize else None,
             extended=self._start_the_section_clock,
+            lost=TimeLost(),
         )
-        # The task keeps the clock of the context it is made in.
         with round_clock(clock):
-            task = asyncio.ensure_future(call)
-        try:
-            while True:
-                done, _pending = await asyncio.wait({task}, timeout=max(0.0, clock.left()))
-                if done:
-                    return task.result()
-                # A correction inside may have made the wait longer already.
-                if clock.left() <= 0 and not clock.renew():
-                    raise TimeoutError
-        finally:
-            if not task.done():
-                task.cancel()
-                with contextlib.suppress(asyncio.CancelledError, Exception):
-                    await task
+            return await within(call, clock)  # type: ignore[no-any-return]
 
     def _item_chars(self, prompt_chars: int, answers: int) -> int | None:
         """How many characters of each claim and tool answer this section may show, or ``None``.
@@ -2527,7 +2513,8 @@ class ReportComposer:
             if not mine:
                 continue
             try:
-                sent, out = await asyncio.wait_for(ask(mine), timeout=self._section_timeout())
+                clock = RoundClock([self._section_timeout()], lost=TimeLost())
+                sent, out = await within(ask(mine), clock)
             except Exception as exc:  # noqa: BLE001 — the section's answer stands
                 logger.warning(
                     "ReportComposer: section '%s' was not asked about the other option table "

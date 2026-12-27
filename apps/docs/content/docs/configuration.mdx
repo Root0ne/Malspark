@@ -239,6 +239,17 @@ one per turn), and the next loop starts at the first model again.
 A model named twice in one list is refused on save. An entry without
 `fallbacks` is the single-model form every entry had before, unchanged.
 
+A connection that is gone (no name, no route, refused, reset, not made in time,
+or sent data nobody acknowledges) is waited out after the usual attempts, by a
+list once every model on it was asked: `core.llm.connection_wait_seconds` (1800)
+is the most one call of a job waits in all, 0 is not at all. An address that has
+not answered in the job, which may be a wrong one, is not waited for. The sandbox's
+status, report and downloads wait by the same setting. What such a wait took is
+not counted against the time a report section has, nor against the verdict's where
+no time limit is set for the judge. A server on this machine,
+and one on the local network that is not running, is not waited for. See
+[Providers](/docs/architecture/providers/).
+
 Which model answered is recorded on every turn — on the ledger entry of each
 call the turn asked for and per agent in `run_summary.models` — and the switch
 is recorded once, with the reason in words: in the run summary and as a

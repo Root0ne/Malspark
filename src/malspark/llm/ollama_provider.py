@@ -237,6 +237,8 @@ def _bind_async_client_per_loop(built: Any) -> None:
     except ImportError as exc:
         layout_not_recognised("ollama", f"langchain_ollama's URL helpers moved ({exc})")
         return
+    from malspark.core.lost_connection import hold_connections
+
     client_class: Any = type(holder)
     client_kwargs = dict(built.client_kwargs or {})
     host, auth_headers = parse_url_with_auth(built.base_url)
@@ -244,7 +246,8 @@ def _bind_async_client_per_loop(built: Any) -> None:
     async_kwargs = {**client_kwargs, **(built.async_client_kwargs or {})}
     try:
         holder._client = loop_bound_async_client(
-            lambda: client_class(host=host, **async_kwargs)._client, template=original
+            lambda: hold_connections(client_class(host=host, **async_kwargs)._client, host),
+            template=original,
         )
     except TypeError as exc:
         layout_not_recognised("ollama", str(exc))
@@ -483,6 +486,10 @@ class OllamaProvider(LLMProvider):
             num_ctx=self._config.llm.ollama.num_ctx,
             **kwargs,
         )
-        # Its async connections never cross event loops.
+        # Its async connections never cross event loops, and every connection is
+        # held as each provider's are (``core.lost_connection``).
         _bind_async_client_per_loop(built)
+        from malspark.core.lost_connection import hold_connections
+
+        hold_connections(getattr(getattr(built, "_client", None), "_client", None), base_url)
         return built  # type: ignore[no-any-return]
