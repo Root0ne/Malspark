@@ -567,7 +567,10 @@ class IndicatorRecord(BaseModel):
     it, ``registry`` where nothing tells a key from a value), a mutex or a
     digest. ``process_id`` is the id the report's process list gives the
     process, ``guest_pid`` the guest's where the report states one, ``task``
-    the task both are of.
+    the task both are of. ``file_acts`` is what the sandbox's words beside a
+    path say was done with the file (``reporting.file_acts``), empty where they
+    say no such act; ``sample_process_tree`` is then whether they place the
+    process in the sample's tree.
     """
 
     model_config = _STRICT_CONFIG
@@ -577,6 +580,10 @@ class IndicatorRecord(BaseModel):
     process_id: str
     guest_pid: str = Field(default="", exclude_if=lambda value: not value)
     task: str = Field(default="", exclude_if=lambda value: not value)
+    file_acts: list[Literal["created", "changed", "renamed"]] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
+    sample_process_tree: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     # The detonations the indicator was observed in (``ObservedIn``).
     observed_in: list[ObservedIn] = _observed_in()
 
@@ -1394,10 +1401,11 @@ RuleClause = Literal["sha256", "imphash", "strings"]
 
 
 class ValueLeftOut(BaseModel):
-    """A value a built draft's selection left out, and why (``detection_signatures``).
+    """A value a built draft left out, and why (``detection_signatures``).
 
     Kept on the rule's record, never printed: ``why`` is the catalogue's reason
-    or the selected value it is taken out for (``selection_specific``).
+    or the selected value it is taken out for (``selection_specific``), or why
+    a file name is not matched on (``file_acts``), which the draft counts.
     """
 
     model_config = _STRICT_CONFIG
@@ -1855,6 +1863,16 @@ class InventoryQuestion(BaseModel):
         return bool(self.addresses) and len(self.listed) == len(self.addresses)
 
 
+class InventoryTable(BaseModel):
+    """An analyst's table that types addresses, names or URLs and whose kind lists no
+    indicators, so none of its values was read: its kind and how many rows type one."""
+
+    model_config = _STRICT_CONFIG
+
+    kind: str
+    rows: int
+
+
 class LimitationInventory(BaseModel):
     """What the run could not do, measured once from the ledger at report time.
 
@@ -1888,6 +1906,10 @@ class LimitationInventory(BaseModel):
     questions: list[InventoryQuestion] = Field(default_factory=list)
     # Each sandbox task granted less analysis time than was asked.
     short_analyses: list[InventoryShortAnalysis] = Field(default_factory=list)
+    # Each analyst's table of typed network values that was not read as indicators.
+    tables_not_read: list[InventoryTable] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
 
 
 class C2Channel(BaseModel):

@@ -32,6 +32,9 @@ before the report's prose is written, and stored on the report
   states both times (``run_summary.environment.detonations``, ``analysis_time``).
 * **Capture**: the window and packet count of the capture an entry of the
   declared kind ``pcap`` read.
+* **Tables not read**: each analyst's table that types addresses, names or URLs
+  while its kind lists no indicators, by its kind and how many of its rows do
+  (``ledger_projection.typed_rows_not_kept``).
 * **Open questions**: each one filed, with the listings of the routines it
   names; a question every routine of which has listed code is marked so, and
   "after it was filed" where each listing came after its analyst's last entry.
@@ -62,6 +65,7 @@ from malspark.reporting.models import (
     InventoryQuestion,
     InventorySection,
     InventoryShortAnalysis,
+    InventoryTable,
     InventoryTool,
     LimitationInventory,
     MalwareReport,
@@ -103,6 +107,7 @@ RECORDED_EACH = "recorded_each"
 SANDBOX_HELD = "sandbox_held"
 SANDBOX = "sandbox"
 CAPTURE = "capture"
+TABLES = "tables"
 QUESTIONS = "questions"
 MARKS = "marks"
 CLAIMS = "claims"
@@ -224,7 +229,22 @@ def build_inventory(report: MalwareReport, entries: Iterable[Any]) -> Limitation
         capture=_capture(entries),
         questions=_questions(read.questions, listed, entries),
         short_analyses=_short_analyses(report),
+        tables_not_read=_tables_not_read(report),
     )
+
+
+def _tables_not_read(report: MalwareReport) -> list[InventoryTable]:
+    """Each analyst's table that types network values and is of a kind no reader keeps."""
+    from malspark.reporting.ledger_projection import typed_rows_not_kept
+    from malspark.reporting.ledger_report import artifact_sections, listed_headings, listed_rows
+
+    out: list[InventoryTable] = []
+    for kind, section in artifact_sections(getattr(report, "sections", None)):
+        rows = [row for _analyst, _cited, row in listed_rows(section)]
+        count = typed_rows_not_kept(kind, rows, listed_headings(section))
+        if count:
+            out.append(InventoryTable(kind=kind, rows=count))
+    return out
 
 
 def _reasons(report: MalwareReport) -> dict[str, Any]:
@@ -705,6 +725,23 @@ def _capture_row(inv: LimitationInventory, entry: Callable[[str], str] = str) ->
     ]
 
 
+def _tables_row(inv: LimitationInventory, name: Callable[[str], str]) -> list[InventoryRow]:
+    if not inv.tables_not_read:
+        return []
+    listed = ", ".join(
+        f"{name(table.kind)} ({table.rows} {_plural(table.rows, 'row', 'rows')})"
+        for table in inv.tables_not_read
+    )
+    return [
+        InventoryRow(
+            TABLES,
+            "Analysts' tables of addresses, names or URLs not read as indicators, since "
+            f"their kind lists none: {listed}.",
+            printed=True,
+        )
+    ]
+
+
 def reason_label(reason: str) -> str:
     """An open question's reason as a printed line names it: its declared label, and a
     word outside the declared reasons the label of ``other``, never its code."""
@@ -799,6 +836,7 @@ def inventory_rows(
         *_recorded_rows(inv, quote, name),
         *_sandbox_rows(inv, name, entry),
         *_capture_row(inv, entry),
+        *_tables_row(inv, name),
         *_question_rows(inv, reason_as, entry),
     ]
     if claims_not_discussed:
@@ -823,7 +861,7 @@ def printed_rows(
     entry: Callable[[str], str] = str,
     claims_not_discussed: int | None = None,
 ) -> list[InventoryRow]:
-    """The rows section 11 prints: each one that states a limit, at most seven, an open
+    """The rows section 11 prints: each one that states a limit, at most eight, an open
     question's reason by its label."""
     rows = inventory_rows(
         inv,
