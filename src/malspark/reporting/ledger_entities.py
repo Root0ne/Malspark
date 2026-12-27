@@ -45,6 +45,13 @@ from functools import lru_cache
 from typing import Any
 
 from malspark.agents.function_map import function_artefacts, one_spelling
+from malspark.analysis.function_index_reads import (
+    CALLS,
+    STRINGS_COUNTED,
+    IndexReads,
+    index_reads,
+    unlisted,
+)
 
 __all__ = [
     "RELATION_KEYS",
@@ -91,11 +98,13 @@ def _hex(value: Any) -> int | None:
 @dataclass(frozen=True)
 class ApiCall:
     """A routine the function index lists calling an API, through ``slot`` (none for an
-    import), and the entries naming the slot."""
+    import), the entries naming the slot, and the index answer that lists the call (none
+    where the index is one entry)."""
 
     routine: int
     slot: int | None
     named_by: tuple[str, ...] = ()
+    entry: str = ""
 
 
 @dataclass
@@ -161,6 +170,17 @@ class RunNames:
     # Whether the index was read whole: only then does a routine it lists no call
     # in call nothing it lists.
     index_whole: bool = False
+    # Whether its rows were cut, so a routine it lists no row for may have one.
+    index_cut: bool = False
+    # The index answers of another form the rows come from
+    # (``function_index_reads``), where the pack's own rows are not whole, and
+    # the entries that list no routine; the entry that lists each routine.
+    index_reads: IndexReads = field(default_factory=IndexReads)
+    row_entry: dict[int, str] = field(default_factory=dict)
+    # The routines a row counts strings of and writes none, and the routines read
+    # that hold nothing of their own, each with the entry that says so.
+    strings_counted: dict[int, str] = field(default_factory=dict)
+    rows_bare: dict[int, str] = field(default_factory=dict)
     bases: tuple[int, ...] = ()
     # The text keys the index ties to each routine, in the order it lists them.
     texts_of: dict[int, list[str]] = field(default_factory=dict)
@@ -218,7 +238,7 @@ def _sources(cell: Mapping[str, Any]) -> list[str]:
 
 
 def _index(names: RunNames, data: Mapping[str, Any], entry_id: str) -> None:
-    """The function index's rows: each routine's calls, names, texts and callees."""
+    """The function index's rows of one answer: each routine's calls, names, texts and callees."""
     spell = names.bases
     rows: set[int] = set()
     for row in data.get("rows") or []:
@@ -239,14 +259,14 @@ def _index(names: RunNames, data: Mapping[str, Any], entry_id: str) -> None:
             if held is None:
                 continue
             at = one_spelling(slot, spell) if slot is not None else None
-            held.calls.append(ApiCall(routine, at, tuple(_sources(cell))))
+            held.calls.append(ApiCall(routine, at, tuple(_sources(cell)), entry_id))
             held.resolved.update(dict.fromkeys([entry_id, *_sources(cell)]))
             if at is not None:
                 names.slots.setdefault(at, held.name)
         for cell in row.get("imports") or []:
             held = _api(names, str(cell.get("name") or "")) if isinstance(cell, Mapping) else None
             if held is not None:
-                held.calls.append(ApiCall(routine, None, tuple(_sources(cell))))
+                held.calls.append(ApiCall(routine, None, tuple(_sources(cell)), entry_id))
                 held.imported[entry_id] = None
         for cell in row.get("resolved") or []:
             held = _api(names, str(cell.get("name") or "")) if isinstance(cell, Mapping) else None
@@ -286,6 +306,95 @@ def _index(names: RunNames, data: Mapping[str, Any], entry_id: str) -> None:
     names.index_entry = entry_id
 
 
+def _names_listed(names: RunNames) -> set[tuple[Any, ...]]:
+    """What the index rows read so far list, as ``function_index_reads.unlisted`` keeps it."""
+    seen: set[tuple[Any, ...]] = {(routine,) for routine in names.rows}
+    for key, held in names.apis.items():
+        seen.update((call.routine, CALLS, key) for call in held.calls)
+        seen.update((routine, "resolves", key) for routine in held.resolved_in)
+    return seen
+
+
+def _named_in(names: RunNames, routine: int, row: Mapping[str, Any], entry_id: str) -> None:
+    """The calls and resolved names ``row`` lists in ``routine``, under the entry it is from."""
+    for key in ("slot_calls", "imports"):
+        for cell in row.get(key) or ():
+            held = _api(names, str(cell.get("name") or ""))
+            if held is None:
+                continue
+            slot = _hex(cell.get("slot"))
+            at = one_spelling(slot, names.bases) if slot is not None else None
+            held.calls.append(ApiCall(routine, at, tuple(_sources(cell)), entry_id))
+            (held.imported if key == "imports" else held.resolved)[entry_id] = None
+    for cell in row.get("resolved") or ():
+        held = _api(names, str(cell.get("name") or ""))
+        if held is not None:
+            held.resolved.update(dict.fromkeys([entry_id, *_sources(cell)]))
+            held.resolved_in[routine] = None
+
+
+def _index_read_again(names: RunNames, reads: IndexReads, stated: int) -> None:
+    """The routines the index answers of another form list, where the pack's rows are not whole.
+
+    Every answer that lists a routine, or a name in one, that those before it do not is
+    read, the pack's own rows first: a row of theirs writes more than a text line does.
+    Each name is held under the entry that lists it. The index is whole where these
+    answers are and list every routine the pack's rows do, and as many as it states
+    (``stated``, 0 where it states no number).
+    """
+    names.index_reads = reads
+    used = reads.used()
+    if not used:
+        return
+    entry_id = names.index_entry
+    # What the pack's own rows list stays theirs.
+    names.row_entry = dict.fromkeys(names.callees, entry_id)
+    seen = _names_listed(names)
+    rows: set[int] = set()
+    for read in used:
+        for at, listed in read.rows.items():
+            routine = one_spelling(at, names.bases)
+            rows.add(routine)
+            row = unlisted(routine, listed, seen)
+            if row is None:
+                continue
+            names.row_entry.setdefault(routine, read.entry)
+            if row.get(STRINGS_COUNTED):
+                names.strings_counted.setdefault(routine, read.entry)
+            _named_in(names, routine, row, read.entry)
+    # A routine alone in its answer may be read of an index that is whole without it.
+    for read in reads.read:
+        for at in read.bare:
+            names.rows_bare.setdefault(one_spelling(at, names.bases), read.entry)
+    covered = names.rows <= rows and stated <= len(rows)
+    names.rows |= rows
+    names.index_entry = ", ".join(
+        dict.fromkeys([*([entry_id] if entry_id else []), *(read.entry for read in used)])
+    )
+    names.index_whole = covered and reads.complete()
+    names.index_cut = not names.index_whole
+
+
+def _calls_listed_elsewhere(names: RunNames, reads: IndexReads) -> None:
+    """The calls an index answer lists that the index the facts name does not.
+
+    With them no fact says a call is listed nowhere that an answer lists. Nothing else
+    of those answers is read: every other fact is the named index's.
+    """
+    named = names.index_entry.split(", ")
+    others = [read for read in (*reads.read, *reads.listed) if read.entry not in named]
+    if not others:
+        return
+    seen = _names_listed(names)
+    for read in others:
+        for at, listed in read.rows.items():
+            routine = one_spelling(at, names.bases)
+            row = unlisted(routine, listed, seen)
+            if row is not None:
+                calls = {key: row.get(key) for key in ("slot_calls", "imports")}
+                _named_in(names, routine, calls, read.entry)
+
+
 def _unset(value: Any) -> bool:
     """Whether an argument's value sets nothing: none, blank, empty quotes, or the
     literal text ``null``."""
@@ -317,6 +426,21 @@ def _about_the_sample(entry: Any, sample: Callable[[], tuple[str, ...]]) -> bool
         if not any(same_program(str(value), name) for name in sample()):
             return False
     return True
+
+
+def about_the_sample(pack: Callable[[], Iterable[Any]]) -> Callable[[Any], bool]:
+    """Whether an answer is about the sample (:func:`_about_the_sample`), its own names read
+    from the ``pack``'s answers once and only when an answer names a file."""
+    held: list[tuple[str, ...]] = []
+
+    def sample() -> tuple[str, ...]:
+        if not held:
+            from malspark.agents.image_range import _sample_names
+
+            held.append(_sample_names(pack()))
+        return held[0]
+
+    return lambda entry: _about_the_sample(entry, sample)
 
 
 def _format_rows(names: RunNames, entry: Any, data: Mapping[str, Any]) -> None:
@@ -425,18 +549,11 @@ def run_names(entries: Iterable[Any], bases: Sequence[int] = ()) -> RunNames:
     (``function_map.one_spelling``)."""
     entries = list(entries)
     names = RunNames(bases=tuple(bases))
-    held: list[tuple[str, ...]] = []
-
-    def _sample() -> tuple[str, ...]:
-        # The sample's own file names by the pipeline's pack answers, read once.
-        if not held:
-            from malspark.agents.image_range import _sample_names
-            from malspark.pipeline.triage_pack import pack_entries
-
-            held.append(_sample_names(pack_entries(entries)))
-        return held[0]
+    # The sample's own file names by the pipeline's pack answers, read once.
+    of_the_sample = about_the_sample(lambda: pack_entries(entries))
 
     from malspark.analysis.evidence_roots import placed_texts
+    from malspark.pipeline.triage_pack import pack_entries
 
     names.layouts, placed = placed_texts(entries)
     for text in placed:
@@ -445,7 +562,13 @@ def run_names(entries: Iterable[Any], bases: Sequence[int] = ()) -> RunNames:
     data = found.index_data
     if isinstance(data, Mapping):
         _index(names, data, str(found.index_entry or ""))
+        names.index_cut = found.index_cut
         names.index_whole = not found.index_cut and isinstance(data.get("other_callees"), Mapping)
+    reads = index_reads(entries, of_the_sample)
+    if not isinstance(data, Mapping) or found.index_cut:
+        stated = data.get("total") if isinstance(data, Mapping) else None
+        _index_read_again(names, reads, stated if isinstance(stated, int) else 0)
+    _calls_listed_elsewhere(names, reads)
     for entry in entries:
         if not getattr(entry, "ok", True):
             continue
@@ -454,6 +577,6 @@ def run_names(entries: Iterable[Any], bases: Sequence[int] = ()) -> RunNames:
         if not isinstance(data, Mapping) or ("export_rows" not in data and "imports" not in data):
             continue
         # Another file's exports and imports are none of the sample's.
-        if _about_the_sample(entry, _sample):
+        if of_the_sample(entry):
             _format_rows(names, entry, data)
     return names
