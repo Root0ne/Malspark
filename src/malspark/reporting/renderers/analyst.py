@@ -2467,7 +2467,7 @@ class _Analyst:
         export the value.
         """
         from malspark.reporting.renderers.stix_renderer import publishes
-        from malspark.reporting.stated_host_values import identifier_value
+        from malspark.reporting.stated_host_values import identifier_values
 
         report, ctx = self.report, self.ctx
         rows: list[tuple[str, str, str]] = []
@@ -2505,9 +2505,10 @@ class _Analyst:
         identifiers = list(self.ta.host_identifiers) if self.ta is not None else []
         answers = _identifier_answers(report)
         carried = matched = 0
+        values = identifier_values(identifiers, report)
         for index, item in enumerate(identifiers, start=1):
             answer = answers[index - 1] if index <= len(answers) else ""
-            stated = identifier_value(item, report)
+            stated = values[index - 1]
             # A row the rule publishes is the IOC table's row above.
             if stated.strip().lower() in seen or publishes(answer):
                 continue

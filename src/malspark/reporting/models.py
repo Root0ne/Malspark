@@ -1666,7 +1666,8 @@ class HostIdentifier(BaseModel):
     # exported (``reporting.stated_host_values``). ``held_in`` is code's, never
     # the model's: the cited entries that hold the value whole, written when
     # the composer applies the section (``stated_host_values.with_held_in``)
-    # and absent from the schema. ``None`` where no check is recorded and an
+    # and absent from the schema; empty too for a piece of a command, which is
+    # no value of its kind. ``None`` where no check is recorded and an
     # empty ``use`` are left out of the dump, so a stored report reads and
     # dumps as it did.
     model_config = _STRICT_CONFIG

@@ -6337,6 +6337,7 @@ def _typed_values_shown(section: Any, kind: str, ctx: _Context) -> list[set[str]
     (C15: the line counts the table's rows)."""
     from malspark.reporting.ledger_projection import kept_network_values, listed_non_network_values
     from malspark.reporting.ledger_report import listed_headings, listed_rows
+    from malspark.reporting.stated_host_values import identifier_values
 
     if listing_kind(kind) != "values":
         return None
@@ -6350,8 +6351,8 @@ def _typed_values_shown(section: Any, kind: str, ctx: _Context) -> list[set[str]
     for row in ctx.iocs:
         sources.setdefault(key(row.value), set()).add(str(row.source or ""))
     ta = ctx.report.technical_analysis
-    for item in ta.host_identifiers if ta is not None else []:
-        sources.setdefault(key(item.value), set()).add("")
+    for value in identifier_values(ta.host_identifiers if ta is not None else [], ctx.report):
+        sources.setdefault(key(value), set()).add("")
     places: list[set[str]] = []
     for listed in cells:
         values = [value for _kind, value, _p in listed_non_network_values(kind, [listed], headings)]
@@ -7075,10 +7076,11 @@ def _host_identifier_table(identifiers: list[Any], ctx: _Context) -> list[str]:
     (``stated_host_values.identifier_answers``): the IOC table holds a row for
     each one it publishes.
     """
-    from malspark.reporting.stated_host_values import identifier_value
+    from malspark.reporting.stated_host_values import identifier_values
 
     published = _published_in(ctx)
     answers = _identifier_answers(ctx)
+    values = identifier_values(identifiers, ctx.report)
     lines = [_subheading("", "Host identifiers read by the report model", REPORT_MODEL), ""]
     lines.append(_row("Kind", "Value", "Purpose", "Evidence", "Published"))
     lines.append(_divider(5))
@@ -7092,7 +7094,7 @@ def _host_identifier_table(identifiers: list[Any], ctx: _Context) -> list[str]:
             shown=index + 1 not in ctx.identifier_run_unshown,
         )
         cited += ctx.cited_row_mark(item)
-        value = identifier_value(item, ctx.report)
+        value = values[index]
         where = published(value)
         lines.append(
             _row(
