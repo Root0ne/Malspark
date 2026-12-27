@@ -246,9 +246,10 @@ store abandoned at its grace has its job's row marked in the pipeline's 10 s,
 which a run whose graph has returned does not use.
 
 The enrichment worker's shutdown waits the same way for the answers its
-lookups had received to be stored, 10 s, then closes their tool servers, Redis,
-the audit anchor and the engine, 10 s each: its `stop_grace_period` is 50 s. An
-enrichment that is stopped or fails part-way keeps those answers.
+lookups had received to be stored, 10 s. Closing their tool servers, side by
+side, publishing the event that says so, storing it, and closing Redis, the
+audit anchor and the engine take at most 10 s each: its `stop_grace_period` is
+70 s. An enrichment that is stopped or fails part-way keeps those answers.
 
 ## What a request holds while it waits on somebody else
 

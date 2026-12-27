@@ -955,7 +955,8 @@ class ApiClient {
    *  A 422 — an unknown key, a read-only key, an unsupported `format`, or a
    *  value that fails the same validation `PATCH` runs — surfaces as a
    *  `SettingsValidationError` carrying the per-key error map, exactly like
-   *  `patchSettings`. */
+   *  `patchSettings`; a key changed since the version `versions` names for it
+   *  is a `SettingsConflictError`, and nothing is imported. */
   async importSettings(body: ImportRequest): Promise<PatchResult> {
     const res = await this.settingsFetch("/api/v1/settings/import", {
       method: "POST",

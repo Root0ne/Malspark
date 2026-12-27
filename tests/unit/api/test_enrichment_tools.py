@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
@@ -206,3 +207,19 @@ async def test_a_withheld_tool_is_recorded_with_its_reason_and_said_in_the_discl
     lines = [line for line in disclosure_lines(again) if "was not asked" in line]
     assert len(lines) == 1 and "INTEL_KEY is not configured" in lines[0]
     assert "withheld" not in with_enrichment_asked({}, [])["enrichment"]
+
+
+@pytest.mark.asyncio
+async def test_a_server_that_does_not_close_leaves_the_others_closed() -> None:
+    _Handle.made = []
+    caller = ServerToolCaller(_settings(slow=_server(), quick=_server()), job_key="enrich-1")
+    with patch("malspark.providers.servers.ServerHandle", _Handle):
+        await caller("slow", "lookup_address", {"addr": "8.8.4.4"})
+        await caller("quick", "lookup_address", {"addr": "8.8.4.4"})
+    slow, quick = _Handle.made
+    with (
+        patch.object(slow, "aclose", new=asyncio.Event().wait),
+        pytest.raises(TimeoutError),
+    ):
+        await asyncio.wait_for(caller.aclose(), 0.05)
+    assert quick.closed

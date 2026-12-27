@@ -209,6 +209,9 @@ export interface Participant {
   /** Lines this participant has said. How many calls it made is counted from
    *  the feed by `toolCallsFromFeed`, which is the one place that counts. */
   messages: number;
+  /** Why its model is not asked yet, in the run's words, while a wait of it is
+   *  open: a lost connection, or a pause the provider asked for. */
+  waitingFor?: string;
 }
 
 export interface Conversation {
@@ -410,6 +413,8 @@ interface BuilderState {
   /** The line a failed run ends on, held apart from the stages so that it is
    *  drawn after all of them whenever in the run it arrived. */
   closing: ConversationItem | null;
+  /** Until when each agent's open wait lasts at most, in ms since the epoch. */
+  waits: Map<string, number>;
   /** How many events of the array have been folded. */
   consumed: number;
   /** The last event folded, which is how a continuation is recognised. */
@@ -433,6 +438,7 @@ function freshState(roster: JobRoster | null): BuilderState {
     pending: new Map(),
     feedback: new Map(),
     closing: null,
+    waits: new Map(),
     consumed: 0,
     last: null,
     textLength: 0,
@@ -546,9 +552,34 @@ export function restedLine(data: Record<string, unknown>): string {
   );
 }
 
+/** An agent's wait is over: it is back at its model, unless the event says otherwise. */
+function endWait(state: BuilderState, key: string): void {
+  if (!state.waits.delete(key)) return;
+  const who = state.participants.get(key);
+  if (!who) return;
+  who.waitingFor = undefined;
+  if (who.state === "waiting") who.state = "working";
+}
+
+/**
+ * Close the waits this event ends: the one of the agent it is about, and each
+ * whose time is up by the feed's own clock, since only a lost connection's
+ * wait is told again when it ends.
+ */
+function endWaits(state: BuilderState, event: RunEvent): void {
+  if (state.waits.size === 0) return;
+  const data = event.data ?? {};
+  endWait(state, text(data.agent) || speakerOf(text(data.speaker)));
+  const now = Date.parse(event.ts);
+  for (const [key, until] of [...state.waits]) {
+    if (now > until) endWait(state, key);
+  }
+}
+
 function fold(state: BuilderState, event: RunEvent): void {
   const data = event.data ?? {};
   const stageKey = text(data.stage);
+  endWaits(state, event);
   /* Keyed by the publisher's number, and by arrival order when a run has no
    * numbers — never by position in the array, which moves when an earlier
    * event arrives late and would remount every row after it. */
@@ -579,7 +610,15 @@ function fold(state: BuilderState, event: RunEvent): void {
     if (who) {
       if (phase === "done") who.state = "done";
       else if (phase === "analyzing") who.state = "working";
-      else who.state = "waiting";
+      else {
+        who.state = "waiting";
+        const seconds = Number(data.wait_s ?? 0);
+        const from = Date.parse(event.ts);
+        if (seconds > 0) {
+          state.waits.set(who.key, Number.isNaN(from) ? Infinity : from + seconds * 1000);
+          who.waitingFor = text(data.reason) || "its model is asked again after a pause";
+        }
+      }
     }
     return;
   }
@@ -965,7 +1004,8 @@ function intoRounds(items: ConversationItem[]): ConversationRound[] {
  * stage marked DONE with its duration beside it. Silence is not a state; the
  * stage the agent belongs to is, and it is the only thing that knows.
  *
- * A stage still running means the agent is working. A stage that finished means
+ * A stage still running means the agent is working, unless a wait of it is open
+ * (`waiting`): its model is not being asked. A stage that finished means
  * it is done, whether it said so or not. Anything else — a stage that was
  * skipped, or an agent no stage names, which is a specialist a lead reaches —
  * leaves the state the feed gave it.
@@ -974,9 +1014,10 @@ export function participantState(
   said: number,
   own: ParticipantState,
   stages: readonly StageState[],
+  waiting = false,
 ): ParticipantState {
   if (said > 0 || stages.length === 0) return own;
-  if (stages.includes("running")) return "working";
+  if (stages.includes("running")) return waiting ? "waiting" : "working";
   if (stages.includes("done")) return "done";
   return own;
 }
@@ -1019,6 +1060,7 @@ function snapshot(state: BuilderState): Conversation {
         p.messages,
         p.state,
         p.stages.map((key) => stageState.get(key)).filter((s) => s !== undefined),
+        state.waits.has(p.key),
       ),
     })),
     textLength: state.textLength,

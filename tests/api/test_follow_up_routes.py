@@ -464,6 +464,100 @@ def test_what_was_spent_still_counts_once_the_usage_events_are_past_their_retent
     assert [row.spent_usd for row in ceiling.stored.session.query(JobFollowUp)] == [0.10] * 3
 
 
+_REPORTER_ROW = {
+    "llm_calls": 4,
+    "input_tokens": 4_000,
+    "output_tokens": 2_000,
+    "models": {"gpt-test": 4},
+}
+
+
+def test_the_reporter_s_mean_answer_is_read_from_the_run_summary_once_its_calls_are_gone(
+    ceiling: Any,
+) -> None:
+    ceiling.stored.report.run_summary = {
+        "spend": {"spent_usd": 0.30},
+        "tokens": {"llm_calls": 9, "per_agent": {"reporter": _REPORTER_ROW}},
+    }
+    ceiling.stored.session.query(JobEvent).delete()
+    ceiling.stored.session.commit()
+
+    ceiling.ask()
+
+    (mean,) = ceiling.read[-1].records
+    assert (mean["agent"], mean["model"], mean["reported"]) == ("reporter", "gpt-test", True)
+    assert (mean["input_tokens"], mean["output_tokens"]) == (1_000, 500)
+    # The question's own call is on the events now, and is what a next one reads.
+    ceiling.ask()
+    assert [record["call"] for record in ceiling.read[-1].records] == ["follow-up"]
+
+
+@pytest.mark.parametrize("events", [True, False], ids=["events", "stored"])
+def test_the_reporter_s_own_share_counts_the_run_and_every_question(
+    ceiling: Any, monkeypatch: pytest.MonkeyPatch, events: bool
+) -> None:
+    from app.services import settings_service
+
+    async def _overrides(db: Any) -> dict[str, Any]:
+        return {"llm.agents": {"reporter": {"max_spend_usd": 5.0}}}
+
+    # The reporter's own ceiling alone, with none on the job.
+    monkeypatch.setattr(settings_service, "load_core_overrides", _overrides)
+    session = ceiling.stored.session
+    session.add(
+        JobEvent(
+            job_id=ceiling.stored.job.id,
+            seq=2,
+            type="model_usage",
+            payload={**_usage("loop turn", 0.40), "agent": "static"},
+            ts=datetime(2026, 10, 23, tzinfo=UTC),
+        )
+    )
+    ceiling.stored.report.run_summary = {
+        "spend": {
+            "spent_usd": 0.70,
+            "agent_ceilings": {"reporter": {"spent_usd": 0.30, "unpriced_tokens": 70}},
+        },
+        "tokens": {"llm_calls": 2},
+    }
+    session.commit()
+    ceiling.ask()
+    if not events:
+        session.query(JobEvent).delete()
+        session.commit()
+    ceiling.ask()
+
+    usd, tokens = ceiling.read[-1].reporter
+    assert usd == pytest.approx(0.40)
+    assert tokens == 70
+
+
+def test_the_reporter_s_share_of_a_run_that_kept_none_is_its_mean_call_priced(
+    ceiling: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services import settings_service
+
+    price = {"input_usd_per_mtok": 0.0, "output_usd_per_mtok": 100.0}
+
+    async def _overrides(db: Any) -> dict[str, Any]:
+        return {"llm.max_spend_usd_per_job": 1.0, "llm.model_prices": {"gpt-test": price}}
+
+    monkeypatch.setattr(settings_service, "load_core_overrides", _overrides)
+    row = {**_REPORTER_ROW, "models": {"gpt-test": 3, "local-model": 1}}
+    ceiling.stored.report.run_summary = {
+        "spend": {"spent_usd": 0.30},
+        "tokens": {"llm_calls": 9, "per_agent": {"reporter": row}},
+    }
+    ceiling.stored.session.query(JobEvent).delete()
+    ceiling.stored.session.commit()
+
+    ceiling.ask()
+
+    usd, tokens = ceiling.read[-1].reporter
+    assert usd == pytest.approx(3 * 500 * 100.0 / 1_000_000)
+    assert tokens == 1_500
+
+
 def test_a_run_whose_spend_is_recorded_nowhere_any_more_is_said(ceiling: Any) -> None:
     ceiling.stored.report.run_summary = {"tokens": {"llm_calls": 1}}
     ceiling.stored.session.query(JobEvent).delete()
@@ -841,7 +935,7 @@ async def test_a_driver_that_waits_on_once_cancelled_ends_the_record_of_the_cost
     caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(follow_up, "USAGE_WRITE_TIMEOUT", 0.01)
-    monkeypatch.setattr(follow_up, "USAGE_WRITE_GRACE", 0.01, raising=False)
+    monkeypatch.setattr(follow_up, "GIVE_UP_GRACE", 0.01)
     prepared: Any = SimpleNamespace(job_id=uuid.uuid4(), follow_up_id=uuid.uuid4())
     db = _Deaf()
     kept = asyncio.ensure_future(follow_up.keep_usage(db, prepared, [_usage("follow-up", 0.10)], 7))
@@ -1030,6 +1124,66 @@ async def test_a_question_whose_place_cannot_be_held_is_refused_and_not_asked(
     assert refused.value.status_code == 503
     assert "could not be opened (OSError)" in refused.value.detail
     assert lock.disposed == 1
+
+
+class _SilentLock(_Lock):
+    """A database that answers nothing at one step, and nothing to the first stop either."""
+
+    def __init__(self, at: str) -> None:
+        super().__init__()
+        self.at = at
+
+    async def _never(self, step: str) -> None:
+        if step != self.at:
+            return
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            await asyncio.Event().wait()
+
+    async def connect(self) -> _Lock:
+        await self._never("connect")
+        return await super().connect()
+
+    async def execute(self, statement: Any, params: Any = None) -> Any:
+        await self._never("ask")
+        return await super().execute(statement, params)
+
+    async def close(self) -> None:
+        await self._never("close")
+        await super().close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("nothing_spent")
+@pytest.mark.parametrize("at", ["connect", "ask", "close"])
+async def test_a_silent_database_holds_a_question_s_place_no_longer_than_the_bound(
+    monkeypatch: pytest.MonkeyPatch, at: str
+) -> None:
+    lock = _SilentLock(at)
+    monkeypatch.setattr("app.database.unpooled_engine", lambda like: lock)
+    monkeypatch.setattr(follow_up, "LOCK_TIMEOUT", 0.01)
+    monkeypatch.setattr(follow_up, "GIVE_UP_GRACE", 0.01)
+    asked: list[int] = []
+
+    async def _ask() -> None:
+        async with follow_up.one_at_a_time(_OnPostgres(), _limited_job()):
+            asked.append(1)
+
+    asking = asyncio.create_task(_ask())
+    await asyncio.wait({asking}, timeout=5)
+
+    assert asking.done()
+    refused = asking.exception()
+    if at == "close":
+        # The answer is there: a lock the server let go of late costs it nothing.
+        assert (refused, asked) == (None, [1])
+    else:
+        assert isinstance(refused, follow_up.FollowUpRefused)
+        assert (refused.status_code, asked) == (503, [])
+        assert "could not be opened (TimeoutError)" in refused.detail
+    assert lock.disposed == 1
+    assert not follow_up._place().locked()
 
 
 @pytest.mark.asyncio

@@ -91,12 +91,12 @@ ENRICH_CLOSE_GRACE = CANCEL_DELIVERY_GRACE
 def enrichment_shutdown_budget_seconds() -> float:
     """The longest SIGTERM takes to end the enrichment worker with jobs in flight.
 
-    Storing what the jobs received, their tool servers, and the worker's Redis
-    connection, anchor writes and engine: 10 s + 4 × 10 s as shipped. The jobs
-    end side by side. The compose file's ``stop_grace_period`` for the worker
-    is this sum.
+    Storing what the jobs received, their tool servers, the event that says so
+    and the feed it is stored through, and the worker's Redis connection, anchor
+    writes and engine: 10 s + 6 × 10 s as shipped. The jobs end side by side.
+    The compose file's ``stop_grace_period`` for the worker is this sum.
     """
-    return ENRICH_STORE_GRACE + 4 * ENRICH_CLOSE_GRACE
+    return ENRICH_STORE_GRACE + 6 * ENRICH_CLOSE_GRACE
 
 
 def enrichment_health_key() -> str:
@@ -517,8 +517,7 @@ async def enrich_threat_intel(
                     withheld=tools.withheld_rows() if tools is not None else [],
                 )
         finally:
-            # Before the store, and in this task: a connection that fails cancels
-            # the task that opened it, again and again until it is closed there.
+            # Before the store: no server is held open while the database is waited for.
             if tools is not None:
                 try:
                     await asyncio.wait_for(tools.aclose(), timeout=ENRICH_CLOSE_GRACE)
@@ -596,11 +595,10 @@ async def enrich_threat_intel(
         # before it hands out the first number for a job it is persisting.
         _start_event_feed(parent_job_id, db_session_factory)
         try:
-            await _publish_event(
-                redis_conn,
-                parent_job_id,
-                "enrichment_complete",
-                delta,
+            # Bounded, as a shutdown waits for it too.
+            await asyncio.wait_for(
+                _publish_event(redis_conn, parent_job_id, "enrichment_complete", delta),
+                timeout=ENRICH_CLOSE_GRACE,
             )
         finally:
             await _stop_event_feed(parent_job_id)

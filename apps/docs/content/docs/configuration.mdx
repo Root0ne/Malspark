@@ -32,7 +32,7 @@ same contract in short form.
 | Variable | Required | Default | Notes |
 | :-- | :-- | :-- | :-- |
 | `DATABASE_URL` | yes | `postgresql+asyncpg://malspark:malspark_dev@127.0.0.1:5432/malspark` | Async driver. |
-| `REDIS_URL` | yes | `redis://127.0.0.1:6379/0` | Job queue, events, rate-limit counters. |
+| `REDIS_URL` | yes | `redis://127.0.0.1:6379/0` | Job queue, events, rate-limit counters. A user and a password may stand before the host or in the query (`?username=…&password=…`). |
 | `MINIO_ENDPOINT` | yes | `127.0.0.1:9000` | Host and port, no scheme. |
 | `MINIO_ACCESS_KEY` | yes | `minioadmin` | |
 | `MINIO_SECRET_KEY` | yes | — | Refused outside debug while unset or left at `minioadmin`. |
@@ -1812,17 +1812,25 @@ smallest answer it can give, nothing is sent and the request is refused (409)
 with what was spent, the ceiling and what the question needs. What was spent
 is read from the job's `model_usage` events, and from its run summary and what
 each follow-up's row says it cost where the events are past
-`core.events.retention_days`, whichever is more. Questions on one job are
-answered one at a time while a ceiling is set, so two asked together never
+`core.events.retention_days`, whichever is more. The smallest answer a question
+is asked to be worth is the mean of the reporter's own, by the run summary once
+the events are gone. Questions on one job are answered one at a time while a
+ceiling is set, the job's or the reporter's own, so two asked together never
 spend the same remainder, and one API process asks at most four questions at
 once, whatever their jobs; the others wait. Each of the four holds one database
 connection outside `DB_POOL_SIZE` while its model answers. A question whose
-connection cannot be opened is refused (503) and not asked. Where that
+connection cannot be opened, or whose database does not answer on it within 15
+seconds, is refused (503) and not asked. Where that
 connection is lost while the model answers (PostgreSQL restarted), the question
 is still answered, and one asked meanwhile counts the same remainder, so the
 ceiling can be passed by the cost of one question. What a cancelled question had
 spent by then counts. The ceiling is the one in force when the question is
 asked. With no ceiling none of this applies.
+
+The reporter's own ceiling (below) counts over the job too: a question starts
+from what the reporter spent in the run and in every follow-up before it, and is
+refused (409) where that has reached the ceiling. What earlier follow-ups of a
+model with no price used is counted while the job's usage events are stored.
 
 **An agent's own ceiling.** An `llm.agents.<key>` entry may set
 `max_spend_usd`, what that agent's priced calls may cost in US dollars, and
@@ -3788,7 +3796,7 @@ transport on another host. Two environment variables configure that, and with
 | variable | default | meaning |
 | :-- | :-- | :-- |
 | `MALSPARK_STAGING_DIR` | a `malspark-analysis-mcp` directory under the system temp dir | the base uploads land under |
-| `MALSPARK_STAGING_TTL_HOURS` | `24` | how long a staged sample, and a payload carved out of one, is kept; `0` disables pruning |
+| `MALSPARK_STAGING_TTL_HOURS` | `24` | how long a staged sample, and a payload carved out of one, is kept; `0` disables pruning. The compose stack hands it on from `docker/.env` |
 
 `MALSPARK_STAGING_DIR` is the **base**, and each job writes into one directory of
 its own inside it — `job-<the job's id>`, holding that job's uploads and its
@@ -5781,7 +5789,11 @@ fails. A key of a setting retired with no effect — `core.preprocessing.summari
 `core.preprocessing.summarizer_model`, `core.reporting.narrative_max_tokens` —
 is refused the same way, and its error says it is retired, what replaced it and
 to delete that key from the file and import again. A successful import
-writes one audit row (`settings.import`) naming the applied keys. The console previews the document against the current
+writes one audit row (`settings.import`) naming the applied keys. `versions` in
+the body names, per key, the `updated_at` that `GET /api/v1/settings` served it
+with (`null` for no stored row), as on `PATCH /api/v1/settings`: a key saved or
+reset since is refused with 409 and a per-key error, and nothing is imported. The
+console sends the versions its preview was made from. The console previews the document against the current
 configuration before sending it.
 
 ## Secrets

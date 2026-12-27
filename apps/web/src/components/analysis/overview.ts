@@ -103,7 +103,9 @@ export function tabCounts(mr: MalwareReport | null | undefined): Record<Analysis
     overview: null,
     behaviour: listedSignatures(mr.dynamic?.sandbox_signatures).length + techniqueIds(mr).length,
     network: net ? net.domains.length + net.ips.length + net.urls.length : null,
-    static: mr.static ? mr.static.interesting_strings.length + mr.static.imports.length : null,
+    static: mr.static
+      ? mr.static.interesting_strings.length + mr.static.imports.length + (mr.static.delay_imports?.length ?? 0)
+      : null,
     indicators: (mr.consolidated_iocs?.length ?? 0) + (mr.detection_signatures?.length ?? 0),
     evidence: mr.run_summary?.evidence?.entries ?? null,
   };

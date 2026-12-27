@@ -763,6 +763,7 @@ services:
       MCP_BIND_ADDRESS: 0.0.0.0
       MCP_PORT: "8098"
       MALSPARK_SAMPLE_ROOTS: /data/samples
+      MALSPARK_STAGING_TTL_HOURS: ${MALSPARK_STAGING_TTL_HOURS:-}
       HOME: /tmp
     mem_limit: ${ANALYSIS_MEM_LIMIT:-8g}
     memswap_limit: ${ANALYSIS_MEM_LIMIT:-8g}
@@ -1075,7 +1076,10 @@ services:
     # the analysis and network servers' MALSPARK_STAGING_DIR in the console; the
     # per-job directory inside it is composed by the worker and is not a
     # setting (see apps/docs/content/docs/configuration.mdx).
+    # MALSPARK_STAGING_TTL_HOURS, that TTL, is handed on: the servers this
+    # worker launches read it from its environment.
     environment:
+      MALSPARK_STAGING_TTL_HOURS: ${MALSPARK_STAGING_TTL_HOURS:-}
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-malspark}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in docker/.env (see README)}@postgres:5432/${POSTGRES_DB:-malspark}
       REDIS_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD in docker/.env}@redis:6379/0
       MINIO_ENDPOINT: minio:9000
@@ -1261,9 +1265,10 @@ services:
       uv run arq app.worker.enrich_worker.EnrichmentWorkerSettings
     # What SIGTERM can take (``enrichment_shutdown_budget_seconds`` in
     # enrich_worker.py, held to this value by a test): storing the answers the
-    # lookups in flight had received, then closing their tool servers, the Redis
-    # connection, the audit anchor's writes and the engine: 10 + 4 × 10.
-    stop_grace_period: 50s
+    # lookups in flight had received, closing their tool servers, the event that
+    # says so and the feed it is stored through, then the Redis connection, the
+    # audit anchor's writes and the engine: 10 + 6 × 10.
+    stop_grace_period: 70s
 
   # -────────────────────────────────────────────
   # Frontend — Next.js UI application

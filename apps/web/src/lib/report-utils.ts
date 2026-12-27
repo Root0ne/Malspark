@@ -1,10 +1,12 @@
 /* Shared helpers for the malware-report tabs.
  *
- * Keep this small and dependency-free; if it grows beyond formatting +
+ * Keep this small and dependency-free (types aside); if it grows beyond formatting +
  * download glue, split it. The download helpers are deliberately
  * imperative (browser-only) — they create a temporary <a> tag, click it,
  * and revoke the object URL synchronously.
  */
+
+import type { ConnectionWait } from "@/types/malware-report";
 
 export function downloadBlob(content: string, filename: string, mime: string): void {
   downloadObject(new Blob([content], { type: mime }), filename);
@@ -348,5 +350,24 @@ export function serverRestSentence(row: {
     `after ${failures} ${failures === 1 ? "call" : "calls"} in a row it did not answer` +
     (reason ? ` (the last: ${reason})` : "") +
     "."
+  );
+}
+
+/** One wait for a lost connection, in the words the run summary prints
+ *  (`analysis/run_summary.connection_wait_sentence`): whose, what was lost,
+ *  how long, and how it ended. */
+export function connectionWaitSentence(row: Partial<ConnectionWait>): string {
+  const ended =
+    row.outcome === "back"
+      ? "the connection came back"
+      : row.outcome === "given up"
+        ? "it did not come back and the call failed"
+        : "the wait was ended from outside";
+  const waits = Number(row.waits ?? 0) || 0;
+  const more = waits ? `${countLabel(waits, "more wait")} of the call, ` : "";
+  return (
+    `${row.agent ?? ""}${row.model ? ` (${row.model})` : ""}: ${row.reason ?? ""}; ${more}` +
+    `waited ${Math.round(Number(row.waited_s ?? 0) || 0)} s, ` +
+    `${countLabel(Number(row.tries ?? 0) || 0, "try", "tries")}; ${ended}`
   );
 }

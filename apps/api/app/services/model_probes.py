@@ -29,6 +29,7 @@ can wave away is not a gate.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from typing import Any
 
 from malspark.core.model_assignments import (
@@ -93,6 +94,9 @@ async def record_probe(
         row.provider = str(provider or "")
         row.ok = bool(ok)
         row.detail = str(detail or "")[:4000]
+        # When it was last tested, also where it said the same again: an
+        # unchanged row is not written, so ``onupdate`` alone would not move it.
+        row.updated_at = datetime.now(UTC)
     await db.commit()
 
 

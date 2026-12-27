@@ -1055,6 +1055,13 @@ async def import_values(
         return refused
     try:
         async with report_formats_serialised(db, needed=touches_report_formats(values)):
+            # As ``PATCH`` does: what was saved since the document was compared
+            # with it is refused rather than replaced unseen.
+            stale = await SettingsService(db).changed_since(
+                {key: loaded for key, loaded in body.versions.items() if key in values}
+            )
+            if stale:
+                return JSONResponse(status_code=status.HTTP_409_CONFLICT, content={"errors": stale})
             res = await SettingsService(db).save(
                 values, user_id=user.id, ip=await client_address(request)
             )

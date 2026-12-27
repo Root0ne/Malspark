@@ -1,0 +1,104 @@
+/**
+ * Whose each HTTP request of the network block is, in the words the report's
+ * table of observed requests gives (`stix_renderer.request_made_by`).
+ *
+ * The sandbox's guest makes requests of its own beside the sample's, so every
+ * row says who made it: the sample's process tree, the processes its records
+ * name instead, or that it is not established. The request's own records
+ * decide. That the sample's tree reached the address a request went to is said
+ * beside it and answers nothing, since another process may have reached it too.
+ *
+ * One fixture of cases, written from the report's function, holds both to the
+ * same text (`tests/fixtures/reporting/request_made_by_cases.json`).
+ */
+
+import type { NetworkIOCs, NetworkURL, TrafficMakers, UnplacedTraffic } from "@/types/malware-report";
+import { valueKey } from "./networkFacts";
+import { urlHost } from "./networkView";
+
+/** `stix_renderer.MADE_BY_WHOM`, in its order. */
+const MADE_BY_WHOM: readonly [keyof Omit<TrafficMakers, "more">, string][] = [
+  ["outside", "a process outside the sample's process tree"],
+  ["launcher", "the launcher's process"],
+  ["unlisted", "a process the report does not list"],
+  ["disputed", "a process whose lineage the report's two facts dispute"],
+];
+const BY_THE_SAMPLE = "the sample's process tree";
+const NOT_ESTABLISHED = "not established";
+const ADDRESS_REACHED = "; the sample's process tree reached its address";
+const MORE = " (and further processes)";
+/** A URL the sample's strings or an analyst name: nobody saw it requested. */
+export const NO_REQUEST_RECORDED = "no request recorded";
+
+export interface RequestMaker {
+  /** Whether the request is the sample's; `null` where its records do not say. */
+  own: boolean | null;
+  by: string;
+}
+
+const listed = (values: string[] | null | undefined) => (values ?? []).filter((v) => typeof v === "string" && v !== "");
+
+function makersWords(makers: TrafficMakers | null | undefined): string {
+  const parts = MADE_BY_WHOM.flatMap(([kind, whose]) => {
+    const named = listed(makers?.[kind]);
+    return named.length > 0 ? [`${whose} (${named.join(", ")})`] : [];
+  });
+  return parts.length > 0 ? parts.join(" and ") + (makers?.more ? MORE : "") : "";
+}
+
+/** The network views a request was read in part from (`stix_renderer._views_named`). */
+function viewsNamed(views: string[] | null | undefined): string {
+  const named = [...new Set(views?.length ? views : [""])];
+  if (named.includes("")) return named.length === 1 ? "the network view" : "the network views";
+  if (named.length === 1) return `detonation ${named[0]}'s network view`;
+  return `the network views of detonations ${named.join(" and ")}`;
+}
+
+function unplacedWords(unplaced: UnplacedTraffic | null | undefined): string {
+  const processes = listed(unplaced?.processes);
+  if (processes.length === 0) return "";
+  const said =
+    `a process that could not be placed, as only part of ${viewsNamed(unplaced?.views)} was read` +
+    ` (${processes.join(", ")})`;
+  return [makersWords(unplaced?.placed), said].filter(Boolean).join(" and ") + (unplaced?.more ? MORE : "");
+}
+
+/** Whether an observed request is the sample's, and by whom it was made. */
+export function requestMadeBy(net: Pick<NetworkIOCs, "ips"> | null | undefined, request: NetworkURL): RequestMaker {
+  if (request.sample_process_tree === true) return { own: true, by: BY_THE_SAMPLE };
+  const by = makersWords(request.made_by) || unplacedWords(request.unplaced);
+  if (by || request.sample_process_tree === false) return { own: false, by: by || NOT_ESTABLISHED };
+  const host = valueKey(urlHost(request.url));
+  const reached = (net?.ips ?? []).some(
+    (ip) => host && valueKey(ip.address) === host && ip.source === "sandbox" && ip.sample_process_tree === true,
+  );
+  return { own: null, by: reached ? NOT_ESTABLISHED + ADDRESS_REACHED : NOT_ESTABLISHED };
+}
+
+/** Whether anybody saw the URL requested; a row stored without its source may have been. */
+const observed = (request: NetworkURL) => !request.source || request.source === "sandbox";
+
+/** Who made the request, as its row says it. */
+export function requestMaker(net: Pick<NetworkIOCs, "ips"> | null | undefined, request: NetworkURL): string {
+  return observed(request) ? requestMadeBy(net, request).by : NO_REQUEST_RECORDED;
+}
+
+/**
+ * The requests in the order the report lists them: the sample's own first, then
+ * those whose maker is not established, the ones to an address the sample's
+ * tree reached before the rest, then the others'. The URLs nobody saw requested
+ * come last. Rows of one kind keep the report's order.
+ */
+export function orderedRequests(net: Pick<NetworkIOCs, "ips" | "urls"> | null | undefined): NetworkURL[] {
+  const rank = (request: NetworkURL) => {
+    if (!observed(request)) return 4;
+    const { own, by } = requestMadeBy(net, request);
+    if (own === true) return 0;
+    if (own === false) return 3;
+    return by === NOT_ESTABLISHED ? 2 : 1;
+  };
+  return (net?.urls ?? [])
+    .map((request) => ({ request, at: rank(request) }))
+    .sort((a, b) => a.at - b.at)
+    .map((row) => row.request);
+}

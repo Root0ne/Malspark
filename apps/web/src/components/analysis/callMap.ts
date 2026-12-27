@@ -1,4 +1,5 @@
 import type { CallMapFunction, CallMapResponse } from "@/types/evidence";
+import type { LimitationInventory } from "@/types/malware-report";
 
 /**
  * The call map's two views, as rows: a tree from the roots, opened one
@@ -116,8 +117,42 @@ export function filterFunctions(
   });
 }
 
-/** How many functions were read and how many only named. */
-export function readCounts(functions: readonly CallMapFunction[]): { read: number; named: number } {
-  const read = functions.filter((fn) => fn.read).length;
-  return { read, named: functions.length - read };
+/** Whether an agent read a function's listing, a listing was asked for and none read it, or a call only names it. */
+export function readState(fn: CallMapFunction): "read" | "listed" | "named" {
+  if (fn.read) return "read";
+  return fn.listed_in.length > 0 ? "listed" : "named";
+}
+
+/** Each state in the words every view of the map uses. */
+export const READ_WORDS: Record<ReturnType<typeof readState>, string> = {
+  read: "read",
+  listed: "listed, not read",
+  named: "named in a call, not read",
+};
+
+/** How many functions were read, listed but not read, and only named. */
+export function readCounts(functions: readonly CallMapFunction[]): Record<ReturnType<typeof readState>, number> {
+  const counts = { read: 0, listed: 0, named: 0 };
+  for (const fn of functions) counts[readState(fn)] += 1;
+  return counts;
+}
+
+/**
+ * The code the run did not read, in the words of the report's limitations
+ * (`limitation_inventory._code_row`): how many routines the listed ones call
+ * have no listed code, and the first of them on the start path. `null` where
+ * there is none.
+ */
+export function unreadCodeText(inventory: LimitationInventory | null | undefined): string | null {
+  const unread = inventory?.unread ?? 0;
+  if (!unread) return null;
+  const first = inventory?.unread_first ?? [];
+  const bases = inventory?.image_bases ?? [];
+  const count = `${unread.toLocaleString("en-US")} ${unread === 1 ? "routine" : "routines"}`;
+  const said = `${count} the listed code calls ${unread === 1 ? "has" : "have"} no listed code`;
+  if (first.length === 0) return `${said}.`;
+  const offsets = bases.length === 1 && first.every((at) => at >= bases[0]);
+  const hexes = first.map((at) => `0x${(offsets ? at - bases[0] : at).toString(16)}`).join(", ");
+  const spelled = offsets ? `${first.length === 1 ? "offset" : "offsets"} ${hexes}` : hexes;
+  return `${said}, first on the start path: ${spelled}.`;
 }

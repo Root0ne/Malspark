@@ -1325,7 +1325,12 @@ class SpendMeter:
         tail = TAIL_CALLS.get(call)
         self._count_answer_locked(usage, name, f"tail:{tail}" if tail else "single")
 
-    def start_from(self, spent_usd: float, calls: Iterable[Any] = ()) -> None:
+    def start_from(
+        self,
+        spent_usd: float,
+        calls: Iterable[Any] = (),
+        agents: Mapping[str, tuple[float, int]] | None = None,
+    ) -> None:
         """Begin at what the job this meter continues has already spent.
 
         For a question asked of a finished job: ``spent_usd`` counts against
@@ -1334,12 +1339,18 @@ class SpendMeter:
         so a call is asked to be worth the job's own mean answer and not its
         whole output cap. The records are read for their token counts alone:
         what they cost is in ``spent_usd``. A record that reported no usage,
-        and one that is not an answered call, measures nothing.
+        and one that is not an answered call, measures nothing. ``agents`` is
+        what an agent's own calls spent of it (US dollars, and the tokens of
+        its calls with no price), counted against that agent's own ceiling.
         """
         from malspark.llm.transient import FAILED_ATTEMPT_CALL
 
         with self._lock:
             self._settled += max(0.0, float(spent_usd))
+            for agent, (usd, unpriced) in (agents or {}).items():
+                own = self._agent_spent.setdefault(str(agent).lower(), [0.0, 0.0, 0.0])
+                own[0] += max(0.0, float(usd))
+                own[1] += max(0, int(unpriced))
             for record in calls:
                 if not isinstance(record, Mapping) or not record.get("reported"):
                     continue

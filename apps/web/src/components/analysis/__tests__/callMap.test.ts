@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { CallMapFunction, CallMapResponse } from "@/types/evidence";
-import { CALLEES_FIRST, byAddress, filterFunctions, readCounts, treeRows } from "../callMap";
+import { CALLEES_FIRST, READ_WORDS, byAddress, filterFunctions, readCounts, readState, treeRows, unreadCodeText } from "../callMap";
 
 const fn = (address: string, calls: string[] = [], over: Partial<CallMapFunction> = {}): CallMapFunction => ({
   address,
@@ -68,6 +68,34 @@ describe("the flat list", () => {
   it("narrows to read or named-only functions and counts both", () => {
     expect(filterFunctions(functions, "named", "").map((f) => f.address)).toEqual(["0x1360bc01000"]);
     expect(filterFunctions(functions, "read", "")).toHaveLength(1);
-    expect(readCounts(functions)).toEqual({ read: 1, named: 1 });
+    expect(readCounts(functions)).toEqual({ read: 1, listed: 0, named: 1 });
+  });
+
+  it("says a listing asked for and not read apart from a function a call only names", () => {
+    const asked = fn("0x1360bc02000", [], { read: false, listed_in: ["ev_0002"] });
+    expect([...functions, asked].map((f) => READ_WORDS[readState(f)])).toEqual([
+      "read",
+      "named in a call, not read",
+      "listed, not read",
+    ]);
+    expect(readCounts([...functions, asked])).toEqual({ read: 1, listed: 1, named: 1 });
+    expect(filterFunctions([...functions, asked], "named", "")).toHaveLength(2);
+  });
+});
+
+describe("the code the run did not read", () => {
+  it("is counted, the first on the start path by offset where one image base is known", () => {
+    expect(unreadCodeText({ unread: 12, unread_first: [0x401200, 0x401300], image_bases: [0x400000] })).toBe(
+      "12 routines the listed code calls have no listed code, first on the start path: offsets 0x1200, 0x1300.",
+    );
+    expect(unreadCodeText({ unread: 1, unread_first: [0x1200], image_bases: [0x400000] })).toBe(
+      "1 routine the listed code calls has no listed code, first on the start path: 0x1200.",
+    );
+    expect(unreadCodeText({ unread: 2 })).toBe("2 routines the listed code calls have no listed code.");
+  });
+
+  it("says nothing where none is left, and on a report stored without the count", () => {
+    expect(unreadCodeText({ unread: 0 })).toBeNull();
+    expect(unreadCodeText(null)).toBeNull();
   });
 });

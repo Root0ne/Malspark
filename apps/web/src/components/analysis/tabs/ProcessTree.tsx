@@ -116,7 +116,8 @@ export function ProcessDetail({ row }: { row: Extract<ProcessRow, { kind: "proce
       <Pair label="Command line">
         <code className="break-all font-mono text-xs">{writtenText(n.command_line) || "Not recorded"}</code>
       </Pair>
-      <Pair label="Injects into">{(n.injected_into ?? []).length > 0 ? (n.injected_into ?? []).join(", ") : "Nothing recorded"}</Pair>
+      {/* Said only where the run recorded one: no producer states that there was none. */}
+      {(n.injected_into ?? []).length > 0 && <Pair label="Injects into">{(n.injected_into ?? []).join(", ")}</Pair>}
       <Pair label="Child processes">{n.children?.length ?? 0}</Pair>
       <Pair label="Why it is on the sample's path">
         {row.reasons.length > 0

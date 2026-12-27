@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { buildConversation, fallbackLine, restedLine } from "@/lib/conversation";
 import type { RunEvent } from "@/lib/runStore";
-import { serverRestSentence, tokensSentence } from "@/lib/report-utils";
+import { connectionWaitSentence, serverRestSentence, tokensSentence } from "@/lib/report-utils";
 import { moveChoice, storedChoice } from "@/app/(app)/settings/configuration/modelList";
 
 /**
@@ -174,5 +174,25 @@ describe("the fallback list in the agent editor", () => {
       model: "g",
       base_url: "http://box:11434",
     });
+  });
+});
+
+describe("a wait for a lost connection", () => {
+  const row = { agent: "reporter", model: "some-model", reason: "connection refused", waited_s: 61.2, tries: 1 };
+
+  it("says whose it was, how long it lasted and how it ended", () => {
+    expect(connectionWaitSentence({ ...row, outcome: "back" })).toBe(
+      "reporter (some-model): connection refused; waited 61 s, 1 try; the connection came back",
+    );
+    expect(connectionWaitSentence({ ...row, model: "", tries: 4, outcome: "given up" })).toBe(
+      "reporter: connection refused; waited 61 s, 4 tries; it did not come back and the call failed",
+    );
+  });
+
+  it("counts the waits one row stands for", () => {
+    expect(connectionWaitSentence({ ...row, outcome: "cancelled", waits: 5 })).toBe(
+      "reporter (some-model): connection refused; 5 more waits of the call, waited 61 s, 1 try; " +
+        "the wait was ended from outside",
+    );
   });
 });
