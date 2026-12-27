@@ -561,7 +561,8 @@ def findings_lines(
         # No sandbox observation: nothing was watched, so nothing is absent.
         lines.append(f"  ({NO_SANDBOX_OBSERVATION})")
     else:
-        lines.append("  (none)")
+        # A row the platform moved to another channel is not in this list.
+        lines.append("  (none listed as the sample's)")
     lines.append("")
 
     # --- Import capability profile (the pack's api_capability entry) --------

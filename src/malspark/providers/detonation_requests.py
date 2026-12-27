@@ -544,8 +544,70 @@ def detonations_line(container: Any) -> str:
     )
 
 
+# The words a setting names the guest's network by, as a submission field or a
+# provider's own setting spells them, read without case and with - as _.
+_NETWORK_SETTINGS = frozenset(
+    {
+        "internet",
+        "internet_access",
+        "network",
+        "network_access",
+        "network_mode",
+        "network_route",
+        "route",
+        "routing",
+    }
+)
+
+
+def _network_stated(block: Any) -> str:
+    """The guest's network as the provider's own block states it, in one sentence.
+
+    Read from the block's settings of such a name and from the fields it sends
+    with every submission, each written as the operator wrote it but for a
+    credential, which is masked (``settings_overrides.redact_url``), a field
+    replaced at submission by the one that is sent. Where none of them holds a
+    plain value the network is not known, and the sentence says so with the
+    names read.
+    """
+    from malspark.core.settings_overrides import redact_url
+    from malspark.reporting.detonation_marks import launch_text
+
+    submit = getattr(block, "submit", None)
+    sent: dict[str, Any] = {name: getattr(block, name, None) for name in _NETWORK_SETTINGS}
+    for fields in (
+        getattr(block, "submit_options", None),
+        getattr(submit, "extra_fields", None),
+        getattr(submit, "submit_fields", None),
+    ):
+        sent.update(fields if isinstance(fields, dict) else {})
+    stated = [
+        f"`{launch_text(str(name))}` = `{launch_text(redact_url(str(value)))}`"
+        for name, value in sorted(sent.items(), key=lambda item: str(item[0]))
+        if str(name).lower().replace("-", "_") in _NETWORK_SETTINGS
+        and isinstance(value, str | bool | int)
+        and str(value).strip()
+    ]
+    if not stated:
+        *names, last = (f"`{name}`" for name in sorted(_NETWORK_SETTINGS))
+        return (
+            "The network the sandbox gives the guest is not known here: the platform read no "
+            f"plain value of a setting or submission field named {', '.join(names)} or {last}."
+        )
+    return (
+        "The network the sandbox gives the guest, as its settings state it: "
+        + ", ".join(stated)
+        + "."
+    )
+
+
 def limits_sentence(container: Any) -> str:
-    """The physical limits the tool's description states, from the job's settings."""
+    """What the job's settings say of a further detonation, as the tool's description states it.
+
+    The physical limits, that the operator's settings allow further ones and
+    up to how many, what the sandbox is for and which network it is stated to
+    give, and what a submission discloses: facts, and no advice.
+    """
     ceiling = ceiling_of(container)
     sandbox = getattr(getattr(container, "config", None), "sandbox", None)
     provider = str(getattr(sandbox, "provider", "") or "")
@@ -556,10 +618,18 @@ def limits_sentence(container: Any) -> str:
         if isinstance(timeout, int | float) and not isinstance(timeout, bool)
         else "each one takes the sandbox's own detonation time, minutes"
     )
+    allowed = (
+        f"The operator's settings allow further detonations, up to {ceiling - 1} beside the "
+        "job's own. The platform carries an accepted request out itself, with no further "
+        "approval step."
+        if ceiling > 1
+        else "The operator's settings allow no further detonation."
+    )
     return (
         f"Limits of the sandbox: at most {ceiling} detonations per job, the job's own "
-        f"included; {took} and its quota. Each submission sends the sample to the "
-        "sandbox, is disclosed in the run's record, and may be public on that service. "
+        f"included; {took} and its quota. {allowed} The sandbox is where a sample's harmful "
+        f"paths are meant to run. {_network_stated(block)} Each submission sends the sample to "
+        "the sandbox, is disclosed in the run's record, and may be public on that service. "
         "The arguments are handed to the sandbox verbatim as the program's command "
         "line and are never run on this machine."
     )
@@ -611,6 +681,55 @@ def _served_after(container: Any, agent: str) -> bool:
         return False
 
 
+# Where the sample stands in the guest, where the provider hands the arguments
+# over itself: what the job's own detonation showed, else that it is not known.
+SAMPLE_PLACE_SHOWN = (
+    "The job's own detonation ran the sample as `{path}`; whether a further one runs it from "
+    "the same place, and its working folder, are not known."
+)
+SAMPLE_PLACE_NOT_KNOWN = (
+    "Under which name and in which folder the sample stands in the guest is not known."
+)
+
+
+def sample_place(container: Any) -> str:
+    """Under which name and in which folder a further detonation's sample stands in the guest.
+
+    The generated launcher's own words where the provider carries the arguments
+    by one (``launcher.SAMPLE_PLACE``), by the order a provider answers in
+    (``SandboxProvider.launch_arguments_answer``). Where it hands them over
+    itself, the place the job's own report shows the submitted file started
+    from (``sandbox_tools.started_positions``). Not known otherwise.
+    """
+    from malspark.providers.launcher import SAMPLE_PLACE
+    from malspark.reporting.detonation_marks import launch_text
+
+    try:
+        capabilities = container.get_sandbox_provider().capabilities
+        if getattr(capabilities, "can_pass_launch_arguments", False) is not True:
+            launched = getattr(capabilities, "launcher", None) is not None
+            return SAMPLE_PLACE if launched else SAMPLE_PLACE_NOT_KNOWN
+        path = _started_as(container)
+    except Exception as exc:  # noqa: BLE001 — a place that cannot be read is not known
+        logger.warning("Where the sample stands in the guest could not be read (%s).", exc)
+        return SAMPLE_PLACE_NOT_KNOWN
+    return SAMPLE_PLACE_SHOWN.format(path=launch_text(path)) if path else SAMPLE_PLACE_NOT_KNOWN
+
+
+def _started_as(container: Any) -> str:
+    """The image the job's own detonation ran the submitted file as; ``""`` where none shows."""
+    from malspark.providers.sandbox_tools import _report_of, normalised_by_of, started_positions
+    from malspark.schemas.sandbox_document import place
+    from malspark.schemas.sandbox_report import process_lineage
+
+    report = _report_of(container)
+    started = started_positions(report, normalised_by_of(container))
+    if not started:
+        return ""
+    node = process_lineage(place(report, "processes"))[min(started)]
+    return str(node.get("image_path") or node.get("name") or "")
+
+
 def request_tool(container: Any) -> BaseTool:
     """The ``request_detonation`` tool, filing requests on ``container``."""
     from langchain_core.tools import StructuredTool
@@ -652,7 +771,7 @@ def request_tool(container: Any) -> BaseTool:
         "one made after the last of them began is refused as too late. A detonation "
         "already made is compared on its exact launch text: the pack shows a later "
         "detonation's launch text escaped, and the exact text is the launched_with of any "
-        "read of that detonation. " + limits_sentence(container)
+        f"read of that detonation. {sample_place(container)} " + limits_sentence(container)
     )
     return StructuredTool.from_function(
         func=_request,

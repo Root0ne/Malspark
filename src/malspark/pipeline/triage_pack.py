@@ -207,7 +207,7 @@ from malspark.schemas.evidence import (
     apply_budget,
     read_text,
 )
-from malspark.schemas.sandbox_document import LINEAGE_KEY
+from malspark.schemas.sandbox_document import LINEAGE_KEY, MOVED_KEY
 from malspark.schemas.sandbox_document import place as report_place
 from malspark.schemas.sandbox_report import (
     LINEAGE_LAUNCHER,
@@ -5216,10 +5216,20 @@ def _where_given(
 
     A view names those parts under ``absent`` and answers no list for them.
     With none of the view's ``own`` lists there is nothing to count, and the
-    line says only that; else what was not given follows what was.
+    line says only that; else what was not given follows what was. A part
+    without a list of its own that rows of another list state
+    (``sandbox_tools.STANDS_IN_KEY``) is said to stand there.
     """
 
     def line(data: dict[str, Any]) -> str:
+        text = given(data)
+        elsewhere = data.get(sandbox_tools.STANDS_IN_KEY)
+        for part, lists in elsewhere.items() if isinstance(elsewhere, dict) else ():
+            rows = [f"{_n(n)} {kind} {'row' if n == 1 else 'rows'}" for kind, n in lists.items()]
+            text += f"; {part} stands in {' and '.join(rows)}"
+        return text
+
+    def given(data: dict[str, Any]) -> str:
         absent = data.get("absent")
         if not isinstance(absent, list) or not absent:
             return render(data)
@@ -5440,7 +5450,20 @@ def _sandbox_signatures(data: dict[str, Any]) -> str:
     ]
     text = f"{len(rows)} signatures"
     text = f"{text} ({_names(names)})" if names else text
+    moved = _moved_words(data)
+    if moved:
+        text += f"; {moved}"
     return text + _indicators_suffix(data, _INDICATOR_ROOM.get())
+
+
+def _moved_words(data: Mapping[str, Any]) -> str:
+    """How many rows the platform moved out of a part and where, as its answer or its index
+    row states them (``sandbox_document.MOVED_KEY``); ``""`` for none."""
+    moved = data.get(MOVED_KEY)
+    return ", ".join(
+        f"{_n(count)} more moved to the channel `{channel}`, seen only in the launcher's processes"
+        for channel, count in (moved.items() if isinstance(moved, dict) else ())
+    )
 
 
 def _sandbox_dropped(data: dict[str, Any]) -> str:
@@ -5498,6 +5521,9 @@ def _sandbox_sections(data: dict[str, Any]) -> str:
             parts.append(f"{named} 1 ({prefix}:1)")
         else:
             parts.append(f"{named} {count} ({prefix}:1 to {prefix}:{count})")
+        moved = _moved_words(row)
+        if moved:
+            parts[-1] += f", {moved}"
         if row.get("read_in_part"):
             parts[-1] += ", read in part"
     return "; ".join(parts) + f"; {SECTIONS_SERVED_BY}"

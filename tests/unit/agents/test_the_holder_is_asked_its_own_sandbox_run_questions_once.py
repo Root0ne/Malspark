@@ -22,6 +22,7 @@ from malspark.agents.base_agent import BaseAnalyst
 from malspark.agents.own_question import OWN_QUESTION_CALL, OWN_QUESTION_RECORD
 from malspark.core.cancellation import JobCancelled
 from malspark.providers.detonation_requests import ACCEPTED, FURTHER_TURN_PROMISE, REQUEST_TOOL
+from tests.credential_shapes import password
 
 from .holder_shapes import (
     LIMITS,
@@ -106,6 +107,17 @@ class TestAsked:
             "calls": 0,
             "reply": "I leave them open.",
         }
+
+    def test_a_credential_in_the_network_setting_is_masked(self) -> None:
+        user, secret = "op" + password(6), password(16, 1)
+        job = container()
+        block = getattr(job.config.sandbox, job.config.sandbox.provider)
+        block.submit_options = {"route": f"socks5://{user}:{secret}@192.0.2.9:1080"}
+        agent, llm, _job = _holder(["No."], job)
+        _ask(agent, answer(marked()))
+        asked = last_question(llm.seen)
+        assert "`route` = `socks5://***@192.0.2.9:1080`" in asked
+        assert user not in asked and secret not in asked
 
     def test_its_run_state_lists_the_job_s_detonations(self) -> None:
         agent, llm, _job = _holder(["No."])

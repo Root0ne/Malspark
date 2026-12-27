@@ -18,6 +18,7 @@ consumer can iterate a fresh ``SandboxReport()`` without a null check.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 from collections import deque
@@ -40,6 +41,7 @@ from pydantic import (
 from malspark.core.legacy_tool_tables import STORED_LINEAGE_MARKER_FORMAT
 from malspark.core.report_formats import SignatureScale, reader_display_name
 from malspark.schemas.sandbox_document import (
+    DNS_NAME_KEYS,
     GROUP_ROWS_KEY,
     LAUNCHER_ATTRIBUTION_KEY,
     LAUNCHER_FILES_KEY,
@@ -49,6 +51,7 @@ from malspark.schemas.sandbox_document import (
     UNATTRIBUTED_SIGNATURES_KEY,
     UNPLACED_MEMBER_FILES_KEY,
     UNSETTLED_LAUNCHER_FILES_KEY,
+    dns_row_name,
     kept_source,
     pid_of,
     signature_pids,
@@ -530,6 +533,122 @@ REPORT_LIST_FIELDS: tuple[str, ...] = (
     "memory",
     "ids_alerts",
 )
+
+# How a row of one network list states what another list would hold, whichever
+# sandbox wrote it: by a protocol it names, by a TLS fact it carries, by its
+# peer's address, or by the host name it was made to. Read from the row and
+# from the source's own fields beside it (``extra``). A service name is no
+# protocol a row states: it is often the port's label alone.
+_PROTOCOL_FIELDS = ("protocols", "protocol", "app_proto", "app_protocol", "proto")
+_VERSION = r"v?\d+(?:\.\d+)*"
+_PROTOCOL_WORDS: dict[str, re.Pattern[str]] = {
+    kind: re.compile(rf"(?:{words})(?:{_VERSION})?")
+    for kind, words in {
+        "dns": "dns",
+        "http": "https?",
+        "tcp": "tcp",
+        "udp": "udp",
+        "tls": "tls|ssl|https",
+        "icmp": "icmp",
+    }.items()
+}
+# A DNS row's name is read by its one reader (``dns_row_name``); on any other
+# row a plain ``name`` may be a file's or a service's, a ``request`` or a
+# ``query`` a path's or a URL's, and says nothing.
+_NAMED_HOST_FIELDS = (
+    *(key for key in DNS_NAME_KEYS if key != "name" and key != "request" and key != "query"),
+    "host",
+    "sni",
+    "tls_sni",
+    "server_name",
+)
+_STATING_FIELDS: dict[str, tuple[str, ...]] = {
+    "tls": ("tls_sni", "tls_ja3", "tls_ja3s", "sni", "ja3", "ja3s"),
+    "hosts": ("dst", "dst_ip", "ip", "address"),
+    "domains": _NAMED_HOST_FIELDS,
+}
+
+
+def _names_a_host(text: str) -> bool:
+    """Whether ``text`` is a host's name: dotted, one word, and no address or URL."""
+    last = text.rstrip(".").rpartition(".")
+    return bool(last[0]) and any(ch.isalpha() for ch in last[2]) and not re.search(r"[\s/:]", text)
+
+
+def _names_an_address(text: str) -> bool:
+    """Whether ``text`` is an IP address, with or without a port."""
+    try:
+        ipaddress.ip_address(_split_host_port(text)[0])
+    except ValueError:
+        return False
+    return True
+
+
+# What a stated field's text must hold to state its kind: a TLS fact at least a
+# letter or a digit, as a mark of an empty value has neither.
+_STATED_BY: dict[str, Callable[[str], bool]] = {
+    "tls": lambda text: any(ch.isalnum() for ch in text),
+    "hosts": _names_an_address,
+    "domains": _names_a_host,
+}
+
+
+def _protocols_named(text: str) -> list[str]:
+    """The protocol words ``text`` names, lower-cased.
+
+    Between commas, semicolons and slashes, each part counts only where every
+    word of it is a protocol or a version (``TLS 1.3``), so one that says
+    something about a protocol (``not tls``) names none. A remark in brackets
+    after it (``TLS 1.2 (0x0303)``) is not read.
+    """
+    named: list[str] = []
+    for part in re.split(r"[,;/]", re.sub(r"\([^()]*\)", " ", text.lower())):
+        words = [word for word in part.split() if not re.fullmatch(_VERSION, word)]
+        if all(any(one.fullmatch(word) for one in _PROTOCOL_WORDS.values()) for word in words):
+            named += words
+    return named
+
+
+def _states(kind: str, row: Any, listed: str) -> bool:
+    """Whether one row of the network list ``listed`` states content of the list ``kind``."""
+    if not isinstance(row, Mapping):
+        return False
+    if kind == "domains" and listed == "dns":
+        return _names_a_host(dns_row_name(row))
+    extra = row.get("extra")
+    held = [row, extra] if isinstance(extra, Mapping) else [row]
+    for value in (fields.get(name) for fields in held for name in _STATING_FIELDS.get(kind, ())):
+        text = value.strip() if isinstance(value, str) else ""
+        if text and _STATED_BY[kind](text):
+            return True
+    protocol = _PROTOCOL_WORDS.get(kind)
+    if protocol is None:
+        return False
+    named = [fields.get(name) for fields in held for name in _PROTOCOL_FIELDS]
+    said = [one for value in named for one in (value if isinstance(value, list) else [value])]
+    return any(
+        protocol.fullmatch(word)
+        for one in said
+        if isinstance(one, str)
+        for word in _protocols_named(one)
+    )
+
+
+def network_rows_stating(kind: str, lists: Mapping[str, Sequence[Any]]) -> dict[str, int]:
+    """How many rows of each of ``lists`` state what a list ``kind`` would hold.
+
+    ``lists`` are the network lists a report has, by kind. A report without a
+    list for a kind may state it all the same on its other rows, and only a
+    kind none of them states is not known. A port states nothing: only what a
+    row says of itself is read.
+    """
+    counted = {
+        name: sum(_states(kind, row, name) for row in rows)
+        for name, rows in lists.items()
+        if name != kind
+    }
+    return {name: count for name, count in counted.items() if count}
+
 
 # What :func:`cape_report_to_sandbox_report` can fill: every list field, each
 # read from the report's own block of that name.
