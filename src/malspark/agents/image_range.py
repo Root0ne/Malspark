@@ -52,6 +52,8 @@ _OPENS_A_PROGRAM = frozenset(
         "open_sample",
     }
 )
+# The categories of an undeclared tool's name that say so.
+_OPENS_BY_NAME = frozenset({"NAV", "IMPORT"})
 
 
 @dataclass(frozen=True)
@@ -114,6 +116,22 @@ def _pack_extent(entry: Any) -> int:
                 if start is not None:
                     extent = max(extent, start + _size(row.get("virtual_size")))
     return extent
+
+
+def opens_a_program(entry: Any) -> bool:
+    """Whether an entry's call opens or selects a program.
+
+    By its declared kind; for a tool that declares none, by the category its
+    name gives it (``core.undeclared_tools.category_tag``: ``open``, ``load``,
+    ``switch``, ``import``), which also holds a call that closes or saves one.
+    """
+    from malspark.core.declared_reading import declared_name
+    from malspark.core.undeclared_tools import category_tag
+
+    kind = kind_of(entry)
+    if kind:
+        return kind in _OPENS_A_PROGRAM
+    return category_tag(declared_name(entry).lower()) in _OPENS_BY_NAME
 
 
 def _programs_named(entries: Iterable[Any]) -> list[str]:

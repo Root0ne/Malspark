@@ -223,11 +223,15 @@ def unshared_async_client(base_url: str | None, timeout: Any) -> Any | None:
 
     The client is the model's own, and it keeps one pool per event loop it
     sends on (``malspark.llm.loop_clients``), so a model held across two loops —
-    the narrative agent, the composer — never crosses them either. The
-    keepalive socket options langchain applies are kept by reusing its own
-    builder; a version that no longer exposes it falls back to a plain client
-    rather than to the shared one.
+    the narrative agent, the composer — never crosses them either. It is made
+    by langchain's own builder; a version that no longer exposes it falls back
+    to a plain client rather than to the shared one. The socket options are the
+    ones every provider's connections carry (``core.lost_connection``).
+    ``LANGCHAIN_OPENAI_TCP_KEEPALIVE=0``, langchain's switch back to a transport
+    that reads the proxy of the environment, stays that: the options are then set
+    on the client it builds.
     """
+    from malspark.core.lost_connection import hold_connections, socket_options  # noqa: PLC0415
     from malspark.llm.loop_clients import loop_bound_async_client  # noqa: PLC0415
 
     try:
@@ -236,16 +240,20 @@ def unshared_async_client(base_url: str | None, timeout: Any) -> Any | None:
             _default_socket_options,
         )
 
-        options = _default_socket_options()
+        options = socket_options(base_url) if _default_socket_options() else ()
         return loop_bound_async_client(
-            lambda: _build_async_httpx_client(base_url, timeout, options)
+            lambda: hold_connections(
+                _build_async_httpx_client(base_url, timeout, options), base_url
+            )
         )
     except Exception as exc:  # noqa: BLE001 — a private helper is allowed to move
         logger.debug("openai provider: langchain's client builder is unavailable (%s).", exc)
     try:
         import httpx  # noqa: PLC0415
 
-        return loop_bound_async_client(lambda: httpx.AsyncClient(timeout=timeout))
+        return loop_bound_async_client(
+            lambda: hold_connections(httpx.AsyncClient(timeout=timeout), base_url)
+        )
     except Exception as exc:  # noqa: BLE001 — no client at all means the shared one
         logger.warning(
             "openai provider: could not build a private httpx pool (%s); this model "
@@ -1485,6 +1493,10 @@ class OpenAIProvider(LLMProvider):
         # rule every provider applies (``malspark.llm.tool_replies``).
         chat_class = with_answered_tool_calls(chat_class, "openai")
         built: BaseChatModel = chat_class(**build_kwargs)
+        # The blocking calls' connections, as the async client's are.
+        from malspark.core.lost_connection import hold_connections
+
+        hold_connections(getattr(getattr(built, "root_client", None), "_client", None), base_url)
         if not local:
             return built
         # The rebuild the self-heal needs, carried on the model rather than

@@ -25,7 +25,12 @@ A sandbox that did not answer is never read as one that saw nothing. The
 report of a task is asked for again, inside the time the job has for its
 sandbox, after a transport error, a rate limit or a fault. For Triage, only
 the documented answer that a task has no report (HTTP 404) leaves the task
-out. A task report still not answered, larger than is read, or no usable JSON
+out. A connection that is gone is waited out, up to
+`core.llm.connection_wait_seconds`, for the task's status, its report and its
+downloads, and for Triage's look-up of the sample after a submission that was not
+answered, once the job has reached the sandbox. The time it was gone is not taken off the sandbox's: what the poll
+waited is there for the report and the downloads too. A task report still not
+answered, larger than is read, or no usable JSON
 is a degradation of the run that names the task, and the parts only that
 report fills are named `unavailable`, not empty.
 
@@ -271,6 +276,16 @@ its section index and its directed-text step count them apart in the same words
 report does not settle it. The `kind` and `origin` a row keeps are the
 sandbox's own labels, which it does not explain, so a label alone shows
 nothing.
+
+A network kind the report has no list of is named `absent` (whether there was
+any is not known) only where no row of its other network lists states it. A
+row states a kind by a protocol it names (`protocols`, `protocol`, `app_proto`,
+`app_protocol`, `proto`), by a TLS server name or fingerprint, by its peer's IP
+address (the hosts) or by the host name it was made to (the domains), never by a
+port or a service name alone. Such a kind is named under `stands_in` instead,
+with the lists whose rows state it and how many of them
+(`{"network.tls": {"tcp": 2}}`), and the report does not name it as not provided
+by the sandbox.
 
 A request record's User-Agent header is read in one place
 (`sandbox_report.request_user_agent`): every field the reader declares states
@@ -949,7 +964,13 @@ set: `established`, or `not established:` with the reason). A flow of a launcher
 process is marked as the launcher's and is not the sample's. A signature seen
 only in launcher processes, in every task that lists them, is moved, marked, to
 the `launcher.signatures` channel, so its techniques and indicators are never
-read as the sample's; one that names no process takes its processes from the
+read as the sample's. Every answer about the signatures then says how many rows
+were moved and to which channel (`moved_by_the_platform`: the signatures view
+and its page of indicators, the item reader, the section read by its name and
+the section index, and the pack's lines of them; the report's limitations
+inventory says it beside the count), so an emptied part never reads as one the
+sandbox recorded nothing in; the report model and the console are told that none
+is listed for the sample. One that names no process takes its processes from the
 task's own signature of that name, whose launcher rows are marked the same way,
 and one that still names none is left where it is, attributed to no one, and
 counted (`launcher_unattributed_signatures`): it may be the launcher's. A file
@@ -1080,14 +1101,30 @@ The tool's description states the sandbox's physical limits: the ceiling
 included), the provider's detonation time, that each submission sends the
 sample to the sandbox, is disclosed in the run's record and may be public on
 that service, and that the arguments are handed to the sandbox verbatim and
-never run on the worker. It also says when a request can still be carried out:
-while a step with an agent reading the sandbox is still ahead. "Ahead" is
-reachability in the graph from the step the request is filed in (held per
-step, so steps running at once never read each other's): a stage running beside
-the asker's is not after it. An accepted answer promises a further turn only
-where the debate's first negotiation is still ahead; a joined answer only where,
-besides, the joining agent is one the further turns are given to (an agent of
-an analysis step that reads the sandbox).
+never run on the worker. It states what else the platform knows, as facts and
+in the same words for every provider: that the operator's settings allow further
+detonations, up to the ceiling less the job's own, and that the platform carries
+an accepted request out itself, with no further approval step; that the sandbox
+is where a sample's harmful paths are meant to run; and which network the
+sandbox gives the guest, as the provider's own block states it (a setting or a
+submission field named `network`, `network_mode`, `network_access`,
+`network_route`, `internet`, `internet_access`, `route` or `routing`, in
+`submit_options`, `submit.extra_fields` or `submit.submit_fields`; a credential
+in a URL is masked), or that it is not known, as the platform read no plain value
+of one. It says where the sample stands in the guest: through a generated
+launcher, which starts a Windows program that is not a DLL and no other file, as
+`sample.exe`, started with its own folder as the working folder, so that relative
+name reaches it;
+where the provider hands the arguments over itself, the path the job's own
+detonation showed the sample started from; and that it is not known where no
+report shows it. It also says when a request can still be carried out: while a
+step with an agent reading the sandbox is still ahead. "Ahead" is reachability in
+the graph from the step the request is filed in (held per step, so steps running
+at once never read each other's): a stage running beside the asker's is not after
+it. An accepted answer promises a further turn only where the debate's first
+negotiation is still ahead; a joined answer only where, besides, the joining agent
+is one the further turns are given to (an agent of an analysis step that reads the
+sandbox).
 
 **What a holder reads.** Every turn of an agent holding a tool of the request
 kind (`detonation_request`, read through the tool's declaration, never its

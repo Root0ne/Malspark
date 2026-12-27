@@ -134,6 +134,7 @@ from malspark.llm.context_window import (
 from malspark.llm.generation_rate import ModelCallDeadline
 from malspark.llm.stream_watch import StopRule, current_rule, ended_while_streaming, watching
 from malspark.llm.transient import RETRYABLE_STATUSES as RETRYABLE_STATUSES
+from malspark.llm.transient import answered_within
 from malspark.llm.transient import cause_chain as cause_chain
 from malspark.llm.transient import note_a_window_that_moved as note_a_window_that_moved
 from malspark.llm.transient import provider_fault as _provider_fault  # noqa: F401 — read from here
@@ -7585,6 +7586,7 @@ class BaseAnalyst(BudgetMeter, ABC):
                 list(getattr(self, "pack_entries", None) or ()),
                 [*(getattr(self, "_evidence_entries", None) or ()), *recorder.entries],
             ),
+            earlier=lambda: list(getattr(self, "_evidence_entries", None) or ()),
         )
         # Sent with every request of this loop, so counted with its conversation.
         self._tool_definition_chars = tool_definition_chars(recorded)
@@ -8962,7 +8964,7 @@ class BaseAnalyst(BudgetMeter, ABC):
             held = output_bound_kwargs(self.llm, bound) if bound is not None else {}
 
             async def _ask() -> Any:
-                answer = await asyncio.wait_for(model.ainvoke(messages, **held), timeout=budget)
+                answer = await answered_within(model.ainvoke(messages, **held), budget)
                 # On the ledger before the reservation goes.
                 self._record_usage(answer, call="final-answer nudge", held=bound if held else None)
                 return answer
@@ -9942,9 +9944,7 @@ class BaseAnalyst(BudgetMeter, ABC):
                 if inspect.iscoroutinefunction(ask)
                 else asyncio.to_thread(llm.invoke, messages, **bound_kwargs)
             )
-            response = await asyncio.wait_for(
-                call, timeout=None if timeout is None else float(timeout)
-            )
+            response = await answered_within(call, timeout)
             self._record_usage(response, call=what, held=bound if bound_kwargs else None)
             self._note_answered(measured, response)
             return answer_text(response.content)

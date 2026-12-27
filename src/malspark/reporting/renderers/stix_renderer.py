@@ -5640,8 +5640,14 @@ def unplaced_traffic_reason(row: Any, kind: str, word: Callable[[str], str] = st
     return lead + " and ".join(clauses + [clause]) + more
 
 
-def _request_makers(makers: Any, word: Callable[[str], str] = str) -> str:
-    """The processes of another lineage a request's records name, by kind; ``""`` for none."""
+def _request_makers(
+    makers: Any, word: Callable[[str], str] = str, *, by: str = " and by ", more: str = NAME_MORE
+) -> str:
+    """The processes of another lineage a request's records name, by kind; ``""`` for none.
+
+    ``by`` joins the kinds and ``more`` says there are further ones, in the
+    grammar of the sentence or the cell they stand in.
+    """
     parts = []
     for kind, whose in MADE_BY_WHOM.items():
         named = [str(p) for p in (_field(makers, kind) or []) if str(p)]
@@ -5649,7 +5655,7 @@ def _request_makers(makers: Any, word: Callable[[str], str] = str) -> str:
             parts.append(f"{whose} ({', '.join(map(word, named))})")
     if not parts:
         return ""
-    return " and by ".join(parts) + (NAME_MORE if _field(makers, "more") else "")
+    return by.join(parts) + (more if _field(makers, "more") else "")
 
 
 def url_made_by_reason(makers: Any, word: Callable[[str], str] = str) -> str:
@@ -5673,6 +5679,9 @@ REQUEST_NOT_ESTABLISHED = "not established"
 # Beside a request whose own records do not settle it: a fact of its address,
 # which another process of the guest may have reached too.
 REQUEST_ADDRESS_REACHED = "; the sample's process tree reached its address"
+# A cell lists the processes themselves, under a heading that says "Made by".
+REQUEST_AND = " and "
+REQUEST_MORE = " (and further processes)"
 # A process only a part of a view names (``NetworkURL.unplaced``).
 REQUEST_UNPLACED = "a process that could not be placed, as only part of {views} was read"
 
@@ -5692,7 +5701,9 @@ def request_made_by(report: Any, row: Any) -> tuple[bool | None, str]:
     own = _field(row, "sample_process_tree")
     if own is True:
         return True, REQUEST_BY_THE_SAMPLE
-    by = _request_makers(_field(row, "made_by")) or _unplaced_makers(_field(row, "unplaced"))
+    by = _request_makers(
+        _field(row, "made_by"), by=REQUEST_AND, more=REQUEST_MORE
+    ) or _unplaced_makers(_field(row, "unplaced"))
     if by or own is False:
         return False, by or REQUEST_NOT_ESTABLISHED
     host = url_address(_field(row, "url"))
@@ -5709,9 +5720,9 @@ def _unplaced_makers(unplaced: Any) -> str:
         return ""
     views = _views_named([{"detonation": view} for view in _field(unplaced, "views") or [""]])
     said = f"{REQUEST_UNPLACED.format(views=views)} ({', '.join(processes)})"
-    placed = _request_makers(_field(unplaced, "placed"))
-    more = NAME_MORE if _field(unplaced, "more") else ""
-    return " and by ".join(filter(None, (placed, said))) + more
+    placed = _request_makers(_field(unplaced, "placed"), by=REQUEST_AND, more=REQUEST_MORE)
+    more = REQUEST_MORE if _field(unplaced, "more") else ""
+    return REQUEST_AND.join(filter(None, (placed, said))) + more
 
 
 def unlisted_reasons(network: Any) -> dict[tuple[str, str], str]:
@@ -7606,7 +7617,8 @@ def row_pattern(row: Any, report: Any = None) -> str | None:
     A digest is named by its length (a tool that recorded one without its
     algorithm is not taken at the label), and the sample's own by the table's
     type for it; every other kind by :func:`indicator_pattern`, a registry
-    value split where ``report``'s record of it says its name begins.
+    value split where ``report``'s record of it, its registry channel's or a
+    recorded command's, says its name begins.
     """
     kind = str(_field(row, "kind") or "")
     value = str(_field(row, "value") or "").strip()
@@ -7615,8 +7627,13 @@ def row_pattern(row: Any, report: Any = None) -> str | None:
         if str(_field(row, "source") or "") == "identity":
             return hash_pattern(label, value)
         return hash_pattern(digest_label(value) or "", value)
-    named = _recorded_value(report, value) if kind == "registry_value" else None
-    return indicator_pattern(kind, value, value_name=named.name if named is not None else "")
+    if kind != "registry_value":
+        return indicator_pattern(kind, value)
+    from malspark.reporting.stated_host_values import written_name
+
+    named = _recorded_value(report, value)
+    name = named.name if named is not None else written_name(report, value)
+    return indicator_pattern(kind, value, value_name=name)
 
 
 def _row_is_suspicious(row: Any, report: Any) -> bool:

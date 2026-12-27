@@ -194,7 +194,7 @@ from malspark.pipeline.routing import (
     rounds_held_before,
     with_debate_start,
 )
-from malspark.pipeline.run_state import render_run_state
+from malspark.pipeline.run_state import index_read_line, render_run_state
 from malspark.pipeline.sandbox_status import NOT_RUN as SANDBOX_NOT_RUN
 from malspark.pipeline.sandbox_status import (
     launch_arguments_reason,
@@ -3174,6 +3174,15 @@ def pack_text(
     # read with it, says of each conversation's address.
     normalised_by = _normalised_by_of(container)
     if for_reporter:
+        # The writer is told who read an index the pack's own entry does not
+        # keep: from the pack line alone it reads as an index nobody saw. A bound
+        # with no room for both leaves the line out.
+        again = index_read_line(state.get("evidence_ledger") or [], entries)
+        room = chars - len(again) - 1
+        if again and (chars <= 0 or room > 0):
+            beside = pack_block(entries, max(room, 0), normalised_by=normalised_by)
+            if chars <= 0 or len(beside) <= room:
+                return f"{beside}\n{again}"
         return pack_block(entries, chars, normalised_by=normalised_by)
     # An earlier run on this sample, after the pack, as hypotheses: the agents
     # check it; the report states only what this run found. The two share the

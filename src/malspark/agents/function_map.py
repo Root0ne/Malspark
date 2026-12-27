@@ -329,8 +329,13 @@ def _index_rows(
     The index's own ``image_base`` is one of the bases the map joins an
     offset and its virtual address by (``function_artefacts`` adds it).
     """
+    if not isinstance(data.get("rows"), list):
+        # An answer about one routine, or a table of text lines
+        # (``analysis.function_index_reads``), lists no rows here and takes the
+        # place of no index that does.
+        return
     ranked: list[tuple[int, int]] = []
-    for row in data.get("rows") or []:
+    for row in data["rows"]:
         offset = _hex(row.get("offset")) if isinstance(row, dict) else None
         if offset is not None:
             direct = row.get("direct")
@@ -338,10 +343,9 @@ def _index_rows(
     found.index_rows = ranked
     found.indexed = {offset for offset, _ in ranked}
     found.index_entry = entry_id
-    if isinstance(data.get("rows"), list):
-        found.index_data = data
-        found.index_cut = bool(getattr(entry, "truncated", False)) if entry is not None else False
-        found.index_unread = ""
+    found.index_data = data
+    found.index_cut = bool(getattr(entry, "truncated", False)) if entry is not None else False
+    found.index_unread = ""
 
 
 def _hash_artefacts(found: FunctionArtefacts, data: Mapping[str, Any], entry_id: str) -> None:

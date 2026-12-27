@@ -1666,9 +1666,10 @@ class HostIdentifier(BaseModel):
     # exported (``reporting.stated_host_values``). ``held_in`` is code's, never
     # the model's: the cited entries that hold the value whole, written when
     # the composer applies the section (``stated_host_values.with_held_in``)
-    # and absent from the schema. ``None`` where no check is recorded and an
-    # empty ``use`` are left out of the dump, so a stored report reads and
-    # dumps as it did.
+    # and absent from the schema; empty too for a registry key or value written
+    # as a piece of a command that no record settles. ``None`` where no check is
+    # recorded and an empty ``use`` are left out of the dump, so a stored report
+    # reads and dumps as it did.
     model_config = _STRICT_CONFIG
 
     kind: str = Field(json_schema_extra=_host_kind_enum)
@@ -1685,6 +1686,14 @@ class HostIdentifier(BaseModel):
     # ``None`` where one holds it whole and on a report stored before the scan
     # recorded it; left out of the dump then.
     unheld_as: SkipJsonSchema[str | None] = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    # Code's too: the registry key or value a row's value names where it is
+    # written as a piece of a command (``<key> /v <name>``) and the record of
+    # that write settles it (``stated_host_values.command_piece``), or the
+    # value itself where a cited entry lists that very text beside its commands.
+    # Every surface writes it in place of ``value``; left out of the dump else.
+    recorded_as: SkipJsonSchema[str | None] = Field(
         default=None, exclude_if=lambda value: value is None
     )
 
@@ -1791,13 +1800,15 @@ class InventoryTool(BaseModel):
 class InventorySection(BaseModel):
     """One section of the sandbox report's index: its item count, or why it holds none
     (``unavailable``: the report lists it as unavailable from its sandbox; else the report
-    does not carry it)."""
+    does not carry it). ``moved``: the rows the platform moved out of it, by the channel
+    they were moved to; left out of the dump where there are none."""
 
     model_config = _STRICT_CONFIG
 
     name: str
     items: int | None = None
     unavailable: bool = False
+    moved: dict[str, int] = Field(default_factory=dict, exclude_if=lambda value: not value)
 
 
 class InventoryCapture(BaseModel):

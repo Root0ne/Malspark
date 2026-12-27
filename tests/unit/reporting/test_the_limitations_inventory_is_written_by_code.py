@@ -212,6 +212,27 @@ def test_the_record_holds_each_part_read_off_the_ledger() -> None:
     assert marked[0].listed == [(GATE, ["ev_0003", "ev_0006"])] and not marked[0].listed_after
 
 
+def test_a_section_rows_were_moved_out_of_says_how_many_and_where() -> None:
+    index = _index()
+    sections = index.structured["sections"]
+    sections["signatures"] = {
+        "items": 0,
+        "prefix": "sig",
+        "moved_by_the_platform": {"launcher.signatures": 4},
+    }
+    inventory = build_inventory(_report([index]), [index])
+    (section,) = [s for s in inventory.sandbox_sections if s.name == "signatures"]
+    assert section.moved == {"launcher.signatures": 4}
+    texts = [row.text for row in inventory_rows(inventory)]
+    assert (
+        "Sandbox report [ev_0001]: holds processes (3), network (2), signatures (0; 4 more "
+        "moved to the channel launcher.signatures)." in texts
+    )
+    # A section nothing was moved out of is stored as it was before.
+    (plain,) = [s for s in inventory.sandbox_sections if s.name == "processes"]
+    assert plain.model_dump() == {"name": "processes", "items": 3, "unavailable": False}
+
+
 def test_a_listing_after_the_filer_s_last_entry_is_marked_so() -> None:
     ledger = [*_ledger(), _listing("ev_0007", OTHER)]
     ledger[-1] = ledger[-1].model_copy(update={"agent": "second"})

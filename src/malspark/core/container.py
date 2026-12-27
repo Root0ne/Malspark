@@ -52,7 +52,7 @@ from malspark.core.config import (
 )
 from malspark.core.exceptions import ConfigurationError
 from malspark.core.logger import logger
-from malspark.core.token_ledger import TokenLedger
+from malspark.core.token_ledger import SANDBOX_WAITER, TokenLedger
 from malspark.core.truncation_ledger import TruncationLedger
 from malspark.llm.agent_ceiling import attach_agent_ceiling
 from malspark.llm.context_window import record_built_cap
@@ -791,6 +791,7 @@ class ServiceContainer:
         from malspark.core.spend import SpendMeter
 
         self._token_ledger = TokenLedger(spend=SpendMeter.from_settings(config))
+        self._token_ledger.connection_wait_s = float(config.llm.connection_wait_seconds)
         if continues is None:
             self._plan_the_verdict_and_report(self._token_ledger.spend)
         elif self._token_ledger.spend is not None:
@@ -830,6 +831,12 @@ class ServiceContainer:
             # And each long wait a provider asked for, while the agent is silent.
             self._token_ledger.on_wait = lambda row: emit(
                 event_sink, "agent_progress", {**row, "phase": "waiting"}
+            )
+            # A sandbox has nothing left to do once it was reached; an agent goes on.
+            self._token_ledger.on_wait_over = lambda row: emit(
+                event_sink,
+                "agent_progress",
+                {**row, "phase": "done" if row["agent"] == SANDBOX_WAITER else "analyzing"},
             )
 
         # What the report node has built so far, while it is still building

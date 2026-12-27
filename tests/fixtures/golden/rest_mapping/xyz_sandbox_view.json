@@ -53,10 +53,8 @@
   },
   "sandbox_network": {
     "absent": [
-      "network.hosts",
       "network.http",
-      "network.udp",
-      "network.domains"
+      "network.udp"
     ],
     "dns": [
       {
@@ -68,6 +66,15 @@
       }
     ],
     "icmp": [],
+    "stands_in": {
+      "network.domains": {
+        "dns": 1
+      },
+      "network.hosts": {
+        "tcp": 1
+      }
+    },
+    "stands_in_statement": "The report has no list of its own for a part named in stands_in; that many rows of the lists named there state it.",
     "statement": "The report does not hold this part, so whether there was any is not known. This is not the same as none.",
     "tcp": [
       {

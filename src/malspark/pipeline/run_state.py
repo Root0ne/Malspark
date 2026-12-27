@@ -25,7 +25,10 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from contextlib import suppress
 from typing import Any
+
+from pydantic import ValidationError
 
 from malspark.core.declared_reading import kind_of, reads_as, recorded
 from malspark.core.reputation import is_lookup_entry, reputation_of
@@ -46,6 +49,8 @@ __all__ = [
     "RUN_STATE_END",
     "NoLimit",
     "budget_line",
+    "index_read_again",
+    "index_read_line",
     "index_sentence",
     "is_run_state_block",
     "render_run_state",
@@ -69,6 +74,9 @@ LOOKUP_UNREAD = (
     "sample sha256 looked up by: [{id}] {tool} ({agent}), answered; "
     "its declaration read no engine counts from the answer"
 )
+
+# How an agent read the function index itself, where the pack's own entry keeps no rows.
+AGENT_READ_IT = "the index was {how}"
 
 RUN_STATE_BEGIN = "=== RUN STATE (derived from the ledger; regenerated each turn) ==="
 RUN_STATE_END = "=== END RUN STATE ==="
@@ -329,7 +337,14 @@ def _lines(
         lines.append(f"ledger: {total} entries ({span}), {len(pack)} from the triage pack")
     index = by_renderer.get(INDEX_RENDERER)
     if index is not None:
-        lines.append(index_sentence(index.id, index.structured, dropped=index.truncated))
+        lines.append(
+            index_sentence(
+                index.id,
+                index.structured,
+                dropped=index.truncated,
+                read_again="" if _index_rows_held(index) else index_read_again(rows, pack),
+            )
+        )
     # A call that was never made — a skipped lookup, a step after the budget,
     # a call a guard answered with no tool run — is not a failed tool; the
     # pack line says "not done" for it, and so does this one by leaving it out.
@@ -359,26 +374,61 @@ def _lines(
     return lines
 
 
-def index_sentence(entry_id: str, data: Any, *, dropped: bool = False) -> str:
+def _index_rows_held(entry: LedgerEntry) -> bool:
+    """Whether the pack's index entry keeps its rows, whole."""
+    data = entry.structured
+    return isinstance(data, Mapping) and isinstance(data.get("rows"), list) and not entry.truncated
+
+
+def index_read_again(rows: Any, pack: list[LedgerEntry]) -> str:
+    """How the run's agents read a function index of the sample themselves, ``""`` where
+    none did: the entries, who read them, whole or in part, in what form and what that form
+    lacks (``analysis.function_index_reads``)."""
+    from malspark.analysis.function_index_reads import INDEX_KIND, index_reads
+    from malspark.reporting.ledger_entities import about_the_sample
+
+    asked: list[LedgerEntry] = []
+    for row in rows or ():
+        if str(_get(row, "agent") or "") == PIPELINE or kind_of(row) != INDEX_KIND:
+            continue
+        # A row that is no ledger entry was logged and left out by ``pack_entries``.
+        with suppress(ValidationError):
+            asked.append(row if isinstance(row, LedgerEntry) else LedgerEntry.model_validate(row))
+    return index_reads(asked, about_the_sample(lambda: pack)).said() if asked else ""
+
+
+def index_read_line(rows: Any, pack: list[LedgerEntry]) -> str:
+    """The line telling the report's writer how agents read the function index, where the
+    pack's own entry keeps no rows; ``""`` where it does, or none read it."""
+    index = next((entry for entry in reversed(pack) if renderer_of(entry) == INDEX_RENDERER), None)
+    if index is None or _index_rows_held(index):
+        return ""
+    how = index_read_again(rows, pack)
+    return f"function index, beside [{index.id}]: {AGENT_READ_IT.format(how=how)}" if how else ""
+
+
+def index_sentence(entry_id: str, data: Any, *, dropped: bool = False, read_again: str = "") -> str:
     """The one line saying the function index exists, how many rows it has and where it is.
 
     A count is stated only from a readable answer. An entry whose output the
     evidence byte budget dropped, or whose answer holds no readable rows, says
-    ``no:`` and why, and still where the whole index is served.
+    ``no:`` and why, and still where the whole index is served. How an agent read the
+    index itself (``read_again``) is said wherever the entry does not keep its rows whole.
     """
+    again = f" {AGENT_READ_IT.format(how=read_again)};" if read_again else ""
     rows = data.get("rows") if isinstance(data, Mapping) else None
     if dropped and not isinstance(rows, list):
         return (
-            f"function index: [{entry_id}] no: its output was dropped (evidence byte budget); "
-            f"{SERVED_BY}."
+            f"function index: [{entry_id}] no: its output was dropped (evidence byte budget);"
+            f"{again} {SERVED_BY}."
         )
     if not isinstance(rows, list):
-        return f"function index: [{entry_id}] no: it holds no readable rows; {SERVED_BY}."
+        return f"function index: [{entry_id}] no: it holds no readable rows;{again} {SERVED_BY}."
     noun = "function" if len(rows) == 1 else "functions"
     return (
         f"function index: [{entry_id}] lists the {len(rows)} {noun} holding artefacts of their "
         f"own, each with its imports called, resolved names, strings, {_index_rules(rows)}, "
-        f"callers and callees; {SERVED_BY}."
+        f"callers and callees;{again} {SERVED_BY}."
     )
 
 

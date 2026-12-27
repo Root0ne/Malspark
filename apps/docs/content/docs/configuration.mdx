@@ -239,6 +239,19 @@ one per turn), and the next loop starts at the first model again.
 A model named twice in one list is refused on save. An entry without
 `fallbacks` is the single-model form every entry had before, unchanged.
 
+A connection that is gone (no name, no route, refused, reset, not made in time,
+or sent data nobody acknowledges) is waited out after the usual attempts, by a
+list once every model on it was asked: `core.llm.connection_wait_seconds` (1800)
+is the most one call of a job waits in all, 0 is not at all. Until a call of the
+job has reached a model's address, which may be a wrong one, nothing is waited for;
+nor is an address after a whole wait in vain, until it answers again. The sandbox's
+status, report and downloads wait by the same setting, once the job has reached the
+sandbox. What such a wait took is
+not counted against the time a report section has, nor against the verdict's where
+no time limit is set for the judge. A server on this machine,
+and one on the local network that is not running, is not waited for. See
+[Providers](/docs/architecture/providers/).
+
 Which model answered is recorded on every turn — on the ledger entry of each
 call the turn asked for and per agent in `run_summary.models` — and the switch
 is recorded once, with the reason in words: in the run summary and as a
@@ -1573,7 +1586,11 @@ for as long as their caller asks (the triage pack passes
 `long_running`. A model's call of either is waited for with no client deadline
 unless you set `core.mcp.breaker.call_timeout_seconds`; every other call waits
 the `call_timeout_seconds` its server's block declares, or, where it declares
-none (every built-in), `core.mcp.breaker.default_call_timeout_seconds`; a timeout or a
+none (every built-in), `core.mcp.breaker.default_call_timeout_seconds` (a call
+to Ghidra's REST server waits 60 s, or, where that is longer, the time its own
+`timeout` argument states (the tool's declared default where the call gives
+none), as far as that budget allows, plus thirty seconds, and past the 60 s
+only while Ghidra answers a request for its tool list); a timeout or a
 cancellation of such a call is not counted by the breaker; a call the client
 gives up on, or a job that ends, is cancelled at the server, which kills the
 tool's child process with its process group (over HTTP the server notices the
@@ -5215,10 +5232,18 @@ An unanswered call is either a transport failure — a timeout, a refused or
 dropped connection, the server's process gone — or a call that did not finish
 within its caller's own budget (a loop's or an ask's) while it waited on the
 server. Every call is sent with a deadline (above), so a server that hangs
-times out and is counted; a call its caller's budget cut short is counted too,
-under its own reason, rather than let go. After that many in a row the
-server rests: a call is not sent, and the model is answered with a tool error
-in the structured shape —
+times out and is counted. A call to Ghidra's REST server whose answer did not
+come in time says how long was waited, and either which `timeout` is waited for
+longer, or that no longer time is given, or that Ghidra did not answer a
+request for its tool list in time either; a call to an MCP server that reached
+its deadline says that no longer time is given. For a call that reads code, the
+platform adds which of the agent's other tools read the same code, and which
+readers of code other servers offer without declaring that they read the same;
+a tool of a server that is resting, whose connection is lost, or that did not
+answer a request for its tool list is not named. A call its caller's budget cut
+short is counted too, under its own reason, rather than let go. After that many
+in a row the server rests: a call is not sent, and the model is answered with a
+tool error in the structured shape —
 
 ```json
 {"error": {"code": "server_resting",

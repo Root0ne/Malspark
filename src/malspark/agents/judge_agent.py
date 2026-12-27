@@ -107,7 +107,16 @@ from malspark.llm.context_window import (
     window_full_error,
 )
 from malspark.llm.generation_rate import GenerationRates, ModelCallDeadline, model_name_of
-from malspark.llm.transient import NOT_REPEATED, answer_lost, as_call, refused_repeat
+from malspark.llm.transient import (
+    NOT_REPEATED,
+    TimeLost,
+    answer_lost,
+    answered_by,
+    answered_within,
+    as_call,
+    connection_patience,
+    refused_repeat,
+)
 from malspark.memory.attck_loader import technique_label
 from malspark.memory.long_term_memory import (
     StoredCase,
@@ -4188,7 +4197,7 @@ class JudgeAgent(BudgetMeter):
             # With the turns kept whole, the loop's tools go with it, withheld
             # (``tool_choice`` none), so the re-sent history is the loop's.
             model = self._salvage_model(keeps_turns)
-            response = await asyncio.wait_for(model.ainvoke(asked, **held), timeout)
+            response = await answered_within(model.ainvoke(asked, **held), timeout)
             self._record_usage(response, call="reasoning salvage")
         except Exception as exc:  # noqa: BLE001 — a salvage that fails leaves no reasoning
             self.logger.warning("JudgeAgent reasoning salvage failed (%s).", type(exc).__name__)
@@ -4990,7 +4999,7 @@ class JudgeAgent(BudgetMeter):
                 model = self.llm if reading is None else reading
                 return await as_call(what, model.ainvoke(conversation, **kept))
 
-            response = await asyncio.wait_for(
+            response = await answered_within(
                 _turn(turns)
                 if reads is None or reading is None
                 else reads.answer(
@@ -5273,7 +5282,9 @@ class JudgeAgent(BudgetMeter):
                 # connection and the retry, opening a fresh one, always
                 # succeeded. See ``run_on_agent_loop`` for the same fault in
                 # the mediator, and for why one loop owns every LLM call.
-                return await run_on_agent_loop(_ask(turns), wait, label="judge:verdict")
+                return await self._answer_within(
+                    _ask(turns), wait, configured_timeout, label="judge:verdict"
+                )
             except TimeoutError:
                 self.logger.error("JudgeAgent verdict timed out after %s.", limit_text(wait, "s"))
                 timed_out = True
@@ -6059,8 +6070,9 @@ class JudgeAgent(BudgetMeter):
             SystemMessage(content=system),
             HumanMessage(content=head + question_text),
         ]
+        configured_timeout = _seconds_or_none(loop_limits("judge")[0])
         timeout = self._verdict_timeout(
-            _seconds_or_none(loop_limits("judge")[0]),
+            configured_timeout,
             sum(len(str(getattr(message, "content", ""))) for message in messages),
             call="judge:techniques",
         )
@@ -6187,7 +6199,9 @@ class JudgeAgent(BudgetMeter):
 
         try:
             try:
-                answer, parsed = await run_on_agent_loop(_ask(), timeout, label="judge:techniques")
+                answer, parsed = await self._answer_within(
+                    _ask(), timeout, configured_timeout, label="judge:techniques"
+                )
             finally:
                 self._spend_release(question_slot)
         except TimeoutError:
@@ -6953,6 +6967,30 @@ class JudgeAgent(BudgetMeter):
             prompt_tokens=tokens_for_chars(prompt_chars),
         )
         return None if seconds is None else float(seconds)
+
+    async def _answer_within(
+        self, call: Any, wait: float | None, configured: float | None, *, label: str
+    ) -> Any:
+        """``call``'s answer on the shared agent loop within ``wait``, or :class:`TimeoutError`.
+
+        A wait sized here is the time the model needs, so it is longer by what
+        a lost connection took (``round_clock.within``), up to the limit of that
+        wait. One the operator set stays as it is.
+        """
+        patience = connection_patience(self.llm) if configured is None else 0.0
+        if wait is None or patience <= 0:
+            return await run_on_agent_loop(call, wait, label=label)
+        from malspark.reporting.round_clock import RoundClock, within
+
+        clock = RoundClock([wait], lost=TimeLost())
+
+        async def _told() -> Any:
+            # Said on the agent loop too, whose tasks need not have this one's context.
+            with answered_by(clock.ends, clock.lost):
+                return await call
+
+        # Waited for here, so the clock ends a call on an agent loop that stands still.
+        return await within(run_on_agent_loop(_told(), None, label=label), clock)
 
     def _supports_structured_output(self) -> bool:
         """Delegates to the registry — see ``structured_output_supported``.

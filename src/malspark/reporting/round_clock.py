@@ -6,19 +6,23 @@ it, the paid first answer included. A correction is therefore held to what the
 clock has left, less a margin: it ends first, as a request that ran out of time
 does, and the answer before it stands (``llm.transient.answer_lost``). A
 cancellation from outside still ends the round.
+
+The wait is the time the model needs. What a connection that was gone took is
+not the model's, so a clock :func:`within` waits on moves by it.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextvars import ContextVar
 from typing import Any
 
 from malspark.core.context_reset import reset_in_own_context
 from malspark.llm.fallback import MIN_TURN_DEADLINE_SECONDS
-from malspark.llm.transient import NoTimeLeft
+from malspark.llm.transient import NoTimeLeft, TimeLost, answered_by
 
 # How long before the round's own end its correction ends, in seconds: time to
 # close the request and to check the answer that stands. A tenth of a short wait.
@@ -31,7 +35,8 @@ class RoundClock:
     ``longer`` sizes the wait again, asked when it is about to run out; the
     wait is never shortened, and ``extended`` is called with the seconds left
     where it grew. ``wait`` is the caller's own list, so it reads the wait that
-    applied.
+    applied. ``lost`` is what a lost connection took so far, which the wait is
+    longer by; without it the wait stays as it is.
     """
 
     def __init__(
@@ -40,24 +45,35 @@ class RoundClock:
         *,
         longer: Callable[[], float] | None = None,
         extended: Callable[[float], None] | None = None,
+        lost: TimeLost | None = None,
     ) -> None:
         self.wait = wait
+        self.lost = lost
+        self._sized = wait[0]
         self._longer = longer
         self._extended = extended
         self._began = asyncio.get_running_loop().time()
 
     def left(self) -> float:
         """The seconds left, below zero once the wait is over."""
+        self.wait[0] = self._sized + (self.lost.seconds() if self.lost is not None else 0.0)
         return self._began + self.wait[0] - asyncio.get_running_loop().time()
+
+    def ends(self) -> float:
+        """The latest monotonic time the wait can end, were the connection gone until then."""
+        more = self.lost.most - self.lost.seconds() if self.lost is not None else 0.0
+        return time.monotonic() + self.left() + more
 
     def renew(self) -> bool:
         """Size the wait again; whether it grew."""
-        longer = self._longer() if self._longer is not None else self.wait[0]
-        if longer <= self.wait[0]:
+        longer = self._longer() if self._longer is not None else self._sized
+        if longer <= self._sized:
             return False
-        self.wait[0] = longer
+        self._sized = longer
+        left = self.left()
         if self._extended is not None:
-            self._extended(self.left())
+            # Who is told adds what was lost itself (``fallback._deadline``).
+            self._extended(left - (self.lost.seconds() if self.lost is not None else 0.0))
         return True
 
     def for_a_correction(self) -> float:
@@ -77,9 +93,33 @@ def round_clock(clock: RoundClock | None) -> Iterator[None]:
     """Make ``clock`` the one the corrections made inside the block are held to."""
     token = _CLOCK.set(clock)
     try:
-        yield
+        # A lost connection is not waited for past the round's end either.
+        with answered_by(
+            None if clock is None else clock.ends, None if clock is None else clock.lost
+        ):
+            yield
     finally:
         reset_in_own_context(_CLOCK, token)
+
+
+async def within(call: Awaitable[Any], clock: RoundClock) -> Any:
+    """``call``'s answer before ``clock`` ends, or :class:`TimeoutError`."""
+    # The task keeps the clock of the context it is made in.
+    with answered_by(clock.ends, clock.lost):
+        task = asyncio.ensure_future(call)
+    try:
+        while True:
+            done, _pending = await asyncio.wait({task}, timeout=max(0.0, clock.left()))
+            if done:
+                return task.result()
+            # A correction inside may have made the wait longer already.
+            if clock.left() <= 0 and not clock.renew():
+                raise TimeoutError
+    finally:
+        if not task.done():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
 
 
 @contextlib.asynccontextmanager

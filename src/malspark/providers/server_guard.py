@@ -34,9 +34,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import itertools
 import json
+import math
 import threading
 import time
+import weakref
 from collections.abc import AsyncIterator, Callable, Iterator
 from typing import Any
 
@@ -47,6 +50,12 @@ from malspark.tools.errors import SERVER_RESTING
 # overrun. The same thirty seconds the tool loop gives a model past its soft
 # timeout before the hard cap (``base_agent.HARD_CAP_GRACE``).
 CALL_TIMEOUT_GRACE_SECONDS = 30.0
+
+# What a call that timed out is told where no call is given more time than it had.
+NO_LONGER_TIME = "One call is given no longer time than that."
+
+# What :func:`transport_failure` says of a call whose answer did not come in time.
+_NOT_IN_TIME = "the server did not answer in time"
 
 # The class names a transport raises for a peer that is gone or never came.
 # Matched by name because the stdio transport, the HTTP transport and anyio
@@ -83,12 +92,12 @@ def transport_failure(exc: BaseException) -> str | None:
             if code == _MCP_CONNECTION_CLOSED:
                 return "the connection to the server closed"
             if code == _MCP_REQUEST_TIMEOUT:
-                return "the server did not answer in time"
+                return _NOT_IN_TIME
             if code == _MCP_SESSION_TERMINATED:
                 return "the server no longer holds the session"
             return None
         if name in _TIMED_OUT or isinstance(exc, TimeoutError):
-            return "the server did not answer in time"
+            return _NOT_IN_TIME
         if name in _GONE:
             return "the server's process or connection is gone"
         if name in _UNREACHABLE or isinstance(exc, ConnectionError):
@@ -96,6 +105,56 @@ def transport_failure(exc: BaseException) -> str | None:
     except Exception:  # noqa: BLE001 — unreadable is not a transport failure
         return None
     return None
+
+
+def timed_out(exc: BaseException) -> bool:
+    """Whether ``exc`` is a call whose answer did not come in time (:func:`transport_failure`)."""
+    return transport_failure(exc) == _NOT_IN_TIME
+
+
+def named_as_timeout(name: str) -> bool:
+    """Whether an exception's class name, as a client's failure marker keeps it, is a timeout's."""
+    return name in _TIMED_OUT or name == "TimeoutError"
+
+
+def deadline_spent(exc: BaseException) -> bool:
+    """Whether ``exc`` is the MCP client library's own word that a request's deadline passed.
+
+    Narrower than :func:`timed_out`: a connection that was not made in time,
+    or a pool with no connection free, spent none of the call's deadline.
+    """
+    code = getattr(getattr(exc, "error", None), "code", None)
+    return type(exc).__name__ == "McpError" and code == _MCP_REQUEST_TIMEOUT
+
+
+# The metadata key of the client a tool calls its server through, as the token
+# :func:`client_token` gave it: a word, since a tool's metadata may be traced.
+CLIENT_METADATA_KEY = "malspark_server_client"
+
+# The clients behind the tokens, each only as long as a tool or a job holds it.
+_CLIENTS: weakref.WeakValueDictionary[str, Any] = weakref.WeakValueDictionary()
+_CLIENT_NUMBERS = itertools.count(1)
+
+
+def client_token(client: Any) -> str:
+    """A new token for ``client``, by which :func:`may_answer` finds it from a tool's metadata.
+
+    ``client`` answers ``may_answer(tool)``: whether a call of the tool sent
+    now would be sent, on a server not last seen to answer nothing.
+    """
+    token = f"client-{next(_CLIENT_NUMBERS)}"
+    _CLIENTS[token] = client
+    return token
+
+
+def may_answer(token: str, tool: str) -> bool:
+    """Whether the server ``tool`` is called on may answer it now, by its client's word.
+
+    A look, not a call. True for a tool with no client that says: nothing is
+    known against it.
+    """
+    client = _CLIENTS.get(token) if token else None
+    return True if client is None else bool(client.may_answer(tool))
 
 
 class ServerResting(Exception):
@@ -230,24 +289,33 @@ class ServerGuard:
                 or tool in self._facts_long_running
             )
 
+    def call_limit(self, tool: str) -> float:
+        """The most seconds one call of ``tool`` is given for its own work; infinity for no limit.
+
+        The larger of the tool's own declared budget and the deployment's. A
+        server whose calls are sent with no deadline has none, and neither has
+        a long-running tool the operator set no budget for: the server runs it
+        with no clock of its own, so a client deadline would only abandon a
+        call the server is still working on.
+        """
+        if self.call_timeout_seconds <= 0:
+            return math.inf
+        if self.long_running(tool) and not self.explicit_call_timeout:
+            return math.inf
+        with self._lock:
+            declared = max(self._declared.get(tool, 0.0), self._facts_declared.get(tool, 0.0))
+        return max(self.call_timeout_seconds, declared)
+
     def call_timeout(self, tool: str) -> float | None:
         """How long one call of ``tool`` may take before it is a transport failure, or ``None``.
 
-        The larger of the tool's own declared budget and the deployment's,
-        plus :data:`CALL_TIMEOUT_GRACE_SECONDS` for the server to report its
-        own overrun: a tool that gives up at its budget answers with its own
-        timeout error, which is an answer; one that says nothing past the
-        grace is a server that did not answer.
+        :meth:`call_limit` plus :data:`CALL_TIMEOUT_GRACE_SECONDS` for the
+        server to report its own overrun: a tool that gives up at its budget
+        answers with its own timeout error, which is an answer; one that says
+        nothing past the grace is a server that did not answer.
         """
-        if self.call_timeout_seconds <= 0:
-            return None
-        if self.long_running(tool) and not self.explicit_call_timeout:
-            # The server runs it with no clock of its own, so a client deadline
-            # would only abandon a call the server is still working on.
-            return None
-        with self._lock:
-            declared = max(self._declared.get(tool, 0.0), self._facts_declared.get(tool, 0.0))
-        return max(self.call_timeout_seconds, declared) + CALL_TIMEOUT_GRACE_SECONDS
+        limit = self.call_limit(tool)
+        return None if math.isinf(limit) else limit + CALL_TIMEOUT_GRACE_SECONDS
 
     # -- the breaker ---------------------------------------------------------
 

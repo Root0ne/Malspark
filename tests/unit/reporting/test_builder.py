@@ -71,7 +71,7 @@ class TestMinimalBuild:
             (
                 "VirusTotal",
                 f"https://www.virustotal.com/gui/file/{'a' * 64}",
-                "VT detection summary",
+                "Link to the file's page by its SHA-256",
             ),
             ("MalwareBazaar", f"https://bazaar.abuse.ch/sample/{'a' * 64}/", "Sample lookup"),
         ]

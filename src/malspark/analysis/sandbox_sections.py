@@ -63,9 +63,11 @@ from typing import Any
 from malspark.schemas.sandbox_document import (
     CALLS_NOT_COUNTED_KEY,
     CHANNELS_READ_IN_PART_KEY,
+    MOVED_KEY,
     PROCESS_ID_KEYS,
     PROCESS_PARENT_KEYS,
     channel_rows,
+    moved_rows,
     place,
     place_path,
 )
@@ -986,7 +988,9 @@ def section_index(
 ) -> dict[str, Any]:
     """The index the pack records: each section's count, or its ``no:``, and the process ids.
 
-    ``read_in_part`` is said of a section the report holds more of than was read.
+    ``read_in_part`` is said of a section the report holds more of than was read,
+    and a section the platform moved rows out of says how many and to which
+    channel (``sandbox_document.moved_rows``).
     A later detonation's index names it (``detonation``), and its items' ids
     are qualified by that name; the job's first's index is as it always was.
     """
@@ -1003,6 +1007,9 @@ def section_index(
             row.update(_compact_process_ids(section.ids))
         if name == "dropped":
             row.update(_launcher_split(section, normalised_by))
+        moved = moved_rows(report, name)
+        if moved:
+            row[MOVED_KEY] = moved
         sections[name] = row
     answer: dict[str, Any] = {"sections": sections, "tool": ITEMS_TOOL}
     if found.detonation:
