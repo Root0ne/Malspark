@@ -20,6 +20,7 @@ import pytest
 
 from malspark.pipeline.nodes import RevisionInput, make_negotiation_node, make_revision_node
 from malspark.pipeline.state import AgentArgument, _merge_stage_results
+from malspark.pipeline.taken_back import TAKE_OUT_RULE
 from malspark.schemas.isr_models import AgentISR, ClaimEvidence
 from tests.stages import paper_profile
 
@@ -339,7 +340,8 @@ class TestTheLedgerCountsRideOnCallsAlreadyMade:
         told_dynamic = agents["dynamic"].safe_revise_isr.call_args.args[3]
         assert told_static.startswith("revise")
         assert "entry ev_0007 (t) states total = 41" in told_static
-        assert told_dynamic == "revise"
+        # And how a claim in force is taken out, which every revision is told.
+        assert told_dynamic == f"revise\n\n{TAKE_OUT_RULE}"
 
 
 class TestTheSummaryReadsTheDebatesOwnOptions:

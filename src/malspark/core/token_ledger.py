@@ -347,6 +347,8 @@ SANDBOX_WAITER = "sandbox"
 VALIDATION_RETRY_CALL = "validation retry"
 WHOLE_ANSWER_RETRY_CALL = "whole answer after an unmerged retry"
 RETRY_DROPS_QUESTION_CALL = "kept-retry drops question"
+# The question which claims a debate revision's own words take back.
+TAKEN_BACK_QUESTION_CALL = "taken-back claims question"
 
 # What a record says the job's spend meter charged for it, as the meter
 # settled it: what it cost, where the price came from, and for a charge by

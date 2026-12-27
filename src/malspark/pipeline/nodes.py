@@ -6714,6 +6714,7 @@ def make_revision_node(container: ServiceContainer, *, stage: Any = None) -> Any
             # written out, so the debate never shows one as the platform's
             # block. One character for one: every length read of them holds.
             from malspark.pipeline.debate_facts import ShownReport
+            from malspark.pipeline.taken_back import with_claims_taken_back, with_take_out_rule
             from malspark.utils.written_forms import markers_written_out
 
             def _written(text: Any) -> Any:
@@ -6733,19 +6734,26 @@ def make_revision_node(container: ServiceContainer, *, stage: Any = None) -> Any
                 offered["read_places"] = True
             if entries:
                 offered["cited_entries"] = entries
-            return await asyncio.to_thread(
+            result = await asyncio.to_thread(
                 agent.safe_revise_isr,
                 data,
                 markers_written_out(own_report) if isinstance(own_report, str) else own_report,
                 {peer: _written(text) for peer, text in peer_reports.items()},
-                # The ledger counts of the lines that name this analyst.
-                with_place_facts(
-                    with_ledger_facts(directive, facts_naming(name, ledger_facts)),
-                    mine,
-                    can_read=can_read,
+                # The ledger counts of the lines that name this analyst, and how
+                # a claim in force is taken out.
+                with_take_out_rule(
+                    with_place_facts(
+                        with_ledger_facts(directive, facts_naming(name, ledger_facts)),
+                        mine,
+                        can_read=can_read,
+                    ),
+                    kept_isrs.get(name),
                 ),
                 iteration,
                 **offered,
+            )
+            return await asyncio.to_thread(
+                with_claims_taken_back, agent, result, kept_isrs.get(name), int(iteration)
             )
 
         # Slot-topology parity with the initial fan-out (builder.py). On a

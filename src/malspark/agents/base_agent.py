@@ -109,6 +109,7 @@ from malspark.core.spend import (
 )
 from malspark.core.token_ledger import (
     RETRY_DROPS_QUESTION_CALL,
+    TAKEN_BACK_QUESTION_CALL,
     VALIDATION_RETRY_CALL,
     WHOLE_ANSWER_RETRY_CALL,
     TokenLedger,
@@ -13738,6 +13739,45 @@ class BaseAnalyst(BudgetMeter, ABC):
         except Exception as e:
             self.logger.error("ISR revision failed: %s", e)
             raise AnalystError(f"{self.name} ISR revision failed: {e}") from e
+
+    def claims_it_takes_back(self, question: str) -> str:
+        """This analyst's answer to which claims its revision takes back (``pipeline.taken_back``).
+
+        One call with no tools: the question holds the revision's own sentences
+        and the claims they may mean, and nothing else is needed to answer it.
+        It shares the time its revision's loop left, like any question after a
+        loop; ``""`` where that is too short or the call failed.
+        """
+        from langchain_core.messages import HumanMessage, SystemMessage
+
+        with lock_for(self):
+            try:
+                timeout = BaseAnalyst._question_seconds(  # type: ignore[arg-type]
+                    self,
+                    TAKEN_BACK_QUESTION_CALL,
+                    None,
+                    getattr(self, "_last_loop_deadline", None),
+                )
+                return str(
+                    self._invoke_llm_with_timeout(
+                        [
+                            SystemMessage(
+                                content=f"You are the {self.name} analyst of a malware analysis. "
+                                "You wrote the answer and the revision quoted below."
+                            ),
+                            HumanMessage(content=question),
+                        ],
+                        timeout,
+                        what=TAKEN_BACK_QUESTION_CALL,
+                    )
+                )
+            except Exception as exc:  # noqa: BLE001 — unanswered, every claim stands
+                self.logger.warning(
+                    "%s: which claims its revision takes back was not answered (%s).",
+                    self.name,
+                    describe_exception_for_log(exc),
+                )
+                return ""
 
     def _only_withdraws(self, text: str) -> bool:
         """Whether a revision that wrote no claim is whole as it stands: it withdraws claims.
