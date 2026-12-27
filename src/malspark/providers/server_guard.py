@@ -34,10 +34,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import itertools
 import json
 import math
 import threading
 import time
+import weakref
 from collections.abc import AsyncIterator, Callable, Iterator
 from typing import Any
 
@@ -108,6 +110,51 @@ def transport_failure(exc: BaseException) -> str | None:
 def timed_out(exc: BaseException) -> bool:
     """Whether ``exc`` is a call whose answer did not come in time (:func:`transport_failure`)."""
     return transport_failure(exc) == _NOT_IN_TIME
+
+
+def named_as_timeout(name: str) -> bool:
+    """Whether an exception's class name, as a client's failure marker keeps it, is a timeout's."""
+    return name in _TIMED_OUT or name == "TimeoutError"
+
+
+def deadline_spent(exc: BaseException) -> bool:
+    """Whether ``exc`` is the MCP client library's own word that a request's deadline passed.
+
+    Narrower than :func:`timed_out`: a connection that was not made in time,
+    or a pool with no connection free, spent none of the call's deadline.
+    """
+    code = getattr(getattr(exc, "error", None), "code", None)
+    return type(exc).__name__ == "McpError" and code == _MCP_REQUEST_TIMEOUT
+
+
+# The metadata key of the client a tool calls its server through, as the token
+# :func:`client_token` gave it: a word, since a tool's metadata may be traced.
+CLIENT_METADATA_KEY = "malspark_server_client"
+
+# The clients behind the tokens, each only as long as a tool or a job holds it.
+_CLIENTS: weakref.WeakValueDictionary[str, Any] = weakref.WeakValueDictionary()
+_CLIENT_NUMBERS = itertools.count(1)
+
+
+def client_token(client: Any) -> str:
+    """A new token for ``client``, by which :func:`may_answer` finds it from a tool's metadata.
+
+    ``client`` answers ``may_answer(tool)``: whether a call of the tool sent
+    now would be sent, on a server not last seen to answer nothing.
+    """
+    token = f"client-{next(_CLIENT_NUMBERS)}"
+    _CLIENTS[token] = client
+    return token
+
+
+def may_answer(token: str, tool: str) -> bool:
+    """Whether the server ``tool`` is called on may answer it now, by its client's word.
+
+    A look, not a call. True for a tool with no client that says: nothing is
+    known against it.
+    """
+    client = _CLIENTS.get(token) if token else None
+    return True if client is None else bool(client.may_answer(tool))
 
 
 class ServerResting(Exception):

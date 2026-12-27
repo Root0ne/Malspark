@@ -919,6 +919,12 @@ class MCPLangChainToolkit:
             )
         )
 
+    def may_answer(self, tool: str) -> bool:
+        """Whether a call of ``tool`` would be sent now, on a connection that is not over."""
+        if self.connection_lost() or (self.session is None and self.attach_again is None):
+            return False
+        return self._guard is None or self._guard.refusal(tool) is None
+
     async def _live_session(self) -> Any:
         """The session a call goes to, on a connection opened again where the last one ended.
 
@@ -1440,12 +1446,15 @@ class MCPLangChainToolkit:
         # (``tool_pinning.answers_again``).
         from malspark.agents.tool_pinning import READ_ONLY_METADATA_KEY, SERVER_HINTS_METADATA_KEY
         from malspark.core.declared_reading import hints_of_annotations
+        from malspark.providers.server_guard import CLIENT_METADATA_KEY, client_token
 
         hints = getattr(mcp_tool, "annotations", None)
         read_only = getattr(hints, "readOnlyHint", None)
         if read_only is None and isinstance(hints, Mapping):
             read_only = hints.get("readOnlyHint")
-        metadata: dict[str, Any] = {READ_ONLY_METADATA_KEY: True} if read_only is True else {}
+        metadata: dict[str, Any] = {CLIENT_METADATA_KEY: client_token(self)}
+        if read_only is True:
+            metadata[READ_ONLY_METADATA_KEY] = True
         # Every MCP hint the server gave, read here at attach time and kept on
         # each entry of the tool (``core.declared_reading.with_hints``).
         given = hints_of_annotations(hints)
@@ -1457,7 +1466,7 @@ class MCPLangChainToolkit:
             name=mcp_tool.name,
             description=description,
             args_schema=args_schema,
-            metadata=metadata or None,
+            metadata=metadata,
         )
 
     async def _call(
@@ -1469,7 +1478,13 @@ class MCPLangChainToolkit:
         trial: bool = False,
     ) -> str:
         """Send one call and tell the guard whether the transport carried it."""
-        from malspark.providers.server_guard import NO_LONGER_TIME, timed_out, transport_failure
+        from malspark.providers.server_guard import (
+            NO_LONGER_TIME,
+            deadline_spent,
+            timed_out,
+            transport_failure,
+        )
+        from malspark.tools.errors import TIMEOUT
 
         guard = self._guard
         settled = False
@@ -1566,12 +1581,12 @@ class MCPLangChainToolkit:
                     guard.failed(reason, trial=trial)
                 settled = True
             said = self._said(exc)
-            if deadline is not None and timed_out(exc):
+            if deadline is not None and deadline_spent(exc):
                 # The deadline sent is the most the server's budget gives a call.
                 said = f"{said.rstrip('.') or 'the call timed out'}. {NO_LONGER_TIME}"
             if self.attach_again is not None and self.connection_lost():
                 after = _NOT_SENT if isinstance(exc, ServerGone) else _CONNECTION_ENDED
-                said = f"{said or 'no answer came'}. {after}"
+                said = f"{said.rstrip('.') or 'no answer came'}. {after}"
             logger.warning("MCP tool '%s' raised %s: %s", tool_name, type(exc).__name__, said)
             from malspark.llm.context_window import output_limit
 
@@ -1583,6 +1598,7 @@ class MCPLangChainToolkit:
                 said,
                 output_limit(self._max_output_chars, self._context_budget),
                 type=type(exc).__name__,
+                **({"code": TIMEOUT} if timed_out(exc) else {}),
             )
         finally:
             if guard is not None and not settled:

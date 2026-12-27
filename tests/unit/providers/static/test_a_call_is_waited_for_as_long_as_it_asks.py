@@ -12,6 +12,8 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import re
+import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -24,7 +26,10 @@ from malspark.providers.static.ghidra import http_client
 from malspark.providers.static.ghidra.http_client import GhidraHTTPClient
 from malspark.tools.errors import TIMEOUT, error_parts
 
-ORDINARY = 0.4
+# The ordinary wait, and the look that ends it: a test that expects an answer
+# gives the server at least a second for it.
+ORDINARY = 1.5
+LOOK = 1.2
 TIMED = [
     {"name": "address", "type": "string", "source": "query"},
     {"name": "timeout", "type": "integer", "source": "query"},
@@ -37,7 +42,7 @@ Handler = Callable[[str], Awaitable[str | None]]
 @pytest.fixture(autouse=True)
 def _short_waits(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(http_client, "REQUEST_WAIT_SECONDS", ORDINARY, raising=False)
-    monkeypatch.setattr(http_client, "LIVENESS_SECONDS", ORDINARY / 4, raising=False)
+    monkeypatch.setattr(http_client, "LIVENESS_SECONDS", LOOK, raising=False)
     monkeypatch.setattr(http_client, "CALL_TIMEOUT_GRACE_SECONDS", 0.2, raising=False)
 
 
@@ -100,7 +105,7 @@ def _detail(answer: str) -> str:
 def test_a_call_is_waited_for_the_time_it_states() -> None:
     async def slow(path: str) -> str:
         if path == "/decompile_function":
-            await asyncio.sleep(3 * ORDINARY)
+            await asyncio.sleep(1.5 * ORDINARY)
             return "void f(void) {}"
         return "{}"
 
@@ -119,9 +124,7 @@ def test_a_call_that_states_no_time_waits_the_ordinary_wait_and_is_told_what_to_
     assert asked == ["/decompile_function"]
     assert json.loads(answer)["tool_error"] == "request_failed"
     assert _detail(answer).startswith("ReadTimeout: no answer in ")
-    assert _detail(answer).endswith(
-        "A longer time can be asked for with the argument timeout, up to 300 s."
-    )
+    assert _detail(answer).endswith("With timeout=300 the call is waited for up to 300.2 s.")
     assert (error_parts(answer) or ("",))[0] == TIMEOUT
 
 
@@ -153,7 +156,7 @@ def test_a_server_that_answers_nothing_is_given_up_after_the_ordinary_wait_and_r
     answers, asked = _run(silent, [call] * 4, guard)
 
     assert [_detail(a).partition("; ")[2] for a in answers[:3]] == [
-        "the server answered nothing else in that time either."
+        "the last request for its tool list was not answered in time either."
     ] * 3
     assert "resting" in answers[3]
     # One look at the server per call: none was held for a second stretch.
@@ -172,7 +175,9 @@ def test_a_server_that_stops_answering_under_a_long_call_is_given_up() -> None:
     (answer,), _ = _run(stops, [("/decompile_function", TIMED, {"timeout": 300})], _guard())
 
     assert len(looks) == 3
-    assert "answered nothing else" in _detail(answer)
+    assert _detail(answer).endswith(
+        "s; the last request for its tool list was not answered in time either."
+    )
 
 
 def test_a_look_that_is_refused_at_once_takes_nothing_from_the_ordinary_wait(
@@ -202,7 +207,7 @@ def test_a_trial_at_work_on_a_server_that_answers_holds_no_other_call_back() -> 
         if path == "/mcp/schema":
             return "{}"
         held.append(guard.refusal("list_functions"))
-        await asyncio.sleep(3 * ORDINARY)
+        await asyncio.sleep(1.5 * ORDINARY)
         held.append(guard.refusal("list_functions"))
         return "done"
 
@@ -274,9 +279,136 @@ def test_an_argument_that_is_no_number_of_seconds_is_no_time() -> None:
 def test_a_server_with_no_limit_names_none() -> None:
     limit = _guard(call_timeout_seconds=0.0).call_limit("decompile_function")
     assert limit == math.inf
-    assert http_client.CallTime("timeout", 0.0, limit).advice() == (
-        "A longer time can be asked for with the argument timeout."
+    assert http_client.CallTime("timeout", 90.0, limit).advice() == (
+        "With timeout above 91 the call is waited for longer."
     )
+
+
+@pytest.mark.parametrize("limit", [0.0, 20.0, 30.0, 45.0, 60.0, 300.0, 1000.5])
+@pytest.mark.parametrize("stated", [0.0, 5.0, 30.0, 45.0, 60.0, 180.0, 275.0, 299.0, 300.0, 5000.0])
+def test_what_may_be_asked_for_is_what_would_be_waited(
+    monkeypatch: pytest.MonkeyPatch, stated: float, limit: float
+) -> None:
+    monkeypatch.setattr(http_client, "REQUEST_WAIT_SECONDS", 60.0)
+    monkeypatch.setattr(http_client, "CALL_TIMEOUT_GRACE_SECONDS", 30.0)
+    asked = http_client.CallTime("timeout", stated, limit)
+    said = re.fullmatch(
+        r"With timeout=(\d+) the call is waited for up to (\S+) s\.", asked.advice()
+    )
+    if said is None:
+        assert asked.advice() == "One call is given no longer time than that."
+        assert asked.wait() >= http_client.CallTime("timeout", math.floor(limit), limit).wait()
+    else:
+        longer = http_client.CallTime("timeout", float(said[1]), limit).wait()
+        assert float(said[2]) == longer > asked.wait()
+
+
+def test_a_time_in_milliseconds_is_asked_for_in_them() -> None:
+    param = {"name": "timeoutMs", "type": "integer"}
+    asked = http_client.call_time([param], {"timeoutMs": 90_000}, 300.0)
+    assert asked.advice().startswith("With timeoutMs=300000 the call is waited for")
+
+
+@pytest.mark.parametrize(
+    ("default", "seconds"),
+    [
+        ("60", 60.0),
+        (60, 60.0),
+        ("300", 300.0),
+        (None, 0.0),
+        ("", 0.0),
+        ("none", 0.0),
+        ("-1", 0.0),
+        ("nan", 0.0),
+        ("inf", 0.0),
+        (True, 0.0),
+        ([60], 0.0),
+    ],
+)
+def test_a_tool_s_own_default_time_is_the_time_a_call_that_gives_none_states(
+    default: Any, seconds: float
+) -> None:
+    param = {"name": "timeout", "type": "integer", "default": default}
+    assert http_client.call_time([param], {}, 45.0).stated == seconds
+    assert http_client.call_time([param], {"timeout": None}, 45.0).stated == seconds
+    assert http_client.call_time([param], {"timeout": 20}, 45.0).stated == 20.0
+    assert http_client.call_time([param], {"timeout": 0}, 45.0).stated == 0.0
+
+
+def test_a_default_above_the_limit_is_held_to_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(http_client, "REQUEST_WAIT_SECONDS", 60.0)
+    monkeypatch.setattr(http_client, "CALL_TIMEOUT_GRACE_SECONDS", 30.0)
+    param = {"name": "timeout_seconds", "type": "integer", "default": "300"}
+    asked = http_client.call_time([param], {}, 120.0)
+    assert asked.wait() == 150.0
+    assert asked.advice() == "One call is given no longer time than that."
+
+
+DEFAULTED = [{"name": "timeout", "type": "integer", "source": "query", "default": "60"}]
+
+
+def test_a_server_s_own_overrun_is_heard_and_is_an_answer() -> None:
+    async def overruns(path: str) -> str:
+        if path == "/decompile_function":
+            await asyncio.sleep(1.5 * ORDINARY)
+            return '{"error": "Decompilation timed out"}'
+        return "{}"
+
+    guard = _guard(failures_to_open=1, cooldown_seconds=600.0)
+    (answer,), _ = _run(overruns, [("/decompile_function", DEFAULTED, {})], guard)
+
+    assert json.loads(answer) == {"error": "Decompilation timed out"}
+    assert guard.refusal("decompile_function") is None
+
+
+def test_a_dead_server_costs_a_call_with_a_default_the_ordinary_wait() -> None:
+    async def silent(path: str) -> None:
+        return None
+
+    call = ("/decompile_function", DEFAULTED, {})
+    guard = _guard(failures_to_open=2, cooldown_seconds=600.0)
+    answers, asked = _run(silent, [call] * 3, guard)
+
+    assert "resting" in answers[2]
+    assert asked == ["/decompile_function", "/mcp/schema"] * 2
+
+
+def test_a_client_says_whether_its_server_may_answer_now() -> None:
+    client = GhidraHTTPClient(base_url="http://ghidra.invalid", guard=(guard := _guard()))
+    assert client.may_answer("decompile_function")
+    # A request made before the last answer says nothing of the server now.
+    since = time.monotonic()
+    client._heard()
+    client._not_heard(since - 1.0)
+    assert client.may_answer("decompile_function")
+    client._not_heard(time.monotonic() + 1.0)
+    assert not client.may_answer("decompile_function")
+    client._heard()
+    assert client.may_answer("decompile_function")
+    for _ in range(3):
+        guard.failed("the server did not answer in time")
+    assert not client.may_answer("decompile_function")
+
+
+@pytest.mark.parametrize(("looks", "heard"), [(False, False), (True, True)])
+def test_a_look_that_is_not_answered_is_kept_until_the_server_answers(
+    looks: bool, heard: bool
+) -> None:
+    async def main() -> bool:
+        def answer(request: httpx.Request) -> httpx.Response:
+            if not looks:
+                raise httpx.ConnectError("refused")
+            return httpx.Response(200, json={})
+
+        client = GhidraHTTPClient(base_url="http://ghidra.invalid")
+        client._http = httpx.AsyncClient(transport=httpx.MockTransport(answer))
+        try:
+            assert await client._answers() is looks
+            return client.may_answer("decompile_function")
+        finally:
+            await client.aclose()
+
+    assert asyncio.run(main()) is heard
 
 
 def test_the_shipped_limit_is_the_one_setting_of_a_call_s_budget() -> None:

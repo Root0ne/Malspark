@@ -2586,26 +2586,41 @@ def _record_tool(
 
     itself = next((o for o in offered if o.name == name), None)
 
+    def _outside(kwargs: dict[str, Any], said: str) -> str:
+        if not locates or image_range is None:
+            return ""
+        return out_of_image_note(facts, kwargs, image_range())
+
+    def _readers(kwargs: dict[str, Any], said: str) -> str:
+        return other_readers_note(itself, offered, said) if itself is not None else ""
+
+    def _handed_out(kwargs: dict[str, Any], said: str) -> str:
+        if itself is None:
+            return ""
+        entries = [*(earlier() if earlier is not None else ()), *recorder.entries]
+        return handed_out_note(itself, offered, kwargs, said, entries)
+
     def _notes(kwargs: dict[str, Any], said: str) -> list[str]:
-        """What the platform adds to a failed call: each note that has something to say."""
+        """What the platform adds to a failed call: each note that has something to say.
+
+        Each is read on its own: one that cannot be read costs no other.
+        """
         found: list[str] = []
-        if locates and image_range is not None:
-            found.append(out_of_image_note(facts, kwargs, image_range()))
-        if itself is not None:
-            entries = [*(earlier() if earlier is not None else ()), *recorder.entries]
-            found.append(other_readers_note(itself, offered, said))
-            found.append(handed_out_note(itself, offered, kwargs, said, entries))
-        return [note for note in found if note]
+        for read in (_outside, _readers, _handed_out):
+            try:
+                note = read(kwargs, said)
+            except Exception as exc:  # noqa: BLE001 — a note is never worth a lost call
+                logger.debug("a note on a failed '%s' was not read (%s).", name, exc)
+                continue
+            if note:
+                found.append(note)
+        return found
 
     def _beside_failure(kwargs: dict[str, Any], said: str, noted: list[str]) -> Callable[[], str]:
         """The failure note for this call (``EvidenceRecorder.record``), kept in ``noted``."""
 
         def _note() -> str:
-            try:
-                note = "; ".join(_notes(kwargs, said))
-            except Exception as exc:  # noqa: BLE001 — a note is never worth a lost call
-                logger.debug("the notes on a failed '%s' were not read (%s).", name, exc)
-                note = ""
+            note = "; ".join(_notes(kwargs, said))
             noted.append(note)
             return note
 
