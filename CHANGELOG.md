@@ -133,13 +133,15 @@ MIT licence it came with.
 #### Reports
 
 - **One publish decision** holds for the report, `/iocs`, STIX, MISP and the
-  drafted rules. A value read only from the file's strings needs an independent
-  second source. The name of a host every system contacts waits for the judge, and
-  so does a URL on it unless a record ties the request to the sample's processes.
-  A Benign verdict publishes only the sample's own digests.
-- **The judge is asked about what a record only mentions.** A file, digest, registry
-  key, mutex or mailbox that the judge names and no second source confirms is put
-  back to the judge once with that fact, and is published when the judge keeps it.
+  drafted rules. A value read only from the file's strings is not published, unless
+  it is a valid Tor address or a host value the analysis states (*Host indicators*,
+  above). The name of a host every system contacts waits for the judge, and so does
+  a URL on it unless a record ties the request to the sample's processes. A Benign
+  verdict publishes only the sample's own digests.
+- **The judge is asked about what a record only mentions.** Where the judge names a
+  file, digest, registry key, mutex or mailbox that the run's records mention but do
+  not confirm, it is asked once with that fact, and the value is published when the
+  judge keeps it.
 - **What the sandbox ties only to other processes** is not published on the
   analysis's statement alone: a technique needs the judge to keep it, a value the
   judge's keep or another source.
@@ -235,8 +237,8 @@ Follow the [upgrade steps](https://malspark.com/docs/upgrades/), and at these po
   password is checked, an IPv6 client counts as its /64, and signing in takes as
   long for an account that does not exist. A Redis outage revokes no session.
 - **Request bodies are bounded** by `request_body_max_bytes` (1 MiB by default)
-  before the caller is authenticated; a larger one is answered with 413. The
-  routes that take settings documents and uploads have limits of their own.
+  before the caller is authenticated; a larger one is answered with 413. Uploads
+  and the routes that take settings documents have limits of their own.
 - **Stored credentials stay with their host:** a connection test refuses an
   address clients may read differently and shows no credential in its errors.
 - **Hostile files:** what a header declares is held to what the file can contain,
