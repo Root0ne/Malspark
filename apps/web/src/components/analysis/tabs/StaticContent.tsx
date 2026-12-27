@@ -9,9 +9,11 @@ import Section from "@/components/ui/Section";
 import ShowMoreRows from "@/components/ui/ShowMoreRows";
 import Th from "@/components/ui/Th";
 import VerticalTabs from "@/components/ui/VerticalTabs";
+import { writtenText } from "@/lib/detonationMarks";
 import { entropyClass, formatBytes } from "@/lib/report-utils";
 import { ArtifactSections } from "@/components/analysis/ArtifactTable";
 import CallMap from "@/components/analysis/CallMap";
+import { unreadCodeText } from "@/components/analysis/callMap";
 import EvidenceChips from "@/components/analysis/EvidenceChips";
 import {
   binarySectionKeys,
@@ -27,6 +29,7 @@ import {
   filterStrings,
   staticSlots,
   stringFacets,
+  stringNotes,
   type StructureTab,
 } from "@/components/analysis/staticView";
 import { configFindings } from "@/components/analysis/reportProse";
@@ -63,6 +66,10 @@ export default function StaticContent({ report }: { report: ReportDetailDTO }) {
   const showsImports = !isCoveredBySection(reportSections, binarySectionKeys("imports"));
   const showsExports = !isCoveredBySection(reportSections, binarySectionKeys("exports"));
   const importContainer = importContainerLabel(fileType);
+  /* No tool section lists the delay-load table, so it is drawn whatever covers the imports. */
+  const delayImports = staticData?.delay_imports ?? [];
+  const permissions = isCoveredBySection(reportSections, ["apk_permissions"]) ? [] : (staticData?.permissions ?? []);
+  const unreadCode = unreadCodeText(mr?.limitation_inventory);
 
   const strings = useMemo(() => staticData?.interesting_strings ?? [], [staticData]);
   const filteredStrings = useMemo(() => filterStrings(strings, stringKind, query), [strings, stringKind, query]);
@@ -85,7 +92,7 @@ export default function StaticContent({ report }: { report: ReportDetailDTO }) {
 
   const typedCount: Record<StructureTab, number> = {
     sections: showsExtractedSections ? (staticData?.sections.length ?? 0) : 0,
-    imports: showsImports ? (staticData?.imports.length ?? 0) : 0,
+    imports: (showsImports ? (staticData?.imports.length ?? 0) : 0) + delayImports.length,
     exports: showsExports ? exportTotal : 0,
     resources: resources.length,
   };
@@ -215,6 +222,33 @@ export default function StaticContent({ report }: { report: ReportDetailDTO }) {
                         </tbody>
                       </table>
                       <ShowMoreRows shown={Math.min(shownOf("imports"), staticData.imports.length)} total={staticData.imports.length} onShow={show("imports")} step={STATIC_ROWS_STEP} />
+                    </div>
+                  )}
+                  {delayImports.length > 0 && (
+                    <div className="space-y-2">
+                      <h3 className="text-xs font-semibold text-text-secondary">Delay-loaded imports ({delayImports.length})</h3>
+                      <p className="text-[11px] text-text-muted">
+                        Resolved when the program first calls them, and imported as surely as the ones above.
+                      </p>
+                      <div {...scrollRegion("Delay-loaded imports")} className={`overflow-x-auto rounded border border-border-light ${SCROLL_REGION_FOCUS}`}>
+                        <table className="w-full">
+                          <thead>
+                            <tr className="border-b border-border">
+                              <Th>{importContainer}</Th>
+                              <Th>Function</Th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-border-light">
+                            {delayImports.slice(0, shownOf("delay")).map((row, i) => (
+                              <tr key={i} className="hover:bg-bg-hover">
+                                <td className="px-4 py-2 text-xs font-mono text-text-secondary">{writtenText(row.dll)}</td>
+                                <td className="px-4 py-2 text-xs font-mono text-text-primary">{writtenText(row.function)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                        <ShowMoreRows shown={Math.min(shownOf("delay"), delayImports.length)} total={delayImports.length} onShow={show("delay")} step={STATIC_ROWS_STEP} />
+                      </div>
                     </div>
                   )}
                   {techniqueHits.length > 0 && (
@@ -378,6 +412,18 @@ export default function StaticContent({ report }: { report: ReportDetailDTO }) {
         </Section>
       </div>
 
+      {permissions.length > 0 && (
+        <Section title="Declared permissions" count={permissions.length}>
+          <ul className="space-y-1 font-mono text-xs text-text-secondary">
+            {permissions.map((name) => (
+              <li key={name} className="break-all">
+                {writtenText(name)}
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
+
       <div id="strings" className="scroll-mt-16">
         <Section title="Strings" count={strings.length || null} empty={strings.length === 0 && slots.strings.length === 0}>
           <div className="space-y-3">
@@ -432,7 +478,7 @@ export default function StaticContent({ report }: { report: ReportDetailDTO }) {
                           <tr key={i} className="hover:bg-bg-hover">
                             <td className="whitespace-nowrap px-4 py-2 text-xs text-text-muted">{s.kind.replace(/_/g, " ")}</td>
                             <td className="px-4 py-2 text-xs font-mono text-status-blue break-all">{s.value}</td>
-                            <td className="px-4 py-2 text-xs text-text-muted">{s.notes || "-"}</td>
+                            <td className="px-4 py-2 text-xs text-text-muted [overflow-wrap:anywhere]">{writtenText(stringNotes(s)) || "-"}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -499,7 +545,12 @@ export default function StaticContent({ report }: { report: ReportDetailDTO }) {
       </div>
 
       {report.job_id && (
-        <div id="call-map" className="scroll-mt-16">
+        <div id="call-map" className="scroll-mt-16 space-y-2">
+          {unreadCode && (
+            <p className="text-xs text-text-secondary" data-testid="unread-code">
+              {unreadCode}
+            </p>
+          )}
           <CallMap jobId={report.job_id} />
         </div>
       )}

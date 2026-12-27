@@ -17,12 +17,14 @@ import { CiteMark } from "./CitedProse";
 import {
   LIST_STEP,
   PATH_SEP,
+  READ_WORDS,
   ROOTS_FIRST,
   byAddress,
   filterFunctions,
   functionLabel,
   pathParent,
   readCounts,
+  readState,
   treeRows,
   type ReadFilter,
   type TreeRow,
@@ -31,7 +33,8 @@ import { evidenceRecordHref } from "./overview";
 
 /**
  * The functions the run's code reading touched: what each calls, what calls
- * it, whether an analyst read its listing or a call only named it, and the
+ * it, whether an analyst read its listing, a listing was asked for and not
+ * read or a call only named it, what the ledger keeps of a listing, and the
  * evidence records that hold the listing. Derived from the stored ledger by
  * the API (`GET /jobs/{id}/evidence/call-map`), so a stored run has one too.
  *
@@ -114,8 +117,14 @@ export default function CallMap({ jobId }: { jobId: string }) {
           </span>
           <span className="inline-flex items-center gap-1.5">
             <ReadGlyph read={false} />
-            {counts.named.toLocaleString("en-US")} named in a call, not read
+            {counts.named.toLocaleString("en-US")} {READ_WORDS.named}
           </span>
+          {counts.listed > 0 && (
+            <span className="inline-flex items-center gap-1.5">
+              <ReadGlyph read={false} />
+              {counts.listed.toLocaleString("en-US")} {READ_WORDS.listed}
+            </span>
+          )}
           {map.image_base && (
             <span className="text-text-muted">
               Image base <code className="font-mono">{map.image_base}</code>
@@ -142,7 +151,7 @@ function ReadGlyph({ read }: { read: boolean }) {
 }
 
 function readWord(fn: CallMapFunction): string {
-  return fn.read ? "read" : "named in a call, not read";
+  return READ_WORDS[readState(fn)];
 }
 
 /** The key that opens a focused function's listing records, announced on its row. */
@@ -304,7 +313,7 @@ export function CallTree({ map }: { map: CallMapResponse }) {
                 ) : (
                   <span className="w-3.5 shrink-0" />
                 )}
-                <span title={readWord(fn)} className="inline-flex">
+                <span title={[readWord(fn), ...(fn.notes ?? [])].join("; ")} className="inline-flex">
                   <ReadGlyph read={fn.read} />
                 </span>
                 <span
@@ -370,7 +379,7 @@ function CallList({ jobId, functions }: { jobId: string; functions: CallMapFunct
   const facets: { key: ReadFilter; label: string; count: number }[] = [
     { key: "all", label: "All", count: functions.length },
     { key: "read", label: "Read", count: counts.read },
-    { key: "named", label: "Not read", count: counts.named },
+    { key: "named", label: "Not read", count: counts.named + counts.listed },
   ];
 
   return (
@@ -431,9 +440,14 @@ function CallList({ jobId, functions }: { jobId: string; functions: CallMapFunct
                   <td className="whitespace-nowrap px-4 py-2 text-xs text-text-secondary">
                     <span className="inline-flex items-center gap-1.5">
                       <ReadGlyph read={fn.read} />
-                      {fn.read ? "read" : "not read"}
+                      {readWord(fn)}
                     </span>
                     {fn.read_by.length > 0 && <div className="mt-0.5 text-[11px] text-text-muted">by {fn.read_by.join(", ")}</div>}
+                    {(fn.notes ?? []).map((note) => (
+                      <div key={note} className="mt-0.5 max-w-[20rem] whitespace-normal break-words text-[11px] text-text-muted">
+                        {note}
+                      </div>
+                    ))}
                   </td>
                   <td className="px-4 py-2 text-xs">
                     <AddressList addresses={fn.calls} onPick={pick} />

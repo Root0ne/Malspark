@@ -69,6 +69,11 @@ export function staticSlots(sections: readonly EvidenceSection[]): StaticSlots {
   return slots;
 }
 
+/** A string row's notes, the longer string of the file it was cut out of among them. */
+export function stringNotes(row: Pick<StringIOC, "notes" | "cut_from">): string {
+  return [row.notes, row.cut_from ? `cut out of a longer string: ${row.cut_from}` : ""].filter(Boolean).join("; ");
+}
+
 /** The kinds present among the strings, in reading order, with their counts. */
 export function stringFacets(strings: readonly StringIOC[]): { kind: StringIOCKind; count: number }[] {
   const counts = new Map<StringIOCKind, number>();

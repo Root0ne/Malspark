@@ -59,6 +59,7 @@ export const REPORT_FIELD_PLACES: Record<keyof MalwareReport, readonly Place[]> 
   detection_signatures: ["indicators#generated-rules"],
   drafts_not_built: ["indicators#generated-rules"],
   run_summary: ["evidence#run-quality"],
+  limitation_inventory: ["static#call-map", "export"],
   sections: ["evidence"],
   reputation: ["static#identity"],
   enrichment_not_asked: ["network#enrichment-not-asked"],

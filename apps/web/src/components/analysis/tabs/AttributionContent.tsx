@@ -6,6 +6,7 @@ import { useState } from "react";
 import { useReport } from "@/components/analysis/AnalysisContext";
 import ReportAbsent from "@/components/analysis/ReportAbsent";
 import { reportAbsence } from "@/components/analysis/reportAbsence";
+import { writtenText } from "@/lib/detonationMarks";
 import { copyToClipboard, truncateMiddle } from "@/lib/report-utils";
 import Field from "@/components/ui/Field";
 import { attributionSaysSomething } from "@/components/analysis/analysisTabs";
@@ -136,6 +137,9 @@ export default function AttributionTab() {
           <div className="px-4 pb-3 -mt-2 text-[11px] text-text-muted">
             Named by the sandbox&apos;s own classification; the verdict named no family.
           </div>
+        )}
+        {attribution.family && attribution.family_note && (
+          <div className="px-4 pb-3 -mt-2 text-[11px] text-text-muted">{writtenText(attribution.family_note)}</div>
         )}
         {attribution.family && (attribution.family_evidence_ids ?? []).length > 0 && (
           <div className="px-4 pb-3 -mt-2 text-[11px] text-text-muted flex items-center gap-2">

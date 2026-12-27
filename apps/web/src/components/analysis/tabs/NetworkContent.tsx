@@ -13,6 +13,7 @@ import DetonationMark from "@/components/analysis/DetonationMark";
 import { isCoveredBySection, sectionsForTab } from "@/components/analysis/reportSections";
 import { endpointReputation, reputationTooltip, verdictWords } from "@/components/analysis/reputation";
 import { writtenText } from "@/lib/detonationMarks";
+import { stringNotes } from "@/components/analysis/staticView";
 import { domainFacts, formValues, ipFacts, valueKey } from "@/components/analysis/networkFacts";
 import StructuredValue, { StructuredCell } from "@/components/analysis/StructuredValue";
 import {
@@ -244,7 +245,7 @@ export default function NetworkContent({ report }: { report: ReportDetailDTO }) 
                       <td className="px-4 py-2 text-xs text-text-muted">{s.kind}</td>
                       <td className="px-4 py-2 font-mono text-xs text-status-blue break-all">{writtenText(s.value)}</td>
                       <td className="px-4 py-2 text-xs text-text-secondary">{trafficWords(net, s)}</td>
-                      <td className="px-4 py-2 text-xs text-text-secondary">{writtenText(s.notes) || "-"}</td>
+                      <td className="px-4 py-2 text-xs text-text-secondary">{writtenText(stringNotes(s)) || "-"}</td>
                     </tr>
                   ))}
                 </tbody>
