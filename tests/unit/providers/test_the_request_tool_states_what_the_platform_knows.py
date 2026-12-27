@@ -23,15 +23,22 @@ from malspark.providers.launcher import (
     PS1,
     SAMPLE_MEMBER,
     SAMPLE_PLACE,
+    LauncherRefused,
     LauncherSupport,
+    build_launcher_archive,
     launcher_text,
 )
 from malspark.providers.sandbox.cape2 import CAPE2SandboxProvider
 from malspark.providers.sandbox.rest import RestSandboxProvider
 from malspark.providers.sandbox.rest_mapping import compile_mapping
 from malspark.providers.sandbox.triage import TriageSandboxProvider
+from tests.credential_shapes import password
 
-NOT_STATED = "The network the sandbox gives the guest: not stated in its settings."
+NOT_STATED = (
+    "The network the sandbox gives the guest is not known here: no setting or submission field "
+    "named `internet`, `internet_access`, `network`, `network_access`, `network_mode`, "
+    "`network_route`, `route` or `routing` is set."
+)
 NOT_KNOWN = "Under which name and in which folder the sample stands in the guest is not known."
 DIRECT = SimpleNamespace(can_submit=True, can_pass_launch_arguments=True)
 LAUNCHED = SimpleNamespace(
@@ -82,6 +89,15 @@ def _started_from(path: str) -> dict[str, Any]:
     }
 
 
+def _pe(*, dll: bool = False) -> bytes:
+    """The head of a PE image: a program, or with the DLL flag."""
+    head = bytearray(256)
+    head[:2], head[0x3C:0x40] = b"MZ", (0x80).to_bytes(4, "little")
+    head[0x80:0x84] = b"PE\0\0"
+    head[0x96:0x98] = (0x2002 if dll else 0x0002).to_bytes(2, "little")
+    return bytes(head)
+
+
 class TestWhatTheOperatorAllowed:
     @pytest.mark.parametrize(("ceiling", "further"), [(2, 1), (4, 3), (9, 8)])
     def test_the_settings_allow_that_many_beside_the_job_s_own(
@@ -91,13 +107,14 @@ class TestWhatTheOperatorAllowed:
         assert f"at most {ceiling} detonations per job, the job's own included" in said
         assert (
             f"The operator's settings allow further detonations, up to {further} beside the "
-            "job's own, and an accepted request waits for no other approval." in said
+            "job's own. The platform carries an accepted request out itself, with no further "
+            "approval step." in said
         )
 
     def test_a_ceiling_of_one_allows_none(self) -> None:
         said = limits_sentence(_job(ceiling=1))
         assert "The operator's settings allow no further detonation." in said
-        assert "waits for no other approval" not in said
+        assert "approval" not in said
 
     def test_the_sandbox_is_where_harmful_paths_are_meant_to_run(self) -> None:
         said = limits_sentence(_job())
@@ -136,6 +153,7 @@ class TestTheNetwork:
         ("provider", "block"),
         [
             ("cape2", SandboxCape2Config(submit_options={"machine": "guest-a", "route": ""})),
+            ("cape2", SandboxCape2Config(submit_options={"options": "network=simulated"})),
             ("triage", SandboxTriageConfig(profile="a-profile")),
             ("rest", SandboxRestConfig()),
             ("sbx-any", SimpleNamespace(timeout_seconds=60)),
@@ -154,6 +172,14 @@ class TestTheNetwork:
         said = limits_sentence(_job(provider="rest", block=block))
         assert "`route` = `b`" in said and "`a`" not in said
 
+    def test_a_credential_in_a_stated_value_is_masked(self) -> None:
+        user, secret = "op" + password(6), password(16, 1)
+        route = f"socks5://{user}:{secret}@192.0.2.9:1080"
+        block = SandboxCape2Config(submit_options={"route": route})
+        said = request_tool(_job(provider="cape2", block=block)).description
+        assert "`route` = `socks5://***@192.0.2.9:1080`" in said
+        assert user not in said and secret not in said
+
     def test_a_stated_value_is_one_bounded_line(self) -> None:
         block = SimpleNamespace(network="x\ny`" + "z" * 5000)
         said = limits_sentence(_job(block=block))
@@ -166,10 +192,31 @@ class TestWhereTheSampleStands:
         assert f"[IO.Path]::Combine($d, '{SAMPLE_MEMBER}')" in text
         assert "$i.WorkingDirectory = $d" in text
         assert SAMPLE_PLACE == (
-            f"In the guest the sample is named `{SAMPLE_MEMBER}`, whatever it was called before, "
-            "and is started with its own folder as the working folder, so the relative name "
-            f"`{SAMPLE_MEMBER}` reaches it; that folder's path is not known before the detonation."
+            "A further detonation starts the sample, where it is a Windows program and not a DLL "
+            "(no other file can be started with arguments here), as `sample.exe`, whatever it was "
+            "called before, with its own folder as the working folder, so the relative name "
+            "`sample.exe` reaches it; that folder's path is not known before the detonation."
         )
+
+    @pytest.mark.parametrize(
+        ("sample", "started"),
+        [
+            (_pe(), True),
+            (_pe(dll=True), False),
+            (b"\x7fELF" + bytes(256), False),
+            (b"WScript.Echo(1)", False),
+            (b"PK\x03\x04" + bytes(256), False),
+        ],
+    )
+    def test_the_launcher_starts_a_program_that_is_no_dll_and_no_other_file(
+        self, sample: bytes, started: bool
+    ) -> None:
+        if started:
+            built = build_launcher_archive(sample, "given.bin", "-x")
+            assert built.record["sample_member"] == SAMPLE_MEMBER
+            return
+        with pytest.raises(LauncherRefused, match="not a Windows program"):
+            build_launcher_archive(sample, "given.bin", "-x")
 
     def test_a_provider_that_uses_the_launcher_states_them(self) -> None:
         report = _started_from("C:\\Users\\u\\given.exe")

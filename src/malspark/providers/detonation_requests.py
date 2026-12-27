@@ -564,10 +564,12 @@ def _network_stated(block: Any) -> str:
     """The guest's network as the provider's own block states it, in one sentence.
 
     Read from the block's settings of such a name and from the fields it sends
-    with every submission, each written as the operator wrote it, a field
-    replaced at submission by the one that is sent. A block that names none
-    states none, and the sentence says that.
+    with every submission, each written as the operator wrote it but for a
+    credential, which is masked (``settings_overrides.redact_url``), a field
+    replaced at submission by the one that is sent. Where none of them is set
+    the network is not known, and the sentence says so with the names read.
     """
+    from malspark.core.settings_overrides import redact_url
     from malspark.reporting.detonation_marks import launch_text
 
     submit = getattr(block, "submit", None)
@@ -579,14 +581,18 @@ def _network_stated(block: Any) -> str:
     ):
         sent.update(fields if isinstance(fields, dict) else {})
     stated = [
-        f"`{launch_text(str(name))}` = `{launch_text(str(value))}`"
+        f"`{launch_text(str(name))}` = `{launch_text(redact_url(str(value)))}`"
         for name, value in sorted(sent.items(), key=lambda item: str(item[0]))
         if str(name).lower().replace("-", "_") in _NETWORK_SETTINGS
         and isinstance(value, str | bool | int)
         and str(value).strip()
     ]
     if not stated:
-        return "The network the sandbox gives the guest: not stated in its settings."
+        *names, last = (f"`{name}`" for name in sorted(_NETWORK_SETTINGS))
+        return (
+            "The network the sandbox gives the guest is not known here: no setting or "
+            f"submission field named {', '.join(names)} or {last} is set."
+        )
     return (
         "The network the sandbox gives the guest, as its settings state it: "
         + ", ".join(stated)
@@ -613,7 +619,8 @@ def limits_sentence(container: Any) -> str:
     )
     allowed = (
         f"The operator's settings allow further detonations, up to {ceiling - 1} beside the "
-        "job's own, and an accepted request waits for no other approval."
+        "job's own. The platform carries an accepted request out itself, with no further "
+        "approval step."
         if ceiling > 1
         else "The operator's settings allow no further detonation."
     )
