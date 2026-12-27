@@ -65,6 +65,14 @@ _LAUNCHER_STEM = "launch"
 # not a DLL, and a program started by its path needs the extension Windows
 # runs it by, whatever the upload was called.
 SAMPLE_MEMBER = "sample.exe"
+# Where a launched sample stands in the guest, in the words an agent asking for
+# launch arguments reads: what :func:`launcher_text` does, and no more. The
+# folder is the one the sandbox unpacks the archive into.
+SAMPLE_PLACE = (
+    f"In the guest the sample is named `{SAMPLE_MEMBER}`, whatever it was called before, "
+    "and is started with its own folder as the working folder, so the relative name "
+    f"`{SAMPLE_MEMBER}` reaches it; that folder's path is not known before the detonation."
+)
 # 1980-01-01 is the earliest time a zip member can carry.
 _FIXED_TIME = (1980, 1, 1, 0, 0, 0)
 
