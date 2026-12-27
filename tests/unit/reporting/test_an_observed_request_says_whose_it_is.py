@@ -356,8 +356,8 @@ class TestTheProcessesOfAnotherLineage:
         )
 
         assert rows[2][-1] == (
-            "the launcher's process (start.exe (procid 3)) and by a process whose lineage the "
-            "report's two facts dispute (procid 9) (and by further processes)"
+            "the launcher's process (start.exe (procid 3)) and a process whose lineage the "
+            "report's two facts dispute (procid 9) (and further processes)"
         )
 
     def test_a_process_only_a_part_of_a_view_names(self) -> None:
@@ -388,9 +388,9 @@ class TestTheProcessesOfAnotherLineage:
         _line, rows, _after = _listed(ANALYST, _request("a.example", unplaced=unplaced))
 
         assert rows[2][-1] == (
-            "a process outside the sample's process tree (updater.exe (procid 12)) and by a "
+            "a process outside the sample's process tree (updater.exe (procid 12)) and a "
             "process that could not be placed, as only part of detonation later's network view "
-            "was read (procid 46, procid 48) (and by further processes)"
+            "was read (procid 46, procid 48) (and further processes)"
         )
 
     @pytest.mark.parametrize("facts", [OUTSIDE, UNLISTED], ids=["outside", "unlisted"])
