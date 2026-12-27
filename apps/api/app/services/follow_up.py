@@ -13,9 +13,10 @@ across the model call, taken inside :func:`one_at_a_time`:
    report to answer from, is refused (:class:`FollowUpRefused`).
 2. :func:`answer` builds the reporter as the report stage builds it (its
    output cap, its window) and asks the question round once, with its one
-   retry. It is asked under the job's spend ceiling, counted from what the job
-   has already spent; a question the rest does not pay for is refused. Its
-   calls are recorded on a token ledger of their own under ``follow-up``.
+   retry. It is asked under the job's spend ceiling and the reporter's own,
+   both counted from what the job has already spent; a question the rest does
+   not pay for is refused. Its calls are recorded on a token ledger of their
+   own under ``follow-up``.
 3. :func:`store` writes the follow-up row, the calls' ``model_usage`` records
    onto the job's event table (numbered from the job's event counter, so the
    job's usage counts them and no later publish collides) and, when the
@@ -29,6 +30,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import math
 import uuid
 import weakref
 from collections.abc import AsyncIterator, Coroutine, Mapping
@@ -84,7 +86,10 @@ class JobSpend:
     """What a job and its follow-ups have spent so far, and the usage records it was read from."""
 
     usd: float
+    # The records, or one of the reporter's mean answer where its own are gone.
     records: list[dict[str, Any]] = field(default_factory=list)
+    # The reporter's own share: US dollars, and the tokens of its unpriced calls.
+    reporter: tuple[float, int] = (0.0, 0)
     # Said on the answer where part of what was spent is no longer recorded.
     note: str = ""
 
@@ -237,11 +242,87 @@ def _ceiling_of(prepared: Any) -> float | None:
     return getattr(llm, "max_spend_usd_per_job", None)
 
 
+def _reporter_ceiling_set(prepared: Any) -> bool:
+    """Whether the reporter has a ceiling of its own under the question's settings."""
+    from malspark.core.config import REPORTER_AGENT_KEY
+
+    agents = getattr(getattr(getattr(prepared, "settings", None), "llm", None), "agents", None)
+    return any(
+        str(key).lower() == REPORTER_AGENT_KEY
+        and (
+            getattr(entry, "max_spend_usd", None) is not None
+            or getattr(entry, "max_unpriced_tokens", None) is not None
+        )
+        for key, entry in (agents or {}).items()
+    )
+
+
 # Said where the run's own charges are recorded nowhere in full any more.
 RUN_SPEND_GONE = (
     "part or all of what the run itself spent is no longer recorded (usage events are past "
     "their retention and it ran without a spend ceiling), so the ceiling counted only what is"
 )
+
+
+def _figure(value: Any) -> float:
+    return float(value) if isinstance(value, int | float) and not isinstance(value, bool) else 0.0
+
+
+def _mean_calls(row: Any) -> list[tuple[dict[str, Any], int]]:
+    """An agent's row of the run summary's token block as its mean call, per model, and how many.
+
+    Each is a record as the ledger writes one, named as the report's calls are.
+    """
+    from malspark.core.config import REPORTER_AGENT_KEY
+    from malspark.core.token_ledger import CALL_PARTS
+
+    calls = int(_figure(row.get("llm_calls"))) if isinstance(row, Mapping) else 0
+    models = row.get("models") if calls > 0 else None
+    if not isinstance(models, Mapping):
+        return []
+    mean: dict[str, float] = {
+        part: math.ceil(_figure(row[part]) / calls)
+        for part in CALL_PARTS
+        if part.endswith("_tokens") and _figure(row.get(part)) > 0
+    }
+    if row.get("cost_calls") == calls:
+        mean["cost"] = _figure(row.get("cost")) / calls
+    record = {"agent": REPORTER_AGENT_KEY, "call": "report section", "reported": True, **mean}
+    return [
+        ({**record, "model": str(model)}, int(_figure(made)))
+        for model, made in models.items()
+        if _figure(made) >= 1
+    ]
+
+
+def _unpriced_tokens(record: Mapping[str, Any]) -> int:
+    """The tokens of one call no price was found for, by its report or its stated estimate."""
+    counted = record if record.get("reported") else record.get("estimated")
+    if not isinstance(counted, Mapping):
+        return 0
+    return int(_figure(counted.get("input_tokens")) + _figure(counted.get("output_tokens")))
+
+
+def _reporter_of_the_run(block: Any, means: list[tuple[dict[str, Any], int]], meter: Any) -> Any:
+    """What the run's own reporter calls spent, by the run summary: US dollars, unpriced tokens.
+
+    The figure the run kept where the reporter had a ceiling in it; otherwise its
+    mean call at today's prices, as many times as it was made.
+    """
+    from malspark.core.config import REPORTER_AGENT_KEY
+
+    kept = block.get("agent_ceilings") if isinstance(block, Mapping) else None
+    own = kept.get(REPORTER_AGENT_KEY) if isinstance(kept, Mapping) else None
+    if isinstance(own, Mapping):
+        return _figure(own.get("spent_usd")), int(_figure(own.get("unpriced_tokens")))
+    usd, tokens = 0.0, 0
+    for record, made in means:
+        charged = meter.settle(record, record["model"], record["call"])
+        if charged is None:
+            tokens += made * _unpriced_tokens(record)
+        else:
+            usd += made * float(charged["priced_usd"])
+    return usd, tokens
 
 
 async def spent_so_far(db: Any, prepared: Prepared) -> JobSpend:
@@ -250,9 +331,15 @@ async def spent_so_far(db: Any, prepared: Prepared) -> JobSpend:
     The charges on the job's ``model_usage`` events, which cover both while
     they are stored; past their retention, the run summary's figure and what
     each follow-up's row says it cost. Each of the two can only be short, so
-    the larger one counts.
+    the larger one counts, for the job and for the reporter's own share. What a
+    follow-up of a model with no price used is on the events alone.
+
+    Where no answer of the reporter is on the events any more, its mean answer
+    in the run summary is given in their place: a question is then asked to be
+    worth that, not the reporter's whole output cap.
     """
     from malspark.analysis.run_summary import usage_totals
+    from malspark.core.config import REPORTER_AGENT_KEY
     from malspark.core.spend import SpendMeter, hour_cache_models
     from malspark.pipeline.events import MODEL_USAGE
     from malspark.reporting.follow_up import FOLLOW_UP_CALL
@@ -272,7 +359,11 @@ async def spent_so_far(db: Any, prepared: Prepared) -> JobSpend:
     records = [dict(payload) for payload in found.scalars().all() if isinstance(payload, dict)]
     prices = dict(prepared.settings.llm.model_prices or {})
     hour_writes = hour_cache_models(prepared.settings)
-    charged = usage_totals(records, lambda: SpendMeter(None, prices, hour_writes=hour_writes))
+
+    def _meter() -> SpendMeter:
+        return SpendMeter(None, prices, hour_writes=hour_writes)
+
+    charged = usage_totals(records, _meter)
     by_events = float(charged["spend"]["spent_usd"])
     summary = (
         await db.execute(
@@ -293,8 +384,25 @@ async def spent_so_far(db: Any, prepared: Prepared) -> JobSpend:
     made = tokens.get("llm_calls") if isinstance(tokens, dict) else None
     of_the_run = [record for record in records if record.get("call") != FOLLOW_UP_CALL]
     short = isinstance(made, int) and len(of_the_run) < made
+    per_agent = tokens.get("per_agent") if isinstance(tokens, dict) else None
+    means = _mean_calls((per_agent or {}).get(REPORTER_AGENT_KEY))
+    own = [r for r in records if str(r.get("agent") or "").lower() == REPORTER_AGENT_KEY]
+    priced = charged["spend"]["per_agent"].get(REPORTER_AGENT_KEY) or {}
+    meter = _meter()
+    own_tokens = sum(
+        _unpriced_tokens(r)
+        for r in own
+        if "priced_usd" not in r and meter.price_of(str(r.get("model") or "")) is None
+    )
+    run_usd, run_tokens = _reporter_of_the_run(block, means, meter)
+    if not any(r.get("reported") and _figure(r.get("output_tokens")) > 0 for r in own):
+        records = [*records, *(record for record, _ in means)]
     return JobSpend(
         usd=max(by_events, float(by_run or 0.0) + float(asked or 0.0)),
+        reporter=(
+            max(_figure(priced.get("spent_usd")), run_usd + float(asked or 0.0)),
+            max(own_tokens, run_tokens),
+        ),
         records=records,
         note=RUN_SPEND_GONE if short and by_run is None else "",
     )
@@ -331,6 +439,23 @@ def _place() -> asyncio.Semaphore:
 
 # How long a question waits before it asks again for its job's lock, in seconds.
 LOCK_ASKED_EVERY = 0.5
+# How long opening the connection the lock is held on, asking for the lock and
+# closing it may each take: a database that is silent holds no place longer.
+LOCK_TIMEOUT = 15.0
+# How much longer a driver may take to give up a connection once it is told to.
+GIVE_UP_GRACE = 5.0
+
+
+@asynccontextmanager
+async def _held_to(seconds: float) -> AsyncIterator[None]:
+    """End the body after ``seconds``, whatever the database answers.
+
+    A bound cancels once, and the driver answers that by asking the server to
+    stop and waiting for its reply. Where the server is silent only a second
+    cancellation ends that wait, :data:`GIVE_UP_GRACE` later.
+    """
+    async with asyncio.timeout(seconds + GIVE_UP_GRACE), asyncio.timeout(seconds):
+        yield
 
 
 @asynccontextmanager
@@ -343,7 +468,8 @@ async def _across_processes(db: Any, job_id: Any) -> AsyncIterator[None]:
     and the connection holds no transaction and no snapshot in between; the
     waiters of several processes are served in no fixed order. A question whose
     lock cannot be taken is refused: asked without it, it could spend what
-    another is spending.
+    another is spending. A database that does not answer is one it cannot be
+    taken from, :data:`LOCK_TIMEOUT` seconds on.
 
     Closing the connection releases the lock, and so does losing it. A question
     whose connection is lost while its model answers (PostgreSQL restarted) is
@@ -370,11 +496,13 @@ async def _across_processes(db: Any, job_id: Any) -> AsyncIterator[None]:
                 # own closing too, and would leave the connection open behind it. So
                 # only the wait between two attempts is left to it.
                 with anyio.CancelScope(shield=True):
-                    if conn is None:
-                        conn = await engine.connect()
-                        await conn.execution_options(isolation_level="AUTOCOMMIT")
-                    if (await conn.execute(attempt, key)).scalar():
-                        break
+                    async with _held_to(LOCK_TIMEOUT):
+                        if conn is None:
+                            conn = await engine.connect()
+                            await conn.execution_options(isolation_level="AUTOCOMMIT")
+                        taken = (await conn.execute(attempt, key)).scalar()
+                if taken:
+                    break
                 await asyncio.sleep(LOCK_ASKED_EVERY)
         except Exception as exc:  # noqa: BLE001 — whatever failed, the question is not counted
             logger.error("follow-up: the job's lock was not taken (%s).", type(exc).__name__)
@@ -388,8 +516,9 @@ async def _across_processes(db: Any, job_id: Any) -> AsyncIterator[None]:
     finally:
         with anyio.CancelScope(shield=True):
             try:
-                if conn is not None:
-                    await conn.close()
+                async with _held_to(LOCK_TIMEOUT):
+                    if conn is not None:
+                        await conn.close()
             except Exception as exc:  # noqa: BLE001 — dropped, the connection lets the lock go too
                 logger.warning("follow-up: the job's lock was dropped (%s).", type(exc).__name__)
             await engine.dispose()
@@ -399,14 +528,14 @@ async def _across_processes(db: Any, job_id: Any) -> AsyncIterator[None]:
 async def one_at_a_time(db: Any, prepared: Any) -> AsyncIterator[None]:
     """Hold the job's questions for the body, and read what the job has spent; a ceiling's only.
 
-    Under a spend ceiling two questions asked together would each be admitted
-    against the same remainder, so a job's questions are asked one after
-    another, each from what the one before it left, and at most
-    :data:`ASKED_AT_ONCE` of them at the same time in this process, whatever
-    their jobs. The transaction the reading opened is ended before the body.
-    With no ceiling, a no-op.
+    Under a spend ceiling, the job's or the reporter's own, two questions asked
+    together would each be admitted against the same remainder, so a job's
+    questions are asked one after another, each from what the one before it
+    left, and at most :data:`ASKED_AT_ONCE` of them at the same time in this
+    process, whatever their jobs. The transaction the reading opened is ended
+    before the body. With no ceiling, a no-op.
     """
-    if _ceiling_of(prepared) is None:
+    if _ceiling_of(prepared) is None and not _reporter_ceiling_set(prepared):
         yield
         return
     # A job's own questions wait for one another first, so they take one place.
@@ -452,9 +581,9 @@ async def answer(prepared: Prepared, question: str) -> Answered:
     own for the job's settings with the run's reporter model laid over them,
     and closed afterwards. A reporter that cannot be built (a mock job, a
     model no provider builds) leaves the question "not determinable from this
-    run" with the reason. It is asked under the job's spend ceiling, counted
-    from ``prepared.spent``; a question no call of which was admitted raises
-    :class:`FollowUpRefused`. Raises nothing else.
+    run" with the reason. It is asked under the job's spend ceiling and the
+    reporter's own, counted from ``prepared.spent``; a question no call of
+    which was admitted raises :class:`FollowUpRefused`. Raises nothing else.
     """
     from malspark.core.config import REPORTER_AGENT_KEY
     from malspark.core.container import ServiceContainer
@@ -481,9 +610,19 @@ async def answer(prepared: Prepared, question: str) -> Answered:
         # A key of its own, so closing this container never touches the job's.
         job_id=f"follow-up-{uuid.uuid4().hex}",
         # The job's ceiling goes on counting, and no verdict or report is kept for.
-        continues=(prepared.spent.usd, prepared.spent.records) if prepared.spent else (0.0, ()),
+        continues=(
+            (spent.usd, spent.records, {REPORTER_AGENT_KEY: spent.reporter})
+            if (spent := prepared.spent)
+            else (0.0, (), {})
+        ),
     )
     try:
+        meter = container._token_ledger.spend
+        stopped = meter.agent_refusal(REPORTER_AGENT_KEY)[0] if meter is not None else ""
+        if stopped:
+            raise FollowUpRefused(
+                409, f"The question was not asked: with the job's earlier calls counted, {stopped}."
+            )
         reporter = None
         facts = ""
         try:
@@ -506,7 +645,6 @@ async def answer(prepared: Prepared, question: str) -> Answered:
             except Exception as exc:  # noqa: BLE001 — asked without the pack, and said
                 notes.append(f"the triage pack could not be shown ({type(exc).__name__})")
         done = await answer_follow_up(reporter, prepared.run, question, facts_block=facts)
-        meter = container._token_ledger.spend
         refused = meter.last_refusal() if meter is not None else None
         if refused is not None and not usage:
             raise _refused_for_spend(prepared, refused)
@@ -529,8 +667,6 @@ COUNTER_TIMEOUT = 5.0
 # How long the record of an unstored answer's cost may take: it is written where
 # no cancellation reaches it, and the question's place is held meanwhile.
 USAGE_WRITE_TIMEOUT = 60.0
-# How much longer a driver may take to give up the connection once it is told to.
-USAGE_WRITE_GRACE = 5.0
 # ``store``'s default: take the usage numbers itself, before the job row is locked.
 RESERVE = object()
 
@@ -729,21 +865,6 @@ async def store(
     return row
 
 
-@asynccontextmanager
-async def _usage_bound() -> AsyncIterator[None]:
-    """End the body after :data:`USAGE_WRITE_TIMEOUT`, whatever the database answers.
-
-    A bound cancels once, and the driver answers that by asking the server to
-    stop and waiting for its reply. Where the server is silent only a second
-    cancellation ends that wait, :data:`USAGE_WRITE_GRACE` later.
-    """
-    async with (
-        asyncio.timeout(USAGE_WRITE_TIMEOUT + USAGE_WRITE_GRACE),
-        asyncio.timeout(USAGE_WRITE_TIMEOUT),
-    ):
-        yield
-
-
 async def keep_usage(
     db: Any, prepared: Prepared, usage: list[dict[str, Any]], first: Any = RESERVE
 ) -> None:
@@ -752,7 +873,7 @@ async def keep_usage(
     The failed transaction is rolled back first and the calls are written in
     one of their own. ``first`` is :func:`store`'s. Nothing is written for a
     job that is gone, or where the follow-up is stored after all: its commit
-    landed, and its calls with it. The write is held to :func:`_usage_bound`.
+    landed, and its calls with it. The write is held to :data:`USAGE_WRITE_TIMEOUT`.
     A cost that could not be recorded is logged with its amount, and one whose
     commit was cut off as perhaps recorded; only a cancellation is raised, once
     that is said.
@@ -764,7 +885,7 @@ async def keep_usage(
 
     committing = False
     try:
-        async with _usage_bound():
+        async with _held_to(USAGE_WRITE_TIMEOUT):
             await db.rollback()
             if not usage:
                 return
@@ -789,7 +910,7 @@ async def keep_usage(
     except Exception as exc:  # noqa: BLE001 — the caller's own failure is the one to report
         _usage_lost(usage, exc, committing)
         with suppress(Exception):
-            async with _usage_bound():
+            async with _held_to(USAGE_WRITE_TIMEOUT):
                 await db.rollback()
 
 

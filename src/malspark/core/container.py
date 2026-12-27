@@ -32,7 +32,7 @@ import os
 import threading
 import uuid
 import weakref
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import suppress
 from contextvars import ContextVar
 from dataclasses import replace
@@ -513,7 +513,7 @@ class ServiceContainer:
         memory_owner: str | None = None,
         ignore_earlier_runs: bool = False,
         isolated_memory: bool = False,
-        continues: tuple[float, Sequence[Any]] | None = None,
+        continues: tuple[float, Sequence[Any], Mapping[str, tuple[float, int]]] | None = None,
     ) -> None:
         self.config = config
         self.mock = mock
@@ -796,8 +796,9 @@ class ServiceContainer:
             self._plan_the_verdict_and_report(self._token_ledger.spend)
         elif self._token_ledger.spend is not None:
             # A question asked of a finished job: it continues that job's
-            # spend (US dollars so far, and its usage records), and writes no
-            # verdict and no report to keep anything aside for.
+            # spend (US dollars so far, its usage records and what an agent
+            # with a ceiling of its own spent), and writes no verdict and no
+            # report to keep anything aside for.
             self._token_ledger.spend.start_from(*continues)
         # What each agent's requests were made of, measured as they are sent
         # (``core.input_meter``); the report node reads it into

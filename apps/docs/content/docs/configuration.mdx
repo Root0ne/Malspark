@@ -1812,17 +1812,25 @@ smallest answer it can give, nothing is sent and the request is refused (409)
 with what was spent, the ceiling and what the question needs. What was spent
 is read from the job's `model_usage` events, and from its run summary and what
 each follow-up's row says it cost where the events are past
-`core.events.retention_days`, whichever is more. Questions on one job are
-answered one at a time while a ceiling is set, so two asked together never
+`core.events.retention_days`, whichever is more. The smallest answer a question
+is asked to be worth is the mean of the reporter's own, by the run summary once
+the events are gone. Questions on one job are answered one at a time while a
+ceiling is set, the job's or the reporter's own, so two asked together never
 spend the same remainder, and one API process asks at most four questions at
 once, whatever their jobs; the others wait. Each of the four holds one database
 connection outside `DB_POOL_SIZE` while its model answers. A question whose
-connection cannot be opened is refused (503) and not asked. Where that
+connection cannot be opened, or whose database does not answer on it within 15
+seconds, is refused (503) and not asked. Where that
 connection is lost while the model answers (PostgreSQL restarted), the question
 is still answered, and one asked meanwhile counts the same remainder, so the
 ceiling can be passed by the cost of one question. What a cancelled question had
 spent by then counts. The ceiling is the one in force when the question is
 asked. With no ceiling none of this applies.
+
+The reporter's own ceiling (below) counts over the job too: a question starts
+from what the reporter spent in the run and in every follow-up before it, and is
+refused (409) where that has reached the ceiling. What earlier follow-ups of a
+model with no price used is counted while the job's usage events are stored.
 
 **An agent's own ceiling.** An `llm.agents.<key>` entry may set
 `max_spend_usd`, what that agent's priced calls may cost in US dollars, and

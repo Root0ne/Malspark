@@ -681,6 +681,25 @@ class TestTheAnswer:
         assert done.answer.outcome == "established"
         assert follow_up._charged_usd(done.usage) == pytest.approx(0.003)
 
+    @pytest.mark.asyncio
+    async def test_a_reporter_at_its_own_ceiling_over_the_job_is_not_asked(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from malspark.core.settings_overrides import build_settings
+
+        prepared, asked = self._under_a_ceiling(monkeypatch, 0.30, [])
+        prepared.settings = build_settings({"llm.agents": {"reporter": {"max_spend_usd": 0.2}}})
+        assert prepared.spent is not None
+        prepared.spent.reporter = (0.25, 0)
+
+        with pytest.raises(follow_up.FollowUpRefused) as refused:
+            await follow_up.answer(prepared, "Does it beacon?")
+
+        assert asked == []
+        assert refused.value.status_code == 409
+        assert "agent reporter reached its spend ceiling of 0.2 USD" in refused.value.detail
+        assert "at 0.25 USD spent" in refused.value.detail
+
 
 def _revision(path: Path) -> Any:
     spec = importlib.util.spec_from_file_location(path.stem, path)
