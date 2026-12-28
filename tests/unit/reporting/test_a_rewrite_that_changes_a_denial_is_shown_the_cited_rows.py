@@ -157,13 +157,13 @@ def test_a_path_written_with_doubled_backslashes_finds_its_row() -> None:
 
 
 def test_the_rows_beside_a_refusal_count_with_the_rest_of_the_retry() -> None:
-    held = _rows_answer(*["start relay-7a.bin " + "y " * 900] * 9)
+    held = _rows_answer(*["relay-7a.bin " + "y " * 900] * 9)
     steps = [
         _passage(f"execution_flow.{n}", f"Step {n} starts relay-7a.bin [ev_0001].")
         for n in range(1, 41)
     ]
     rows = [
-        _row(s.id, s.text, f"Step {n} was not seen to start relay-7a.bin [ev_0001].", "evasion")
+        _row(s.id, s.text, "relay-7a.bin was never executed [ev_0001].", "evasion")
         for n, s in enumerate(steps, 1)
     ]
     found = agreement_violations(

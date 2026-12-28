@@ -34,11 +34,11 @@ BODY = f"{LITERAL} {DENIED}"
 
 
 def _rows(command: str, in_tree: bool = True) -> dict[str, Any]:
-    extra = {"sample_process_tree": in_tree}
-    return {"items": [{"id": "proc:9", "fields": {"command_line": command, "extra": extra}}]}
+    fields = {"pid": 9, "command_line": command, "extra": {"sample_process_tree": in_tree}}
+    return {"items": [{"id": "proc:9", "fields": fields}]}
 
 
-def _ledger(command: str = "shell Add-IndexSkip -SkipFolder D:\\", in_tree: bool = True) -> Any:
+def _ledger(command: str = "shell -c Add-IndexSkip -SkipFolder D:\\", in_tree: bool = True) -> Any:
     return [
         _entry(1, _rows(command, in_tree)),
         _entry(2, {"strings": ["Add-IndexSkip -SkipFolder"]}),
@@ -171,6 +171,34 @@ def test_a_denial_rewritten_to_what_the_entry_shows_stands_so(rewrite: str) -> N
             "The sample starts RelayHostSvc [ev_0001].",
             {"command_line": "net start RelayHostSvc", "result": "error 1058"},
         ),
+        # A program registered to run later, and one a service would run.
+        (
+            "No execution of relay.exe was recorded in the run.",
+            "The sample registers relay.exe to run at every start [ev_0001].",
+            {"command_line": "schtasks /create /tn Relay /tr D:\\relay.exe"},
+        ),
+        (
+            "RelayHostSvc was never executed in the run.",
+            "The sample creates RelayHostSvc so that it is executed at boot [ev_0001].",
+            {"command_line": "sc create RelayHostSvc binPath= D:\\relay.exe"},
+        ),
+        (
+            "No download of relaypkg.zip was recorded in the run.",
+            "The sample downloads relaypkg.zip [ev_0001].",
+            {"operation": "CreateFile", "path": "D:\\Downloads\\relaypkg.zip"},
+        ),
+        # A denial of an act code does not decide, false as it is.
+        (
+            "No deletion of relay.bin was recorded in the run.",
+            "The sample deletes relay.bin [ev_0001].",
+            {"operation": "DeleteFile", "path": "D:\\relay.bin"},
+        ),
+        # Which of two runs the denial is about is told before it.
+        (
+            "The second detonation ends early. relay.exe was never executed in the run.",
+            "The sample starts relay.exe [ev_0001].",
+            {"command_line": "D:\\relay.exe"},
+        ),
     ],
 )
 def test_a_statement_or_a_row_of_another_act_ties_no_denial(
@@ -178,13 +206,13 @@ def test_a_statement_or_a_row_of_another_act_ties_no_denial(
 ) -> None:
     report = _with(body)
     report.technical_analysis.execution_flow[0].action = step
-    rows = {"items": [{**fields, "sample_process_tree": True}]}
+    rows = {"items": [{"pid": 9, **fields, "sample_process_tree": True}]}
     facts = passages_of(report, entries=[_entry(1, rows), *_ledger()[1:]])
     assert not [p for p in facts if p.kind == FACT and "denied act" in p.label]
 
 
 def test_the_reason_a_technique_is_not_published_states_no_act() -> None:
-    fields = ({"command_line": "shell Add-IndexSkip", "sample_process_tree": True},)
+    fields = ({"pid": 9, "command_line": "shell -c Add-IndexSkip", "sample_process_tree": True},)
     entries = {"ev_0001": _entry(1, {"items": list(fields)})}
     denials = denials_of("No execution of Add-IndexSkip was recorded.")
     said = "The sample ran Add-IndexSkip [ev_0001]."
@@ -193,7 +221,7 @@ def test_the_reason_a_technique_is_not_published_states_no_act() -> None:
     reason = Passage(
         id="attack_note.T1622", label="the reason T1622 is not published", text=said, kind="other"
     )
-    section = Passage(id=ON, label=ON, text=denials[0].sentence, kind="section 5")
+    section = Passage(id=ON, label=ON, text=denials[0][0], kind="section 5")
     from malspark.reporting.section_agreement import _denied_act_passages
 
     assert not _denied_act_passages([section], [reason], entries, frozenset(), 0)
@@ -201,16 +229,9 @@ def test_the_reason_a_technique_is_not_published_states_no_act() -> None:
     assert len(_denied_act_passages([section], [reason], entries, frozenset(), 0)) == 1
 
 
-def test_a_value_is_the_denied_act_s_by_more_than_a_word_of_any_act() -> None:
-    body = "It calls WriteRelayMemory at 0x4010a0. {}"
-    assert denials_of(body.format("No registry write was recorded.")) == []
-    (both,) = denials_of(body.format("No write into relay memory was recorded."))
-    assert both.values == ("WriteRelayMemory",)
-
-
 def test_the_readers_cost_what_their_text_is_long() -> None:
     assert_scales_grown(lambda n: f"{BODY} " * n, 20, denials_of)
-    entry = {"ev_0001": _entry(1, _rows("shell Add-IndexSkip -SkipFolder D:\\"))}
+    entry = {"ev_0001": _entry(1, _rows("shell -c Add-IndexSkip -SkipFolder D:\\"))}
     said = Statement("key_findings.1", f"{KEY} Add-IndexSkip -SkipFolder ran [ev_0001].")
     assert_scales_grown(
         lambda n: denials_of(f"{BODY} " * n),

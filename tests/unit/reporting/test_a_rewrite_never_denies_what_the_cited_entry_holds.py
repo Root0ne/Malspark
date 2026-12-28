@@ -2,11 +2,11 @@
 
 The agreement round shows its question a section 5 passage as the source for every passage
 written without the code. Where that passage denies an act whose rows an entry holds, a
-rewrite on it turns a true sentence into a false one. A rewrite denying a named value its
-sentence affirms and its cited entry holds, or dropping it beside a denial about it, is
-refused with the rows; so is a rewrite making the same denial on the same source. A sentence
-giving the judge's family is not turned into a denial of it on a debate round. Refused twice,
-the sentence stands as written, in a closing section as in the body. An open question grounds
+rewrite on it turns a true sentence into a false one. A rewrite denying the run of a command
+its sentence affirms and a process of its cited entry shows, or that a name the entry holds is
+shown, is refused with the rows; so is a rewrite making the same denial on the same source. A
+sentence giving the judge's family is not turned into a denial of it on a debate round. Refused
+twice, the sentence stands as written, in a closing section as in the body. An open question grounds
 no rewrite. Every name, value and id here is made up.
 """
 
@@ -56,29 +56,36 @@ from malspark.schemas.evidence import LedgerEntry
 from tests.linear_cost import assert_scales_grown
 
 # What the section 5 writer says of an act it was not shown the rows of.
-DENIAL = "No execution of an indexing change appears in the records read [ev_0002]."
+DENIAL = "No change of a skip entry appears in the records read [ev_0002]."
 SAID = (
-    "The sample turns the indexer off with Set-IndexOption -DisableScan, and adds entries with "
-    "Add-IndexSkip -SkipFolder [ev_0001]."
+    "The sample turns the indexer off with Set-IndexOption -DisableScan, and adds skip entries "
+    "with Add-IndexSkip -SkipFolder [ev_0001]."
 )
 DENYING = (
     "The sample turns the indexer off with Set-IndexOption -DisableScan [ev_0001]; the "
-    "Add-IndexSkip token is stored text, but no execution of an indexing change appears in the "
+    "Add-IndexSkip token is stored text, but no execution of a skip change appears in the "
     "records read [ev_0002]."
 )
 KEY = "The sample turned the indexer off and added skip entries [ev_0001]."
 KEY_DENYING = (
-    "The sample turned the indexer off [ev_0001], but no execution of an indexing change "
+    "The sample turned the indexer off [ev_0001], but no execution of a skip change "
     "appears in the records read [ev_0002]."
 )
 CLOSING = "In all, it adds a skip entry with Add-IndexSkip -SkipFolder [ev_0001]."
-CLOSING_DENYING = "In all, it was not seen to run Add-IndexSkip -SkipFolder [ev_0001] [ev_0002]."
+CLOSING_DENYING = "Add-IndexSkip -SkipFolder was not seen to run [ev_0001] [ev_0002]."
 
 
 def _rows_answer(*commands: str) -> dict[str, Any]:
     return {
         "items": [
-            {"id": f"proc:{at}", "fields": {"pid": 5100 + at, "command_line": command}}
+            {
+                "id": f"proc:{at}",
+                "fields": {
+                    "pid": 5100 + at,
+                    "command_line": command,
+                    "extra": {"sample_process_tree": True},
+                },
+            }
             for at, command in enumerate(commands)
         ]
     }
@@ -150,28 +157,16 @@ def _refused(rows: list[dict[str, Any]], passages: list[Passage], entries: Any =
 SECTION = _passage("evasion", DENIAL, SECTION_5)
 
 
-def test_a_rewrite_dropping_a_held_value_beside_a_denial_is_refused_with_its_rows() -> None:
+def test_a_rewrite_denying_the_run_of_a_command_a_row_holds_is_refused_with_its_rows() -> None:
     step = _passage("execution_flow.1", SAID)
     (found,) = _refused([_row(step.id, SAID, DENYING, "evasion")], [SECTION, step])
     assert found.code == REWRITE_DENIES_ENTRY_CODE
-    for said in ("execution_flow.1", "'-SkipFolder'", "ev_0001", "evasion"):
+    for said in ("execution_flow.1", "'Add-IndexSkip'", "ev_0001", "evasion"):
         assert said in found.message
     # The rows stand in the question alone, the finding recorded holds none.
     assert "Add-IndexSkip -SkipFolder D:" in found.shown and "proc" not in found.message
     # Nothing is asked for that the round's own checks refuse.
     assert "Keep the sentence" in found.shown and "evasion" not in found.shown
-
-
-def test_a_rewrite_denying_a_held_value_it_still_names_is_refused() -> None:
-    said = "The host list shows the write into its child (5101 to 5100) [ev_0001]."
-    denying = "The host list shows a write, not into its child (5101 to 5100) [ev_0001] [ev_0002]."
-    step = _passage("execution_flow.1", said)
-    row = _row(step.id, said, denying, "evasion")
-    writes = {"items": [{"what": "PID 5101 wrote to memory of 5100"}]}
-    (found,) = _refused([row], [SECTION, step], _entries(writes))
-    assert "'5101'" in found.message
-    # A row holding the two ids and no write shows none.
-    assert not _refused([row], [SECTION, step])
 
 
 def test_a_sibling_making_the_same_denial_on_the_same_source_is_refused_with_it() -> None:
@@ -206,17 +201,17 @@ def test_a_sibling_making_the_same_denial_on_the_same_source_is_refused_with_it(
         (
             SAID,
             "The sample turns the indexer off with Set-IndexOption -DisableScan [ev_0001]; "
-            "no packet left the host [ev_0002].",
+            "no execution of a packet change was recorded [ev_0002].",
             "the denial is about something else",
         ),
         (
             "The sample.exe file starts shell [ev_0001].",
-            "The file is not shown to start shell [ev_0001] [ev_0002].",
+            "sample.exe was never executed in the run [ev_0001] [ev_0002].",
             "a name the platform gave",
         ),
         (
             "The sample starts powershell.exe from C:\\ at once [ev_0001].",
-            "The sample was not seen to start anything at once [ev_0001] [ev_0002].",
+            "powershell.exe was never executed in the run [ev_0001] [ev_0002].",
             "a program every host carries, and a drive",
         ),
     ],
@@ -266,7 +261,10 @@ def test_a_value_an_entry_writes_only_as_joined_bytes_is_held() -> None:
     data = b"GreenKeyABlueKeyB"
     entries = _entries({"address": "5356dc", "hex": data.hex(), "length": len(data)})
     said = "It writes the start values GreenKeyA and BlueKeyB [ev_0001]."
-    denying = "It writes start values; the start value names are not shown [ev_0001] [ev_0002]."
+    denying = (
+        "It writes start values; the start value names are not shown in the listings read "
+        "[ev_0001] [ev_0002]."
+    )
     step = _passage("execution_flow.1", said)
     (found,) = _refused([_row(step.id, said, denying, "evasion")], [SECTION, step], entries)
     assert "'GreenKeyA', 'BlueKeyB'" in found.message and "bytes ev_0001 records" in found.shown

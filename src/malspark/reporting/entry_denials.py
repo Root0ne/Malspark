@@ -2,17 +2,19 @@
 
 A sentence of the report affirms something of a named value and cites the entry that
 holds it; an answer of the agreement round turns it into a denial on another section's
-words. The entry decides such a question, not the section, and code can read one part
-of it: whether the value the sentence names stands in the entry it cites. These readers
-serve that check (``section_agreement``) and the rows its question shows:
+words. The entry decides such a question, not the section. Code answers it only where it
+can be certain, in two forms of a denied clause, and leaves every other to the question
+that shows the model the rows. These readers serve both (``section_agreement``):
 
 - :func:`affirmed_values` gives the named values the clauses of a sentence that deny
   nothing write: a path or a registry key, a command option, a name written in mixed
   case, a file's name, a hex number, an id of four digits or more;
-- :class:`HeldValues` says which entries hold one, a value an entry writes only as bytes
+- :func:`certain_denials` gives the clauses of a text in one of the two forms: a denied
+  sighting ("X is not shown in the records read") and a denied run ("no execution of X was
+  recorded"), and :func:`rows_against` the rows of an entry that show otherwise;
+- :class:`HeldValues` says which entries hold a value, one an entry writes only as bytes
   among them, and which values are too common to decide anything;
-- :func:`new_denials` gives what a rewrite denies that its sentence did not, and
-  :func:`same_denial` whether two denials say the same;
+- :func:`new_denials` gives what a rewrite denies that its sentence did not;
 - :func:`rows_text` writes the rows of an entry that hold a value, each cut round it.
 
 No tool, field or product is named here: a row is any object standing in a list of the
@@ -24,7 +26,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection, Iterable, Iterator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from malspark.agents.tool_fence import quoted_value
@@ -34,11 +36,13 @@ from malspark.reporting.absence_answers import (
     CLAUSE_SPLIT,
     carries_negation,
     content_words,
-    observes,
     said_of,
 )
 from malspark.reporting.entry_fields import _answer, _rows, plain_numbers
-from malspark.reporting.shown_acts import RUN, UNNAMED, acts_of, says_it_failed, shows_acts
+from malspark.schemas.evidence import entry_ids_in
+from malspark.schemas.process_identity import GUEST_PID_KEY
+from malspark.schemas.sandbox_document import PROCESS_ID_KEYS
+from malspark.schemas.sandbox_report import COMMAND_LINE_KEY, SAMPLE_TREE_KEY
 
 if TYPE_CHECKING:
     from malspark.pipeline.validation import EntryTexts
@@ -71,17 +75,6 @@ _COMMON_LEAST = 4
 # A value read out of bytes is found inside a longer text from this length on: strings
 # stored one after the other have no mark between them.
 _IN_BYTES_FLOOR = 6
-# What two denials share to be one: words, and the share of the shorter one's words.
-_DENIAL_WORDS = 2
-_DENIAL_SHARE = 0.6
-# A denial about the family a sample is of, and one that only says a value does not stand in
-# what was read.
-_FAMILY = re.compile(r"\b(?:family|attribution)\b", re.IGNORECASE)
-_READ_IN = re.compile(
-    r"\b(?:shown?|cite[ds]?|names?|named|list(?:s|ed)|visible|appears?|contains?|holds?|carr(?:y|ies))"
-    r"\b|\b(?:observed|seen|recorded|captured|logged)\b",
-    re.IGNORECASE,
-)
 # The share of a denied clause's words the sentence must already deny for it to be old.
 _OLD_SHARE = 0.7
 
@@ -112,27 +105,6 @@ def _unescaped(text: str) -> str:
 def _apart(text: str) -> str:
     """``text`` with the words a name in mixed case joins written apart."""
     return _JOINED.sub(" ", text)
-
-
-def _about(statement: str, denials: Sequence[str]) -> bool:
-    """Whether one of ``denials`` shares a word with ``statement``: a denial of something
-    else beside a value left out denies nothing the statement says."""
-    said = said_of(_apart(statement))
-    return any(said.count(content_words(_apart(denial))) for denial in denials)
-
-
-def _against(value: str, statement: str, rewrite: str, denials: Sequence[str]) -> list[str]:
-    """The clauses of ``denials`` that deny ``value``: those writing it; or, where the rewrite
-    leaves it out, those about what ``statement`` says and denying no other act than it. An
-    address left out is denied by none: a rewrite drops one for its length."""
-    if writing := [d for d in denials if _writes(d, value)]:
-        return writing
-    if value.lower() in rewrite.lower() or value[:2].lower() == "0x":
-        return []
-    stated = acts_of(statement) or frozenset()
-    return [
-        d for d in denials if _about(statement, [d]) and (acts_of(d) or stated) - {RUN} <= stated
-    ]
 
 
 def denied_parts(text: str) -> list[str]:
@@ -205,11 +177,266 @@ def new_denials(sentence: str, rewrite: str) -> list[str]:
     return out
 
 
-def same_denial(a: str, b: str) -> bool:
-    """Whether two denied clauses say the same: enough of the shorter one's words in both."""
-    one, other = sorted((content_words(a), content_words(b)), key=len)
-    shared = said_of(" ".join(sorted(other))).count(one)
-    return shared >= _DENIAL_WORDS and shared >= _DENIAL_SHARE * len(one)
+# ---------------------------------------------------------------------------
+# The two forms of a denial code can answer
+# ---------------------------------------------------------------------------
+
+# Up to six named values as the forms below read them: each its number in the text's list.
+_VALUES = r"(?:the\s+(?:names?|texts?)\s+)?<\d+>(?:(?:\s+(?:and|with)|,)?\s+<\d+>){0,5}"
+_BE = r"(?:is|are|was|were)"
+_READ_PLACE = (
+    r"\s+in\s+(?:any\s+of\s+)?(?:the\s+)?(?:records|listings|rows|entries)(?:\s+(?:read|cited))?"
+)
+# Listings may be of code, which shows no run.
+_RUN_RECORDS = _READ_PLACE.replace("|listings", "")
+_RUN_PLACE = rf"(?:{_RUN_RECORDS}|\s+in\s+(?:the|any)\s+(?:sandbox\s+)?run)"
+_RAN = r"(?:executed|run|started|launched|invoked)"
+_WATCHED = r"(?:seen|observed|recorded)"
+# The value is not shown in what was read: named itself, or by the noun that stands before it
+# in the sentence ("the start value names").
+_NOT_SHOWN = (
+    rf"(?P<shown>{_VALUES})\s+(?:{_BE}\s+(?:not|never)\s+(?:shown|named|listed|cited|"
+    rf"(?P<watched>{_WATCHED}))|(?:does|do|did)\s+not\s+appear){_READ_PLACE}"
+    rf"|the\s+(?P<kind>(?:[a-z]+\s+){{1,3}})names?\s+{_BE}\s+(?:not|never)\s+(?:shown|named|listed|"
+    rf"cited){_READ_PLACE}"
+)
+# The value was not run: named itself, or by a word of a changing command ("an exclusion change").
+_NOT_RUN = (
+    r"no\s+(?:execution|run|start|launch|invocation)\s+of\s+"
+    rf"(?:{_VALUES}|(?:an?|any)\s+(?P<change>(?:[a-z]+\s+){{1,3}})change)\s+"
+    rf"(?:{_BE}\s+(?:{_WATCHED}|found|shown)(?:{_RUN_PLACE})?|appears?{_RUN_RECORDS})"
+    rf"|{_VALUES}\s+(?:was|were)\s+(?:never\s+{_RAN}(?:{_RUN_PLACE})?|not\s+{_RAN}{_RUN_PLACE}"
+    rf"|(?:not|never)\s+{_WATCHED}\s+(?:to\s+run|running|executed)(?:{_RUN_PLACE})?)"
+)
+# The form is the whole clause: a word before or after it that is not one joining two
+# statements narrows it, and what is narrowed is not certain.
+_CONNECTED = r"(?:and|but|while|whereas|although|though|yet)"
+_CERTAIN = re.compile(
+    rf"(?<!\S)(?P<clause>{_NOT_SHOWN}|{_NOT_RUN})"
+    rf"(?=\s*(?:[.;](?:\s|$)|$|,?\s+{_CONNECTED}\s+(?!(?:not|only|just|then|also|after|before|at|on|"
+    r"in|during|until|by|as|with|without|for|from|never)\b)))",
+    re.IGNORECASE,
+)
+_BEFORE = re.compile(rf"(?:^|(?:^|[.;,\s]){_CONNECTED}\s|[.;]\s)$", re.IGNORECASE)
+# A text naming one run, time, place or condition: which of them a clause of it is about is
+# not certain.
+_ONE_OF_SEVERAL = re.compile(
+    r"\b(?:first|second|third|last|next|other|another|one|two|both|each|either|neither|same|this|"
+    r"that|earlier|later|\d+)\s+(?:\w+\s+)?(?:runs?|detonations?|tasks?|hosts?|machines?|starts?|"
+    r"systems?|guests?|stages?|executions?|records?|listings?|rows?|entry|entries|sandbox(?:es)?)\b"
+    r"|\b(?:after|before|when|whenever|once|until|unless|if|whether|except|during|restart\w*|"
+    r"reboot\w*|log-?on|start-?up|boot|there|then|behavioral\d+|windows\s+\d+)\b"
+    r"|(?:^|[.;]\s)(?:on|in|at|under|with|for|by)\b",
+    re.IGNORECASE,
+)
+_VALUE_NUMBER = re.compile(r"<(\d+)>")
+
+
+@dataclass(frozen=True)
+class CertainDenial:
+    """One clause denying a run or a sighting alone: its text, the values it names, else the
+    words it names them by, whether it denies a run or that the value was watched, and the
+    entries its statement cites."""
+
+    text: str
+    values: tuple[str, ...]
+    words: tuple[str, ...]
+    run: bool
+    watched: bool
+    cites: frozenset[str]
+
+
+def _numbered(text: str) -> tuple[str, list[str]]:
+    """``text`` on one line without its citations and marks of quotation, each named value
+    as its number, and the values."""
+    values: list[str] = []
+
+    def _number(match: re.Match[str]) -> str:
+        value = match.group(0).rstrip(".:-")
+        values.append(value)
+        return f"<{len(values) - 1}>{match.group(0)[len(value) :]}"
+
+    text = _CITED.sub(" ", _unescaped(text)).replace("]", " ").replace("<", " ")
+    return " ".join(re.sub(r"[`'\"]", "", _NAMED.sub(_number, text)).split()), values
+
+
+def certain_denials(text: str, before: str = "") -> list[CertainDenial]:
+    """The clauses of ``text`` in one of the two forms, none where it, or the text ``before``
+    it in its paragraph, tells several runs, times or places apart."""
+    said, values = _numbered(text)
+    if "no" not in said.lower() and "never" not in said.lower():
+        return []
+    if _ONE_OF_SEVERAL.search(said) or _ONE_OF_SEVERAL.search(before):
+        return []
+    out: list[CertainDenial] = []
+    cites = [frozenset(entry_ids_in(piece)) for piece in _unescaped(text).split(";")]
+    at = read = 0
+    for match in _CERTAIN.finditer(said):
+        if not _BEFORE.search(said[max(0, match.start("clause") - 12) : match.start("clause")]):
+            continue
+        clause = match["clause"]
+        words = (match["kind"] or match["change"] or "").split()
+        named = tuple(values[int(n)] for n in _VALUE_NUMBER.findall(clause))
+        # The statement's citations: those of the piece of ``text`` standing where it does.
+        at += said.count(";", read, match.start("clause"))
+        read = match.start("clause")
+        out.append(
+            CertainDenial(
+                text=_VALUE_NUMBER.sub(lambda n: values[int(n[1])], clause),
+                values=named,
+                words=tuple(word.lower() for word in words),
+                run=match["shown"] is None and match["kind"] is None,
+                watched=match["watched"] is not None,
+                cites=cites[at],
+            )
+        )
+    return out
+
+
+# The words a row says by that what it records did not succeed, and the keys that state it.
+_FAILED = re.compile(
+    r"\b(?:fail(?:ed|s|ure)?|errors?|denied|refused|rejected|cannot|unsuccessful\w*|no such|"
+    r"timed ?out|time-?out|reset|unreachable|abort(?:ed)?|block(?:ed)?|"
+    r"not (?:\w+ ){0,2}?(?:\w+ed|found|run|written)|(?:could|did|was|were|is) not)\b"
+)
+_ERROR_KEYS = frozenset({"error", "errors", "err", "error_code", "exception", "exit_code"})
+_SUCCESS_KEYS = frozenset({"success", "succeeded", "successful", "ok"})
+_NOTHING = frozenset({"", "0", "0x0", "false", "none", "null"})
+_PROCESS_IDS = frozenset({*PROCESS_ID_KEYS, GUEST_PID_KEY})
+# The verbs of a cmdlet that changes something, as the shell writes them.
+_CHANGING = frozenset({"add", "set", "new", "remove", "clear", "enable", "disable"})
+_PROGRAM = re.compile(r'\s*(?:"([^"]+)"|(\S+))')
+# The switch a shell takes the command it runs after, and that command where it is a cmdlet.
+_TAKES_COMMAND = re.compile(r"\s[-/]c(?:ommand)?\s", re.IGNORECASE)
+_CMDLET = re.compile(r"[\s\"'&]*([A-Za-z]+-[A-Za-z]\w*)(?![\w.\\-])")
+_OPTION = re.compile(r"(?<![\w-])-{1,2}[A-Za-z][\w-]*")
+
+
+def _says_it_failed(fields: Sequence[tuple[str, str]]) -> bool:
+    """Whether a row says that what it records did not succeed."""
+    for key, text in fields:
+        leaf, stated = key.rsplit(".", 1)[-1].lower(), text.strip().lower()
+        if (leaf in _ERROR_KEYS and stated not in _NOTHING) or (
+            leaf in _SUCCESS_KEYS and stated in _NOTHING
+        ):
+            return True
+    return any(_FAILED.search(_apart(text).lower()) for _key, text in fields)
+
+
+def _commands(line: str) -> list[tuple[str, frozenset[str]]]:
+    """What a command line runs, lowered, each with its options: its program, and the cmdlets
+    a shell is given to run. A cmdlet inside a block may not have run and is none."""
+    found = _PROGRAM.match(line)
+    if found is None:
+        return []
+    takes = _TAKES_COMMAND.search(line)
+    own = line[: takes.end()] if takes else line
+    out = [((found[1] or found[2]).lower(), frozenset(o.lower() for o in _OPTION.findall(own)))]
+    given = line[takes.end() :] if takes else ""
+    for part in given.split(";") if "{" not in given else ():
+        part = part.split("|", 1)[0]
+        if cmdlet := _CMDLET.match(part):
+            options = _OPTION.findall(part[cmdlet.end() :])
+            out.append((cmdlet[1].lower(), frozenset(o.lower() for o in options)))
+    return out
+
+
+def _runs(command: tuple[str, frozenset[str]], values: Sequence[str]) -> bool:
+    """Whether ``command`` is of one of ``values`` and every other is an option of it."""
+    head, options = command
+    names = {head, head.replace("/", "\\").rsplit("\\", 1)[-1]}
+    rest = [v for v in values if v.lower() not in names]
+    return len(rest) < len(values) and all(v.lower() in options for v in rest)
+
+
+def _changes(
+    command: tuple[str, frozenset[str]], words: Sequence[str], statement: str, values: Sequence[str]
+) -> tuple[str, ...]:
+    """The values of ``statement`` the ``words`` before "change" name in ``command``: the
+    statement names a changing cmdlet, and a word one of its values is made of is one of this
+    command's; a word of none is no item of a list."""
+    head, options = command
+    if head.split("-")[0] not in _CHANGING or head not in {v.lower() for v in values}:
+        return ()
+    named: list[str] = []
+    for word in words:
+        of = [v for v in values if said_of(_apart(v)).holds(word)]
+        here = [v for v in of if v.lower() == head or v.lower() in options]
+        listed = re.search(rf"\b(?:and|or)\s+{word}|\b{word}(?:,|\s+(?:and|or))\s", statement, re.I)
+        if (of and not here) or (not of and listed):
+            return ()
+        named.extend(v for v in here if v not in named)
+    return tuple(named)
+
+
+def _of_the_kind(words: Sequence[str], sentence: str) -> tuple[str, ...]:
+    """The values the noun ending ``words`` stands before in ``sentence`` ("values A (x) and
+    B" for "start value"), where the sentence says every word."""
+    said, values = _numbered(sentence)
+    listed = re.search(
+        rf"\b{re.escape(words[-1])}s?\s+(<\d+>(?:\s*\([^()]*\))?"
+        r"(?:(?:,|,?\s+and)\s+<\d+>(?:\s*\([^()]*\))?)*)",
+        said,
+        re.IGNORECASE,
+    )
+    if listed is None or not all(re.search(rf"\b{word}", said, re.IGNORECASE) for word in words):
+        return ()
+    return tuple(
+        values[int(n)] for n in _VALUE_NUMBER.findall(re.sub(r"\([^()]*\)", "", listed[1]))
+    )
+
+
+def rows_against(
+    denial: CertainDenial, entry_id: str, entry: Any, affirmed: dict[str, str]
+) -> tuple[tuple[str, ...], tuple[HeldRow, ...]]:
+    """The values of ``denial`` the rows of ``entry`` show otherwise of, and those rows.
+    ``affirmed`` are the values the sentence it stands against states (:func:`affirmed_values`).
+
+    A denied run is answered by a process of the sample's tree whose command is of the value,
+    a denied sighting by a row holding every value it names, in an entry the denial's own
+    statement does not leave out. Never by a row of another process, a list the value merely
+    stands in, or a row saying that something failed."""
+    if denial.values and not {v.lower() for v in denial.values} & {v.lower() for v in affirmed}:
+        return (), ()
+    by_statement: dict[str, list[str]] = {}
+    for value, statement in affirmed.items() if denial.run and not denial.values else ():
+        by_statement.setdefault(statement, []).append(value)
+    for statement in list(by_statement):
+        # The statement says each word itself, beside the values it names.
+        prose = said_of(_numbered(statement)[0])
+        if not all(prose.holds(word) for word in denial.words):
+            del by_statement[statement]
+    asked = denial.values or [v for values in by_statement.values() for v in values]
+    rows = [r for r in held_rows(entry, asked) if r.of_the_sample and not _says_it_failed(r.fields)]
+    if not denial.run:
+        files = denial.watched and any("." in value for value in denial.values)
+        if not denial.values or files or (denial.cites and entry_id not in denial.cites):
+            return (), ()
+        shown = tuple(r for r in rows if not r.listed and r.writes(denial.values))
+        return (denial.values, shown) if shown else ((), ())
+    named: tuple[str, ...] = ()
+    out: list[HeldRow] = []
+    for row in rows:
+        lines = [text for key, text in row.fields if key.rsplit(".", 1)[-1] == COMMAND_LINE_KEY]
+        process = row.in_tree and len(lines) == 1 and row.has_an_id
+        for command in _commands(lines[0]) if process else ():
+            found = (
+                (denial.values if _runs(command, denial.values) else ())
+                if denial.values
+                else next(
+                    (
+                        said
+                        for statement, values in by_statement.items()
+                        if (said := _changes(command, denial.words, statement, values))
+                    ),
+                    (),
+                )
+            )
+            if found:
+                named = named or found
+                out.append(row)
+                break
+    return named, tuple(out)
 
 
 def _writes(text: str, value: str) -> bool:
@@ -239,7 +466,7 @@ class Denied:
 
     entry: str
     values: list[str] = field(default_factory=list)
-    clauses: list[str] = field(default_factory=list)
+    clauses: list[CertainDenial] = field(default_factory=list)
 
 
 @dataclass
@@ -279,38 +506,6 @@ class HeldValues:
             for text, _opens, _closes in self.entries.byte_readings_of(entry_id)
         )
 
-    def refutes(self, entry_id: str, value: str, statement: str, clause: str) -> bool:
-        """Whether the entry shows of ``value`` what ``clause`` denies: a row of it records the
-        act, or, where the clause denies only that the value stands in something read, holds it.
-
-        Never by the echo of the entry's own call, a list the value merely stands in, a row of
-        a process that is not the sample's where the platform marked whose it is, or a row
-        saying that the act failed; and no act by a tool that reads the file's own bytes."""
-        if not self.held(entry_id, value) or self._echoed(entry_id, value):
-            return False
-        from malspark.reporting import tool_kinds
-
-        entry = self.entries.entries.get(entry_id)
-        named = str(getattr(entry, "tool", "") or "")
-        if tool_kinds.sweeps_the_strings(entry, named):
-            return False
-        acts, stated = acts_of(clause), acts_of(statement)
-        if acts is None and not _READ_IN.search(clause):
-            acts = stated or frozenset({UNNAMED})
-        ran = acts is not None or observes(clause)
-        if ran and tool_kinds.second_source_standing(entry, named) == tool_kinds.REREADS:
-            return False
-        rows = held_rows(entry, [value])
-        if not rows:
-            return not ran
-        return any(
-            row.of_the_sample
-            and not row.listed
-            and not says_it_failed(row.fields, value)
-            and (acts is None or shows_acts(row.fields, value, acts))
-            for row in rows
-        )
-
     def _echoed(self, entry_id: str, value: str) -> bool:
         """Whether the entry writes ``value`` in the echo of its own call alone."""
         low = value.lower()
@@ -319,33 +514,56 @@ class HeldValues:
             free is not None and low in free.lower() for _whole, free in parts
         )
 
-    def denied(
-        self, sentence: str, rewrite: str, denials: Sequence[str], cited: Iterable[str]
-    ) -> Denied | None:
-        """The values ``sentence`` affirms that ``rewrite`` denies, or drops beside a denial
-        about the statement naming them, of the first cited entry showing otherwise of one
-        (:meth:`refutes`), with the clauses of ``denials`` it refutes; ``None`` where no entry
-        does or the rewrite denies nothing new."""
-        # The family is the judge's to decide: a label an entry holds settles none.
-        denials = [_unescaped(d) for d in denials if not _FAMILY.search(d)]
-        rewrite = _unescaped(rewrite)
+    def _shown(self, denial: CertainDenial, entry_id: str, affirmed: dict[str, str]) -> list[str]:
+        """The values of ``denial`` the entry shows otherwise of: by its rows
+        (:func:`rows_against`), or, for a sighting, by the bytes it records."""
+        from malspark.reporting import tool_kinds
+
+        entry = self.entries.entries.get(entry_id)
+        if denial.run or entry is None:
+            return list(rows_against(denial, entry_id, entry, affirmed)[0]) if entry else []
+        named = str(getattr(entry, "tool", "") or "")
+        if tool_kinds.sweeps_the_strings(entry, named) or (
+            denial.watched and tool_kinds.second_source_standing(entry, named) == tool_kinds.REREADS
+        ):
+            return []
+        # Several values named by one noun are none of them shown: one that is says otherwise.
+        out: list[str] = []
+        for values in [denial.values] if denial.values else [(value,) for value in affirmed]:
+            one = replace(denial, values=values)
+            if not all(
+                self.held(entry_id, v) and not self._echoed(entry_id, v) for v in one.values
+            ):
+                continue
+            if held_rows(entry, one.values):
+                out.extend(rows_against(one, entry_id, entry, affirmed)[0])
+            elif not one.cites or entry_id in one.cites:
+                out.extend(one.values)
+        return out
+
+    def denied(self, sentence: str, rewrite: str, cited: Iterable[str]) -> Denied | None:
+        """The values ``sentence`` affirms that a clause of ``rewrite`` denies in one of the two
+        forms (:func:`certain_denials`), of the first cited entry showing otherwise, with those
+        clauses; ``None`` where no entry does or the sentence denies the same already."""
         ids = [i for i in dict.fromkeys(cited) if self.entries.has_text(i)]
         ids = [i for i in ids if i.lower() not in self.entries.failed]
         found: Denied | None = None
-        for value, statement in affirmed_values(sentence).items() if denials and ids else ():
-            against = _against(value, statement, rewrite, denials)
-            if not against or self.common(value):
+        for denial in certain_denials(rewrite) if ids else ():
+            affirmed = affirmed_values(sentence)
+            if any(self.common(v) for v in denial.values) or not new_denials(sentence, denial.text):
                 continue
+            if not denial.values and not denial.run:
+                # A value the rewrite still names is not among those it calls unnamed.
+                of = _of_the_kind(denial.words, sentence)
+                affirmed = {v: affirmed[v] for v in of if v in affirmed and not _writes(rewrite, v)}
             for entry in ids:
-                refuted = [c for c in against if self.refutes(entry, value, statement, c)]
-                if not refuted:
-                    continue
-                if found is None:
-                    found = Denied(entry)
-                if entry == found.entry:
-                    found.values.append(value)
-                    found.clauses.extend(c for c in refuted if c not in found.clauses)
-                break
+                values = self._shown(denial, entry, affirmed)
+                if values and (found is None or entry == found.entry):
+                    found = found or Denied(entry)
+                    found.values.extend(v for v in values if v not in found.values)
+                    found.clauses.append(denial)
+                if values:
+                    break
         return found
 
 
@@ -405,6 +623,21 @@ class HeldRow:
         """Whether nothing marks the row as another process's."""
         return self.in_tree or not self.marked
 
+    @property
+    def has_an_id(self) -> bool:
+        """Whether the row gives a process id: a command stored to run later has none."""
+        return any(key.rsplit(".", 1)[-1] in _PROCESS_IDS and text for key, text in self.fields)
+
+    def writes(self, values: Sequence[str]) -> bool:
+        """Whether the row writes every one of ``values`` on its own, not inside a longer name."""
+        return all(
+            any(
+                re.search(rf"(?<![\w.-]){re.escape(value)}(?![\w-]|[.\\]\w)", text, re.IGNORECASE)
+                for _key, text in self.fields
+            )
+            for value in values
+        )
+
     def text(self, values: Sequence[str], room: int) -> str:
         """The row on one line in ``room`` characters: the fields holding a value first."""
         low = [value.lower() for value in values]
@@ -437,8 +670,6 @@ def _shown(text: str, values: Sequence[str], room: int) -> str:
 def held_rows(entry: Any, values: Sequence[str]) -> list[HeldRow]:
     """The rows of ``entry`` holding one of ``values``, those holding the most first: each
     record standing in a list of its answer, else its answer whole, else the lines of a text."""
-    from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY
-
     low = [value.lower() for value in values if value]
     if not low:
         return []

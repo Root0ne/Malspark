@@ -301,13 +301,14 @@ from malspark.reporting.absence_answers import (
 )
 from malspark.reporting.denied_acts import Statement, denials_of, tied_denials
 from malspark.reporting.entry_denials import (
+    CertainDenial,
     HeldValues,
     affirmed_values,
+    certain_denials,
     entry_shown,
     names_no_one,
     new_denials,
     rows_text,
-    same_denial,
 )
 from malspark.reporting.models import (
     C2Channel,
@@ -8461,9 +8462,9 @@ def _stands(found: Sequence[Violation]) -> bool:
 @dataclass(frozen=True)
 class _RefutedDenial:
     """One denial an entry refutes: its clause, the sources it was made on, the values denied
-    or dropped and the entry holding them."""
+    and the entry holding them."""
 
-    clause: str
+    clause: CertainDenial
     sources: tuple[str, ...]
     values: tuple[str, ...]
     entry: str
@@ -8511,21 +8512,21 @@ _VALUES_SAID = 4
 def _denies_its_entry(
     row: AgreementRow, index: int, passage: Passage, by_id: dict[str, Passage], refuted: Refuted
 ) -> list[Violation]:
-    """The refusal of a rewrite that denies a named value its sentence affirms, or drops it
-    beside a denial about it, where an entry the sentence cites (else its passage's record)
-    shows of the value what is denied (``HeldValues.refutes``).
+    """The refusal of a rewrite that denies the run or the sighting of a named value its
+    sentence affirms, where an entry the sentence cites (else its passage's record) shows it
+    (``HeldValues.denied``). Every other denial is left to the question that shows the model
+    the rows (:func:`_rows_questions`).
 
     A value too common to tell (``HeldValues.common``) decides nothing, and a rewrite on the
     platform's facts alone is not read, those being the ledger's own."""
     sources = [s for n in row.sources if (s := by_id.get(_form(n))) is not None]
     if refuted.held is None or (sources and all(s.kind in (FACT, JUDGE) for s in sources)):
         return []
-    denials = new_denials(row.sentence, row.rewrite)
     cited = sorted(entry_ids_in(row.sentence)) or (
         sorted(passage.cites) if len(passage.cites) <= _RECORD_CITES else []
     )
     names = ", ".join(s.id for s in sources) or "its source"
-    found = refuted.held.denied(row.sentence, row.rewrite, denials, cited)
+    found = refuted.held.denied(row.sentence, row.rewrite, cited)
     if found is None:
         return []
     entry, values = found.entry, tuple(found.values)
@@ -8571,18 +8572,29 @@ def _record_shown(entry: str, values: Sequence[str], refuted: Refuted) -> str:
 def _repeats_a_refuted_denial(
     row: AgreementRow, index: int, passage: Passage, by_id: dict[str, Passage], refuted: Refuted
 ) -> list[Violation]:
-    """The refusal of a rewrite making, on the same source, a denial an entry refutes in
-    another sentence of the round (:attr:`Refuted.denials`)."""
+    """The refusal of a rewrite making, on the same source and in the same words, the denial
+    an entry refutes in another sentence of the round (:attr:`Refuted.denials`): that of a
+    sighting only where this sentence affirms the same values."""
     sources = {s.id for n in row.sources if (s := by_id.get(_form(n))) is not None}
     if refuted.held is None or not refuted.denials or not sources:
         return []
-    denials = new_denials(row.sentence, row.rewrite)
+    affirmed = affirmed_values(row.sentence)
+    denials = [d for d in certain_denials(row.rewrite) if new_denials(row.sentence, d.text)]
+
+    def _same(denial: CertainDenial, held: _RefutedDenial) -> bool:
+        return denial.text.lower() == held.clause.text.lower() and (
+            denial.run
+            or (
+                all(value in affirmed for value in held.values)
+                and bool(denial.words or not denial.cites or held.entry in denial.cites)
+            )
+        )
+
     twin = next(
         (
             held
             for held in refuted.denials
-            if sources & set(held.sources)
-            and any(same_denial(clause, held.clause) for clause in denials)
+            if sources & set(held.sources) and any(_same(denial, held) for denial in denials)
         ),
         None,
     )
@@ -8596,7 +8608,7 @@ def _repeats_a_refuted_denial(
             message=(
                 f"row {safe_finding_value(index + 1)}: the rewrite of "
                 f"{safe_finding_value(passage.id)} makes the denial "
-                f"{safe_finding_value(twin.clause)!r} on {safe_finding_value(on)}, and "
+                f"{safe_finding_value(twin.clause.text)!r} on {safe_finding_value(on)}, and "
                 f"{safe_finding_value(twin.entry)} holds {values}, which it denies."
             ),
             path=f"sentences.{index}.rewrite",
