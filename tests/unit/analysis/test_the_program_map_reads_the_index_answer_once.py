@@ -11,8 +11,16 @@ import json
 from typing import Any
 
 import pytest
+from tests.linear_cost import assert_scales_grown
 
-from malspark.analysis.program_map import NO_INDEX, ProgramText, TextTable, program_map
+from malspark.analysis.program_map import (
+    NO_INDEX,
+    ProgramFunction,
+    ProgramMap,
+    ProgramText,
+    TextTable,
+    program_map,
+)
 from malspark.schemas.evidence import LedgerEntry
 
 BASE = 0x400000
@@ -144,3 +152,64 @@ def test_the_last_whole_index_counts() -> None:
     found = program_map([_entry(_index()), _entry(later, 30), _entry(asked, 31)])
 
     assert (found.entry, found.named_by) == ("ev_0030", "another table")
+
+
+def _texts(*spans: tuple[int, str, int | None]) -> ProgramMap:
+    texts = {at: ProgramText(at, text, length) for at, text, length in spans}
+    held = ProgramFunction(0x401000, texts=tuple(texts.values()))
+    other = ProgramFunction(0x402000, texts=tuple(texts.values())[:1])
+    return ProgramMap(image_base=0x400000, functions={0x401000: held, 0x402000: other}, texts=texts)
+
+
+def test_the_text_an_address_lies_in_is_the_one_that_starts_last() -> None:
+    held = _texts(
+        (0x500000, "a" * 100, None),
+        (0x500010, "bbbb", 4),
+        (0x500050, "c" * 0x40, None),
+        (0x500200, "é", None),
+    )
+    wanted = {
+        0x4FFFFF: None,
+        0x500000: 0x500000,
+        0x500010: 0x500010,
+        0x500013: 0x500010,
+        0x500014: 0x500000,
+        0x50004F: 0x500000,
+        0x500050: 0x500050,
+        0x50008F: 0x500050,
+        0x500090: None,
+        0x500201: 0x500200,
+        0x500202: None,
+        # An offset from the image base.
+        0x100011: 0x500010,
+    }
+    for address, start in wanted.items():
+        found = held.text_over(address)
+        assert (found.address if found else None) == start, hex(address)
+    assert ProgramMap(absent="none").text_over(0x500000) is None
+
+
+def test_every_address_reads_as_a_scan_of_the_texts_does() -> None:
+    spans = [(0x500000 + (n * 37) % 211, "x" * (1 + (n * 53) % 60), None) for n in range(80)]
+    held = _texts(*spans)
+    for address in range(0x4FFFF0, 0x500140):
+        over = [t for t in held.texts.values() if t.address <= address < t.address + t.size]
+        assert held.text_over(address) == max(over, key=lambda t: t.address, default=None)
+
+
+def test_the_functions_that_refer_to_a_text_are_listed() -> None:
+    held = _texts((0x500000, "one", None), (0x500010, "two", None))
+    assert held.referring_to(0x500000) == (0x401000, 0x402000)
+    assert held.referring_to(0x100010) == (0x401000,)
+    assert held.referring_to(0x500001) == ()
+
+
+def test_reading_which_text_holds_an_address_is_linear_to_build() -> None:
+    def build(count: int) -> ProgramMap:
+        # Every text runs to the end of the last: all of them overlap.
+        return _texts(*((0x500000 + n, "x", count - n) for n in range(count)))
+
+    def read(held: ProgramMap) -> object:
+        return ProgramMap(texts=held.texts).text_over(0x500001)
+
+    assert_scales_grown(build, 5_000, read, factor=4)

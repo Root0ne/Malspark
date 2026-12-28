@@ -286,6 +286,120 @@ def test_the_map_is_read_once_for_an_index_entry() -> None:
     assert reader("other", pack) is not None and not reader("other", [])
 
 
+# -- the address a call asks about --------------------------------------------------------
+
+
+_NOTHING = '{"references": []}'
+_HEAD = "The function index [ev_0024] states, read from the file; cite [ev_0024] for it: "
+_REFERS = "0x4fee40 main.worker (the program's own code) refers to it."
+
+
+@pytest.mark.parametrize("asked", ["0x53d594", "0053D5A0", "0x53d5b8", 0x53D594])
+def test_an_address_inside_a_text_is_told_the_text_and_who_refers_to_it(asked: Any) -> None:
+    where = hex(asked if isinstance(asked, int) else int(asked, 16))
+    assert _note(_NOTHING, "find_references", address=asked) == (
+        f"{_HEAD}the address asked for, {where}, lies inside the text at 0x53d593 "
+        f'"{_LONG}" ({len(_LONG)} bytes); {_REFERS}'
+    )
+
+
+def test_one_past_the_end_and_a_plain_place_are_told_nothing() -> None:
+    assert len(_LONG) == 38
+    assert _note(_NOTHING, "find_references", address="0x53d5b9") == ""
+    assert _note(_NOTHING, "find_references", address="0x410000") == ""
+
+
+def test_the_start_of_a_text_is_told_only_where_the_answer_names_no_function() -> None:
+    said = _note(_NOTHING, "find_references", address="0x53d593")
+    assert f'is the start of the text "{_LONG}" (38 bytes); {_REFERS}' in said
+    for answer in ('{"from": "0x4fee40"}', '{"from": "FUN_004fee40"}', "called in main.worker"):
+        assert _note(answer, "find_references", address="0x53d593") == ""
+    table = _note(_NOTHING, "find_references", address="0x6be770")
+    assert 'is the start of a table of 24 texts: "service number 0"' in table
+    assert table.endswith(f"(18 more); {_REFERS}")
+
+
+def test_a_function_asked_for_is_named_where_the_answer_does_not() -> None:
+    said = _note(_NOTHING, "find_references", address="0x4fee40")
+    assert said.endswith("0x4fee40, is the function main.worker (the program's own code).")
+    assert _note("called by main.worker", "find_references", address="0x4fee40") == ""
+    # Beside a listing that names it, it is said once.
+    assert _note(_C, address="0x4fee40").count("main.worker") == 1
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        _LONG[5:],
+        json.dumps({"data": _LONG[5:] + "and the next text"}),
+        "0x0053d598  " + _LONG[5:].encode().hex(" "),
+        "0x0053d598  " + _LONG[5:].encode().hex(" ", -2),
+        _LONG[5:].encode().hex().upper(),
+    ],
+)
+def test_a_read_that_shows_the_text_is_told_nothing(answer: str) -> None:
+    assert _note(answer, "read_bytes", address="0x53d598") == ""
+
+
+def test_a_read_of_a_short_text_is_told_nothing_either() -> None:
+    row = {"function": "0x4fee40", "plain_strings": [{"text": ":", "at": "0x53d593", "length": 1}]}
+    index = _index(rows=[row])
+    assert _note('{"data": [58], "hex": "3a"}', "read_bytes", index, address="0x53d593") == ""
+    assert '":" (1 byte)' in _note("none at 0x53d593", "find_references", index, address="0x53d593")
+
+
+def test_the_arguments_an_address_is_read_from() -> None:
+    inside = "lies inside the text at 0x53d593"
+    assert inside in _note("", "run_command", command="axt @ 0x53d594")
+    assert inside in _note("", "find_references", to="DAT_0053d594")
+    assert inside in _note("", "find_references", addresses=["0x53d594"])
+    said = _note("", "find_references", address="0x13d594")
+    assert "0x53d594 (offset 0x13d594), " in said and inside in said
+    # A number of an argument that is not named for an address is none.
+    for other in ({"limit": 0x53D594}, {"limit": "0x13d594"}, {"query": "a " * 50 + "0x53d594"}):
+        assert _note("", "find_references", **other) == ""
+
+
+def test_an_address_asked_for_is_said_once_and_of_the_sample_only() -> None:
+    notes = _notes()
+    entry = _listing("find_references", address="0x53d594")
+    assert notes.note(entry, "") and notes.note(entry, "") == ""
+    assert _note("", "find_references", address="0x53d594", carved_path="/work/a.bin") == ""
+    empty = ListingNotes(lambda: ProgramMap(absent="none"), lambda: [])
+    assert empty.note(entry, "") == ""
+
+
+def test_many_referring_functions_and_addresses_are_counted() -> None:
+    cell = {"text": "x" * 180, "at": "0x53d593"}
+    rows = [{"function": hex(0x410000 + n * 16), "plain_strings": [cell]} for n in range(40)]
+    index = _index(rows=rows, own_functions={}, function_names={})
+    said = _note("", "find_references", index, address="0x53d594")
+    assert "0x410000, 0x410010" in said and "and 34 more functions refer to it" in said
+    short = _notes(index).note(_listing("find", address="0x53d594"), "", 600)
+    assert len(short) <= 600 and "and 34 more functions refer to it" in short
+    tight = _notes(index).note(_listing("find", address="0x53d594"), "", 540)
+    assert len(tight) <= 540 and "; 40 functions refer to it" in tight
+    index, _ = _many(200)
+    asked = [hex(0x500000 + n) for n in range(200)]
+    said = _note("", "find_references", index, addresses=asked)
+    assert len(said) <= MAX_NOTE_CHARS and "more of the addresses asked for" in said
+
+
+@pytest.mark.parametrize("raises", [True, False])
+def test_a_failed_answer_is_told_of_the_address_too(raises: bool) -> None:
+    def find_references(address: str) -> dict[str, str]:
+        """Find references."""
+        if raises:
+            raise ValueError("nothing found")
+        return {"error": "nothing found"}
+
+    tool = StructuredTool.from_function(func=find_references, name="find_references")
+    wrapped, recorder = _recorded(tool, _notes())
+    said = wrapped.invoke({"address": "0x53d594"})
+    assert recorder.entries[0].ok is False
+    assert "[platform]" in said and "lies inside the text at 0x53d593" in said
+
+
 # -- beside the answer a model reads --------------------------------------------------
 
 

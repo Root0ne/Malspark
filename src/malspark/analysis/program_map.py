@@ -27,15 +27,18 @@ Addresses are virtual addresses; a lookup also takes an offset from the image
 base. An answer that lists no rows (an answer for one address, a table of
 text lines, one the evidence budget dropped) is no map, and ``absent`` says
 why there is none. Nothing here is guessed: what the answer does not state is
-not there. Linear in the answer; every lookup is a dict.
+not there. Linear in the answer, its texts sorted once; a lookup is a dict, or a
+bisection for the text an address lies in.
 """
 
 from __future__ import annotations
 
 import json
 import re
+from bisect import bisect_right
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from functools import cached_property
 from typing import Any
 
 from malspark.core.declared_reading import kind_of
@@ -71,6 +74,11 @@ class ProgramText:
     address: int
     text: str
     length: int | None = None
+
+    @property
+    def size(self) -> int:
+        """Its bytes: as counted, or as the text itself takes in UTF-8."""
+        return self.length or len(self.text.encode("utf-8", "surrogatepass"))
 
 
 @dataclass(frozen=True)
@@ -141,6 +149,60 @@ class ProgramMap:
     def table_at(self, address: int) -> TextTable | None:
         """The table of texts the code refers to at ``address``."""
         return self._spelled(self.tables, address)
+
+    @cached_property
+    def _spans(self) -> tuple[list[int], list[int | None]]:
+        """Where the text an address lies in changes, and the start of that text from there on.
+
+        Texts may overlap: of those over an address the one that starts last
+        counts. One that ends no later than a text starting after it is never
+        that one again, so the open ones end in the reverse of their order.
+        """
+        places: list[int] = []
+        starts: list[int | None] = []
+        opened: list[tuple[int, int]] = []
+
+        def close(until: int | None) -> None:
+            while opened and (until is None or opened[-1][1] <= until):
+                places.append(opened.pop()[1])
+                starts.append(opened[-1][0] if opened else None)
+
+        for start in sorted(self.texts):
+            end = start + self.texts[start].size
+            close(start)
+            while opened and opened[-1][1] <= end:
+                opened.pop()
+            opened.append((start, end))
+            places.append(start)
+            starts.append(start)
+        close(None)
+        return places, starts
+
+    def text_over(self, address: int) -> ProgramText | None:
+        """The text whose bytes hold ``address``, its first or a later one."""
+        places, starts = self._spans
+        for spelled in (address, address + self.image_base):
+            at = bisect_right(places, spelled) - 1
+            start = starts[at] if at >= 0 else None
+            if start is not None:
+                return self.texts[start]
+            if not 0 <= address < self.image_base:
+                break
+        return None
+
+    @cached_property
+    def _referring(self) -> dict[int, list[int]]:
+        found: dict[int, dict[int, None]] = {}
+        for function in self.functions.values():
+            starts = [text.address for text in function.texts]
+            starts += [table.address for table in function.tables]
+            for start in starts:
+                found.setdefault(start, {})[function.address] = None
+        return {address: list(functions) for address, functions in found.items()}
+
+    def referring_to(self, address: int) -> tuple[int, ...]:
+        """The functions that refer to the text or the table that starts at ``address``."""
+        return tuple(self._spelled(self._referring, address) or ())
 
 
 def _hex(value: Any) -> int | None:

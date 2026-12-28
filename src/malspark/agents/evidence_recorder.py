@@ -2510,7 +2510,7 @@ def record_tools(
     stands beside an entry's answer, held to the sample's import table: the names
     in it the table does not list (``agents.import_names``). ``listings`` answers
     what the pack's function index states at the addresses a code listing names
-    (``agents.listing_notes``).
+    and of the address a call asks about (``agents.listing_notes``).
     """
     from malspark.agents.failed_call_notes import offered_tools
 
@@ -2728,9 +2728,9 @@ def _record_tool(
         return f"{named}{_beside_listing(entry, text)}"
 
     def _beside_listing(entry: Any, text: str) -> str:
-        """What the function index states at a listing's addresses (``agents.listing_notes``).
+        """What the function index states at the addresses a listing names or a call asks about.
 
-        A shorter note where the conversation has not the room of a whole one,
+        (``agents.listing_notes``.) A shorter note where the conversation has not the room of a whole one,
         and none where it has no room for that either.
         """
         from malspark.agents.listing_notes import NOTE_SIZES
@@ -3620,7 +3620,10 @@ def _record_tool(
         # The answer as the one view shows it (``agents.tool_fence``): a text
         # answer inside a fence its content cannot close, a JSON one with its
         # raw breaks escaped; the platform's own notices stand outside it.
-        named = _beside_answer(entry, text) if entry.ok and not_shown is None else ""
+        # A failed one may still have asked about an address the index knows.
+        named = ""
+        if not_shown is None:
+            named = _beside_answer(entry, text) if entry.ok else _beside_listing(entry, text)
         text = fenced(entry.id, text)
         if raw is not None:
             text = f"{text}{REPAIRED_NOTICE}"
@@ -3700,7 +3703,7 @@ def _record_tool(
         # is shown as a tool answer is (``agents.tool_fence``), never as a line
         # of the platform's own. A refusal the platform composed is its own
         # sentence and stays as written (``platform_refusal``).
-        outside = _charged(failure_notice(noted))
+        outside = _charged(failure_notice(noted)) + _charged(_beside_listing(entry, message))
         if platform_refusal(exc):
             return f"[{entry.id}] tool call failed: {message}{outside}{said_before}"
         said = str(exc)
