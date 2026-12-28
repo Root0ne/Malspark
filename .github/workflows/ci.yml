@@ -52,6 +52,11 @@ jobs:
       - name: Changelog fragments
         run: uv run python scripts/changelog/fold.py --check
 
+      # The Makefile's `make reuse` form: every file has a copyright holder and
+      # a licence whose text is in LICENSES/ (REUSE.toml).
+      - name: Licence data
+        run: uv run --with reuse==6.3.0 reuse lint
+
       - name: mypy type check
         run: uv run mypy src/ apps/api/
 

@@ -3,6 +3,7 @@
 ``LICENSE`` is the unchanged text of the GNU Affero General Public License, version 3,
 ``NOTICE`` names the copyright holder and ``THIRD-PARTY-NOTICES.md`` the parts others
 publish, and the package metadata and the images state the same licence.
+``REUSE.toml`` and ``LICENSES/`` say it again for a tool, file by file.
 """
 
 from __future__ import annotations
@@ -34,8 +35,14 @@ PUBLISHED_BY_OTHERS = (
     "tests/fixtures/virustotal_listing.json",
     "tests/fixtures/golden/mcp_tools/virustotal.json",
     "tests/fixtures/mcp_schema_corpus/schemas.json",
+    "tests/fixtures/mcp_schema_corpus/offered_on_dev.json",
+    "tests/fixtures/sandbox/triage_overview_dict_tasks.json",
+    "apps/web/src/app/favicon.ico",
+    "apps/api/alembic/script.py.mako",
     "tests/fixtures/qwen3_chat_template.jinja",
 )
+# One path of a notice's row, in backticks.
+PART = r"`([\w./-]+/[\w./-]*|[A-Z_]+\.md)`"
 HOLDER = "Copyright (c) 2026 Düzgün Küçük (https://github.com/Root0ne/Malspark)"
 
 
@@ -82,7 +89,7 @@ def test_every_package_states_the_licence() -> None:
 
 def test_every_part_the_notices_name_is_in_the_tree() -> None:
     rows = [line for line in NOTICES.splitlines() if line.startswith("| ")][2:]
-    parts = {row: re.findall(r"`([\w./-]+/[\w./-]*|[A-Z_]+\.md)`", row) for row in rows}
+    parts = {row: re.findall(PART, row) for row in rows}
     named = {path for paths in parts.values() for path in paths}
     assert [row for row, paths in parts.items() if not paths] == []
     assert [path for path in sorted(named) if not (ROOT / path).exists()] == []
@@ -101,6 +108,61 @@ def test_every_table_copied_from_a_third_party_is_in_the_notices() -> None:
     finally:
         del sys.modules[spec.name]
     assert [path for path in module.THIRD_PARTY if f"`{path}`" not in NOTICES] == []
+
+
+def _files(pattern: str) -> set[Path]:
+    """The files a REUSE path or a notice's path names; a folder names what is in it."""
+    folder = f"{pattern}**" if pattern.endswith("/") else pattern
+    found = ROOT.glob(f"{folder}/*" if folder.endswith("**") else folder)
+    return {path for path in found if path.is_file()}
+
+
+def _rules() -> list[dict]:
+    rules = tomllib.loads(_text("REUSE.toml"))["annotations"]
+    for rule in rules:
+        rule["path"] = [rule["path"]] if isinstance(rule["path"], str) else rule["path"]
+    return rules
+
+
+def test_the_default_reuse_rule_is_the_notice_s_holder_and_licence() -> None:
+    default, *parts = _rules()
+    assert default["path"] == ["**"]
+    assert default["SPDX-FileCopyrightText"] == HOLDER
+    assert default["SPDX-License-Identifier"] == SPDX
+    # The last rule that matches a file decides, so a second one over the whole tree
+    # would take the place of every rule before it.
+    assert [rule["path"] for rule in parts if "**" in rule["path"]] == []
+    # A copyright line inside a file, a printed notice or a test's text, is not the file's own.
+    assert {rule["precedence"] for rule in [default, *parts]} == {"override"}
+
+
+def test_the_reuse_rules_and_the_notices_name_the_same_files() -> None:
+    ruled = [(path, _files(path)) for rule in _rules()[1:] for path in rule["path"]]
+    assert [path for path, files in ruled if not files] == []
+    rows = [line for line in NOTICES.splitlines() if line.startswith("| ")][2:]
+    noticed = set().union(*(_files(path) for row in rows for path in re.findall(PART, row)))
+    in_rules = set().union(*(files for _, files in ruled))
+    assert {str(path.relative_to(ROOT)) for path in in_rules ^ noticed} == set()
+
+
+def test_every_licence_a_reuse_rule_names_has_its_text_and_no_other_is_there() -> None:
+    named = {
+        licence
+        for rule in _rules()
+        for licence in re.split(r" (?:AND|OR|WITH) ", rule["SPDX-License-Identifier"])
+    }
+    assert {path.name for path in (ROOT / "LICENSES").iterdir()} == {f"{x}.txt" for x in named}
+    assert _text(f"LICENSES/{SPDX}.txt") == _text("LICENSE")
+    # MITRE's terms ask that each copy reproduces them.
+    terms = " ".join(_text("LICENSES/LicenseRef-MITRE-ATTACK.txt").split())
+    assert terms in " ".join(NOTICES.split())
+
+
+def test_ci_and_make_check_the_licence_data_the_same_way() -> None:
+    command = re.search(r"(?m)^reuse:\n\t(.+)$", _text("Makefile"))
+    assert command
+    steps = yaml.safe_load(_text(".github/workflows/ci.yml"))["jobs"]["quality"]["steps"]
+    assert command.group(1) in [step.get("run") for step in steps]
 
 
 def test_the_images_carry_the_licence_files() -> None:

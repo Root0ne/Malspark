@@ -1,4 +1,4 @@
-.PHONY: test lint typecheck format setup migrate doctor env-init check ci-check pre-commit-run prepare-attck prepare-api-db docker-build docker-up docker-down docker-logs dev-up dev-down dev-logs create-admin fe-rebuild worker-restart rebuild-ghidra external semgrep
+.PHONY: test lint typecheck format setup migrate doctor env-init check ci-check pre-commit-run prepare-attck prepare-api-db docker-build docker-up docker-down docker-logs dev-up dev-down dev-logs create-admin fe-rebuild worker-restart rebuild-ghidra external semgrep reuse
 
 test:
 	uv run pytest tests/ -q
@@ -45,6 +45,11 @@ typecheck:
 # were covered by CodeQL alone.
 semgrep:
 	uv run --with semgrep==1.176.0 semgrep scan --config p/python --config p/security-audit --config p/typescript --config p/react --error --metrics=off src/ apps/api/ services/ scripts/ apps/web/src/
+
+# Every file's copyright holder and licence, read from REUSE.toml and LICENSES/;
+# the step CI runs, at the same version.
+reuse:
+	uv run --with reuse==6.3.0 reuse lint
 
 # Full local quality gate (mirrors CI)
 check: lint format-check typecheck test

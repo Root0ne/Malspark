@@ -1,0 +1,10 @@
+The list of top-level domains (https://data.iana.org/TLD/tlds-alpha-by-domain.txt)
+is published by the Internet Assigned Numbers Authority (IANA), whose functions
+Public Technical Identifiers performs, an affiliate of the Internet Corporation for
+Assigned Names and Numbers (ICANN).
+
+No licence for the list was found on 28 December 2026. The list itself, the page that
+offers it (https://www.iana.org/domains/root/files) and IANA's licensing terms
+(https://www.iana.org/help/licensing-terms) were read: the licensing terms put the
+protocol registries under CC0 1.0 and do not name this list. The site's terms of
+service (https://www.icann.org/privacy/tos) grant no licence either.
