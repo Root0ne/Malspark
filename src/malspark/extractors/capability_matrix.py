@@ -322,7 +322,7 @@ def build_capability_matrix(
                 "keep" if decided.decision == "keep" else "map", decided.check_finding
             )
         elif (foreign and decided is None) or (asked and left_out):
-            not_published = judge_not_answered_reason(foreign)
+            not_published = judge_not_answered_reason(foreign, unread=unread)
         elif not info.get("claimed") and not kept:
             not_published = FINDING_ONLY_REASON
         elif review is not None and tid in review.without_a_row:

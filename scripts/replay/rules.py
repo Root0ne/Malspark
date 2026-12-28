@@ -1325,6 +1325,7 @@ def _stored_review(run: _Run) -> Any:
     dropped, kept = judge_dropped_reason(""), judge_kept_note("")
     left_out = judge_not_answered_reason("")
     not_answered = f"{left_out}, asked after "
+    not_read = judge_not_answered_reason("", unread=True) + ", asked after "
     asked: list[str] = []
     decisions: list[Any] = []
     checked: list[Any] = []
@@ -1355,6 +1356,12 @@ def _stored_review(run: _Run) -> Any:
         if not_published.startswith(not_answered):
             asked.append(tid)
             foreign[tid] = not_published[len(not_answered) :]
+            continue
+        if not_published.startswith(not_read):
+            asked.append(tid)
+            foreign[tid] = not_published[len(not_read) :]
+            unread.append(tid)
+            rows_asked = True
             continue
         if not_published == left_out:
             asked.append(tid)

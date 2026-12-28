@@ -42,7 +42,12 @@ from malspark.schemas.evidence import (
     read_text,
     repeat_holders,
 )
-from malspark.schemas.isr_models import ROW_KIND_UNREAD, ROW_NOT_FOUND, ROW_SHORTENED
+from malspark.schemas.isr_models import (
+    ROW_KIND_UNREAD,
+    ROW_NOT_FOUND,
+    ROW_OF_THE_FILE,
+    ROW_SHORTENED,
+)
 from malspark.schemas.sandbox_document import DNS_NAME_KEYS
 from malspark.utils.marked_cut import CUT_MARK
 
@@ -70,8 +75,8 @@ class RowCheck(NamedTuple):
 
     ``found`` is whether the row stands in the entry's answer as quoted.
     ``note`` is what the check could not settle of a row that stands
-    (:data:`ROW_NOT_FOUND`, :data:`ROW_SHORTENED`, :data:`ROW_KIND_UNREAD`),
-    for the reader; ``""`` where it settled all.
+    (:data:`ROW_NOT_FOUND`, :data:`ROW_SHORTENED`, :data:`ROW_KIND_UNREAD`,
+    :data:`ROW_OF_THE_FILE`), for the reader; ``""`` where it settled all.
     """
 
     refused: str = ""
@@ -129,6 +134,48 @@ _FIELD_RE = re.compile(
 )
 
 
+# A string of a JSON text, whole or cut, or one of its marks.
+_JSON_PART_RE = re.compile(r'"(?:[^"\\]|\\.)*+"?|[{}\[\],]', re.DOTALL)
+# What is left of a field that a copy ends in: its name, or no string of its value.
+_FIELD_BEGUN_RE = re.compile(
+    r'\s*+(?:"(?:[^"\\]|\\.)*+"?\s*+(?::\s*+[\w.+-]*+)?)?\s*+(?:\u2026|\.{3})?', re.DOTALL
+)
+
+
+def _object_in(text: str) -> Mapping[str, Any]:
+    """The JSON object ``text`` is a copy of, with or without its braces, or ``{}``.
+
+    A copy that ends early is closed where it ends, or else after its last
+    whole field.
+    """
+    from malspark.schemas.evidence import parse_structured
+
+    for said in (text, "{" + text.strip(",") + "}"):
+        if isinstance(whole := parse_structured(said), Mapping):
+            return whole
+    said = text if text.startswith("{") else "{" + text
+    open_marks: list[str] = []
+    fields_end = field = 0
+    last = ""
+    for part in _JSON_PART_RE.finditer(said):
+        last = part.group()
+        if last in "{[":
+            open_marks.append("}" if last == "{" else "]")
+        elif last in "}]" and (not open_marks or open_marks.pop() != last):
+            return {}
+        if last in "{}[],":
+            fields_end, field = part.start() if last == "," else part.end(), part.end()
+    closing = "".join(reversed(open_marks))
+    in_string = last.startswith('"') and not (len(last) > 1 and last.endswith('"'))
+    ends = [said.rstrip("\\") + '"' if in_string else said]
+    if _FIELD_BEGUN_RE.fullmatch(said, field):
+        ends.append(said[:fields_end])
+    for end in ends:
+        if isinstance(whole := parse_structured(end + closing), Mapping):
+            return whole
+    return {}
+
+
 def _leaves(value: Any) -> Iterator[tuple[tuple[str, ...], str]]:
     """Every text and number ``value`` holds with the lower-cased keys it stands under."""
     waiting: list[tuple[tuple[str, ...], Any]] = [((), value)]
@@ -146,8 +193,6 @@ class _Quoted:
     """One quoted row, read once for every comparison it is put to."""
 
     def __init__(self, row: str):
-        from malspark.schemas.evidence import parse_structured
-
         text = str(row or "")[:ROW_CHARS].strip()
         self.whole = folded(text)
         # The pieces a cut leaves; one too short to place is not asked for.
@@ -155,10 +200,12 @@ class _Quoted:
         self.is_cut = len(_CUT_RE.split(text)) > 1
         # Its fields, where it is a copy of a JSON object, with or without the
         # braces, whole or cut.
-        copied = parse_structured(text) or parse_structured("{" + text.strip(",") + "}")
-        self.fields: Any = copied if isinstance(copied, Mapping) else {}
+        self.fields: Any = _object_in(text)
         self.said = list(_leaves(self.fields))
-        if not self.said:
+        # Whether its fields are read out of a copy whose form is lost: then
+        # none says any more which part of the record it stood in.
+        self.is_loose = not self.said
+        if self.is_loose:
             self.said = [((m[1].lower(),), m[2] or m[3] or "") for m in _FIELD_RE.finditer(text)]
             self.fields = {keys[0]: held for keys, held in self.said}
 
@@ -213,15 +260,22 @@ class _Quoted:
         )
 
     def states(self, events: Iterable[str]) -> bool:
-        """Whether the row holds one of the ``events`` of its entry, or a part of one."""
-        own = [held for keys, held in self.said if not (_is_label(keys) or _is_head(keys))]
+        """Whether the row holds one of the ``events`` of its entry, or a part of one.
+
+        A copied record is compared by its own fields: what names its actor or
+        grades it is no event, though another row's event reads the same.
+        """
+        own = [held for keys, held in self.said if _may_state(keys)]
         whole = {folded(held) for held in own} - {""}
         parts = [p for held in own for p in _pieces(held)] if self.said else self.pieces
         for event in dict.fromkeys(events):
             text = folded(event)
-            if text in whole or (len(text) >= LEAST_EVENT_CHARS and text in self.whole):
+            if text in whole:
                 return True
-            if len(self.whole) >= LEAST_ROW_CHARS and self.whole in text:
+            if not self.said and (
+                (len(text) >= LEAST_EVENT_CHARS and text in self.whole)
+                or (len(self.whole) >= LEAST_ROW_CHARS and self.whole in text)
+            ):
                 return True
             if any(part in text for part in parts):
                 return True
@@ -232,6 +286,13 @@ class _Quoted:
         """Whether every field the row gives is a name, a grade or an actor: no act among them."""
         return bool(self.said) and all(
             _is_label(keys) or _is_head(keys) for keys, _held in self.said
+        )
+
+    @property
+    def may_state_more(self) -> bool:
+        """Whether a copy whose form is lost gives a field that may be its event's."""
+        return self.is_loose and any(
+            keys[0] not in _LABEL_FIELDS and not _is_head(keys) for keys, _held in self.said
         )
 
     def is_among(self, labels: Sequence[str], others: Sequence[str]) -> bool:
@@ -328,8 +389,11 @@ _LABEL_FIELDS = frozenset(
     | {"author", "date", "id", "time", "times", "timestamp", "first_seen", "last_seen"}
     | {"task", "tasks", "type", "kind", "source", "alert", "count", "markcount", "offset"}
     | {"left_out", "total", "matched", "section", "namespace", "rule_id"}
-    | {"sample_process_tree", "platform_lineage", "marked"}
+    | {"sample_process_tree", "platform_lineage", "marked", "not_listed"}
+    | {"indicators_stated", "indicators_read", "indicators_left_out"}
 )
+# The fields that name the process an act was done to, under ``target``.
+_TARGET_FIELDS = frozenset({"image", "name", "process", "process_name"})
 # The fields a signature or a rule states itself in, beside those.
 _HEAD_FIELDS = frozenset({"name", "rule", "title"})
 # The lists a signature keeps what it was seen on in.
@@ -357,8 +421,11 @@ _TRAFFIC_FIELDS: tuple[tuple[frozenset[str], frozenset[str]], ...] = (
 )
 # A line of an undeclared tool's text that records a process: its id, labelled.
 _PID_LINE_RE = re.compile(r"\bpid\b\W{0,4}\d+", re.IGNORECASE)
-# What such a line has to hold beside it: a path, a command or a call.
-_EVENT_WORD_RE = re.compile(r"[\\/]\w|\.(?:exe|dll|bat|ps1|sh)\b|\w\(", re.IGNORECASE)
+# What such a line has to hold beside it: a path, a command or a call. A slash
+# between two words is no path, and a plural in brackets no call.
+_EVENT_WORD_RE = re.compile(
+    r"(?<![\w)])/\w|\\\w|\.(?:exe|dll|bat|ps1|sh)\b|\w\((?!e?s\))", re.IGNORECASE
+)
 # A line of it that records a flow: one address, an arrow, another address.
 _FLOW_LINE_RE = re.compile(
     r"\b\d{1,3}(?:\.\d{1,3}){3}[:.]?\d{0,5}\s{0,4}(?:-?>|\u2192)\s{0,4}\d{1,3}(?:\.\d{1,3}){3}\b"
@@ -392,6 +459,17 @@ _LAYOUT_KINDS = frozenset(
     | {"archive_listing", "embedded_chunks", "extracted_files", "resource_listing"}
     | {"carve", "unpack"}
 )
+# The kinds the platform knows whose rows tell of the file and not of an act:
+# its layout, its routines by name, what a scan found where in it.
+_FILE_KINDS = _LAYOUT_KINDS | {
+    "program_info",
+    "listing",
+    "function_matches",
+    "crypto_constants",
+    "iocs_with_context",
+    "behaviour_scan",
+    "anti_analysis_scan",
+}
 
 
 def _is_label(keys: Sequence[str]) -> bool:
@@ -402,6 +480,27 @@ def _is_label(keys: Sequence[str]) -> bool:
 def _is_head(keys: Sequence[str]) -> bool:
     """Whether ``keys`` are where a signature or a rule writes its own name."""
     return bool(keys) and keys[-1] in _HEAD_FIELDS and set(keys[:-1]) <= {"fields"}
+
+
+def _may_state(keys: Sequence[str]) -> bool:
+    """Whether what a copied record holds under ``keys`` may be its event."""
+    if "target" in keys[:-1]:
+        return keys[-1] in _TARGET_FIELDS
+    return not (_is_label(keys) or _is_head(keys))
+
+
+def _targets(value: Any) -> Iterator[str]:
+    """What ``value`` calls the process an act was done to: its image or name, or its own text."""
+    for node in value if isinstance(value, list | tuple) else [value]:
+        if isinstance(node, Mapping):
+            yield from (
+                text
+                for key, held in node.items()
+                if str(key).lower() in _TARGET_FIELDS
+                for text in _texts(held)
+            )
+        else:
+            yield from _texts(node)
 
 
 def _texts(value: Any) -> Iterator[str]:
@@ -447,13 +546,17 @@ def _tells_an_act(description: str) -> bool:
     return bool(_EVENT_WORD_RE.search(description) or _PID_LINE_RE.search(description))
 
 
-def _signature_events(data: Any) -> list[str]:
+def _signature_events(data: Any, *, heads: bool = True) -> list[str]:
     """What the signatures in ``data`` were seen on, in the words of their rows.
 
     A signature's indicator states an event by any field that is no name, no
     grade and no actor, whichever sandbox wrote it, a process beside it or not.
     What a signature says of itself (its name, its rule's description) is none,
     unless that description names a process, a path or a command.
+
+    ``heads`` is whether a name, a rule or a title is a signature's. In an
+    answer nobody declared it may be an import's or a section's, so there it
+    opens no event, and a list of indicators is a signature's only beside one.
     """
     events: list[str] = []
     waiting: list[tuple[Any, bool]] = [(data, False)]
@@ -468,19 +571,22 @@ def _signature_events(data: Any) -> list[str]:
             continue
         named = {str(key).lower(): held for key, held in node.items()}
         seen = seen or bool(named.get("signature"))
-        head = not seen and not _HEAD_FIELDS.isdisjoint(named)
+        titled = not _HEAD_FIELDS.isdisjoint(named)
+        head = heads and titled and not seen
         acts = not _ACTOR_FIELDS.isdisjoint(named)
         for key, held in named.items():
             if key == "target":
                 # The process an act was done to.
-                events.extend(_texts(held))
+                if heads or seen:
+                    events.extend(_targets(held))
             elif key in _LABEL_FIELDS or key in _ACTOR_FIELDS:
                 continue
             elif seen:
                 if key != "name" or not acts:
                     waiting.append((held, True))
             elif isinstance(held, list | tuple | Mapping):
-                waiting.append((held, head or key in _INDICATOR_LISTS))
+                listed = key in _INDICATOR_LISTS and (heads or titled)
+                waiting.append((held, head or listed))
             elif head and key not in _HEAD_FIELDS and isinstance(held, str):
                 if key != "description" or _tells_an_act(held):
                     events.append(held)
@@ -531,6 +637,7 @@ class _Shown(NamedTuple):
     that is none of these is refused, unless the check cannot settle what the
     entry is (``unsettled``): then only one of its ``labels`` is, a text none of
     the ``others`` holds. ``lenient``: a row not found as quoted is let stand.
+    ``note``: what a row of an entry that is not settled is told as.
     ``signatures``: its rows are a sandbox's signatures or a rule's matches.
     ``named`` is what the entry is, for the reader.
     """
@@ -542,6 +649,7 @@ class _Shown(NamedTuple):
     unsettled: bool = False
     labels: tuple[str, ...] = ()
     others: tuple[str, ...] = ()
+    note: str = ROW_KIND_UNREAD
     signatures: bool = False
     code: bool = False
     named: str = _NO_EVENT
@@ -599,7 +707,8 @@ def _undeclared_shown(entry: Any, text: str, data: Any) -> _Shown:
             or _FLOW_LINE_RE.search(line)
         )
         return _UNSETTLED._replace(events=lines)
-    events = [t for m in _mappings(data) for t in _event_of(m)] + _signature_events(data)
+    events = [t for m in _mappings(data) for t in _event_of(m)]
+    events += _signature_events(data, heads=False)
     # A decompiler nobody declared, whatever its name.
     if not events and (
         code_strings(data) or any("\n" in t and holds_source(t) for t in _texts(data))
@@ -668,8 +777,8 @@ def shown_by(entry: Any, text: str) -> _Shown:
         section = data.get("section") if isinstance(data, Mapping) else ""
         if "signature" in str(section or "").lower():
             return _Shown(events=tuple(_signature_events(data)), signatures=True)
-        return _Shown(any_row=any(_rows_held(data)), lenient=True)
-    return _undeclared_shown(entry, text, data)
+    shown = _undeclared_shown(entry, text, data)
+    return shown._replace(note=ROW_OF_THE_FILE) if kind in _FILE_KINDS else shown
 
 
 def _rows_held(data: Any) -> Iterator[bool]:
@@ -834,12 +943,14 @@ class ActRows:
             shown.any_row
             or quoted.states(shown.events)
             or self._is_a_record(entry_id, quoted)
-            or (shown.signatures and _signature_events(quoted.fields))
+            or (shown.signatures and shown.unsettled and _signature_events(quoted.fields))
         ):
             return RowCheck()
+        if quoted.may_state_more:
+            return RowCheck(note=ROW_KIND_UNREAD)
         if not shown.unsettled or self._names_only(entry_id, quoted):
             return RowCheck(no_event)
-        return RowCheck(note=ROW_KIND_UNREAD)
+        return RowCheck(note=shown.note)
 
 
 def _id_of(entry: Any) -> str:

@@ -823,7 +823,7 @@ def holds_code(text: Any) -> bool:
     return sum(1 for _ in zip(range(2), _ASM_LINE_RE.finditer(said), strict=False)) >= 2
 
 
-# A line only a program's source writes, in the languages documents and
+# A line a program's source writes, in the languages documents and
 # scripts are written in: a declaration, an assignment to a variable of the
 # language's own spelling, a call of its own form. Each anchored to its line.
 _SOURCE_LINE_RE = re.compile(
@@ -850,12 +850,33 @@ _SOURCE_LINE_RE = re.compile(
 )
 
 
-def holds_source(text: Any) -> bool:
-    """Whether ``text`` reads as the source of a macro or a script: two lines only source has.
+# Of those, the ones prose, a log, a settings file or a list of names never
+# writes: a routine opened or closed, an object made, a variable with the
+# language's own mark, the interpreter's line a script opens with, smali.
+_SOURCE_FORM_RE = re.compile(
+    r"\A\#!/\S|^[ \t]*(?:"
+    r"(?:(?:public|private|friend)[ \t]+)?(?:static[ \t]+)?(?:sub|function)[ \t]+\w+[ \t]*"
+    r"\([^()\n]{0,400}\)[ \t]*(?:\{|as[ \t]|$)"
+    r"|end[ \t]+(?:sub|function)\b"
+    r"|(?:(?:set[ \t]+)?\w+[ \t]*=[ \t]*)?(?:createobject|getobject)[ \t]*\("
+    r"|\$[\w:]+[ \t]*[+]?=[ \t]*\S|def[ \t]+\w+\("
+    r"|(?:var|let|const)[ \t]+\w+[ \t]*=|(?:async[ \t]+)?function[ \t]*\("
+    r"|\.(?:method|end[ \t]+method|class|super|locals|registers)\b"
+    r"|invoke-(?:virtual|static|direct|super|interface)(?:/range)?[ \t]*\{|const-string[ \t]"
+    r")",
+    re.MULTILINE | re.IGNORECASE,
+)
 
-    One is enough where the text is one line. Linear in the text.
+
+def holds_source(text: Any) -> bool:
+    """Whether ``text`` reads as the source of a macro or a script: two lines source has.
+
+    One of them has a form only source has; it is enough where the text is one
+    line. Linear in the text.
     """
     said = str(text or "").strip()
+    if not _SOURCE_FORM_RE.search(said):
+        return False
     lines = sum(1 for _ in zip(range(2), _SOURCE_LINE_RE.finditer(said), strict=False))
     return lines >= (2 if "\n" in said else 1)
 

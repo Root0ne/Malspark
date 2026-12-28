@@ -313,6 +313,7 @@ from malspark.reporting.models import (
 from malspark.reporting.sentence_ends import close_end, ends_sentence, pieces
 from malspark.schemas.evidence import entry_ids_in
 from malspark.schemas.isr_models import (
+    JUDGE_ANSWER_NOT_READ_MARKER,
     JUDGE_KEPT_WITHOUT_A_ROW_MARKER,
     JUDGE_MAPPED_WITHOUT_A_ROW_MARKER,
     JUDGE_NOT_ANSWERED_MARKER,
@@ -8091,7 +8092,11 @@ def prompt_text(passages: Sequence[Passage]) -> str:
         lines.append(_CLOSING_TASK.format(ids=", ".join(f"[{pid}]" for pid in closing)))
     if any(p.kind == JUDGE for p in passages):
         lines.append(_JUDGE_TASK)
-        if any(p.kind == JUDGE and JUDGE_NOT_ANSWERED_MARKER in p.text for p in passages):
+        if any(
+            p.kind == JUDGE and marker in p.text
+            for p in passages
+            for marker in (JUDGE_NOT_ANSWERED_MARKER, JUDGE_ANSWER_NOT_READ_MARKER)
+        ):
             lines.append(_UNANSWERED_TASK)
         if any(p.kind == JUDGE and _names_no_row(p.text) for p in passages):
             lines.append(_NO_ROW_TASK)

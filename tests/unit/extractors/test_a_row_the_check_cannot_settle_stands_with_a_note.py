@@ -21,6 +21,7 @@ from malspark.schemas.evidence import LedgerEntry
 from malspark.schemas.isr_models import (
     ROW_KIND_UNREAD,
     ROW_NOT_FOUND,
+    ROW_OF_THE_FILE,
     ROW_SHORTENED,
     judge_row_note,
 )
@@ -135,6 +136,64 @@ class TestAnUnknownKind:
     def test_a_name_a_label_and_bytes_do_not(self, held: Any, row: str) -> None:
         assert row_stands(_entry(held), row)
 
+    @pytest.mark.parametrize(
+        ("under", "row"),
+        [
+            ("imports", {"library": "a.dll", "name": "CreateFileW"}),
+            ("exports", {"name": "DllRegisterServer", "ordinal": 1, "address": "0x1000"}),
+            ("sections", {"name": ".text", "entropy": 7.9, "flags": "CODE|READ"}),
+            ("resources", {"name": "RT_RCDATA/101", "language": "en-US", "size": 4096}),
+            ("matches", {"rule": "Encrypts", "meta": {"author": "x"}, "strings": ["$a"]}),
+            ("rules", {"name": "encrypt data", "namespace": "data/encrypt", "scope": "function"}),
+            ("engines", {"name": "EngineA", "result": "Trojan.Gen"}),
+            ("strings", {"name": "s_1", "value": "vssadmin delete shadows"}),
+            ("found", {"name": "s_1", "value": "vssadmin delete shadows"}),
+            ("functions", {"name": "FUN_00401000", "size": "120"}),
+            ("found", {"at": "0x401000", "target": "0x402000", "sort": "jump"}),
+        ],
+        ids=lambda value: value if isinstance(value, str) else "",
+    )
+    def test_a_whole_row_of_the_file_never_stands_as_settled(
+        self, under: str, row: dict[str, Any]
+    ) -> None:
+        checked = _check(_entry({under: [row]}), row)
+
+        assert checked.refused or checked == WITH_A_NOTE
+
+    @pytest.mark.parametrize(
+        ("kind", "held", "row"),
+        [
+            ("format_info", {"sections": [{"name": ".text", "entropy": "7.9 high"}]}, "7.9 high"),
+            ("program_info", {"program": {"name": "a", "language": "x86:LE:64"}}, "x86:LE:64"),
+            (
+                "listing",
+                {"functions": [{"name": "FUN_00401000", "note": "a stub of one"}]},
+                "a stub of one",
+            ),
+            ("crypto_constants", {"found": [{"name": "AES", "where": "table one"}]}, "table one"),
+        ],
+    )
+    def test_a_kind_that_tells_of_the_file_says_so(self, kind: str, held: Any, row: str) -> None:
+        assert _check(_entry(held, kind), row) == RowCheck(note=ROW_OF_THE_FILE)
+
+    @pytest.mark.parametrize(
+        "held",
+        [
+            "Two steps.\nStart-menu entries point to it.\nCopy-paste of text is blocked.",
+            "reading imports\ndone\nreading strings\ndone\nread all of it",
+            "[main]\nset mode = fast\nset limit = 10",
+            "import kernel32\nimport user32",
+            "GetProcAddress\n#!/bin/sh\nif [ -f /x ]; then\nLoadLibraryA",
+            "function main() found at one place",
+        ],
+        ids=["prose", "log", "settings", "imports", "strings", "a line on a routine"],
+    )
+    def test_a_text_that_only_looks_like_a_script_in_places_is_no_code(self, held: str) -> None:
+        line = held.splitlines()[-1]
+
+        assert _check(_entry(held), line) == WITH_A_NOTE
+        assert _check(_entry({"log": held, "found": ["thing one"]}), "thing one") == WITH_A_NOTE
+
     def test_a_label_beside_a_record_does_not_and_the_record_does(self) -> None:
         held = {
             "rules": [{"rule": "encrypts data"}],
@@ -173,10 +232,74 @@ class TestASignature:
         assert _check(entry, head) == STANDS
         assert _check(entry, "removes copies") == RowCheck(NO_EVENT)
 
+    @pytest.mark.parametrize(
+        "words", ["Views/modifies the settings", "Stops the service(s) of a product"]
+    )
+    def test_a_slash_or_a_plural_in_a_rule_s_words_is_none(self, words: str) -> None:
+        head = {"name": "Deletes copies", "description": words}
+
+        assert _check(_entry({"signatures": [head]}, "sandbox_signatures"), head).refused
+
     def test_a_description_that_names_what_it_saw_is_an_event(self) -> None:
         head = {"name": "Deletes copies", "description": f"a.exe started {COMMAND}"}
 
         assert _check(_entry({"signatures": [head]}, "sandbox_signatures"), head) == STANDS
+
+
+ACTOR = {"id": "p3", "image": "C:\\Temp\\a.exe", "platform_lineage": "sample"}
+QUIET = {"process": {**ACTOR, "guest_pid": "4012"}, "task": "one", "times": 2}
+ACTED = {
+    "process": {**ACTOR, "guest_pid": "4012"},
+    "task": "one",
+    "target": {**ACTOR, "guest_pid": "812", "image": "C:\\Windows\\explorer.exe"},
+}
+
+
+def _signature_item(n: int, name: str, *rows: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": f"d1/sig:{n}",
+        "kind": "signatures",
+        "fields": {"name": name, "description": "Lists running processes"},
+        "indicators": list(rows),
+        "indicators_read": "all that were stated",
+        "indicators_stated": 412,
+        "indicators_left_out": {"not_listed": 370},
+    }
+
+
+class TestARowBesideAnothersEvent:
+    NAMED = _signature_item(1, "Lists processes", *[QUIET] * 3)
+    ENTRY = _entry(
+        {"items": [NAMED, _signature_item(2, "Writes to another", ACTED)]}, "sandbox_items"
+    )
+
+    @pytest.mark.parametrize("row", [QUIET, NAMED], ids=["indicator", "item"])
+    def test_has_none_of_its_own(self, row: dict[str, Any]) -> None:
+        assert _check(self.ENTRY, row) == RowCheck(NO_EVENT)
+        listed = _entry({"indicators": [QUIET, ACTED]}, "sandbox_signatures")
+        assert _check(listed, QUIET) == RowCheck(NO_EVENT)
+        # The process an act was done to is that act's.
+        assert _check(self.ENTRY, ACTED) == _check(listed, ACTED) == STANDS
+
+    def test_nor_where_it_is_copied_in_part(self) -> None:
+        copied = json.dumps(self.NAMED)
+
+        for end in (len(copied) // 2, len(copied) - 4):
+            assert _check(self.ENTRY, copied[:end]) == RowCheck(NO_EVENT)
+        copied = json.dumps(ACTED)
+        assert _check(self.ENTRY, copied[: copied.rindex("explorer") + 12]) == STANDS
+
+    def test_nor_in_an_entry_stored_shortened(self) -> None:
+        held = {"items": [self.NAMED]}
+        entry = _entry(held, "sandbox_items", truncated=True, chars_dropped=900)
+
+        assert _check(entry, QUIET) == RowCheck(NO_EVENT)
+        assert _check(entry, json.dumps(self.NAMED)[:-4]) == WITH_A_NOTE
+
+    def test_a_copy_that_no_longer_says_whose_a_field_is_stands_with_a_note(self) -> None:
+        copied = '"id": "p3", [...] "image": "C:\\\\Windows\\\\explorer.exe"'
+
+        assert _check(self.ENTRY, copied) == WITH_A_NOTE
 
 
 class TestWhatTheJudgeWasShown:
@@ -252,9 +375,28 @@ class TestAnItemIsReadByItself:
     def test_a_section_of_the_report_that_lists_texts_is_a_record(self) -> None:
         held = {"section": "summary", "value": {"executed_commands": [COMMAND], "write_keys": []}}
 
-        assert _check(_entry(held, "sandbox_report_section"), COMMAND) == STANDS
+        assert _check(_entry(held, "sandbox_report_section"), COMMAND) == WITH_A_NOTE
+        flow = {"src": "10.0.0.5", "dst": "192.0.2.7", "dport": 443}
+        flows = {"section": "network", "rows": [flow]}
+        assert _check(_entry(flows, "sandbox_report_section"), flow) == STANDS
         named = {"section": "signatures", "rows": [{"name": "Lists processes", "severity": 2}]}
         assert row_stands(_entry(named, "sandbox_report_section"), "Lists processes")
+
+    @pytest.mark.parametrize(
+        ("held", "row"),
+        [
+            ({"section": "target", "value": {"sha256": "ab" * 32, "type": "a file"}}, "ab" * 32),
+            ({"section": "strings", "rows": [COMMAND]}, COMMAND),
+            ({"section": "static", "value": {"imports": [{"name": "WriteFile"}]}}, "WriteFile"),
+        ],
+        ids=["hash", "string", "import"],
+    )
+    def test_a_section_that_tells_of_the_file_is_not_taken_for_one(
+        self, held: dict[str, Any], row: str
+    ) -> None:
+        checked = _check(_entry(held, "sandbox_report_section"), row)
+
+        assert checked.refused or checked == WITH_A_NOTE
 
 
 class TestASmallChangeInTheCopy:

@@ -277,14 +277,20 @@ def judge_dropped_reason(reason: str) -> str:
 # How the row of a technique opens that is published only on the judge's keep, where the
 # judge was asked about it and gave no answer.
 JUDGE_NOT_ANSWERED_MARKER = "not answered: the judge was asked about it and gave no answer"
+# The same where the judge answered and what it said of the technique could not be read.
+JUDGE_ANSWER_NOT_READ_MARKER = (
+    "not answered: the judge was asked about it and its answer could not be read for it"
+)
 
 
-def judge_not_answered_reason(fact: str) -> str:
+def judge_not_answered_reason(fact: str, *, unread: bool = False) -> str:
     """Why a technique that needs the judge's keep and got no answer is not published.
 
-    ``fact`` is what the judge was asked after, where the question said one.
+    ``fact`` is what the judge was asked after, where the question said one;
+    ``unread`` says that an answer came and could not be read for it.
     """
-    return f"{JUDGE_NOT_ANSWERED_MARKER}, asked after {fact}" if fact else JUDGE_NOT_ANSWERED_MARKER
+    marker = JUDGE_ANSWER_NOT_READ_MARKER if unread else JUDGE_NOT_ANSWERED_MARKER
+    return f"{marker}, asked after {fact}" if fact else marker
 
 
 # How the row of a technique opens that the judge kept or mapped on no row of an entry that
@@ -341,6 +347,7 @@ JUDGE_ROW_NOTE = "the judge names a row of "
 ROW_NOT_FOUND = "which was not found there as quoted"
 ROW_SHORTENED = "which was not found there: the entry is stored shortened"
 ROW_KIND_UNREAD = "whose kind could not be settled"
+ROW_OF_THE_FILE = "which is neither a line of code nor a record of the run"
 
 
 def judge_row_note(entry_id: str, finding: str = "") -> str:
@@ -360,7 +367,11 @@ def is_judge_dropped(not_published: str) -> bool:
 
 def is_judge_not_answered(not_published: str) -> bool:
     """Whether a matrix row's ``not_published`` is :func:`judge_not_answered_reason`'s."""
-    return str(not_published or "").strip().startswith(JUDGE_NOT_ANSWERED_MARKER)
+    return (
+        str(not_published or "")
+        .strip()
+        .startswith((JUDGE_NOT_ANSWERED_MARKER, JUDGE_ANSWER_NOT_READ_MARKER))
+    )
 
 
 def judge_kept_note(reason: str) -> str:

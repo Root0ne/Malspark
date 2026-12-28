@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import itertools
 import json
 import logging
 import re
@@ -181,6 +182,7 @@ from malspark.schemas.isr_models import AgentISR, retry_added_marker
 from malspark.schemas.stix_models import Bundle
 
 if TYPE_CHECKING:
+    from malspark.extractors.act_rows import ActRows
     from malspark.memory.long_term_memory import MemoryStore
 
 # Rows the judge's parse settles itself, so the retry is never spent on them:
@@ -2064,25 +2066,88 @@ def _row_character(match: re.Match[str]) -> str:
     return {"n": "\n", "r": "\r", "t": "\t"}.get(match.group(1), match.group(1))
 
 
+class _AnswerRow(NamedTuple):
+    """One row object of an answer, and how sure its reading is.
+
+    ``whole``: it reads as it stands, and so does all before it. Behind a part
+    that does not, a row may be the text another row copies, and so may any
+    row where text goes on right behind one. ``decided``: its technique and
+    decision are the answer's own words, which they also are in the first row
+    that does not read, where they stand before its texts.
+    """
+
+    fields: dict[str, Any]
+    whole: bool = True
+    decided: bool = True
+
+
+_BLANKS = " \t\r\n"
+# A quotation mark no backslash escapes.
+_QUOTE_RE = re.compile(r'(?<!\\)(?:\\\\)*"')
+# What may follow a row object: another, the end of what holds it, or a new line,
+# and never the rest of a string.
+_AFTER_ROW_RE = re.compile(
+    r"\s*+(?:\Z|[{`]|,\s*+(?:[{\]}]|\"T\d{4}|\Z)|[\]}][\]}\s]*+(?!\"))|[ \t\r]*+\n\s*+(?![\",])"
+)
+
+
+def _before_blanks(text: str, at: int, least: int) -> int:
+    """The place of the last character of ``text`` up to ``at`` that is no blank."""
+    while at >= least and text[at] in _BLANKS:
+        at -= 1
+    return at
+
+
+def _closes_a_row(text: str, at: int, least: int) -> bool:
+    """Whether ``text`` up to ``at`` ends a row object on a string, a comma after it or not."""
+    if at > least and text[at] == ",":
+        at = _before_blanks(text, at - 1, least)
+    if at <= least or text[at] != "}":
+        return False
+    at = _before_blanks(text, at - 1, least)
+    return at >= least and text[at] == '"'
+
+
 def _row_starts(text: str, at: int) -> list[re.Match[str]]:
-    """Where the row objects of an answer open in ``text`` from ``at`` on."""
-    starts = []
+    """Where the row objects of an answer open in ``text`` from ``at`` on.
+
+    One that opens while a string of the row before it is open is that row's
+    text, unless the text before it closes a row.
+    """
+    starts: list[re.Match[str]] = []
+    quotes, counted = 0, at
     for match in _ROW_START_RE.finditer(text, at):
-        before = match.start() - 1
-        while before >= at and text[before] in " \t\r\n":
-            before -= 1
+        before = _before_blanks(text, match.start() - 1, at)
         broke = "\n" in text[before + 1 : match.start()]
-        if before < at or broke or text[before] in "[{,}`":
-            starts.append(match)
+        if before >= at and not broke and text[before] not in "[{,}`":
+            continue
+        if starts:
+            quotes += sum(1 for _ in _QUOTE_RE.finditer(text, counted, match.start()))
+            counted = match.start()
+            if quotes % 2 and not _closes_a_row(text, before, at):
+                continue
+        starts.append(match)
+        quotes, counted = 0, match.start()
     return starts
 
 
-def _row_by_fields(segment: str) -> dict[str, Any]:
+# Where the string of a row's last field ends in a cut answer: at the end, or
+# before a next field the cut left no value of.
+_LAST_FIELD_END_RE = re.compile(
+    r'(?<!\\)(?:\\\\)*"(?=\s*(?:\}?\s*\]?\s*|,\s*(?:"\w*(?:"\s*:?\s*)?)?)\Z)'
+)
+
+
+def _row_by_fields(segment: str, *, cut: bool = False) -> dict[str, Any]:
     """The fields of a row object that does not parse, each up to where the next one opens.
 
     A key is read where it first stands, so what a copied row holds of the
-    same name is that row's text.
+    same name is that row's text. ``cut`` says that the output limit ended the
+    answer in this row: a quoted row it stopped inside is not read, and a
+    reason it stopped inside ends in the mark of a cut.
     """
+    from malspark.utils.marked_cut import CUT_MARK
+
     fields: list[tuple[str, int, int]] = []
     for match in _ROW_FIELD_RE.finditer(segment):
         if match.group(1) not in {name for name, _at, _value in fields}:
@@ -2091,30 +2156,50 @@ def _row_by_fields(segment: str) -> dict[str, Any]:
     for index, (name, _at, value) in enumerate(fields):
         last = index + 1 == len(fields)
         said = segment[value : len(segment) if last else fields[index + 1][1]].strip()
-        if last:
+        stopped = False
+        if last and cut and said.startswith('"'):
+            end = _LAST_FIELD_END_RE.search(said, max(1, len(said) - _LAST_FIELD_ROOM))
+            stopped = end is None
+            said = said if end is None else said[: end.end()]
+        elif last:
             said = said.rstrip("`").rstrip().removesuffix("]").rstrip().rstrip(",").rstrip()
             said = said.removesuffix("}").rstrip()
         if said.startswith('"'):
-            if last and not said[1:].endswith('"') and name not in (*_ROW_KEYS, "reason"):
-                # Cut inside an id or a word: what is left of it names another.
-                continue
+            if last and name != "reason" and (stopped or not said[1:].endswith('"')):
+                # Cut inside an id, a word or a quoted row: what is left of it
+                # names another, or is not the row.
+                if stopped or name not in _ROW_KEYS:
+                    continue
             said = said[1:].removesuffix('"')
         row[name] = _ROW_ESCAPE_RE.sub(_row_character, said).strip()
+        if stopped and row[name]:
+            row[name] += CUT_MARK
     return row
 
 
-def _loose_rows(text: str, at: int, *, cut: bool) -> tuple[list[dict[str, Any]], bool]:
+# How much of a cut answer's end is searched for the end of its last string.
+_LAST_FIELD_ROOM = 80
+
+
+def _decides_first(row: Mapping[str, Any], *, keyed: bool) -> bool:
+    """Whether a row's technique and decision stand before every text it copies or writes."""
+    own = list(itertools.takewhile(lambda name: name not in (*_ROW_KEYS, "reason"), row))
+    return "decision" in own and (keyed or any(name in own for name in _ID_KEYS))
+
+
+def _loose_rows(text: str, at: int, *, cut: bool) -> tuple[list[_AnswerRow], bool]:
     """The row objects written in ``text`` from ``at`` on, each read by itself, and whether all parse.
 
     One that is no JSON is read as an answer whose strings hold unescaped
     characters (``utils.json_cleaner.safe_parse_json``), and where that has
-    more than one reading, by its fields.
+    more than one reading, by its fields. One nested deeper than the decoder
+    reads ends the reading: no answer is.
     """
     from malspark.utils.json_cleaner import safe_parse_json
 
     decoder = json.JSONDecoder()
-    rows: list[dict[str, Any]] = []
-    parsed = True
+    rows: list[_AnswerRow] = []
+    parsed = sure = apart = True
     starts = _row_starts(text, at)
     read_to = at
     for index, start in enumerate(starts):
@@ -2122,60 +2207,85 @@ def _loose_rows(text: str, at: int, *, cut: bool) -> tuple[list[dict[str, Any]],
             continue
         last = index + 1 == len(starts)
         brace = text.index("{", start.start())
+        keyed = {"id": start.group(1)} if start.group(1) else {}
         row: Any = None
         try:
             row, read_to = decoder.raw_decode(text, brace)
-        except (ValueError, RecursionError):
+        except RecursionError:
+            return rows, False
+        except ValueError:
             segment = text[brace : len(text) if last else starts[index + 1].start()]
             body = segment[: segment.rfind("}") + 1]
             row = safe_parse_json(body, ended=not (cut and last), alone=True) if body else None
+            read_to = brace + len(body)
             if not isinstance(row, dict) or not row.get("decision"):
-                row, parsed = _row_by_fields(segment), False
-        if isinstance(row, dict) and row:
-            rows.append({"id": start.group(1), **row} if start.group(1) else row)
-    return rows, parsed
+                row, parsed = _row_by_fields(segment, cut=cut and last), False
+                decided = sure and _decides_first(row, keyed=bool(keyed))
+                sure = False
+                if row:
+                    rows.append(_AnswerRow({**keyed, **row}, whole=False, decided=decided))
+                continue
+        apart = apart and _AFTER_ROW_RE.match(text, read_to) is not None
+        if row:
+            rows.append(_AnswerRow({**keyed, **row}, whole=sure, decided=sure))
+    return (rows if apart else _unsure(rows)), parsed and apart
 
 
-def _answer_rows(text: str, *, cut: bool = False) -> tuple[list[dict[str, Any]], bool]:
+def _unsure(rows: Iterable[_AnswerRow]) -> list[_AnswerRow]:
+    """``rows`` where the answer's form does not say which of them is its own."""
+    return [_AnswerRow(row.fields, whole=False, decided=False) for row in rows]
+
+
+# Where a JSON answer may open: a list of objects, or an object with a field.
+_ANSWER_OPENS_RE = re.compile(r'\[(?=\s*+\{)|\{(?=\s*+")')
+
+
+def _answer_rows(text: str, *, cut: bool = False) -> tuple[list[_AnswerRow], bool]:
     """The rows a JSON answer in ``text`` states, in order, and whether it was read whole.
 
     The last JSON value that reads as an answer (:func:`_rows_of`) is the
-    answer, fenced or bare, read with the decoder at each opening bracket, so a
-    bracketed id in the prose before it does not hide it. Where none reads, or
-    more of an answer follows it, the row objects are read one by one: one that
-    is broken, or that the output limit (``cut``) stopped, costs no other. Not
-    whole is an answer with a row that does not parse, an array that never
-    does, or one that was cut before its end.
+    answer, fenced or bare, read with the decoder wherever one may open, so a
+    bracketed id in the prose before it does not hide it. None is taken behind
+    a row object that does not parse: it may be that row's text. Where none
+    reads, or more of an answer follows it, the row objects are read one by
+    one: one that is broken, or that the output limit (``cut``) stopped, costs
+    no other. Not whole is an answer with a row that does not parse, an array
+    that never does, or one that was cut before its end.
     """
     from malspark.utils.json_cleaner import safe_parse_json
 
     decoder = json.JSONDecoder()
-    found: list[dict[str, Any]] = []
+    found: list[_AnswerRow] = []
     end = index = 0
-    while index < len(text):
-        if text[index] not in "[{":
-            index += 1
-            continue
+    apart = True
+    while opens := _ANSWER_OPENS_RE.search(text, index):
+        index = opens.start()
         try:
             value, after = decoder.raw_decode(text, index)
-        except (ValueError, RecursionError):
+        except RecursionError:
+            # Nested deeper than the decoder reads: no answer is.
+            return _unsure(found), False
+        except ValueError:
+            if _ROW_START_RE.match(text, index):
+                break
             index += 1
             continue
-        rows = _rows_of(value)
-        if rows:
-            found, end = rows, after
+        if rows := _rows_of(value):
+            found, end = [_AnswerRow(row) for row in rows], after
+            # A string goes on behind it: then it is what that string copies.
+            apart = not text.startswith('"', after)
         index = after
+    if not apart:
+        found = _unsure(found)
     starts = _row_starts(text, end)
-    if not starts:
-        if not found and (rows := _rows_of(safe_parse_json(text, ended=not cut))):
-            return rows, not cut
-        return found, True
     if not found and (rows := _rows_of(safe_parse_json(text, ended=not cut))):
         if len(rows) >= len(starts):
-            return rows, True
+            return [_AnswerRow(row) for row in rows], bool(starts) or not cut
+    if not starts:
+        return found, apart
     loose, parsed = _loose_rows(text, end, cut=cut)
     opened = text[end : starts[0].start()].rstrip().endswith("[")
-    return [*found, *loose], parsed and not opened and not cut
+    return [*found, *loose], apart and parsed and not opened and not cut
 
 
 # A decision as the answer's record holds it.
@@ -2575,10 +2685,16 @@ def _fit_evidence(texts: dict[str, str], room: int | None) -> tuple[dict[str, st
 
 
 class TechniqueReading(NamedTuple):
-    """What one answer states: its decisions, and the asked techniques it could not be read for."""
+    """What one answer states: its decisions, and the asked techniques it could not be read for.
+
+    ``doubted`` are the techniques it keeps or maps in a row that was not read
+    whole: where the entry and row read of it do not stand, the judge may have
+    named others.
+    """
 
     decisions: list[Any]
     unread: list[str]
+    doubted: frozenset[str] = frozenset()
 
 
 def _reading_of(
@@ -2610,6 +2726,38 @@ def _reading_of(
     )
 
 
+class _StatedRow(NamedTuple):
+    """One decision an answer states, with the entry and row named and how sure it is read."""
+
+    stated: _Stated
+    named: _Named
+    whole: bool = True
+    decided: bool = True
+
+
+def _settled_rows(stated: Sequence[_StatedRow]) -> list[_StatedRow]:
+    """Of an answer that is not read whole, the one decision of each technique that is sure.
+
+    What reads as a row there may be text of the sample another row copies, and
+    no such text takes a technique away: one is dropped or declined only by the
+    answer's own words, with nothing beside them that says otherwise, and what
+    those words keep or map no later part undoes. A technique decided in two
+    ways else has no decision that can be read.
+    """
+    by_id: dict[str, list[_StatedRow]] = {}
+    for one in stated:
+        by_id.setdefault(one.stated[0], []).append(one)
+    settled = []
+    for rows in by_id.values():
+        own = [r for r in rows if r.decided]
+        held = own or rows
+        words = {r.stated[1] for r in held}
+        if words <= {"keep", "map"} or (own and {r.stated[1] for r in rows} == words):
+            if len(words) == 1:
+                settled.append(held[-1])
+    return settled
+
+
 def read_technique_answer(
     text: str, asked: Sequence[str], mappable: Collection[str] = ()
 ) -> list[Any]:
@@ -2637,37 +2785,44 @@ def technique_reading(
     or ``decline``, and any other id only as ``keep`` or ``drop``: a row in the
     other form states nothing, and the id is left undecided. The entry and row
     a keep or a map names are read beside it (``_row_named``, ``_line_named``).
-    ``cut`` says that the output limit ended the answer.
+    ``cut`` says that the output limit ended the answer. Of an answer that is
+    not read whole, only what is sure is taken (:func:`_settled_rows`).
     """
     body = _without_reasoning(text)
     wanted = {str(tid).upper() for tid in asked}
     mapped = {str(tid).upper() for tid in mappable}
     rows, whole = _answer_rows(body, cut=cut)
     unreadable: set[str] = set()
-    stated = []
+    stated: list[_StatedRow] = []
     if rows:
         # A JSON answer is read as JSON only: a row whose decision is not one
         # word states none, and the JSON's own lines are not read again.
         for row in rows:
-            kept, map_ = _row_decision(row), _row_map_decision(row)
+            kept, map_ = _row_decision(row.fields), _row_map_decision(row.fields)
             decision = _stated(kept, map_, mapped)
             if decision is not None:
-                stated.append((decision, _row_named(row)))
-            elif kept is None and map_ is None and (named := _row_technique(row)):
-                unreadable.add(named)
+                named = _row_named(row.fields)
+                stated.append(_StatedRow(decision, named, row.whole, row.decided))
+            elif kept is None and map_ is None and (tid := _row_technique(row.fields)):
+                unreadable.add(tid)
     else:
-        whole = whole and not cut and '"decision"' not in body
+        is_json = '"decision"' in body or _ROW_START_RE.search(body) is not None
+        whole = whole and not cut and not is_json
         stated = [
-            (d, _line_named(d))
+            _StatedRow(d, _line_named(d), whole, not is_json)
             for line in body.splitlines()
             if (d := _stated(_line_decision(line), _line_map_decision(line), mapped)) is not None
         ]
     found: dict[str, Any] = {}
-    for read, named_row in stated:
-        if read[0] not in wanted:
+    doubted: set[str] = set()
+    for one in stated if whole else _settled_rows(stated):
+        tid = one.stated[0]
+        if tid not in wanted:
             continue
-        found.pop(read[0], None)
-        found[read[0]] = _decision(read, named_row)
+        found.pop(tid, None)
+        found[tid] = _decision(one.stated, one.named)
+        if not one.whole:
+            doubted.add(tid)
     order = [str(t).upper() for t in asked]
     return _reading_of(
         sorted(found.values(), key=lambda d: order.index(d.technique_id)),
@@ -2675,6 +2830,23 @@ def technique_reading(
         whole=whole,
         unreadable=unreadable,
         rows_asked=rows_asked,
+    )._replace(doubted=frozenset(doubted))
+
+
+def _without_doubted(
+    reading: TechniqueReading, asked: Sequence[str], rows: ActRows
+) -> TechniqueReading:
+    """``reading`` with each doubted keep or map whose row does not stand told as not read."""
+    lost = {
+        d.technique_id
+        for d in reading.decisions
+        if d.technique_id in reading.doubted
+        and d.decision in ("keep", "map")
+        and rows.check(d.evidence_id, d.row).refused
+    }
+    return TechniqueReading(
+        [d for d in reading.decisions if d.technique_id not in lost],
+        [t for tid in asked if (t := str(tid).upper()) in lost or t in reading.unread],
     )
 
 
@@ -6567,16 +6739,21 @@ class JudgeAgent(BudgetMeter):
         # have decided what cannot be read of it: those techniques stand as if
         # the question had no answer, never as left out of it.
         cut = _was_cut(answer, cap)
-        decisions, unread = _reading_of(
+        reading = _reading_of(
             _structured_decisions(parsed, asked, checked),
             asked,
             whole=not cut,
             rows_asked=rows_asked,
         )
-        if not decisions:
-            decisions, unread = technique_reading(
+        if not reading.decisions:
+            reading = technique_reading(
                 _answer_text(answer), asked, checked, cut=cut, rows_asked=rows_asked
             )
+        if rows_asked and reading.doubted:
+            from malspark.extractors.act_rows import ActRows
+
+            reading = _without_doubted(reading, asked, ActRows(ledger, known_texts))
+        decisions, unread = reading.decisions, reading.unread
         if unread:
             self.logger.warning(
                 "JudgeAgent's answer%s could not be read for: %s",
