@@ -1,12 +1,11 @@
 ### Fixed
 
-- **A true sentence is no longer turned into a denial of what its evidence shows.**
-  When the report's sections are read against each other, a rewrite that says a
-  command was not run, or a name is not shown, is refused if a row of an entry the
-  sentence cites settles it, and so is the same denial in any other sentence. The
-  original stands after a second refusal. A denial of any other act is left to the model. The findings name the passage, the value and the entry
-  (`agreement.rewrite_denies_entry`). The retry also shows the rows of the cited
-  entries beside every rewrite that adds or takes back a denial.
+- **A sentence of the report is not turned into a denial without a look at its
+  evidence.** When the report's sections are read against each other, a rewrite that
+  adds or takes back a denial is put to the model once more with the rows of the
+  entries cited on either side (`agreement.entry_rows_shown`): the entry decides,
+  not the other section. A sentence the model then keeps stands in every part of the
+  report.
 - **The family the judge decided is not taken back on an earlier debate round**
   (`agreement.rewrite_denies_judge`), and no sentence is rewritten on an open
   question alone. The run's own label for such a question ("filed as tool_failed")
@@ -17,9 +16,6 @@
 - **The list of what limited the analysis counts dropped files and memory regions
   apart** ("1 file, 5 memory regions"), and the triage pack's section line does so
   for every sandbox.
-- **A section's denial of a run that another part states on an entry is asked about
-  with that entry's rows** where a process of the sample shows the command, and left
-  out after a second refusal.
 - **A claim reaches a report section by the technique its analyst listed**, and by a
   word of its text as before. In a small context window such claims give way before
   the tool answers do, and a line says how many are not shown.

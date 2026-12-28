@@ -3,45 +3,139 @@
 The agreement round's question shows entries by id alone, so a rewrite that turns an act into
 a denial, or a denial into an act, was judged on another section's words. Where a turn goes
 out anyway, each such rewrite is asked once more with the rows of the entries cited on either
-side. The rows are part of an entry, so they are read and named as no source. The question is no
+side; the entry decides, and the model reads it. Code refuses no denial by itself. A keep the
+question offered stands, whatever another section says; a rewrite given again is printed. The
+rows are part of an entry, so they are read and named as no source. The question is no
 finding, opens no turn and is bounded, what did not fit named. Values and ids are made up.
 """
 
 from __future__ import annotations
 
+import asyncio
+import json
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 
 from malspark.pipeline.validation import EntryTexts
-from malspark.reporting.entry_denials import entry_shown
+from malspark.reporting.entry_denials import (
+    HeldValues,
+    affirmed_values,
+    entry_shown,
+    held_rows,
+    new_denials,
+    rows_text,
+)
+from malspark.reporting.models import (
+    FileHashes,
+    FlowStep,
+    KeyFinding,
+    MalwareReport,
+    SampleIdentity,
+    TechnicalAnalysis,
+    TechnicalSubsection,
+)
 from malspark.reporting.section_agreement import (
     _RETRY_ROWS_CHARS,
+    CLAIM_LED,
+    DROPPED_CODE,
     ENTRY_ROWS_CODE,
     FACT,
-    REWRITE_DENIES_ENTRY_CODE,
     SECTION_5,
     SYSTEM_PROMPT,
     UNKNOWN_SOURCE_CODE,
     Passage,
+    Refuted,
     agreement_violations,
+    apply_rows,
+    ask_section_agreement,
 )
+from malspark.schemas.evidence import LedgerEntry
 from tests.linear_cost import assert_scales_grown
-from tests.unit.reporting.test_a_rewrite_never_denies_what_the_cited_entry_holds import (
-    CLOSING,
-    DENIAL,
-    KEY,
-    ON,
-    SECTION,
-    _entries,
-    _entry,
-    _passage,
-    _round,
-    _row,
-    _rows_answer,
-    _texts,
+
+# What the section 5 writer says of an act it was not shown the rows of.
+DENIAL = "No change of a skip entry appears in the records read [ev_0002]."
+SAID = (
+    "The sample turns the indexer off with Set-IndexOption -DisableScan, and adds skip entries "
+    "with Add-IndexSkip -SkipFolder [ev_0001]."
+)
+KEY = "The sample turned the indexer off and added skip entries [ev_0001]."
+CLOSING = "In all, it adds a skip entry with Add-IndexSkip -SkipFolder [ev_0001]."
+ON = "evasion_antiforensics"
+
+
+def _rows_answer(*commands: str) -> dict[str, Any]:
+    return {
+        "items": [
+            {
+                "id": f"proc:{at}",
+                "fields": {
+                    "pid": 5100 + at,
+                    "command_line": command,
+                    "extra": {"sample_process_tree": True},
+                },
+            }
+            for at, command in enumerate(commands)
+        ]
+    }
+
+
+def _entry(number: int, answer: Any, tool: str = "some_list") -> LedgerEntry:
+    text = answer if isinstance(answer, str) else json.dumps(answer)
+    return LedgerEntry(
+        id=f"ev_{number:04d}",
+        tool=tool,
+        output=text,
+        structured=None if isinstance(answer, str) else answer,
+    )
+
+
+HELD = _rows_answer(
+    "shell -c Set-IndexOption -DisableScan 1",
+    "shell -c Add-IndexSkip -SkipFolder D:\\ -Now",
 )
 
+
+def _entries(held: Any = HELD) -> EntryTexts:
+    return EntryTexts.from_ledger(
+        [
+            _entry(1, held),
+            _entry(2, {"strings": ["Add-IndexSkip", "quiet"]}),
+            _entry(3, "a plain listing\nof two lines"),
+            _entry(4, {"packets": 12}),
+        ]
+    )
+
+
+def _passage(pid: str, text: str, kind: str = CLAIM_LED, **more: Any) -> Passage:
+    from malspark.schemas.evidence import entry_ids_in
+
+    written: list[str] = []
+    passage = Passage(
+        id=pid,
+        label=pid,
+        text=text,
+        kind=kind,
+        cites=more.pop("cites", frozenset(entry_ids_in(text))),
+        write=written.append if kind in (CLAIM_LED, SECTION_5) else None,
+        **more,
+    )
+    passage.__dict__["written"] = written
+    return passage
+
+
+def _row(passage: str, sentence: str, rewrite: str, *sources: str) -> dict[str, Any]:
+    return {
+        "passage": passage,
+        "sentence": sentence,
+        "decision": "rewrite",
+        "rewrite": rewrite,
+        "sources": list(sources),
+    }
+
+
+SECTION = _passage("evasion", DENIAL, SECTION_5)
 ACT = "The relay was started twice in the run [ev_0003]."
 NO_ACT = "The relay was not started in the run [ev_0002]."
 
@@ -71,8 +165,62 @@ def test_a_denial_added_or_lost_is_asked_with_the_rows_of_both_sides(
     assert "ev_0003, whole: " in found.shown and "a plain listing of two lines" in found.shown
     assert "ev_0002, whole: " in found.shown
     assert "The entry decides, not the section." in found.shown
-    # The answer that passes: a keep names a source the row may name.
+    # The two answers that pass: a keep naming a source the row may name, or the rewrite again.
     assert "If the rows show what the sentence says, keep it, naming evasion." in found.shown
+    assert "If the rows show what your rewrite says, give the rewrite again." in found.shown
+
+
+# Each a denial the model may give, true or false: code does not say which.
+DENYING = [
+    "Add-IndexSkip was never executed in the run [ev_0001] [ev_0002].",
+    "No execution of a skip change appears in the records read [ev_0001] [ev_0002].",
+    "The skip entry names are not shown in the rows read [ev_0001] [ev_0002].",
+    "Add-IndexSkip was not seen to change anything [ev_0001] [ev_0002].",
+    "No skip entry was added [ev_0001] [ev_0002].",
+]
+
+
+@pytest.mark.parametrize("closing", [False, True])
+@pytest.mark.parametrize("rewrite", DENYING)
+def test_code_refuses_no_denial_by_itself(rewrite: str, closing: bool) -> None:
+    place = _passage("conclusion", CLOSING, closing=closing)
+    payload = {"sentences": [_row(place.id, CLOSING, rewrite, "evasion")]}
+    ids = ["ev_0001", "ev_0002"]
+    found = agreement_violations(payload, [SECTION, place], ids, None, _entries())
+    assert {v.code for v in found} == {ENTRY_ROWS_CODE}
+    counts, _records = apply_rows(payload, [SECTION, place], citable=ids, entries=_entries())
+    assert counts["rewritten"] == 1 and place.__dict__["written"] == [rewrite]
+
+
+@pytest.mark.parametrize("closing", [False, True])
+@pytest.mark.parametrize("whole", ["", "a table cell, every sentence of which is answered"])
+@pytest.mark.parametrize("sources", [("evasion",), ("the rows of ev_0001",), ()])
+def test_a_keep_the_question_offered_stands_in_every_passage(
+    closing: bool, whole: str, sources: tuple[str, ...]
+) -> None:
+    place = _passage("conclusion", CLOSING, closing=closing, whole=whole)
+    ids, record = ["ev_0001", "ev_0002"], Refuted.of(_entries())
+    first = {"sentences": [_row(place.id, CLOSING, DENYING[0], "evasion")]}
+    (asked,) = agreement_violations(first, [SECTION, place], ids, None, _entries(), refuted=record)
+    assert "keep it, naming evasion" in asked.shown
+    keep = {**_row(place.id, CLOSING, "", *sources), "decision": "keep"}
+    last = {"sentences": [keep]}
+    assert not agreement_violations(last, [SECTION, place], ids, None, _entries(), refuted=record)
+    counts, records = apply_rows(
+        last, [SECTION, place], citable=ids, entries=_entries(), refuted=record
+    )
+    assert (counts["dropped"], counts["rewritten"]) == (0, 0)
+    assert place.__dict__["written"] in ([], [CLOSING])
+    assert DROPPED_CODE not in {r.code for r in records}
+
+
+def test_a_row_shown_says_whose_process_it_is_behind_the_value() -> None:
+    fields = {f"field_{n}": "y " * 40 for n in range(20)}
+    row = {**fields, "command_line": "shell -c Add-IndexSkip", "sample_process_tree": False}
+    entry = _entry(1, {"items": [row, *({"command_line": "quiet " + "y " * 900} for _ in "abc")]})
+    shown, _any = entry_shown("ev_0001", entry, ["Add-IndexSkip"], 6000)
+    assert "Add-IndexSkip" in shown and "sample_process_tree" in shown
+    assert shown.index("Add-IndexSkip") < shown.index("sample_process_tree")
 
 
 def test_an_entry_shown_whole_is_shown_once_a_retry() -> None:
@@ -147,7 +295,6 @@ def test_an_entry_no_row_of_which_is_shown_is_not_asked_about() -> None:
 
 def test_a_path_written_with_doubled_backslashes_finds_its_row() -> None:
     path = "D:\\Data\\relay.bin"
-    # A row of another process, so that it settles nothing by itself.
     row = {"command_line": f"shell -c start {path}", "sample_process_tree": False}
     held = {"items": [row, *({"command_line": "quiet " + "y " * 900} for _ in range(9))]}
     said = f"The sample starts {path} [ev_0001].".replace("\\", "\\\\")
@@ -156,23 +303,53 @@ def test_a_path_written_with_doubled_backslashes_finds_its_row() -> None:
     assert "no row of it" not in found.shown and "shell -c start" in found.shown
 
 
-def test_the_rows_beside_a_refusal_count_with_the_rest_of_the_retry() -> None:
-    held = _rows_answer(*["relay-7a.bin " + "y " * 900] * 9)
-    steps = [
-        _passage(f"execution_flow.{n}", f"Step {n} starts relay-7a.bin [ev_0001].")
-        for n in range(1, 41)
-    ]
-    rows = [
-        _row(s.id, s.text, "relay-7a.bin was never executed [ev_0001].", "evasion")
-        for n, s in enumerate(steps, 1)
-    ]
-    found = agreement_violations(
-        {"sentences": rows}, [SECTION, *steps], ["ev_0001"], None, _entries(held)
+def _report() -> MalwareReport:
+    return MalwareReport(
+        identity=SampleIdentity(hashes=FileHashes(sha256="c" * 64), file_name="sample.exe"),
+        verdict="Malware",
+        generated_at=datetime(2026, 1, 1, tzinfo=UTC),
+        key_findings=[KeyFinding(text=KEY, evidence_ids=["ev_0001"])],
+        technical_analysis=TechnicalAnalysis(
+            execution_flow=[FlowStep(order=1, action=SAID, evidence_refs=["ev_0001"])],
+            evasion_antiforensics=TechnicalSubsection(
+                title="Evasion", body=DENIAL, evidence_refs=["ev_0002"]
+            ),
+            analyst_conclusion=TechnicalSubsection(title="Conclusion", body=CLOSING),
+        ),
     )
-    refused = [v for v in found if v.code == REWRITE_DENIES_ENTRY_CODE]
-    assert len(refused) == 40
-    assert sum(len(v.shown) for v in refused) < _RETRY_ROWS_CHARS + 200 * len(rows)
-    assert "ev_0001 are not shown, for the length of this question" in refused[-1].shown
+
+
+class _Reporter:
+    def __init__(self, *answers: Any) -> None:
+        self.answers = list(answers)
+        self.degradations: list[str] = []
+        self.turns: list[Any] = []
+
+    async def ask(self, turns: Any, *, call: str, what: str) -> Any:
+        from langchain_core.messages import AIMessage
+
+        self.turns.append(turns)
+        return AIMessage(content=json.dumps(self.answers.pop(0)))
+
+
+def _round(*answers: Any) -> tuple[MalwareReport, _Reporter, Any]:
+    report, reporter, entries = _report(), _Reporter(*answers), _entries()
+    done = asyncio.run(
+        ask_section_agreement(
+            reporter, report, citable_ids=list(entries.texts), evidence_texts=entries
+        )
+    )
+    return report, reporter, done
+
+
+def _texts(report: MalwareReport) -> tuple[str, str, str]:
+    ta = report.technical_analysis
+    assert ta is not None and ta.analyst_conclusion is not None
+    return (
+        report.key_findings[0].text,
+        ta.execution_flow[0].action,
+        ta.analyst_conclusion.body,
+    )
 
 
 # A row the round refuses for its own reasons, so a turn goes out.
@@ -223,6 +400,63 @@ def test_the_first_turn_says_what_an_entry_s_rows_stand_above() -> None:
         "An entry's rows stand above a section 5 passage: where the rows shown hold what a "
         "sentence says, no section 5 passage states otherwise."
     ) in SYSTEM_PROMPT
+
+
+def test_the_kept_sentence_is_in_the_report_and_the_rewrite_given_again_is_too() -> None:
+    first = {
+        "sentences": [
+            _row("key_findings.1", KEY, KEY_LOST, ON),
+            _row("conclusion", CLOSING, KEY_LOST, ON),
+            _row("execution_flow.1", SAID, "It was made ready [ev_0009].", ON),
+        ]
+    }
+    kept = {**_row("conclusion", CLOSING, "", ON), "decision": "keep"}
+    again = _row("key_findings.1", KEY, KEY_LOST, ON)
+    report, reporter, done = _round(first, {"sentences": [kept, again]})
+    question = str(reporter.turns[1][-1].content)
+    assert question.count(f"[{ENTRY_ROWS_CODE}]") == 2
+    assert "If the rows show what your rewrite says, give the rewrite again." in question
+    assert _texts(report) == (KEY_LOST, SAID, CLOSING)
+    assert done.summary["dropped"] == 0
+
+
+def test_a_value_in_most_entries_decides_nothing() -> None:
+    same = _rows_answer("Add-IndexSkip -SkipFolder")
+    entries = EntryTexts.from_ledger([_entry(n, same) for n in range(1, 6)])
+    values = HeldValues(entries)
+    assert values.common("-SkipFolder") and not values.common("-DisableScan")
+
+
+def test_the_values_a_sentence_affirms_are_named_ones() -> None:
+    said = (
+        "It writes D:\\Data\\relay.bin and HKLM\\Software\\Relay\\Run with /q --quiet, at "
+        "0x4010a0, from 5312 to 7781 [ev_0123]; it never reads other.bin; 4000 files stand."
+    )
+    assert list(affirmed_values(said)) == [
+        "D:\\Data\\relay.bin",
+        "HKLM\\Software\\Relay\\Run",
+        "--quiet",
+        "0x4010a0",
+        "5312",
+        "7781",
+    ]
+
+
+def test_a_row_shown_is_bounded_and_says_what_it_leaves_out() -> None:
+    long = "x " * 900 + "Add-IndexSkip " + "y " * 900
+    entry = _entry(1, _rows_answer(*[long] * 6))
+    text, more = rows_text(entry, ["Add-IndexSkip"])
+    assert more == 2 and text.count("Add-IndexSkip") == 4 and len(text) < 4 * 700
+
+
+def test_the_value_readers_cost_what_their_text_is_long() -> None:
+    assert_scales_grown(lambda n: "Set-A \\ -x.y (0x1; not " * n, 200, affirmed_values)
+    assert_scales_grown(lambda n: "never (d ; no a, b) " * n, 100, lambda t: new_denials(SAID, t))
+    assert_scales_grown(
+        lambda n: _entry(1, _rows_answer(*["shell -c Add-IndexSkip"] * n)),
+        50,
+        lambda entry: held_rows(entry, ["Add-IndexSkip"]),
+    )
 
 
 def test_the_reader_costs_what_its_text_is_long() -> None:

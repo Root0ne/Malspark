@@ -1290,10 +1290,10 @@ def _runs_keeping_answers() -> list[Path]:
 _ON_A_QUESTION = "an open question says what an analyst did not settle"
 
 
-def _newly_ended(record: dict[str, Any], asked: list[Any]) -> set[str]:
-    """The passages a rule newer than the stored runs ended a sentence of: a rewrite the run's
-    record or the judge's decision says otherwise of, one resting on an open question or
-    copying its label, and a denied act held on the rows recording it."""
+def _newly_ended(record: dict[str, Any]) -> set[str]:
+    """The passages a rule newer than the stored runs ended a sentence of: a rewrite the
+    judge's decision says otherwise of, and one resting on an open question or copying its
+    label."""
     codes = section_agreement._STANDS_CODES
     label = section_agreement._OPEN_LABEL
     ended = {
@@ -1302,34 +1302,21 @@ def _newly_ended(record: dict[str, Any], asked: list[Any]) -> set[str]:
         if codes & set(row["codes"]) or label.search(row["rewrite"])
     }
     told = [row["message"] for row in record["records"] if _ON_A_QUESTION in str(row["message"])]
-    ended |= {
+    return ended | {
         row["passage"]
         for row in record["rows"]
         if any(f"than {row['passage']}, but {_ON_A_QUESTION}" in message for message in told)
     }
-    return ended | {passage.id for passage in asked if passage.act_denied}
 
 
 @pytest.mark.skipif(
     not _runs_keeping_answers(),
     reason="a stored run keeping the round's answers is not on this machine",
 )
-def test_a_stored_run_whose_first_turn_is_reproduced_replays_to_its_stored_report(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    asked: list[Any] = []
-    held = section_agreement._denied_act_passages
-
-    def _held(coded: Any, *rest: Any) -> Any:
-        found = held(coded, *rest)
-        asked.extend(coded)
-        return found
-
-    monkeypatch.setattr(section_agreement, "_denied_act_passages", _held)
+def test_a_stored_run_whose_first_turn_is_reproduced_replays_to_its_stored_report() -> None:
     checked = 0
     wrong: dict[str, Any] = {}
     for run in _runs_keeping_answers():
-        asked.clear()
         found = harness.recover(run)
         if found.case is not None:
             # Replayed without the flag: every turn is the logged one.
@@ -1346,7 +1333,7 @@ def test_a_stored_run_whose_first_turn_is_reproduced_replays_to_its_stored_repor
         record = found.record
         assert found.case is not None and record is not None
         differing = harness.against_stored(run, found.case, record)
-        ended = _newly_ended(record, asked)
+        ended = _newly_ended(record)
         if ended:
             # Stored before the round had these rules: the passages they end may differ, and
             # with them the run's records and counts. Every other passage prints as stored.
