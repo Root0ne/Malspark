@@ -74,6 +74,7 @@ if TYPE_CHECKING:
 
     from malspark.agents.failed_call_notes import OfferedTool
     from malspark.agents.image_range import ImageRange
+    from malspark.agents.import_names import ImportTable
 
 
 def _platforms_own_resolution(entry: Any) -> bool:
@@ -2421,6 +2422,7 @@ def record_tools(
     on_question: Callable[[str], None] | None = None,
     image_range: Callable[[], ImageRange | None] | None = None,
     earlier: Callable[[], Sequence[Any]] | None = None,
+    imports: Callable[[], ImportTable | None] | None = None,
 ) -> list[BaseTool]:
     """Every tool, each writing its call to ``recorder`` and stamping the id.
 
@@ -2430,7 +2432,9 @@ def record_tools(
     the facts the run holds (``agents.image_range``): a failed call given an
     address outside it is told so. A failed call is told of the other tools of
     ``tools`` that could answer it (``agents.failed_call_notes``), read against
-    this loop's entries and the agent's ``earlier`` ones.
+    this loop's entries and the agent's ``earlier`` ones. ``imports`` answers the
+    sample's import table: an answer that names functions the table does not hold
+    says so beside it (``agents.import_names``).
     """
     from malspark.agents.failed_call_notes import offered_tools
 
@@ -2446,6 +2450,7 @@ def record_tools(
             image_range,
             offered,
             earlier,
+            imports,
         )
         for tool in tools
     ]
@@ -2461,6 +2466,7 @@ def _record_tool(
     image_range: Callable[[], ImageRange | None] | None = None,
     offered: Sequence[OfferedTool] = (),
     earlier: Callable[[], Sequence[Any]] | None = None,
+    imports: Callable[[], ImportTable | None] | None = None,
 ) -> Any:
     """One tool, rebuilt so its result is recorded and stamped.
 
@@ -2583,6 +2589,7 @@ def _record_tool(
 
     # What a failed call is told of the tools that could answer it.
     from malspark.agents.failed_call_notes import handed_out_note, other_readers_note
+    from malspark.agents.import_names import answer_note
 
     itself = next((o for o in offered if o.name == name), None)
 
@@ -2625,6 +2632,15 @@ def _record_tool(
             return note
 
         return _note
+
+    def _beside_answer(text: str) -> str:
+        """What the platform says beside an answer's names and grades (``agents.import_names``)."""
+        try:
+            note = answer_note(text, imports() if imports is not None else None)
+        except Exception as exc:  # noqa: BLE001 — a note is never worth a lost call
+            logger.debug("the note beside '%s' was not read (%s).", name, exc)
+            return ""
+        return f"\n\n[platform] {note}" if note else ""
 
     def _charged(line: str, reserved: bool = False) -> str:
         """``line``, charged to this agent's conversation: it enters it beside the answer.
@@ -3420,7 +3436,7 @@ def _record_tool(
             unchanged = _steering(kwargs, None, times)
             return (
                 f"[{holder}]\n{fenced(str(holder), text)}{repaired}{shortened}{complete}{under}"
-                f"\n\n{same}{unchanged}"
+                f"{_charged(_beside_answer(text))}\n\n{same}{unchanged}"
             )
         if repeats is not None and entry.ok and function is not None:
             repeats.note_function(function, entry.id, filed)
@@ -3456,10 +3472,12 @@ def _record_tool(
         # The answer as the one view shows it (``agents.tool_fence``): a text
         # answer inside a fence its content cannot close, a JSON one with its
         # raw breaks escaped; the platform's own notices stand outside it.
+        named = _beside_answer(text) if entry.ok and not_shown is None else ""
         text = fenced(entry.id, text)
         if raw is not None:
             text = f"{text}{REPAIRED_NOTICE}"
-        text = f"{text}{shortened}{complete}{under}{_charged(failure_notice(noted))}"
+        text = f"{text}{shortened}{complete}{under}{_charged(named)}"
+        text = f"{text}{_charged(failure_notice(noted))}"
         # ``text``, not ``entry.output``: the ledger trims what it stores, and
         # what the model reads is not the ledger's business. The size of a tool
         # result in a prompt is decided where it has always been decided —

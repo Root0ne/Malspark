@@ -37,6 +37,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from pydantic.json_schema import SkipJsonSchema
 
 from malspark.agents.base_agent import retry_on_connection_error
+from malspark.agents.import_names import ImportTable, answer_note, import_table
 from malspark.agents.ledger_reads import LedgerReads, StructuredReads, reading_model
 from malspark.agents.tool_fence import (
     QUOTED_VALUE_STATEMENT,
@@ -832,6 +833,8 @@ def _bundle_text(
             said = _source_note([t["entry"]] if t["entry"] else []) if "entry" in t else ""
             lines.append(f"- {quoted_value(str(t.get('tool', '') or ''))}{sym}{said}:")
             lines.append(shown)
+            if t.get("note"):
+                lines.append(f"[platform] {t['note']}")
             lines.extend(_output_facts(t, item_chars)[0])
         lines.append("")
     lines.extend(_function_lines(bundle, measuring=item_chars is not None and item_chars < 0))
@@ -1397,6 +1400,14 @@ def _listen_for_the_first_piece(llm: Any) -> bool:
     return heard
 
 
+def _import_table(report: MalwareReport) -> ImportTable | None:
+    """The sample's import table where an answer of the run read it whole."""
+    static = report.static
+    if static is None or not static.imports_read or static.imports_partial:
+        return None
+    return import_table((row.dll, row.function) for row in (*static.imports, *static.delay_imports))
+
+
 def section_bundle(
     section: str,
     report: MalwareReport,
@@ -1410,11 +1421,18 @@ def section_bundle(
     analyst statements only the ATT&CK section held (``statements_to_fold``,
     ``folded``: read once per report by the caller), so it states their facts
     where they belong; a channel section is shown the functions the recovering
-    tools name around each network value.
+    tools name around each network value. Each captured answer keeps the note an
+    analyst read beside it (``agents.import_names``).
     """
     if section in ANALYST_SECTIONS:
         return analyst_bundle(section, report, report.technical_evidence, isr_reports)
     bundle = bundle_for(section, report, report.technical_evidence, isr_reports)
+    table = _import_table(report)
+    outputs = [
+        {**output, "note": note} if (note := answer_note(read_text(output), table)) else output
+        for output in bundle.get("tool_outputs") or []
+    ]
+    bundle = {**bundle, "tool_outputs": outputs}
     if folded is None:
         folded = statements_to_fold(report)
     if folded.get(section):
