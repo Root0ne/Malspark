@@ -5,6 +5,7 @@
 - **A number written with separators is one number wherever the values of two answers are compared.** "757,440" used to be read as 757 and 440, so the record of dropped values named parts of it. It is now named whole, is the same value as "757440" and "757 440", and is stated when a claim leaves it out while another still holds it. "1, 2" and "3,4 and 5" stay lists, "443,445" is not recorded as gone where the revision writes 443 and 445, and "1,234KB" is read by none of its parts.
 - **`HKLM:\...` and `C:/...` are read as paths.** A claim that lost one left no record. Each is now a value of its claim, the same as `HKLM\...` and `C:\...`.
 - **An entry id that was never issued is asked about wherever an analyst writes it.** Only claims were checked. A finding, an open question and the disputes are now asked about too, and an id of one or two digits is no longer passed over. An open question or a DISPUTES section written again in the answer takes the place of the first.
+- **A publish state written once after a list of values counts for each of them.** "A and B (not published)" was read for B alone, so the writer was asked to state what the sentence says of A too. It counts where the run refuses each value in the same words.
 
 ### Removed
 

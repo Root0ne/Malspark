@@ -9947,6 +9947,32 @@ def _restated_whole(
     return _states_publish_state(plain[at : len(plain) if later is None else later], answer)
 
 
+# What stands between two values of one list: a port, marks and one joining word or sign.
+_LIST_JOINT_RE = re.compile(
+    r"(?::\d{1,5})?+(?:/(?:tcp|udp))?+[`'\"*_]*+\s*+"
+    r"(?:,\s*+(?:(?:and|or|nor)\b)?+|&|(?:and|or|nor)\b)\s*+[`'\"*_]*+"
+)
+
+
+def _list_ends(
+    plain: str, places: Sequence[tuple[int, str, str]], states: Sequence[str | None]
+) -> list[int]:
+    """For each place, the place of the last value of the list it stands in, else its own.
+
+    A list goes on over a joint alone (``_LIST_JOINT_RE``) and only between values
+    refused in the same words (``states``, ``None`` for one that is published): a
+    state after it is then every value's. Each place is read once.
+    """
+    ends = list(range(len(places)))
+    for at in range(len(places) - 2, -1, -1):
+        start, _kind, value = places[at]
+        if start < 0 or states[at] is None or states[at] != states[at + 1]:
+            continue
+        if _LIST_JOINT_RE.fullmatch(plain, start + len(value), places[at + 1][0]):
+            ends[at] = ends[at + 1]
+    return ends
+
+
 def _prose_of_a_section(payload: Any) -> list[str]:
     """A composer answer's prose, in order: a body or a text, then each step's action.
 
@@ -9986,7 +10012,8 @@ def _unstated_values(
     right after the value restates its state word for word
     (:func:`_restated_state_end`) and a value the state names cut that text
     short, the text runs on to the next place after the bracket: the state is
-    read whole, whatever other values it names."""
+    read whole, whatever other values it names. A state after a list of values
+    refused in the same words is the state of each (:func:`_list_ends`)."""
     from malspark.agents._indicator_denylists import whole_value_starts
     from malspark.extractors.network_extractor import is_well_known_benign_host
     from malspark.reporting.publish_parts import answer_state
@@ -10016,11 +10043,14 @@ def _unstated_values(
     )
     out: list[tuple[str, str, str]] = []
     weighed: set[tuple[str, str]] = set()
-    answered: dict[tuple[str, str], str] = {}
+    answered = {held: _answer(*held) for held in dict.fromkeys(place[1:] for place in places)}
+    refused = {
+        held: None if publishes(answer) else answer_state(answer or f"no: {NO_TABLE_ROW}")
+        for held, answer in answered.items()
+    }
+    ends = _list_ends(plain, places, [refused[place[1:]] for place in places])
     for position, (start, kind, value) in enumerate(places):
         end = places[position + 1][0] if position + 1 < len(places) else len(plain)
-        if (kind, value) not in answered:
-            answered[(kind, value)] = _answer(kind, value)
         answer = answered[(kind, value)]
         if publishes(answer):
             continue
@@ -10030,6 +10060,11 @@ def _unstated_values(
             continue
         if start >= 0 and _restated_whole(plain, places, position, value, answer):
             continue
+        if (last := ends[position]) != position:
+            after = places[last][0] + len(places[last][2])
+            until = places[last + 1][0] if last + 1 < len(places) else len(plain)
+            if _states_publish_state(plain[after : max(until, after)], answer):
+                continue
         if (kind, value) in weighed:
             continue
         weighed.add((kind, value))
