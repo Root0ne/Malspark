@@ -22,6 +22,7 @@ from malspark.agents.base_agent import (
 )
 from malspark.agents.prompt_fragments import (
     CLAIM_FORMAT_FRAGMENT,
+    CLAIM_VALUES_RULE,
     EVIDENCE_LINE_RULE,
     FINDINGS_BLOCK_FRAGMENT,
     PROVIDER_FAMILY,
@@ -651,10 +652,7 @@ class StaticAnalyst(BaseAnalyst):
             (
                 "human",
                 "Analyze the target binary and return a structured list of findings.\n"
-                f"{_tool_use_line(self.tools)}"
-                "For each finding state: the claim, the exact artifact "
-                "reference (e.g. 'API import: VirtualAllocEx', 'string at .data+0x20: /bin/sh'), "
-                "your confidence (0.0-1.0), and the MITRE ATT&CK technique ID if applicable.\n\n"
+                f"{_tool_use_line(self.tools)}\n"
                 f"{CLAIM_FORMAT_FRAGMENT}\n"
                 f"{rag_hint}{attr_hint}{sink_hint}{load_hint}{target_info}",
             ),
@@ -737,6 +735,7 @@ class StaticAnalyst(BaseAnalyst):
                     "Format your response as structured claims "
                     "(CLAIM/EVIDENCE/CONFIDENCE/TECHNIQUE)\n"
                     "followed by a DISPUTES section listing peer claims you reject.\n"
+                    f"{CLAIM_VALUES_RULE}\n"
                     f"{EVIDENCE_LINE_RULE}\n"
                     f"{TECHNIQUE_LINE_RULE}\n"
                     "Example:\n"

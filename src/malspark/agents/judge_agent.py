@@ -949,8 +949,11 @@ ANALYSTS_FIELD_RULE = (
 CONTRADICTIONS_BLOCK_RULE = (
     "After your reasoning, write one final block. It begins with a line reading exactly "
     "'CONTRADICTIONS:' and then lists each contradiction still standing on a line of its "
-    "own: the analyst, its claim, and what contradicts it (another analyst's claim, or the "
-    "id of the ledger entry). " + ANALYSTS_FIELD_RULE + " When none stands, write the single line "
+    "own: the analyst, its claim, what contradicts it (another analyst's claim, or the "
+    "id of the ledger entry), and what to read to settle it (an entry id or an address, "
+    "and the kind of tool that reads it). "
+    + ANALYSTS_FIELD_RULE
+    + " When none stands, write the single line "
     "'CONTRADICTIONS: NONE'. Only this final block is counted: a contradiction you drafted "
     "above it and then resolved is left out of it. End each line with "
     "[blocking: <one-line reason>] when the analysts must revise over it, or "

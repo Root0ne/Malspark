@@ -44,19 +44,12 @@ from malspark.schemas.isr_models import AgentISR
 # Appended to the agent's own prompt on the ISR paths. The operator writes what
 # their agent is *for*; this is the shape the ISR parsers read, and asking them
 # to reproduce it by hand would make a working definition a matter of luck.
-_ISR_FORMAT_INSTRUCTION = (
-    "Return a structured list of findings. For each finding state: the claim, "
-    "the exact artifact reference, your confidence (0.0-1.0), and the MITRE "
-    "ATT&CK technique ID.\n\n"
-    f"{CLAIM_FORMAT_FRAGMENT}\n"
-)
+_ISR_FORMAT_INSTRUCTION = f"Return a structured list of findings.\n\n{CLAIM_FORMAT_FRAGMENT}\n"
 # The same instruction for an agent whose definition turns the technique line
 # off (``AgentDefinition.attck_techniques``): an agent whose work is not
 # malware behaviour is not pushed toward technique ids.
 _ISR_FORMAT_INSTRUCTION_WITHOUT_TECHNIQUES = (
-    "Return a structured list of findings. For each finding state: the claim, "
-    "the exact artifact reference and your confidence (0.0-1.0).\n\n"
-    f"{CLAIM_FORMAT_WITHOUT_TECHNIQUE_FRAGMENT}\n"
+    f"Return a structured list of findings.\n\n{CLAIM_FORMAT_WITHOUT_TECHNIQUE_FRAGMENT}\n"
 )
 
 # Prefix on the *report text* shown when a run degraded — cosmetic only. Never

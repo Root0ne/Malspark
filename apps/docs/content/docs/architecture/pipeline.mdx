@@ -70,8 +70,9 @@ never publishes a failed mediation as the negotiation's final confidence.
 
 Consensus is decided by the mediator's final `CONTRADICTIONS:` block. After its
 reasoning the mediator writes that block, one line per contradiction still
-standing (the analyst, its claim, and what contradicts it: another analyst's
-claim or a ledger entry id), or `CONTRADICTIONS: NONE`, then its
+standing (the analyst, its claim, what contradicts it: another analyst's
+claim or a ledger entry id, and what to read to settle it: an entry id or an
+address, and the kind of tool that reads it), or `CONTRADICTIONS: NONE`, then its
 `agreement_confidence` line. A contradiction includes a claim an evidence
 ledger entry contradicts. Only that last block is read into the verdict's
 contradictions, on the text path and the structured one alike; contradictions

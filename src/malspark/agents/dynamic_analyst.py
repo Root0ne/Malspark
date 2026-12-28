@@ -18,6 +18,7 @@ from malspark.agents.base_agent import (
 )
 from malspark.agents.prompt_fragments import (
     CLAIM_FORMAT_FRAGMENT,
+    CLAIM_VALUES_RULE,
     EVIDENCE_LINE_RULE,
     FINDINGS_BLOCK_FRAGMENT,
     PROVIDER_FAMILY,
@@ -259,9 +260,7 @@ class DynamicAnalyst(BaseAnalyst):
                     if self.tools
                     else ""
                 )
-                + "For each finding state: the claim, the exact artifact reference "
-                "(e.g. 'API call: WriteProcessMemory PID=832', 'RegSetValue: HKLM\\Run\\malware'), "
-                "your confidence (0.0-1.0), and the MITRE ATT&CK technique ID.\n\n"
+                + "\n"
                 f"{CLAIM_FORMAT_FRAGMENT}\n"
                 f"{task_info}",
             ),
@@ -327,6 +326,7 @@ class DynamicAnalyst(BaseAnalyst):
                     "Format your response as structured claims "
                     "(CLAIM/EVIDENCE/CONFIDENCE/TECHNIQUE)\n"
                     "followed by a DISPUTES section listing peer claims you reject.\n"
+                    f"{CLAIM_VALUES_RULE}\n"
                     f"{EVIDENCE_LINE_RULE}\n"
                     f"{TECHNIQUE_LINE_RULE}\n"
                     "Example:\n"

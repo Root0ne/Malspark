@@ -65,6 +65,7 @@ from malspark.agents.own_question import OWN_QUESTION_CALL
 from malspark.agents.prompt_fragments import (
     CLAIM_FORMAT_FRAGMENT,
     CLAIM_FORMAT_WITHOUT_TECHNIQUE_FRAGMENT,
+    CLAIM_VALUES_RULE,
     EVIDENCE_LINE_RULE,
     KEEP_REPLY,
     TECHNIQUE_LINE_RULE,
@@ -4177,6 +4178,7 @@ _REVISION_ISR_FRAMING = (
 _REVISION_ISR_FORMAT = (
     "Format your response as structured claims (CLAIM/EVIDENCE/CONFIDENCE/TECHNIQUE)\n"
     "followed by a DISPUTES section listing peer claims you reject.\n"
+    f"{CLAIM_VALUES_RULE}\n"
     f"{EVIDENCE_LINE_RULE}\n"
     f"{TECHNIQUE_LINE_RULE}\n"
     "Example:\n"
@@ -4189,6 +4191,7 @@ _REVISION_ISR_FORMAT = (
 _REVISION_ISR_FORMAT_WITHOUT_TECHNIQUES = (
     "Format your response as structured claims (CLAIM/EVIDENCE/CONFIDENCE)\n"
     "followed by a DISPUTES section listing peer claims you reject.\n"
+    f"{CLAIM_VALUES_RULE}\n"
     f"{EVIDENCE_LINE_RULE}\n"
     "Example:\n"
     "CLAIM: ...\nEVIDENCE: ...\nCONFIDENCE: 0.8\n---\n"
@@ -4206,6 +4209,7 @@ _REVISION_ISR_FORMAT_WITHOUT_TECHNIQUES = (
 _FURTHER_TURN_HEADING = "FROM THE PLATFORM:"
 _FURTHER_TURN_FORMAT = (
     "Format your response as structured claims (CLAIM/EVIDENCE/CONFIDENCE/TECHNIQUE).\n"
+    f"{CLAIM_VALUES_RULE}\n"
     f"{EVIDENCE_LINE_RULE}\n"
     f"{TECHNIQUE_LINE_RULE}\n"
     "Example:\n"
@@ -4214,6 +4218,7 @@ _FURTHER_TURN_FORMAT = (
 )
 _FURTHER_TURN_FORMAT_WITHOUT_TECHNIQUES = (
     "Format your response as structured claims (CLAIM/EVIDENCE/CONFIDENCE).\n"
+    f"{CLAIM_VALUES_RULE}\n"
     f"{EVIDENCE_LINE_RULE}\n"
     "Example:\n"
     "CLAIM 2: ...\nEVIDENCE: ...\nCONFIDENCE: 0.8\n---\n"

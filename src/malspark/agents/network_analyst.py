@@ -103,9 +103,8 @@ NO_PACKET_TOOL_LINE = (
 # What it says instead when the request carries tools that declare no kind:
 # any of them may read the capture, and the model, not this line, decides.
 UNDECLARED_TOOLS_LINE = (
-    "Your tool list holds tools that declare no kind; you MAY use any of them that reads the "
-    "capture to check the flows above at packet level, but base your findings primarily on "
-    "the structured flows above and do NOT block on the PCAP."
+    "Your tool list holds tools that declare no kind; any of them that reads the capture can "
+    "add what the flows above leave out, such as the timing and the content of the packets."
 )
 
 
@@ -306,19 +305,15 @@ class NetworkAnalyst(BaseAnalyst):
             if mcp_ready:
                 # The sandbox's structured flows (``data``) are the PRIMARY
                 # evidence — they already carry DNS/HTTP/TCP/UDP/hosts with
-                # whatever the enrichment added (network_extractor). The raw PCAP
-                # is an OPTIONAL deep-dive: on a constrained local model an
-                # unbounded packet-overview loop over-ran the 330s analyst budget and
-                # aborted, so we hand the analyst the structured evidence up front
-                # and ask for a short PCAP peek in the prompt below; the loop
-                # itself has no step limit unless an operator sets one.
+                # whatever the enrichment added (network_extractor). The prompt
+                # below says what they hold and what the packet tools can add;
+                # how often to call one is the analyst's to decide.
                 packet_tools = _pcap_tools_in(self.tools)
                 peek = (
-                    "You MAY make at most one or two PCAP tool calls "
-                    f"({' / '.join(name for name, _what in packet_tools)}) to confirm "
-                    "packet-level beaconing or tunnelling — but base your findings "
-                    "primarily on the structured flows above and do NOT block on the "
-                    "PCAP.\n\n"
+                    "The flows above hold the connections and requests the sandbox listed. "
+                    f"The packet tools ({' / '.join(name for name, _what in packet_tools)}) "
+                    "read the capture itself and can add what the flows leave out, such as "
+                    "the timing and the content of the packets.\n\n"
                     if packet_tools
                     else (
                         UNDECLARED_TOOLS_LINE
@@ -337,9 +332,6 @@ class NetworkAnalyst(BaseAnalyst):
                         + f"{data}\n\n"
                         f"{_capture_line(captures)}\n"
                         f"{peek}"
-                        "For each finding state: the claim, the exact artifact reference "
-                        "(e.g. 'TCP dst=185.220.101.5:443', 'DNS query: rnd7x.evil.com'), "
-                        "your confidence (0.0-1.0), and the MITRE ATT&CK technique ID.\n\n"
                         f"{CLAIM_FORMAT_FRAGMENT}",
                     ),
                 ]
@@ -362,10 +354,7 @@ class NetworkAnalyst(BaseAnalyst):
             ("system", self._system_prompt(_network_prompt)),
             (
                 "human",
-                "Analyze the network data and return a structured list of findings.\n"
-                "For each finding state: the claim, the exact artifact reference "
-                "(e.g. 'PCAP frame 10: dst=185.220.101.5:443', 'DNS query: rnd7x.evil.com'), "
-                "your confidence (0.0-1.0), and the MITRE ATT&CK technique ID.\n\n"
+                "Analyze the network data and return a structured list of findings.\n\n"
                 f"{CLAIM_FORMAT_FRAGMENT}\n"
                 f"{target_info}",
             ),
