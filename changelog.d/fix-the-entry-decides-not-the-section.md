@@ -18,3 +18,5 @@
   for every sandbox.
 - **A section's denial of an act that another part states on an entry is asked about
   with that entry's rows**, and left out after a second refusal.
+- **A claim reaches a report section by the technique its analyst listed**, and by a
+  word of its text as before.
