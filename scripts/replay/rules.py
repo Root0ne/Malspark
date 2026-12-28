@@ -93,6 +93,12 @@ NARRATIVE_CHECKS: tuple[str, ...] = (
     "recommendation_indicator_violations",
     "recommendation_technique_violations",
 )
+NARRATIVE_NOT_REPLAYED: dict[str, str] = {
+    "no_recommendation_violations": (
+        "whether an empty list of actions was asked about is not in the stored record, and "
+        "one given again stands"
+    ),
+}
 COMPOSER_CHECKS: tuple[str, ...] = (
     "schema_violations",
     "section_capability_violations",
@@ -2686,6 +2692,7 @@ def _settings_notes(run: _Run) -> None:
     for part, missing in (
         ("analysts", ANALYST_NOT_REPLAYED),
         ("judge", JUDGE_NOT_REPLAYED),
+        ("narrative", NARRATIVE_NOT_REPLAYED),
         ("composer", COMPOSER_NOT_REPLAYED),
         ("agreement", AGREEMENT_NOT_REPLAYED),
     ):
