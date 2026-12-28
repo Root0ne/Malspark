@@ -1138,11 +1138,12 @@ tool's, and with no notice, because nothing was left out — and the run summary
 counts it as `tool_output_compacted`. Only a compact form that still does not
 fit meets the shortener, and what the shortener then cuts is the compact form.
 
-The shortener takes away no more than the limit asks for, whatever the shape of
-the answer: one long string, many of them, a list of large rows or a deep
-document. Every key stays, long strings are cut and long lists end early, the
-next row of a list is kept in part where there is room for some of it, and what
-was left out is counted beside the place it was taken from. An agent that was
+The shortener takes away no more than the limit asks for, be the answer one long
+string, many of them, a list of large rows or a nested document. Every key
+stays, long strings are cut and long lists end early, the next row of a list is
+kept in part where there is room for some of it, and what was left out is
+counted beside the place it was taken from. Only where the cut would fall more
+than twelve lists deep is the outermost row left out whole. An agent that was
 handed such an answer is offered `read_evidence` from its next turn, which pages
 through the whole one.
 
