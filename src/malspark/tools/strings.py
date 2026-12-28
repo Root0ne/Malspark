@@ -74,6 +74,41 @@ def url_readings(url: bytes) -> list[tuple[int, str | None]]:
     return [(first.start(), None), (len(url), URL_MAY_END_EARLIER)]
 
 
+_URL_AUTHORITY_RE = re.compile(r"[^/?#]*")
+_URL_QUERY_RE = re.compile(r"[?#]")
+# Marks with nothing after them, or white space.
+_URL_LAST_MARKS_RE = re.compile(r"(?<![,;])[,;]++(?:\s|$)")
+_URL_AFTER_MARK_RE = re.compile(r"[,;](?=(?i:https?)://)")
+_URL_PARAMETER_RE = re.compile(r";[^,;=]+=[^;]*")
+_URL_MARK_RE = re.compile(r"[,;]")
+
+
+def url_end(url: str) -> int:
+    """Where a URL that is a text of its own ends: its length, or the mark it ends before.
+
+    A comma or semicolon belongs to the URL where it stands in the query, where a later slash
+    or query follows it in the path, and where a ``;name=value`` begins at it or after it. The
+    URL ends before marks with nothing after them, before another URL in its path, and before
+    a bare word after its last slash (``http://host/a;foo``). One in the user part ends none.
+    """
+    at = url.find("://") + 3
+    host_end = _URL_AUTHORITY_RE.match(url, at).end()  # type: ignore[union-attr]
+    at = max(at, url.rfind("@", at, host_end) + 1)
+    last = _URL_LAST_MARKS_RE.search(url, at)
+    end = last.start() if last else len(url)
+    query = _URL_QUERY_RE.search(url, at, end)
+    another = _URL_AFTER_MARK_RE.search(url, at, end)
+    if another and (query is None or another.start() < query.start()):
+        end = another.start()
+    elif query:
+        return end
+    tail = max(at, url.rfind("/", at, end) + 1)
+    for parameter in _URL_PARAMETER_RE.finditer(url, tail, end):
+        tail = parameter.end()
+    mark = _URL_MARK_RE.search(url, tail, end)
+    return mark.start() if mark else end
+
+
 def without_url_users(encoded: bytes) -> bytes:
     """``encoded`` with every URL's user part blanked, each byte at its place.
 

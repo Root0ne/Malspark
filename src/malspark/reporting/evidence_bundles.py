@@ -1189,13 +1189,19 @@ ANALYST_FACTS = ("persistence_assessed",)
 def judge_stated(report: MalwareReport) -> tuple[str, ...]:
     """The keys of a section's facts that hold the judge's statements in this report.
 
-    Not a verdict the run says nobody assessed, and not a family the sandbox named where
-    the judge named none.
+    Not a verdict the judge did not state (``judge_stated_the_verdict``), nor the confidence
+    beside it, and not a family the sandbox named where the judge named none.
     """
+    from malspark.reporting.judge_decision import judge_stated_the_verdict
+
     attr = report.attribution
     return (
-        *(() if report.verdict_not_assessed else ("verdict",)),
-        *("confidence", "verdict_confidence", "category", "severity"),
+        *(
+            ("verdict", "confidence", "verdict_confidence")
+            if judge_stated_the_verdict(report)
+            else ()
+        ),
+        *("category", "severity"),
         *("business_impact", "likely_targets"),
         *(
             ()

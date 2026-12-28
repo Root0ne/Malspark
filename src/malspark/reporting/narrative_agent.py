@@ -51,12 +51,7 @@ from malspark.core.token_ledger import read_structured_reply, say_structured_rep
 from malspark.llm.answer_text import structured_answer_text
 from malspark.llm.registry import schema_tool_worth_offering, structured_output_supported_for_llm
 from malspark.pipeline.feedback_mode import feeds_back
-from malspark.pipeline.outcome import (
-    INCONCLUSIVE_REASONS,
-    VERDICT_READ_UNRECOGNISED,
-    VERDICT_READ_UNSTATED,
-    normalise_verdict,
-)
+from malspark.pipeline.outcome import INCONCLUSIVE_REASONS, normalise_verdict
 from malspark.pipeline.validation import (
     KEPT_WITH_A_FINDING,
     NO_RECOMMENDATION_CODE,
@@ -87,6 +82,7 @@ from malspark.pipeline.validation import (
 )
 from malspark.reporting import tool_kinds
 from malspark.reporting.dedupe import distinct_signatures, signature_identity_without_processes
+from malspark.reporting.judge_decision import judge_stated_the_verdict
 from malspark.reporting.models import (
     DefensiveRecommendation,
     KeyFinding,
@@ -305,19 +301,15 @@ def _questions_for(report: Any) -> _VerdictQuestions:
     """The questions the verdict that stands puts, by the one reading of a verdict word.
 
     A report whose verdict nobody assessed, one of an inconclusive run
-    (``outcome.INCONCLUSIVE_REASONS``) and one published as Suspicious because the judge's
-    word was not read or not there (``verdict_reading`` of the run summary) hold a word that
-    stands in for a verdict; with no report the questions are a threat's.
+    (``outcome.INCONCLUSIVE_REASONS``) and one published as Suspicious where the judge
+    stated no verdict (``judge_decision.judge_stated_the_verdict``) hold a word that stands
+    in for one; with no report the questions are a threat's.
     """
     if report is None:
         return _AS_A_THREAT
     stands = normalise_verdict(report.verdict)
     inconclusive = any(reason in INCONCLUSIVE_REASONS for reason in report.degradation_reasons)
-    reading = (report.run_summary or {}).get("verdict_reading")
-    stood_in = stands == SUSPICIOUS_VERDICT and reading in (
-        VERDICT_READ_UNRECOGNISED,
-        VERDICT_READ_UNSTATED,
-    )
+    stood_in = stands == SUSPICIOUS_VERDICT and not judge_stated_the_verdict(report)
     if stands is None or report.verdict_not_assessed or inconclusive or stood_in:
         return _AS_AN_OPEN_QUESTION
     return _AS_A_BENIGN_PROGRAM if stands == BENIGN_VERDICT else _AS_A_THREAT
@@ -626,15 +618,24 @@ def findings_lines(
     )
     # A family the sandbox named, where the judge named none, is no statement of the judge's.
     of_the_sandbox = report.attribution.family_source == "sandbox"
-    lines: list[str] = [
-        JUDGE_STATEMENTS_HEADING,
-        "-" * len(JUDGE_STATEMENTS_HEADING),
-        f"Verdict: {report.verdict}",
+    verdict = [
+        (
+            f"Verdict: not assessed ({report.verdict_not_assessed})"
+            if report.verdict_not_assessed
+            else f"Verdict: {report.verdict}"
+        ),
         (
             "Overall confidence: not assessed"
             if report.overall_confidence is None
             else f"Overall confidence: {report.overall_confidence:.2f}"
         ),
+    ]
+    # Nor is a verdict the run published without one of the judge's.
+    of_the_judge = judge_stated_the_verdict(report)
+    lines: list[str] = [
+        JUDGE_STATEMENTS_HEADING,
+        "-" * len(JUDGE_STATEMENTS_HEADING),
+        *(verdict if of_the_judge else []),
         (f"Severity: {report.severity.rating}" if report.severity else "Severity: not assessed"),
         # The category is a model's word: quoted as any value from outside.
         "Malware category: "
@@ -643,6 +644,7 @@ def findings_lines(
         "",
         RECORDED_HEADING,
         "-" * len(RECORDED_HEADING),
+        *([] if of_the_judge else [*verdict, ""]),
         *([family, ""] if of_the_sandbox else []),
     ]
 

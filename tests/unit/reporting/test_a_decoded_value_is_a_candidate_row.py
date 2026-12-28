@@ -29,6 +29,8 @@ from malspark.schemas.isr_models import AgentISR, Artifact
 
 C2 = "relay7.example.net"
 C2_URL = f"https://{C2}/Gate/Poll.php"
+# The URL holds marks of its own, and no part of it is a row beside it.
+MARKED_URL = f"{C2_URL}?id=1,2,3"
 
 
 def _floss(*strings: str) -> LedgerEntry:
@@ -139,6 +141,19 @@ class TestADecodedURLNoModelNamed:
             one, other = _row(unnamed, value), _row(named, value)
             assert (one.published, one.recovered_by) == (other.published, other.recovered_by)
         assert publishes(_row(unnamed, C2_URL).published)
+
+    def test_a_url_with_marks_of_its_own_is_one_whole_row(self) -> None:
+        report = _build([_strings(), _floss(MARKED_URL), _decoder(MARKED_URL)])
+
+        assert [r.value for r in report.consolidated_iocs if r.kind == "url"] == [MARKED_URL]
+        assert publishes(_row(report, MARKED_URL).published)
+
+    def test_a_url_with_a_field_after_it_is_a_row_without_the_field(self) -> None:
+        report = _build([_strings(), _floss(f"{C2_URL};main"), _decoder(f"{C2_URL};main")])
+
+        assert [r.value for r in report.consolidated_iocs if r.kind == "url"] == [C2_URL]
+        assert publishes(_row(report, C2_URL).published)
+        assert C2 not in MarkdownRenderer().render(report)
 
     def test_under_a_benign_verdict_it_is_refused_with_the_reason(self) -> None:
         report = _build([_strings(), _floss(C2_URL)], verdict="Benign")

@@ -51,12 +51,14 @@ from malspark.reporting.detection_signatures import (
     rule_standing,
 )
 from malspark.reporting.judge_reasons import judge_reasons_shown, reason_marks
+from malspark.reporting.ledger_projection import ACTED_ON_BY_THE_SAMPLE
 from malspark.reporting.models import (
     DetectionRule,
     LimitationInventory,
     MalwareReport,
     NetworkDomain,
     NetworkIP,
+    NetworkURL,
     TechnicalSubsection,
     outcome_words,
 )
@@ -68,7 +70,6 @@ from malspark.reporting.renderers.markdown import (
     _PIPE,
     ANALYST_LIMITATIONS_TITLE,
     NO_ACTION_RECOMMENDED,
-    REQUESTS_OF_OTHERS,
     SUMMARY_SUBJECTS,
     TLS_MAKER_UNSTATED,
     _code_span,
@@ -138,7 +139,7 @@ from malspark.utils.sentence_cut import left_out_span
 if TYPE_CHECKING:
     from malspark.reporting.renderers.markdown import MarkdownRenderer, _Context
 
-# Said under the requests of a run whose no observed request is recorded as the sample's.
+# Said under the requests of a run whose every observed request is known to be another's.
 NO_CHANNEL_OF_THE_SAMPLE = (
     "No command-and-control channel of the sample was recorded in this run: no record places a "
     "request above in the sample's process tree."
@@ -2321,11 +2322,29 @@ class _Analyst:
                 break
         return lines
 
-    def _reached(self) -> bool:
-        """Whether a name or an address of the network block is the sample's own traffic."""
+    def _no_channel_of_the_sample(self) -> bool:
+        """Whether every observed request is known to be another's and no traffic is the sample's.
+
+        A process the sandbox records the sample's tree acting on may act for it, and one whose
+        lineage is disputed, or that a part of a view alone names, is not known to be another's.
+        """
         net = self.report.network
-        rows: list[NetworkDomain | NetworkIP] = [*net.domains, *net.ips] if net is not None else []
-        return any(row.source == "sandbox" and row.sample_process_tree for row in rows)
+        if net is None or self.report.c2_channels:
+            return False
+        rows: list[NetworkURL | NetworkDomain | NetworkIP] = [*net.urls, *net.domains, *net.ips]
+        observed = [row for row in rows if row.source == "sandbox"]
+        if any(
+            row.sample_process_tree or ACTED_ON_BY_THE_SAMPLE in row.model_dump_json()
+            for row in observed
+        ):
+            return False
+        requests = [row for row in observed if isinstance(row, NetworkURL)]
+        return bool(requests) and all(
+            row.sample_process_tree is False
+            and row.made_by is not None
+            and not (row.made_by.disputed or row.made_by.more)
+            for row in requests
+        )
 
     def _requests(self) -> list[str]:
         net = self.report.network
@@ -2334,7 +2353,7 @@ class _Analyst:
         if table:
             said = " ".join(filter(None, ("Requests", whose, "_(observed)_:")))
             lines.extend([said, "", *table, ""])
-        if whose == REQUESTS_OF_OTHERS and not self.report.c2_channels and not self._reached():
+        if self._no_channel_of_the_sample():
             lines.extend([NO_CHANNEL_OF_THE_SAMPLE, ""])
         if net is not None and (net.ja3_fingerprints or net.ja3s_fingerprints):
             prints = [f"JA3 {_code_span(_one_line(j))}" for j in net.ja3_fingerprints]

@@ -8,8 +8,11 @@ stands apart from the parsers' facts too. Every value here is made up for the te
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
+from malspark.pipeline.outcome import UNREAD_REASON
 from malspark.reporting import evidence_bundles
 from malspark.reporting.composer import (
     ANALYST_FACTS_HEADING,
@@ -109,6 +112,52 @@ def test_a_verdict_nobody_assessed_is_no_statement_of_the_judge_s() -> None:
     report = _report().model_copy(update={"verdict_not_assessed": "the judge gave no answer"})
 
     assert "verdict" not in judge_stated(report)
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        {"run_summary": {"verdict_reading": "fallback"}},
+        {"run_summary": {"verdict_reading": "unstated"}},
+        {"run_summary": {"verdict_reading": "unrecognised"}},
+        {"run_summary": {"verdict_reading": "stated"}, "degradation_reasons": [UNREAD_REASON]},
+        {"verdict_not_assessed": "the run was stopped"},
+    ],
+)
+def test_a_verdict_the_judge_did_not_state_is_none_of_its_statements(said: dict[str, Any]) -> None:
+    report = _report().model_copy(
+        update={"verdict": "Suspicious", "overall_confidence": None, **said}
+    )
+
+    for text in _rounds(report):
+        judged, recorded = _blocks(text)
+        for name in ("Verdict: ", "Overall confidence: not assessed"):
+            assert name in recorded and name not in judged
+        assert ("Verdict: not assessed (the run was stopped)" in recorded) == (
+            "verdict_not_assessed" in said
+        )
+    for section, bundle in (
+        ("executive_summary", bundle_for("executive_summary", report, None, None)),
+        ("conclusion", analyst_bundle("conclusion", report)),
+    ):
+        text = _bundle_text(section, bundle)
+        assert "verdict" in _under(text, "DETERMINISTIC FACTS:")
+        assert "verdict" not in _under(text, JUDGE_FACTS_HEADING)
+
+
+@pytest.mark.parametrize("reading", ["stated", "fallback", None])
+def test_a_verdict_with_the_judge_s_confidence_is_the_judge_s(reading: str | None) -> None:
+    # An answer cut after its assessment is read as a fallback and states the verdict whole.
+    summary = {} if reading is None else {"verdict_reading": reading}
+    judged, _recorded = _blocks(_rounds(_report().model_copy(update={"run_summary": summary}))[0])
+
+    assert "Verdict: Malware" in judged and "Overall confidence: 0.80" in judged
+
+
+def test_a_report_stored_before_the_reading_was_kept_reads_as_before() -> None:
+    report = _report().model_copy(update={"overall_confidence": None})
+
+    assert "verdict" in judge_stated(report)
 
 
 def _under(text: str, heading: str) -> list[str]:

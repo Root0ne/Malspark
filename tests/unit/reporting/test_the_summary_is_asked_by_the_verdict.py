@@ -76,6 +76,7 @@ def test_a_benign_program_is_asked_what_was_examined_and_what_was_not() -> None:
         {"verdict": "Suspicious", "degradation_reasons": [NO_CLAIMS_REASON]},
         {"verdict": "Suspicious", "run_summary": {"verdict_reading": "unrecognised"}},
         {"verdict": "Suspicious", "run_summary": {"verdict_reading": "unstated"}},
+        {"verdict": "Suspicious", "run_summary": {"verdict_reading": "fallback"}},
     ],
 )
 def test_a_run_without_a_verdict_is_asked_what_would_settle_it(given: dict[str, Any]) -> None:
@@ -89,6 +90,12 @@ def test_a_run_without_a_verdict_is_asked_what_would_settle_it(given: dict[str, 
     [
         # A verdict the judge stated without a number is a stated one.
         {"verdict": "Suspicious", "run_summary": {"verdict_reading": "stated"}},
+        # An answer cut after its assessment: a confidence stands only beside a stated verdict.
+        {
+            "verdict": "Suspicious",
+            "overall_confidence": 0.6,
+            "run_summary": {"verdict_reading": "unstated"},
+        },
         # The objects of the judge's bundle decided this one.
         {"verdict": "Malware", "run_summary": {"verdict_reading": "unstated"}},
         # A run stored before the field existed.

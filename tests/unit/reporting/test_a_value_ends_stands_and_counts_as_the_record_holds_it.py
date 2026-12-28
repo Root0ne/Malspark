@@ -1,9 +1,10 @@
 """A value ends, stands and is counted as the run's record holds it.
 
-A decoded URL ends before the field after it, a reputation cell cites the lookups of the
-sample, a width leaves a mark of the platform whole, a note given to a writer is a citation
-where the prose copied it, the search for a value reads the run's own copy of an answer the
-budget dropped, and one registry write is one whatever command line carries it.
+A URL that is a text of its own ends before the field after it and nowhere earlier, a
+reputation cell cites the lookups of the sample, a width leaves a mark of the platform whole,
+a note given to a writer is a citation where the prose copied it, the search for a value reads
+the run's own copy of an answer the budget dropped, and one registry write is one whatever
+command line carries it.
 Every value here is made up for the test.
 """
 
@@ -19,12 +20,17 @@ from malspark.agents.run_evidence_corpus import RunEvidenceCorpus
 from malspark.reporting.builder import MalwareReportBuilder
 from malspark.reporting.composer import _ProseOut, _source_note, without_copied_notes
 from malspark.reporting.judge_reasons import CUT_MARK, closed_cut_parts, status_cuts
-from malspark.reporting.ledger_projection import answers_kept_apart, tool_sightings
+from malspark.reporting.ledger_projection import (
+    answers_kept_apart,
+    cell_network_values,
+    tool_sightings,
+)
 from malspark.reporting.models import MalwareReport, ProcessNode
 from malspark.reporting.renderers.markdown import _reputation_line
 from malspark.reporting.renderers.stix_renderer import decoded_indicators, judge_only_reason
 from malspark.reporting.stated_host_values import RecordedLine, _report_writes, _writes_recorded_in
 from malspark.schemas.evidence import apply_budget, build_entry
+from malspark.tools.strings import url_end
 from tests.linear_cost import assert_scales_grown
 
 HOST = "a7731.example.org"
@@ -39,6 +45,66 @@ class TestWhereADecodedUrlEnds:
 
         assert decoded_indicators(text) == [f"http://{HOST}/a", HOST]
         assert text not in decoded_indicators(f"get {text} now")
+
+    @pytest.mark.parametrize(
+        "rest",
+        [
+            "/gate.php?id=1,2,3",
+            "/gate.php?a=1;b=2",
+            "/a;v=2?x=1",
+            "/a;session=AB12?x=1",
+            "/a;v=2",
+            "/a;v=1,2",
+            "/a;b;v=2",
+            "/a;b?x=1",
+            "/a,b/c.php",
+            "/a;b/c.php",
+        ],
+    )
+    def test_a_mark_of_the_url_s_own_ends_it_nowhere(self, rest: str) -> None:
+        text = f"http://{HOST}{rest}"
+
+        assert decoded_indicators(text) == [text, HOST]
+        assert cell_network_values(text, None) == [("url", text), ("domain", HOST)]
+        assert cell_network_values(text, "url") == [("url", text), ("domain", HOST)]
+
+    @pytest.mark.parametrize(
+        ("rest", "kept"),
+        [
+            ("/a;", "/a"),
+            ("/a;foo;bar", "/a"),
+            ("/a;v=2;foo", "/a;v=2"),
+            ("/a,b/c;foo", "/a,b/c"),
+            ("/a?id=1,2;", "/a?id=1,2"),
+            ("/a;\tb/c", "/a"),
+            (";foo", ""),
+        ],
+    )
+    def test_a_bare_tail_is_cut_in_a_decoded_and_a_declared_text(
+        self, rest: str, kept: str
+    ) -> None:
+        whole = f"http://{HOST}{kept}"
+
+        assert decoded_indicators(f"http://{HOST}{rest}") == [whole, HOST]
+        assert cell_network_values(f"http://{HOST}{rest}", "url") == [
+            ("url", whole),
+            ("domain", HOST),
+        ]
+
+    def test_two_urls_in_one_text_are_both_read(self) -> None:
+        one, two = f"http://{HOST}/a", "http://b7731.example.org/c"
+
+        assert {one, two} <= set(decoded_indicators(f"{one};{two}"))
+        assert f"{one};{two}" not in decoded_indicators(f"{one};{two}")
+        # In a query the text may be one URL or two: each reading is given.
+        text = f"{one}?x=1,{two}"
+        assert {text, f"{one}?x=1", two} <= set(decoded_indicators(text))
+
+    @pytest.mark.parametrize("unit", [",", ";", ";a", ";a=", ",/", "@", ", ", "?;"])
+    def test_a_long_text_is_read_in_linear_time(self, unit: str) -> None:
+        assert_scales_grown(
+            lambda size: f"http://{HOST}/" + unit * (size // len(unit)) + "x", 2000, url_end
+        )
 
     def test_a_url_that_goes_on_nowhere_is_whole(self) -> None:
         assert decoded_indicators(f"http://{HOST}/a?b=c") == [f"http://{HOST}/a?b=c", HOST]
@@ -215,15 +281,18 @@ class TestTheSearchReadsTheRunSOwnCopy:
 class TestOneRegistryWriteIsOneWhateverTheLine:
     WRITE = "reg add HKLM\\Software\\Vendor7731 /v Mode7731 /d x /f"
 
-    def _settling(self, *marked: tuple[str, bool | None]) -> int:
+    @staticmethod
+    def _report(*marked: tuple[str, bool | None]) -> Any:
         tree = [
             ProcessNode(pid=at + 1, name="x.exe", command_line=line, sample_process_tree=mark)
             for at, (line, mark) in enumerate(marked)
         ]
-        report = SimpleNamespace(
+        return SimpleNamespace(
             dynamic=SimpleNamespace(process_tree=tree, detonation_trees={}, registry_mods=[])
         )
-        return len(_report_writes(report).settling)
+
+    def _settling(self, *marked: tuple[str, bool | None]) -> int:
+        return len(_report_writes(self._report(*marked)).settling)
 
     def test_the_child_of_a_shell_outside_the_tree_settles_nothing(self) -> None:
         assert self._settling((f"cmd /c {self.WRITE}", False), (self.WRITE, None)) == 0
@@ -240,3 +309,9 @@ class TestOneRegistryWriteIsOneWhateverTheLine:
             return len(_writes_recorded_in(lines, None))
 
         assert (held(None), held(True)) == (0, 1)
+
+    def test_a_write_the_report_marks_as_the_sample_s_stays_in_a_cited_entry(self) -> None:
+        lines = [RecordedLine(f"cmd /c {self.WRITE}", False), RecordedLine(self.WRITE, None)]
+
+        assert len(_writes_recorded_in(lines, self._report((self.WRITE, True)))) == 1
+        assert _writes_recorded_in(lines, self._report((self.WRITE, None))) == []

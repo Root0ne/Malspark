@@ -1998,6 +1998,8 @@ class _ReportWrites:
     # The key or value of each write only processes outside the tree made
     # (:func:`_outside_alone`).
     outside: frozenset[tuple[str, str]]
+    # The key or value of each write a process marked as the sample's made.
+    inside: frozenset[tuple[str, str]]
 
 
 def _report_writes(report: Any) -> _ReportWrites:
@@ -2027,6 +2029,7 @@ def _report_writes(report: Any) -> _ReportWrites:
             recorded=frozenset(at for write in channel for at in (write.of_key, write.of_path)),
             names=names,
             outside=outside,
+            inside=frozenset(write.of_path for in_tree, write in written if in_tree),
         )
 
     return _memo(report, "registry_writes", _build)  # type: ignore[no-any-return]
@@ -2338,9 +2341,11 @@ def _write_held_in(rows: list[Any], entries: Any, report: Any) -> None:
 
 def _writes_recorded_in(lines: Iterable[RecordedLine], report: Any) -> list[_Write]:
     """The registry writes an entry's command lines record, but those of a process its row or
-    ``report`` marks as outside the sample's tree."""
+    ``report`` marks as outside the sample's tree. A write ``report`` marks as the sample's is
+    no other's, whatever the entry marks beside it."""
     written = [(row.in_tree, _write(*held)) for row in lines for held in recorded_writes(row.line)]
-    outside = _report_writes(report).outside | _outside_alone(written)
+    marked = _report_writes(report)
+    outside = marked.outside | (_outside_alone(written) - marked.inside)
     return [
         write
         for in_tree, write in written
