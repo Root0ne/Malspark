@@ -167,6 +167,7 @@ from malspark.pipeline.retry_merge import (
     flagged_blocks,
     merge_retry,
     read_withdrawals,
+    unwritten_questions,
 )
 from malspark.pipeline.run_state import NO_LIMIT, NoLimit, budget_line
 from malspark.pipeline.turns import with_question
@@ -179,6 +180,7 @@ from malspark.pipeline.validation import (
     CLAIMS_UNDER_DISPUTES_CODE,
     DECOMPILED_NOT_DESCRIBED_CODE,
     DESCRIBE_NOT_ASKED,
+    DISPUTES_PATH,
     LIBRARY_ONLY_CLAIMS_CODE,
     RETRY_DROP_KEPT,
     RETRY_DROP_NOT_ANSWERED,
@@ -11981,9 +11983,18 @@ class BaseAnalyst(BudgetMeter, ABC):
             q_mark = len(questions) if isinstance(questions, list) else 0
             prose = self._capture_findings(text)
             parsed = self._text_to_isr(prose, isr.revision_round)
-            # The retry fixes the answer it was shown; it does not read the
-            # disputes section, so the dissent the answer stated stands. A
-            # fresh ISR without it would read as a convergence signal.
+            # Whether it writes again an open question or the disputes the turn
+            # asked about: that is an answer with no claim block in it.
+            written_aside = False
+            # The retry fixes the answer it was shown; its disputes section is
+            # read only where the turn asked about it, else the dissent the
+            # answer stated stands. A fresh ISR without it would read as a
+            # convergence signal.
+            if any(v.path.endswith(DISPUTES_PATH) for v in shown):
+                from malspark.agents.static_analyst import _parse_disputes
+
+                parsed.dissent_items = _parse_disputes(prose)
+                written_aside = bool(parsed.dissent_items)
             if not parsed.dissent_items and isr.dissent_items:
                 parsed.dissent_items = list(isr.dissent_items)
             if isinstance(findings, list):
@@ -12001,9 +12012,11 @@ class BaseAnalyst(BudgetMeter, ABC):
                 # a question is never lost because a retry left it unwritten.
                 asked = questions[q_mark:]
                 del questions[q_mark:]
+                if asked and any("open_questions[" in v.path for v in shown):
+                    written_aside = True
                 parsed.open_questions = [
                     *asked,
-                    *(q for q in isr.open_questions if q not in asked),
+                    *unwritten_questions(isr.open_questions, asked),
                 ]
             retry_cut = getattr(self, "_last_answer_cut", None)
             cuts[id(parsed)] = [(*retry_cut, chunk)] if retry_cut is not None else []
@@ -12014,7 +12027,7 @@ class BaseAnalyst(BudgetMeter, ABC):
             # Asked to write only what it changes, a retry that withdraws or
             # writes findings and no claim block is that answer, not prose.
             if not merge_why and not parsed.claims and parsed.unparsed_answer:
-                if parsed.findings or read_withdrawals(text):
+                if parsed.findings or written_aside or read_withdrawals(text):
                     parsed.note_parse(
                         blocks_without_confidence=parsed.blocks_without_confidence,
                         confidence_unreadable=parsed.confidence_unreadable,

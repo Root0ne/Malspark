@@ -587,13 +587,16 @@ def technique_facts_note(violations: Sequence[Violation], claims: Iterable[Any],
 # or one the run never recorded.
 UNGROUNDED_TECHNIQUE_CODE = "isr.ungrounded_technique"
 
-# A claim's EVIDENCE line or sentence names an entry id the job never issued:
-# past the count of the job's evidence counter, which issues every agent's ids;
-# or a sandbox item id a report known to the check does not hold. An id another
+# A claim's EVIDENCE line or sentence, a finding, an open question or a dispute
+# names an entry id the job never issued: past the count of the job's evidence
+# counter, which issues every agent's ids, or of fewer digits than it writes;
+# or a claim cites a sandbox item id a report known to the check does not hold. An id another
 # agent's call took is the job's and is not asked about. A technique claim whose
 # line names no other entry id is asked the ungrounded-technique question, which
 # then says so, instead of a second one.
 UNISSUED_EVIDENCE_CODE = "isr.unissued_evidence"
+# Where a finding about an answer's disputes stands (:func:`unissued_outside_claims`).
+DISPUTES_PATH = "dissent_items"
 
 # A check that raised on an answer. Its findings are missing from the run, and
 # the run says so: an advisory row naming the check and the exception's class,
@@ -797,6 +800,25 @@ def entry_ids_written(text: str) -> list[str]:
     return list(dict.fromkeys(found.lower() for found in ENTRY_ID_RE.findall(text or "")))
 
 
+# An entry id as an analyst may write one, of any length: the counter issues none of
+# one or two digits.
+_ANY_ENTRY_ID_RE = re.compile(r"\bev_\d++\b", re.IGNORECASE)
+
+
+def _any_entry_ids(text: str) -> list[str]:
+    """The entry ids of any length ``text`` writes, as :func:`entry_ids_written` gives them."""
+    return list(dict.fromkeys(found.lower() for found in _ANY_ENTRY_ID_RE.findall(text or "")))
+
+
+def _ids_never_issued(text: str, issued: int) -> list[str]:
+    """The entry ids ``text`` writes that the run never issued, the ones too short included."""
+    return [
+        found
+        for found in _any_entry_ids(text)
+        if not ENTRY_ID_RE.fullmatch(found) or unissued_ids([found], issued)
+    ]
+
+
 def unissued_sentence(ids: Sequence[str], issued: int) -> str:
     """What a question says of cited ids the job never issued, and the ids it did issue.
 
@@ -863,8 +885,8 @@ def _never_issued(claim: Any, issued: int | None, items: ItemIndex | None) -> _N
     ]
     if issued is None:
         return _NeverIssued([], [], unheld, later, 0)
-    line = unissued_ids(entry_ids_written(str(getattr(claim, "evidence_ref", "") or "")), issued)
-    sentence = unissued_ids(entry_ids_written(str(getattr(claim, "claim", "") or "")), issued)
+    line = _ids_never_issued(str(getattr(claim, "evidence_ref", "") or ""), issued)
+    sentence = _ids_never_issued(str(getattr(claim, "claim", "") or ""), issued)
     return _NeverIssued(line, [i for i in sentence if i not in line], unheld, later, issued)
 
 
@@ -888,6 +910,64 @@ def unissued_evidence_violation(never: _NeverIssued, *, path: str) -> Violation:
         path=path,
         subject=str([*never.line, *never.sentence, *never.items][0]),
     )
+
+
+def unissued_outside_claims(isr: Any, issued: int | None) -> list[Violation]:
+    """The questions for the ids the run never issued that stand outside the claim blocks.
+
+    One per finding, with the ids of the artifacts it holds, one per open question and
+    one for the disputes, each saying how that part is written again: a finding under
+    its title, a question in its own words, the disputes whole. None without a count.
+    """
+    if issued is None:
+        return []
+    agent = str(getattr(isr, "agent_id", "") or "")
+    found: list[Violation] = []
+
+    def _ask(texts: Iterable[Any], what: str, again: str, path: str) -> None:
+        ids = _ids_never_issued(" ".join(str(text or "") for text in texts), issued)
+        if ids:
+            found.append(
+                Violation(
+                    code=UNISSUED_EVIDENCE_CODE,
+                    message=(
+                        f"{what} {unissued_sentence(ids, issued)}. {again} with the entry it "
+                        "was read from, or without the id; if it is a value of the sample, "
+                        "leave it and say so."
+                    ),
+                    path=f"{agent}.{path}" if agent else path,
+                    subject=ids[0],
+                )
+            )
+
+    def _cited(item: Any) -> list[Any]:
+        return list(getattr(item, "evidence_ids", None) or [])
+
+    for index, finding in enumerate(getattr(isr, "findings", None) or []):
+        title = getattr(finding, "title", "")
+        held = [i for a in getattr(finding, "artifacts", None) or [] for i in _cited(a)]
+        _ask(
+            [title, getattr(finding, "detail", ""), *_cited(finding), *held],
+            f"The finding {safe_finding_value(title)!r} names",
+            "Write it again in your findings block under the same title",
+            f"findings[{index}]",
+        )
+    for index, question in enumerate(getattr(isr, "open_questions", None) or []):
+        said = getattr(question, "question", "")
+        rest = [getattr(question, name, "") for name in ("detail", "would_answer")]
+        _ask(
+            [said, *rest, *_cited(question)],
+            f"The open question {safe_finding_value(said)!r} names",
+            "Write it again in your findings block in the same words",
+            f"open_questions[{index}]",
+        )
+    _ask(
+        getattr(isr, "dissent_items", None) or [],
+        "Your DISPUTES section names",
+        "Write the whole section again",
+        DISPUTES_PATH,
+    )
+    return found
 
 
 def _cites_a_ledger_entry(
@@ -1526,8 +1606,10 @@ def validate_isr(
     per block; an id another agent's call took is within it. So is a sandbox
     item id the report it names an item of does not hold, where ``items`` knows
     that report. A technique claim whose line names no other entry id is asked
-    the ungrounded-technique question, which says so, instead. ``None`` (no
-    counter) asks nothing about entry ids.
+    the ungrounded-technique question, which says so, instead. The findings, the
+    open questions and the disputes are asked about the same way
+    (:func:`unissued_outside_claims`). ``None`` (no counter) asks nothing about
+    entry ids.
 
     ``sample`` carries the routed ``platform`` and ``file_type``; a known
     technique whose catalogue domain or platforms cannot apply to them is
@@ -1607,7 +1689,7 @@ def validate_isr(
             # Said once, in the ungrounded-technique question, when that
             # question is asked of any claim of the block: the item ids, and
             # the entry ids where the line names no issued one.
-            folded = ungrounded and len(never.line) == len(entry_ids_written(evidence))
+            folded = ungrounded and len(never.line) == len(_any_entry_ids(evidence))
             left = never._replace(
                 line=[] if folded else never.line,
                 sentence=[] if folded else never.sentence,
@@ -1736,7 +1818,7 @@ def validate_isr(
                 Violation(code=WEAK_ALIGNMENT_CODE, message=weak, path=path, subject=tid)
             )
 
-    return violations
+    return [*violations, *unissued_outside_claims(isr, issued)]
 
 
 # ---------------------------------------------------------------------------

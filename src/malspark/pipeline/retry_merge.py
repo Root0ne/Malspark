@@ -19,8 +19,11 @@ out and a finding with a new title is added. A finding the retry left
 unwritten while it added a new title may be the one it renamed, so it is put
 to the analyst (``unplaced``) rather than kept beside the new one in silence.
 
-The merged answer is the first answer with those changes and nothing else: its
-disputes, its notes and every field the retry does not write stay its own.
+An open question the retry writes in the words of one of the answer's
+replaces it (:func:`unwritten_questions`), and the disputes it wrote again take
+the place of the answer's where the turn asked about them (the caller reads them
+only then). The merged answer is the first answer with those changes and nothing
+else: its notes and every field the retry does not write stay its own.
 
 The identity is the claim block's number: its place among the answer's claim
 blocks, counted from 1 (``validation.claim_block_indexes``). It is the one
@@ -715,6 +718,7 @@ def read_own_withdrawals(
     return OwnWithdrawals(claims=tuple(claims), spoken=tuple(spoken))
 
 
+_ENTRY_ID_WRITTEN_RE = re.compile(r"\bev_\d++\b", re.IGNORECASE)
 # Where a flag names the claim block it is about: ``static.claims[5].T1041``.
 _CLAIM_PATH_RE = re.compile(r"claims\[(\d++)\]")
 
@@ -732,6 +736,18 @@ def flagged_blocks(violations: Iterable[Any]) -> list[int]:
 def folded_title(value: Any) -> str:
     """A finding's title as two titles are compared: case, marks and spacing aside."""
     return " ".join(re.sub(r"[^a-z0-9]+", " ", str(value or "").lower()).split())
+
+
+def _asked_words(question: Any) -> str:
+    """An open question's words as two are compared: case, marks and entry ids aside."""
+    said = _ENTRY_ID_WRITTEN_RE.sub(" ", str(getattr(question, "question", "") or ""))
+    return " ".join(re.findall(r"\w++", said.casefold()))
+
+
+def unwritten_questions(before: Sequence[Any], own: Sequence[Any]) -> list[Any]:
+    """The open questions of ``before`` that a retry that wrote ``own`` did not write again."""
+    again = {_asked_words(question) for question in own}
+    return [question for question in before if _asked_words(question) not in again]
 
 
 def _number(digits: str) -> str:
@@ -1054,6 +1070,7 @@ def merge_retry(
     asked about, which a claim the retry left as it was does not count as
     values the retry dropped. Linear in the size of both answers.
     """
+    asked = list(asked)
     why = numbering_unsettled(first)
     if why:
         return RetryMerge(why=why)
@@ -1078,7 +1095,15 @@ def merge_retry(
     if why:
         return _not_merged(why)
     retry_findings = list(getattr(retried, "findings", None) or [])
-    if not retry_blocks and not read and not retry_findings:
+    questions = list(getattr(first, "open_questions", None) or [])
+    new_questions = [
+        q for q in getattr(retried, "open_questions", None) or [] if q not in questions
+    ]
+    disputes = list(getattr(first, "dissent_items", None) or [])
+    disputes_again = list(getattr(retried, "dissent_items", None) or []) or disputes
+    # A question about neither a claim nor a finding is answered where it was asked.
+    elsewhere = not asked and (bool(new_questions) or disputes_again != disputes)
+    if not retry_blocks and not read and not retry_findings and not elsewhere:
         return _not_merged("the retry wrote no claim block, finding or withdrawal")
 
     by_number = {block.number: block for block in first_blocks}
@@ -1185,13 +1210,6 @@ def merge_retry(
 
     artifacts = list(getattr(first, "artifacts", None) or [])
     artifacts.extend(a for a in getattr(retried, "artifacts", None) or [] if a not in artifacts)
-    # An open question is kept the way an artifact is: the answer's, then
-    # each the retry wrote that the answer had not.
-    questions = list(getattr(first, "open_questions", None) or [])
-    questions.extend(
-        q for q in getattr(retried, "open_questions", None) or [] if q not in questions
-    )
-
     unplaced: list[tuple[str, Any, tuple[str, ...]]] = [
         ("claim", claim, missing)
         for claim, missing in _unplaced(retried, answer, [by_number[n] for n in left], asked_about)
@@ -1205,7 +1223,8 @@ def merge_retry(
             "claims": claims,
             "findings": findings,
             "artifacts": artifacts,
-            "open_questions": questions,
+            "open_questions": [*unwritten_questions(questions, new_questions), *new_questions],
+            "dissent_items": disputes_again,
         }
     )
     # Claim headings the answer wrote under its DISPUTES section that the

@@ -9,6 +9,8 @@ citing the run's evidence. An id in the sentence is read the same way and is
 still no citation. A sandbox item id (``proc:9``) is asked about where the
 sandbox report it names an item of is known.
 
+The findings, the open questions and the disputes are read the same way.
+
 Every sentence and id here is made up for the test.
 """
 
@@ -30,7 +32,13 @@ from malspark.pipeline.validation import (
     validate_isr,
 )
 from malspark.schemas.evidence import EvidenceCounter, LedgerEntry, unissued_ids
-from malspark.schemas.isr_models import AgentISR, ClaimEvidence
+from malspark.schemas.isr_models import (
+    AgentISR,
+    Artifact,
+    ClaimEvidence,
+    Finding,
+    OpenQuestion,
+)
 
 
 def _claim(evidence: str, technique: str | None = None, text: str = "it reads a file") -> Any:
@@ -128,8 +136,14 @@ class TestTheClaimCheck:
         assert found.subject == "ev_0012"
         assert "ev_0005" not in found.message.split("which")[0]
 
+    def test_an_id_too_short_to_be_issued_is_asked(self) -> None:
+        (found,) = _unissued(_found(_claim("[ev_7], [ev_0002]", text="EV_12 shows it")))
+
+        assert "EVIDENCE names ev_7, which this run never issued" in found.message
+        assert "The claim sentence names ev_12, " in found.message
+
     def test_a_malformed_id_is_not_read(self) -> None:
-        assert _unissued(_found(_claim("[ev_12], ev_0005x, [ev_0002]"))) == []
+        assert _unissued(_found(_claim("ev_0005x, dev_7, ev_, [ev_0002]"))) == []
 
     def test_an_id_in_a_code_span_on_the_evidence_line_is_read(self) -> None:
         # The EVIDENCE line is the claim's citation, quoted or not.
@@ -158,6 +172,52 @@ class TestTheClaimCheck:
         ]
 
         assert len(_unissued(_found(*claims))) == 1
+
+
+class TestOutsideTheClaims:
+    def _found(self, issued: int | None = 10, **parts: Any) -> list[Violation]:
+        isr = AgentISR(agent_id="static", domain="static", claims=[], **parts)
+        return _unissued(validate_isr(isr, ledger_ids=["ev_0002"], issued=issued))
+
+    def test_a_finding_is_asked_once_with_every_id_it_names(self) -> None:
+        held = Artifact(kind="iocs", value="a.example", evidence_ids=["ev_0044"])
+        finding = Finding(
+            title="It reads a file",
+            detail="as ev_0033 shows",
+            evidence_ids=["ev_0002", "ev_0011"],
+            artifacts=[held],
+        )
+
+        (found,) = self._found(findings=[Finding(title="Fine"), finding])
+
+        assert found.path == "static.findings[1]"
+        assert "The finding 'It reads a file' names ev_0033, ev_0011, ev_0044" in found.message
+        assert "ev_0002" not in found.message and "under the same title" in found.message
+
+    def test_an_open_question_is_asked_in_its_own_words(self) -> None:
+        question = OpenQuestion(
+            question="Is the key fixed?", why_open="other", detail="ev_5 is cut", evidence_ids=[]
+        )
+
+        (found,) = self._found(open_questions=[question])
+
+        assert found.path == "static.open_questions[0]" and found.subject == "ev_5"
+        assert "The open question 'Is the key fixed?' names ev_5" in found.message
+
+    def test_the_disputes_are_one_question(self) -> None:
+        (found,) = self._found(dissent_items=["ev_0050 shows no beacon", "nor does ev_0051"])
+
+        assert found.path == "static.dissent_items"
+        assert "Your DISPUTES section names ev_0050, ev_0051, " in found.message
+
+    def test_issued_ids_and_a_missing_count_ask_nothing(self) -> None:
+        parts = {
+            "findings": [Finding(title="It reads", evidence_ids=["ev_0007"])],
+            "dissent_items": ["ev_0003 shows no beacon"],
+        }
+
+        assert self._found(**parts) == []
+        assert self._found(issued=None, dissent_items=["ev_0050"]) == []
 
 
 class TestATechniqueClaimCitingOnlyUnissuedIds:
@@ -296,8 +356,11 @@ class _Analyst(BaseAnalyst):
 
 
 def _check(analyst: _Analyst, first: str) -> AgentISR:
+    return _checked(analyst, analyst._text_to_isr(first, 0))
+
+
+def _checked(analyst: _Analyst, isr: AgentISR) -> AgentISR:
     analyst._container = SimpleNamespace(event_sink=object())
-    isr = analyst._text_to_isr(first, 0)
     with (
         patch("malspark.agents.base_agent.validity_check_available", return_value=True),
         patch.object(BaseAnalyst, "_fits_the_window", lambda *_a: True),
@@ -322,6 +385,46 @@ def test_the_turn_asks_about_an_id_the_job_s_counter_never_issued(mode: str) -> 
     (found,) = [v for v in analyst.validation_findings if v.code == UNISSUED_EVIDENCE_CODE]
     assert found.asked is False
     assert [c.evidence_ref for c in result.claims] == ["[ev_0050]"]
+
+
+@pytest.fixture
+def asks(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("malspark.core.config.get_settings", lambda: _settings("feed_back"))
+
+
+@pytest.mark.usefixtures("asks")
+def test_the_disputes_the_retry_writes_again_take_their_place() -> None:
+    analyst = _Analyst(["DISPUTES:\n- [ev_0002] shows no beacon.\n"])
+    first = analyst._text_to_isr(FIXED, 1)
+    first.dissent_items = ["[ev_0050] shows no beacon."]
+
+    result = _checked(analyst, first)
+
+    assert len(analyst.seen_turns) == 1
+    assert result.dissent_items == ["[ev_0002] shows no beacon."]
+    assert [c.evidence_ref for c in result.claims] == ["[ev_0003]"]
+
+
+@pytest.mark.usefixtures("asks")
+def test_an_open_question_written_again_replaces_the_one_asked_about() -> None:
+    block = (
+        '```malspark-findings\n{"open_questions": [{"question": "Is the key fixed?", '
+        '"why_open": "other", "evidence_ids": ["ev_0002"]}]}\n```'
+    )
+    analyst = _Analyst([block])
+    first = analyst._text_to_isr(FIXED, 0)
+    first.open_questions = [
+        OpenQuestion(
+            question="Is the key fixed [ev_0050]?", why_open="other", evidence_ids=["ev_0050"]
+        )
+    ]
+
+    result = _checked(analyst, first)
+
+    assert [(q.question, q.evidence_ids) for q in result.open_questions] == [
+        ("Is the key fixed?", ["ev_0002"])
+    ]
+    assert [c.evidence_ref for c in result.claims] == ["[ev_0003]"]
 
 
 def test_an_analyst_without_a_counter_is_not_asked() -> None:

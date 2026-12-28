@@ -361,6 +361,10 @@ CODE_OWNED: dict[tuple[str, str], frozenset[str]] = {
     # in the function from values each wrapped in the helper where written.
     ("pipeline/function_claims.py", "_question"): frozenset({"number", "head", "sources"}),
     ("pipeline/validation.py", "unpublished_value_violations"): frozenset({"said"}),
+    # What an id stands in, a title or a question wrapped in the helper where
+    # written, and how that part is written again, in this module's own words.
+    ("pipeline/validation.py", "unissued_outside_claims"): frozenset({"what", "again"}),
+    ("pipeline/validation.py", "unissued_outside_claims._ask"): frozenset({"what", "again"}),
     # A join of this module's own vocabulary of unsupported claims.
     ("pipeline/validation.py", "unsupported_benign_violations"): frozenset({"listed"}),
     ("pipeline/validation.py", "unsupported_malware_violations"): frozenset({"listed"}),
