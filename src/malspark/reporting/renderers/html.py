@@ -47,6 +47,7 @@ from malspark.reporting.renderers.layout import (
 )
 from malspark.reporting.renderers.markdown import (
     ABSENCE_PREFIXES,
+    BENIGN_HEADINGS,
     MarkdownRenderer,
     _defanged_text,
     family_qualifier,
@@ -65,9 +66,18 @@ from malspark.utils.written_forms import unseen_written_out
 _FIGURE_ANCHORS: dict[str, tuple[str, ...]] = {
     "execution_flow": ("Execution flow",),
     "infection_chain": ("Execution flow",),
-    "entropy_chart": ("Packing, obfuscation and anti-analysis", "Static properties"),
+    "entropy_chart": (
+        "Packing, obfuscation and anti-analysis",
+        BENIGN_HEADINGS["Packing, obfuscation and anti-analysis"],
+        "Static properties",
+    ),
     "process_tree": ("Process tree", "Observed behaviour"),
-    "network_graph": ("Command and control", "Network indicators", "Indicators of compromise"),
+    "network_graph": (
+        "Command and control",
+        BENIGN_HEADINGS["Command and control"],
+        "Network indicators",
+        "Indicators of compromise",
+    ),
     "attack_matrix": ("MITRE ATT&CK mapping",),
 }
 

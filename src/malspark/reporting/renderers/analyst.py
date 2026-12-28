@@ -31,6 +31,7 @@ from bisect import bisect_right
 from collections.abc import Callable, Iterable, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from malspark.core.logger import logger
@@ -49,7 +50,6 @@ from malspark.reporting.detection_signatures import (
     not_drafted_sentence,
     rule_standing,
 )
-from malspark.reporting.judge_decision import is_benign
 from malspark.reporting.judge_reasons import judge_reasons_shown, reason_marks
 from malspark.reporting.models import (
     DetectionRule,
@@ -111,6 +111,7 @@ from malspark.reporting.renderers.markdown import (
     confidence_word,
     dropped_by,
     dropped_size_cell,
+    heading_under,
     inside_a_token_kept,
     is_carve_note,
     judge_cut_note,
@@ -528,14 +529,6 @@ _BEHIND: dict[str, tuple[str, ...]] = {
     "appendix": ("Evidence index", "References"),
 }
 
-# The section 5 headings that name a malicious purpose, as they read under a Benign verdict.
-_BENIGN_HEADINGS: dict[str, str] = {
-    "Packing, obfuscation and anti-analysis": "Encoding, privileges and environment checks",
-    "Persistence": "Settings kept between runs",
-    "Discovery": "File and system queries",
-    "Payloads and dropped files": "Files it carries or writes",
-}
-
 # The figures whose section this report prints; every other figure is drawn
 # in the bundle, beside the section it illustrates there.
 FIGURE_KINDS: frozenset[str] = frozenset(
@@ -815,17 +808,24 @@ def _subheading(number: str, title: str) -> str:
     return f"### {number} {_one_line(title)}"
 
 
-def _behind(key: str, keep: Callable[[str], str], *, absent: tuple[str, ...] = ()) -> str:
+def _behind(
+    key: str,
+    keep: Callable[[str], str],
+    *,
+    absent: tuple[str, ...] = (),
+    titled: Callable[[str], str] = str,
+) -> str:
     """The line a section ends with: the bundle's sections behind it, linked.
 
     Each title is one the bundle always prints (a numbered section or
     subsection prints a line when it has nothing); ``absent`` names one it
-    does not print for this report. Each link is set aside from the closing
+    does not print for this report, and ``titled`` gives a title as this
+    report's verdict words it. Each link is set aside from the closing
     pass by ``keep``, as a note marker is.
     """
     links = ", ".join(
         keep(f"[{title}]({BUNDLE_HTML}#{bundle_anchor(title)})")
-        for title in _BEHIND.get(key, ())
+        for title in map(titled, _BEHIND.get(key, ()))
         if title not in absent
     )
     return f"_In the evidence bundle: {links}._" if links else ""
@@ -1997,11 +1997,7 @@ class _Analyst:
         def numbered() -> str:
             return f"5.{next(number)}"
 
-        benign = is_benign(report)
-
-        def titled(title: str) -> str:
-            return _BENIGN_HEADINGS[title] if benign else title
-
+        titled = partial(heading_under, report=report)
         if report.capabilities_narrative:
             body = [self._prose(p) + "\n" for p in report.capabilities_narrative if p.strip()]
             blocks.extend(self._subsection(numbered(), "Overview", [], body))
@@ -2244,7 +2240,9 @@ class _Analyst:
                 )
                 body.extend([_left_out_rows(carried, len(out_flags) - carried, "flag row"), ""])
             blocks.extend([_subheading("6.3", "Commands"), "", *body])
-        lines = [_heading(6, "Command and control"), ""]
+
+        titled = partial(heading_under, report=self.ctx.report)
+        lines = [_heading(6, titled("Command and control")), ""]
         lines.extend(
             blocks
             or [
@@ -2252,7 +2250,7 @@ class _Analyst:
                 "",
             ]
         )
-        return "\n".join([*lines, _behind("c2", self.ctx.keep)])
+        return "\n".join([*lines, _behind("c2", self.ctx.keep, titled=titled)])
 
     def _channels(self) -> list[str]:
         channels = self.report.c2_channels
