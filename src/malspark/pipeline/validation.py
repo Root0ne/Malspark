@@ -48,6 +48,7 @@ from malspark.agents.tool_fence import quoted_value
 from malspark.analysis.corroboration import corroboration_row as corroboration_row
 from malspark.analysis.corroboration import corroboration_sources as corroboration_sources
 from malspark.analysis.sandbox_sections import (
+    ITEM_ID_RE,
     ItemIndex,
     cited_item_ids,
     is_item_id,
@@ -589,7 +590,8 @@ UNGROUNDED_TECHNIQUE_CODE = "isr.ungrounded_technique"
 
 # A claim's EVIDENCE line or sentence names an entry id the job never issued:
 # past the count of the job's evidence counter, which issues every agent's ids;
-# or a sandbox item id a report known to the check does not hold. An id another
+# or a sandbox item id a report known to the check does not hold, written
+# without its detonation where a later one's item is not plainly meant. An id another
 # agent's call took is the job's and is not asked about. A technique claim whose
 # block cites no issued entry id is asked the ungrounded-technique question, which
 # then says so, instead of a second one.
@@ -825,8 +827,9 @@ class _NeverIssued(NamedTuple):
 
     ``line`` and ``sentence`` hold entry ids, of the EVIDENCE line and of the claim
     sentence alone; ``items`` the sandbox item ids of both, and ``later`` the ids
-    under which a later detonation holds an item one of them names without its
-    detonation. ``issued`` is the job's count.
+    under which later detonations hold an item one of them names without its
+    detonation, where it is open which is meant (:func:`_items_meant`). ``issued``
+    is the job's count.
     """
 
     line: list[str]
@@ -843,20 +846,61 @@ class _NeverIssued(NamedTuple):
         )
 
 
+# A detonation's name as a claim writes it, alone or before an item's id.
+_DETONATION_NAME_RE = re.compile(r"(?<![\w./\\:-])d[1-9]\d{0,2}(?!\w|\.\w)", re.IGNORECASE)
+
+
+def _items_meant(claim: Any, items: ItemIndex | None) -> dict[str, str]:
+    """Each sandbox item id ``claim`` cites, with the id of the item it means.
+
+    Those of its EVIDENCE line, then those its sentence cites in brackets. An
+    id a report holds as it is written means itself. One written without its
+    detonation that the first report does not hold is a later detonation's
+    item where no other can be meant: the only detonation that holds it, or,
+    of several, the only one the claim names, or the one whose name stands
+    nearest before the id. A claim that names only detonations that do not
+    hold it is not read as another's. ``""`` where it is open which is meant
+    or no report holds the item.
+    """
+    sentence = str(getattr(claim, "claim", "") or "")
+    cited = dict.fromkeys([*_cited_items(claim), *cited_item_ids(sentence)], "")
+    if items is None or not cited:
+        return cited
+    named: set[str] = set()
+    # The detonation named nearest before each id, where the id is first written.
+    nearest: dict[str, str] = {}
+    for text in (str(getattr(claim, "evidence_ref", "") or ""), sentence):
+        names = [(m.start(), m.group(0).lower()) for m in _DETONATION_NAME_RE.finditer(text)]
+        named.update(name for _at, name in names if name == "d1" or name in items.later)
+        starts = [at for at, _name in names]
+        for found in ITEM_ID_RE.finditer(text):
+            before = bisect.bisect_left(starts, found.start())
+            nearest.setdefault(found.group(0).lower(), names[before - 1][1] if before else "")
+    for item in cited:
+        if items.known(item):
+            cited[item] = item
+        elif not split_qualifier(item)[0]:
+            holding = [name for name, report in items.later.items() if report.known(item)]
+            held = [name for name in holding if name in named] if named else holding
+            if len(held) > 1 and nearest.get(item) in held:
+                held = [nearest[item]]
+            cited[item] = qualified(held[0], item) if len(held) == 1 else ""
+    return cited
+
+
 def _items_not_held(claim: Any, items: ItemIndex | None) -> list[str]:
     """The sandbox item ids a claim cites that the report they name an item of does not hold.
 
-    Those of its EVIDENCE line, then those its sentence cites in brackets. An
-    item of a report this check does not have is not judged.
+    An id is read as :func:`_items_meant` reads it. An item of a report this
+    check does not have is not judged.
     """
     if items is None:
         return []
-    cited = [*_cited_items(claim), *cited_item_ids(str(getattr(claim, "claim", "") or ""))]
     out: list[str] = []
-    for item in dict.fromkeys(cited):
+    for item, meant in _items_meant(claim, items).items():
         detonation, _rest = split_qualifier(item)
         report = items.later.get(detonation) if detonation else items
-        if report is not None and any(report.counts.values()) and not items.known(item):
+        if report is not None and any(report.counts.values()) and not meant:
             out.append(item)
     return out
 
@@ -928,8 +972,9 @@ def _cites_a_ledger_entry(
     sentence = ledger_ids_cited(str(getattr(claim, "claim", "") or ""))
     if _cites_an_entry_of_the_run(f"{line} {sentence}", citable, issued):
         return True
-    # A sandbox item id is cited as an entry is, when the run's report holds it.
-    if items is not None and any(items.known(item) for item in _cited_items(claim)):
+    # A sandbox item id is cited as an entry is, when a report of the run holds it.
+    meant = _items_meant(claim, items)
+    if any(meant[item] for item in _cited_items(claim)):
         return True
     technique = str(getattr(claim, "technique_id", "") or "").strip().upper()
     return bool(technique and technique in cited_by_findings)
@@ -1662,11 +1707,8 @@ def validate_isr(
         if _ungrounded(claim, citable, cited_by_findings, known, items, issued):
             shown = ", ".join(citable[:3])
             # Named only in a run whose report has items to cite.
-            unheld = (
-                [i for i in _cited_items(claim) if items is None or not items.known(i)]
-                if has_items
-                else []
-            )
+            meant = _items_meant(claim, items)
+            unheld = [i for i in _cited_items(claim) if not meant[i]] if has_items else []
             unheld = list(dict.fromkeys([*unheld, *never.items]))
             said = (
                 " " + " ".join(ITEM_NOT_IN_RUN.format(item=safe_finding_value(i)) for i in unheld)

@@ -8,7 +8,8 @@ analyst's own citable list: an analyst citing another analyst's real entry is
 citing the run's evidence, for a technique as for any claim. An id in the
 sentence is read the same way, and is a citation where it stands in brackets. A
 sandbox item id (``proc:9``) is asked about where the sandbox report it names an
-item of is known.
+item of is known; one written without its detonation is a later detonation's
+where the claim leaves open no other.
 
 Every sentence and id here is made up for the test.
 """
@@ -32,6 +33,7 @@ from malspark.pipeline.validation import (
 )
 from malspark.schemas.evidence import EvidenceCounter, LedgerEntry, unissued_ids
 from malspark.schemas.isr_models import AgentISR, ClaimEvidence, Finding
+from tests.linear_cost import assert_scales
 
 
 def _claim(evidence: str, technique: str | None = None, text: str = "it reads a file") -> Any:
@@ -235,14 +237,63 @@ class TestSandboxItemIds:
         assert found.message.count("file:9") == 1
         assert "sandbox report" in found.message
 
-    def test_an_item_of_a_later_detonation_is_named_with_it(self) -> None:
-        items = ItemIndex({"files": 3}, later={"d2": ItemIndex({"files": 9})})
+    # file:7 is an item of d2 and d3, file:9 of d3 alone, file:12 of none.
+    SEVERAL = ItemIndex(
+        {"files": 3}, later={"d2": ItemIndex({"files": 8}), "d3": ItemIndex({"files": 9})}
+    )
 
-        (found,) = self._asked(_claim("[ev_0002], [file:7]"), items)
-        (nowhere,) = self._asked(_claim("[ev_0002], [file:12]"), items)
+    def test_an_item_only_one_later_detonation_holds_is_that_one_s(self) -> None:
+        assert self._asked(_claim("[ev_0002], [file:9]"), self.SEVERAL) == []
+        assert self._asked(_claim("[file:9]", technique="T1055"), self.SEVERAL) == []
 
-        assert "written with its name: d2/file:7." in found.message
-        assert "detonation" not in nowhere.message
+    @pytest.mark.parametrize(
+        ("evidence", "text"),
+        [
+            ("[ev_0002], [file:7]", "in d2 it reads a file"),
+            ("[ev_0002], [d2/file:4], [file:7]", "it reads a file"),
+            ("[ev_0002], D3: [file:7]", "it reads a file"),
+            # Two are named: the one named nearest before the id is meant.
+            ("[ev_0002], d2: [file:4], d3: [file:7]", "it reads a file"),
+            ("[ev_0002]", "it reads a file (d2 [file:7], d3 [file:9])"),
+        ],
+    )
+    def test_an_item_of_the_detonation_the_claim_names_is_read(
+        self, evidence: str, text: str
+    ) -> None:
+        assert self._asked(_claim(evidence, text=text), self.SEVERAL) == []
+
+    @pytest.mark.parametrize(
+        ("evidence", "text"),
+        [
+            ("[ev_0002], [file:7]", "it reads a file"),
+            ("[ev_0002], [file:7]", "in d2 and in d3 it reads a file"),
+        ],
+    )
+    def test_an_item_two_detonations_may_be_meant_by_is_asked(
+        self, evidence: str, text: str
+    ) -> None:
+        (found,) = self._asked(_claim(evidence, text=text), self.SEVERAL)
+
+        assert found.subject == "file:7"
+        assert "written with its name: d2/file:7, d3/file:7." in found.message
+
+    def test_an_item_no_detonation_holds_is_asked(self) -> None:
+        (found,) = self._asked(_claim("[ev_0002], [file:12]"), self.SEVERAL)
+
+        assert "detonation" not in found.message
+
+    def test_an_item_of_a_detonation_the_claim_does_not_name_is_asked(self) -> None:
+        # The claim speaks of d2, and only d3 holds the item.
+        (found,) = self._asked(_claim("[ev_0002], [file:9]", text="in d2 it reads"), self.SEVERAL)
+
+        assert "written with its name: d3/file:9." in found.message
+
+    def test_many_items_cost_their_length(self) -> None:
+        def cited(size: int) -> Any:
+            written = " ".join(f"d2 [file:{n}]" for n in range(20, 20 + size))
+            return _claim(f"[ev_0002] {written}", text="in d3 it reads a file")
+
+        assert_scales(cited, 200, lambda claim: self._asked(claim, self.SEVERAL))
 
     @pytest.mark.parametrize("item", ["file:3", "d2/file:1"])
     def test_an_item_the_report_holds_is_not_asked(self, item: str) -> None:
