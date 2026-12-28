@@ -749,6 +749,8 @@ class TestARunThatDraftedNoRuleReadsAsBefore:
     def test_byte_for_byte(self, name: str, layout: str) -> None:
         # Re-pinned when a value read out of the capture came to be refused under the
         # publish rule's subject (T-811): the user agent row of one report's full layout.
+        # Re-pinned when no heading of a Benign report came to name a malicious purpose: the
+        # headings of the benign report and the link to one of them.
         report = no_rule_reports()[name]
 
         assert (
