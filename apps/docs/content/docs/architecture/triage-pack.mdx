@@ -104,7 +104,13 @@ vendored set of published algorithms, each with every reading and every place
 the value stands; and `decode_string_blobs` (`tools.string_blobs`), the text
 its data sections keep encoded under a stated set of generic key schemes, each
 with the code that refers to it and, when FLOSS recovered the same text, FLOSS's
-routine. Where a reference loads the address of the text's encoded bytes as a
+routine. A text counts as recovered only where random bytes in those sections
+would give fewer than 0.01 texts of its length or longer under its scheme
+(every position, key and length tried is counted, and where the encoded bytes
+are all small numbers the file's own tables of them, `tools.string_blob_chance`),
+or where FLOSS recovered it too or a second text stands under the same key; a
+shorter one is a candidate, shown with that number and never as recovered
+text. Where a reference loads the address of the text's encoded bytes as a
 call argument, the decoder states that call beside it, as the call the encoded
 bytes are passed to (`passed_to`, `address_of`: the callee and the argument
 position, `tools.call_sites`): an x64 `lea` into `rcx`, `rdx`, `r8` or `r9`, or
@@ -862,12 +868,6 @@ declines, with the reason recorded, when `triage.enabled` is off, when the
 stage withholds the built-in tools, or when there is no sample on disk to read.
 The `measurement` baseline has no triage stage at all.
 
-**Every model reads it.** `triage_pack.render_pack` turns the entries into one
-line each — `[ev_0001] identity: pe windows, 4,486,656 bytes, …`,
-`[ev_0003] signature: none`, `[ev_0007] yara: 2 hits of 30 rules (…)`,
-`[ev_0008] capa: 6 rules matched over 212 functions (parse PE header [T1129] @ 0x1a20 0x2b40, …); …; in brackets the ATT&CK ids that rule asserts; a match is a pattern of code or text found, a lead and not shown behaviour, whatever the rule is called`,
-`[ev_0014] resolved hashes: 2 values the file holds name Windows functions or modules (…); all 2 shown: 0x09ce0d4a = kernel32.dll/kernelbase.dll!VirtualAlloc [crc32_ascii] @ 0x1041 (in 0x1000); …`,
-`[ev_0015] decoded blobs: 1 texts decoded from the data sections by the platform's static schemes, nothing run (…); all 1 shown: "open the settings file"@0x3080 [xor8 key 0x9c] referred to at 0x1123 (in 0x1100)`,
 **A match is read with what was found at its place.** Where a claim in force
 names a rule of the pack, or a place it matched at with a word on the match, in
 a sentence that denies something, the sentence is quoted under the pack with its
@@ -876,6 +876,12 @@ that write the report (`pipeline.rule_match_statements`). A sentence that only
 says the place was not read is left out. The match stays listed; whether the
 sentence refutes it is the reader's to judge.
 
+**Every model reads it.** `triage_pack.render_pack` turns the entries into one
+line each — `[ev_0001] identity: pe windows, 4,486,656 bytes, …`,
+`[ev_0003] signature: none`, `[ev_0007] yara: 2 hits of 30 rules (…)`,
+`[ev_0008] capa: 6 rules matched over 212 functions (parse PE header [T1129] @ 0x1a20 0x2b40, …); …; in brackets the ATT&CK ids that rule asserts; a match is a pattern of code or text found, a lead and not shown behaviour, whatever the rule is called`,
+`[ev_0014] resolved hashes: 2 values the file holds name Windows functions or modules (…); all 2 shown: 0x09ce0d4a = kernel32.dll/kernelbase.dll!VirtualAlloc [crc32_ascii] @ 0x1041 (in 0x1000); …`,
+`[ev_0015] decoded blobs: 1 texts decoded from the data sections by the platform's static schemes, nothing run (…); all 1 shown: "open the settings file"@0x3080 [xor8 key 0x9c] referred to at 0x1123 (in 0x1100)`,
 `[ev_0017] reputation: VirusTotal: 31 of 75 engines flag it as malicious, labels Filisto` — cut at
 `reporting.upstream_findings_max_chars` (derived from the served window at
 its default of 0, like a tool answer's cap) with a last line saying how many

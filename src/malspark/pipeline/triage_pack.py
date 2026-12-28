@@ -6353,6 +6353,29 @@ def _partial_compare() -> str:
     return f"{DECODED_BLOBS_PARTIAL_COMPARE} ({_one_line(str(said))})"
 
 
+def _chance_readings(data: Mapping[str, Any]) -> str:
+    """``; 1 reading of a length chance gives, no recovered text: …``, or ``""`` where none.
+
+    The answer's ``candidates``: each with how many texts of its length or longer
+    random bytes would give under its scheme, as many as the pack's detail shows.
+    """
+    rows = [r for r in data.get(string_blobs.CANDIDATES) or [] if isinstance(r, dict)]
+    if not rows:
+        return ""
+    head = _detail().strings_shown
+    shown = rows if head is None else rows[:head]
+    items = "; ".join(
+        f"{_blob_item(row)}, {row.get('chance_texts')} such texts expected by chance"
+        for row in shown
+    )
+    many = len(rows) != 1
+    return (
+        f"; {_n(len(rows))} reading{'s' if many else ''} code refers to {'are' if many else 'is'} "
+        f"of a length chance gives too, {'candidates' if many else 'a candidate'} and no "
+        f"recovered text: {_part_of(len(shown), len(rows))}{items}"
+    )
+
+
 def _decoded_blobs(data: dict[str, Any], max_chars: int | None = None) -> str:
     """The texts the platform decoded from the data sections, and who refers to each.
 
@@ -6369,23 +6392,26 @@ def _decoded_blobs(data: dict[str, Any], max_chars: int | None = None) -> str:
     not_compared = int(data.get(string_blobs.NOT_COMPARED) or 0)
     unread = data.get(string_blobs.KEYED_UNREAD)
     apart = (
-        f"; {_n(not_compared)} more decodings no code refers to and not compared with the "
+        f"; {_n(not_compared)} more readings no code refers to and not compared with the "
         "decoder's whole rows, not shown, listed with include_unreferenced"
         if not_compared
         else ""
     )
     counts = (
         f"{f'{_n(also)} also recovered by {decoders}; ' if decoders else ''}"
-        f"{_n(unreferenced)} more decodings no code refers "
+        f"{_n(unreferenced)} more readings no code refers "
         "to, not shown, one decode_string_blobs call away with include_unreferenced"
         f"{apart}{f'; {partial_compare}' if partial_compare else ''}"
         f"{f'; {_one_line(str(unread))}' if unread else ''}"
     )
+    chance = _chance_readings(data)
     if not rows:
-        return (
-            f"no encoded text found by the platform's static schemes ({counts}); "
-            f"{DECODED_BLOBS_RECALL}"
-        )
+        none = f"no encoded text found by the platform's static schemes ({counts})"
+        said = f"{none}{chance}; {DECODED_BLOBS_RECALL}"
+        if chance and max_chars is not None and len(said) > max_chars:
+            count = len(data[string_blobs.CANDIDATES])
+            said = f"{none}; {_n(count)} listed under candidates; {DECODED_BLOBS_RECALL}"
+        return said
     head = (
         f"{_n(total)} texts decoded from the data sections by the platform's static schemes, "
         f"nothing run ({counts}); {DECODED_BLOBS_RECALL}; {DECODED_BLOBS_PROVENANCE}; each as "
@@ -6401,10 +6427,14 @@ def _decoded_blobs(data: dict[str, Any], max_chars: int | None = None) -> str:
             else DECODED_BLOBS_ROOM_SENTENCE.format(shown=_n(shown), total=_n(total), offset=shown)
         )
         items = "; ".join(_blob_item(row) for row in rows[:shown])
-        return f"{head}; {said}" + (f": {items}" if shown else "")
+        # Told whole only in room every recovered text leaves.
+        return f"{head}; {said}" + (f": {items}" if shown else "") + (beside if shown else "")
 
     strings_shown = _detail().strings_shown
     shown = len(rows) if strings_shown is None else min(len(rows), strings_shown)
+    beside = chance
+    if chance and max_chars is not None and len(_line(shown)) > max_chars:
+        beside = f"; {_n(len(data[string_blobs.CANDIDATES]))} more listed under candidates"
     return _fit(_line, shown, max_chars)
 
 

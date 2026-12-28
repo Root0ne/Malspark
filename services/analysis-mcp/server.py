@@ -1430,13 +1430,17 @@ def decode_string_blobs(
     emulated. Only text that passes the test the answer states under
     ``readable_test`` is reported.
 
-    ``results`` holds the decodings some code or data refers to by address, or
-    that FLOSS also recovered in this run: each with the blob's offset from the
-    image base, the scheme and its parameters, the text, and the places that
-    refer to it with the function around each when the file's function table
-    says (``floss`` gives FLOSS's routine and call site when it decoded the
-    same text). Where a place loads the address of the encoded bytes as an
-    argument and the next transfer of control in its function is a call,
+    ``results`` holds the recovered texts: decodings some code or data refers to
+    by address whose length chance does not give over this file (``recovered_test``),
+    or that FLOSS also recovered in this run. A shorter one code refers to is under
+    ``candidates`` with ``chance_texts``, how many such texts random bytes would
+    give: a reading to check, not a text of the sample. Each result comes with
+    the blob's offset from the image base, the scheme and its parameters, the
+    text, and the places that refer to it with the function around each when
+    the file's function table says (``floss`` gives FLOSS's routine and call
+    site when it decoded the same text). Where a place loads the address of the
+    encoded bytes as an argument and the next transfer of control in its
+    function is a call,
     ``passed_to`` names that call's target (an import, a function address, or
     the slot a pointer is read from) and the argument position, and
     ``output_passed_to`` the next call in the function that receives the frame
