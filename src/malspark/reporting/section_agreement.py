@@ -2683,9 +2683,10 @@ _CALL_MARKS = re.compile(r"(?<=[A-Za-z0-9_])\(\s*\)")
 class NameReading:
     """A name a negated sentence writes (or, pointing back, the sentence before it writes),
     which holds the sentence to what the ledger holds of it: ``kind`` is "api", "export",
-    "text", "data" or "string", ``key`` the name as the ledger holds it (an API's lowered
-    name, an export's address in hex, a text lowered, a routine and its data addresses, a
-    strings row's offset and file), ``shown`` as the sentence writes it."""
+    "text", "data" or "string", ``key`` the name as the ledger holds it (an API's key,
+    ``RunNames.api_key``, an export's address in hex, a text lowered, a routine and its
+    data addresses, a strings row's offset and file), ``shown`` as the sentence writes
+    it."""
 
     sentence: str
     kind: str
@@ -2711,37 +2712,44 @@ def _named_here(text: str, start: int, end: int) -> bool:
 
 def _held_names(text: str, names: Any, exports_denied: bool = False) -> list[tuple[str, str, str]]:
     """``(kind, key, shown)`` of each name the run holds that ``text`` writes, once each:
-    an API or an export by its name as the ledger writes it, one spelled like a word of
-    prose ("connect", "Sleep", "run") only as code or beside a word saying it is a
-    function (``function_map._named_as_a_function``); every export where
+    an API in any spelling an answer may hold it in (``RunNames.api_key``) or an export
+    by its name as the ledger writes it, one spelled like a word of prose ("connect",
+    "Sleep", "run") only as code or beside a word saying it is a function
+    (``function_map._named_as_a_function``); every export where
     ``exports_denied`` (a negated clause denies something of what it writes with the word
     the export table is held under) and the text names none ("Which export the loader
     calls is not established"); a decoded text by its quoted words. Each occurrence is
     read where it stands, so the text is walked once."""
     from malspark.agents.function_map import _WORD_NAME
-    from malspark.reporting.ledger_entities import NAME_FLOOR
+    from malspark.analysis.function_index_reads import WRITTEN_NAME, plain_name
 
-    out: dict[tuple[str, str], str] = {}
+    # Each name's key and words, by its kind and the spelling the text writes it in.
+    out: dict[tuple[str, str], tuple[str, str]] = {}
     done: set[str] = set()
-    for match in _NAME_TOKEN.finditer(text):
-        token = match.group(0)
+    for match in WRITTEN_NAME.finditer(text):
+        written = match.group(0)
+        # The word alone; an import by ordinal is no word without its library.
+        token = written if "!" in written else match.group(1)
         if token in done:
             # Each word is read until it is found: a name written many times is one name.
             continue
-        api = names.apis.get(token.lower()) if len(token) >= NAME_FLOOR else None
+        key = names.api_key(written)
+        api = names.apis.get(key)
         export = names.exports.get(token)
         prose = bool(_WORD_NAME.fullmatch(token))
         cued: bool | None = None
         if api is not None and ("api", token.lower()) not in out:
-            if prose or token != api.name:
-                cued = _named_here(text, match.start(), match.end())
+            own = api.name.rpartition("!")[2]
+            if prose or plain_name(written, names.libraries).rpartition("!")[2] != own:
+                cued = _named_here(text, match.start(), match.end(1))
             if cued is not False and (cued or not prose):
-                out[("api", token.lower())] = api.name
+                same = token.lower() == api.name.lower()
+                out[("api", token.lower())] = (key, api.name if same else token)
         if export is not None and ("export", hex(export.address)) not in out:
             if prose and cued is None:
-                cued = _named_here(text, match.start(), match.end())
+                cued = _named_here(text, match.start(), match.end(1))
             if not prose or cued:
-                out[("export", hex(export.address))] = token
+                out[("export", hex(export.address))] = (hex(export.address), token)
         if (api is None or ("api", token.lower()) in out) and (
             export is None or ("export", hex(export.address)) in out
         ):
@@ -2750,12 +2758,12 @@ def _held_names(text: str, names: Any, exports_denied: bool = False) -> list[tup
         # The word must be what a clause denies something of: "the export tables of the
         # DLLs" a hash set was not reproduced against is no export of the sample's.
         for address, export in names.by_address.items():
-            out.setdefault(("export", hex(address)), ", ".join(export.names))
+            out.setdefault(("export", hex(address)), (hex(address), ", ".join(export.names)))
     for match in _QUOTED.finditer(text):
         quoted = match.group(1).strip()
         if quoted.lower() in names.texts:
-            out.setdefault(("text", quoted.lower()), quoted)
-    return [(kind, key, shown) for (kind, key), shown in out.items()]
+            out.setdefault(("text", quoted.lower()), (quoted.lower(), quoted))
+    return [(kind, key, shown) for (kind, _spelled), (key, shown) in out.items()]
 
 
 @lru_cache(maxsize=256)
@@ -3049,15 +3057,23 @@ def _no_index_read(names: Any, ids: bool) -> str:
 
 def _how_index_read(names: Any) -> str:
     """How an index of another form than the pack's rows was read, and what is not kept of
-    the others; ``""`` where the pack's own rows are read whole. The entries are named only
-    where they are not the ones the sentence names as the index already."""
+    the others; ``""`` where the pack's own rows are read whole and every other answer was
+    read to its last line. The entries are named only where they are not the ones the
+    sentence names as the index already; an index whole for its own answers alone is said
+    to be theirs."""
+    from malspark.analysis.function_index_reads import ANSWERS_INDEX
+
     reads = names.index_reads
     entries = ", ".join(dict.fromkeys(read.entry for read in reads.used()))
     said = reads.said(ids=entries != names.index_entry)
-    if not said:
-        return ""
     missing = reads.missing()
-    return f"; it was {said}" + (f"; no routine was read from {missing}" if missing else "")
+    unread = f"; no routine was read from {missing}" if missing else ""
+    if reads.odd:
+        unread += f"; a routine's line could not be read in {reads.odd_lines()}"
+    if not said:
+        return unread
+    whose = ANSWERS_INDEX if reads.complete() and not names.index_whole else "it"
+    return f"; {whose} was {said}{unread}"
 
 
 def _index_entries(names: Any) -> str:
@@ -3097,6 +3113,43 @@ def _no_call_listed(name: str, names: Any, said: Sequence[str]) -> tuple[str, st
         f"{part}{_how_index_read(names)}{also}",
         f"the function index lists no call to {_sample_text(name)}{part}",
     )
+
+
+# A clause :func:`_no_call_listed` prints of one name: what it says before and after the name.
+_ONE_NAME = re.compile(
+    r"(?P<head>(?:no function index was read|no routine of a function index was read \(.*\)), "
+    r"so none lists whether a routine calls |the function index lists no call to )"
+    r"(?P<name>.+?)(?P<tail> among the routines (?:it lists|read from it))?",
+    re.DOTALL,
+)
+
+
+def _joined_clauses(clauses: Iterable[str]) -> str:
+    """The clauses in order, those that say the same of several names as one naming each."""
+    said: dict[tuple[str, str], list[str]] = {}
+    for clause in dict.fromkeys(clauses):
+        one = _ONE_NAME.fullmatch(clause)
+        if one is None:
+            said[(clause, "")] = []
+        else:
+            said.setdefault((one["head"], one["tail"] or ""), []).append(one["name"])
+    return "; ".join(
+        head + " or ".join(filter(None, (", ".join(names[:-1]), *names[-1:]))) + tail
+        for (head, tail), names in said.items()
+    )
+
+
+def _carries_clause(text: str, clause: str) -> bool:
+    """Whether ``text`` says ``clause`` already, alone or among the names of a joined one."""
+    text, clause = text.lower(), clause.lower()
+    one = _ONE_NAME.fullmatch(clause)
+    if one is None:
+        return clause in text
+    head, name, tail = (re.escape(one[part] or "") for part in ("head", "name", "tail"))
+    # The name whole: one that begins another name is not said by it.
+    before, after = r"(?:[^;\[]*(?:, | or ))?", r"(?:(?:, | or )[^;\[]*)?"
+    named = rf"{head}{before}{name}(?!\w){after}{tail}"
+    return re.search(named, text) is not None
 
 
 def _api_fact(
@@ -3142,7 +3195,7 @@ def _api_fact(
             if len(listings) >= _CALL_LISTINGS or routine not in listed:
                 continue
             code = _routine_code(entries, routine, listed[routine], bases)
-            words = [held.name]
+            words = names.written(key)
             if slot is not None:
                 words.extend(f"{s:x}" for s in address_spellings(slot, bases) if s >= 0x1000)
             lines = _call_lines(code, words, names.slots, bases) if code.strip() else ""
@@ -3524,6 +3577,8 @@ def _name_passages(
     # The sentences each fact speaks to, by its id, in the order they are read: set on
     # the facts once every sentence is read, so each costs one look.
     speaks: dict[str, dict[str, None]] = {}
+    # The spellings the sentences write each fact's API in.
+    spelled: dict[str, dict[str, None]] = {}
     readings: list[NameReading] = []
     used = 0
     left = 0
@@ -3593,6 +3648,8 @@ def _name_passages(
                 fid = _fact(reading.kind, reading.key, sentence)
                 if fid is not None:
                     named.setdefault(sentence, []).append(fid)
+                    if reading.kind == "api":
+                        spelled.setdefault(fid, {})[reading.shown] = None
             # The strings rows at the addresses it names: shown for any sentence, held on a
             # negated one only, as a denial of a name is (T-749).
             strings = [NameReading(sentence, *name) for name in _strings_named(sentence, names)]
@@ -3615,6 +3672,7 @@ def _name_passages(
         _fact(kind, key, sentence)
     for fact in out:
         fact.speaks_to = tuple(speaks[fact.id])
+        fact.names = tuple(dict.fromkeys([*fact.names, *spelled.get(fact.id, ())]))
     if left:
         out.append(
             Passage(
@@ -6498,15 +6556,20 @@ def _best_quote(sentence: str, sources: Sequence[Passage], generic: frozenset[st
     return best[1] if best else ""
 
 
-def _unbacked_items(sentence: str, quote: str) -> list[frozenset[str]]:
+def _unbacked_items(sentence: str, quote: str, least: int = 1) -> list[frozenset[str]]:
     """The own words of each item of a coordinated list the sentence denies something of
     that the quote names none of ("the C2 reply format" of "Whether the gates pass, and
-    the C2 reply format, were not established" on a quote about the gates)."""
+    the C2 reply format, were not established" on a quote about the gates), or fewer than
+    ``least`` of (all, where the item has fewer)."""
     items = denied_items(sentence)
     if len(items) < _QUOTE_SHARED:
         return []
     said = said_of(quote)
-    return [words - PREPOSITIONS for words, group in items if group and not said.count(group)]
+    return [
+        words - PREPOSITIONS
+        for words, group in items
+        if group and said.count(group) < min(least, len(group))
+    ]
 
 
 def _could_contradict(item: frozenset[str], by_id: dict[str, Passage]) -> bool:
@@ -6561,12 +6624,16 @@ def absence_keep_reason(
 def keep_record_reason(sentence: str, quote: str, generic: frozenset[str] = frozenset()) -> str:
     """Why a closing keep on a quote that passed the checks is still recorded, or ``""``:
     it rests on fewer than two of the words the sentence denies something of, or leaves
-    out an item of a coordinated list (named)."""
+    out an item of a coordinated list (named), or shares one word alone with it: one shared
+    word ("host") does not say the quote speaks of that item."""
     if quote_overlap(sentence, quote, generic) < _QUOTE_SHARED:
         return "resting on fewer than two of the words the sentence denies something of"
     left = _unbacked_items(sentence, quote)
     if left:
         return "leaving out " + "; ".join(" ".join(sorted(item)) for item in left)
+    thin = _unbacked_items(sentence, quote, _QUOTE_SHARED)
+    if thin:
+        return "sharing one word alone with " + "; ".join(" ".join(sorted(i)) for i in thin)
     return ""
 
 
@@ -7032,7 +7099,7 @@ def _grounds(fact: Passage, reading: _Reading) -> bool:
     paragraphs on). A fact of a name the run holds grounds only the sentences it is
     shown for (:func:`_not_shown_for`).
     """
-    if not fact.qualifier or fact.qualifier.lower() in reading.lowered:
+    if not fact.qualifier or _carries_clause(reading.lowered, fact.qualifier):
         return False
     if _not_shown_for(fact, reading.sentence):
         return False
@@ -7285,7 +7352,7 @@ def _qualified(sentence: str, facts: Sequence[Passage]) -> str:
     if core and core[-1] in ".!?":
         end = core[-1]
         base = core[:-1].rstrip() + closers
-    clauses = "; ".join(dict.fromkeys(fact.qualifier for fact in facts))
+    clauses = _joined_clauses(fact.qualifier for fact in facts)
     cites = "".join(f"[{c}]" for c in sorted(set().union(*(fact.cites for fact in facts))))
     return f"{base}; {clauses} {cites}{end}"
 
@@ -9306,7 +9373,7 @@ def _corrected(sentence: str, facts: Sequence[Passage]) -> str:
     for fact in facts:
         found = _LISTS_WHAT.search(fact.qualifier)
         said.append(f"the ledger lists {found.group(1)}" if found else fact.qualifier)
-    clauses = "; ".join(dict.fromkeys(said))
+    clauses = _joined_clauses(said)
     cites = "".join(f"[{c}]" for c in sorted(set().union(*(fact.cites for fact in facts))))
     return f"{base}; {clauses} {cites}{end}"
 
@@ -9350,7 +9417,7 @@ def _qualify_unread_left(
                 continue
             if any(span[0] < end and start < span[1] for start, end, _ in taken):
                 continue
-            facts = [f for f in facts if f.qualifier.lower() not in span[2].lower()]
+            facts = [f for f in facts if not _carries_clause(span[2], f.qualifier)]
             if not facts:
                 continue
             rewrite = _corrected(span[2], facts)

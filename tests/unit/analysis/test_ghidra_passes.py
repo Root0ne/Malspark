@@ -103,6 +103,19 @@ class TestWhatIsStated:
         )
         assert read["stated"] == [] and read["not_stated"] == 2
 
+    def test_the_two_byte_int3_is_held_to_the_same_rule(self) -> None:
+        # Alone, right after a call through a register, and in a run.
+        image = _image(
+            {0x10: b"\x90\xcd\x03\x90", 0x20: b"\xff\xd0\xcd\x03", 0x30: b"\xcd\x03\xcc"}
+        )
+        rows = [
+            _instruction("INT 3", "INT 0x3", at) for at in ("140001011", "140001022", "140001030")
+        ]
+        read = read_findings(rows, image=image)
+        assert [(f["what"], f["offset"]) for f in read["stated"]] == [("INT 0x3", "0x1011")]
+        assert read["not_stated"] == 2
+        assert read_findings(rows[:1])["stated"] == [], "no bytes to read"
+
     def test_an_int3_with_no_bytes_to_read_is_not_stated(self) -> None:
         read = read_findings([_instruction("INT 3", "INT3")])
         assert read["stated"] == [] and read["not_stated"] == 1

@@ -196,7 +196,7 @@ anti-disassembly, anti-forensic, anti-AV, anti-emulation or debugger-evasion
 rule with none (a stack string is not an `SIDT`); an anti-analysis rule whose
 namespace states no kind agrees with every row in its function. A TEB/PEB read with no such rule is counted: the 32-bit
 UCRT's exit path reads the PEB's `NtGlobalFlag` itself, and capa leaves the
-library functions it recognises out. An `INT3` counts only alone, not as the byte before a
+library functions it recognises out. An `INT3` (`CC`, or `CD 03` in two bytes) counts only alone, not as the byte before a
 function and not right after a call, jump or return (compilers put one after a
 call that never returns and pad with one where nothing falls through); a
 `CPUID` counts only where the code sets the hypervisor leaf in `eax`, or sets
@@ -375,16 +375,25 @@ is whole only when as many distinct routines were read as the answer states it
 lists, so `total` must be the index's own number of routines holding artefacts,
 never the number a page or a filter returned. An answer proves nothing whole
 when it says itself that it is a page or a cut (`truncated`, `next_offset`, a
-page number, a `total_matched`, `returned` or `total_count` that differs from
-`total`), when it holds a routine's line the platform cannot read, or when it
+page number, a `total_matched` or `returned` that differs from `total`), when it
+states a `total_count` other than `total` (which may count the program's
+functions, so it does not say the index lists others), when it holds a routine's line the platform cannot read, or when it
 was asked for with a filter or a start the platform knows by name (`query`,
 `filter`, `pattern`, `offset`) or a limit it reached. Where an answer or the
-pack's entry states more routines than were read, a name is denied only among
-the routines read. Where two answers list different routines, or different calls
-in one routine, both are read and each call is cited to the answer that lists
-it; this holds beside the pack's own whole rows too, so a call one answer lists
-is never said to be listed nowhere. The writer's line is left out where its
-bound has no room for it beside the pack.
+pack's entry states more routines than were read, or an answer holds a line the
+platform cannot read, a name is denied only among the routines read, and an index
+whole for its own answers alone is said to be theirs. An answer no routine can be
+read from is named beside the ones that were read, and so is one with a line that
+could not be. An import is one name in every spelling: with its library or without,
+by ordinal (`#115`, `Ordinal_115`), and with an import slot's or a calling
+convention's marks (`__imp_Name`, `_Name@8`), in an answer and in a report's
+sentence alike. An ordinal keeps its library (`LIB.dll!Ordinal_115`): the number
+written alone is the one import that has it, and where two libraries of the file do,
+or an export does, nothing is said of it. Where two answers list different routines,
+or different calls in one routine, both are read and each call is cited to the
+answer that lists it; this holds beside the pack's own whole rows too, so a call one
+answer lists is never said to be listed nowhere. The writer's line is left out where
+its bound has no room for it beside the pack.
 "No function index was read" is said only where no answer is there; an entry
 that lists no routine is named with why (dropped, failed, not shown, no code
 read). A text line counts a routine's strings without writing them, so its
@@ -862,14 +871,20 @@ The `measurement` baseline has no triage stage at all.
 
 **Every model reads it.** `triage_pack.render_pack` turns the entries into one
 line each — `[ev_0001] identity: pe windows, 4,486,656 bytes, …`,
-`[ev_0003] signature: none`, `[ev_0007] yara: 2 hits of 30 rules (…)`,
+`[ev_0003] signature: none`, `[ev_0007] yara: 2 hits of 30 rules (name "what the rule says", …)`,
 `[ev_0008] capa: 6 capabilities over 212 functions (parse PE header [T1129] @ 0x1a20 0x2b40, …); …; in brackets the ATT&CK ids that rule asserts`,
 `[ev_0014] resolved hashes: 2 values the file holds name Windows functions or modules (…); all 2 shown: 0x09ce0d4a = kernel32.dll/kernelbase.dll!VirtualAlloc [crc32_ascii] @ 0x1041 (in 0x1000); …`,
 `[ev_0015] decoded blobs: 1 texts decoded from the data sections by the platform's static schemes, nothing run (…); all 1 shown: "open the settings file"@0x3080 [xor8 key 0x9c] referred to at 0x1123 (in 0x1100)`,
 `[ev_0017] reputation: VirusTotal: 31 of 75 engines flag it as malicious, labels Filisto` — cut at
 `reporting.upstream_findings_max_chars` (derived from the served window at
 its default of 0, like a tool answer's cap) with a last line saying how many
-entries were left out and that their full output is a tool call away. The
+entries were left out and that their full output is a tool call away. A line
+says how far its check went: a code signature is "not verified" unless the answer
+says it was, and a YARA hit carries its rule's description, cut with `…` past 160
+characters. A catalogue behaviour carries the share of benign files whose imports
+hold it, however this file came by the names, and a technique the share its rarest
+matched rule fires on. Where the sandbox's rows name their task, the processes and
+the TCP and UDP flows are counted for each task. The
 decoded strings are one line: the counts, then each string quoted as
 `"string"@offset` (a decoded string's call site, a stack or tight string's
 routine, relative to the image base) grouped by the routine that produced it,

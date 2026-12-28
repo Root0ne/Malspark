@@ -60,7 +60,12 @@ from malspark.reporting.section_agreement import (
     REWRITE_DROPS_CITATION_CODE,
     REWRITE_UNGROUNDED_CODE,
     UNKNOWN_SOURCE_CODE,
+    Passage,
+    _carries_clause,
+    _corrected,
     _failure_redone_check,
+    _joined_clauses,
+    _qualified,
     _redo_choices,
     _stale_calls,
     _uncited,
@@ -1832,3 +1837,49 @@ def test_no_absence_is_stated_where_no_function_index_was_read() -> None:
     assert "lists no call" not in fact.text
     assert "ev_0104 list it imported" in fact.text
     assert fact.cites == frozenset({"ev_0104"})
+
+
+@pytest.mark.parametrize(
+    ("head", "tail"),
+    [
+        ("no function index was read, so none lists whether a routine calls ", ""),
+        (
+            "no routine of a function index was read (its answer was dropped), so none lists "
+            "whether a routine calls ",
+            "",
+        ),
+        ("the function index lists no call to ", ""),
+        ("the function index lists no call to ", " among the routines it lists"),
+        ("the function index lists no call to ", " among the routines read from it"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("names", "listed"),
+    [
+        (("OpenA",), "OpenA"),
+        (("OpenA", "OpenB"), "OpenA or OpenB"),
+        (("OpenA", "OpenB", "OpenC", "OpenD"), "OpenA, OpenB, OpenC or OpenD"),
+    ],
+)
+def test_names_with_one_answer_are_said_in_one_clause(
+    head: str, tail: str, names: tuple[str, ...], listed: str
+) -> None:
+    clauses = [f"{head}{name}{tail}" for name in names]
+    facts = [
+        Passage(f"ledger.{n}", "a name", "text", FACT, frozenset({f"ev_000{n}"}), qualifier=clause)
+        for n, clause in enumerate(clauses, 1)
+    ]
+    cites = "".join(f"[ev_000{n}]" for n in range(1, len(names) + 1))
+    said = f"Neither is called; {head}{listed}{tail} {cites}."
+    assert _qualified("Neither is called.", facts) == said
+    assert _corrected("Neither is called.", facts) == said
+    # Each clause is read as said already, and a name the sentence does not list is not.
+    assert all(_carries_clause(said, clause) for clause in clauses)
+    assert not _carries_clause(said, f"{head}Open{tail}")
+
+
+def test_clauses_that_say_other_things_stay_apart_and_in_order() -> None:
+    unread = "no function index was read, so none lists whether a routine calls "
+    other = "the ledger holds it at 0x10"
+    clauses = [f"{unread}OpenA", other, f"{unread}OpenB", other]
+    assert _joined_clauses(clauses) == f"{unread}OpenA or OpenB; {other}"

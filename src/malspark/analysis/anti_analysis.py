@@ -354,19 +354,23 @@ def _ends_a_transfer(data: bytes, at: int) -> bool:
 
 
 def int3_is_a_trap(code: Code, offset: str) -> bool:
-    """A one-byte ``INT3`` not in a run, not before a function, not right after a transfer.
+    """An ``INT3`` not in a run, not before a function, not right after a transfer.
 
-    Compilers put one ``int 3`` after a call that never returns, and pad with
-    one after a function's last return or jump, where nothing falls through.
+    Either form counts: the one byte ``CC`` and the two bytes ``CD 03``. Compilers
+    put one ``int 3`` after a call that never returns, and pad with one after a
+    function's last return or jump, where nothing falls through.
     """
     at = code.at(offset)
-    if at is None or code.byte(at) != 0xCC:
+    if at is None:
         return False
-    if code.byte(at - 1) == 0xCC or code.byte(at + 1) == 0xCC:
+    length = 2 if (code.byte(at), code.byte(at + 1)) == (0xCD, 0x03) else 1
+    if length == 1 and code.byte(at) != 0xCC:
+        return False
+    if code.byte(at - 1) == 0xCC or code.byte(at + length) == 0xCC:
         return False
     if _ends_a_transfer(code.image.data, at):
         return False
-    return int(offset, 16) + 1 not in code.starts
+    return int(offset, 16) + length not in code.starts
 
 
 # What a GS row says when the file's function table holds its address and no
@@ -658,8 +662,10 @@ def read_findings(
         what = ""
         if category == INSTRUCTION_CATEGORY:
             if _is_the_listed_instruction(technique, instruction):
-                mnemonic = instruction.upper().split(None, 1)[0]
-                if mnemonic == "INT3":
+                mnemonic, *operand = instruction.upper().split(None, 1)
+                if mnemonic == "INT3" or (
+                    mnemonic == "INT" and operand and operand_value(operand[0].strip()) == 3
+                ):
                     what = instruction if int3_is_a_trap(code, where) else ""
                 elif mnemonic == "CPUID":
                     what = cpuid_leaf_said(code, where)

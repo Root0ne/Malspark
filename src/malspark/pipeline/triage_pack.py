@@ -117,6 +117,7 @@ import inspect
 import json
 import re
 import time
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
@@ -213,6 +214,7 @@ from malspark.schemas.sandbox_document import place as report_place
 from malspark.schemas.sandbox_report import (
     LINEAGE_LAUNCHER,
     MEMORY_REGIONS_KEY,
+    PROCESS_TASK_KEY,
     SAMPLE_TREE_KEY,
     dropped_split,
     dropped_words,
@@ -4028,7 +4030,11 @@ def _index_block(entry: LedgerEntry, room: int | None) -> str | None:
         return line if room is None or len(line) <= room else None
     data = entry.structured
     rows = list(artefact_index.rows_of(data))
-    head = f"[{entry.id}] {_label_of(entry)}: {artefact_index.head_text(data, len(rows))}"
+    said = artefact_index.head_text(data, len(rows))
+    if not isinstance(data.get("rows"), list) and not data.get(artefact_index.NOT_READ):
+        # What was not read counts no routine.
+        said = "no: it holds no readable rows"
+    head = f"[{entry.id}] {_label_of(entry)}: {said}"
     if room is not None and len(head) > room:
         return None
     labels = _rule_labels()
@@ -4764,6 +4770,14 @@ def _hashes(data: dict[str, Any]) -> str:
 _SIGNING_SCHEMES = ("authenticode", "apk", "macho")
 
 
+def _verified_words(block: Mapping[str, Any]) -> str:
+    """What the answer says of a signature it found: checked, or only that one is there."""
+    valid = block.get("valid")
+    if isinstance(valid, bool):
+        return "valid" if valid else "not valid"
+    return "not verified"
+
+
 def _signature(data: dict[str, Any]) -> str:
     if data.get("applicable") is False:
         return "no code-signing scheme for this format"
@@ -4771,13 +4785,15 @@ def _signature(data: dict[str, Any]) -> str:
     auth = data.get("authenticode") or {}
     if isinstance(auth, dict) and auth.get("present"):
         who = ", ".join(f"{k} {_sample(auth[k])}" for k in ("subject", "issuer") if auth.get(k))
-        present.append(f"authenticode present{f' ({who})' if who else ''}")
+        held = f"authenticode present, {_verified_words(auth)}"
+        present.append(f"{held}{f' ({who})' if who else ''}")
     apk = data.get("apk") or {}
     if isinstance(apk, dict) and apk.get("present"):
-        present.append(f"apk {', '.join(str(s) for s in apk.get('schemes') or []) or 'present'}")
+        schemes = ", ".join(str(s) for s in apk.get("schemes") or []) or "present"
+        present.append(f"apk {schemes}, {_verified_words(apk)}")
     macho = data.get("macho") or {}
     if isinstance(macho, dict) and macho.get("present"):
-        present.append("mach-o code signature present")
+        present.append(f"mach-o code signature present, {_verified_words(macho)}")
     if not present and _carries_signature(data) is None:
         # A file the tool could not read for one is not an unsigned one.
         blocks = (block for block in (auth, apk, macho) if isinstance(block, dict))
@@ -4829,7 +4845,11 @@ def _pe(data: dict[str, Any]) -> str:
     packers = [
         p.get("name", p) if isinstance(p, dict) else p for p in data.get("packer_signatures") or []
     ]
-    parts.append(f"packer signatures {_names(packers) or 'none'}")
+    if packers:
+        parts.append(f"packer signatures {_names(packers)}")
+    elif data.get("packer_signatures") is not None:
+        # A list of known packers that names none is no word on whether one was used.
+        parts.append("packer signatures none matched (no proof that none is used)")
     overlay = data.get("overlay") or {}
     if isinstance(overlay, dict) and overlay.get("present"):
         parts.append(f"overlay {_n(overlay.get('size'))} bytes")
@@ -5039,9 +5059,24 @@ def _file_names_said(data: dict[str, Any]) -> str:
     return text
 
 
+# How much of what a rule says of itself its line keeps: every shipped rule's text whole.
+_RULE_SAID_CHARS = 160
+
+
+def _rule_described(match: dict[str, Any]) -> str:
+    """A matched rule's name with what the rule says of itself, which may say how little it is."""
+    name = str(match.get("rule") or match.get("name") or "")
+    meta = match.get("meta")
+    said = meta.get("description") if isinstance(meta, dict) else None
+    if not name.strip() or not str(said or "").strip():
+        return name
+    width = min(_RULE_SAID_CHARS, _detail().text_head or _RULE_SAID_CHARS)
+    return f'{name} "{_sample_text(said, width)}"'
+
+
 def _yara(data: dict[str, Any]) -> str:
     matches = [m for m in (data.get("matches") or []) if isinstance(m, dict)]
-    names = [str(m.get("rule") or m.get("name") or "") for m in matches]
+    names = [_rule_described(m) for m in matches]
     text = f"{len(matches)} hits of {data.get('rule_count', '?')} rules"
     if names:
         text = f"{text} ({_names(names)})"
@@ -5197,16 +5232,34 @@ def _sigma(data: dict[str, Any]) -> str:
     return text
 
 
+def _benign_share(rate: Any) -> tuple[float, str] | None:
+    """The measured share of benign files an association holds on, and as a line writes it:
+    one that rounds to nothing though a file shows it is not written as none."""
+    share = rate.get("seen_on_benign_percent") if isinstance(rate, dict) else None
+    if isinstance(share, bool) or not isinstance(share, int | float):
+        return None
+    return share, "<0.1%" if not share and rate.get("seen_on_benign_files") else f"{share}%"
+
+
+def _with_shares(shares: dict[str, tuple[float, str] | None], what: str) -> str:
+    """The names, each with its share where one was measured, behind what the shares are of."""
+    head = f" (with the share of benign files {what})" if any(shares.values()) else ""
+    named = [f"{name} {share[1]}" if share else name for name, share in shares.items()]
+    return f"{head} {_names(named)}"
+
+
 def _api_capability(data: dict[str, Any]) -> str:
     rows = [r for r in (data.get("capabilities") or []) if isinstance(r, dict)]
     catalogued = [r for r in rows if r.get("category")]
     behaviours = sorted({str(r.get("category")) for r in catalogued})
-    techniques: list[str] = []
+    # Each with the share of the rarest rule the names matched for it.
+    techniques: dict[str, tuple[float, str] | None] = {}
     for row in rows:
         for cited in row.get("techniques") or []:
             tid = str(cited.get("technique_id") or "") if isinstance(cited, dict) else ""
-            if tid and tid not in techniques:
-                techniques.append(tid)
+            if tid:
+                shares = [techniques.get(tid), _benign_share(cited.get("measured"))]
+                techniques[tid] = min(filter(None, shares), default=None)
     # An association from a reference table, not an observation: BitBlt and
     # CreateCompatibleDC are listed under screen capture on any GUI program.
     text = (
@@ -5216,9 +5269,14 @@ def _api_capability(data: dict[str, Any]) -> str:
     if data.get("resolved_at_runtime_from_hashes") and all(r.get("obtained") for r in rows):
         text += f" (names {RESOLVED_AT_RUNTIME}, not imports)"
     if behaviours:
-        text += f", behaviours {_names(behaviours)}"
+        rates = data.get("behaviour_rates")
+        rates = rates if isinstance(rates, dict) else {}
+        # The shares are of files that import the names, however this file came by them.
+        held = {name: _benign_share(rates.get(name)) for name in behaviours}
+        text += f", behaviours{_with_shares(held, 'whose imports hold it')}"
     if techniques:
-        text += f", associated techniques {_names(techniques)}"
+        said = _with_shares(techniques, "its rarest matched rule fires on")
+        text += f", associated techniques{said}"
     return text
 
 
@@ -5369,6 +5427,33 @@ def _image_commands(image: str, rows: list[dict[str, Any]], entry: str) -> tuple
     if shown:
         text += f": {', '.join(_command_line(line) for line in shown)}"
     return text, whole
+
+
+def _by_task(
+    render: Callable[[dict[str, Any]], str], what: str, *lists: str
+) -> Callable[[dict[str, Any]], str]:
+    """``render``'s line, and how many rows of ``lists`` each task of the sandbox holds.
+
+    One detonation can run the file in several guests, and a count over all of them
+    is no guest's, nor is one of a single guest's rows every guest's. Said only where
+    the view holds every row and one names its task; rows that name none are counted
+    as such.
+    """
+
+    def line(data: dict[str, Any]) -> str:
+        rows = [r for key in lists for r in data.get(key) or [] if isinstance(r, dict)]
+        tasks = Counter(str(r.get("task") or r.get(PROCESS_TASK_KEY) or "") for r in rows)
+        unnamed = tasks.pop("", 0)
+        # A list answered in part states its whole count beside it, or the next page.
+        paged = data.get("next_offset") is not None or any(f"{key}_total" in data for key in lists)
+        if not tasks or paged:
+            return render(data)
+        said = [f"{_sample(task)} {_n(count)}" for task, count in tasks.items()]
+        if unnamed:
+            said.append(f"no task named {_n(unnamed)}")
+        return f"{render(data)}; {what} by task: {', '.join(said)}"
+
+    return line
 
 
 def _sandbox_processes(data: dict[str, Any]) -> str:
@@ -7536,8 +7621,13 @@ _RENDERERS: dict[str, Callable[[dict[str, Any]], str]] = {
     "event_rules": _sigma,
     "api_catalogue": _api_capability,
     "command_match": _lolbin,
-    "sandbox_processes": _where_given(_sandbox_processes, "processes"),
-    "sandbox_network": _where_given(_sandbox_network, *sandbox_tools.NETWORK_VIEW_KINDS),
+    "sandbox_processes": _where_given(
+        _by_task(_sandbox_processes, "processes", "processes"), "processes"
+    ),
+    "sandbox_network": _where_given(
+        _by_task(_sandbox_network, "tcp and udp flows", "tcp", "udp"),
+        *sandbox_tools.NETWORK_VIEW_KINDS,
+    ),
     "sandbox_signatures": _where_given(_sandbox_signatures, "signatures"),
     "sandbox_dropped_files": _where_given(_sandbox_dropped, "dropped", "files"),
     "sandbox_channels": _where_given(_sandbox_channels, "channels"),

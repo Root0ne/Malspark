@@ -16,12 +16,12 @@ import pytest
 from tests.linear_cost import assert_scales, assert_scales_grown
 
 from malspark.agents.function_map import function_artefacts
-from malspark.analysis.function_index_reads import index_reads, table_row
+from malspark.analysis.function_index_reads import index_reads, plain_name, table_row
 from malspark.core.config import Settings
 from malspark.core.container import ServiceContainer
 from malspark.pipeline import nodes
 from malspark.pipeline.run_state import index_read_line, render_run_state
-from malspark.pipeline.triage_pack import INDEX_TOOL, pack_entries
+from malspark.pipeline.triage_pack import INDEX_TOOL, pack_entries, render_pack
 from malspark.reporting.ledger_entities import hold_data, run_names
 from malspark.reporting.section_agreement import _api_fact, _text_at_fact, _text_fact
 from malspark.schemas.evidence import LedgerEntry
@@ -325,8 +325,6 @@ class TestAnAnswerThatSaysItIsAPart:
             ({"offset": 40}, {}),
             ({"total_matched": 4000}, {}),
             ({"returned": 2}, {}),
-            ({"total_count": 4000}, {}),
-            ({"totalCount": 4000}, {}),
         ],
     )
     def test_its_count_proves_nothing_whole(
@@ -410,13 +408,34 @@ class TestAnAnswerThatSaysItIsAPart:
         more = _table(ROWS) | says | {"total": total}
         text, printed = _said([_entry(31, _table(ROWS)), _entry(32, more, "second")])
         assert "(ev_0031, ev_0032) lists no call to it among the routines read from it" in text
-        assert "it was read in part by reader, second, as a table (3 routines; it lists" in text
+        how = {
+            # Of the index's own rows; the other may count every function of the program.
+            "total_matched": "it was read in part by reader, second, as a table (3 routines; it "
+            "lists others too)",
+            "total_count": "it was read by reader, second, as a table (3 routines; it counts "
+            "4000, and whether it lists others is not known)",
+        }
+        assert how[next(iter(says))] in text
+        assert printed.endswith("among the routines read from it")
+
+    @pytest.mark.parametrize("key", ["total_count", "totalCount"])
+    def test_a_count_of_the_program_s_functions_does_not_say_it_lists_others(
+        self, key: str
+    ) -> None:
+        text, printed = _said([_entry(31, _table(ROWS) | {key: 4000})])
+        assert (
+            "it was read by reader, as a table (3 routines; it counts 4000, and whether it "
+            "lists others is not known)" in text
+        )
         assert printed.endswith("among the routines read from it")
 
     def test_routines_read_one_by_one_are_no_whole_of_more(self) -> None:
         entries = [_entry(31 + n, _one(row) | {"total_count": 4000}) for n, row in enumerate(ROWS)]
         text, printed = _said(entries)
-        assert "it was read in part by reader, one routine at a time (3 routines; it" in text
+        assert (
+            "it was read by reader, one routine at a time (3 routines; it counts 4000, and "
+            "whether" in text
+        )
         assert printed.endswith("among the routines read from it")
 
     def test_a_routine_a_table_lists_with_nothing_of_its_own_is_one_it_listed(self) -> None:
@@ -432,6 +451,15 @@ class TestAnAnswerThatSaysItIsAPart:
         assert printed == (
             "the function index lists no call to SecretApi among the routines read from it"
         )
+
+    def test_a_line_not_read_is_named_beside_a_whole_table(self) -> None:
+        data = _table(ROWS)
+        cut = row_line(_row(0x1000, calls=("SecretApi",)), "this answer").partition(");")[0]
+        data["table"] = f"{data['table']}\n{cut}"
+        text, printed = _said([_entry(31, _table(ROWS)), _entry(32, data, "second")], "SecretApi")
+        assert "(ev_0031, ev_0032) lists no call to it among the routines read from it" in text
+        assert "by reader, second, as a table (3 routines; whether it lists others" in text
+        assert printed.endswith("among the routines read from it")
 
     def test_more_routines_than_an_index_states_prove_its_count_wrong(self) -> None:
         entries = [_entry(31, _table(ROWS)), _entry(32, _one(SECRET))]
@@ -491,6 +519,23 @@ class TestThePackSOwnRows:
         assert '"OtherThing": the function index (ev_0024) lists no call to it; ev_0005' in text
         assert printed == "the function index lists no call to OtherThing"
 
+    def test_an_answer_in_another_form_is_named_beside_whole_rows(self) -> None:
+        other = _entry(31, {"functions": [{"calls": ["SecretApi"]}]})
+        text, printed = _said([self._pack(), other], "SecretApi")
+        assert "(ev_0024) lists no call to it; no routine was read from ev_0031: its" in text
+        assert printed == "the function index lists no call to SecretApi"
+
+    def test_a_line_not_read_beside_whole_rows_leaves_no_flat_denial(self) -> None:
+        data = _table(ROWS)
+        cut = row_line(_row(0x1000, calls=("SecretApi",)), "this answer").partition(");")[0]
+        data["table"] = f"{data['table']}\n{cut}"
+        text, printed = _said([self._pack(), _entry(31, data)], "SecretApi")
+        assert (
+            "(ev_0024) lists no call to it among the routines it lists; a routine's line could "
+            "not be read in ev_0031; ev_0005" in text
+        )
+        assert printed.endswith("among the routines it lists")
+
     @pytest.mark.parametrize(
         "more",
         [
@@ -532,7 +577,7 @@ class TestThePackSOwnRows:
         text, printed = _said([pack, _entry(31, _table(ROWS))])
         assert (
             "the function index (ev_0024, ev_0031) lists no call to it among the routines read "
-            "from it; it was read whole in ev_0031 by reader" in text
+            "from it; the index agents asked for was read whole in ev_0031 by reader" in text
         )
         assert printed.endswith("among the routines read from it")
 
@@ -612,6 +657,43 @@ class TestARowOfText:
         assert cells["strings_counted"] == 2 and cells["own"]
 
 
+class TestAnImportIsOneNameInEverySpelling:
+    @pytest.mark.parametrize(
+        ("called", "listed"),
+        [
+            ("NETLIB.dll!#115", "Ordinal_115"),
+            ("#115", "Ordinal_115"),
+            ("Ordinal_115", "#115"),
+            ("netlib.OpenVault", "OpenVault"),
+            ("NETLIB.dll.OpenVault", "OpenVault"),
+            ("_OpenVault@8", "OpenVault"),
+            ("@OpenVault@8", "OpenVault"),
+            ("__imp_OpenVault", "OpenVault"),
+            ("NETLIB.dll!__imp__OpenVault@8", "OpenVault"),
+        ],
+    )
+    def test_a_call_a_row_lists_is_never_denied_under_the_list_s_spelling(
+        self, called: str, listed: str
+    ) -> None:
+        rows = [_row(0x1000, calls=(called,))]
+        pack = _entry(24, _answered(1, rows=rows, other_callees={}), "pipeline", INDEX_TOOL)
+        imports = LedgerEntry(
+            id="ev_0005",
+            tool="header",
+            structured={"imports": [{"dll": "NETLIB.dll", "function": listed}]},
+        )
+        for index in (pack, _entry(31, _table(rows, 1))):
+            names = run_names([index, imports], (BASE,))
+            assert len(names.apis) == 1
+            fact = _api_fact(next(iter(names.apis)), names, {}, {})
+            assert fact is not None and "lists a call to" in fact.qualifier
+
+    def test_a_dot_is_part_of_a_name_whose_prefix_is_no_library_of_the_file(self) -> None:
+        assert plain_name("runtime.start", {"netlib"}) == "runtime.start"
+        assert plain_name("memcpy@LIBC_2.2") == "memcpy@LIBC_2.2"
+        assert plain_name("_open") == "_open"
+
+
 class TestTheOtherReaders:
     def _state(self, *read: LedgerEntry) -> dict[str, Any]:
         return {"evidence_ledger": [e.model_dump(mode="json") for e in [_dropped(), *read]]}
@@ -632,6 +714,28 @@ class TestTheOtherReaders:
         (line,) = [x for x in block.split("\n") if "function index" in x]
         assert "lists the 2 functions" in line
         assert "callees; the index was read whole in ev_0031 by reader, as a table" in line
+
+    def test_a_whole_answer_beside_an_index_that_states_more_is_whole_for_itself(self) -> None:
+        held = _answered(rows=ROWS[:2]) | {"total": 5}
+        pack = _entry(24, held, "pipeline", INDEX_TOOL, truncated=True)
+        read = _entry(31, _table(ROWS))
+        said = "the index agents asked for was read whole in ev_0031 by reader"
+        assert said in index_read_line([pack, read], [pack])
+        # Where the answer covers what the pack's entry states, it is the index.
+        pack = _entry(24, held | {"total": 3}, "pipeline", INDEX_TOOL, truncated=True)
+        assert ": the index was read whole in ev_0031" in index_read_line([pack, read], [pack])
+
+    @pytest.mark.parametrize("rows", [7, "a row", {"function": "0x401000"}, None])
+    def test_rows_that_are_no_list_are_no_routines(self, rows: Any) -> None:
+        pack, read = (
+            _entry(24, _answered(rows=rows), "pipeline", INDEX_TOOL),
+            _entry(31, _table(ROWS)),
+        )
+        assert index_reads([read]).covers(rows, None)
+        assert ": the index was read whole in ev_0031" in index_read_line([pack, read], [pack])
+        assert render_pack([pack], 0) == "[ev_0024] function index: no: it holds no readable rows"
+        assert not run_names([pack]).callees
+        assert run_names([pack, read]).api(CALLED) is not None
 
     def test_a_bound_with_no_room_for_the_line_leaves_it_out(
         self, monkeypatch: pytest.MonkeyPatch

@@ -2006,7 +2006,8 @@ def function_index(
 
 def rows_of(data: Mapping[str, Any]) -> Sequence[Mapping[str, Any]]:
     """The rows of an index answer, the readable ones only."""
-    return [row for row in data.get("rows") or [] if isinstance(row, Mapping)]
+    rows = data.get("rows")
+    return [row for row in rows if isinstance(row, Mapping)] if isinstance(rows, list) else []
 
 
 # -- the table, as the pack and the analysis server write it ----------------------
@@ -2255,7 +2256,7 @@ def relation_parts(row: Mapping[str, Any]) -> list[str]:
 # the key it says it under is the kind of answer it lacks.
 RULES_NOT_JOINED = (
     "no: this tool runs no rule matcher, which takes minutes; the triage pack's function_index "
-    "entry joins the rule matches the pack recorded"
+    "entry joins the rule matches the pack recorded, where the run state says its output was kept"
 )
 RULES_KIND = "capability_rules"
 

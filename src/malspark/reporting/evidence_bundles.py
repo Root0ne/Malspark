@@ -28,7 +28,8 @@ from malspark.analysis.launch_facts import given_names_facts
 from malspark.analysis.sandbox_sections import ItemIndex, split_qualifier
 from malspark.reporting import tool_kinds
 from malspark.reporting.dedupe import distinct_processes
-from malspark.reporting.models import MalwareReport, is_open_question_section
+from malspark.reporting.judge_decision import judge_decision
+from malspark.reporting.models import MalwareReport, NetworkIOCs, is_open_question_section
 from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY, flow_row_read, section_id
 from malspark.tools.strings import URL_MAY_END_EARLIER
 
@@ -800,6 +801,52 @@ PLATFORM_CITED_FACTS: frozenset[str] = frozenset(
         OTHER_QUESTIONS_FACT,
     }
 )
+# The network values whose row stands on an analyst's list alone (its source): those no
+# answered entry is known to hold and the judge kept none of, and those one of them names.
+LISTED_NETWORK_FACT = "network_values_only_an_analyst_listed"
+NAMED_NETWORK_FACT = "network_values_an_analyst_listed_and_an_entry_or_the_judge_names"
+# The section facts no parser read, by whose they are: the composer writes each group, and
+# what was read (:data:`READ_FACTS`), under its own heading, and a key in none of them under
+# the record's, which is true of any. The judge's are its own only where this report's
+# decision holds them (:func:`judge_stated`).
+_DECIDED_FACTS = frozenset({"verdict", "top_ttps", "ttps", "published_techniques"})
+_RATED_FACTS = frozenset(
+    {
+        "confidence",
+        "verdict_confidence",
+        "family_confidence",
+        "category",
+        "severity",
+        "business_impact",
+        "likely_targets",
+    }
+)
+JUDGED_FACTS: frozenset[str] = _DECIDED_FACTS | _RATED_FACTS | {"family"}
+LISTED_FACTS: frozenset[str] = frozenset(
+    {
+        "persistence_assessed",
+        "discovery_techniques",
+        "evasion_techniques",
+        LISTED_NETWORK_FACT,
+    }
+)
+RECORD_FACTS: frozenset[str] = frozenset(
+    {
+        "limitations_recorded",
+        "open_questions",
+        "no_sandbox_observation",
+        "degraded_run",
+        "verdict_not_assessed",
+        NAMED_NETWORK_FACT,
+        REDONE_CALLS_FACT,
+        MEASURED_LIST_FACT,
+        NOT_PRINTED_FACT,
+        LISTED_QUESTIONS_FACT,
+        OTHER_QUESTIONS_FACT,
+    }
+)
+# The bundle's key for the facts the judge stated in this report.
+JUDGE_FACTS = "judge_facts"
 # The fact mapping each of the sample's values to the entries holding it
 # (:func:`value_entries`): its values are the sample's, its ids the platform's.
 VALUE_HOLDERS_FACT = "entries_holding"
@@ -912,8 +959,9 @@ def bundle_for(
     :func:`shown_to_section`; and the output of a tool its source declares
     nothing for when a claim of the section cites its entry:
     :func:`cited_undeclared_output`), ``facts`` (deterministic report data for the
-    section), and ``binary`` (what the file demonstrably is — see
-    :func:`binary_facts`).
+    section), :data:`JUDGE_FACTS` (which of them the judge stated, where the
+    section has any that it may have), and ``binary`` (what the file
+    demonstrably is — see :func:`binary_facts`).
 
     ``binary`` is separate from ``facts`` on purpose. :func:`is_empty` keys off
     ``facts``, and it is what makes the Composer skip a section instead of
@@ -962,7 +1010,7 @@ def _bundle_for(
             "tool_outputs": [],
             "binary": base,
             "facts": {
-                "verdict": report.verdict,
+                "verdict": verdict_said(report),
                 "confidence": (
                     None
                     if report.overall_confidence is None
@@ -972,6 +1020,7 @@ def _bundle_for(
                 "severity": report.severity.rating if report.severity else None,
                 "top_ttps": [technique_line(m) for m in report.ttp_mappings],
             },
+            JUDGE_FACTS: judge_stated(report),
         }
     if section == "introduction":
         return {
@@ -989,8 +1038,9 @@ def _bundle_for(
                 "platform": report.identity.platform,
                 "language_or_compiler": report.identity.language_or_compiler,
                 "category": report.malware_category,
-                "family": report.attribution.family if report.attribution else None,
+                "family": family_said(report),
             },
+            JUDGE_FACTS: judge_stated(report),
         }
     if section == "execution_flow":
         dynamic = report.dynamic
@@ -1034,6 +1084,7 @@ def _bundle_for(
             },
         }
     if section == "mitigations":
+        net = report.network
         return {
             "claims": all_claims,
             "tool_outputs": [],
@@ -1042,10 +1093,10 @@ def _bundle_for(
                 "ttps": [technique_line(m) for m in report.ttp_mappings],
                 "persistence": [p.kind for p in report.persistence],
                 "persistence_assessed": _assessed_persistence(report),
-                "has_network": bool(
-                    report.network and (report.network.domains or report.network.ips)
-                ),
+                **_has_network(net),
+                **(_analyst_listed(report, net.domains, net.ips) if net else {}),
             },
+            JUDGE_FACTS: judge_stated(report),
         }
     if section in ("communications", "command_and_control"):
         net = report.network
@@ -1059,11 +1110,12 @@ def _bundle_for(
                 ),
                 "binary": base,
                 "facts": {
-                    "domains": [d.fqdn for d in (net.domains if net else [])],
-                    "ips": [_endpoint(i) for i in (net.ips if net else [])],
-                    "urls": [u.url for u in (net.urls if net else [])],
+                    "domains": _seen(net.domains if net else []),
+                    "ips": _seen(net.ips if net else []),
+                    "urls": _seen(net.urls if net else []),
                     "user_agents": (net.user_agents if net else []),
                     VALUE_HOLDERS_FACT: _network_holders(report),
+                    **(_analyst_listed(report, net.domains, net.ips, net.urls) if net else {}),
                 },
             },
             report,
@@ -1127,6 +1179,93 @@ def _with_functions(
 def _index_of(report: MalwareReport) -> dict[str, Any]:
     """The report's evidence index by entry id."""
     return {row.id: row for row in report.evidence_index}
+
+
+def judge_stated(report: MalwareReport) -> tuple[str, ...]:
+    """The keys of the section facts that are the judge's in this report.
+
+    Its ratings are its own wherever they stand; the verdict, the family and the techniques
+    only where the recorded decision holds them (``judge_decision``).
+    """
+    decision = judge_decision(report)
+    held = _RATED_FACTS | (_DECIDED_FACTS if decision.assessed else frozenset())
+    return tuple(sorted(held | {"family"} if decision.family else held))
+
+
+def verdict_said(report: MalwareReport) -> str:
+    """The verdict as a section is told it; one the judge's decision does not hold is said to
+    be none of its own in the words the report's head and its degradation reasons use."""
+    from malspark.pipeline.outcome import answer_fault_clause
+
+    if report.verdict_not_assessed:
+        return f"not assessed ({report.verdict_not_assessed})"
+    if judge_decision(report).assessed:
+        return report.verdict
+    faults = dict.fromkeys(answer_fault_clause(reason) for reason in report.degradation_reasons)
+    why = "; ".join(filter(None, faults)) or "the judge assessed none, or never answered at all"
+    return f"{report.verdict} (no confidence assessed: {why})"
+
+
+def family_said(report: MalwareReport) -> str | None:
+    """The family as a section is told it: one the judge's decision does not hold with who
+    named it, as the report's head says it (``renderers.markdown.family_qualifier``)."""
+    from malspark.reporting.renderers.markdown import family_qualifier
+
+    attr = report.attribution
+    if not attr.family or judge_decision(report).family:
+        return attr.family
+    whose = "named by the judge" if attr.family_source == "judge" else family_qualifier(attr)
+    return f"{attr.family} ({whose})" if whose else attr.family
+
+
+def _network_value(row: Any) -> str:
+    """A network row's own value: the url, the name, or the address with its port."""
+    return str(getattr(row, "url", "") or getattr(row, "fqdn", "") or "") or _endpoint(row)
+
+
+def _seen(rows: Iterable[Any]) -> list[str]:
+    """The values of the network rows a tool recorded, not one whose row an analyst's list made."""
+    return [_network_value(row) for row in rows if row.source != "analyst"]
+
+
+def _has_network(net: NetworkIOCs | None) -> dict[str, bool]:
+    """``has_network`` where it is known: true of a host a tool recorded, false of a report
+    that holds no network value at all. Of any other, listed hosts alone, neither is stated."""
+    if net and _seen([*net.domains, *net.ips]):
+        return {"has_network": True}
+    return {} if net and (net.domains or net.ips or net.urls) else {"has_network": False}
+
+
+def _analyst_listed(report: MalwareReport, *kinds: Iterable[Any]) -> dict[str, list[str]]:
+    """The rows of ``kinds`` an analyst's list made, each under one of two section facts:
+    :data:`NAMED_NETWORK_FACT` where an answered entry holds the value (:func:`value_entries`)
+    or the judge kept it, as the publish rule reads it (``stix_renderer.kept_kwargs``), else
+    :data:`LISTED_NETWORK_FACT`. A fact without a value is left out."""
+    from malspark.reporting.renderers.stix_renderer import kept_kwargs, one_reading
+
+    rows = [row for each in kinds for row in each if row.source == "analyst"]
+    if not rows:
+        return {}
+    holders = _network_holders(report)
+    facts: dict[str, list[str]] = {}
+    with one_reading(report):
+        for row in rows:
+            value = _network_value(row)
+            named = value in holders or kept_kwargs(report, *_network_key(row))["kept_by"]
+            facts.setdefault(NAMED_NETWORK_FACT if named else LISTED_NETWORK_FACT, []).append(value)
+    return facts
+
+
+def _network_key(row: Any) -> tuple[str, str]:
+    """A network row's kind and the key its value is looked up by."""
+    from malspark.reporting.ledger_projection import value_key
+
+    kind, field_name = next(
+        (kind, name)
+        for kind, name in (("url", "url"), ("domain", "fqdn"), ("ip", "address"))
+        if hasattr(row, name)
+    )
+    return kind, value_key(kind, getattr(row, field_name))
 
 
 def _assessed_persistence(report: MalwareReport) -> list[str]:
@@ -1900,6 +2039,49 @@ def _profile_counts(static: Any, *categories: str) -> dict[str, dict[str, int]]:
     return facts
 
 
+# The section facts a parser or another tool read, or the sandbox recorded, and the counts
+# over them.
+READ_FACTS: frozenset[str] = frozenset(
+    {
+        "file_type",
+        "platform",
+        "language_or_compiler",
+        "process_tree",
+        SANDBOX_START_FACT,
+        "sandbox_entries",
+        "exports",
+        "later_detonations",
+        "declared_permissions",
+        "persistence",
+        "persistence_mechanisms",
+        "has_network",
+        "domains",
+        "ips",
+        "urls",
+        "user_agents",
+        VALUE_HOLDERS_FACT,
+        "string_entries",
+        "host_kind_strings",
+        "obfuscation_indicators",
+        "high_entropy_sections",
+        "packer_matches",
+        "packer_hint",
+        "packer_detected",
+        "static_import_count",
+        "static_import_count_is_of_part",
+        "strings_typed_as_indicators_count",
+        IMPORT_TABLE_PROFILE_FACT,
+        RESOLVED_PROFILE_FACT,
+        "crypto_finding_entries",
+        "carved_payloads",
+        "dropped_files",
+        *(
+            f"sandbox_called_{c}_api_count"
+            for held in _SANDBOX_CALLED_CATEGORIES.values()
+            for c in held
+        ),
+    }
+)
 # The facts measured in the file, each with the member of a format reading that
 # holds it: the entries behind one are the readings that hold that member.
 _FORMAT_FACT_MEMBERS: dict[str, tuple[str, ...]] = {
@@ -2046,11 +2228,12 @@ def _technical_facts(section: str, report: MalwareReport) -> dict[str, Any]:
     if section == "configuration":
         net = report.network
         return {
-            "urls": [u.url for u in (net.urls if net else [])],
-            "domains": [d.fqdn for d in (net.domains if net else [])],
+            "urls": _seen(net.urls if net else []),
+            "domains": _seen(net.domains if net else []),
             "user_agents": (net.user_agents if net else []),
             "string_entries": _string_entries(report),
             VALUE_HOLDERS_FACT: _network_holders(report),
+            **(_analyst_listed(report, net.urls, net.domains) if net else {}),
             **_sandbox_start(report),
         }
     if section == "host_identifiers":

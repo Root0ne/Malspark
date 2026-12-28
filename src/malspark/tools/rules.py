@@ -953,6 +953,7 @@ def _capa_meta(document: dict[str, Any]) -> dict[str, Any]:
         "format": str(analysis.get("format") or ""),
         "arch": str(analysis.get("arch") or ""),
         "os": str(analysis.get("os") or ""),
-        "rule_count": len(document.get("rules") or {}),
+        # The document holds the rules that matched, never how many were run.
+        "rules_matched": len(document.get("rules") or {}),
         "sha256": str(sample.get("sha256") or ""),
     }

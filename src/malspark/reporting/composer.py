@@ -23,7 +23,7 @@ import contextlib
 import re
 import time
 from collections import Counter
-from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from dataclasses import field as dataclass_field
@@ -139,8 +139,11 @@ from malspark.reporting.composer_pro import (
     summary_value_violations,
 )
 from malspark.reporting.evidence_bundles import (
+    JUDGE_FACTS,
+    LISTED_FACTS,
     PLATFORM_CITED_FACTS,
     PLATFORM_NAMES_FACT,
+    READ_FACTS,
     VALUE_HOLDERS_FACT,
     bundle_for,
     is_empty,
@@ -752,9 +755,11 @@ def _bundle_text(
             lines.append(UPLOAD_FACTS_HEADING)
             lines.extend(f"- {k}: {_fact_value(v, sample=True)}" for k, v in upload)
             lines.append("")
-    if facts:
-        lines.append("DETERMINISTIC FACTS:")
-        for k, v in facts.items():
+    # Each group under the words saying whose rows it holds: only a parser's outrank a claim
+    # as facts (rule 2).
+    for heading, group in _facts_by_writer(facts, bundle.get(JUDGE_FACTS) or ()):
+        lines.append(heading)
+        for k, v in group.items():
             # A fact that holds nothing is left out; ``False`` and ``0`` are
             # facts (no packer was detected, the import table held no import).
             if v or isinstance(v, bool | int | float):
@@ -931,6 +936,40 @@ def _source_note(source: Sequence[str] | Mapping[str, Sequence[str]]) -> str:
         )
         return f" (source: {said})" if said else ""
     return f" (source: {', '.join(source)})" if source else f" ({SOURCE_NOT_NAMED})"
+
+
+# The headings of the facts no parser read (``evidence_bundles.JUDGED_FACTS``, ``LISTED_FACTS``),
+# and of every other: the record's, true of whatever the bundle holds.
+JUDGED_FACTS_HEADING = "THE JUDGE'S DECISION (it stands over any claim below; no parser read it):"
+LISTED_FACTS_HEADING = (
+    "LISTED BY ANALYSTS OR TAGGED BY MATCHED RULES (no parser read these, and they outrank no "
+    "claim):"
+)
+RECORD_FACTS_HEADING = "FACTS OF THE RUN'S RECORD, AS THE BUNDLE HOLDS THEM:"
+
+
+def _facts_by_writer(
+    facts: Mapping[str, Any], judged: Collection[str] = ()
+) -> list[tuple[str, dict[str, Any]]]:
+    """A section's facts, those parsers read first, each group with its heading; a group no
+    parser read is left out where it holds nothing.
+
+    ``judged`` are the keys the judge stated in this report (``evidence_bundles.judge_stated``):
+    a verdict or a family it did not state is a fact of the record, and says whose it is.
+    """
+    groups: dict[str, dict[str, Any]] = {
+        "DETERMINISTIC FACTS:": {},
+        JUDGED_FACTS_HEADING: {},
+        LISTED_FACTS_HEADING: {},
+        RECORD_FACTS_HEADING: {},
+    }
+    for key, value in facts.items():
+        if key in READ_FACTS or key == CODE_AROUND_FACT:
+            groups["DETERMINISTIC FACTS:"][key] = value
+        elif value or isinstance(value, bool | int | float):
+            heading = LISTED_FACTS_HEADING if key in LISTED_FACTS else RECORD_FACTS_HEADING
+            groups[JUDGED_FACTS_HEADING if key in judged else heading][key] = value
+    return [(heading, group) for heading, group in groups.items() if group]
 
 
 def _fact_line(key: str, value: Any) -> str:

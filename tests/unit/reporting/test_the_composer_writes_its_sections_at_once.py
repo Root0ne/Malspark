@@ -570,7 +570,9 @@ class TestAgainstTheSequentialBase:
     The request bodies were re-pinned when each captured answer and measured fact came to end
     with the entry it was read from: that note is the only change. They were re-pinned
     again when rule 6 of the system text came to say that the note is for the writer and
-    is never copied: that sentence is the only change.
+    is never copied: that sentence is the only change. Four requests were re-pinned when
+    each group of facts came to stand under a heading saying whose it is, and a verdict no
+    confidence stands beside to say so: those are the only changes.
     """
 
     def test_the_requests_and_the_report_are_those_of_the_base(self) -> None:
