@@ -8,6 +8,7 @@ asked for once more, and each renderer says so in those words.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from typing import Any
@@ -16,6 +17,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from langchain_core.messages import AIMessage
 
+from malspark.core.cancellation import JobCancelled
+from malspark.core.spend import SpendCeilingStop
 from malspark.pipeline.outcome import NO_CLAIMS_REASON
 from malspark.pipeline.validation import NO_RECOMMENDATION_CODE, schema_violations
 from malspark.reporting.builder import MalwareReportBuilder
@@ -159,24 +162,32 @@ _ACTION = {
 }
 
 
-def _model(*answers: dict[str, Any], structured: bool) -> MagicMock:
-    """A model giving ``answers`` in turn, as objects of the schema or as text."""
+def _model(*answers: dict[str, Any] | BaseException, structured: bool) -> MagicMock:
+    """A model giving ``answers`` in turn, as objects or as text; an error is raised."""
     llm = MagicMock()
-    raws = [AIMessage(content=json.dumps(answer)) for answer in answers]
+    raws = [
+        answer if isinstance(answer, BaseException) else AIMessage(content=json.dumps(answer))
+        for answer in answers
+    ]
     if structured:
 
         def _parsed(raw: AIMessage) -> NarrativeOutput | None:
             answer = json.loads(str(raw.content))
             return NarrativeOutput.model_validate(answer) if "key_findings" in answer else None
 
-        replies = [{"raw": raw, "parsed": _parsed(raw), "parsing_error": None} for raw in raws]
+        replies = [
+            raw
+            if isinstance(raw, BaseException)
+            else {"raw": raw, "parsed": _parsed(raw), "parsing_error": None}
+            for raw in raws
+        ]
         llm.with_structured_output.return_value.ainvoke = AsyncMock(side_effect=replies)
     llm.ainvoke = AsyncMock(side_effect=raws)
     return llm
 
 
 async def _generated(
-    verdict: str, *answers: dict[str, Any], structured: bool
+    verdict: str, *answers: dict[str, Any] | BaseException, structured: bool
 ) -> tuple[NarrativeOutput | None, NarrativeAgent, list[Any]]:
     """The narrative, its agent, and the turns of each request."""
     llm = _model(*answers, structured=structured)
@@ -214,8 +225,64 @@ async def test_under_another_verdict_an_empty_list_is_not_asked_about(
     assert len(asked) == 1 and out is not None and not out.defensive_recommendations
 
 
+def _the_list_stayed_empty(agent: NarrativeAgent, *, asked: bool = True) -> bool:
+    """Whether the record holds the empty list once, as one the model was asked about or not."""
+    rows = [r for r in agent.validation_tally.unresolved if r["code"] == NO_RECOMMENDATION_CODE]
+    return len(rows) == 1 and ("asked" not in rows[0]) is asked
+
+
+@pytest.mark.parametrize("structured", [True, False])
 @pytest.mark.asyncio
-async def test_an_answer_that_fits_stands_where_the_second_one_does_not() -> None:
-    out, _agent, asked = await _generated("Malware", _answer(), {"a": 1}, structured=True)
+async def test_an_answer_that_fits_stands_where_the_second_one_does_not(structured: bool) -> None:
+    out, agent, asked = await _generated("Malware", _answer(), {"a": 1}, structured=structured)
     assert len(asked) == 2
     assert out is not None and out.executive_summary == _answer()["executive_summary"]
+    assert _the_list_stayed_empty(agent)
+
+
+class _Refused(Exception):
+    """A request the provider calls malformed."""
+
+    status_code = 400
+
+
+@pytest.mark.parametrize("structured", [True, False])
+@pytest.mark.parametrize(
+    "error",
+    [
+        _Refused("bad request"),
+        ValueError("x"),
+        RuntimeError("x"),
+        TimeoutError(),
+        SpendCeilingStop("the ceiling does not admit the call"),
+    ],
+    ids=lambda error: type(error).__name__,
+)
+@pytest.mark.asyncio
+async def test_an_answer_that_fits_stands_where_the_second_question_fails(
+    error: Exception, structured: bool
+) -> None:
+    out, agent, asked = await _generated("Malware", _answer(), error, structured=structured)
+    assert len(asked) == 2
+    assert out is not None and out.executive_summary == _answer()["executive_summary"]
+    assert not agent.unwritten
+    # A call the ceiling did not admit was never sent.
+    assert _the_list_stayed_empty(agent, asked=not isinstance(error, SpendCeilingStop))
+    assert any("answer stands with its findings" in said for said in agent.degradations)
+
+
+@pytest.mark.parametrize("structured", [True, False])
+@pytest.mark.parametrize("stop", [asyncio.CancelledError, JobCancelled])
+@pytest.mark.asyncio
+async def test_a_cancelled_second_question_is_let_through(
+    stop: type[BaseException], structured: bool
+) -> None:
+    with pytest.raises(stop):
+        await _generated("Malware", _answer(), stop("stopped"), structured=structured)
+
+
+@pytest.mark.asyncio
+async def test_a_first_answer_that_does_not_fit_is_not_kept_by_a_failed_question() -> None:
+    out, agent, asked = await _generated("Malware", {"a": 1}, _Refused("bad"), structured=False)
+    assert len(asked) == 2 and out is None
+    assert "_Refused" in agent.unwritten

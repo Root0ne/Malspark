@@ -3,7 +3,8 @@
 Driven through the report node with a real client on an in-memory transport: a
 spend ceiling, a lost connection, a request the provider calls malformed and an
 answer that does not fit its schema each leave no summary, and only the last is
-said to be the schema's. The reason is the one sentence the report prints.
+said to be the schema's. The reason is the one sentence the report prints. An answer
+that fits stands where the request for its correction is the malformed one.
 """
 
 from __future__ import annotations
@@ -57,11 +58,6 @@ async def _reasons(agent: NarrativeAgent) -> list[str]:
             [MALFORMED], "the narrative round failed (OpenAIInvalidRequestError)", id="malformed"
         ),
         pytest.param(
-            [GOOD, MALFORMED],
-            "the narrative round failed (OpenAIInvalidRequestError)",
-            id="malformed correction",
-        ),
-        pytest.param(
             [UNFIT],
             "the report model's answer did not fit its schema after its retry",
             id="schema",
@@ -78,6 +74,20 @@ async def test_the_reason_is_the_true_one(replies: list[Reply], why: str) -> Non
     llm, _asked = _openai(*replies)
 
     assert await _reasons(NarrativeAgent(llm=llm)) == [NO_SUMMARY + why]
+
+
+@pytest.mark.asyncio
+async def test_an_answer_that_fits_stands_where_its_correction_is_malformed() -> None:
+    llm, asked = _openai(GOOD, MALFORMED)
+
+    report = (await _run(_container(NarrativeAgent(llm=llm)), _state()))["malware_report"]
+
+    assert len(asked) == 2
+    assert "It stops when a debugger is attached" in report["executive_summary"]
+    assert [r for r in report["degradation_reasons"] if "narrative" in r] == [
+        "The narrative round's answer stands with its findings, its correction failed "
+        "(OpenAIInvalidRequestError)."
+    ]
 
 
 @pytest.mark.asyncio

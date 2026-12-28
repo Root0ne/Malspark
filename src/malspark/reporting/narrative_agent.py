@@ -74,6 +74,7 @@ from malspark.pipeline.validation import (
     recommendation_indicator_violations,
     recommendation_technique_violations,
     record_flagged_statements,
+    recorded_not_asked,
     retry_with_feedback,
     schema_violations,
     technique_name_violations,
@@ -1224,8 +1225,8 @@ class NarrativeAgent:
         # only appends to the one answered.
         kept: Any = None
         structured: Any = None
-        # An answer that fits and whose empty list of actions is asked about goes the
-        # same way, and stands where that question brings no answer that fits.
+        # The first answer that fits, whichever path gave it: it stands where a question
+        # asked about it, its empty list of actions included, brings no answer that fits.
         fits: NarrativeOutput | None = None
         actions_wanted = _asks_for_actions(report)
         if (
@@ -1364,8 +1365,14 @@ class NarrativeAgent:
         answer_read = [""]
 
         def _parse(answer: Any) -> dict[str, Any] | None:
+            nonlocal fits
             answer_read[0] = structured_answer_text(answer, _message_text)
-            return _narrative_payload(answer)
+            payload = _narrative_payload(answer)
+            if fits is None and not schema_violations(
+                NarrativeOutput, payload, code="narrative.schema"
+            ):
+                fits = NarrativeOutput.model_validate(payload)
+            return payload
 
         # Every finding the summary was shown: one first raised by the retry's
         # answer was never put to the model, and is recorded as not asked.
@@ -1377,6 +1384,11 @@ class NarrativeAgent:
 
         # Why the summary's correction brought no answer, where it brought none.
         uncorrected: list[str] = []
+
+        def _first_that_fits(answer: NarrativeOutput) -> NarrativeOutput:
+            return self._kept_with_ungrounded_recorded(
+                answer, grounding, known_ids, citable, evidence, answers, published, shown
+            )
 
         try:
             payload, violations, retries = await retry_with_feedback(
@@ -1416,10 +1428,21 @@ class NarrativeAgent:
                 on_uncorrected=uncorrected.append,
             )
         except SpendCeilingStop as stop:
+            if fits is not None:
+                self._say_degraded(
+                    f"The narrative round's answer stands with its findings, not corrected: {stop}."
+                )
+                return _first_that_fits(fits)
             logger.warning("NarrativeAgent: the round is not written: %s.", stop)
             self.unwritten = str(stop)
             return None
         except Exception as exc:  # noqa: BLE001
+            if fits is not None:
+                self._say_degraded(
+                    "The narrative round's answer stands with its findings, its correction "
+                    f"failed ({type(exc).__name__})."
+                )
+                return _first_that_fits(fits)
             logger.error("NarrativeAgent: manual-parse fallback failed (%s); NO NARRATIVE.", exc)
             self.unwritten = f"the narrative round failed ({type(exc).__name__})"
             return None
@@ -1437,9 +1460,7 @@ class NarrativeAgent:
         broken = [v for v in violations if v.code not in KEPT_WITH_A_FINDING]
         ungrounded = [v for v in violations if v.code in KEPT_WITH_A_FINDING]
         if broken and fits is not None:
-            return self._kept_with_ungrounded_recorded(
-                fits, grounding, known_ids, citable, evidence, answers, published
-            )
+            return _first_that_fits(fits)
         if broken:
             # ``error``: reaching here means the report ships with no narrative
             # at all, which is a visible hole rather than a degraded detail.
@@ -1638,13 +1659,16 @@ class NarrativeAgent:
         evidence: EntryTexts | None = None,
         answers: Any = None,
         published: list[str] | None = None,
+        shown: Sequence[Violation] = (),
     ) -> NarrativeOutput:
-        """The structured path's answer, with its over-claims and stray citations recorded.
+        """An answer kept as it is, with its over-claims and stray citations recorded.
 
         No retry here: ``with_structured_output`` owns the conversation and
-        there is no turn to add one to. The answer is still checked, because a
-        report that over-claims is no better for having been produced by the
-        path that usually works.
+        there is no turn to add one to, or the retry brought no answer that
+        fits. The answer is still checked, because a report that over-claims
+        is no better for having been produced by the path that usually works.
+        ``shown`` is what the model was asked about this answer: those rows say
+        so, and a question about its empty list of actions stands as one.
         """
         answer = output.model_dump()
         with answer_of(NarrativeOutput):
@@ -1659,9 +1683,10 @@ class NarrativeAgent:
                 *technique_name_violations(answer),
                 *(recommendation_indicator_violations(answer, answers) if answers else []),
                 *recommendation_technique_violations(answer, published),
+                *(v for v in shown if v.code == NO_RECOMMENDATION_CODE),
             ]
         self.validation_tally.count(found)
-        self._record_ungrounded(found, asked=False)
+        self._record_ungrounded(recorded_not_asked(found, shown))
         return output
 
     def _build_prompt(
