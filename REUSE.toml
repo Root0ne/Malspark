@@ -166,7 +166,10 @@ SPDX-License-Identifier = "AGPL-3.0-only AND LicenseRef-Triage-Results"
 
 # The same of VirusTotal's results; it states no copyright line for them
 [[annotations]]
-path = "docs/assets/readme/analysis-overview.webp"
+path = [
+    "docs/assets/readme/analysis-overview.webp",
+    "tests/fixtures/benchmark/scored-quotes-haiku6-haiku7.json",
+]
 precedence = "override"
 SPDX-FileCopyrightText = [
     "Copyright (c) 2026 Düzgün Küçük (https://github.com/Root0ne/Malspark)",

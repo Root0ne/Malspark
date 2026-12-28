@@ -23,6 +23,7 @@ useful complement: it carries no credentials.
 | Samples, uploaded sandbox reports, the parts of a ledger's answers kept whole and, with `AUDIT_ANCHOR=object_store`, the anchored audit heads | MinIO, volume `minio_data` | No |
 | `SETTINGS_ENCRYPTION_KEY`, `JWT_SECRET_KEY` and the rest of `docker/.env` | Your secret store | No |
 | Long-term memory of past cases | Qdrant, volume `qdrant_data` | Only by rerunning the analyses |
+| Queued jobs, live event streams and counters | Redis, volume `redis_data` | Nothing to keep once the queue is empty, which the steps below wait for |
 | The ATT&CK cache | Volume `attck_cache` | Yes, fetched again |
 | Ghidra projects | Volume `ghidra_projects` | Yes, analysed again |
 
