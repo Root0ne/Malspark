@@ -341,8 +341,12 @@ selection is a whole value a log records, never a cut one and never a sandbox
 signature's name or description, which the rule's description names instead. A
 host value the analysis states that the table publishes is selected in the log
 that records its kind, one Sigma draft per log source: a file (past its known
-folders) and a folder (a whole path component) in `file_event`, an alternate
-data stream in `create_stream_hash`, a scheduled task in Security event 4698, a
+folders) and a folder (a whole path component) in `file_event`, which selects
+the creation of a file and so leaves out a file the sandbox recorded the sample
+to have changed, renamed or only opened and never to have created, and one whose
+ending many recorded files carry behind a complete name (the rule's description
+counts them, with why), an alternate data stream in `create_stream_hash`, a scheduled task in
+Security event 4698, a
 named pipe in `pipe_created`, a registry key or value in `registry_event`. A
 mutex, which no Windows log records, gets none. A service gets none either: a
 service the analysis states is never published.

@@ -179,6 +179,10 @@ _SUMMARY_LISTS: dict[str, tuple[str, ...]] = {
     "services": ("summary.created_services", "summary.started_services"),
 }
 
+# The names a report gives a list of the files a run wrote, the last part of
+# its place: what ``files`` items of such a list are, and a section's own rows.
+WRITE_LISTS = frozenset({"write_files", "wrote_files", "file_writes", "files_written"})
+
 # The network lists, in the order ``sandbox_tools.sandbox_network`` lists them.
 NETWORK_KINDS: tuple[str, ...] = ("dns", "hosts", "http", "tcp", "udp", "domains", "icmp", "tls")
 

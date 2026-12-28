@@ -1542,7 +1542,7 @@ ANNOTATIONS: dict[str, Annotation] = {
         "description": (
             "Wall-clock budget for checking a drafted detection rule against the sample "
             "it was drafted from (report §10.2), whichever static provider is selected; "
-            "a check that runs past it is reported as not checked."
+            "a check that runs past it before it has an answer is reported as not checked."
         ),
         "subgroup": "Report content",
     },

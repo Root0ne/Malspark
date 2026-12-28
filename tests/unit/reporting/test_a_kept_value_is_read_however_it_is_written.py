@@ -9,9 +9,9 @@ that listed it. A listing publishes nothing: a sandbox address the tree did
 not make is published only when the judge keeps it, as the host of a URL the
 judge kept is.
 
-The tolerance is on the value, never on the kind: only an ``endpoints``,
-``network``, ``iocs`` or ``c2`` artifact (and their plain spellings) keeps, a
-row keeps only a value typed as a network value — or, in an endpoints or C2
+The tolerance is on the value: only an ``endpoints``, ``network``, ``iocs`` or
+``c2`` artifact (their plain spellings, and a kind whose words say the same)
+keeps, a row keeps only a value typed as a network value — or, in an endpoints or C2
 list, an untyped one — and a row typed as a file, a path or a hash keeps
 nothing. A table of contacted hosts is an observation, not a keep.
 """

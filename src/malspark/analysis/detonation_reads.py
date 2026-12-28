@@ -43,6 +43,27 @@ def later_detonation_name(entry: Any) -> str:
     return name.lower()
 
 
+def asked_detonation_name(entry: Any) -> str:
+    """The further detonation a platform read was asked for whose answer the entry holds no more.
+
+    A read's answer names its detonation (:func:`later_detonation_name`); one
+    the run's evidence budget moved out of the ledger holds no answer, and its
+    call still names the detonation it asked for. ``""`` for any other entry:
+    an answer the entry holds speaks for itself, and an index row has no call.
+    """
+    from malspark.analysis.sandbox_sections import QUALIFIER_RE
+
+    if not _platform_source(entry) or not _field(entry, "truncated"):
+        return ""
+    if isinstance(_field(entry, "structured"), Mapping) or _field(entry, "ok") is False:
+        return ""
+    args = _field(entry, "args")
+    name = args.get("detonation") if isinstance(args, Mapping) else None
+    if not isinstance(name, str) or QUALIFIER_RE.fullmatch(f"{name.strip()}/") is None:
+        return ""
+    return name.strip().lower()
+
+
 def own_detonation_read(entry: Any) -> bool:
     """Whether a ledger entry, or its index row, is the platform's read of the job's own detonation.
 
@@ -52,9 +73,13 @@ def own_detonation_read(entry: Any) -> bool:
     (``providers.sandbox_tools.DETONATION_READERS``) or the sandbox report's
     section index, the tools ``pipeline.detonations.platform_reads`` reads a
     later one with. So a pack's static step and a request for a detonation
-    observed none. The tool's declared kind, or its lack of one, plays no part.
+    observed none, and a read of a further detonation whose answer the ledger
+    holds no more (:func:`asked_detonation_name`) is not the job's own. The
+    tool's declared kind, or its lack of one, plays no part.
     """
     if later_detonation_name(entry) or not _platform_source(entry):
+        return False
+    if asked_detonation_name(entry):
         return False
     return _field(entry, "tool") in _detonation_tools()
 

@@ -142,6 +142,7 @@ from malspark.analysis.anti_analysis import (
     run_pass,
     scan_kind,
 )
+from malspark.analysis.appended_endings import APPENDED_ENDINGS_KEY
 from malspark.analysis.pcap_summary import (
     ASKED_NOTE,
     CAPTURE_OF_KEY,
@@ -6054,7 +6055,9 @@ def _sandbox_dropped(data: dict[str, Any]) -> str:
     if not isinstance(total, int):
         return f"{total} files"
     launcher = data.get("platform_files_total", len(data.get("platform_files") or []))
-    return dropped_words(total - regions, regions, launcher)
+    words = dropped_words(total - regions, regions, launcher)
+    endings = data.get(APPENDED_ENDINGS_KEY)
+    return f"{words}; {_sample(endings)}" if endings else words
 
 
 def _sandbox_channels(data: dict[str, Any]) -> str:

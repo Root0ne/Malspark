@@ -33,6 +33,7 @@ from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime
 from itertools import chain, islice
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 from malspark.analysis.detonation_reads import later_detonation_name, own_detonation_read
@@ -1640,6 +1641,7 @@ def dynamic_from_ledger(ledger: list[LedgerEntry]) -> DynamicBehavior | None:
                 _not_held(dropped, held_rows, observed_mark(dropped_entry))
             )
     _state_row_marks(dynamic.file_operations)
+    dynamic.listed_writes = _listed_writes(ledger)
 
     # A sandbox that cannot fill a section says so in the report's own
     # ``unavailable`` list, and that disclaimer is the difference between "the
@@ -1660,6 +1662,35 @@ def dynamic_from_ledger(ledger: list[LedgerEntry]) -> DynamicBehavior | None:
     # An analyst's table of processes is not the process tree: the tree is
     # what the sandbox recorded, and the analyst's list stays in Appendix A.
     return dynamic if seen else None
+
+
+def _listed_writes(ledger: list[LedgerEntry]) -> list[str]:
+    """The paths a sandbox's lists of written files hold in the answers the ledger holds, once each.
+
+    Read from the items of the files section and from a section answered as
+    the report holds it, by the names a report gives such a list
+    (``sandbox_sections.WRITE_LISTS``).
+    """
+    from malspark.analysis.sandbox_sections import WRITE_LISTS
+
+    rows: list[Any] = []
+
+    def _under(value: Any, depth: int = 0) -> None:
+        for name, held in value.items() if isinstance(value, Mapping) else ():
+            if name in WRITE_LISTS and isinstance(held, list):
+                rows.extend(held)
+            elif depth < 2:
+                _under(held, depth + 1)
+
+    for _entry, data in _payloads(ledger, "sandbox_items", detonations=True):
+        for item in data.get("items") or []:
+            if isinstance(item, Mapping) and item.get("kind") in WRITE_LISTS:
+                fields = item.get("fields")
+                rows.append(fields.get("value") if isinstance(fields, Mapping) else None)
+    for _entry, data in _payloads(ledger, "sandbox_report_section", detonations=True):
+        name = str(data.get("section") or "")
+        _under({name: data.get("rows"), "value": data.get("value")})
+    return list(dict.fromkeys(row for row in rows if isinstance(row, str) and row.strip()))
 
 
 # The registry hives a key path can name, and the label the typed model uses.
@@ -2266,7 +2297,10 @@ def network_from_ledger(
     ):
         source = str(getattr(artifact, "source", "") or "").strip()
         by = f"an artifact of the {source} analyst" if source else "an analyst artifact"
+        asked_for = _kind_of(artifact) in _KEEPING_KINDS
         for kind, value in kept_network_values(artifact):
+            if not asked_for and not (sightings or {}).get(value_key(kind, value)):
+                continue
             _add(kind, value, "analyst")
             kept_key = (kind, value.strip().lower().rstrip("."))
             if by not in kept.setdefault(kept_key, []):
@@ -2648,8 +2682,11 @@ def sighting_keys(kind: str, value: Any) -> list[str]:
 # structured list of what it holds to be infrastructure. Nothing else lists —
 # a table of contacted hosts is a transcription of what the sandbox saw, and one
 # live run's analysts wrote exactly such observations down while calling them
-# noise. Tolerance is on the values, never on the kinds. A listing is stated
-# beside the row and never publishes it (``_state_who_kept``).
+# noise. These kinds are the ones asked for. Any other is read by its words
+# (:func:`_keeps_values`), which do not say whose a value is, so of its table a
+# value is taken only where an answer of the run holds it
+# (:func:`network_from_ledger`). A listing is stated beside the row and never
+# publishes it (``_state_who_kept``).
 _KEEPING_KINDS = frozenset(
     {
         "endpoints",
@@ -2662,6 +2699,46 @@ _KEEPING_KINDS = frozenset(
         "network_iocs",
         "c2_endpoints",
     }
+)
+# The words of any other kind that say its table lists indicators, those of a
+# note a file carries, and those that say it copies traffic the run observed or
+# that its values are no indicators, which win over every other word: such a
+# table is never read as a listing.
+_INDICATOR_WORDS = frozenset(
+    {
+        "ioc",
+        "iocs",
+        "indicator",
+        "indicators",
+        "c2",
+        "endpoint",
+        "endpoints",
+        "contact",
+        "contacts",
+        "address",
+        "addresses",
+        "url",
+        "urls",
+        "domain",
+        "domains",
+    }
+)
+_NOTE_WORDS = frozenset({"note", "notes"})
+_TRANSCRIPT_WORDS = frozenset(
+    """
+    observed seen traffic flow flows contacted connected requested queried resolved captured dns
+    sandbox pcap
+    """.split()
+)
+# The words that say a table's values are not indicators, not known to be, or somebody else's.
+_DENYING_WORDS = frozenset(
+    """
+    not no non never without benign legitimate legit clean good safe trusted harmless false negative
+    expected other decoy decoys ruled excluded exclude exclusions ignored ignore filtered rejected
+    discarded dismissed removed skipped unrelated irrelevant unconfirmed unverified allowlist
+    allowlisted whitelist whitelisted allowed noise related similar previous reference references
+    sinkhole sinkholes sinkholed
+    """.split()
 )
 # The kinds where an untyped cell is read as an address, a name or a URL: a
 # list of endpoints is nothing but those. An IOC list holds file names, hashes
@@ -2710,7 +2787,7 @@ _OTHER_TYPES = frozenset(
 )
 # A name whose last label is a file's extension is a file, not a host,
 # including the extensions that are also top-level domains.
-_FILE_LABELS = frozenset(
+FILE_LABELS = frozenset(
     {
         "exe",
         "dll",
@@ -2801,6 +2878,25 @@ def _kind_of(artifact: Any) -> str:
 def artifact_kind(kind: Any) -> str:
     """An artifact's kind as one spelling: lower case, spaces and hyphens as underscores."""
     return re.sub(r"[\s-]+", "_", str(kind or "").strip().lower())
+
+
+def _kind_words(kind: str) -> frozenset[str]:
+    return frozenset(artifact_kind(kind).split("_"))
+
+
+def _keeps_values(kind: str) -> bool:
+    """Whether a table of ``kind`` lists network values as indicators.
+
+    A kind that is asked for (:data:`_KEEPING_KINDS`), or one whose words say
+    it lists indicators or what a note says, unless they say that it copies
+    observed traffic or that its values are none.
+    """
+    if kind in _KEEPING_KINDS:
+        return True
+    words = _kind_words(kind)
+    return bool(words & (_INDICATOR_WORDS | _NOTE_WORDS)) and not words & (
+        _TRANSCRIPT_WORDS | _DENYING_WORDS
+    )
 
 
 # The artifact kinds whose typed rows list IOCs of any kind, and the non-network
@@ -2946,7 +3042,7 @@ def listing_kind(kind: Any) -> str:
     kind = artifact_kind(kind)
     if kind == "persistence":
         return "persistence"
-    return "values" if kind in _KEEPING_KINDS or kind in _IOC_LIST_KINDS else ""
+    return "values" if _keeps_values(kind) or kind in _IOC_LIST_KINDS else ""
 
 
 def analyst_listed_values(isrs: dict[str, AgentISR] | None) -> list[tuple[str, str]]:
@@ -3019,8 +3115,12 @@ def _heading_columns(artifact: Any) -> tuple[int, int] | None:
 def kept_network_values(artifact: Any) -> list[tuple[str, str]]:
     """The addresses, names and URLs an analyst's artifact keeps, each as ``(kind, value)``.
 
-    Only an artifact of a keeping kind (``endpoints``, ``network``, ``iocs``,
-    ``c2`` and their plain spellings) keeps anything. A row has at most one
+    Only an artifact of a keeping kind keeps anything: ``endpoints``,
+    ``network``, ``iocs``, ``c2`` and their plain spellings, and a kind whose
+    words say the same (:func:`_keeps_values`), read only where a row types
+    its value. A table of notes labels its rows in words of its own, which type
+    nothing: a cell of one that is a whole URL is read, and a typed row only
+    where the kind says besides that it lists indicators. A row has at most one
     type cell: the column a heading names ``type``, or else the first cell that
     names a type ("C2 domain", "IP Address", "ip:port" included). A type
     applies to one value cell only — the heading's value column, or the cell
@@ -3032,9 +3132,38 @@ def kept_network_values(artifact: Any) -> list[tuple[str, str]]:
     name only when it could be a host and does not end in a file's extension.
     """
     kind = _kind_of(artifact)
-    if kind not in _KEEPING_KINDS:
+    if not _keeps_values(kind):
         return []
-    bare = kind in _BARE_VALUE_KINDS
+    words = _kind_words(kind)
+    return _network_values_in(
+        artifact,
+        kind in _BARE_VALUE_KINDS,
+        typed=kind in _KEEPING_KINDS or bool(words & _INDICATOR_WORDS),
+        whole_urls=kind not in _KEEPING_KINDS and bool(words & _NOTE_WORDS),
+    )
+
+
+def typed_rows_not_kept(kind: Any, rows: list[list[str]], columns: list[str]) -> int:
+    """How many rows of an analyst's table type a network value the words of its kind keep unread.
+
+    ``0`` for a table whose kind lists indicators: its typed rows are read
+    (:func:`kept_network_values`).
+    """
+    tables = [SimpleNamespace(kind=kind, rows=[row], columns=columns) for row in rows]
+    return sum(
+        bool(_network_values_in(table, False)) and not kept_network_values(table)
+        for table in tables
+    )
+
+
+def _network_values_in(
+    artifact: Any, bare: bool, *, typed: bool = True, whole_urls: bool = False
+) -> list[tuple[str, str]]:
+    """The network values a table's rows hold, by :func:`kept_network_values`'s rules.
+
+    ``typed`` reads the value a row types, ``bare`` the untyped cells too, and
+    ``whole_urls`` those of them that are a URL with its scheme.
+    """
     rows = _rows_of(artifact)
     single = getattr(artifact, "value", None)
     if not rows and single and bare:
@@ -3064,16 +3193,20 @@ def kept_network_values(artifact: Any) -> list[tuple[str, str]]:
                 value_at = type_at - 1 if type_at > 0 else None
         if word in _OTHER_TYPES:
             continue
-        hint = _TYPE_ALIASES.get(word) if word else None
+        hint = _TYPE_ALIASES.get(word) if word and typed else None
         if hint is not None and value_at is not None:
-            typed = _of_kind(cell_network_values(row[value_at], hint), hint)
-            if not typed and headed is None and type_at and value_at == type_at + 1:
+            found = _of_kind(cell_network_values(row[value_at], hint), hint)
+            if not found and headed is None and type_at and value_at == type_at + 1:
                 # Value first, a note after the type ("relay.top", "domain",
                 # "C2"): the cell after the type is no value of it, so the
                 # value is the one before.
                 value_at = type_at - 1
-                typed = _of_kind(cell_network_values(row[value_at], hint), hint)
-            _keep(typed)
+                found = _of_kind(cell_network_values(row[value_at], hint), hint)
+            _keep(found)
+        if whole_urls and hint is None:
+            for cell in row:
+                if "://" in cell:
+                    _keep(cell_network_values(cell, None))
         if not bare:
             continue
         for index, cell in enumerate(row):
@@ -3122,7 +3255,7 @@ def cell_network_values(cell: str, hint: str | None) -> list[tuple[str, str]]:
     # be one and does not end in a file's extension.
     if "." not in name or not host_is_public(name):
         return []
-    if name.rsplit(".", 1)[-1] in _FILE_LABELS:
+    if name.rsplit(".", 1)[-1] in FILE_LABELS:
         return []
     return [("domain", name)]
 

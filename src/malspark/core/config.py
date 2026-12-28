@@ -4776,7 +4776,7 @@ class ReportingConfig(BaseModel):
     auto_generate_detection_rules: bool = True
     # The wall clock for the check of a drafted detection rule against the
     # sample it was drafted from (``reporting.detection_signatures``); a check
-    # that runs past it leaves the rule marked as not checked.
+    # that runs past it with no answer yet leaves the rule marked as not checked.
     detection_rule_check_seconds: Annotated[int, Field(ge=1)] = 60
 
     # --- Report-reshaping (professional-report front-matter + Composer) ---
