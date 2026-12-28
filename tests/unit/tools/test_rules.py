@@ -248,7 +248,7 @@ class TestCapa:
             "format": "pe",
             "arch": "i386",
             "os": "windows",
-            "rule_count": 2,
+            "rules_matched": 2,
             "sha256": "a" * 64,
         }
         by_rule = {row["rule"]: row for row in result["capabilities"]}

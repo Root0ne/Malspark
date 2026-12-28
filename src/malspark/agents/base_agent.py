@@ -3339,6 +3339,13 @@ _VIEW_SYSTEM_WITHOUT_TECHNIQUES = (
     "the evidence does not support a claim, omit it.\n" + CLAIM_FORMAT_WITHOUT_TECHNIQUE_FRAGMENT
 )
 
+# The system prompt of the question which claims a revision takes back
+# (``BaseAnalyst.claims_it_takes_back``): sent without tools, the same to every analyst.
+_TAKEN_BACK_SYSTEM = (
+    "You are one of the analysts of a malware analysis. You wrote the sentences and the "
+    "claims quoted below."
+)
+
 # Per-domain ordered facets. ``_view_specs`` returns the first N (N=2 -> the first
 # two; N=4 -> all four). Each entry: (key, focused instruction).
 _DOMAIN_FACETS: dict[str, list[tuple[str, str]]] = {
@@ -13708,10 +13715,7 @@ class BaseAnalyst(BudgetMeter, ABC):
                 return str(
                     self._invoke_llm_with_timeout(
                         [
-                            SystemMessage(
-                                content=f"You are the {self.name} analyst of a malware analysis. "
-                                "You wrote the sentences and the claims quoted below."
-                            ),
+                            SystemMessage(content=_TAKEN_BACK_SYSTEM),
                             HumanMessage(content=question),
                         ],
                         timeout,
