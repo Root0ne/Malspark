@@ -82,6 +82,7 @@ from malspark.pipeline.feedback_mode import feeds_back
 from malspark.pipeline.validation import (
     CHANNEL_BINDING_CODE,
     DENIAL_WITHOUT_READING_CODE,
+    EMPTY_BESIDE_CLAIMS_CODE,
     KEPT_WITH_A_FINDING,
     MARKED_IN_PLACE,
     NUMERIC_CONFIDENCE_CODE,
@@ -105,6 +106,7 @@ from malspark.pipeline.validation import (
     compared_values,
     configuration_citation_violations,
     echoed_argument_citations,
+    empty_section_violation,
     flow_voice_violations,
     identifier_citation_violations,
     keep_known_keys,
@@ -128,6 +130,7 @@ from malspark.pipeline.validation import (
     with_calls_said,
     wrong_entry_citations,
 )
+from malspark.reporting.claims_head import claims_list_lines, claims_list_text
 from malspark.reporting.composer_pro import (
     ANALYST_SECTIONS,
     ConclusionOut,
@@ -156,6 +159,7 @@ from malspark.reporting.composer_pro import (
 )
 from malspark.reporting.evidence_bundles import (
     BY_TECHNIQUE,
+    EARLIER_LEFT_OUT,
     JUDGE_FACTS,
     LISTED_FACTS,
     PLATFORM_CITED_FACTS,
@@ -174,6 +178,8 @@ from malspark.reporting.evidence_bundles import (
     sandbox_saw_no_persistence,
     sandbox_start_matcher,
     sandbox_start_question,
+    subject_claims,
+    without_earlier_wordings,
 )
 from malspark.reporting.judge_decision import is_benign
 from malspark.reporting.models import (
@@ -843,6 +849,8 @@ def _bundle_text(
             lines.append(f"- {label}{shown}" + _where_quoted(claim, entries, started) + held)
         if left_out := bundle.get(CLAIMS_LEFT_OUT):
             lines.append(_left_out_line(left_out))
+        if earlier := bundle.get(EARLIER_LEFT_OUT):
+            lines.append(_earlier_line(earlier))
         lines.append("")
     tools = bundle.get("tool_outputs") or []
     if tools:
@@ -1166,6 +1174,15 @@ def _left_out_line(count: int) -> str:
     )
 
 
+def _earlier_line(count: int) -> str:
+    said = "claim is" if count == 1 else "claims are"
+    return (
+        f"- {count} more analyst {said} not shown: "
+        f"{'an earlier wording' if count == 1 else 'each an earlier wording'} of a claim shown "
+        "above, which its analyst did not withdraw."
+    )
+
+
 def _item_sizes(bundle: dict[str, Any], entries: EntryTexts | None) -> tuple[list[int], list[int]]:
     """The characters each claim, with its holders note, and each tool answer, with its fact
     lines, takes where it is shown whole (:func:`_bundle_text`)."""
@@ -1308,8 +1325,9 @@ def _published_techniques(report: MalwareReport) -> str:
 SECTION_ATTEMPTS = 2
 # The findings a parsed structured answer is asked once about, its raw answer
 # standing for the validation loop's first: a value it does not publish, and
-# the analyst report's style, shape and channel findings. Every other finding
-# on that path is only checked and recorded.
+# the analyst report's style, shape and channel findings, and an answer that is
+# empty beside claims of the section's subject. Every other finding on that path
+# is only checked and recorded.
 ASKED_ON_A_PARSED_ANSWER: frozenset[str] = frozenset(
     {
         UNPUBLISHED_VALUE_CODE,
@@ -1319,6 +1337,7 @@ ASKED_ON_A_PARSED_ANSWER: frozenset[str] = frozenset(
         CHANNEL_BINDING_CODE,
         VALUE_NOT_CARRIED_CODE,
         DENIAL_WITHOUT_READING_CODE,
+        EMPTY_BESIDE_CLAIMS_CODE,
     }
 )
 # The fact a channel section is shown: each recovered network value and the
@@ -1565,11 +1584,14 @@ def section_bundle(
     ``folded``: read once per report by the caller), so it states their facts
     where they belong; a channel section is shown the functions the recovering
     tools name around each network value. Each captured answer keeps the note an
-    analyst read beside it (``agents.import_names``).
+    analyst read beside it (``agents.import_names``). An earlier wording of a claim is left
+    out where the later one is shown (``without_earlier_wordings``).
     """
     if section in ANALYST_SECTIONS:
         return analyst_bundle(section, report, report.technical_evidence, isr_reports)
-    bundle = bundle_for(section, report, report.technical_evidence, isr_reports)
+    bundle = without_earlier_wordings(
+        bundle_for(section, report, report.technical_evidence, isr_reports)
+    )
     bundle = {**bundle, "tool_outputs": _with_notes(bundle.get("tool_outputs") or [], report)}
     if folded is None:
         folded = statements_to_fold(report)
@@ -1700,6 +1722,8 @@ class ReportComposer:
         # their names, set per ``compose`` call (:meth:`_head_groups`).
         self._head_groups_found: dict[int, str] = {}
         self._noted_sections: set[str] = set()
+        # How many claims in force each section's window lists in that head, by section.
+        self._claims_listed: dict[str, int] = {}
         # The sections whose manual-path requests share that head: on the
         # manual path no section sends a tool, so every section with evidence.
         self._manual_noted_sections: set[str] = set()
@@ -2078,6 +2102,7 @@ class ReportComposer:
 
         # The sections whose requests share one cacheable head, noted on the
         # request so the provider caches it once (``SHARED_HEAD``).
+        self._claims_listed = {}
         self._head_groups_found = self._head_groups(plan, report, isr_reports)
         self._noted_sections = {plan[index].section for index in self._head_groups_found}
         # A section whose structured answer is not read is asked again on the
@@ -2303,7 +2328,8 @@ class ReportComposer:
         A group of one shares nothing and is left out, so its request carries
         no breakpoint and pays no cache write. ``manual`` asks for the manual
         path's groups whatever path the sections are first sent on: a
-        structured answer that is not read is asked again there.
+        structured answer that is not read is asked again there. Sections whose
+        window lists a different number of claims in the head share none.
         """
         llm = getattr(self, "llm", None)
         if llm is None or not _caches_once_answered(llm):
@@ -2315,11 +2341,29 @@ class ReportComposer:
             and self._schema_tool_offered()
         )
         members: dict[str, list[int]] = {}
+        in_force = len(claims_list_lines(isr_reports))
+        known: dict[str, int] | None = getattr(self, "_claims_listed", None)
+        if known is None:
+            known = self._claims_listed = {}
         for index, planned in enumerate(plan):
             bundle = self._bundle(planned.section, report, isr_reports)
             if nothing_to_say(planned.section, bundle, report, isr_reports):
                 continue
             key = planned.schema.__name__ if structured else ""
+            listed = known.get(planned.section, in_force if self._room_chars() is None else None)
+            if listed is None:
+                _head, _chars, listed = self._head_for(
+                    planned.section,
+                    bundle,
+                    report,
+                    isr_reports,
+                    planned.schema,
+                    planned.instruction,
+                )
+                known[planned.section] = listed
+            if listed != in_force:
+                # Its window lists fewer claims: another head than the group's.
+                key = f"{key} {listed}"
             members.setdefault(key, []).append(index)
         return {
             index: key for key, indexes in members.items() if len(indexes) > 1 for index in indexes
@@ -2359,6 +2403,56 @@ class ReportComposer:
         record = _SECTION_RECORD.get()
         return self.validation_tally if record is None else record.tally
 
+    def _head_for(
+        self,
+        section: str,
+        bundle: dict[str, Any],
+        report: MalwareReport,
+        isr_reports: dict[str, Any] | None,
+        schema: type[BaseModel],
+        instruction: str,
+    ) -> tuple[list[str], int, int]:
+        """The blocks that open a section's prompt, the characters of the prompt without its
+        claims and tool answers, and how many claims in force the head lists.
+
+        The prompt is measured with each claim and tool answer empty, so only its line's own
+        lead is charged. The list of claims comes last and takes only what the section's own
+        claims, tool answers and code leave of the window (``claims_head.claims_list_text``).
+        """
+        from malspark.pipeline.run_state import with_run_state
+
+        head: list[str] = []
+        run_state = str(getattr(self, "_run_state", "") or "")
+        if run_state:
+            head.append(with_run_state("", run_state))
+        facts = str(getattr(self, "_facts_block", "") or "")
+        if facts:
+            head.append(facts)
+        # What the report already publishes, so a section cannot call a
+        # technique unsupported that the report's own ATT&CK table carries.
+        published = _published_techniques(report)
+        if published:
+            head.append(published)
+        entries = getattr(self, "_entries", None)
+        contract = section_contract(section, schema)
+        started = sandbox_start_matcher(report)
+        without = "\n\n".join(
+            [*head, instruction, contract, _bundle_text(section, bundle, entries, -1, started)]
+        )
+        prompt_chars = len(_SYSTEM) + len(without)
+        lines = claims_list_lines(isr_reports)
+        room = self._room_chars()
+        if lines and room is not None:
+            claims, tools = _item_sizes(bundle, entries)
+            code = "\n".join(_function_lines(bundle))
+            measured = "\n".join(_function_lines(bundle, measuring=True))
+            room -= prompt_chars + sum(claims) + sum(tools) + len(code) - len(measured) + 2
+        listing, listed = claims_list_text(lines, room)
+        if listing:
+            head.append(listing)
+            prompt_chars += len(listing) + 2
+        return head, prompt_chars, listed
+
     async def _author(
         self,
         section: str,
@@ -2383,21 +2477,7 @@ class ReportComposer:
         bundle = self._bundle(section, report, isr_reports)
         if nothing_to_say(section, bundle, report, isr_reports):
             return None
-        from malspark.pipeline.run_state import with_run_state
-
-        head: list[str] = []
-        run_state = str(getattr(self, "_run_state", "") or "")
-        if run_state:
-            head.append(with_run_state("", run_state))
-        facts = str(getattr(self, "_facts_block", "") or "")
-        if facts:
-            head.append(facts)
-        # What the report already publishes, so a section cannot call a
-        # technique unsupported that the report's own ATT&CK table carries.
-        published = _published_techniques(report)
-        if published:
-            head.append(published)
-        # The two standing blocks lead, then the instruction, then the exact
+        # The standing blocks lead, then the instruction, then the exact
         # object the answer has to be, then the section's own bundle. The
         # object is in the prompt because the manual parse is the primary path
         # on a local server — ``with_structured_output`` is skipped there — and
@@ -2408,12 +2488,10 @@ class ReportComposer:
         # holders note names it (``evidence_bundles.sandbox_start_matcher``).
         started = sandbox_start_matcher(report)
         # The claims and the tool answers share what the model's window leaves
-        # after its reply and the rest of this prompt; measured on the prompt
-        # with each of them empty, so only its line's own lead is charged.
-        without = "\n\n".join(
-            [*head, instruction, contract, _bundle_text(section, bundle, entries, -1, started)]
+        # after its reply and the rest of this prompt (:meth:`_head_for`).
+        head, prompt_chars, _listed = self._head_for(
+            section, bundle, report, isr_reports, schema, instruction
         )
-        prompt_chars = len(_SYSTEM) + len(without)
         logger.info(
             "ReportComposer: section '%s' output budget: %s.",
             section,
@@ -2501,6 +2579,7 @@ class ReportComposer:
                     section=section,
                     validators=validators or [],
                     manual_messages=manual_messages,
+                    subject=subject_claims(section, bundle),
                 ),
                 wait,
                 prompt_size,
@@ -2895,6 +2974,7 @@ class ReportComposer:
         section: str = "",
         validators: list[Validator] | None = None,
         manual_messages: list[BaseMessage] | None = None,
+        subject: Sequence[str] = (),
     ) -> BaseModel | None:
         """One section's answer: the structured path, else the manual parse.
 
@@ -2905,6 +2985,10 @@ class ReportComposer:
         ``manual_messages`` are ``messages`` noted for the manual path's
         cached head (:meth:`_head_groups` with ``manual``), sent in their
         place once the structured path is not taken or holds nothing to read.
+
+        ``subject`` are the labels of the claims of its own subject the section is
+        shown: an answer empty beside them is asked about once, on either path, and
+        an empty answer to that question stands.
         """
         # Skipped outright on endpoints where structured output does not work
         # — see ``structured_output_supported``. The per-section timeout below
@@ -2914,6 +2998,7 @@ class ReportComposer:
         prose = _PROSE_FIELDS.get(schema, ())
         entries = getattr(self, "_entries", None)
         answers = getattr(self, "_answers", None)
+        validators = [*(validators or []), lambda p: _empty_beside(p, schema, subject)]
         # The structured attempt's answer when it carries no object the schema
         # reads but does carry text or a tool call's arguments (or a parsed one
         # with an unpublished-value finding, ``parsed_kept``): the model was
@@ -3171,10 +3256,10 @@ class ReportComposer:
 
         def _validate(payload: Any) -> list[Violation]:
             # A declined section is an empty one, not a broken one: the model
-            # looked at the bundle and said there is nothing here. Asking it
-            # again would be arguing with a correct answer.
+            # looked at the bundle and said there is nothing here. It is asked
+            # again only beside claims of its own subject, as any empty answer is.
             if declined:
-                return []
+                return [empty_section_violation(subject)] if subject else []
             if cut and cut_at:
                 # Whatever a repair made of the text, it is the front of an
                 # answer the cap ended: the model is told why, and asked once
@@ -3276,6 +3361,7 @@ class ReportComposer:
             reply_to_calls=kept is not None,
             keep=_keep_first_unless_better,
             on_uncorrected=uncorrected.append,
+            answered=_empty_again,
         )
         self._tally().retries += retries
         self._tally().count(violations)
@@ -3285,6 +3371,10 @@ class ReportComposer:
             logger.info(
                 "ReportComposer: section '%s' declined by the model (no content); skipping.",
                 section or schema.__name__,
+            )
+            self._record_ungrounded(
+                section or schema.__name__,
+                [v for v in violations if v.code == EMPTY_BESIDE_CLAIMS_CODE],
             )
             return None
         # A section whose shape is wrong cannot be published; a section that
@@ -3778,6 +3868,28 @@ def _message_text(msg: Any) -> str:
     text = answer_text(getattr(msg, "content", msg))
     calls = [call for call in getattr(msg, "tool_calls", None) or [] if isinstance(call, dict)]
     return text + "".join(json.dumps(call.get("args"), ensure_ascii=False) for call in calls)
+
+
+def _empty_beside(payload: Any, schema: type[BaseModel], subject: Sequence[str]) -> list[Violation]:
+    """The question about an answer that reads and fills no field, beside the claims
+    ``subject`` names; none where the section was shown none of its own."""
+    if payload is None or not subject:
+        return []
+    try:
+        filled = _has_content(schema.model_validate(payload))
+    except ValueError:
+        return []  # The schema's own finding is asked instead.
+    return [] if filled else [empty_section_violation(subject)]
+
+
+def _empty_again(left: list[Violation], shown: list[Violation]) -> list[Violation]:
+    """``left`` with the question about an empty answer marked answered where it was asked:
+    empty given again is one of the answers it names."""
+    asked = any(v.code == EMPTY_BESIDE_CLAIMS_CODE for v in shown)
+    return [
+        replace(v, answered=True) if asked and v.code == EMPTY_BESIDE_CLAIMS_CODE else v
+        for v in left
+    ]
 
 
 def _has_content(model: BaseModel) -> bool:

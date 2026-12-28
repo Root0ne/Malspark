@@ -28,6 +28,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from malspark.core.config import Settings
 from malspark.llm import anthropic_history
 from malspark.llm.anthropic_provider import AnthropicProvider
+from malspark.reporting.claims_head import claims_list_lines, claims_list_text
 from malspark.reporting.composer import (
     COMPOSED_SECTIONS,
     ReportComposer,
@@ -253,7 +254,8 @@ class TestTheHeadIsCachedOnce:
             # The turn's end too: the section's validation retry sends it again.
             assert rest["cache_control"] == head["cache_control"]
             heads.add(head["text"])
-        assert heads == {f"{FACTS}\n\n{_published_techniques(_report())}\n\n"}, (
+        claims, _listed = claims_list_text(claims_list_lines(_isr()))
+        assert heads == {f"{FACTS}\n\n{_published_techniques(_report())}\n\n{claims}\n\n"}, (
             "one prefix, the same on every section"
         )
         assert len({json.dumps(b.get("system"), sort_keys=True) for b in wire.bodies}) == 1

@@ -21,6 +21,7 @@ import pytest
 from langchain_core.messages import AIMessage, BaseMessage
 from langchain_openai.chat_models.base import _convert_message_to_dict
 
+from malspark.reporting.claims_head import claims_list_lines, claims_list_text
 from malspark.reporting.composer import COMPOSED_SECTIONS, ReportComposer
 from malspark.reporting.models import (
     FileHashes,
@@ -351,8 +352,9 @@ def test_the_head_note_rides_on_the_section_request(concurrent: bool) -> None:
     from malspark.reporting.composer import _published_techniques
 
     heads = {str(m.content)[: m.response_metadata[SHARED_HEAD]] for m in seen}
-    # The head: the facts, then the techniques the report publishes.
-    assert heads == {f"FACTS\n\n{_published_techniques(report)}\n\n"}
+    # The head: the facts, the techniques the report publishes, then the claims in force.
+    claims, _listed = claims_list_text(claims_list_lines(_isr()))
+    assert heads == {f"FACTS\n\n{_published_techniques(report)}\n\n{claims}\n\n"}
 
 
 class TestTheLeadReleasesItsGroup:
@@ -588,6 +590,8 @@ class TestAgainstTheSequentialBase:
     section and its example to show no option. The Markdown and HTML digests were re-pinned
     when the identifier table's footer came to say a row is published where the platform found
     it in an entry it cites, whole or inside a longer run: that line is the only change.
+    The request bodies were re-pinned when the shared head came to end with the list of the
+    claims in force: that block is the only change.
     """
 
     def test_the_requests_and_the_report_are_those_of_the_base(self) -> None:

@@ -8938,6 +8938,32 @@ def library_only_claims_violation(isr: Any) -> Violation | None:
 SECTION_CUT_HEAD_CHARS = 160
 
 
+def empty_section_violation(labels: Sequence[str]) -> Violation:
+    """What a section that wrote nothing beside claims of its own subject is asked.
+
+    ``labels`` are the claims it was shown, each ``<analyst> claim <number>``
+    (``claim_coverage.claim_label``), said analyst by analyst.
+    """
+    by_agent: dict[str, list[str]] = {}
+    for label in labels:
+        agent, _claim, number = label.rpartition(" claim ")
+        by_agent.setdefault(agent, []).append(number)
+    named = "; ".join(
+        f"{safe_finding_value(agent)} claim{'s' if len(numbers) != 1 else ''} {', '.join(numbers)}"
+        for agent, numbers in by_agent.items()
+    )
+    return Violation(
+        code=EMPTY_BESIDE_CLAIMS_CODE,
+        message=(
+            "the answer leaves every field of this section empty, and the evidence above holds "
+            f"analyst claims on its subject, {int(len(labels))} in all: {named}. Read them "
+            "again. Write what they state that belongs in this section, each statement with its "
+            "entries. If nothing in them belongs here, empty is an answer: give the same empty "
+            "object again."
+        ),
+    )
+
+
 def section_cut_violation(
     cap: int, *, chars: int = 0, begun: int = 0, head: str = "", distinct: int = 0
 ) -> Violation:
@@ -9580,6 +9606,10 @@ OPTION_NUMBERS_DIFFER_CODE = "report.option_numbers_differ"
 # A section that says the records that could show an act were not read for it, and denies the
 # act (``reporting.unread_denials``): the section is asked once for the denial to go.
 DENIAL_WITHOUT_READING_CODE = "section.denial_without_reading"
+# A section shown claims of its own subject that answers with nothing in any field
+# (``empty_section_violation``). Asked once, naming the claims; an empty answer given again
+# stands, recorded as answered.
+EMPTY_BESIDE_CLAIMS_CODE = "section.empty_beside_claims"
 
 # The codes a report round's answer is kept with. A broken shape leaves nothing
 # to print; each of these leaves a printable answer with a finding beside it.
@@ -9658,6 +9688,7 @@ KEPT_WITH_A_FINDING: frozenset[str] = frozenset(
         COMMAND_VALUES_CODE,
         OPTION_NUMBERS_DIFFER_CODE,
         DENIAL_WITHOUT_READING_CODE,
+        EMPTY_BESIDE_CLAIMS_CODE,
         UNPUBLISHED_RECOMMENDATION_CODE,
         UNPUBLISHED_RECOMMENDATION_TECHNIQUE_CODE,
         NO_RECOMMENDATION_CODE,
