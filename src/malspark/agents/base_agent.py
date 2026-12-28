@@ -156,10 +156,12 @@ from malspark.pipeline.feedback_mode import RECORD_ONLY, feeds_back
 from malspark.pipeline.feedback_mode import SETTING as FEEDBACK_SETTING
 from malspark.pipeline.retry_merge import (
     RetryMerge,
+    asked_places,
+    disputes_after_retry,
     flagged_blocks,
     merge_retry,
+    questions_after_retry,
     read_withdrawals,
-    unwritten_questions,
 )
 from malspark.pipeline.run_state import NO_LIMIT, NoLimit, budget_line
 from malspark.pipeline.turns import with_question
@@ -203,6 +205,7 @@ from malspark.pipeline.validation import (
     describe_stands_alone,
     describe_without_a_turn,
     discarded_retry_row,
+    disputes_naming_unissued,
     exit_branches_left_out,
     library_only_claims,
     parse_violations,
@@ -11923,8 +11926,11 @@ class BaseAnalyst(BudgetMeter, ABC):
             if any(v.path.endswith(DISPUTES_PATH) for v in shown):
                 from malspark.agents.static_analyst import _parse_disputes
 
-                parsed.dissent_items = _parse_disputes(prose)
-                written_aside = bool(parsed.dissent_items)
+                again = _parse_disputes(prose)
+                written_aside = bool(again)
+                parsed.dissent_items = (
+                    disputes_after_retry(isr.dissent_items, again, disputes_asked) if again else []
+                )
             if not parsed.dissent_items and isr.dissent_items:
                 parsed.dissent_items = list(isr.dissent_items)
             if isinstance(findings, list):
@@ -11942,12 +11948,10 @@ class BaseAnalyst(BudgetMeter, ABC):
                 # a question is never lost because a retry left it unwritten.
                 asked = questions[q_mark:]
                 del questions[q_mark:]
-                if asked and any("open_questions[" in v.path for v in shown):
+                places = asked_places([v.path for v in shown], "open_questions")
+                if asked and places:
                     written_aside = True
-                parsed.open_questions = [
-                    *asked,
-                    *unwritten_questions(isr.open_questions, asked),
-                ]
+                parsed.open_questions = questions_after_retry(isr.open_questions, asked, places)
             retry_cut = getattr(self, "_last_answer_cut", None)
             cuts[id(parsed)] = [(*retry_cut, chunk)] if retry_cut is not None else []
             self._last_answer_cut = None
@@ -11969,6 +11973,10 @@ class BaseAnalyst(BudgetMeter, ABC):
         # What the retry was asked about, as sent: the claims a merged retry
         # was asked to fix are named by the flags' paths.
         shown: list[Violation] = []
+        # The disputes it is asked about: read before it is, for the ids it issues.
+        disputes_asked = disputes_naming_unissued(
+            isr.dissent_items, issued_by(getattr(self, "evidence_counter", None))
+        )
 
         def _asked_blocks(first_answer: AgentISR) -> list[int]:
             """The claim blocks of ``first_answer`` the questions sent were about.
@@ -12002,6 +12010,7 @@ class BaseAnalyst(BudgetMeter, ABC):
                 raw_answers.get(id(retried), ""),
                 asked=_asked_blocks(first_answer),
                 asked_about=[v.subject for v in shown if v.subject],
+                asked_paths=[v.path for v in shown],
             )
             if merge.merged is not None and cuts.get(id(retried)):
                 return RetryMerge(
@@ -13653,8 +13662,8 @@ class BaseAnalyst(BudgetMeter, ABC):
     def claims_it_takes_back(self, question: str) -> str:
         """This analyst's answer to which claims its revision takes back (``pipeline.taken_back``).
 
-        One call with no tools: the question holds the revision's own sentences
-        and the claims they may mean, and nothing else is needed to answer it.
+        One call with no tools: the question holds the revision's own sentences,
+        its claims and the claims the sentences may mean.
         It shares the time its revision's loop left, like any question after a
         loop; ``""`` where that is too short or the call failed.
         """
@@ -13673,7 +13682,7 @@ class BaseAnalyst(BudgetMeter, ABC):
                         [
                             SystemMessage(
                                 content=f"You are the {self.name} analyst of a malware analysis. "
-                                "You wrote the answer and the revision quoted below."
+                                "You wrote the sentences and the claims quoted below."
                             ),
                             HumanMessage(content=question),
                         ],

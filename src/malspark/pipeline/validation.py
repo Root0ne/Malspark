@@ -912,12 +912,22 @@ def unissued_evidence_violation(never: _NeverIssued, *, path: str) -> Violation:
     )
 
 
+def disputes_naming_unissued(disputes: Iterable[Any] | None, issued: int | None) -> frozenset[int]:
+    """The places of the ``disputes`` that name an id the run never issued. None without a count."""
+    if issued is None:
+        return frozenset()
+    return frozenset(
+        at for at, said in enumerate(disputes or ()) if _ids_never_issued(str(said or ""), issued)
+    )
+
+
 def unissued_outside_claims(isr: Any, issued: int | None) -> list[Violation]:
     """The questions for the ids the run never issued that stand outside the claim blocks.
 
     One per finding, with the ids of the artifacts it holds, one per open question and
     one for the disputes, each saying how that part is written again: a finding under
-    its title, a question in its own words, the disputes whole. None without a count.
+    its title, a question and each dispute that names one in its own words. None without
+    a count.
     """
     if issued is None:
         return []
@@ -964,7 +974,7 @@ def unissued_outside_claims(isr: Any, issued: int | None) -> list[Violation]:
     _ask(
         getattr(isr, "dissent_items", None) or [],
         "Your DISPUTES section names",
-        "Write the whole section again",
+        "Write each dispute that names one again under DISPUTES in the same words",
         DISPUTES_PATH,
     )
     return found

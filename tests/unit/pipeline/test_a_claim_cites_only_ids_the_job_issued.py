@@ -209,6 +209,7 @@ class TestOutsideTheClaims:
 
         assert found.path == "static.dissent_items"
         assert "Your DISPUTES section names ev_0050, ev_0051, " in found.message
+        assert "Write each dispute that names one again under DISPUTES in the same" in found.message
 
     def test_issued_ids_and_a_missing_count_ask_nothing(self) -> None:
         parts = {
@@ -425,6 +426,89 @@ def test_an_open_question_written_again_replaces_the_one_asked_about() -> None:
         ("Is the key fixed?", ["ev_0002"])
     ]
     assert [c.evidence_ref for c in result.claims] == ["[ev_0003]"]
+
+
+@pytest.mark.usefixtures("asks")
+@pytest.mark.parametrize(
+    "again", ["[ev_0002] shows no beacon.", "The capture holds no beacon ([ev_0002])."]
+)
+def test_the_disputes_not_written_again_stay(again: str) -> None:
+    analyst = _Analyst([f"DISPUTES:\n- {again}\n"])
+    first = analyst._text_to_isr(FIXED, 1)
+    first.dissent_items = [
+        "The peer's key is no key.",
+        "[ev_0050] shows no beacon.",
+        "The mutex is the packer's ([ev_0001]).",
+    ]
+
+    result = _checked(analyst, first)
+
+    assert result.dissent_items == [
+        "The peer's key is no key.",
+        again,
+        "The mutex is the packer's ([ev_0001]).",
+    ]
+
+
+@pytest.mark.usefixtures("asks")
+def test_a_dispute_asked_about_and_left_unwritten_stays() -> None:
+    analyst = _Analyst(["DISPUTES:\n- [ev_0002] shows no beacon.\n"])
+    first = analyst._text_to_isr(FIXED, 1)
+    first.dissent_items = ["[ev_0051] names no key.", "[ev_0050] shows no beacon."]
+
+    result = _checked(analyst, first)
+
+    assert result.dissent_items == ["[ev_0051] names no key.", "[ev_0002] shows no beacon."]
+
+
+@pytest.mark.usefixtures("asks")
+@pytest.mark.parametrize("corrected", ["ev_0002", "ev_0003"])
+@pytest.mark.parametrize("asked_at", [0, 1])
+def test_of_two_questions_in_the_same_words_the_one_asked_about_is_replaced(
+    asked_at: int, corrected: str
+) -> None:
+    def _question(entry: str) -> OpenQuestion:
+        return OpenQuestion(question="Is the key fixed?", why_open="other", evidence_ids=[entry])
+
+    block = (
+        '```malspark-findings\n{"open_questions": [{"question": "Is the key fixed?", '
+        f'"why_open": "other", "evidence_ids": ["{corrected}"]}}]}}\n```'
+    )
+    analyst = _Analyst([block])
+    first = analyst._text_to_isr(FIXED, 0)
+    first.open_questions = [_question("ev_0003")]
+    first.open_questions.insert(asked_at, _question("ev_0050"))
+
+    result = _checked(analyst, first)
+
+    # Written with the id of the other, the two are one question.
+    assert sorted(q.evidence_ids[0] for q in result.open_questions) == sorted(
+        {corrected, "ev_0003"}
+    )
+
+
+@pytest.mark.usefixtures("asks")
+@pytest.mark.parametrize(
+    "titles", [("Ключ в файле", "Имя мьютекса"), ("It reads a key", "It reads a key")]
+)
+def test_the_finding_asked_about_is_the_one_replaced(titles: tuple[str, str]) -> None:
+    block = (
+        f'```malspark-findings\n{{"findings": [{{"title": "{titles[1]}", '
+        '"detail": "corrected", "evidence_ids": ["ev_0002"]}]}\n```'
+    )
+    analyst = _Analyst([block])
+    first = analyst._text_to_isr(FIXED, 0)
+    first.findings = [
+        Finding(title=titles[0], detail="kept", evidence_ids=["ev_0001"]),
+        Finding(title=titles[1], detail="asked", evidence_ids=["ev_0050"]),
+    ]
+
+    result = _checked(analyst, first)
+
+    assert [(f.title, f.detail) for f in result.findings] == [
+        (titles[0], "kept"),
+        (titles[1], "corrected"),
+    ]
 
 
 def test_an_analyst_without_a_counter_is_not_asked() -> None:

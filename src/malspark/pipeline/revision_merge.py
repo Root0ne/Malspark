@@ -2065,6 +2065,27 @@ def claims_named_in_force(
     return named
 
 
+def claims_a_line_rules_on(in_force: Any, named: Any) -> tuple[int, ...]:
+    """The claims of ``in_force`` a blocking line withdraws where a revision leaves them unanswered.
+
+    ``named`` is one analyst's rows of :func:`claims_named_in_force`; the
+    numbers are those the merge's line rule reaches (:func:`_speaking_lines`).
+    """
+    if not named:
+        return ()
+    parts = [dict(getattr(named, part, {}) or {}) for part in ("expanded", "clauses", "anchored")]
+    return tuple(
+        block.number
+        for block in _blocks(list(getattr(in_force, "claims", None) or []))
+        if _speaking_lines(block, named, *parts).ruling
+    )
+
+
+def claim_sentences(claims: Sequence[Any]) -> list[str]:
+    """The sentence of each claim block of ``claims``, in order, each block once."""
+    return [block.sentence for block in _blocks(claims)]
+
+
 def claims_left_unread(answer: str) -> int:
     """How many claims ``answer`` began that its reading did not read.
 

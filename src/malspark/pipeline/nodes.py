@@ -6638,6 +6638,21 @@ def make_revision_node(container: ServiceContainer, *, stage: Any = None) -> Any
         # excerpt of the claims its lines name, or the whole report and why.
         peers_shown: dict[str, dict[str, Any]] = {}
 
+        # Per analyst, the claims each line of the round's mediation named, and
+        # whether the line blocks (``revision_merge``: a blocking line's claim
+        # the revision leaves unanswered is withdrawn by rule). A claim number
+        # written for no analyst is read for the one whose claim in force
+        # shares an id or an address with it (``debate_facts.OwnedClaim``).
+        try:
+            named_by_lines = claims_named_in_force(
+                contested,
+                list(agent_names),
+                {name: kept_isrs.get(name) for name in agent_names},
+            )
+        except Exception as exc:  # noqa: BLE001 — no lines read is no claim named
+            logger.debug("revision: the lines' claim numbers were not read (%s).", exc)
+            named_by_lines = {}
+
         async def _revise_one(name: str) -> tuple[str, AgentISR]:
             # Same guard the analyst node applies before the initial pass. It
             # was missing here, so every negotiation round re-ran the analysts
@@ -6748,12 +6763,18 @@ def make_revision_node(container: ServiceContainer, *, stage: Any = None) -> Any
                         can_read=can_read,
                     ),
                     kept_isrs.get(name),
+                    named_by_lines.get(name),
                 ),
                 iteration,
                 **offered,
             )
             return await asyncio.to_thread(
-                with_claims_taken_back, agent, result, kept_isrs.get(name), int(iteration)
+                with_claims_taken_back,
+                agent,
+                result,
+                kept_isrs.get(name),
+                int(iteration),
+                named_by_lines.get(name),
             )
 
         # Slot-topology parity with the initial fan-out (builder.py). On a
@@ -6868,20 +6889,6 @@ def make_revision_node(container: ServiceContainer, *, stage: Any = None) -> Any
                 display_name=label,
             )
 
-        # Per analyst, the claims each line of the round's mediation named, and
-        # whether the line blocks (``revision_merge``: a blocking line's claim
-        # the revision leaves unanswered is withdrawn by rule). A claim number
-        # written for no analyst is read for the one whose claim in force
-        # shares an id or an address with it (``debate_facts.OwnedClaim``).
-        try:
-            named_by_lines = claims_named_in_force(
-                contested,
-                list(agent_names),
-                {name: kept_isrs.get(name) for name in agent_names},
-            )
-        except Exception as exc:  # noqa: BLE001 — no lines read is no claim named
-            logger.debug("revision: the lines' claim numbers were not read (%s).", exc)
-            named_by_lines = {}
         # An analyst the mediation did not name keeps its answer in force.
         for name in agent_names:
             if name not in asked:

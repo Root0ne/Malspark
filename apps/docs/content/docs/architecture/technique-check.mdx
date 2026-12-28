@@ -901,12 +901,18 @@ replaces it without the address test. What it does not do: it never withdraws
 the claim. With no block restating it, the claim stays in force, carried, with
 the line's mark where a line named it, and the line rule never withdraws a
 claim the disputes refer to, however the item reads. A debate round tells each analyst how a
-claim is taken out (`taken_back.TAKE_OUT_RULE`), and a revision that takes
+claim stays and how it is taken out (`taken_back.take_out_rule`), with the
+numbers of its claims a blocking line takes out where the revision neither
+writes them again nor names them in its disputes, and a revision that takes
 something of its own back in prose without such a line, while claims it did not
 write again would stand, is asked once which of them it means: the question
-holds its own sentences and those claims by number, and the `WITHDRAW` lines it
+holds its own sentences, the claims the revision writes (as many as the
+agent's input room holds, the rest counted) and the claims that would stand by
+number, and the `WITHDRAW` lines it
 answers with are put after its text and read as any are
-(`taken_back.with_claims_taken_back`). A claim it does not name stands. Only a `WITHDRAW` line,
+(`taken_back.with_claims_taken_back`). A claim it does not name stands, one it
+takes back in part among them where no claim of the revision states the rest.
+With `validation.feedback` at `record_only` it is not asked. Only a `WITHDRAW` line,
 or a block under the claim's number that declares the withdrawal, withdraws a
 claim. The item names the claim as its own ("my own earlier claim 17", "my
 claims 3 and 4", with a round only where that round is the answer in force's;

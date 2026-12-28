@@ -19,10 +19,11 @@ out and a finding with a new title is added. A finding the retry left
 unwritten while it added a new title may be the one it renamed, so it is put
 to the analyst (``unplaced``) rather than kept beside the new one in silence.
 
-An open question the retry writes in the words of one of the answer's
-replaces it (:func:`unwritten_questions`), and the disputes it wrote again take
-the place of the answer's where the turn asked about them (the caller reads them
-only then). The merged answer is the first answer with those changes and nothing
+An open question or a dispute the retry writes in the words of one of the
+answer's replaces it, the one asked about first where several have those words;
+what it did not write again stays (:func:`questions_after_retry`,
+:func:`disputes_after_retry`). The disputes are read only where the turn asked
+about them, by the caller. The merged answer is the first answer with those changes and nothing
 else: its notes and every field the retry does not write stay its own.
 
 The identity is the claim block's number: its place among the answer's claim
@@ -52,7 +53,7 @@ from __future__ import annotations
 
 import bisect
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any
@@ -734,20 +735,84 @@ def flagged_blocks(violations: Iterable[Any]) -> list[int]:
 
 
 def folded_title(value: Any) -> str:
-    """A finding's title as two titles are compared: case, marks and spacing aside."""
-    return " ".join(re.sub(r"[^a-z0-9]+", " ", str(value or "").lower()).split())
+    """A finding's title as two are compared, in any script: case, marks and spacing aside."""
+    return " ".join(re.findall(r"[^\W_]+", str(value or "").casefold()))
 
 
-def _asked_words(question: Any) -> str:
-    """An open question's words as two are compared: case, marks and entry ids aside."""
-    said = _ENTRY_ID_WRITTEN_RE.sub(" ", str(getattr(question, "question", "") or ""))
+def _asked_words(said: Any) -> str:
+    """An open question's or a dispute's words as two are compared: case, marks and ids aside."""
+    said = _ENTRY_ID_WRITTEN_RE.sub(" ", str(said or ""))
     return " ".join(re.findall(r"\w++", said.casefold()))
 
 
-def unwritten_questions(before: Sequence[Any], own: Sequence[Any]) -> list[Any]:
-    """The open questions of ``before`` that a retry that wrote ``own`` did not write again."""
-    again = {_asked_words(question) for question in own}
-    return [question for question in before if _asked_words(question) not in again]
+def _written_again(
+    before: Sequence[str], own: Sequence[str], asked: Collection[int]
+) -> dict[int, int]:
+    """``{place in before: place in own}`` for each item of an answer its retry writes again.
+
+    The one rule for the parts of an answer beside its claims: an item is
+    written again by one item of the same key, of several with that key the one
+    asked about (``asked``, by place) first, and an item not written again stays.
+    """
+    places: dict[str, list[int]] = {}
+    for place in sorted(range(len(before)), key=lambda at: (at in asked, -at)):
+        places.setdefault(before[place], []).append(place)
+    # Taken from the end of each key's places: the asked ones, then the others, in order.
+    return {places[key].pop(): at for at, key in enumerate(own) if places.get(key)}
+
+
+def _put_again(before: Sequence[Any], own: Sequence[Any], again: Mapping[int, int]) -> list[Any]:
+    """``before`` with each item written again in its place, then what is new in ``own``."""
+    taken = set(again.values())
+    # An item left that one of ``own`` says exactly is said once.
+    out = [
+        own[again[at]] if at in again else item
+        for at, item in enumerate(before)
+        if at in again or item not in own
+    ]
+    return [*out, *(item for at, item in enumerate(own) if at not in taken)]
+
+
+def questions_after_retry(
+    before: Sequence[Any], own: Sequence[Any], asked: Collection[int] = ()
+) -> list[Any]:
+    """The open questions ``before`` as a retry that wrote ``own`` leaves them."""
+    return _put_again(
+        before,
+        own,
+        _written_again(
+            [_asked_words(getattr(q, "question", "")) for q in before],
+            [_asked_words(getattr(q, "question", "")) for q in own],
+            asked,
+        ),
+    )
+
+
+def disputes_after_retry(
+    before: Sequence[str], own: Sequence[str], asked: Collection[int] = ()
+) -> list[str]:
+    """The disputes ``before`` as a retry that wrote ``own`` leaves them.
+
+    A dispute of the retry in words of its own is the new wording of one asked
+    about: the turn asks for those alone, so it takes the place of the next one
+    not written again.
+    """
+    again = _written_again(
+        [_asked_words(item) for item in before], [_asked_words(item) for item in own], asked
+    )
+    taken = set(again.values())
+    reworded = [at for at in range(len(own)) if at not in taken]
+    again.update(zip([at for at in sorted(asked) if at not in again], reworded, strict=False))
+    return _put_again(before, own, again)
+
+
+_PART_PATH_RE = re.compile(r"(?:^|\.)(findings|open_questions)\[(\d{1,6})\]$")
+
+
+def asked_places(paths: Iterable[str], part: str) -> frozenset[int]:
+    """The places of the findings or open questions (``part``) that flags on ``paths`` name."""
+    found = (_PART_PATH_RE.search(str(path or "")) for path in paths)
+    return frozenset(int(m.group(2)) for m in found if m is not None and m.group(1) == part)
 
 
 def _number(digits: str) -> str:
@@ -1061,6 +1126,7 @@ def merge_retry(
     answer: str,
     asked: Iterable[int] = (),
     asked_about: Iterable[str] = (),
+    asked_paths: Iterable[str] = (),
 ) -> RetryMerge:
     """``retried`` merged into ``first`` by claim block number (:class:`RetryMerge`).
 
@@ -1068,9 +1134,11 @@ def merge_retry(
     ``asked`` are the claim blocks of ``first`` (by index, as a flag's path
     names them) the question was about; ``asked_about`` the technique ids it
     asked about, which a claim the retry left as it was does not count as
-    values the retry dropped. Linear in the size of both answers.
+    values the retry dropped; ``asked_paths`` the flags' paths, which name the
+    findings and open questions it asked about. Linear in the size of both
+    answers.
     """
-    asked = list(asked)
+    asked, asked_paths = list(asked), list(asked_paths)
     why = numbering_unsettled(first)
     if why:
         return RetryMerge(why=why)
@@ -1096,13 +1164,17 @@ def merge_retry(
         return _not_merged(why)
     retry_findings = list(getattr(retried, "findings", None) or [])
     questions = list(getattr(first, "open_questions", None) or [])
-    new_questions = [
-        q for q in getattr(retried, "open_questions", None) or [] if q not in questions
-    ]
+    # The retry's own: beside them it holds the answer's it did not write again.
+    held = {id(q) for q in questions}
+    questions_again = questions_after_retry(
+        questions,
+        [q for q in getattr(retried, "open_questions", None) or [] if id(q) not in held],
+        asked_places(asked_paths, "open_questions"),
+    )
     disputes = list(getattr(first, "dissent_items", None) or [])
     disputes_again = list(getattr(retried, "dissent_items", None) or []) or disputes
     # A question about neither a claim nor a finding is answered where it was asked.
-    elsewhere = not asked and (bool(new_questions) or disputes_again != disputes)
+    elsewhere = not asked and (questions_again != questions or disputes_again != disputes)
     if not retry_blocks and not read and not retry_findings and not elsewhere:
         return _not_merged("the retry wrote no claim block, finding or withdrawal")
 
@@ -1193,13 +1265,16 @@ def merge_retry(
     findings: list[Any] = []
     findings_replaced = 0
     unwritten: list[Any] = []
-    for finding in first_findings:
-        title = folded_title(getattr(finding, "title", ""))
+    first_titles = [folded_title(getattr(finding, "title", "")) for finding in first_findings]
+    titled_again = _written_again(
+        first_titles, list(retry_titles), asked_places(asked_paths, "findings")
+    )
+    for at, finding in enumerate(first_findings):
+        title = first_titles[at]
         if title in withdrawn_titles:
             continue
-        again = retry_titles.pop(title, None)
-        if again is not None:
-            findings.append(again)
+        if at in titled_again:
+            findings.append(retry_titles.pop(title))
             findings_replaced += 1
         else:
             findings.append(finding)
@@ -1223,7 +1298,7 @@ def merge_retry(
             "claims": claims,
             "findings": findings,
             "artifacts": artifacts,
-            "open_questions": [*unwritten_questions(questions, new_questions), *new_questions],
+            "open_questions": questions_again,
             "dissent_items": disputes_again,
         }
     )
