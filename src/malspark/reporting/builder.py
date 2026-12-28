@@ -22,6 +22,7 @@ after this deterministic phase.
 from __future__ import annotations
 
 import dataclasses
+import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -36,10 +37,12 @@ from malspark.pipeline.outcome import (
     INCONCLUSIVE_VERDICT,
     normalise_verdict,
 )
+from malspark.reporting import tool_kinds
 from malspark.reporting.asked_names import AskedNames
 from malspark.reporting.dedupe import MergeTally, indicator_fingerprint, registry_record
 from malspark.reporting.ledger_projection import (
     analyst_listed_values,
+    answers_kept_apart,
     directed_text_from_ledger,
     dynamic_from_ledger,
     identity_from_ledger,
@@ -59,6 +62,7 @@ from malspark.reporting.models import (
     JudgeIndicator,
     KeyFinding,
     MalwareReport,
+    ObservedIn,
     ReportFrontMatter,
     ReputationAnswer,
     SeverityAssessment,
@@ -258,9 +262,9 @@ class MalwareReportBuilder:
             *analyst_listed_values(self.isr_reports),
             *((value.kind, value.value) for value in exported_indicator_values(self.stix_output)),
         ]
-        sightings, queries = tool_sightings(
-            [e for e in deciding if not getattr(e, "repeated_of", None)], searched_for
-        )
+        searched_in = [e for e in deciding if not getattr(e, "repeated_of", None)]
+        kept_apart, not_searched = answers_kept_apart(searched_in, deciding_corpus)
+        sightings, queries = tool_sightings(searched_in, searched_for, kept_apart)
         network = network_from_ledger(
             ledger,
             self.isr_reports,
@@ -304,6 +308,7 @@ class MalwareReportBuilder:
         defense = attck_defense_rows(mappings)
         report = MalwareReport(
             verdict=verdict,
+            verdict_not_given=str(self.run_summary.get("verdict_not_given") or "") or None,
             overall_confidence=self.overall_confidence,
             malware_category=self.malware_category,
             severity=severity,
@@ -344,6 +349,7 @@ class MalwareReportBuilder:
             code_constants=constants,
             tool_sightings=sightings,
             tool_queries=queries,
+            answers_not_searched=not_searched,
             peers_asked=names.asked_for(sightings, searched_for),
             references=references,
         )
@@ -374,7 +380,9 @@ class MalwareReportBuilder:
         self.run_summary["dedupe"] = merges.as_dict(
             extra_indicators=_indicators_merged_in_the_bundle(self.run_summary)
         )
-        report.evidence_index = [evidence_index_row(entry) for entry in self.evidence_ledger]
+        report.evidence_index = evidence_index_rows(self.evidence_ledger)
+        for index_row, entry in zip(report.evidence_index, self.evidence_ledger, strict=True):
+            index_row.of_another_file = _looks_up_another_file(entry, report.identity.hashes)
         # The published techniques a further detonation observed, marked with
         # the detonations that did: by the sandbox signatures that tag them and
         # by the reads behind them, which the evidence index marks.
@@ -1450,12 +1458,21 @@ def _build_consolidated_iocs(
                 is_network=True,
             )
         for ip in net.ips:
+            answer = publish_answer(
+                "ip",
+                ip.address,
+                ip.source,
+                ip.reputation,
+                report=report,
+                corroborating=corroborating,
+                **emulation_kwargs(report, "ip", ip.address, emulated),
+            )
             where = [
                 f"port {ip.port}" if ip.port else "",
                 ip.transport or "",
                 f"AS {word(ip.asn)}" if ip.asn else "",
                 "public DNS resolver" if ip.public_resolver else "",
-                _process_tree_words(ip, word) if ip.source == "sandbox" else "",
+                _process_tree_words(ip, word, answer) if ip.source == "sandbox" else "",
             ]
             _add(
                 "IPv6" if ":" in ip.address else "IPv4",
@@ -1463,15 +1480,7 @@ def _build_consolidated_iocs(
                 ip.address,
                 ip.source,
                 "; ".join(part for part in [*where, word(ip.geo) if ip.geo else ""] if part),
-                published=publish_answer(
-                    "ip",
-                    ip.address,
-                    ip.source,
-                    ip.reputation,
-                    report=report,
-                    corroborating=corroborating,
-                    **emulation_kwargs(report, "ip", ip.address, emulated),
-                ),
+                published=answer,
                 is_network=True,
             )
         for u in net.urls:
@@ -1671,6 +1680,27 @@ def identity_rows(hashes: Any, verdict: Any, report: Any = None) -> list[Consoli
     return out
 
 
+_DIGEST_RE = re.compile(r"(?:[0-9a-f]{32}|[0-9a-f]{40}|[0-9a-f]{64})", re.IGNORECASE)
+
+
+def _looks_up_another_file(entry: Any, hashes: Any) -> bool:
+    """Whether a reputation lookup's arguments name digests and none is the sample's.
+
+    Said only where each digest is of a kind the sample's own is known in; an
+    argument of any other form says nothing of the file.
+    """
+    if not tool_kinds.is_of(entry, "markdown._REPUTATION_TOOLS"):
+        return False
+    own = {str(getattr(hashes, kind, "") or "").lower() for kind in ("md5", "sha1", "sha256")}
+    asked = {
+        str(value).strip().lower()
+        for value in (entry.args or {}).values()
+        if _DIGEST_RE.fullmatch(str(value).strip())
+    }
+    known = {len(digest) for digest in own if digest}
+    return bool(asked) and not asked & own and {len(digest) for digest in asked} <= known
+
+
 def evidence_index_row(entry: Any) -> EvidenceIndexRow:
     """One ledger entry as the report's evidence index lists it, without its output.
 
@@ -1694,6 +1724,28 @@ def evidence_index_row(entry: Any) -> EvidenceIndexRow:
         agent_tab=entry.agent_tab,
         observed_in=[observed_mark(entry)] if later_detonation(entry) else [],
     )
+
+
+def evidence_index_rows(ledger: Iterable[Any]) -> list[EvidenceIndexRow]:
+    """The report's evidence index over ``ledger``, one row per entry (:func:`evidence_index_row`).
+
+    A further detonation's read whose answer the ledger holds no more states no
+    launch of its own: it is marked with the detonation its call asked for, as
+    that detonation's other reads are.
+    """
+    from malspark.analysis.detonation_reads import asked_detonation_name
+
+    entries = list(ledger)
+    rows = [evidence_index_row(entry) for entry in entries]
+    launches: dict[str, ObservedIn] = {}
+    for row in rows:
+        for mark in row.observed_in:
+            launches.setdefault(mark.detonation, mark)
+    for entry, row in zip(entries, rows, strict=True):
+        asked = asked_detonation_name(entry)
+        if asked in launches:
+            row.observed_in = [launches[asked]]
+    return rows
 
 
 def _in_the_index(ids: Iterable[str], index: Mapping[str, int]) -> list[str]:
@@ -1867,14 +1919,15 @@ def _spawned(roots: list[Any]) -> list[Any]:
     return out
 
 
-def _process_tree_words(ip: Any, word: Callable[[str], str] = str) -> str:
+def _process_tree_words(ip: Any, word: Callable[[str], str] = str, answer: str = "") -> str:
     """What the sandbox report says about which process reached an address.
 
     An address the publish rule places in no tree is said in the sentence of
     its own publish answer, built by the one function that decides it
     (``stix_renderer.address_flow_reason``), so the cell never states another
-    fact than the answer beside it. ``word`` writes each process and sandbox
-    name (:func:`build_consolidated_iocs`).
+    fact than the answer beside it. That no flow row holds the address names
+    no process: a refusal (``answer``) that says it says it alone. ``word``
+    writes each process and sandbox name (:func:`build_consolidated_iocs`).
     """
     if ip.sample_process_tree is True:
         return "reached by the sample's process tree"
@@ -1884,7 +1937,10 @@ def _process_tree_words(ip: Any, word: Callable[[str], str] = str) -> str:
         return f"reached by a process outside the sample's process tree{named}"
     from malspark.reporting.renderers import stix_renderer
 
-    return stix_renderer.address_flow_reason(ip, word)
+    said = stix_renderer.address_flow_reason(ip, word)
+    reading = ip.flow_reading
+    held = reading is None or bool(reading.processes or reading.unnamed)
+    return said if held or stix_renderer.publishes(answer) or said not in answer else ""
 
 
 def _domain_context(d: Any, word: Callable[[str], str] = str, *, as_a_host: bool = True) -> str:

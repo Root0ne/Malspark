@@ -34,17 +34,18 @@ from malspark.core.logger import logger
 if TYPE_CHECKING:
     from malspark.pipeline.state import AnalysisState
 
-# What a report built here says when no judge ran: the report model's verdict
-# field holds a value whatever happens, and this is what the reader is told
-# about it. Also written into the run summary's degradation reasons.
-NO_VERDICT_REASON = (
-    "verdict not assessed: the run was stopped before its verdict stage ran, so no "
-    "verdict was reached"
-)
-
 # What the report's ``verdict_not_assessed`` says, printed where the verdict
 # would be ("not assessed (...)"), with no judge named as its source.
 NO_VERDICT_STATEMENT = "the run was stopped before its verdict stage ran"
+# The same of a run stopped while its judge was at work.
+CUT_OFF_VERDICT_STATEMENT = "the run was stopped while its verdict stage was running"
+
+# What a report built here says when no judge stated a verdict: the report
+# model's verdict field holds a value whatever happens, and this is what the
+# reader is told about it. Also written into the run summary's degradation reasons.
+_NO_VERDICT_REASON = "verdict not assessed: {}, so no verdict was reached"
+NO_VERDICT_REASON = _NO_VERDICT_REASON.format(NO_VERDICT_STATEMENT)
+CUT_OFF_VERDICT_REASON = _NO_VERDICT_REASON.format(CUT_OFF_VERDICT_STATEMENT)
 
 # The run summary's and the stored report's ``final_decision`` when no judge
 # ran: the word every surface already reads as "no verdict".
@@ -83,6 +84,18 @@ def stopped_state(app: Any) -> dict[str, Any]:
 def judge_ran(state: dict[str, Any]) -> bool:
     """Whether the verdict stage wrote a decision into ``state``."""
     return bool(state.get("final_decision"))
+
+
+def _verdict_cut_off(container: Any) -> bool:
+    """Whether the run's judge had begun when the run was stopped, by the job's own record."""
+    from malspark.pipeline.topology import JUDGE_NODE
+
+    began = getattr(getattr(container, "cancellation", None), "began", None)
+    return callable(began) and began(JUDGE_NODE) is True
+
+
+def _no_verdict_reason(container: Any) -> str:
+    return CUT_OFF_VERDICT_REASON if _verdict_cut_off(container) else NO_VERDICT_REASON
 
 
 def _degraded(summary: dict[str, Any], *notes: str) -> dict[str, Any]:
@@ -314,7 +327,7 @@ def stopped_run_summary(state: dict[str, Any], container: Any, *, note: str) -> 
         summary,
         _missing_sentence(missing) if missing else "",
         # What the report built here says too: no judge ran, so no verdict.
-        NO_VERDICT_REASON if not judge_ran(state) else "",
+        _no_verdict_reason(container) if not judge_ran(state) else "",
         # The stop note stays last, as on the report: it is why the run ended.
         note,
     )
@@ -445,7 +458,7 @@ def _deterministic_report(state: dict[str, Any], container: Any) -> dict[str, An
             "report",
         ]
     if not judge_ran(state):
-        reasons = [*reasons, NO_VERDICT_REASON]
+        reasons = [*reasons, _no_verdict_reason(container)]
     # The run's record of its environment, as the judge's summary carries it: the
     # build reads each further detonation's launch from it (``launch_echo``).
     summary = dict(state.get("run_summary") or {})
@@ -495,7 +508,9 @@ def _deterministic_report(state: dict[str, Any], container: Any) -> dict[str, An
     if not judge_ran(state):
         # The stored row says ``Unknown``; the report says "not assessed",
         # never the schema's placeholder and never "assessed by the judge".
-        report.verdict_not_assessed = NO_VERDICT_STATEMENT
+        report.verdict_not_assessed = (
+            CUT_OFF_VERDICT_STATEMENT if _verdict_cut_off(container) else NO_VERDICT_STATEMENT
+        )
     report = MalwareReportBuilder.apply_fallback_narrative(
         report, "the run was stopped before its report stage wrote one"
     )

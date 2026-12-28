@@ -300,7 +300,7 @@ def _run_async(coro: Any, label: str) -> None:
     """
     from malspark.agents.base_agent import run_coro_blocking
 
-    run_coro_blocking(coro, hard_timeout=120.0, label=label)
+    run_coro_blocking(coro, hard_timeout=REATTACH_TIMEOUT, label=label)
 
 
 def _run_async_result(coro: Any, label: str, hard_timeout: float) -> Any:
@@ -342,8 +342,8 @@ _ATTACHED_HANDLES: set[ServerHandle] = set()
 _HOOK_REGISTERED = threading.Event()
 
 
-# How long a server gets to come back up when it is attached again inside a
-# call: as long as a blocking attach waits for its handshake.
+# How long a blocking attach waits for a server's handshake, and as long a
+# server gets to come back up when it is attached again inside a call.
 REATTACH_TIMEOUT = 120.0
 
 
@@ -1083,6 +1083,9 @@ class ServerHandle:
         # A connection that ends while the handle is attached is opened again
         # beneath the tools already bound, on the next use of one.
         toolkit.attach_again = functools.partial(self._attach_again, toolkit)
+        from malspark.agents.sample_staging import paths_now
+
+        toolkit.paths_now = functools.partial(paths_now, self._job_id, self.name)
 
     async def _attach_again(self, toolkit: Any) -> None:
         """Attach the server again beneath the tools already bound to agents.
@@ -1092,8 +1095,9 @@ class ServerHandle:
         their next call. What the old one held is not assumed of the new one:
         the attach counts as a change of the server, the sample staged to it
         is uploaded again, and the job's notes of what was open on it are
-        dropped or checked by opening the job's current program again. What
-        the server declared and its manifest are kept from the first attach.
+        dropped or checked by opening the job's current program again. Its
+        tools, what it declares of them and its manifest are read again, for
+        every agent that asks for them from here on.
 
         Asked for by one call at a time (``MCPLangChainToolkit._live_session``)
         inside the breaker's admission, so a server that keeps ending is
@@ -1122,6 +1126,11 @@ class ServerHandle:
             self._release_claims()
             raise RuntimeError(f"mcp server '{self.name}' was closed while it was attached again")
         self._note_isolation()
+        self.server_info = dict(getattr(toolkit, "server_info", None) or {})
+        self._all_tools = list(toolkit.get_tools())
+        self._note_served_declarations(toolkit)
+        await self._read_capabilities_again(toolkit)
+        self._attach_count += 1
         self._note_attach()
         await self._stage_again(toolkit)
         await self._open_the_sample_again(toolkit)
@@ -1148,22 +1157,20 @@ class ServerHandle:
         """Upload the job's sample again to a server it was staged to. Never raises.
 
         A server that ended may have lost what was staged to it, and the path
-        the agents' tools are pinned to names that file.
+        the agents' tools are pinned to names that file. That path stays its
+        name here, wherever the server puts it now (``sample_staging.paths_now``).
         """
         from malspark.agents.sample_staging import stage_again
 
         ask = self._asks(toolkit)
         try:
-            moved = await stage_again(self._job_id, self.name, self, ask)
+            await stage_again(self._job_id, self.name, self, ask)
         except Exception as exc:  # noqa: BLE001 — the call that follows is answered by the server
             logger.warning(
                 "mcp server '%s': the sample could not be staged again (%s).",
                 self.name,
                 type(exc).__name__,
             )
-            return
-        if moved is not None and self.held_sample_path == moved[0]:
-            self.held_sample_path = moved[1]
 
     async def _open_the_sample_again(self, toolkit: Any) -> None:
         """Open the job's current program on a server attached again. Never raises.
@@ -1798,6 +1805,29 @@ class ServerHandle:
             return
         self._keep_capabilities(payload)
 
+    async def _read_capabilities_again(self, toolkit: Any) -> None:
+        """Read the manifest of a server attached again. Never raises.
+
+        Asked past the breaker, as everything an attach asks is. The manifest
+        read before stands where the server lists the tool and does not answer
+        it with one.
+        """
+        held = self.capabilities
+        if self._capabilities_tool() is None:
+            self.capabilities = None
+            return
+        try:
+            payload = await asyncio.wait_for(
+                self._asks(toolkit)(CAPABILITIES_TOOL, {}), CAPABILITIES_TIMEOUT_SECONDS
+            )
+            self._keep_capabilities(payload)
+        except Exception as exc:  # noqa: BLE001 — a manifest is never worth a lost attach
+            logger.warning(
+                "mcp server '%s': capabilities could not be read again (%s).", self.name, exc
+            )
+        if self.capabilities is None:
+            self.capabilities = held
+
     def _held_path(self) -> str | None:
         """The job's own copy of the sample on this server: the path the job
         holds there (``held_sample_path``), else the one its provider answers."""
@@ -2382,6 +2412,9 @@ class ServerRegistry:
         # ``degradation_reasons`` so the run summary says which server was
         # missing, rather than the report simply being thinner than the last.
         self.degradation_reasons: list[str] = []
+        # How often each server failed to attach, by its key: what tells a
+        # failure the triage pack alone met from one an agent met too.
+        self.attach_failures: dict[str, int] = {}
 
     def answer_sizer(self) -> Any:
         """The MCP toolkit's own answer guardrail, for an in-process tool's answer.
@@ -2778,10 +2811,7 @@ class ServerRegistry:
                     role,
                     exc,
                 )
-                reason = UNAVAILABLE_REASON.format(name=handle.name)
-                reasons.append(reason)
-                if reason not in self.degradation_reasons:
-                    self.degradation_reasons.append(reason)
+                reasons.append(self._unattached(handle.name))
                 continue
             renamed = self._merge(handle, tools, seen)
             if renamed:
@@ -2826,10 +2856,7 @@ class ServerRegistry:
                     role,
                     exc,
                 )
-                reason = UNAVAILABLE_REASON.format(name=handle.name)
-                reasons.append(reason)
-                if reason not in self.degradation_reasons:
-                    self.degradation_reasons.append(reason)
+                reasons.append(self._unattached(handle.name))
                 continue
             renamed = self._merge(handle, tools, seen)
             if renamed:
@@ -2868,6 +2895,13 @@ class ServerRegistry:
             return [], [f"{unavailable}: {withheld}" if withheld else unavailable]
         return picked, []
 
+    def _unattached(self, name: str) -> str:
+        """Count one failed attach of server ``name`` and return the reason it gives the run."""
+        self.attach_failures[name] = self.attach_failures.get(name, 0) + 1
+        reason = UNAVAILABLE_REASON.format(name=name)
+        self._record([reason])
+        return reason
+
     def _record(self, reasons: list[str]) -> None:
         for reason in reasons:
             if reason not in self.degradation_reasons:
@@ -2897,9 +2931,7 @@ class ServerRegistry:
             handle.open(job_id, **context)
         except Exception as exc:  # noqa: BLE001 — a referenced server always degrades
             logger.warning("mcp server '%s' could not be attached: %s", handle.name, exc)
-            reasons = [UNAVAILABLE_REASON.format(name=handle.name)]
-            self._record(reasons)
-            return [], reasons
+            return [], [self._unattached(handle.name)]
         picked, reasons = self._ref_tools(handle, ref)
         self._record(reasons)
         tools: list[BaseTool] = []
@@ -2941,9 +2973,7 @@ class ServerRegistry:
             await handle.aopen(job_id, **context)
         except Exception as exc:  # noqa: BLE001 — a referenced server always degrades
             logger.warning("mcp server '%s' could not be attached: %s", handle.name, exc)
-            reasons = [UNAVAILABLE_REASON.format(name=handle.name)]
-            self._record(reasons)
-            return [], reasons
+            return [], [self._unattached(handle.name)]
         picked, reasons = self._ref_tools(handle, ref)
         self._record(reasons)
         tools: list[BaseTool] = []

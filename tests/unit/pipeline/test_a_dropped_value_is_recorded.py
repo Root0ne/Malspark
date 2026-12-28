@@ -19,6 +19,8 @@ again after whitespace changed nothing. Every value below is synthetic.
 
 from __future__ import annotations
 
+import pytest
+
 from malspark.pipeline.claim_drops import (
     answer_unchanged,
     claim_values,
@@ -198,3 +200,151 @@ class TestADecimalCountsOnlyAsAStatedValue:
         dropped = dropped_values(in_force, _isr("Other."), "Other.", revision_round=3)
 
         assert dropped[0].missing == ("0x40",)
+
+
+# What the answer in force writes, what the revision writes, and what is gone.
+PAIRS: list[tuple[str, str, tuple[str, ...]]] = [
+    # Ports, in lists of either order, with and without spaces.
+    ("port 445", "TCP-443,445", ()),
+    ("port 445", "TCP 80-443,445", ()),
+    ("port 443", "TCP-443,445", ()),
+    ("port 443", "443,445tcp", ()),
+    ("port 445", "443,445tcp", ()),
+    ("port 443", "443,445/tcp", ()),
+    ("443,445", "445,443", ()),
+    ("443,445", "443, 445", ()),
+    ("443,445", "445 and 443", ()),
+    ("443,445", "TCP-443,445", ()),
+    ("443,445", "443,445,8443", ()),
+    ("443,445", "80,443,445", ()),
+    ("135,139,445", "139,445 and 135", ()),
+    ("135,139,445", "445,139,135", ()),
+    ("139,445 and 135", "135,139,445", ()),
+    ("443, 445", "443,445", ()),
+    ("443,445", "443", ("443,445",)),
+    ("443,445", "443,3389", ("443,445",)),
+    ("port 445", "443,446", ("445",)),
+    ("port 3389", "443,445", ("3389",)),
+    # Other scripts right beside a number.
+    ("port 443", "443,445\u7aef\u53e3", ()),
+    ("443,445", "\u7aef\u53e3443,445", ()),
+    ("port 445", "\u043f\u043e\u0440\u0442443,445", ()),
+    ("443,445", "\u7aef\u53e3443,446", ("443,445",)),
+    # Sizes, with and without separators and units.
+    ("757,440 bytes", "757440 bytes", ()),
+    ("757440 bytes", "757,440 bytes", ()),
+    ("757,440 bytes", "757,440B", ()),
+    ("757440 bytes", "757,440B", ()),
+    ("1'048'576 bytes", "1,048,576 bytes", ()),
+    ("1,048,576 bytes", "1048576 bytes", ()),
+    ("757,440 bytes", "757,552 bytes", ("757,440",)),
+    ("757,440 bytes", "some bytes", ("757,440",)),
+    ("8,080 bytes", "8 or 80 bytes", ("8,080",)),
+    ("2,504 bytes", "2,505 bytes", ("2,504",)),
+    ("1,000,000 bytes", "1 000 000 bytes", ()),
+    ("1 000 000 bytes", "1,000,000 bytes", ()),
+    ("1 000 000 bytes", "1000000 bytes", ()),
+    ("1000000 bytes", "1 000 000 bytes", ()),
+    ("757,440 bytes", "757 440 bytes", ()),
+    ("757440 bytes", "757 440 bytes", ()),
+    ("1,000,000 bytes", "1 000 500 bytes", ("1,000,000",)),
+    # Ranges, signs and percent marks.
+    ("10,000", "5,000-10,000", ()),
+    ("10,000", "10,000-20,000", ()),
+    ("20,000", "10,000-20,000", ()),
+    ("2,504", "+2,504", ()),
+    ("2,504", "-2,504", ()),
+    ("2,504", "2,504%", ()),
+    ("15,000", "10,000-20,000", ("15,000",)),
+    # Versions and decimals.
+    ("build 19,045", "v19,045", ()),
+    ("build 19045", "build19,045", ()),
+    ("build 19,045", "10.0.19045", ("19,045",)),
+    ("1,234 seconds", "1,234.5 seconds", ("1,234",)),
+]
+
+
+class TestANumberWrittenInGroups:
+    @staticmethod
+    def _missing(held: str, states: str) -> list[tuple[str, ...]]:
+        return [d.missing for d in dropped_values(_isr(held), _isr(states), states)]
+
+    @pytest.mark.parametrize(
+        ("text", "values"),
+        [
+            ("It reads 757,440 bytes.", {"757,440"}),
+            ("It reads 1'048'576 bytes.", {"1,048,576"}),
+            ("It reads 757,440, 12 and 3 bytes.", {"757,440", "12", "3"}),
+            # A list, by its spaces or by a part that is no group of three.
+            ("It reads 1, 2 bytes.", {"1", "2"}),
+            ("It reads 3,4 and 5 bytes.", {"3", "4", "5"}),
+            ("It opens 80,443,8080.", {"80", "443", "8080"}),
+            ("It opens 443,445,80.", {"443", "445", "80"}),
+            # No whole number, as "1234.5" is none.
+            ("It sleeps 1,234.5 seconds.", set()),
+            ("It sleeps 0.445,445.5 seconds.", set()),
+            # Nor one joined to a letter or a sign, as "1234KB" and "TCP-443" are none.
+            ("It reads 1,234KB.", set()),
+            ("It opens TCP-443,445.", set()),
+            # Written with spaces, where a part shows that it is no list.
+            ("It reads 1 000 000 bytes.", {"1,000,000"}),
+            ("It reads 1\u00a0000\u202f512 bytes.", {"1,000,512"}),
+            ("It reads 757 440 bytes.", {"757", "440"}),
+            ("It reads 12 1 000 5 bytes.", {"12", "1", "0", "5"}),
+        ],
+    )
+    def test_it_is_one_number_and_a_list_is_a_list(self, text: str, values: set[str]) -> None:
+        assert claim_values(text) == values
+
+    def test_it_is_recorded_as_one_value(self) -> None:
+        assert self._missing("It reads 757,440 bytes.", "It reads bytes.") == [("757,440",)]
+        assert self._missing("It reads 757,440 bytes.", "It reads 757 bytes.") == [("757,440",)]
+
+    @pytest.mark.parametrize(
+        ("held", "states"),
+        [("757,440", "757440"), ("757440", "757,440"), ("757,440", "0xb8ec0")],
+    )
+    def test_its_spelling_is_no_change(self, held: str, states: str) -> None:
+        assert self._missing(f"It reads {held} bytes.", f"It reads {states} bytes.") == []
+
+    def test_a_list_without_spaces_is_not_recorded_as_gone(self) -> None:
+        assert self._missing("It opens ports 443,445.", "It opens ports 443 and 445.") == []
+        assert self._missing("It opens port 443.", "It opens ports 443,445.") == []
+        assert self._missing("It opens ports 443,445.", "It opens ports 80,443,445.") == []
+        # Each number of it stands, one of them in another list.
+        assert self._missing("It reads 757,440.", "It reads 757,552 or 440.") == []
+        # A part with a leading zero is no number of a list.
+        assert self._missing("It reads 8,080 bytes.", "It reads 8 or 80 bytes.") == [("8,080",)]
+
+    def test_a_long_list_of_three_digit_numbers_is_a_list(self) -> None:
+        ports = [str(100 + n % 900) for n in range(2000)]
+        listed = ",".join(ports)
+
+        assert claim_values(f"It opens {listed}.") == set(ports)
+        assert self._missing("It opens port 445.", f"It opens {listed}.") == []
+
+    @pytest.mark.parametrize(("held", "states", "gone"), PAIRS)
+    def test_only_what_no_longer_stands_is_recorded_as_gone(
+        self, held: str, states: str, gone: tuple[str, ...]
+    ) -> None:
+        assert self._missing(f"It uses {held}.", f"It uses {states}.") == ([gone] if gone else [])
+
+
+def test_two_drives_beside_each_other_are_no_path() -> None:
+    assert claim_values("The run opens the E:/F: drives and D:/E drives.") == set()
+
+
+@pytest.mark.parametrize(
+    ("held", "states"),
+    [
+        ("HKLM:\\Software\\Qx8\\Run", "HKLM\\Software\\Qx8\\Run"),
+        ("HKEY_LOCAL_MACHINE\\Software\\Qx8", "`HKLM:\\Software\\Qx8`"),
+        ("C:/Tools/qx8.bin", "C:\\Tools\\qx8.bin"),
+        ("C:\\Tools\\qx8.bin", '"C:/Tools/qx8.bin"'),
+    ],
+)
+def test_a_path_is_one_value_in_either_spelling(held: str, states: str) -> None:
+    in_force = _isr(f"It writes {held} at launch.")
+
+    assert dropped_values(in_force, _isr(f"It writes {states} at launch."), "") == []
+    assert len(dropped_values(in_force, _isr("It writes nothing at launch."), "")) == 1

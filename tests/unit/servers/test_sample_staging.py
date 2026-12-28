@@ -39,6 +39,7 @@ class _FakeServer:
         self.config = type("_Cfg", (), {"transport": "streamable-http"})()
         self.calls: list[str] = []
         self.received: bytes = b""
+        self.folder = "/remote/staging"
         self._uploads: dict[str, dict[int, bytes]] = {}
         self._chunked = chunked
         self._fail = fail
@@ -65,7 +66,7 @@ class _FakeServer:
         if self._fail:
             return {"error": self._fail}
         self.received = base64.b64decode(content_b64)
-        return {"path": f"/remote/staging/{filename}", "sha256": sha256}
+        return {"path": f"{self.folder}/{filename}", "sha256": sha256}
 
     def _begin(self, filename: str, sha256: str, size: int) -> dict[str, Any]:
         self.calls.append("put_sample_begin")
@@ -82,7 +83,7 @@ class _FakeServer:
         self.calls.append("put_sample_finish")
         chunks = self._uploads.pop(upload_id)
         self.received = b"".join(chunks[s] for s in sorted(chunks))
-        return {"path": f"/remote/staging/{self._filename}"}
+        return {"path": f"{self.folder}/{self._filename}"}
 
 
 class _FakeRegistry:
@@ -306,6 +307,42 @@ class TestCache:
 
         assert server.calls == ["put_sample", "put_sample"]
         assert server.received == b"different bytes entirely"
+
+
+class TestAnotherFileOnAServerAttachedAgain:
+    """The server took the first file elsewhere when it was sent again, and the second one's
+    path is the one the first was given."""
+
+    def test_each_path_names_the_file_that_is_there(self, tmp_path: Path) -> None:
+        first, _ = _sample(tmp_path, 512)
+        second = tmp_path / "other" / Path(first).name
+        second.parent.mkdir()
+        second.write_bytes(b"different bytes entirely")
+        server = _FakeServer(chunked=False)
+        registry = _FakeRegistry(server)
+
+        async def stage(path: str) -> str | None:
+            return await sample_staging.stage_sample(
+                registry, "remote", path, sha256="", job_id="job-1"
+            )
+
+        async def ask(_tool: str, arguments: dict[str, Any]) -> Any:
+            return server._put_sample(**arguments)
+
+        async def scenario() -> tuple[str | None, dict[str, str], str | None]:
+            given = await stage(first)
+            server.folder = "/remote/elsewhere"
+            await sample_staging.stage_again("job-1", "remote", server, ask)
+            moved = sample_staging.paths_now("job-1", "remote")
+            server.folder = "/remote/staging"
+            return given, moved, await stage(str(second))
+
+        given, moved, path = asyncio.run(scenario())
+
+        assert moved == {given: "/remote/elsewhere/sample.exe"} and path == given
+        assert sample_staging.paths_now("job-1", "remote") == {}, "the path is the second file's"
+        assert asyncio.run(stage(first)) and server.calls.count("put_sample") == 4
+        assert server.received == Path(first).read_bytes(), "the first is sent again, not assumed"
 
 
 def _tool_from(server: str):

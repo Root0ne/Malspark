@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import random
 import time
 from collections.abc import Callable, Coroutine, Iterator
 from types import SimpleNamespace
@@ -226,14 +227,28 @@ def test_a_call_with_no_clock_outlasts_an_outage(outage: float, cost: float, loo
     assert loop.run_until_complete(_no_clock(attach_retry_recorder(model, _ledger(), "static")))
 
 
+@pytest.mark.parametrize(
+    ("spacing", "last_try_fails"), [(0, False), (92, True)], ids=["the clock ends it", "a try does"]
+)
 def test_a_time_the_operator_set_for_the_verdict_is_not_moved(
-    loop: _Loop, monkeypatch: pytest.MonkeyPatch
+    spacing: int, last_try_fails: bool, loop: _Loop, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # The pauses vary by chance: most often the clock ends inside one or inside a try, and
+    # now and then the last try fails in the seconds before it does and its error is raised.
+    varied = random.Random(spacing)
+    for module in (transient, lost_connection):
+        monkeypatch.setattr(module, "random", varied)
     began = loop.now
     model = _model(loop, 1200.0, 20.0, 30.0, said=json.dumps(FIRST))
-    ask = _verdict(monkeypatch, derived=830.0, configured=600)
-    assert not loop.run_until_complete(ask(attach_retry_recorder(model, _ledger(), "judge")))
-    assert loop.now - began <= 831
+    asked = _verdict(monkeypatch, derived=830.0, configured=600)(
+        attach_retry_recorder(model, _ledger(), "judge")
+    )
+    if last_try_fails:
+        with pytest.raises(openai.APIConnectionError):
+            loop.run_until_complete(asked)
+    else:
+        assert not loop.run_until_complete(asked)
+    assert 800 <= loop.now - began <= 831
 
 
 @pytest.mark.parametrize("what", ["verdict", "section"])

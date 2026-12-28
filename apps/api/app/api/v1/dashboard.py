@@ -27,6 +27,7 @@ async def get_dashboard_stats(
         - total_samples: Total uploaded samples
         - jobs_by_status: Job count per status (pending, running, completed, failed)
         - verdict_distribution: Count per verdict (Malware, Benign, Suspicious)
+        - verdicts_not_given: Runs no judge gave a verdict, in none of those counts
         - avg_duration_seconds: Average analysis duration
     """
     svc = AnalysisService(db)

@@ -35,11 +35,12 @@ import ipaddress
 import os
 import re
 import stat
+import time
 import unicodedata
 import uuid
 from collections import Counter
-from collections.abc import Callable, Collection, Iterable
-from dataclasses import dataclass, field
+from collections.abc import Callable, Collection, Iterable, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlsplit
@@ -54,6 +55,14 @@ from malspark.reporting.dedupe import (
     hive_names,
     printed_signatures,
     registry_record,
+)
+from malspark.reporting.file_acts import (
+    NOT_IN_THE_FILE,
+    counted_reasons,
+    file_record,
+    left_out_of_file_events,
+    never_matched_on,
+    seen_only_in_a_detonation,
 )
 from malspark.reporting.models import (
     DetectionRule,
@@ -92,6 +101,12 @@ _MAX_YARA_STRINGS = 25
 _MAX_SURICATA_RULES = 12
 LEFT_OUT_COMMENT = (
     "{rest} more published {what} are not in this draft; the report's IOC table carries every one."
+)
+# Each file name a draft does not match on, counted by why (``file_acts``).
+FILES_LEFT_OUT = "File names left out: {counted}."
+# Said in a draft made after a scan took names out, where its own scan gave no answer.
+FIRST_SCAN_STANDS = (
+    "The scan of this draft gave no answer: {why}. Its check states what the scan before it found."
 )
 # How many of the values the sample stores (``report.code_constants``) one
 # draft matches on: a decoder's seeds (``$dN``), and the name hashes
@@ -154,12 +169,14 @@ class OwnSample:
     could not be read, and then the rule is not checked rather than run
     unbounded. ``on_open`` is called once, just before the engine is handed
     the file, so the run can say where the sample's bytes were read
-    (``analysis.isolation``).
+    (``analysis.isolation``). ``spent_seconds`` is what an earlier scan of the
+    same check took of the budget.
     """
 
     path: str | None
     budget_seconds: int | None
     on_open: Callable[[], None] | None = field(default=None, compare=False)
+    spent_seconds: float = 0.0
 
 
 # Why a drafted YARA rule was not checked against its sample, said on the rule.
@@ -176,6 +193,10 @@ NOT_CHECKED_PROBE = "the check's probe rules did not compile ({why})"
 NOT_CHECKED_TIMED_OUT = (
     "the scan ran past its budget of {seconds} s (core.reporting.detection_rule_check_seconds)"
 )
+NOT_CHECKED_NO_TIME = (
+    "less than a second was left of the check's budget of {seconds} s "
+    "(core.reporting.detection_rule_check_seconds)"
+)
 NOT_CHECKED_REFUSED = "the engine could not scan the sample ({why})"
 NOT_CHECKED_NO_ANSWER = "the engine gave no answer for the rule"
 # The engine's two refusals that name the file it was handed, said without it.
@@ -186,11 +207,12 @@ _ENGINE_FILE_REFUSALS = {
 
 # The modifiers every drafted string carries, in the draft and in its probe alike.
 _YARA_STRING_MODIFIERS = "ascii wide nocase"
-# The probe ruleset's rule names: one per drafted string, one per clause of the
-# draft's condition and one for the whole condition. Lower case and prefixed,
-# none is a YARA keyword, and none can be a drafted rule's name, which always
-# begins ``Malspark_AutoGen_``.
+# The probe ruleset's rule names: one per drafted string, one per value asked for
+# beside them, one per clause of the draft's condition and one for the whole
+# condition. Lower case and prefixed, none is a YARA keyword, and none can be a
+# drafted rule's name, which always begins ``Malspark_AutoGen_``.
 _PROBE_STRING = "probe_string_"
+_PROBE_ASKED = "probe_asked_"
 _PROBE_PART = "probe_part_"
 _PROBE_WHOLE = "probe_whole"
 
@@ -207,23 +229,29 @@ class _YaraSources:
     those parts. The engine answers the draft's question and says which clause
     held; and a string its rule names alone stops at its first match in the
     engine's fast mode, where the draft's ``N of them`` lists every match up to
-    the engine's own limit of a million per string.
+    the engine's own limit of a million per string. ``asked_rules`` are such
+    rules of values the draft does not declare: no clause reads them.
     """
 
     draft: str
     probe: str
     string_rules: tuple[str, ...]
     parts: tuple[RuleClause, ...]
+    asked_rules: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
 class _SampleCheck:
-    """A drafted rule checked against its own sample: the four fields its record carries."""
+    """A drafted rule checked against its own sample: the four fields its record carries.
+
+    ``asked`` is where each value asked for beside the draft was first found.
+    """
 
     matches: bool | None = None
     matched_by: list[RuleClause] | None = None
     strings: list[SampleString] | None = None
     not_checked: str | None = None
+    asked: tuple[int | None, ...] = ()
 
 
 # ---------------------------------------------------------------------------
@@ -695,8 +723,119 @@ def _yara_gate_reason(report: MalwareReport) -> str | None:
 # ---------------------------------------------------------------------------
 
 
+def _yara_rows(report: MalwareReport) -> tuple[list[Any], list[tuple[str, str]]]:
+    """The published rows a YARA draft may declare as strings, and each file name left out, why."""
+    rows = [row for row in _matchable_rows(report) if _yara_string_eligible(row)]
+    if not any(row.kind == "path" for row in rows):
+        return rows, []
+    record = file_record(report)
+    allowed: list[Any] = []
+    left_out: list[tuple[str, str]] = []
+    for row in rows:
+        why = never_matched_on(report, record, row.value) if row.kind == "path" else ""
+        if why:
+            left_out.append((row.value, why))
+        else:
+            allowed.append(row)
+    return allowed, left_out
+
+
 def _build_yara(report: MalwareReport, sample: OwnSample | None = None) -> DetectionRule | None:
-    """Build a single YARA rule that matches the sample by hash and IOC strings.
+    """The YARA draft, made a second time where the file lacks a name only a detonation showed.
+
+    A file's name the platform's launcher gave, or that carries one of several
+    different endings, is no string (``file_acts.never_matched_on``), and
+    neither is one only a detonation showed that the check finds nowhere in
+    the file. The first scan asks for the drafted rows and for each that may
+    take the place of such a name, so one more draft, without the names the
+    file lacks, and one more scan are enough for any number of them. Both
+    scans share the check's budget; where the second does not fit, what the
+    first found stands, and the draft says so. Each name left out is counted
+    in the draft's closing comment. Where the file could not be scanned
+    nothing says that it lacks a name, and the name stays.
+    """
+    if not report.identity.hashes.sha256:
+        return None
+    rows, files_left_out = _yara_rows(report)
+    counts = Counter(why for _value, why in files_left_out)
+    run_only = seen_only_in_a_detonation(report)
+    may_go = [row.kind == "path" and run_only(row) for row in rows]
+    room = _MAX_YARA_STRINGS
+    asked = rows[room : room + sum(may_go)]
+    began = time.monotonic()
+    rule, found = _draft_yara(report, sample, rows[:room], len(rows), counts, asked)
+    lacking = {n for n, offset in enumerate(found) if offset is None and may_go[n]}
+    if sample is not None and any(n < room for n in lacking):
+        kept = [n for n in range(len(found)) if n not in lacking][:room]
+        # The rows past a full draft are left out for its room alone.
+        end = kept[-1] if len(kept) == room else len(found)
+        gone = [rows[n].value for n in sorted(lacking) if n < end]
+        files_left_out.extend((value, NOT_IN_THE_FILE) for value in gone)
+        counts[NOT_IN_THE_FILE] = len(gone)
+        # ``on_open`` is said once: both scans open one file.
+        rest = replace(sample, spent_seconds=time.monotonic() - began, on_open=None)
+        first = rule
+        rule, _found = _draft_yara(
+            report, rest, [rows[n] for n in kept], len(rows) - len(gone), counts
+        )
+        if rule.sample_not_checked:
+            rule = _with_first_answer(rule, first, [found[n] for n in kept])
+    if rule.sample_not_checked:
+        logger.info(
+            "detection_signatures: the YARA draft was not checked against its sample: %s.",
+            rule.sample_not_checked,
+        )
+    rule.values_left_out = [ValueLeftOut(value=value, why=why) for value, why in files_left_out]
+    return rule
+
+
+def _with_first_answer(
+    rule: DetectionRule, first: DetectionRule, found: list[int | None]
+) -> DetectionRule:
+    """``rule``, whose own scan gave no answer, with what the scan of the ``first`` draft found.
+
+    ``found`` is where that scan found each published string of ``rule``; the
+    stored values are the same in both. A clause that held holds still, since
+    only strings the file lacks went, and the strings clause holds too where
+    the strings that took their places bring it to its count.
+    """
+    held = first.matched_by or []
+    enough = sum(offset is not None for offset in found) >= _strings_needed(len(found))
+    matched_by: list[RuleClause] = [part for part in held if part != "strings"]
+    if enough or "strings" in held:
+        matched_by.append("strings")
+    said = FIRST_SCAN_STANDS.format(why=rule.sample_not_checked)
+    # A comment is one line, whatever the engine's refusal says.
+    comment = "".join(c if c >= " " else " " for c in said)
+    return rule.model_copy(
+        update={
+            "body": f"{rule.body}\n// {comment}",
+            "matches_sample": bool(matched_by),
+            "matched_by": matched_by,
+            "sample_strings": [
+                *(SampleString(identifier=f"$s{n}", offset=at) for n, at in enumerate(found)),
+                *(s for s in first.sample_strings or [] if not s.identifier.startswith("$s")),
+            ],
+            "sample_not_checked": None,
+        }
+    )
+
+
+def _draft_yara(
+    report: MalwareReport,
+    sample: OwnSample | None,
+    rows: list[Any],
+    eligible: int,
+    files_left_out: Counter[str],
+    asked: Sequence[Any] = (),
+) -> tuple[DetectionRule, list[int | None]]:
+    """One YARA rule that matches the sample by hash and IOC strings, and where its rows were found.
+
+    ``rows`` are the published rows it declares, of ``eligible`` in all,
+    ``files_left_out`` how many file names were left out, by why, and
+    ``asked`` rows it does not declare that its check looks for besides. The
+    second answer is the first offset of each of ``rows`` and ``asked``,
+    ``None`` for one found nowhere, and empty where the file was not scanned.
 
     Conditions chained with ``or`` so any one fingerprint triggers the rule:
     - ``hash.sha256(0, filesize) == "..."`` always present (sha256 is required)
@@ -724,23 +863,21 @@ def _build_yara(report: MalwareReport, sample: OwnSample | None = None) -> Detec
     rule was not checked.
     """
     sha256 = report.identity.hashes.sha256
-    if not sha256:
-        return None
-
     imphash = report.identity.hashes.imphash
     strings: list[tuple[str, str]] = []  # (slot, value)
     registry: set[str] = set()  # the slots whose value is a registry path
     reasons: dict[str, str] = {}  # slot -> why the value is published
     sources: list[str] = [f"sha256:{sha256}"]
 
-    eligible = [row for row in _matchable_rows(report) if _yara_string_eligible(row)]
-    for row in eligible[:_MAX_YARA_STRINGS]:
+    for row in rows:
         slot = f"$s{len(strings)}"
         strings.append((slot, _as_exported(row)))
         if row.kind in REGISTRY_KINDS:
             registry.add(slot)
         reasons[slot] = _why_published(row)
         sources.append(f"string:{row.kind}:{_as_exported(row)}")
+    beside = [(f"$a{n}", _as_exported(row)) for n, row in enumerate(asked)]
+    registry.update(f"$a{n}" for n, row in enumerate(asked) if row.kind in REGISTRY_KINDS)
 
     # The values the sample stores as they are, which a draft matches the
     # file's own bytes on where the published values are kept encoded.
@@ -765,21 +902,22 @@ def _build_yara(report: MalwareReport, sample: OwnSample | None = None) -> Detec
         imphash=imphash,
         strings=strings,
         family=report.attribution.family or report.malware_category or "unknown",
-        verdict=report.verdict,
+        verdict=report.verdict_as_published(),
         generated_at_iso=report.generated_at.isoformat(),
         reasons=reasons,
         seeds=seeds,
         hashes=hashes,
         registry=registry,
+        asked=beside,
     )
     body = rendered.draft
 
-    if len(eligible) > _MAX_YARA_STRINGS:
-        body += "\n// " + LEFT_OUT_COMMENT.format(
-            rest=len(eligible) - _MAX_YARA_STRINGS, what="strings"
-        )
+    if eligible > len(rows):
+        body += "\n// " + LEFT_OUT_COMMENT.format(rest=eligible - len(rows), what="strings")
     if chosen.left_out:
         body += "\n// " + chosen.comment()
+    if files_left_out:
+        body += "\n// " + FILES_LEFT_OUT.format(counted=counted_reasons(files_left_out))
     compiled, compile_error = _compile_yara(body)
     if compiled is None:
         check = _SampleCheck(
@@ -788,12 +926,7 @@ def _build_yara(report: MalwareReport, sample: OwnSample | None = None) -> Detec
     else:
         slots = [slot for slot, _value in strings] + [slot for slot, _raw in [*seeds, *hashes]]
         check = _run_on_sample(rendered, slots, sample)
-    if check.not_checked:
-        logger.info(
-            "detection_signatures: the YARA draft was not checked against its sample: %s.",
-            check.not_checked,
-        )
-    return DetectionRule(
+    rule = DetectionRule(
         kind="yara",
         name=rule_name,
         body=body,
@@ -804,6 +937,7 @@ def _build_yara(report: MalwareReport, sample: OwnSample | None = None) -> Detec
         sample_strings=check.strings,
         sample_not_checked=check.not_checked,
     )
+    return rule, [*(item.offset for item in (check.strings or [])[: len(rows)]), *check.asked]
 
 
 def _render_yara(
@@ -819,6 +953,7 @@ def _render_yara(
     seeds: list[tuple[str, bytes]] | None = None,
     hashes: list[tuple[str, bytes]] | None = None,
     registry: Collection[str] = (),
+    asked: Sequence[tuple[str, str]] = (),
 ) -> _YaraSources:
     """The drafted rule and its probe ruleset, written from the same declarations.
 
@@ -836,7 +971,8 @@ def _render_yara(
     written as it always was.
 
     ``registry`` names the slots whose value is a registry path, declared under
-    every name its hive has (:func:`_yara_registry_string`).
+    every name its hive has (:func:`_yara_registry_string`). ``asked`` are
+    slots and values the probe alone declares, each as the draft would.
 
     ``imphash`` is written in ``meta:`` only, never as a clause, so the rule
     imports no module but ``hash``.
@@ -844,11 +980,13 @@ def _render_yara(
     imports = ['import "hash"']
     seeds, hashes = list(seeds or []), list(hashes or [])
     stored = [*seeds, *hashes] if seeds and hashes else []
-    declared = [
-        (slot, (_yara_registry_string if slot in registry else _yara_string)(value))
-        for slot, value in strings
-    ] + [(slot, f"{{ {raw.hex(' ')} }}") for slot, raw in stored]
-    quantifier = str(max(2, len(strings) // 3)) if len(strings) >= 2 else "any"
+
+    def _declared(slot: str, value: str) -> str:
+        return (_yara_registry_string if slot in registry else _yara_string)(value)
+
+    declared = [(slot, _declared(slot, value)) for slot, value in strings]
+    declared += [(slot, f"{{ {raw.hex(' ')} }}") for slot, raw in stored]
+    quantifier = str(_strings_needed(len(strings))) if len(strings) >= 2 else "any"
     clauses: list[tuple[RuleClause, str]] = [
         ("sha256", f'hash.sha256(0, filesize) == "{_escape_yara(sha256)}"')
     ]
@@ -897,11 +1035,13 @@ def _render_yara(
     lines.append("        " + " or ".join(f"({condition})" for _part, condition in clauses))
     lines.append("}")
 
+    asked_rules = tuple(f"{_PROBE_ASKED}{index}" for index in range(len(asked)))
+    alone = [
+        *zip(string_rules, (text for _slot, text in declared), strict=True),
+        *zip(asked_rules, (_declared(slot, value) for slot, value in asked), strict=True),
+    ]
     probe: list[str] = [*imports, ""]
-    probe.extend(
-        f"rule {name} {{ strings: $a = {text} condition: $a }}"
-        for name, (_slot, text) in zip(string_rules, declared, strict=True)
-    )
+    probe.extend(f"rule {name} {{ strings: $a = {text} condition: $a }}" for name, text in alone)
     over_probes = f"{quantifier} of ({', '.join(string_rules)})"
     if stored:
         over_probes = " or ".join(probed)
@@ -915,7 +1055,14 @@ def _render_yara(
         probe="\n".join(probe) + "\n",
         string_rules=string_rules,
         parts=tuple(part for part, _condition in clauses),
+        asked_rules=asked_rules,
     )
+
+
+def _strings_needed(count: int) -> int:
+    """How many of a draft's published strings must stand in a file: a third of them, two at
+    least; the one of a draft with one."""
+    return max(2, count // 3) if count >= 2 else 1
 
 
 def _hashes_quantifier(count: int) -> str:
@@ -1157,7 +1304,10 @@ def _unreadable(path: str) -> str | None:
 
 
 def _refused(exc: Exception, path: str, seconds: int) -> str:
-    """Why the engine stopped the check's scan, never naming the sample's path."""
+    """Why the engine stopped the check's scan, never naming the sample's path.
+
+    ``seconds`` is the check's budget as the operator set it.
+    """
     if isinstance(exc, getattr(yara, "TimeoutError", ())):
         return NOT_CHECKED_TIMED_OUT.format(seconds=seconds)
     message = str(exc)
@@ -1182,7 +1332,7 @@ def _run_on_sample(
     clauses whose reporters held: both are the engine's, and nothing here
     recomputes the draft's threshold. Every string the draft declares is listed
     with the offset of its probe rule's match, or none, whether the condition
-    held or not.
+    held or not, and so is each value asked for beside them.
 
     A probe string's rule names it alone, so the fast mode stops it at its
     first match: the engine lists one match per string however often a hostile
@@ -1206,6 +1356,9 @@ def _run_on_sample(
     budget = sample.budget_seconds
     if budget is None:
         return _SampleCheck(not_checked=NOT_CHECKED_NO_BUDGET)
+    left = int(budget - sample.spent_seconds)
+    if sample.spent_seconds and left < 1:
+        return _SampleCheck(not_checked=NOT_CHECKED_NO_TIME.format(seconds=budget))
     unreadable = _unreadable(path)
     if unreadable is not None:
         return _SampleCheck(not_checked=NOT_CHECKED_UNREAD.format(why=unreadable))
@@ -1215,42 +1368,41 @@ def _run_on_sample(
 
     held: dict[str, bool] = {}
     first: dict[str, int] = {}
-    slot_of = dict(zip(rendered.string_rules, slots, strict=True))
 
     def _answer(rule: dict[str, Any]) -> int:
         name = str(rule.get("rule") or "")
         held[name] = bool(rule.get("matches"))
-        slot = slot_of.get(name)
-        if slot is not None:
-            low = min(
-                (
-                    int(instance.offset)
-                    for string in rule.get("strings") or []
-                    for instance in string.instances
-                ),
-                default=None,
-            )
-            if low is not None:
-                first[slot] = low
+        low = min(
+            (
+                int(instance.offset)
+                for string in rule.get("strings") or []
+                for instance in string.instances
+            ),
+            default=None,
+        )
+        if low is not None:
+            first[name] = low
         return int(yara.CALLBACK_CONTINUE)
 
-    seconds = max(1, int(budget))
     if sample.on_open is not None:
         sample.on_open()
     try:
         probe.match(
             filepath=path,
-            timeout=seconds,
+            timeout=max(1, left),
             fast=True,
             callback=_answer,
             which_callbacks=yara.CALLBACK_ALL,
         )
     except Exception as exc:  # noqa: BLE001 - the engine's refusal is the reason said
-        return _SampleCheck(not_checked=_refused(exc, path, seconds))
+        return _SampleCheck(not_checked=_refused(exc, path, budget))
     if _PROBE_WHOLE not in held:
         return _SampleCheck(not_checked=NOT_CHECKED_NO_ANSWER)
     matched_by = [part for part in rendered.parts if held.get(f"{_PROBE_PART}{part}")]
-    strings = [SampleString(identifier=slot, offset=first.get(slot)) for slot in slots]
+    strings = [
+        SampleString(identifier=slot, offset=first.get(name))
+        for name, slot in zip(rendered.string_rules, slots, strict=True)
+    ]
     logger.info(
         "detection_signatures: the YARA draft checked against its sample: matches=%s, "
         "by=%s, %d of %d string(s) found.",
@@ -1259,7 +1411,12 @@ def _run_on_sample(
         sum(1 for item in strings if item.offset is not None),
         len(strings),
     )
-    return _SampleCheck(matches=held[_PROBE_WHOLE], matched_by=matched_by, strings=strings)
+    return _SampleCheck(
+        matches=held[_PROBE_WHOLE],
+        matched_by=matched_by,
+        strings=strings,
+        asked=tuple(first.get(name) for name in rendered.asked_rules),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1303,6 +1460,7 @@ def _build_sigma(report: MalwareReport) -> list[DetectionRule]:
             signatures=None if draft.suffix else _collect_signature_names(report),
             observed=draft.observed,
             left_out=draft.left_out,
+            files_left_out=draft.files_left_out,
         )
         for draft in _sigma_drafts(report)[0]
     ]
@@ -1318,6 +1476,7 @@ def _sigma_rule(
     signatures: list[str] | None = None,
     observed: list[str] | None = None,
     left_out: list[tuple[str, str]] | None = None,
+    files_left_out: list[tuple[str, str]] | None = None,
 ) -> DetectionRule:
     """One Sigma draft over one log source; ``suffix`` names a draft after the first.
 
@@ -1325,7 +1484,9 @@ def _sigma_rule(
     with the detonation and its launch; the description says them after
     everything else it says, and YAML sets them as it sets any text.
     ``left_out`` is each value narrowing took out of the draft, with why: kept
-    on the record and not printed.
+    on the record and not printed. ``files_left_out`` is each file
+    no rule over the creation of files selects, with why (``file_acts``): kept
+    likewise, and counted by why at the end of the description.
     """
     sha256 = report.identity.hashes.sha256
     family = _rule_name_seed(report)
@@ -1362,7 +1523,8 @@ def _sigma_rule(
         "status": "experimental",
         "description": f"Auto-generated for sha256 {sha256[:12]}"
         + _signatures_named(signatures or [])
-        + _observed_named(observed or []),
+        + _observed_named(observed or [])
+        + _files_named(files_left_out or []),
         "author": "Malspark Auto-Generator",
         "date": report.generated_at.strftime("%Y/%m/%d"),
         **({"references": lookups} if lookups else {}),
@@ -1382,7 +1544,10 @@ def _sigma_rule(
         body=body,
         source_evidence=sources,
         compile_error=compile_error,
-        values_left_out=[ValueLeftOut(value=value, why=why) for value, why in left_out or []],
+        values_left_out=[
+            ValueLeftOut(value=value, why=why)
+            for value, why in [*(left_out or []), *(files_left_out or [])]
+        ],
     )
 
 
@@ -1426,6 +1591,9 @@ class _SigmaDraft:
     held: _Held = field(default_factory=dict)
     # Each value narrowing took out of the draft, with why (:func:`selection_specific`).
     left_out: list[tuple[str, str]] = field(default_factory=list)
+    # Each file the record gives a reason against, with why
+    # (``file_acts``); on the first draft built where no file is selected on.
+    files_left_out: list[tuple[str, str]] = field(default_factory=list)
     # The form a selected value was named in where it is not the value
     # itself, by its selection and folded value: what a reason is true of.
     stated: dict[tuple[str, str], str] = field(default_factory=dict)
@@ -1558,14 +1726,19 @@ def _stated_drafts(report: MalwareReport) -> tuple[list[_SigmaDraft], int]:
 
     Each draft holds, for each selected value, every row that reduces to it
     (``held``), which the value's further detonations are read over once the
-    draft is narrowed (:func:`_sigma_drafts`).
+    draft is narrowed (:func:`_sigma_drafts`). ``file_event`` selects the
+    creation of a file, so a file the record gives a reason against is not
+    selected on (``file_acts.left_out_of_file_events``); a draft every value was
+    left out of holds no selection and their reasons.
     """
     from malspark.reporting.ledger_projection import marks_of
 
     drafts: dict[str, _SigmaDraft] = {}
     seen: set[tuple[str, str]] = set()
     generic = 0
-    for row in _stated_rows(report):
+    rows = _stated_rows(report)
+    files = file_record(report) if any(row.kind == "path" for row in rows) else None
+    for row in rows:
         kind = str(row.kind or "")
         placed = _STATED_FIELDS.get(kind)
         if placed is None:
@@ -1586,6 +1759,12 @@ def _stated_drafts(report: MalwareReport) -> tuple[list[_SigmaDraft], int]:
         if draft is None:
             draft = _SigmaDraft(suffix, dict(_STATED_LOGSOURCES[suffix]), {}, [])
             drafts[suffix] = draft
+        if files is not None and kind == "path":
+            why = left_out_of_file_events(report, files, row.value, value)
+            if why:
+                seen.add((selection, value.lower()))
+                draft.files_left_out.append((_as_exported(row), why))
+                continue
         event = _STATED_EVENT_IDS.get(suffix)
         values = draft.selections.setdefault(
             selection, {"EventID": event} if event is not None else {}
@@ -2347,12 +2526,14 @@ def _sigma_drafts(report: MalwareReport) -> tuple[list[_SigmaDraft], int, list[s
     stated, generic = _stated_drafts(report)
     drafts: list[_SigmaDraft] = []
     reasons: list[str] = []
+    files_left_out: list[tuple[str, str]] = []
     for draft in [first, *stated] if first.selections else stated:
         selections, left_out = _narrowed(draft)
         if not draft.suffix:
             left_out = [*left_out, *unheld]
-        reasons.extend(why for _, why in left_out)
+        reasons.extend(why for _, why in [*left_out, *draft.files_left_out])
         if not selections:
+            files_left_out.extend(draft.files_left_out)
             continue
         kept = {
             (name, value.lower())
@@ -2378,8 +2559,11 @@ def _sigma_drafts(report: MalwareReport) -> tuple[list[_SigmaDraft], int, list[s
                 sources,
                 _observed_values(held for key, held in draft.held.items() if key in kept),
                 left_out=left_out,
+                files_left_out=draft.files_left_out,
             )
         )
+    if files_left_out and drafts:
+        drafts[0] = replace(drafts[0], files_left_out=files_left_out)
     return drafts, generic, reasons
 
 
@@ -2546,6 +2730,13 @@ def _observed_named(observed: list[str]) -> str:
     return ". Selected values only a later detonation observed: " + "; ".join(observed)
 
 
+def _files_named(left_out: list[tuple[str, str]]) -> str:
+    """The description's last sentence: the files not selected on, counted by why, or ``""``."""
+    if not left_out:
+        return ""
+    return ". " + FILES_LEFT_OUT.format(counted=counted_reasons(why for _, why in left_out))
+
+
 def _collect_signature_names(report: MalwareReport) -> list[str]:
     """Each sandbox signature's description, else its name, whole, most severe first."""
     if report.dynamic is None:
@@ -2709,7 +2900,7 @@ def _suricata_draft(report: MalwareReport) -> tuple[DetectionRule | None, str]:
     lines: list[str] = [
         f"# Auto-generated by Malspark for sha256 {sha256}",
         _comment(
-            f"Family: {family}; verdict: {report.verdict}; "
+            f"Family: {family}; verdict: {report.verdict_as_published()}; "
             f"generated_at: {report.generated_at.isoformat()}"
         ),
         "# Review and renumber SIDs before deploying to production.",

@@ -46,7 +46,7 @@ not prove the test makes the platform raise it. The tests are not listed here:
 one nothing raises and stored runs carry; the comment on that
 name says what reads it.
 
-**140 codes in 12 families:** [agreement](#agreement) 21 · [attck](#attck) 8 · [attribution](#attribution) 1 · [composer](#composer) 4 · [isr](#isr) 17 · [narrative](#narrative) 5 · [question](#question) 9 · [report](#report) 24 · [stix](#stix) 32 · [tool](#tool) 1 · [validation](#validation) 1 · [verdict](#verdict) 17. 15 code positions the register could not resolve are [listed at the end](#unresolved-code-positions).
+**144 codes in 14 families:** [agreement](#agreement) 23 · [attck](#attck) 8 · [attribution](#attribution) 1 · [composer](#composer) 4 · [isr](#isr) 16 · [narrative](#narrative) 6 · [question](#question) 9 · [report](#report) 24 · [section](#section) 1 · [stix](#stix) 32 · [technique](#technique) 1 · [tool](#tool) 1 · [validation](#validation) 1 · [verdict](#verdict) 17. 15 code positions the register could not resolve are [listed at the end](#unresolved-code-positions).
 
 ## agreement
 
@@ -65,6 +65,14 @@ A sentence of the conclusion or the limitations paragraph listed as saying other
 - **Raised at** `malspark.reporting.section_agreement:_flagged_out._record`, `malspark.reporting.section_agreement:_left_out`, `malspark.reporting.section_agreement:apply_rows`
 - **Constant** `malspark.reporting.section_agreement:DROPPED_CODE`
 - **Docs** none
+
+### `agreement.entry_rows_shown`
+
+The question beside a rewrite that changes what a sentence says happened, with the rows of the entries cited on either side. No finding: asked beside one, recorded nowhere.
+
+- **Raised at** `malspark.reporting.section_agreement:_rows_questions`
+- **Constant** `malspark.reporting.section_agreement:ENTRY_ROWS_CODE`
+- **Docs** [Validation loops](/docs/architecture/validation-loops/)
 
 ### `agreement.failure_count`
 
@@ -154,6 +162,14 @@ A rewrite cites an id that neither its sources nor its passage cite.
 - **Constant** `malspark.reporting.section_agreement:REWRITE_CITES_ELSEWHERE_CODE`
 - **Docs** none
 
+### `agreement.rewrite_denies_judge`
+
+A rewrite that turns a sentence giving the family the judge decided into a denial of it on a debate round, a step before that decision.
+
+- **Raised at** `malspark.reporting.section_agreement:_lowers_the_judge`
+- **Constant** `malspark.reporting.section_agreement:REWRITE_DENIES_JUDGE_CODE`
+- **Docs** [Validation loops](/docs/architecture/validation-loops/)
+
 ### `agreement.rewrite_drops_citation`
 
 A rewrite that leaves out an id the sentence it replaces cites.
@@ -206,7 +222,7 @@ A row names a passage the round was not shown as one it may answer for.
 
 A row names a source the round was not shown, or answers a section 5 passage with a source that is not a platform fact (a held absence of section 5 rests a rewrite on any source that speaks of it too, a passage written without the code where it names an address the sentence's passage names and a fact holds).
 
-- **Raised at** `malspark.reporting.section_agreement:_answer_violations`, `malspark.reporting.section_agreement:_judge_refusal`, `malspark.reporting.section_agreement:_row_violations`
+- **Raised at** `malspark.reporting.section_agreement:_answer_violations`, `malspark.reporting.section_agreement:_judge_refusal`, `malspark.reporting.section_agreement:_open_question_alone`, `malspark.reporting.section_agreement:_row_violations`
 - **Constant** `malspark.reporting.section_agreement:UNKNOWN_SOURCE_CODE`
 - **Docs** none
 
@@ -230,11 +246,11 @@ No comment names its meaning; the message at `malspark.pipeline.validation:absen
 
 ### `attck.claim_does_not_describe`
 
-A claim whose sentence shares no term with the technique it carries. It opens no validation turn of its own: beside a finding that opens one it is asked there, with the technique's card; standing alone it is recorded as not asked, and the judge's technique question asks about each technique no claim naming it describes.
+A claim whose sentence shares no term with the technique it carries. It opens no validation turn of its own: beside a finding that opens one it is asked there, with the technique's card; standing alone it is recorded as not asked, and the judge's technique question asks about each technique no claim naming it describes. The check matches terms and does not read the sentence, and a true claim often says what its technique is in words none of the data writes. So the finding is a question to the analyst and no doubt about the technique: it is recorded and counted, and it is printed neither beside a published technique nor among the findings left unresolved.
 
 - **Raised at** `malspark.pipeline.validation:claim_does_not_describe_violation`
 - **Constant** `malspark.pipeline.validation:CLAIM_DOES_NOT_DESCRIBE_CODE`
-- **Docs** [The technique check](/docs/architecture/technique-check/), [Validation and feedback](/docs/concepts/validation/)
+- **Docs** [The technique check](/docs/architecture/technique-check/), [Validation and feedback](/docs/concepts/validation/), [Monitoring](/docs/monitoring/)
 
 ### `attck.map_rests_on_its_lookup`
 
@@ -403,14 +419,6 @@ No comment names its meaning; the message at `malspark.pipeline.validation:valid
 - **Constant** none: the code is written as a literal
 - **Docs** none
 
-### `isr.function_claim_unheld`
-
-A claim naming a call or a string for a function whose own facts hold none.
-
-- **Raised at** `malspark.pipeline.function_claims:_question`
-- **Constant** `malspark.pipeline.function_claims:FUNCTION_CLAIM_UNHELD_CODE`, `malspark.pipeline.validation:FUNCTION_CLAIM_UNHELD`
-- **Docs** [The technique check](/docs/architecture/technique-check/)
-
 ### `isr.library_only_claims`
 
 A reverser's answer was mostly one-line claims of the form "uses `x.dll` APIs for y", each citing only the hash-resolution listing.
@@ -453,9 +461,9 @@ A technique nothing in the run establishes: a claim's technique cites no ledger 
 
 ### `isr.unissued_evidence`
 
-A claim's EVIDENCE line or sentence names an entry id the job never issued: past the count of the job's evidence counter, which issues every agent's ids; or a sandbox item id a report known to the check does not hold. An id another agent's call took is the job's and is not asked about. A technique claim whose line names no other entry id is asked the ungrounded-technique question, which then says so, instead of a second one.
+A claim's EVIDENCE line or sentence, a finding, an open question or a dispute names an entry id the job never issued: past the count of the job's evidence counter when the answer arrived, which issues every agent's ids, or of fewer digits than it writes; or a claim cites a sandbox item id a report known to the check does not hold. An id another agent's call took before the answer is the job's and is not asked about, and an item id only one later detonation can be meant by is written with it before the check (`complete_item_citations`). A technique claim whose block cites no issued entry is asked the ungrounded-technique question, which then says so, instead of a second one.
 
-- **Raised at** `malspark.pipeline.validation:unissued_evidence_violation`
+- **Raised at** `malspark.pipeline.validation:unissued_evidence_violation`, `malspark.pipeline.validation:unissued_outside_claims._ask`
 - **Constant** `malspark.pipeline.validation:UNISSUED_EVIDENCE_CODE`
 - **Docs** [Validation loops](/docs/architecture/validation-loops/)
 
@@ -469,11 +477,19 @@ No comment names its meaning, and `malspark.pipeline.validation:parse_violations
 
 ## narrative
 
+### `narrative.no_recommendation`
+
+A summary under a Malware verdict whose list of actions is empty. Asked once; an empty list given again is the answer, and the report says that no action is recommended.
+
+- **Raised at** `malspark.pipeline.validation:no_recommendation_violations`
+- **Constant** `malspark.pipeline.validation:NO_RECOMMENDATION_CODE`
+- **Docs** none
+
 ### `narrative.schema`
 
 No comment names its meaning, and `malspark.pipeline.validation:schema_violations` passes more than one message for it: see the messages there.
 
-- **Raised at** `malspark.pipeline.validation:schema_violations`, `malspark.reporting.narrative_agent:NarrativeAgent.generate`
+- **Raised at** `malspark.pipeline.validation:schema_violations`, `malspark.reporting.narrative_agent:NarrativeAgent.generate`, `malspark.reporting.narrative_agent:NarrativeAgent.generate._parse`
 - **Listed in** `malspark.pipeline.validation:REASKED_IN_EVERY_MODE_CODES`
 - **Docs** none
 
@@ -777,6 +793,16 @@ A quoted value that its cited entries hold only inside the echo of their own cal
 - **Constant** `malspark.pipeline.validation:VALUE_ONLY_IN_CALL_ARGUMENTS_CODE`
 - **Docs** none
 
+## section
+
+### `section.denial_without_reading`
+
+A section that says the records that could show an act were not read for it, and denies the act (`reporting.unread_denials`): the section is asked once for the denial to go.
+
+- **Raised at** `malspark.reporting.unread_denials:denial_without_reading_violations`
+- **Constant** `malspark.pipeline.validation:DENIAL_WITHOUT_READING_CODE`
+- **Docs** [Validation loops](/docs/architecture/validation-loops/)
+
 ## stix
 
 ### `stix.annotation_out_of_schema`
@@ -1034,6 +1060,16 @@ No comment of its own names its meaning; the comment over the group of constants
 - **Raised at** nothing: kept for stored runs, as `malspark.reporting.renderers.stix_renderer:LEGACY_UNPUBLISHABLE_CODES` says
 - **Listed in** `malspark.reporting.renderers.stix_renderer:LEGACY_UNPUBLISHABLE_CODES`
 - **Docs** [Renderings and the indicator export](/docs/architecture/report-export/)
+
+## technique
+
+### `technique.no_row_shows_it`
+
+The code of the check that a kept or mapped technique names a row that can show an act, as the judge's answer keeps it (`TechniqueDecision`).
+
+- **Raised at** `malspark.extractors.act_rows:refusal_finding`
+- **Constant** `malspark.extractors.act_rows:NO_ROW_CODE`
+- **Docs** [Report assembly](/docs/architecture/reporting/)
 
 ## tool
 

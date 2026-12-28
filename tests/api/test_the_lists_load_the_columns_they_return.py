@@ -8,6 +8,7 @@ and every statement they send is recorded.
 
 from __future__ import annotations
 
+import re
 import uuid
 from collections.abc import Iterator
 from types import SimpleNamespace
@@ -22,7 +23,7 @@ from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
-from app.api.v1 import jobs, reports, samples
+from app.api.v1 import dashboard, jobs, reports, samples
 from app.database import Base, get_db
 from app.deps import get_current_user
 from app.models.job import AnalysisJob
@@ -110,11 +111,11 @@ def world() -> Iterator[SimpleNamespace]:
             return session.execute(*args, **kwargs)
 
     app = FastAPI()
-    for module in (jobs, reports, samples):
+    for module in (dashboard, jobs, reports, samples):
         app.include_router(module.router, prefix="/api/v1")
     app.dependency_overrides[get_db] = _Awaited
     app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(id=owner.id)
-    yield SimpleNamespace(client=TestClient(app), statements=statements)
+    yield SimpleNamespace(client=TestClient(app), statements=statements, session=session)
     session.close()
 
 
@@ -143,4 +144,32 @@ def test_the_report_list_answers_as_before(world: SimpleNamespace) -> None:
         "techniques_count": 2,
         "findings_count": 3,
         "incomplete_reason": "kept",
+        "verdict_not_given": None,
     }
+
+
+def test_a_run_no_judge_gave_a_verdict_is_counted_apart(world: SimpleNamespace) -> None:
+    def _stats() -> tuple[dict[str, int], int]:
+        body = world.client.get("/api/v1/dashboard/stats").json()
+        return body["verdict_distribution"], body["verdicts_not_given"]
+
+    assert _stats() == ({"Malware": 1}, 0)
+    for report in world.session.scalars(sa.select(AnalysisReport)):
+        report.verdict = "Suspicious"
+        report.run_summary = {"verdict_not_given": "the judge did not answer"}
+    world.session.commit()
+    assert _stats() == ({}, 1)
+    listed = world.client.get("/api/v1/reports").json()["items"]
+    assert [item["verdict_not_given"] for item in listed] == ["the judge did not answer"]
+
+
+@pytest.mark.parametrize("path", ["dashboard/stats", "reports"])
+def test_a_run_s_summary_is_opened_only_under_the_word_that_may_stand_in(
+    world: SimpleNamespace, path: str
+) -> None:
+    """A stored summary holds the whole run's record; a judge's own word needs none of it."""
+    assert world.client.get(f"/api/v1/{path}").status_code == 200
+    opened = [statement for statement in world.statements if "run_summary" in statement]
+    assert opened
+    guarded = re.compile(r"CASE WHEN \(analysis_reports\.verdict = \?\) THEN .+? END")
+    assert [s for s in opened if "run_summary" in guarded.sub("", s)] == []

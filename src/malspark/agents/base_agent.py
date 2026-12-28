@@ -70,6 +70,7 @@ from malspark.agents.prompt_fragments import (
     TECHNIQUE_LINE_RULE,
 )
 from malspark.agents.technique_facts import (
+    STANDING_DATA_CHARS,
     STANDING_FACTS_CHARS,
     notes_kept_after_clearing,
     with_technique_facts,
@@ -94,6 +95,7 @@ from malspark.analysis.stated_absence import (
     stated_absences,
 )
 from malspark.analysis.technique_ids import ID_BODY, is_technique_id
+from malspark.analysis.technique_rows import TechniqueRows
 from malspark.core.config import get_settings
 from malspark.core.exceptions import AgentLoopCancelled, AnalystError, SampleNotOpened
 from malspark.core.input_meter import TOOL_LOOP, request_parts
@@ -109,6 +111,7 @@ from malspark.core.spend import (
 )
 from malspark.core.token_ledger import (
     RETRY_DROPS_QUESTION_CALL,
+    TAKEN_BACK_QUESTION_CALL,
     VALIDATION_RETRY_CALL,
     WHOLE_ANSWER_RETRY_CALL,
     TokenLedger,
@@ -153,20 +156,16 @@ from malspark.pipeline.exit_branches import (
 )
 from malspark.pipeline.feedback_mode import RECORD_ONLY, feeds_back
 from malspark.pipeline.feedback_mode import SETTING as FEEDBACK_SETTING
-from malspark.pipeline.function_claims import (
-    FUNCTION_CLAIM_UNHELD_CODE,
-    FunctionClaimCheck,
-    check_function_claims,
-    facts_unread,
-    function_facts,
-    listed_functions,
-)
 from malspark.pipeline.retry_merge import (
     RetryMerge,
+    asked_places,
+    disputes_after_retry,
     flagged_blocks,
     merge_retry,
+    questions_after_retry,
     read_withdrawals,
 )
+from malspark.pipeline.rule_match_statements import standing_chars
 from malspark.pipeline.run_state import NO_LIMIT, NoLimit, budget_line
 from malspark.pipeline.turns import with_question
 from malspark.pipeline.validation import (
@@ -178,6 +177,7 @@ from malspark.pipeline.validation import (
     CLAIMS_UNDER_DISPUTES_CODE,
     DECOMPILED_NOT_DESCRIBED_CODE,
     DESCRIBE_NOT_ASKED,
+    DISPUTES_PATH,
     LIBRARY_ONLY_CLAIMS_CODE,
     RETRY_DROP_KEPT,
     RETRY_DROP_NOT_ANSWERED,
@@ -203,11 +203,13 @@ from malspark.pipeline.validation import (
     claims_kept_under_disputes_finding,
     claims_repeated,
     claims_unread_replaced_row,
+    complete_item_citations,
     count_claim_blocks,
     decompiled_functions,
     describe_stands_alone,
     describe_without_a_turn,
     discarded_retry_row,
+    disputes_naming_unissued,
     exit_branches_left_out,
     library_only_claims,
     parse_violations,
@@ -1187,12 +1189,12 @@ _OWN_STEPS: Any = object()
 
 
 class OfferReadAgainFirst(Exception):  # noqa: N818 — a signal, not a failure
-    """Raised by the refresher before the request that would carry a loop's first clear.
+    """Raised by the refresher before the request that shows a loop's first cut or cleared answer.
 
     The loop's graph knows nothing of ``read_evidence`` until then; the loop
     catches this, builds its graph again with the tool, and sends the turn
-    again, so the request that carries the first clear offers the tool that
-    reads a cleared answer.
+    again, so the request that carries the first clear, or the first answer
+    shortened to fit whose whole copy is kept, offers the tool that reads it.
     """
 
 
@@ -1213,6 +1215,21 @@ def _stored_answer_of(recorder: Any) -> Callable[[str], str | None]:
         return None
 
     return stored
+
+
+def keeps_a_cut_answer(recorder: Any) -> bool:
+    """Whether this loop was handed an answer cut to fit whose whole copy the job's store holds.
+
+    The copy is what ``read_evidence`` pages through; an answer cut where
+    nothing kept the rest has nothing more to read.
+    """
+    from malspark.schemas.evidence_spill import ANSWER
+
+    return any(
+        ref.get("part") == ANSWER and ref.get("key")
+        for entry in getattr(recorder, "entries", None) or ()
+        for ref in getattr(entry, "spilled", None) or ()
+    )
 
 
 def _stored_copy_of(recorder: Any) -> Callable[[str], Any]:
@@ -3324,6 +3341,13 @@ _VIEW_SYSTEM_WITHOUT_TECHNIQUES = (
     "the evidence does not support a claim, omit it.\n" + CLAIM_FORMAT_WITHOUT_TECHNIQUE_FRAGMENT
 )
 
+# The system prompt of the question which claims a revision takes back
+# (``BaseAnalyst.claims_it_takes_back``): sent without tools, the same to every analyst.
+_TAKEN_BACK_SYSTEM = (
+    "You are one of the analysts of a malware analysis. You wrote the sentences and the "
+    "claims quoted below."
+)
+
 # Per-domain ordered facets. ``_view_specs`` returns the first N (N=2 -> the first
 # two; N=4 -> all four). Each entry: (key, focused instruction).
 _DOMAIN_FACETS: dict[str, list[tuple[str, str]]] = {
@@ -4791,7 +4815,6 @@ def _not_asked(initial: Sequence[Violation], detail: str) -> list[Violation]:
             DECOMPILED_NOT_DESCRIBED_CODE,
             UNREAD_CALLEES_CODE,
             LIBRARY_ONLY_CLAIMS_CODE,
-            FUNCTION_CLAIM_UNHELD_CODE,
         )
         else v
         for v in initial
@@ -4911,7 +4934,9 @@ def frame_messages(
                     noted = {
                         **(message.response_metadata or {}),
                         FACTS_ATTACHED: True,
-                        STANDING_FACTS_CHARS: len(facts_block),
+                        # Up to what changes with the claims (``standing_chars``).
+                        STANDING_FACTS_CHARS: standing_chars(facts_block),
+                        STANDING_DATA_CHARS: len(facts_block),
                     }
                     out[index] = HumanMessage(
                         content=f"{facts_block}\n\n{content}", response_metadata=noted
@@ -7046,6 +7071,26 @@ class BaseAnalyst(BudgetMeter, ABC):
                 except Exception:  # noqa: BLE001 — a copy never costs the ledger
                     continue
 
+    def _answer_arrived(self, isr: AgentISR) -> AgentISR:
+        """``isr`` as its answer is read, before anything checks or stores its claims.
+
+        Each claim keeps how many entry ids the job had issued by now, and a
+        sandbox item written without the one detonation it can mean is written
+        with it (``validation.complete_item_citations``).
+        """
+        issued = issued_by(getattr(self, "evidence_counter", None))
+        for claim in isr.claims:
+            claim.note_issued(issued)
+        try:
+            complete_item_citations(isr, getattr(self, "pack_entries", None) or ())
+        except Exception as exc:  # noqa: BLE001 — an id left as written is asked about
+            self.logger.warning(
+                "%s: the sandbox items cited were not read (%s).",
+                self.name,
+                describe_exception_for_log(exc),
+            )
+        return isr
+
     def _keep_claims_for_function_map(self, isr: AgentISR) -> AgentISR:
         """``isr``, with its claims kept for the map's one-line summaries."""
         try:
@@ -7217,6 +7262,13 @@ class BaseAnalyst(BudgetMeter, ABC):
             if clearing is not None:
                 # Each answer is measured, and a cleared one named, without the
                 # catalogue note it carries; every note goes back after it.
+                if (
+                    clearing.enabled
+                    and offered is not None
+                    and not offered()
+                    and keeps_a_cut_answer(recorder)
+                ):
+                    raise OfferReadAgainFirst()
                 bare, noted_chars = without_tool_answer_notes(sent)
                 sent, cleared_chars = self._cleared_request(
                     clearing, bare, on_clear, offered, noted_chars=noted_chars
@@ -7457,9 +7509,11 @@ class BaseAnalyst(BudgetMeter, ABC):
             seeded_repeat_guard,
         )
         from malspark.agents.image_range import ImageRangeReader
+        from malspark.agents.import_names import ImportTableReader
 
         # Read again only when the run's entries grew (``ImageRangeReader``).
         image_range = ImageRangeReader()
+        import_table = ImportTableReader()
 
         # An agent built outside a container has no counter attached, and one
         # per loop would issue ``ev_0001`` twice to the same buffer. It keeps
@@ -7587,6 +7641,16 @@ class BaseAnalyst(BudgetMeter, ABC):
                 [*(getattr(self, "_evidence_entries", None) or ()), *recorder.entries],
             ),
             earlier=lambda: list(getattr(self, "_evidence_entries", None) or ()),
+            # What the sample's import table says of an answer's names, by the same entries.
+            imports=lambda entry, text: import_table.note(
+                [
+                    *(getattr(self, "pack_entries", None) or ()),
+                    *(getattr(self, "_evidence_entries", None) or ()),
+                    *recorder.entries,
+                ],
+                entry,
+                text,
+            ),
         )
         # Sent with every request of this loop, so counted with its conversation.
         self._tool_definition_chars = tool_definition_chars(recorded)
@@ -7603,8 +7667,9 @@ class BaseAnalyst(BudgetMeter, ABC):
         turn_holds: dict[int, int | None] = {}
         # Old tool answers cleared to references (``tool_answer_clearing``),
         # and the tool that reads one again. Until the request that carries
-        # the loop's first clear, the tool is nowhere: not in the graph, the
-        # request or any list a model reads. Before that request the graph is
+        # the loop's first clear, or its first answer cut to fit whose whole
+        # copy is kept, the tool is nowhere: not in the graph, the request or
+        # any list a model reads. Before that request the graph is
         # built again with it (``_offer_read_again``), from public calls only.
         self._offered_after_clear = []
         clearing: ToolAnswerClearing | None = self._tool_answer_clearing()
@@ -8061,9 +8126,10 @@ class BaseAnalyst(BudgetMeter, ABC):
                             exc.__cause__, OfferReadAgainFirst
                         ):
                             # The request about to be sent carries the loop's
-                            # first clear: the graph is built again with the
-                            # tool that reads a cleared answer, and the turn
-                            # is sent again; without it no clear is made.
+                            # first clear or its first cut answer: the graph
+                            # is built again with the tool that reads either,
+                            # and the turn is sent again; without it no clear
+                            # is made.
                             _offer_read_again()
                             resend = True
                         elif (refusal := refused_repeat(exc)) is not None:
@@ -11109,28 +11175,25 @@ class BaseAnalyst(BudgetMeter, ABC):
             decompiled: Any
             exits: Any
             image_bases: Any
-            listed: Any
-            facts: Any
-            facts_failed: str
             own: Any
+            technique_rows: Any
 
         read: dict[int, _Ledger] = {}
 
-        def _ledger(at: int | None = None) -> _Ledger:
-            # ``at``: the ledger as it was read at that length, where it was.
-            if at is not None and at in read:
-                return read[at]
+        def _ledger() -> _Ledger:
             own_entries = list(getattr(self, "_evidence_entries", None) or [])
             held = read.get(len(own_entries))
             if held is not None:
                 return held
-            # What this analyst may cite: its own ledger as it stands, the
+            # What this analyst was shown: its own ledger as it stands, the
             # entries its own earlier rounds of this job produced (handed to
             # the job's ledger at their drain, and a revision still rests on
             # them), and the triage pack's entries, which every agent was
-            # shown. Another analyst's entries are not among them. It decides
-            # whether a technique claim that cites nothing is a violation: an
-            # analyst with none has nothing to cite.
+            # shown. Another analyst's entries are not among them, and a claim
+            # citing one cites the run's evidence all the same (``issued``).
+            # It decides whether a technique claim that cites nothing is a
+            # violation (an analyst with none has nothing to cite) and which
+            # ids that question names as examples.
             ledger_ids = analyst_ledger_ids(
                 own_entries,
                 _drained_ids_of(self) or [],
@@ -11162,54 +11225,20 @@ class BaseAnalyst(BudgetMeter, ABC):
                     describe_exception_for_log(exc),
                 )
                 exits = ListingsRead(listings=0, exits=())
-            # The functions this analyst's own calls listed, and their facts:
-            # a claim naming a call or a string its function's facts do not
-            # hold is stated to it, once (``pipeline.function_claims``).
-            listed = listed_functions(own_entries)
-            facts: Any = None
-            facts_failed = ""
-            if listed:
-                try:
-                    kept = getattr(self, "_function_map_entries", None)
-                    copies = list(kept()) if callable(kept) else []
-                    facts = function_facts(
-                        [*copies, *own_entries],
-                        getattr(self, "pack_function_artefacts", None),
-                        pack_entries=list(getattr(self, "pack_entries", None) or ()),
-                        facts_block=str(getattr(self, "facts_block", "") or ""),
-                        bases=image_bases,
-                    )
-                except Exception as exc:  # noqa: BLE001 — no facts, no function question
-                    facts_failed = facts_unread(exc)
-                    self.logger.warning("%s: function claims %s.", self.name, facts_failed)
-                    facts = None
+            # Every entry a claim may cite: the pack's, this analyst's and, off
+            # the state it was briefed with, the run's.
+            state = getattr(self, "run_state_source", None)
+            briefed = state.get("evidence_ledger") if isinstance(state, Mapping) else None
             held = _Ledger(
-                ledger_ids, decompiled, exits, image_bases, listed, facts, facts_failed, own_entries
+                ledger_ids,
+                decompiled,
+                exits,
+                image_bases,
+                own_entries,
+                TechniqueRows([*(briefed or ()), *pack, *own_entries]),
             )
             read[len(own_entries)] = held
             return held
-
-        function_checks: dict[tuple[int, int], FunctionClaimCheck] = {}
-
-        def _function_check(candidate: AgentISR, at: int | None = None) -> FunctionClaimCheck:
-            ledger = _ledger(at)
-            key = (
-                id(candidate),
-                at if at in read else len(getattr(self, "_evidence_entries", None) or []),
-            )
-            if key not in function_checks:
-                if ledger.facts_failed:
-                    function_checks[key] = FunctionClaimCheck(not_checked=[ledger.facts_failed])
-                    return function_checks[key]
-                try:
-                    function_checks[key] = check_function_claims(
-                        candidate, ledger.listed, ledger.facts, ledger.image_bases
-                    )
-                except Exception as exc:  # noqa: BLE001 — a check that fails asks nothing
-                    failed = facts_unread(exc)
-                    self.logger.warning("%s: function claims %s.", self.name, failed)
-                    function_checks[key] = FunctionClaimCheck(not_checked=[failed])
-            return function_checks[key]
 
         # The validity check answers from the vendored id universe; a box
         # without it cannot check anything, and says so in the run summary
@@ -11314,8 +11343,10 @@ class BaseAnalyst(BudgetMeter, ABC):
                 alignment=gate,
                 alignment_threshold=threshold,
                 alignment_margin=margin,
-                # What the job's counter has issued when the answer is checked.
+                # What the job's counter has issued by now; a claim is held to
+                # what it had issued when its answer arrived (``claim.issued``).
                 issued=issued_by(getattr(self, "evidence_counter", None)),
+                technique_rows=ledger.technique_rows,
             )
 
         # The unread callees of what the answer describes are asked once per
@@ -11446,7 +11477,6 @@ class BaseAnalyst(BudgetMeter, ABC):
                     inputs,
                     whole_answer=_whole_answer_questions(candidate),
                     unread=unread,
-                    functions=_function_check(candidate).violations,
                     weak_alignment_challenges=challenges and candidate is isr,
                     callees=(callees_to_ask if candidate is isr and _callees_open() else None),
                 ),
@@ -11481,15 +11511,6 @@ class BaseAnalyst(BudgetMeter, ABC):
         except Exception as exc:  # noqa: BLE001
             self.logger.warning("Validation skipped (%s).", exc)
             return isr
-        # What the function claim check read of this answer, on the loop's
-        # record: how many claims it checked and asked about, and each it
-        # could state no fact for, with why.
-        if not only_cut and _ledger().listed:
-            checked = _function_check(isr)
-            if checked.checked or checked.not_checked:
-                BaseAnalyst._note_on_last_loop(  # type: ignore[arg-type]
-                    self, "function_claims", checked.record()
-                )
         if not initial:
             return _settled(isr)
 
@@ -11980,30 +12001,42 @@ class BaseAnalyst(BudgetMeter, ABC):
             q_mark = len(questions) if isinstance(questions, list) else 0
             prose = self._capture_findings(text)
             parsed = self._text_to_isr(prose, isr.revision_round)
-            # The retry fixes the answer it was shown; it does not read the
-            # disputes section, so the dissent the answer stated stands. A
-            # fresh ISR without it would read as a convergence signal.
+            # Whether it writes again an open question or the disputes the turn
+            # asked about: that is an answer with no claim block in it.
+            written_aside = False
+            # The retry fixes the answer it was shown; its disputes section is
+            # read only where the turn asked about it, else the dissent the
+            # answer stated stands. A fresh ISR without it would read as a
+            # convergence signal.
+            if any(v.path.endswith(DISPUTES_PATH) for v in shown):
+                from malspark.agents.static_analyst import _parse_disputes
+
+                again = _parse_disputes(prose)
+                written_aside = bool(again)
+                parsed.dissent_items = (
+                    disputes_after_retry(isr.dissent_items, again, disputes_asked) if again else []
+                )
             if not parsed.dissent_items and isr.dissent_items:
                 parsed.dissent_items = list(isr.dissent_items)
             if isinstance(findings, list):
                 parsed.findings = findings[f_mark:]
                 del findings[f_mark:]
             if isinstance(artifacts, list):
-                # As the open questions below: the retry's own, then each of
-                # the answer's it did not write again (``_unwritten_artifacts``).
+                # The retry's own, then each of the answer's it did not write
+                # again (``_unwritten_artifacts``).
                 own = artifacts[a_mark:]
                 del artifacts[a_mark:]
                 parsed.artifacts = [*own, *_unwritten_artifacts(isr.artifacts, own)]
             questions = getattr(self, "_open_questions_buffer", None)
             if isinstance(questions, list):
-                # The retry's own, then each of the answer's it did not repeat:
-                # a question is never lost because a retry left it unwritten.
+                # One the retry writes again takes its place, the others stay, and
+                # what is new follows: none is lost because a retry left it unwritten.
                 asked = questions[q_mark:]
                 del questions[q_mark:]
-                parsed.open_questions = [
-                    *asked,
-                    *(q for q in isr.open_questions if q not in asked),
-                ]
+                places = asked_places([v.path for v in shown], "open_questions")
+                if asked and places:
+                    written_aside = True
+                parsed.open_questions = questions_after_retry(isr.open_questions, asked, places)
             retry_cut = getattr(self, "_last_answer_cut", None)
             cuts[id(parsed)] = [(*retry_cut, chunk)] if retry_cut is not None else []
             self._last_answer_cut = None
@@ -12013,7 +12046,7 @@ class BaseAnalyst(BudgetMeter, ABC):
             # Asked to write only what it changes, a retry that withdraws or
             # writes findings and no claim block is that answer, not prose.
             if not merge_why and not parsed.claims and parsed.unparsed_answer:
-                if parsed.findings or read_withdrawals(text):
+                if parsed.findings or written_aside or read_withdrawals(text):
                     parsed.note_parse(
                         blocks_without_confidence=parsed.blocks_without_confidence,
                         confidence_unreadable=parsed.confidence_unreadable,
@@ -12025,18 +12058,17 @@ class BaseAnalyst(BudgetMeter, ABC):
         # What the retry was asked about, as sent: the claims a merged retry
         # was asked to fix are named by the flags' paths.
         shown: list[Violation] = []
-        # The ledger's length when the first questions were put: what they
-        # were about is read against the ledger as it was then, not as the
-        # retry's own calls grew it.
-        fed_at: list[int] = []
+        # The disputes it is asked about: read before it is, for the ids it issues.
+        disputes_asked = disputes_naming_unissued(
+            isr.dissent_items, issued_by(getattr(self, "evidence_counter", None))
+        )
 
         def _asked_blocks(first_answer: AgentISR) -> list[int]:
             """The claim blocks of ``first_answer`` the questions sent were about.
 
             A flag's path names its block. A question that names no path is
             about the claims its check found: the library-only claims, the
-            claims a function's facts do not hold, the claims whose TECHNIQUE
-            line was not read.
+            claims whose TECHNIQUE line was not read.
             """
             codes = {v.code for v in shown}
             places = claim_block_indexes(first_answer.claims)
@@ -12044,8 +12076,6 @@ class BaseAnalyst(BudgetMeter, ABC):
             about: set[int] = set()
             if LIBRARY_ONLY_CLAIMS_CODE in codes:
                 about.update(library_only_claims(first_answer))
-            if FUNCTION_CLAIM_UNHELD_CODE in codes:
-                about.update(_function_check(first_answer, fed_at[0] if fed_at else None).flagged)
             if TECHNIQUE_LINE_UNREAD_CODE in codes:
                 about.update(
                     i
@@ -12065,6 +12095,7 @@ class BaseAnalyst(BudgetMeter, ABC):
                 raw_answers.get(id(retried), ""),
                 asked=_asked_blocks(first_answer),
                 asked_about=[v.subject for v in shown if v.subject],
+                asked_paths=[v.path for v in shown],
             )
             if merge.merged is not None and cuts.get(id(retried)):
                 return RetryMerge(
@@ -12348,13 +12379,6 @@ class BaseAnalyst(BudgetMeter, ABC):
                             if any(v.code == LIBRARY_ONLY_CLAIMS_CODE for v in initial)
                             else []
                         ),
-                        # A claim asked about its function's facts may be
-                        # withdrawn: that is the answer, not lost work.
-                        *(
-                            [first_answer.claims[i] for i in _function_check(first_answer).flagged]
-                            if any(v.code == FUNCTION_CLAIM_UNHELD_CODE for v in initial)
-                            else []
-                        ),
                         # What the retry withdrew is the analyst's answer.
                         *(item for _kind, item, _reason in withdrawn),
                     ],
@@ -12448,21 +12472,12 @@ class BaseAnalyst(BudgetMeter, ABC):
             # Counted in the claim blocks the analyst wrote, not in claims: a
             # block listing several ids is one claim per id, and taking a
             # rejected id off its line is an answer, not lost work.
-            # Asked about claims whose function's facts hold none of what they
-            # name too: the claims either question asked about are set aside
-            # together, so a retry answering both is judged by the one rule.
             blocks_first = count_claim_blocks(first_answer.claims)
             blocks_retried = count_claim_blocks(retried.claims)
-            function_asked = any(v.code == FUNCTION_CLAIM_UNHELD_CODE for v in initial)
-
-            def _asked_blocks(answer: AgentISR) -> int:
-                indexes = set(library_only_claims(answer))
-                if function_asked:
-                    indexes |= set(_function_check(answer).flagged)
-                return _flagged_blocks(answer, sorted(indexes))
-
-            aside_first = _asked_blocks(first_answer)
-            aside_retried = _asked_blocks(retried) if aside_first else 0
+            aside_first = _flagged_blocks(first_answer, library_only_claims(first_answer))
+            aside_retried = (
+                _flagged_blocks(retried, library_only_claims(retried)) if aside_first else 0
+            )
             if (
                 not only_cut
                 and aside_first
@@ -12471,16 +12486,8 @@ class BaseAnalyst(BudgetMeter, ABC):
                 and blocks_retried - aside_retried >= blocks_first - aside_first
             ):
                 self.logger.info(
-                    (
-                        "Validation: '%s' answered the library-claims and function claim "
-                        "questions with %d claim block(s) against %d, %d of them asked about; "
-                        "its answer is kept."
-                    )
-                    if function_asked
-                    else (
-                        "Validation: '%s' answered the library-claims question with %d claim "
-                        "block(s) against %d, %d of them library-only; its answer is kept."
-                    ),
+                    "Validation: '%s' answered the library-claims question with %d claim "
+                    "block(s) against %d, %d of them library-only; its answer is kept.",
                     self.name,
                     blocks_retried,
                     blocks_first,
@@ -12502,8 +12509,6 @@ class BaseAnalyst(BudgetMeter, ABC):
             tally = ValidationTally()
 
             def _fed_back(violations: Sequence[Violation]) -> None:
-                if not fed_at:
-                    fed_at.append(len(getattr(self, "_evidence_entries", None) or []))
                 if exits_state["open"]:
                     exits_state["asked"] = exits_state["carried"]
                     exits_state["open"] = False
@@ -13739,6 +13744,42 @@ class BaseAnalyst(BudgetMeter, ABC):
             self.logger.error("ISR revision failed: %s", e)
             raise AnalystError(f"{self.name} ISR revision failed: {e}") from e
 
+    def claims_it_takes_back(self, question: str) -> str:
+        """This analyst's answer to which claims its revision takes back (``pipeline.taken_back``).
+
+        One call with no tools: the question holds the revision's own sentences,
+        its claims and the claims the sentences may mean.
+        It shares the time its revision's loop left, like any question after a
+        loop; ``""`` where that is too short or the call failed.
+        """
+        from langchain_core.messages import HumanMessage, SystemMessage
+
+        with lock_for(self):
+            try:
+                timeout = BaseAnalyst._question_seconds(  # type: ignore[arg-type]
+                    self,
+                    TAKEN_BACK_QUESTION_CALL,
+                    None,
+                    getattr(self, "_last_loop_deadline", None),
+                )
+                return str(
+                    self._invoke_llm_with_timeout(
+                        [
+                            SystemMessage(content=_TAKEN_BACK_SYSTEM),
+                            HumanMessage(content=question),
+                        ],
+                        timeout,
+                        what=TAKEN_BACK_QUESTION_CALL,
+                    )
+                )
+            except Exception as exc:  # noqa: BLE001 — unanswered, every claim stands
+                self.logger.warning(
+                    "%s: which claims its revision takes back was not answered (%s).",
+                    self.name,
+                    describe_exception_for_log(exc),
+                )
+                return ""
+
     def _only_withdraws(self, text: str) -> bool:
         """Whether a revision that wrote no claim is whole as it stands: it withdraws claims.
 
@@ -14044,7 +14085,8 @@ class BaseAnalyst(BudgetMeter, ABC):
             blocks_without_confidence=read.without_confidence,
             confidence_unreadable=read.confidence_unreadable,
         )
-        isr = self._keep_claims_for_function_map(self._with_claims_read(isr))
+        isr = self._answer_arrived(self._with_claims_read(isr))
+        isr = self._keep_claims_for_function_map(isr)
         # The answer as written, as the lenient reading records it: the
         # validation turn shows the analyst this, and its questions quote
         # lines (an unread TECHNIQUE line) the claims summary does not print.
@@ -14075,7 +14117,8 @@ class BaseAnalyst(BudgetMeter, ABC):
         (``AgentISR.answer_text``, :meth:`_written_answer`).
         """
         written = self._written_answer(text)
-        isr = self._keep_claims_for_function_map(self._parse_answer_text(text, revision_round))
+        isr = self._answer_arrived(self._parse_answer_text(text, revision_round))
+        isr = self._keep_claims_for_function_map(isr)
         isr.note_answer_text(written)
         return isr
 

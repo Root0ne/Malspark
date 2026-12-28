@@ -90,7 +90,11 @@ class IndicatorFields:
     and ``target_guest_pid`` name the fields of an indicator that state the
     guest's pid of the process that acted and of the one acted on: a value
     of one equal to the guest's pid its resolved process states is printed
-    once, with that process.
+    once, with that process. ``act_in_description`` names the fields of an
+    indicator that hold what was acted on (a file, a key) where the
+    description alone says what was done with it: where an indicator states
+    such a field and neither an event nor a description, an answer that lists
+    it says so, once for all of them.
     """
 
     lists: tuple[str, ...] = ()
@@ -105,6 +109,7 @@ class IndicatorFields:
     guest_pid: tuple[str, ...] = ()
     process_guest_pid: tuple[str, ...] = ()
     target_guest_pid: tuple[str, ...] = ()
+    act_in_description: tuple[str, ...] = ()
 
 
 # A mapped format's rows: the neutral form, under the platform's own key.

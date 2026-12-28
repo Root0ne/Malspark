@@ -547,17 +547,14 @@ def _decisions(report: MalwareReport) -> dict[str, list[str]]:
     from malspark.reporting.defang import defang
     from malspark.reporting.renderers.markdown import (
         _NETWORK_KINDS,
-        _RULE_SECTIONS,
         _indicator_rows,
     )
     from malspark.reporting.renderers.stix_renderer import publishes
+    from malspark.reporting.rule_matches_said import engine_matches
 
     rows = _indicator_rows(report) or []
-    rules: list[str] = []
-    for section in report.sections:
-        if section.key in _RULE_SECTIONS:
-            at = section.columns.index("Rule") if "Rule" in section.columns else 0
-            rules.extend(str(row[at]) for row in section.rows[:20] if len(row) > at)
+    # The matched rules the report rests on; the others are counted, and the bundle lists them.
+    rules = [name for engine in engine_matches(report) for name in engine.named]
     published = [
         cell.technique_id
         for cell in report.capability_matrix

@@ -41,17 +41,25 @@ from malspark.providers.sandbox.triage import (
     _safe_path_component,
     fetch_artefact,
     fetch_report,
+    never_connected,
     poll_deadline_error,
     poll_failure,
+    post_until_connected,
     status_failure,
     stop_if_cancelled,
     url_path_segment,
     wait_after_poll_failure,
+    wait_to_post_again,
 )
-from malspark.providers.submission import mask_submitted, reraise_masked, without_token
+from malspark.providers.submission import (
+    SECOND_SUBMISSION_NOTE,
+    mask_submitted,
+    reraise_masked,
+    without_token,
+)
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
 
     from malspark.core.config import SandboxRestConfig, Settings
     from malspark.core.report_formats import ReportFormat, SignatureScale
@@ -183,6 +191,8 @@ class RestSandboxProvider(SandboxProvider):
             if getattr(fmt, "mapping", None) is not None
         }
         self._http: httpx.Client | None = None
+        # What the job's record says of a task's submission, by the task.
+        self._submission_notes: dict[str, str] = {}
         # Instance attributes, not module functions, so a test can drive the
         # clock and the sleeps without patching the stdlib.
         self._sleep = time.sleep
@@ -363,16 +373,55 @@ class RestSandboxProvider(SandboxProvider):
         if options is not None and options.launch_arguments and field_name:
             files[field_name] = (None, options.launch_arguments)
         arguments = options.launch_arguments if options is not None else ""
-        try:
-            response = self._get_http().request(
+
+        def post() -> httpx.Response:
+            return self._get_http().request(
                 self._cfg.submit.method, self._cfg.submit.path, files=files
             )
+
+        try:
+            response, note = self._posted(post)
             self._raise_for_status(response, "submit", arguments)
-            return self._select_one(
+            task_id = self._select_one(
                 self._cfg.submit.task_id_path, response.json(), "task id", arguments
             )
+            if note:
+                self._submission_notes[task_id] = note
+            return task_id
         except Exception as exc:  # noqa: BLE001 — re-raised, masked where it holds the arguments
             reraise_masked(exc, options)
+
+    def _posted(self, post: Callable[[], httpx.Response]) -> tuple[httpx.Response, str]:
+        """The sandbox's answer to ``post``, and what the job's record says of a second post.
+
+        A post no connection was made for sent nothing and is made again
+        (``post_until_connected``). A connection that broke on a post says
+        nothing of whether the sandbox took the file, and no call these
+        settings declare lists a sandbox's tasks: the file is posted once more,
+        and the note says that a second task of it may exist. A post that was
+        sent and only not answered in time is not repeated: the sandbox was
+        there, and may still be at work on it.
+        """
+        what = "Sandbox submit"
+        try:
+            return post_until_connected(post, what=what, sleep=self._sleep), ""
+        except (httpx.NetworkError, httpx.RemoteProtocolError) as exc:
+            if never_connected(exc):
+                raise
+            first = exc
+        wait_to_post_again(first, what=what, sleep=self._sleep)
+        try:
+            answer = post_until_connected(post, what=what, sleep=self._sleep)
+        except httpx.TransportError as exc:
+            raise ProviderError(
+                f"Sandbox submit failed: {first}; posted once more: {exc}; whether the sandbox "
+                "took the file is unknown"
+            ) from exc
+        return answer, SECOND_SUBMISSION_NOTE
+
+    def submission_note(self, task_id: str) -> str:
+        """That a second task of the sample may exist, where it was posted a second time."""
+        return self._submission_notes.get(str(task_id), "")
 
     def wait_for_completion(
         self,

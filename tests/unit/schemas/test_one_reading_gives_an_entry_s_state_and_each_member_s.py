@@ -25,7 +25,6 @@ from malspark.agents.function_map import _INDEX_KIND
 from malspark.agents.mcp_client import TRUNCATION_MARKER
 from malspark.agents.output_shortening import our_key_in, shorten_json_document
 from malspark.analysis import behaviour_code, directed_text
-from malspark.pipeline.function_claims import function_facts
 from malspark.schemas import entry_reading as reading_module
 from malspark.schemas.answer_completeness import completeness_line, read_answer
 from malspark.schemas.entry_reading import (
@@ -340,7 +339,7 @@ class TestMembers:
             {"address": "0x404000", "code": _routine(0x404000, 0x401000, 400)},
         ]
 
-        entry = _shortened({"results": rows}, 3_000)
+        entry = _shortened({"results": rows}, 2_000)
         reading = entry_reading(entry)
 
         book = entry["structured"][our_key_in(entry["structured"])]
@@ -351,6 +350,20 @@ class TestMembers:
         ]
         assert reading.members_not_kept == 2
         assert reading.member("3").state == MEMBER_NOT_KEPT  # type: ignore[union-attr]
+
+    def test_a_row_kept_in_part_holds_text_whose_extent_its_own_row_does_not_say(self) -> None:
+        rows = [
+            {"address": "0x401000", "code": _routine(0x401000, 0x402000, 20)},
+            {"address": "0x402000", "code": _routine(0x402000, 0x405000, 900)},
+        ]
+
+        entry = _shortened({"results": rows}, 6_000)
+        reading = entry_reading(entry)
+
+        book = entry["structured"][our_key_in(entry["structured"])]
+        assert set(book) == {"/results/1/code"}
+        assert [m.state for m in reading.members] == [MEMBER_WHOLE, MEMBER_UNMEASURED]
+        assert reading.members_not_kept == 0
 
     def test_no_member_left_empty_by_the_shortener_reads_as_holding_text(self) -> None:
         document = {
@@ -767,16 +780,13 @@ class TestGapsAreReadOnlyWhereTheKindCountsThem:
         for said in ("rules: no: not joined", "2 functions", "hashes 3", "cut at 512"):
             assert said in head
 
-    def test_the_kind_s_reader_reads_the_same_counts(self) -> None:
+    def test_the_calls_that_name_nothing_are_a_gap(self) -> None:
         document = {"image_base": "0x400000", "rows": [], "calls_unnamed": {"0x401000": 2}}
         entry = LedgerEntry.model_validate(
             _indexed(document, tool="index", stage="analysis", agent="static")
         )
 
-        facts = function_facts([entry], None)
-
         assert entry_reading(entry).gaps == {"calls_unnamed": {"0x401000": 2}}
-        assert facts.unnamed == {0x1000: 2}
 
 
 class TestAFullPageUnderABoundingArgument:

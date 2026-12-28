@@ -841,6 +841,11 @@
       "Local\\ZonesCacheCounterMutex",
       "Local\\ZonesLockedCacheCounterMutex"
     ],
+    "pids": {
+      "A0ADA5C1F-9414907A-08E5BD0D-E24AE2D0-C5D21129": [
+        "4920"
+      ]
+    },
     "total": 3
   },
   "sandbox_network": {
@@ -2237,6 +2242,7 @@
         "time": 172.60808682441711
       }
     ],
+    "times_unit": "unit not stated by the sandbox: first_seen, time",
     "udp": [
       {
         "dport": 53,
@@ -3183,7 +3189,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 23:25:58,770",
         "name": "bf158ab1720e6a0da531.exe",
-        "pid": null,
+        "pid": 4920,
         "ppid": 2508,
         "sample_process_tree": true
       }
@@ -3191,6 +3197,9 @@
     "total": 1
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "4920": 151
+    },
     "registry": [
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Cryptography",
@@ -3570,24 +3579,36 @@
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\ZoneMap\\ProxyBypass",
         "operation": "modify",
+        "pids": [
+          "4920"
+        ],
         "value": "1",
         "value_name": "ProxyBypass"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\ZoneMap\\IntranetName",
         "operation": "modify",
+        "pids": [
+          "4920"
+        ],
         "value": "1",
         "value_name": "IntranetName"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\ZoneMap\\UNCAsIntranet",
         "operation": "modify",
+        "pids": [
+          "4920"
+        ],
         "value": "1",
         "value_name": "UNCAsIntranet"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\ZoneMap\\AutoDetect",
         "operation": "modify",
+        "pids": [
+          "4920"
+        ],
         "value": "0",
         "value_name": "AutoDetect"
       },
@@ -3972,6 +3993,7 @@
         "value": null
       }
     ],
+    "rows_read_only": 151,
     "total": 155
   },
   "sandbox_services_and_tasks": {

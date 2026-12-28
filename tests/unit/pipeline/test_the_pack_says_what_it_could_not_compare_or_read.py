@@ -225,7 +225,7 @@ class TestAPartialCompareSetIsSaid:
         )
         line = render_pack([entry], 0)
         assert triage_pack.DECODED_BLOBS_PARTIAL_COMPARE in line
-        assert "3 more decodings no code refers to and not compared" in line
+        assert "3 more readings no code refers to and not compared" in line
         assert "the entry holds a page" in line
 
 

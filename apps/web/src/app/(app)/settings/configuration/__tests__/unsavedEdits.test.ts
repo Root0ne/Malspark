@@ -493,6 +493,19 @@ describe("what a save and an import say about what they stored", () => {
 
     await act(async () => button("Import 1 setting").click());
     expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][0].versions).toEqual({ "core.a": "v9" });
+  });
+
+  it("previews again where the endpoint refuses a value saved in between", async () => {
+    vi.spyOn(api, "importSettings").mockImplementationOnce(async () => {
+      stored["core.a"] = value(4, "v9");
+      throw new SettingsConflictError({ "core.a": "saved again since" });
+    });
+    await choose({ "core.a": 7 });
+    await act(async () => button("Import 1 setting").click());
+    const said = mount.querySelector('[role="dialog"]')?.textContent;
+    expect(said).toContain("core.a changed since this preview, so nothing was imported");
+    expect(button("Import 1 setting")).toBeDefined();
   });
 
   it("sends nothing for a dialog closed while the values were read again", async () => {

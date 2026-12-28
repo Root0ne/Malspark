@@ -166,7 +166,7 @@ from malspark.llm.context_window import no_room_sentence, unknown_window_remedy
 from malspark.llm.tool_replies import NO_REPLY_RECORDED, NOT_RUN_REPLY
 from malspark.loaders.binary_chunker import ChunkStrategy, TextChunk
 from malspark.memory.technique_cards import card_lines, load_cards
-from malspark.pipeline import function_claims, nodes, triage_pack
+from malspark.pipeline import nodes, triage_pack
 from malspark.pipeline.debate_facts import (
     ANALYSTS_FIELD_MISSING_NOTE,
     BLOCK_NOT_READ_NOTE,
@@ -209,8 +209,6 @@ from malspark.pipeline.validation import (
     ANALYST_FEEDBACK_CLOSING_BY_NUMBER,
     ANALYST_FEEDBACK_CLOSING_BY_NUMBER_WITHOUT_TECHNIQUES,
     ANALYST_FEEDBACK_CLOSING_WITHOUT_TECHNIQUES,
-    FUNCTION_CHECK_HEAD,
-    FUNCTION_CHECK_NOT_ASKED_HEAD,
     ITEM_NOT_IN_RUN,
     ITEM_UNREAD,
     MALWARE_TYPES,
@@ -313,13 +311,14 @@ from malspark.reporting.models import (
     TTPMapping,
 )
 from malspark.reporting.narrative_agent import (
-    _SYSTEM_PROMPT,
+    BENIGN_EXAMPLE_OBJECT,
     CLAIMS_IN_FORCE_HEADING,
     EXAMPLE_OBJECT,
     EXPECTED_OBJECT,
     PublishedAnswers,
     build_prompt_text,
     support_note,
+    system_prompts,
 )
 from malspark.reporting.renderers.markdown import analyst_list_note
 from malspark.reporting.renderers.stix_renderer import (
@@ -717,7 +716,11 @@ def _function_index_text() -> str:
     )
 
 
-EXAMPLES: dict[str, str] = {"narrative": EXAMPLE_OBJECT, **_EXAMPLES}
+EXAMPLES: dict[str, str] = {
+    "narrative": EXAMPLE_OBJECT,
+    "narrative, benign": BENIGN_EXAMPLE_OBJECT,
+    **_EXAMPLES,
+}
 
 
 class _StampedTool:
@@ -1197,6 +1200,7 @@ def _sandbox_sections_sentences() -> str:
             _roots.ITEM_UNSETTLED.format(item="proc:9.2"),
             _roots.REPEAT_UNPLACED.format(item="proc:9.0"),
             _roots.ITEM_NO_PID,
+            _roots.ITEM_LATER_RUN.format(item="d2/proc:9"),
             *(_roots.ITEM_UNPLACED.format(section=name) for name in ss.SECTION_PREFIXES),
             *(
                 ss.NO_NORMALISED.format(provider=provider, section=name)
@@ -1285,93 +1289,6 @@ def _unsupported_malware_question() -> str:
     return UNSUPPORTED_MALWARE_QUESTION.format(listed="ev_0001, ev_0002")
 
 
-def _function_claim_question(several: bool = False) -> str:
-    """The question a claim gets when its function's own facts hold none of what it names.
-
-    With ``several``, the claim cites two listings: one function whose row is
-    long enough to be counted, and one that holds no artefact of its own.
-    """
-    from malspark.agents.function_map import function_artefacts
-    from malspark.pipeline.function_claims import (
-        check_function_claims,
-        function_facts,
-        listed_functions,
-    )
-    from malspark.schemas.evidence import LedgerEntry
-
-    data = {
-        "tool": "function_index",
-        "image_base": "0x400000",
-        "functions_known": 1,
-        "undecoded_functions": 0,
-        "undecoded": [],
-        "calls_unnamed": {},
-        "rows": [
-            {
-                "function": "0x401000",
-                "offset": "0x1000",
-                "direct": 1,
-                "imports": [{"name": "GetTickCount", "sources": ["this entry"]}],
-                "resolved": [],
-                "decoded_strings": [],
-                "plain_strings": [],
-                "capa": [],
-                "callers": [],
-                "callees": [],
-                "indirect": {"artefacts": 0, "through": 0},
-            }
-        ],
-        "other_callees": {},
-    }
-    if several:
-        data["rows"][0]["resolved"] = [
-            {"name": f"RtlUserRoutine{n:02d}", "sources": ["ev_0003"]} for n in range(40)
-        ]
-        data["rows"][0]["slot_calls"] = [
-            {"name": "GetTickCount", "sources": ["ev_0003"], "slot": "0x405000", "named_at": "0x0"}
-        ]
-        data["other_callees"] = {"0x402000": []}
-        data["calls_unnamed"] = {}
-    index = LedgerEntry(
-        id="ev_0001", agent="pipeline", tool="function_index", output="{}", structured=data
-    )
-    listing = LedgerEntry(
-        id="ev_0002",
-        tool="decompile_function",
-        args={"address": "401000"},
-        output="void FUN_00401000(void) { }",
-    )
-    listings = [listing]
-    claim = "0x401000 draws text with WriteConsoleW."
-    if several:
-        listings.append(
-            LedgerEntry(
-                id="ev_0004",
-                tool="decompile_function",
-                args={"address": "402000"},
-                output="void FUN_00402000(void) { }",
-            )
-        )
-        claim = "0x401000 and 0x402000 draw text with WriteConsoleW."
-    facts = function_facts(
-        listings, function_artefacts([index]), pack_entries=[index], bases=(0x400000,)
-    )
-    isr = AgentISR(
-        agent_id="a",
-        domain="static",
-        claims=[
-            ClaimEvidence(
-                claim=claim,
-                evidence_ref="[ev_0002], [ev_0004]" if several else "[ev_0002]",
-                confidence=0.5,
-            )
-        ],
-    )
-    found = check_function_claims(isr, listed_functions(listings), facts, (0x400000,))
-    (violation,) = found.violations
-    return violation.message
-
-
 def _every_message(found: list[Any]) -> str:
     """The messages of questions every one of which must be asked; one not asked fails here."""
     missing = [index for index, violation in enumerate(found) if violation is None]
@@ -1389,7 +1306,7 @@ class _SplitRows:
 PROMPTS: dict[str, str] = {
     "example team document prompts": _TEAM_DOCUMENT_PROMPTS,
     "narrative contract": EXPECTED_OBJECT,
-    "narrative system prompt": _SYSTEM_PROMPT,
+    "narrative system prompt": " ".join(system_prompts()),
     "composer system prompt": _SYSTEM,
     **{f"composer instruction {name}": text for name, text in _INSTRUCTIONS.items()},
     "composer section titles": " ".join(_PROSE_SECTIONS.values()),
@@ -2073,15 +1990,6 @@ PROMPTS: dict[str, str] = {
                 }
             ),
             json.dumps({"rule_sources": {"ev_0001": "Matcher"}}),
-            function_claims._row_words(
-                {
-                    artefact_index.rules_field(False): [
-                        {"rule": "reads a key " + "x" * 300, "sources": ["e1"]}
-                    ]
-                },
-                "ev_0002",
-                artefact_index.row_parts,
-            ),
             triage_pack._row_named({"ns": "a/b", "count": 2}, ("ns", "count")),
         ]
     ),
@@ -2824,22 +2732,8 @@ PROMPTS: dict[str, str] = {
             )
         )
     ),
-    "claim naming a call its function's facts do not hold": _function_claim_question(),
-    "claim naming a string no strings source holds": function_claims.NOT_A_SAMPLE_STRING.format(
-        value="a value", emulators=function_claims.attached_emulators()
-    ),
-    "claim naming a string no strings source holds, no emulator attached": (
-        function_claims.NOT_A_SAMPLE_STRING.format(
-            value="a value", emulators=function_claims.NO_EMULATOR_NAMED
-        )
-    ),
     "network flows' reputation paragraph": _network_reputation_paragraph(),
     "judge's question for a Malware verdict nothing examined": (_unsupported_malware_question()),
-    "claim naming a call two functions' facts do not hold, one row counted, one with none": (
-        _function_claim_question(several=True)
-    ),
-    "judge's note on the function claims never asked": FUNCTION_CHECK_NOT_ASKED_HEAD,
-    "judge's note on the function claims the analysts kept": FUNCTION_CHECK_HEAD,
     "judge technique question's describe-check finding and its kind's label": (
         technique_question_text(
             [

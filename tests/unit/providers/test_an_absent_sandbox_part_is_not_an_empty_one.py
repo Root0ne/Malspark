@@ -15,11 +15,13 @@ import pytest
 from malspark.providers.sandbox_tools import (
     NETWORK_VIEW_KINDS,
     sandbox_api_calls,
+    sandbox_channels,
     sandbox_dropped_files,
     sandbox_mutexes,
     sandbox_network,
     sandbox_processes,
     sandbox_registry_ops,
+    sandbox_report_section,
     sandbox_services_and_tasks,
     sandbox_signatures,
 )
@@ -137,7 +139,32 @@ def test_a_view_with_none_of_its_sources_names_them_absent(view: Any, sources: l
 @pytest.mark.parametrize(("view", "_sources"), MULTI)
 def test_one_held_source_is_enough_for_an_answer(view: Any, _sources: list[str]) -> None:
     report = {**_OTHER, "behavior": {"processes": [{"pid": 4, "calls": []}]}}
-    assert "absent" not in view(report)
+    # No call states a command line, so that one list has no source here.
+    lacks = ["summary.executed_commands"] if view is sandbox_services_and_tasks else None
+    assert view(report).get("absent") == lacks
+
+
+def test_each_list_of_services_and_tasks_is_answered_by_its_own_parts() -> None:
+    calls = {**_OTHER, "behavior": {"processes": [{"pid": 4, "calls": []}]}}
+    answer = sandbox_services_and_tasks(calls)
+    assert answer["services"] == [] and "tasks" not in answer and "commands" not in answer
+    commands = {**_OTHER, "behavior": {"summary": {"executed_commands": []}}}
+    answer = sandbox_services_and_tasks(commands)
+    assert answer["tasks"] == answer["commands"] == [] and "services" not in answer
+    assert answer["absent"] == ["summary.created_services", "summary.started_services", "calls"]
+
+
+@pytest.mark.parametrize("name", ["", "linux.systemd"])
+def test_a_report_with_no_channels_part_does_not_say_it_has_none(name: str) -> None:
+    answer = sandbox_channels(dict(_OTHER), name)
+    assert answer["absent"] == ["channels"]
+    assert "channels" not in answer and "rows" not in answer
+    assert sandbox_channels({**_OTHER, "channels": {}}) == {"channels": [], "rows": []}
+
+
+def test_a_section_that_holds_nothing_at_all_is_not_an_empty_one() -> None:
+    assert sandbox_report_section({**_OTHER, "memory": None}, "memory")["absent"] == ["memory"]
+    assert sandbox_report_section({**_OTHER, "memory": []}, "memory")["rows"] == []
 
 
 def test_a_sandbox_without_call_logs_answers_api_calls_and_registry_absent() -> None:

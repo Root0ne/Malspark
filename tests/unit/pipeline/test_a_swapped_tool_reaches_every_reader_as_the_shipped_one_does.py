@@ -1,8 +1,7 @@
 """A swapped or added matcher reaches every reader the shipped one does, named only by itself.
 
-* Function-claim grounding reads an index row's rules under either name, so a
-  swapped or mixed matcher's rule grounds a claim as the shipped matcher's
-  does, and a long row counts them without naming a matcher that did not run.
+* An index row holds a matcher's rules under either name, a swapped or mixed
+  matcher's as the shipped one's.
 * The declared-fact reader and the generic line show only rows that are
   objects, name a row only by a naming value (else ``name=value``), never
   print a value that is not a scalar, and count no row with no readable name
@@ -23,7 +22,7 @@ from malspark.core import config as config_module
 from malspark.core import declared_reading
 from malspark.core.config import MCPServerConfig, Settings
 from malspark.core.pack_steps import effective_steps, runs_shipped
-from malspark.pipeline import function_claims, triage_pack
+from malspark.pipeline import triage_pack
 from malspark.pipeline.triage_pack import PIPELINE, ServerAnswer
 from malspark.schemas.evidence import LedgerEntry
 from malspark.tools import artefact_index
@@ -65,11 +64,11 @@ def _ruled(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 @pytest.mark.usefixtures("settings")
-class TestFunctionClaimsReadEveryMatchersRules:
+class TestAnIndexRowHoldsEveryMatchersRules:
     def _texts(self, rows: list[dict[str, Any]]) -> set[str]:
-        return {text for row in rows for text in function_claims._row_held(row).texts}
+        return {cell["rule"].casefold() for row in rows for cell in artefact_index.rule_cells(row)}
 
-    def test_a_swapped_matcher_s_rules_ground_a_claim(self, tmp_path: Path) -> None:
+    def test_a_swapped_matcher_s_rules_stand_in_the_row(self, tmp_path: Path) -> None:
         result = _pack(
             _sample(tmp_path),
             steps=[SWAPPED_MATCHER],
@@ -79,7 +78,7 @@ class TestFunctionClaimsReadEveryMatchersRules:
         assert rows and all("rules" in row and "capa" not in row for row in rows)
         assert {"hash data with crc32", "contains a loop"} <= self._texts(rows)
 
-    def test_a_matcher_beside_the_shipped_one_grounds_a_claim(self, tmp_path: Path) -> None:
+    def test_a_matcher_beside_the_shipped_one_adds_its_rules(self, tmp_path: Path) -> None:
         step = {"id": "rm", "server": "rules", "tool": "match", "after": "capa"}
         result = _pack(
             _sample(tmp_path), steps=[step], server_step=_Calls({"rm": RULEMATCH_ANSWER})
@@ -88,23 +87,10 @@ class TestFunctionClaimsReadEveryMatchersRules:
         assert rows and all("rules" in row for row in rows)
         assert "contains a loop" in self._texts(rows)
 
-    def test_the_shipped_matcher_s_rules_ground_a_claim_as_before(self, tmp_path: Path) -> None:
+    def test_the_shipped_matcher_s_rules_stand_in_the_row(self, tmp_path: Path) -> None:
         rows = _ruled(_index_rows(_pack(_sample(tmp_path))))
         assert rows and all("capa" in row for row in rows)
         assert "hash data with crc32" in self._texts(rows)
-
-    def _counted(self, field_name: str) -> str:
-        cells = [{"rule": f"rule {i} " + "x" * 200, "sources": ["ev_0002"]} for i in range(40)]
-        row = {"offset": "0x1100", field_name: cells}
-        return function_claims._row_words(row, "ev_0009", artefact_index.row_parts)
-
-    def test_a_long_row_counts_a_swapped_matcher_s_rules_neutrally(self) -> None:
-        words = self._counted("rules")
-        assert words.startswith("40 rules (ev_0009)")
-        assert "capa" not in words
-
-    def test_a_long_row_counts_the_shipped_matcher_s_rules_as_before(self) -> None:
-        assert self._counted("capa").startswith("40 capa rules (ev_0009)")
 
 
 def _entry(structured: Any, facts: dict[str, Any]) -> LedgerEntry:
@@ -139,7 +125,7 @@ class TestDeclaredRowsAreReadSafely:
     def test_rows_that_are_not_objects_are_not_counted(self) -> None:
         mixed = {"hits": ["a string", 3, None, {"name": "real", "at": ["0x10"]}]}
         line = triage_pack.render_pack([_entry(mixed, RULES)], 0)
-        assert "1 capabilities (real @ 0x10)" in line
+        assert "1 rule matched (real @ 0x10)" in line
 
     def test_an_answer_of_only_such_rows_is_not_read_as_none_matched(self) -> None:
         line = triage_pack.render_pack([_entry({"hits": ["a", 3, None]}, RULES)], 0)
@@ -159,7 +145,7 @@ class TestDeclaredRowsAreReadSafely:
     def test_only_named_rows_are_counted_as_capabilities(self) -> None:
         answer = {"hits": [{"name": "", "at": ["0x30"]}, {"name": "real", "at": ["0x10"]}]}
         line = triage_pack.render_pack([_entry(answer, RULES)], 0)
-        assert "1 capabilities (real @ 0x10)" in line
+        assert "1 rule matched (real @ 0x10)" in line
         assert "0x30" not in line and "( @" not in line
 
     def test_a_declaration_with_no_naming_value_says_what_each_value_is(self) -> None:

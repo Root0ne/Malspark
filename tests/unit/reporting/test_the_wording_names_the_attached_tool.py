@@ -9,17 +9,12 @@
   capability table's title names, the shipped one as before.
 * The narrative's rule pointer is read from the rule tables the report holds,
   "sigma/yara" for a built-in run as before, a swapped tool as itself.
-* The function check names the attached string emulators by their declared
-  display names ("FLOSS" for a built-in run, as before), neutrally when none is
-  attached.
 """
 
 from __future__ import annotations
 
 import json
 from types import SimpleNamespace
-
-import pytest
 
 from malspark.agents.function_map import build_function_map, function_artefacts, function_map_block
 from malspark.core.declared_reading import shipped_by_name, stored_record
@@ -91,7 +86,10 @@ def test_the_capability_tables_name_the_tool_their_title_names() -> None:
 
 def _rule_report(**titles: str) -> SimpleNamespace:
     return SimpleNamespace(
-        sections=[SimpleNamespace(key=key, title=title) for key, title in titles.items()]
+        verdict="Malware",
+        verdict_not_assessed=None,
+        degradation_reasons=[],
+        sections=[SimpleNamespace(key=key, title=title) for key, title in titles.items()],
     )
 
 
@@ -106,22 +104,3 @@ def test_the_narrative_rule_pointer_is_read_from_the_reports_rule_tables() -> No
     swapped = _rule_report(sigma_matches="Hayabusa rule matches")
     assert narrative_agent.rule_pointer(swapped) == "a hayabusa/yara pointer"
     assert "or a hayabusa/yara pointer. Do NOT " in narrative_agent.system_prompt(swapped)
-
-
-def test_the_function_check_names_the_attached_emulator(monkeypatch: pytest.MonkeyPatch) -> None:
-    from malspark.core import declared_reading
-    from malspark.pipeline import function_claims as fc
-
-    assert fc.attached_emulators() == "FLOSS"
-    built_in = fc.NOT_A_SAMPLE_STRING.format(value="v", emulators=fc.attached_emulators())
-    assert built_in == (
-        'no: "v" is no string a strings tool, FLOSS, the blob decoder or the function index holds'
-    )
-    for held, said in (
-        ([("mcp:emu", "unwind", SimpleNamespace(display_name="Unwinder"))], "Unwinder"),
-        ([], fc.NO_EMULATOR_NAMED),
-        ([("mcp:emu", "unwind", SimpleNamespace(display_name=""))], fc.NO_EMULATOR_NAMED),
-    ):
-        fake = SimpleNamespace(tools_of_kind=lambda kind, enabled_only=False, h=held: h)
-        monkeypatch.setattr(declared_reading, "declarations", lambda settings=None, f=fake: f)
-        assert fc.attached_emulators() == said

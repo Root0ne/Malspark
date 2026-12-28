@@ -27,8 +27,8 @@ sandbox, after a transport error, a rate limit or a fault. For Triage, only
 the documented answer that a task has no report (HTTP 404) leaves the task
 out. A connection that is gone is waited out, up to
 `core.llm.connection_wait_seconds`, for the task's status, its report and its
-downloads, and for Triage's look-up of the sample after a submission that was not
-answered, once the job has reached the sandbox. The time it was gone is not taken off the sandbox's: what the poll
+downloads, for a submission no connection was made for, and for the look-up of
+the sample after a submission that was not answered, once the job has reached the sandbox. The time it was gone is not taken off the sandbox's: what the poll
 waited is there for the report and the downloads too. A task report still not
 answered, larger than is read, or no usable JSON
 is a degradation of the run that names the task, and the parts only that
@@ -43,9 +43,35 @@ one another job of the process already holds. Where no sample fits, more than
 one does, one carries no readable time, or another job of the process is
 submitting the same file, the file is submitted once more. Where the samples
 cannot be listed, nothing is sent again, and the failure says that whether
-Triage took the file is unknown; only a file no connection was made for is
-still submitted once more. Any other HTTP error ends the submission at
+Triage took the file is unknown. Any other HTTP error ends the submission at
 once. A task id is sent as the sandbox wrote it, percent-encoded.
+
+A submission no connection was made for, to any sandbox, sent nothing, so
+nothing is looked up for it and it is made again.
+
+A submission to CAPE whose connection broke, or that was not answered in time,
+is looked up among CAPE's tasks of the file (`tasks/search/sha256`). Each
+submission sends a random text in CAPE's `custom` field, which CAPE gives back
+with the task: the task that states it is taken up, and one that states another
+is not. The text names neither the job nor the host. Where a task states no such
+field, or `sandbox.cape2.submit_options` sets a `custom` of its own, a task is
+taken up only where every field of the form it states agrees with what was sent
+(the package, the options, the platform, the machine, the time limit), and it is
+the only such task added since the submission. CAPE writes that time without its
+zone, so it must fit in UTC or in the worker's own zone. Another worker can have
+sent the same file in the same way, so the run's record then says that the task
+was known by its form alone and may be another submission's (`submission_note`).
+Where no task is known to be the submission's, the file is submitted once more.
+Where the tasks cannot be listed, nothing is sent again.
+
+A generic REST sandbox names no call that lists its tasks: after a connection
+that broke the file is submitted once more; one that was only not answered in
+time is not repeated.
+
+A sandbox can list a task later than it is asked for it. So whenever a file is
+submitted once more after a submission that was sent, to any sandbox, the run's
+record says that a second task of the sample may exist (`submission_note`). A
+job that was cancelled meanwhile submits nothing again.
 
 A `signatures` or `extracted` list of a Triage report that holds another kind
 of value, or rows that are no object, is stated as a degradation of the run,
@@ -127,6 +153,32 @@ sandbox started the file from there. Where nothing is marked the answer is as
 it was. A copy the sample makes of itself and runs is never marked: a process
 running the file started it. A sandbox that starts the file under a name neither
 reading knows marks nothing, and its rows read as before.
+
+An answer of the process view that does not show every row, because a page was
+asked for or because the rows pass what the model's copy holds, says before its
+rows what the whole list holds, under `command_line_kinds`: each kind of command
+line in the sample's process tree (of every row not placed outside it, where the
+report does not place them all), with its first line as the example, how many
+rows ran it, how many different lines it stands for, the offset of its first row
+and how many of its rows this answer shows, 0 where they all lie on another page.
+Two lines are one kind where the program and its options are the same and they
+differ only in a number, or in a name, word or path at a place where more than 8
+different ones stand in the list (`command_kinds.FEW_VALUES`); a place of fewer
+values keeps its lines apart, so `/SC ONCE` and `/SC ONSTART` are two kinds and
+`stop <service>` over seventy services is one. A quoted text of several words is
+read as a command of its own, whose program tells kinds apart by its name. The
+values that differ may be commands themselves (`net <verb>`, `cmd /c <tool>`), so
+such a kind carries `differs_in`: for its first 8 such places, how many different
+values it has there and the first 8 of them, each cut at 80 characters;
+`places_not_shown` counts its other places. Both take only the room the kinds
+leave in the list, so no kind is left out for them, and a kind for which none is
+left says `different_lines` alone. The list takes at most 10,000
+characters (`COMMAND_KINDS_CHARS`) and a quarter of the answer; an example over
+1,000 is cut and marked. Where not every kind fits, those of the programs with
+the fewest rows are listed first, and `kinds_left_out` counts the rest by
+program. Rows past the room are left to the next page, named by `next_offset`.
+An answer of every row, and one of a sandbox that states no command line, is as
+it was.
 
 Every surface that shows a model or the report that row, or its image path,
 writes the same words beside it: the pack's process line, the behaviour links
@@ -258,6 +310,17 @@ as the record states it with no unit, as one code span read as text (never a
 link, an image or a tag), and only an empty or blank text or a
 value that is no scalar prints "not recorded".
 
+Where at least ten dropped files carry an ending behind a complete file name
+(`report.docx.<ending>`), the dropped-files answer says so in one line before
+its rows (`appended_endings`), over the whole list whatever page is asked for:
+how many files carry one, how many different endings there are and how often
+the most frequent occurs, or that one ending is common to all of them. The
+pack's dropped-files line says the same. The names are read twice. First an
+ending behind a known file type counts, unless it is a file type
+(`archive.tar.gz`) or digits alone (`example.so.1`); `.lock`, `.key`, `.old` and
+`.part` count there like any other. Then every file that carries one of the
+endings found counts, whatever type stands before it.
+
 The dropped-files view lists what the sandbox dumped while the sample ran, by
 any process of the guest: files, and on some sandboxes memory regions too. A
 region states `operation` `memory dump`, `memory_regions` counts them within
@@ -270,12 +333,27 @@ region's size. The report lists the regions in a table of their own, never under
 written files, the payloads or the dropped files. The rows of the platform's own
 launcher are listed apart (`platform_files`); the pack's dropped-files line,
 its section index and its directed-text step count them apart in the same words
-("0 files, and 13 more rows left by the platform's own launcher"). Each row states
+("0 files, and 13 more rows left by the platform's own launcher"), and so does the
+report's own list of what limited the analysis ("1 file, 5 memory regions"). Each row states
 `sample_process_tree`: `true` when its process is in the sample's process tree,
 `false` when the report lists it outside that tree, and nothing where the
 report does not settle it. The `kind` and `origin` a row keeps are the
 sandbox's own labels, which it does not explain, so a label alone shows
 nothing.
+
+The registry view gives each key, and each value an operation names, one row
+with the `pids` of the processes whose calls did what the row says. How many
+rows only read or open a key (`rows_read_only`), and how many of those each
+process is behind (`read_by`, the ten busiest, and `read_by_total`, how many
+there are, where they are more), stands once beside the rows; where one process
+is behind them all it is named there and on none of them. Where the answer is
+over the limit of the agent's tool answers, the agent's copy goes without the
+`pids` of the rows that only read or open a key, and without a `null` value on
+them; `read_row_pids` says so, and a smaller page (`offset`, `limit`) shows them.
+The call's ledger entry keeps them on every row the copy shows. The report's
+registry rows name their processes either way (`RegistryMod.pids`), and the
+console says "wrote to the registry" only of the processes behind a create, a
+modify or a delete.
 
 A network kind the report has no list of is named `absent` (whether there was
 any is not known) only where no row of its other network lists states it. A
@@ -287,13 +365,29 @@ with the lists whose rows state it and how many of them
 (`{"network.tls": {"tcp": 2}}`), and the report does not name it as not provided
 by the sandbox.
 
+An address a sandbox lists as contacted while no flow it states, of any
+protocol, reaches it (a Triage task's `network.ips`) is a host row of its own,
+with the country and AS
+number the list states, the `tasks` that list it and `listed_without_flow`;
+`hosts_statement` says that which process reached it is not stated. A sandbox's
+flow rows need not be all it saw, so an address without one is not an address
+nothing contacted. Times that are bare numbers (`first_seen`, `at`, `time`, …)
+are named once per answer under `times_unit`, as numbers whose unit the sandbox
+does not state; a written date settles its own.
+
+Where a report holds several tasks, `cti.from_tasks` names those its score and
+its family come from, each with its kind, as far as the report says. A family
+the report takes from the sandbox, because the judge named none, carries that in
+its note: a static task names families too.
+
 A request record's User-Agent header is read in one place
 (`sandbox_report.request_user_agent`): every field the reader declares states
 it (`Reading.request_user_agent_fields`: a CAPE report's `user-agent`), then
 `user_agent`. The network view states each record as it is, the agent once,
 and the report reads the agent through that one place with the job's reader
-(the job's record holds it); a later detonation's request is read by
-`user_agent`. Every sandbox view is read through one entry
+(the job's record holds it); a later detonation's request is read with that
+detonation's reader, which the platform's read of it states
+(`normalised_by`), and by `user_agent` in a run stored without it. Every sandbox view is read through one entry
 point that takes the reader's declaration (`sandbox_tools.read_view`): the
 pack, the read of a later detonation and an agent's call each read a view with
 the reader that built its report. A long answer is sized by the job's
@@ -330,7 +424,9 @@ and the console's Network page show that some addresses were withheld for size. 
 every top-level block no path starts in as a `report.<block>` channel, whole: a
 list's items are its rows as they are, any other block is one row. The analyst
 reads these through `sandbox_channels` and the pack's channels section, and
-nothing is concluded from them for the analyst. A kept block is held once, by
+nothing is concluded from them for the analyst. A report with no channels part, a
+section that holds nothing, and a list of `sandbox_services_and_tasks` whose own
+parts the report lacks are named under `absent`, never answered as empty. A kept block is held once, by
 reference to the parsed report, never copied or wrapped row by row, and the
 document writes each value out once.
 
@@ -386,6 +482,16 @@ acting or acted on, is in the sample's process tree, `false` where they name
 at least one and every one is listed outside it (the pack's line then says
 "outside the sample's process tree" beside the name), and left out where they
 name none or the report does not settle one of them and none is in the tree.
+A signature that tags techniques and names no process at all says `act_of`, that
+whose act they are is not stated: the sandbox watches the whole guest. Its
+techniques stay offered, and the judge's evidence summary says the same beside
+each technique only such signatures tag.
+Where a source says what was done with a value in the indicator's description
+alone (a Triage `ioc`: "File created", "Key opened"), an answer that lists one
+with no description says once, under `indicators_statement`, that whether it was
+written or opened is not told. The reader declares such fields
+(`act_in_description`). The sentence stands outside the room the rows and the
+indicators share, so none is left out for it.
 Everything else the indicators add comes after every row, in the room the
 rows leave within one budget for the whole answer (`SIGNATURE_ANSWER_CHARS`,
 24,000 characters, and never more than the model's copy of the answer holds
@@ -420,8 +526,10 @@ against what it carries. The pack's signatures line, which begins with its
 entry's id, lists each signature's indicators as the entry holds them, after
 the pack is rendered and fitted as it would be without them: they take only
 the room it leaves, each signature's whole or not at all, and the line counts
-the signatures whose indicators it does not show, held by that entry, and how
-many more indicators the report states than the entry lists. The reading is
+the signatures whose indicators it does not show, held by that entry. Each
+signature's head says how many of the indicators the report states are listed
+(`21 of 64 listed`, a repeat counted as often as the report states it), and
+nothing about it stands behind them. The reading is
 linear in the report: each name's indicators are gathered and resolved once,
 however many rows and calls read them. A value an analyst lists that an
 answer holds only in its resolved indicators keeps the analyst's standing:
@@ -467,7 +575,7 @@ rendered as "0 processes". See [Providers](/docs/architecture/providers/).
 | `sandbox.cape2.timeout_seconds` | `300` | How long to wait for the report. |
 | `sandbox.cape2.poll_interval_seconds` | `10` | |
 | `sandbox.cape2.package_by_format` | `{}` | A file type to a CAPE analysis package, e.g. `{"apk": "apk", "elf": "generic", "pdf": "pdf", "ooxml": "doc"}`; `*` is the fallback, and a format with no entry is submitted without a package so CAPE picks one. |
-| `sandbox.cape2.submit_options` | `{}` | Sent verbatim as further form fields (`machine`, `tags`, `options`, `timeout`, anything `tasks/create/file` accepts). A job's launch arguments join the `options` string; see [launch arguments](#launch-arguments). |
+| `sandbox.cape2.submit_options` | `{}` | Sent verbatim as further form fields (`machine`, `tags`, `options`, `timeout`, anything `tasks/create/file` accepts). A `custom` set here replaces the text a lost submission's task is known by. A job's launch arguments join the `options` string; see [launch arguments](#launch-arguments). |
 | `sandbox.cape2.mcp` | disabled | An optional CAPE MCP server beside the REST API. |
 
 The guest platform is sent when CAPE has a name for it (`windows`, `linux`,
@@ -1342,7 +1450,8 @@ detonation supplied". The citation checks read such a read as before: an
 analyst who writes what a detonation was launched with, citing its read, is
 right. For each further detonation whose launch the run records as honoured
 (the run's detonation record, `arguments_honoured`; a record that does not say
-is read as not honoured, as every reader of that flag reads it), the build
+is read as not honoured, as every reader of that flag reads it, and so is one
+whose every task ran the sample without the arguments, `launch_by_task`), the build
 records its launch text once with each value it supplies
 (`MalwareReport.launch_values`, nothing on a run with one detonation): a whole
 argument, a span of arguments the text writes as one value where a read of that

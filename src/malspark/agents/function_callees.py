@@ -12,7 +12,10 @@ from the evidence alone:
   build_function_map``), and every function a code listing of any kind
   (decompiled, disassembled, a byte range disassembled) lists: the function its
   signature names, the address a batch keys it under, the address it was
-  asked for.
+  asked for. An entry that was cut and kept no text of a function's listing
+  does not list it, and one that kept some lists it in part
+  (:func:`listed_in_part`), read by the entry reading (``schemas.
+  entry_reading``).
 * **Calls** are read from two places. A decompiled listing of a read routine
   calls a function by the decompiler's own name for it (``FUN_…``, ``fcn.…``,
   every prefix a server declares) followed by a call's parenthesis, its
@@ -34,7 +37,7 @@ read once, and every lookup is a dict or a set.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -55,6 +58,7 @@ from malspark.core.undeclared_tools import (
     entry_address_arguments,
     entry_decompiles,
     entry_lists_any_code,
+    function_address,
 )
 from malspark.pipeline.validation import (
     _address_value,
@@ -62,9 +66,11 @@ from malspark.pipeline.validation import (
     _batch_listings,
     _entry_functions,
     _listing_text,
+    _one_function,
     _signature_name,
     generic_function_name,
 )
+from malspark.schemas import entry_reading as reading
 from malspark.schemas.evidence import answer_not_shown
 
 __all__ = [
@@ -72,6 +78,8 @@ __all__ = [
     "NamedUnread",
     "UnreadCallee",
     "call_edges",
+    "kept_listing",
+    "listed_in_part",
     "listing_is_error",
     "named_unread",
     "read_routines",
@@ -302,8 +310,125 @@ def call_edges(entries: Iterable[Any]) -> CallEdges:
     return edges
 
 
-def _read_routines(found: FunctionMap, edges: CallEdges) -> dict[int, list[str]]:
-    """Each read routine, by the address it was read under, with the entries that list it."""
+def kept_listing(
+    read: reading.EntryReading,
+    address: int | None,
+    names: Iterable[str],
+    bases: Sequence[int],
+    *,
+    alone: bool = False,
+) -> reading.MemberReading:
+    """What an entry that keeps text keeps of one function's listing, as a member's state.
+
+    The function is the member whose key writes its address or one of its
+    names. In a cut entry whose members are each keyed by an address, a
+    function no member can be is not in it (with no image base read, a member
+    the platform's one-function test joins to it may be it: its extent is not
+    recorded); an entry with no such container keeps the listing as it keeps
+    its text, in part by the entry's own count where the listing is ``alone``
+    in it (the only function the entry lists).
+    """
+    names = tuple(names)
+    for held in read.members:
+        if held.key in names or same_function(function_address(held.key), address, bases):
+            return held
+    if not _CUT & set(read.states):
+        return reading.MemberReading("", "", reading.MEMBER_WHOLE)
+    keyed = [function_address(held.key) for held in read.members]
+    known = [key for key in keyed if key is not None]
+    if keyed and len(known) == len(keyed):
+        if address is not None and not bases and any(_one_function(k, address) for k in known):
+            # With no image base read, a member may be this function by its other address.
+            return reading.MemberReading("", "", reading.MEMBER_UNMEASURED)
+        # The answer's members are its functions, and this one is none of them.
+        return reading.MemberReading("", "", reading.MEMBER_NOT_KEPT)
+    if alone and reading.CUT_AS_TEXT in read.states and read.text_extent is not None:
+        return reading.MemberReading(
+            "", "", reading.MEMBER_IN_PART, *read.text_extent, reading.CHARACTERS
+        )
+    return reading.MemberReading("", "", reading.MEMBER_UNMEASURED)
+
+
+# The entry states a listing may be cut in, and the states of a listing a cut left nothing of.
+_CUT = frozenset({reading.SHORTENED, reading.CUT_AS_TEXT})
+_NOTHING_KEPT = frozenset({reading.MEMBER_EMPTY, reading.MEMBER_NOT_KEPT})
+
+
+def _cut_listings(
+    entries: Iterable[Any],
+    listed: Mapping[int, Sequence[str]],
+    found: FunctionMap,
+    bases: Sequence[int],
+) -> dict[tuple[int, str], reading.MemberReading]:
+    """What each entry that was cut keeps of each routine it lists, by the address and the entry."""
+    count: dict[str, int] = {}
+    for ids in listed.values():
+        for entry_id in ids:
+            count[entry_id] = count.get(entry_id, 0) + 1
+    cut: dict[str, reading.EntryReading] = {}
+    for entry in entries:
+        entry_id = str(getattr(entry, "id", "") or "")
+        # A cut entry says so on itself; no other is read.
+        if entry_id in count and (
+            getattr(entry, "truncated", False) or getattr(entry, "chars_dropped", 0)
+        ):
+            read = reading.entry_reading(entry)
+            if _CUT & set(read.states):
+                cut[entry_id] = read
+    if not cut:
+        return {}
+    names: dict[int, list[str]] = {}
+    for visit in found.visited:
+        if visit.address is not None:
+            names.setdefault(one_spelling(visit.address, bases), []).extend(visit.names)
+    return {
+        (address, entry_id): kept_listing(
+            cut[entry_id],
+            address,
+            names.get(one_spelling(address, bases), ()),
+            bases,
+            alone=count[entry_id] == 1,
+        )
+        for address, ids in listed.items()
+        for entry_id in ids
+        if entry_id in cut
+    }
+
+
+def listed_in_part(
+    entries: Iterable[Any], listed: Mapping[int, Sequence[str]], found: FunctionMap
+) -> dict[int, str]:
+    """The routines of ``listed`` (:func:`read_routines`) no entry keeps the whole listing of.
+
+    Each with how much of it is kept, in words: the counts of the entry that
+    keeps the most, or that they are not recorded.
+    """
+    kept = _cut_listings(entries, listed, found, tuple(found.image_bases))
+    out: dict[int, str] = {}
+    for address, ids in listed.items():
+        parts = [kept.get((address, entry_id)) for entry_id in ids]
+        if not parts or any(p is None or p.state == reading.MEMBER_WHOLE for p in parts):
+            continue
+        counted = [
+            (p.kept, p.total, p.unit)
+            for p in parts
+            if p is not None and p.kept is not None and p.total is not None
+        ]
+        if counted:
+            most, total, unit = max(counted)
+            out[address] = f"{most:,} of {total:,} {unit}"
+        else:
+            out[address] = "how much of it is not recorded"
+    return out
+
+
+def _read_routines(
+    entries: Iterable[Any], found: FunctionMap, edges: CallEdges
+) -> dict[int, list[str]]:
+    """Each read routine, by the address it was read under, with the entries that list it.
+
+    An entry whose cut left nothing of a routine's listing does not list it.
+    """
     read: dict[int, list[str]] = {}
     for visit in found.visited:
         if visit.address is None:
@@ -313,7 +438,15 @@ def _read_routines(found: FunctionMap, edges: CallEdges) -> dict[int, list[str]]
     for address, listed in edges.listed.items():
         held = read.setdefault(address, [])
         held.extend(e for e in listed if e not in held)
-    return read
+    gone = {
+        key
+        for key, kept in _cut_listings(entries, read, found, tuple(found.image_bases)).items()
+        if kept.state in _NOTHING_KEPT
+    }
+    if not gone:
+        return read
+    left = {a: [e for e in ids if (a, e) not in gone] for a, ids in read.items()}
+    return {address: ids for address, ids in left.items() if ids}
 
 
 def read_routines(
@@ -331,7 +464,7 @@ def read_routines(
         found = build_function_map(entries, None, ())
     bases = tuple(found.image_bases)
     out: dict[int, list[str]] = {}
-    for address, listed in _read_routines(found, edges or call_edges(entries)).items():
+    for address, listed in _read_routines(entries, found, edges or call_edges(entries)).items():
         held = out.setdefault(one_spelling(address, bases), [])
         held.extend(e for e in listed if e and e not in held)
     return {address: listed for address, listed in out.items() if listed}
@@ -353,7 +486,7 @@ def unread_callees(
         found = build_function_map(entries, None, ())
     bases = tuple(found.image_bases)
     edges = edges or call_edges(entries)
-    read = _read_routines(found, edges)
+    read = _read_routines(entries, found, edges)
 
     def _read_as(address: int) -> int | None:
         for key in address_spellings(address, bases):

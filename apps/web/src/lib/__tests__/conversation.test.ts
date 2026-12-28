@@ -603,6 +603,44 @@ describe("a participant that has said nothing", () => {
     ).toBe("working");
   });
 
+  describe("whose model cannot be asked", () => {
+    const REASON = "the connection is gone; waiting for it to come back, 900 s at most";
+    const at = (ts: string, what: RunEvent): RunEvent => ({ ...what, ts });
+    const started = () => event("stage_started", { stage: "report", kind: "report" });
+    const waiting = () => event("agent_progress", { agent: "reporter", phase: "waiting", wait_s: 900, reason: REASON });
+    const reporterOf = (...events: RunEvent[]) => buildConversation(events, REPORTER).participants[0];
+
+    it("is waiting while its stage runs, and says for what", () => {
+      expect(reporterOf(started(), waiting())).toMatchObject({ state: "waiting", waitingFor: REASON });
+    });
+
+    it("is working again once the wait is told to be over", () => {
+      const over = event("agent_progress", { agent: "reporter", phase: "analyzing", waited_s: 12, outcome: "back" });
+      expect(reporterOf(started(), waiting(), over)).toMatchObject({ state: "working", waitingFor: undefined });
+    });
+
+    it("is working again at the next thing it does, and not at another agent's", () => {
+      const call = (agent: string) => event("tool_call_started", { stage: "report", agent, tool: "afl" });
+      expect(reporterOf(started(), waiting(), call("lead"))?.state).toBe("waiting");
+      expect(reporterOf(started(), waiting(), call("reporter"))?.state).toBe("working");
+    });
+
+    it("is working again once the feed has gone past the longest the wait can last", () => {
+      const later = (ts: string) => at(ts, event("phase_change", { phase: "negotiation" }));
+      expect(reporterOf(started(), waiting(), later("2026-09-17T10:14:00Z"))?.state).toBe("waiting");
+      expect(reporterOf(started(), waiting(), later("2026-09-17T10:16:00Z"))?.state).toBe("working");
+    });
+
+    it("is done with its stage, whatever wait was open", () => {
+      const finished = event("stage_finished", { stage: "report", duration_ms: 10 });
+      expect(reporterOf(started(), waiting(), finished)?.state).toBe("done");
+    });
+
+    it("is no wait where the run only announces its team", () => {
+      expect(reporterOf(started(), event("agent_progress", { agent: "reporter", phase: "waiting" }))?.state).toBe("working");
+    });
+  });
+
   it("leaves a specialist no stage names where the feed put it", () => {
     const { participants } = buildConversation(
       [

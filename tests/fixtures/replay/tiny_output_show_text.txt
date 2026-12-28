@@ -67,7 +67,7 @@ Findings
         said: CLAIM 'Process injection is not present: no write into another process is recorded.' reads as saying the behaviour is absent, and carries TECHNIQUE T1055. A technique on a claim is read as something the sample does, so T1055 is published as a finding of this run. If the behaviour is absent, write TECHNIQUE: NONE on this claim; if the sample does do it, keep the technique and say what the sample does.
     isr.ungrounded_technique | static.claims[5] | T1140 | ev_0004
         claim: It decodes a second stage at run time.
-        said: TECHNIQUE T1140 cites no evidence id from this run. Name the ledger entry it was read from, for example ev_0002, ev_0001, or drop the technique: a technique nothing in the run establishes is read downstream as a finding.
+        said: TECHNIQUE T1140 cites no evidence id from this run. EVIDENCE names ev_0004, which this run never issued (its ids run from ev_0001 to ev_0003). Name the ledger entry it was read from, for example ev_0002, ev_0001, or drop the technique: a technique nothing in the run establishes is read downstream as a finding.
   analyst static, claims in force
     attck.claim_does_not_describe | static.claims[2] | T1105 | ev_0001
         claim: The file has four sections.
@@ -105,6 +105,7 @@ Not replayed
   identity: the routed file type and platform are read back from the stored report's identity block: routing reads the sample, which the record does not hold
   analysts: analyst_cut_violation is not replayed: whether the answer ended at the output cap is not in the stored record
   judge: verdict_cut_violation is not replayed: whether the answer ended at the output cap is not in the stored record
+  narrative: no_recommendation_violations is not replayed: whether an empty list of actions was asked about is not in the stored record, and one given again stands
   composer: section_cut_violation is not replayed: whether the answer ended at the output cap is not in the stored record
   composer: command_value_violations is not replayed: the values the command table is checked against are read from the code its section was shown, and which code that was, within the share of the window each output had, is not in the stored record
   agreement: schema_violations is not replayed: no replay step asks the agreement question again or reads the answers its record keeps (section_agreement.answers): the stored report holds the passages as its rewrites left them, and each rewritten or listed sentence only as a finding row

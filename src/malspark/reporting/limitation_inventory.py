@@ -32,6 +32,9 @@ before the report's prose is written, and stored on the report
   states both times (``run_summary.environment.detonations``, ``analysis_time``).
 * **Capture**: the window and packet count of the capture an entry of the
   declared kind ``pcap`` read.
+* **Tables not read**: each analyst's table that types addresses, names or URLs
+  and that the words of its kind keep from being read as indicators, by its
+  kind and how many such rows it has (``ledger_projection.typed_rows_not_kept``).
 * **Open questions**: each one filed, with the listings of the routines it
   names; a question every routine of which has listed code is marked so, and
   "after it was filed" where each listing came after its analyst's last entry.
@@ -62,6 +65,7 @@ from malspark.reporting.models import (
     InventoryQuestion,
     InventorySection,
     InventoryShortAnalysis,
+    InventoryTable,
     InventoryTool,
     LimitationInventory,
     MalwareReport,
@@ -103,6 +107,7 @@ RECORDED_EACH = "recorded_each"
 SANDBOX_HELD = "sandbox_held"
 SANDBOX = "sandbox"
 CAPTURE = "capture"
+TABLES = "tables"
 QUESTIONS = "questions"
 MARKS = "marks"
 CLAIMS = "claims"
@@ -200,6 +205,9 @@ def build_inventory(report: MalwareReport, entries: Iterable[Any]) -> Limitation
     read = limitation_facts(report, entries, found.answered, bases, found.redone)
     unread = {one_spelling(callee.address, bases) for callee in found.unread}
     listed = {routine.address: list(routine.listed_in) for routine in found.listed}
+    # A question about a routine is not answered by a part of its code.
+    in_part = {routine.address for routine in found.listed if routine.in_part}
+    whole = {address: ids for address, ids in listed.items() if address not in in_part}
     return LimitationInventory(
         entries=len(entries),
         trimmed=_count(evidence.get("trimmed")) or 0,
@@ -216,15 +224,31 @@ def build_inventory(report: MalwareReport, entries: Iterable[Any]) -> Limitation
             for call in read.failed
         ],
         listed=len(listed),
+        listed_in_part=len(in_part),
         unread=len(unread),
         unread_first=_first_on_the_start_path(entries, unread, bases),
         **_reasons(report),
         sandbox_observed=sandbox_recorded(report),
         **_sandbox_index(entries),
         capture=_capture(entries),
-        questions=_questions(read.questions, listed, entries),
+        questions=_questions(read.questions, whole, entries),
         short_analyses=_short_analyses(report),
+        tables_not_read=_tables_not_read(report),
     )
+
+
+def _tables_not_read(report: MalwareReport) -> list[InventoryTable]:
+    """Each analyst's table that types network values the words of its kind keep unread."""
+    from malspark.reporting.ledger_projection import typed_rows_not_kept
+    from malspark.reporting.ledger_report import artifact_sections, listed_headings, listed_rows
+
+    out: list[InventoryTable] = []
+    for kind, section in artifact_sections(getattr(report, "sections", None)):
+        rows = [row for _analyst, _cited, row in listed_rows(section)]
+        count = typed_rows_not_kept(kind, rows, listed_headings(section))
+        if count:
+            out.append(InventoryTable(kind=kind, rows=count))
+    return out
 
 
 def _reasons(report: MalwareReport) -> dict[str, Any]:
@@ -281,6 +305,7 @@ def _sandbox_index(entries: Sequence[Any]) -> dict[str, Any]:
     """The sandbox report's index entry (declared kind ``sandbox_sections``) and its sections."""
     from malspark.analysis.sandbox_sections import index_entry, listed_unavailable
     from malspark.schemas.sandbox_document import MOVED_KEY
+    from malspark.schemas.sandbox_report import MEMORY_REGIONS_KEY, PLATFORM_FILES_KEY
 
     entry = index_entry(entries)
     if entry is None:
@@ -301,7 +326,15 @@ def _sandbox_index(entries: Sequence[Any]) -> dict[str, Any]:
                 for channel, count in (held.items() if isinstance(held, Mapping) else ())
                 if isinstance(count, int) and count > 0
             }
-            out.append(InventorySection(name=str(name), items=int(row["items"]), moved=moved))
+            out.append(
+                InventorySection(
+                    name=str(name),
+                    items=int(row["items"]),
+                    moved=moved,
+                    regions=_count(row.get(MEMORY_REGIONS_KEY)) or 0,
+                    launcher=_count(row.get(PLATFORM_FILES_KEY)) or 0,
+                )
+            )
     return {"sandbox_entry": str(getattr(entry, "id", "") or ""), "sandbox_sections": out}
 
 
@@ -511,6 +544,7 @@ def _code_row(inv: LimitationInventory) -> list[InventoryRow]:
     listed = (
         f"Code read: {_number(inv.listed)} {_plural(inv.listed, 'routine has', 'routines have')} "
         "listed code"
+        + (f" ({_number(inv.listed_in_part)} of them only in part)" if inv.listed_in_part else "")
     )
     if not inv.unread:
         text = f"{listed}; no routine they call is without one."
@@ -568,9 +602,31 @@ def _recorded_rows(
     return out
 
 
+def _kinds_counted(section: InventorySection) -> str:
+    """A section's items by kind ("1 file, 5 memory regions"), or their number alone where
+    the index names no other kind than a row of the section."""
+    items = section.items or 0
+    files = items - section.regions - section.launcher
+    if not (section.regions or section.launcher) or files < 0:
+        return _number(items)
+    said = [f"{_number(files)} {_plural(files, 'file', 'files')}"]
+    if section.regions:
+        said.append(
+            f"{_number(section.regions)} "
+            f"{_plural(section.regions, 'memory region', 'memory regions')}"
+        )
+    if section.launcher:
+        said.append(
+            f"{_number(section.launcher)} more {_plural(section.launcher, 'row', 'rows')} left by "
+            "the platform's own launcher"
+        )
+    return ", ".join(said)
+
+
 def _held_count(section: InventorySection, name: Callable[[str], str]) -> str:
-    """A section's item count, then the rows the platform moved out of it, by channel."""
-    return _number(section.items or 0) + "".join(
+    """A section's item count, files and memory regions apart where the index tells them
+    apart, then the rows the platform moved out of it, by channel."""
+    return _kinds_counted(section) + "".join(
         f"; {_number(count)} more moved to the channel {name(channel)}"
         for channel, count in section.moved.items()
     )
@@ -705,6 +761,23 @@ def _capture_row(inv: LimitationInventory, entry: Callable[[str], str] = str) ->
     ]
 
 
+def _tables_row(inv: LimitationInventory, name: Callable[[str], str]) -> list[InventoryRow]:
+    if not inv.tables_not_read:
+        return []
+    listed = ", ".join(
+        f"{name(table.kind)} ({table.rows} {_plural(table.rows, 'row', 'rows')})"
+        for table in inv.tables_not_read
+    )
+    return [
+        InventoryRow(
+            TABLES,
+            "Analysts' tables of addresses, names or URLs not read as indicators, by the words "
+            f"of their kind: {listed}.",
+            printed=True,
+        )
+    ]
+
+
 def reason_label(reason: str) -> str:
     """An open question's reason as a printed line names it: its declared label, and a
     word outside the declared reasons the label of ``other``, never its code."""
@@ -799,6 +872,7 @@ def inventory_rows(
         *_recorded_rows(inv, quote, name),
         *_sandbox_rows(inv, name, entry),
         *_capture_row(inv, entry),
+        *_tables_row(inv, name),
         *_question_rows(inv, reason_as, entry),
     ]
     if claims_not_discussed:
@@ -823,7 +897,7 @@ def printed_rows(
     entry: Callable[[str], str] = str,
     claims_not_discussed: int | None = None,
 ) -> list[InventoryRow]:
-    """The rows section 11 prints: each one that states a limit, at most seven, an open
+    """The rows section 11 prints: each one that states a limit, at most eight, an open
     question's reason by its label."""
     rows = inventory_rows(
         inv,

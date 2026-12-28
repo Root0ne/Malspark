@@ -48,7 +48,7 @@ SITES: dict[str, tuple[Sequence[Callable[..., Any]], Sequence[str], Mapping[str,
             NarrativeAgent._kept_with_ungrounded_recorded,
         ),
         rules.NARRATIVE_CHECKS,
-        {},
+        rules.NARRATIVE_NOT_REPLAYED,
     ),
     "composer": (
         (

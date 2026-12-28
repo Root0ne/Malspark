@@ -48,7 +48,9 @@ One finding opens no turn of its own: a claim whose sentence does not
 describe its technique (`attck.claim_does_not_describe`) is asked beside
 another finding. Standing alone it stays on the record as not asked, and the
 judge's technique question asks about each technique no claim naming it
-describes.
+describes. The check matches terms and does not read the sentence, so its
+finding is a question to the analyst and no doubt about the technique: it is
+recorded and counted, and no reader is given it as an unresolved finding.
 
 The agent answers in its next turn. If the problem is gone, nothing more
 happens. If it is still there, the finding stays on the record as
@@ -70,9 +72,13 @@ continue, and how to compare the two runs.
 
 - **The run summary** counts the findings by code under
   `run_summary.validation.by_code`, and lists each unresolved one with its
-  code and message.
+  code and message. Its text form, the command line and the console give the
+  number of `attck.claim_does_not_describe` findings instead of listing them,
+  and say that their full text is under `validation.unresolved` of the run
+  summary JSON.
 - **The report** prints what stayed unresolved where it affects a reader, such
-  as a technique the judge could not support.
+  as a technique the judge could not support, and gives that code's number the
+  same way.
 
 In the [benchmark](/docs/benchmark/) run, `run_summary.validation.by_code`
 counts 183 records under 31 codes, the most of them (49)

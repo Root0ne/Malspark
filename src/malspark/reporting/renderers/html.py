@@ -47,6 +47,7 @@ from malspark.reporting.renderers.layout import (
 )
 from malspark.reporting.renderers.markdown import (
     ABSENCE_PREFIXES,
+    BENIGN_HEADINGS,
     MarkdownRenderer,
     _defanged_text,
     family_qualifier,
@@ -65,9 +66,18 @@ from malspark.utils.written_forms import unseen_written_out
 _FIGURE_ANCHORS: dict[str, tuple[str, ...]] = {
     "execution_flow": ("Execution flow",),
     "infection_chain": ("Execution flow",),
-    "entropy_chart": ("Packing, obfuscation and anti-analysis", "Static properties"),
+    "entropy_chart": (
+        "Packing, obfuscation and anti-analysis",
+        BENIGN_HEADINGS["Packing, obfuscation and anti-analysis"],
+        "Static properties",
+    ),
     "process_tree": ("Process tree", "Observed behaviour"),
-    "network_graph": ("Command and control", "Network indicators", "Indicators of compromise"),
+    "network_graph": (
+        "Command and control",
+        BENIGN_HEADINGS["Command and control"],
+        "Network indicators",
+        "Indicators of compromise",
+    ),
     "attack_matrix": ("MITRE ATT&CK mapping",),
 }
 
@@ -282,6 +292,13 @@ def _cover(report: MalwareReport, title_block: str) -> str:
         f'<span class="cover-verdict">{escape(word)}</span>',
         f'<span class="cover-fact">Confidence <b>{escape(confidence)}</b></span>',
     ]
+    if report.verdict_not_given:
+        # Beside the word, which a judge may state too.
+        facts.insert(
+            1,
+            '<span class="cover-fact">No verdict was given: '
+            f"<b>{escape(report.verdict_not_given)}</b></span>",
+        )
     rating = report.severity.rating if report.severity else None
     if rating in _SEVERITY_RUNGS:
         rung = _SEVERITY_RUNGS.index(rating) + 1

@@ -13,12 +13,14 @@ from __future__ import annotations
 
 from typing import Any
 
+from malspark.pipeline.detonations import platform_reads
+from malspark.providers.detonation import DetonationRecord
 from malspark.providers.sandbox.readers import required_reader
 from malspark.providers.sandbox_tools import read_view
 from malspark.reporting.builder import MalwareReportBuilder
 from malspark.reporting.ledger_projection import network_from_ledger, network_from_sandbox_report
 from malspark.reporting.renderers.markdown import MarkdownRenderer
-from malspark.schemas.evidence import build_entry
+from malspark.schemas.evidence import LedgerEntry, build_entry
 from malspark.schemas.sandbox_document import sandbox_document
 
 AGENT = "Mozilla/4.0 (compatible; MSIE 8.0)"
@@ -114,3 +116,32 @@ class TestTheReportReadsItWithTheRun_sReader:
 
         lines = [line for line in MarkdownRenderer().render(report).splitlines() if "/g" in line]
         assert any(AGENT in line and "GET" in line for line in lines), lines
+
+
+class TestALaterDetonation_sRequestIsReadWithItsOwnReader:
+    def _read(self, normalised_by: tuple[str, str, str] | None) -> LedgerEntry:
+        class _Container:
+            event_sink = None
+
+        record = DetonationRecord(
+            ordinal=2,
+            arguments="/run",
+            report=_cape([CAPE_ROW]),
+            normalised_by=normalised_by,
+        )
+        rows = platform_reads(_Container(), record, "dynamic")
+        (entry,) = (LedgerEntry(**row) for row in rows if row["tool"] == "sandbox_network")
+        return entry
+
+    def test_the_platform_s_read_states_the_reader_and_the_report_reads_with_it(self) -> None:
+        entry = self._read((*CAPE, ""))
+
+        assert (entry.structured or {})["normalised_by"] == [*CAPE, ""]
+        # The job's own detonation had no report: its reader is unknown.
+        assert _url(network_from_ledger([entry])) == ("GET", AGENT)
+
+    def test_the_job_s_reader_is_not_taken_for_a_detonation_that_states_none(self) -> None:
+        entry = self._read(None)
+
+        assert "normalised_by" not in (entry.structured or {})
+        assert _url(network_from_ledger([entry], normalised_by=CAPE)) == ("GET", None)

@@ -504,6 +504,7 @@ def test_the_dashboard_counts_the_caller_s_runs_alone(platform: SimpleNamespace)
         "total_samples": 1,
         "jobs_by_status": {"completed": 1, "pending": 1},
         "verdict_distribution": {"Malware": 1},
+        "verdicts_not_given": 0,
         "avg_duration_seconds": 10.0,
     }
     assert _stats(platform.other) == {
@@ -511,6 +512,7 @@ def test_the_dashboard_counts_the_caller_s_runs_alone(platform: SimpleNamespace)
         "total_samples": 2,
         "jobs_by_status": {"completed": 2, "pending": 2},
         "verdict_distribution": {"Benign": 2},
+        "verdicts_not_given": 0,
         "avg_duration_seconds": 40.0,
     }
     assert _stats(platform.admin)["total_jobs"] == 0

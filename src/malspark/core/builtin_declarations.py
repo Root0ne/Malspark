@@ -562,15 +562,15 @@ MOVING_KINDS: dict[str, str] = {
 # behaviour, each with what it says instead. A run that holds answers of these
 # kinds alone has not examined its sample, whatever its analysts wrote
 # (``pipeline.outcome.nothing_read_the_sample``). Every other kind reads the
-# sample, and so does a tool that declares none.
+# sample, and so does a tool that declares none and whose name gives none of the
+# kinds below.
 #
 # Only kinds a declaration states: what the platform's shipped tools declare,
 # what an operator's block does, and what a reputation server's look-ups are
 # read as. A kind the platform reads off a tool's name
-# (``core.program_reading.program_kind``) never says what the tool did not do:
-# a name whose verb opens, checks or lists may well answer with code, so such a
-# tool counts as one that declares nothing. A kind both declared and read off a
-# name (``status``) is in doubt, and a kind in doubt is left out of here.
+# (``core.program_reading.program_kind``) does not settle what the tool did:
+# a name whose verb opens, checks or lists may well answer with code. Such a
+# kind is in :data:`ACT_KINDS` or :data:`LAYOUT_KINDS`, or counts as reading.
 UNREAD_KINDS: dict[str, str] = {
     # Which file it is, how its container is laid out, who signed it.
     "identity": "says which file it is",
@@ -608,6 +608,54 @@ UNREAD_KINDS: dict[str, str] = {
     # Works on what the call hands it.
     "text_iocs": "reads the text the call hands it",
     "calculator": "works out the expression the call hands it",
+}
+
+# The kinds a tool's name can give as well as a declaration
+# (``core.declared_reading.kind_is_declared`` says which it was), each with what
+# its answer says instead of the sample's code, text or behaviour. Declared,
+# they read as :data:`UNREAD_KINDS` do. Read off a name they are held against
+# the call and its answer (``pipeline.outcome``): a tool that answered with more
+# than its kind says read the sample, whatever its name.
+#
+# An act on the program or its server, and how either stands: its answer is a
+# statement.
+ACT_KINDS: dict[str, str] = {
+    "open_sample": "opens the program on its server",
+    "load_sample": "opens the program on its server",
+    "open_project_program": "opens the program on its server",
+    "project_load": "opens the program from its server's project",
+    "file_import": "takes the file into the server's project",
+    "select_sample": "selects an open program",
+    "sample_close": "closes the program",
+    "project_navigation": "opens, saves or closes a project",
+    "reanalysis": "has the server analyse the program again",
+    "program_edit": "changes the server's copy of the program",
+    "decompiler_choice": "chooses the server's decompiler",
+    "status": "says how a server or a service stands",
+}
+# Those of them that open something: a call that names nothing to open did not.
+OPENING_KINDS: frozenset[str] = frozenset(
+    {"open_sample", "load_sample", "open_project_program", "project_load", "file_import"}
+)
+# How the program is laid out, as :data:`UNREAD_KINDS` has it of a header, and
+# what the server holds: its answer is a list.
+LAYOUT_KINDS: dict[str, str] = {
+    "import_listing": "lists the names the program imports",
+    "export_listing": "lists the names the program exports",
+    "library_list": "lists the libraries the program links",
+    "external_locations": "lists the names the program links to",
+    "entrypoints": "says where the program starts",
+    "segments": "says where the program's segments lie",
+    "memory_maps": "says where the program is mapped",
+    "address_spaces": "says which address spaces the program has",
+    "current_address": "says where the server's cursor stands",
+    "program_info": "says which program is open",
+    "program_metadata": "says which program is open",
+    "file_info": "says which file is open",
+    "program_list": "lists the programs open on the server",
+    "decompiler_list": "lists what the server can decompile with",
+    "file_list": "lists the files the server sees",
+    "server_listing": "lists what the server itself holds",
 }
 
 # The parts of an unread kind's answer that hold the sample's own text where the

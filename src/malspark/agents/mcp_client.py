@@ -17,6 +17,7 @@ import json
 import logging
 import os
 import re
+import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import AsyncExitStack, suppress
 from contextvars import ContextVar
@@ -26,7 +27,7 @@ from typing import Any, cast
 from anyio import BrokenResourceError, ClosedResourceError, EndOfStream
 from anyio.abc import ObjectReceiveStream
 from langchain_core.tools import BaseTool
-from mcp import ClientSession, StdioServerParameters
+from mcp import ClientSession, McpError, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from pydantic import Field, ValidationError
 
@@ -296,6 +297,67 @@ class ServerGone(ConnectionError):
 SESSION_TERMINATED = 32600
 
 
+# How often a stdio server's own process is asked whether it ended, and how
+# long its output is given to be read out once it has: until nothing came for
+# two looks, and never longer than the cap.
+_PROCESS_LOOK_SECONDS = 0.1
+_LAST_OUTPUT_SECONDS = 2.0
+
+# How long a server is given to answer a ping once the process it was started
+# as has ended: one that is there and idle answers at once.
+_PING_SECONDS = 3.0
+
+
+def _process_behind(transport: Any) -> Any | None:
+    """The process an entered ``stdio_client`` runs, or ``None`` where it cannot be found.
+
+    The client library keeps it in the frame of the generator behind the
+    transport and hands it to nobody; the pids read from the process table
+    (``providers.servers``) are there on Linux alone. Never raises: where the
+    frame is missing or holds something else there is no watch, and the end of
+    the server's output alone says that it is gone, as for any transport. A
+    test pins the names this reads to the installed version.
+    """
+    try:
+        process = transport.gen.ag_frame.f_locals["process"]
+        _has_ended(process)
+    except Exception as exc:  # noqa: BLE001 — a watch is never worth a lost attach
+        logger.debug("a stdio server's process is not watched (%s).", type(exc).__name__)
+        return None
+    return process
+
+
+def _has_ended(process: Any) -> bool:
+    """Whether ``process`` itself ended, whatever still holds the streams it had."""
+    popen = getattr(process, "popen", None)
+    return (process.returncode if popen is None else popen.poll()) is not None
+
+
+async def _answers_a_ping(session: Any) -> bool:
+    """Whether a server still answers on ``session``, be it with an error or no valid result.
+
+    ``False`` where no answer came in time or the ping could not be written.
+    """
+    try:
+        await asyncio.wait_for(session.send_ping(), _PING_SECONDS)
+    except (McpError, ValidationError):
+        return True
+    except Exception:  # noqa: BLE001 — whatever kept the answer away, none came
+        return False
+    return True
+
+
+def _with_paths_now(value: Any, now: Mapping[str, str]) -> Any:
+    """``value`` with each string that is a key of ``now``, at any depth, as what it maps to."""
+    if isinstance(value, str):
+        return now.get(value, value)
+    if isinstance(value, dict):
+        return {key: _with_paths_now(held, now) for key, held in value.items()}
+    if isinstance(value, list):
+        return [_with_paths_now(held, now) for held in value]
+    return value
+
+
 def _session_unusable(exc: BaseException) -> bool:
     """Whether ``exc`` says the session itself is over, not only the call that met it."""
     if isinstance(exc, (ClosedResourceError, BrokenResourceError)):
@@ -304,7 +366,7 @@ def _session_unusable(exc: BaseException) -> bool:
 
 
 def _retrieved(task: asyncio.Task[None]) -> None:
-    """Read a finished attach's failure, so one no caller waited for is not logged as lost."""
+    """Read a finished task's failure, so one no caller waited for is not logged as lost."""
     if not task.cancelled():
         task.exception()
 
@@ -429,6 +491,7 @@ class _Messages(ObjectReceiveStream[Any]):
         self._inner = inner
         self._server = server
         self.ended = False
+        self.received = 0
         self.replaced = 0
 
     async def receive(self) -> Any:
@@ -436,10 +499,12 @@ class _Messages(ObjectReceiveStream[Any]):
 
     async def _next(self) -> Any:
         try:
-            return await self._inner.receive()
+            item = await self._inner.receive()
         except (EndOfStream, ClosedResourceError, BrokenResourceError):
             self.ended = True
             raise
+        self.received += 1
+        return item
 
     def _read_again(self, item: Any) -> Any:
         """``item``, or the message a line whose only fault is a lone surrogate holds.
@@ -619,6 +684,11 @@ class MCPLangChainToolkit:
         # not open.
         self._lost = False
         self.attach_again: Callable[[], Awaitable[None]] | None = None
+        # Where a file staged to the server is now, by the path the tools were
+        # given for it: another one once the server was attached again and
+        # took the file somewhere else. The handle's; ``None`` for a toolkit
+        # nothing is staged through.
+        self.paths_now: Callable[[], Mapping[str, str]] | None = None
         self._attaching: asyncio.Task[None] | None = None
         self._connection: ConnectionOwner | None = None
         self._tools: list[BaseTool] = []
@@ -693,52 +763,57 @@ class MCPLangChainToolkit:
                 "second initialize() is refused. Call cleanup() before connecting again."
             )
         try:
-            listed = await self._open_connection()
-            # What the server declares of its tools, read before they are
-            # built so their tags are the ones in force from the first attach.
-            self.served_tool_facts = self._served_tool_facts(listed)
-            self.derived_tool_facts, self.derived_closed = self._derived_readings(listed)
-            self.derived_program = self._program_readings(listed)
-            self._settle_categories()
-            for tool in listed:
-                lc_tool = self._create_langchain_tool(tool)
-                self._tools.append(lc_tool)
-                if self._keep_tool_definitions:
-                    self.tool_definitions.append(tool)
-
+            self._take_the_listing(await self._open_connection())
             logger.info(f"Successfully loaded {len(self._tools)} tools from MCP server.")
         except BaseException as e:
             await self._failed_to_connect(e)
             raise
 
-    async def reconnect(self) -> None:
-        """Connect to the server again beneath the tools already built.
+    def _take_the_listing(self, listed: list[Any]) -> None:
+        """Read what the server lists now and build its tools from it."""
+        # What the server declares of its tools, read before they are
+        # built so their tags are the ones in force from the first attach.
+        self.served_tool_facts = self._served_tool_facts(listed)
+        self.derived_tool_facts, self.derived_closed = self._derived_readings(listed)
+        self.derived_program = self._program_readings(listed)
+        self._settle_categories()
+        self._tools = [self._create_langchain_tool(tool) for tool in listed]
+        if self._keep_tool_definitions:
+            self.tool_definitions = list(listed)
 
-        For a connection that ended and was cleaned up. The tools stay the
-        objects the agents hold: each reads the session when it is called. A
-        tool the server no longer lists is named in the log, and its next call
-        is answered by the server.
+    async def reconnect(self) -> None:
+        """Connect to the server again beneath the tools already built, and read its list again.
+
+        For a connection that ended and was cleaned up. The tools the agents
+        hold go on working: each reads the session when it is called. The
+        toolkit's own list is built from what the server lists now, for every
+        agent that asks for it from here on. Which tools went and which came
+        is said in the log; a call of one that went is answered by the server.
         """
         if self._connection is not None:
             raise RuntimeError(
                 f"MCP server {self._server_name()!r} is still connected; call cleanup() first."
             )
         try:
-            listed = {str(getattr(tool, "name", "")) for tool in await self._open_connection()}
+            before = {tool.name for tool in self._tools}
+            self._take_the_listing(await self._open_connection())
         except BaseException as e:
             await self._failed_to_connect(e)
             self._lost = True
             raise
         self._lost = False
-        missing = sorted({tool.name for tool in self._tools} - listed)
-        if missing:
-            logger.warning(
-                "MCP server %r was attached again and no longer lists %d tool(s) it listed "
-                "before: %s.",
-                self._server_name(),
-                len(missing),
-                ", ".join(missing),
-            )
+        listed = {tool.name for tool in self._tools}
+        for names, what in (
+            (sorted(before - listed), "no longer lists %d tool(s) it listed before"),
+            (sorted(listed - before), "lists %d tool(s) it did not list before"),
+        ):
+            if names:
+                logger.warning(
+                    "MCP server %r was attached again and " + what + ": %s.",
+                    self._server_name(),
+                    len(names),
+                    ", ".join(names),
+                )
 
     async def _open_connection(self) -> list[Any]:
         """Connect in a task that owns the connection until it is closed; the tools listed.
@@ -753,6 +828,7 @@ class MCPLangChainToolkit:
         """Open the transport and the session on ``stack``, and the tools the server lists."""
         # The session's wait for an answer's next bytes, named only where it
         # is not the library's own, so every other session opens as before.
+        process: Any | None = None
         waits: dict[str, Any] = (
             {"sse_read_timeout": self.http_read_timeout}
             if self.http_read_timeout != HTTP_READ_TIMEOUT_SECONDS
@@ -799,7 +875,9 @@ class MCPLangChainToolkit:
             # is stated and left out rather than handed to the session, and
             # the count is stated again when the connection closes.
             _leave_out_the_per_line_record()
-            read, write = await stack.enter_async_context(stdio_client(self.server_params))
+            transport = stdio_client(self.server_params)
+            read, write = await stack.enter_async_context(transport)
+            process = _process_behind(transport)
             self._incoming = self._stdout_lines = _ProtocolLinesOnly(read, self._server_name())
         self.session = await stack.enter_async_context(
             ClientSession(cast(Any, self._incoming), write)
@@ -820,7 +898,49 @@ class MCPLangChainToolkit:
         # answer can echo text a sample's author wrote.
         if self._stdout_lines is not None:
             self._stdout_lines.reads_redraws = False
+        # A process that had ended by now was a launcher that left its streams
+        # to the server it started: they alone say when that one is gone.
+        if process is not None and not _has_ended(process):
+            watch = asyncio.create_task(
+                self._watch_the_process(process, self._incoming, self.session)
+            )
+            watch.add_done_callback(_retrieved)
+            stack.callback(watch.cancel)
         return listed
+
+    async def _watch_the_process(self, process: Any, incoming: Any, session: Any) -> None:
+        """End the connection when the server's own process ended while its output stays open.
+
+        The transport knows a server's end by the end of its output, which a
+        process the server started can hold open long after it: every call
+        would then wait out its clock on a server that is gone. What the
+        server had written is read out first, and the calls it answered with
+        it keep their answers. A launcher ends too, and the server it started
+        goes on with the streams: one that answers a ping then is left alone,
+        and the end of its output is what says that it is gone. A server that
+        does nothing else while a call is under way does not answer in time,
+        and its connection is ended as that of one that is gone.
+
+        Asked by looking, since waiting for the process waits for its streams
+        too on some versions of the event loop. A task of its own that no call
+        waits for: should it fail, the connection goes on unwatched.
+        """
+        while not _has_ended(process):
+            await asyncio.sleep(_PROCESS_LOOK_SECONDS)
+        until, quiet, seen = time.monotonic() + _LAST_OUTPUT_SECONDS, 0, incoming.received
+        while quiet < 2 and time.monotonic() < until and not incoming.ended:
+            await asyncio.sleep(_PROCESS_LOOK_SECONDS)
+            quiet, seen = (quiet + 1 if incoming.received == seen else 0), incoming.received
+        serves = not incoming.ended and await _answers_a_ping(session)
+        if serves or incoming.ended:
+            return
+        incoming.ended = True
+        logger.warning(
+            "MCP server %r ended while a process it started holds its output open; its "
+            "connection is closed.",
+            self._server_name(),
+        )
+        _end_the_waiting_calls(session)
 
     async def _failed_to_connect(self, e: BaseException) -> None:
         """Say why a connection was not opened and clean up what it left.
@@ -970,6 +1090,11 @@ class MCPLangChainToolkit:
                 f"({type(exc).__name__}: {self._said(exc)})"
             ) from exc
 
+    def _sent(self, args: dict[str, Any]) -> dict[str, Any]:
+        """``args`` as they are sent: a file staged to the server named by the path it has now."""
+        now = self.paths_now() if self.paths_now is not None else None
+        return _with_paths_now(args, now) if now else args
+
     async def _stop_attaching(self) -> None:
         """End an attach another task is still making, so it leaves nothing open. Never raises."""
         task = self._attaching
@@ -994,7 +1119,7 @@ class MCPLangChainToolkit:
         )
         requests, request_id = self._requests, next_request_id(session)
         try:
-            result = await session.call_tool(tool_name, arguments=args, **timing)
+            result = await session.call_tool(tool_name, arguments=self._sent(args), **timing)
         except BaseException:
             await self._abandon(session, requests, request_id, "the client gave up")
             raise
@@ -1133,7 +1258,7 @@ class MCPLangChainToolkit:
         )
         request_id = next_request_id(session)
         try:
-            result = await session.call_tool(tool_name, arguments=args, **timing)
+            result = await session.call_tool(tool_name, arguments=self._sent(args), **timing)
         except asyncio.CancelledError:
             await self._abandon(session, requests, request_id, "the caller stopped waiting")
             raise
@@ -1505,7 +1630,7 @@ class MCPLangChainToolkit:
             request_id = next_request_id(session)
             note_call_began()
             try:
-                result = await session.call_tool(tool_name, arguments=args, **timing)
+                result = await session.call_tool(tool_name, arguments=self._sent(args), **timing)
             except asyncio.CancelledError:
                 await self._abandon(session, requests, request_id, "the caller stopped waiting")
                 # A long-running tool still at work when its caller stopped

@@ -339,6 +339,33 @@ def test_import_validation_error_from_save_is_422_field_map(client):
     assert r.json()["errors"] == {"core.llm.provider": "bad value"}
 
 
+def test_import_refuses_a_value_saved_since_it_was_compared(client):
+    read = datetime(2026, 1, 2, tzinfo=UTC)
+    said = {"core.chunking.overlap_tokens": "changed since it was loaded"}
+    save = AsyncMock()
+    changed = AsyncMock(return_value=said)
+    with (
+        patch("app.api.v1.settings.SettingsService.changed_since", changed),
+        patch("app.api.v1.settings.SettingsService.save", save),
+    ):
+        r = client.post(
+            "/api/v1/settings/import",
+            json={
+                "format": "malspark-settings/3",
+                "values": {"core.chunking.overlap_tokens": 200},
+                "versions": {
+                    "core.chunking.overlap_tokens": read.isoformat(),
+                    "core.llm.provider": None,
+                },
+            },
+        )
+    assert r.status_code == 409, r.text
+    assert r.json() == {"errors": said}
+    # Only what the document would change is held to its version.
+    changed.assert_awaited_once_with({"core.chunking.overlap_tokens": read})
+    save.assert_not_awaited()
+
+
 def test_import_never_echoes_a_secret_value(client):
     with (
         patch(

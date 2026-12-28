@@ -13,6 +13,8 @@ Requirements:
 
 CAPEv2 API endpoints used:
   POST /apiv2/tasks/create/file/        -- submit a sample file
+  GET  /apiv2/tasks/search/sha256/{digest}/ -- the tasks of a file, after a post
+                                           whose connection broke
   GET  /apiv2/tasks/view/{id}/          -- check task status
   GET  /apiv2/tasks/get/report/{id}/    -- fetch completed JSON report
 
@@ -36,10 +38,13 @@ Error handling:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import time
-from collections.abc import Callable
+import uuid
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -56,6 +61,22 @@ from malspark.loaders.sandbox_client import (
 # How much of a response body an error message quotes.
 BODY_SHOWN = 200
 
+# The form field CAPE keeps as it came and gives back with the task ("custom
+# string to pass over the analysis and the processing/reporting modules"): a
+# random text in it tells the task a submission made from every other.
+_MARK_FIELD = "custom"
+# CAPE's own option string: ``key=value`` entries, the launch arguments among them.
+_OPTIONS_FIELD = "options"
+# How a form writes a flag that is set, which a task's row states as true.
+_FLAG_SET = frozenset({"1", "true", "yes", "on"})
+
+# How far the clocks of a post and of the task it made may stand apart.
+_TASK_CLOCK_SLACK = timedelta(seconds=30)
+# CAPE writes a task's time in the zone its operator configured and names no
+# zone: the offsets from UTC a clock can be set to, and the steps they come in.
+_ZONE_STEP = timedelta(minutes=15)
+_ZONES_WIDTH = timedelta(hours=14)
+
 # The task states after which CAPE writes no report: its own failure states
 # (``lib/cuckoo/common/constants.py``: ``TASK_FAILED_ANALYSIS``,
 # ``TASK_FAILED_PROCESSING``, ``TASK_FAILED_REPORTING``, ``TASK_BANNED``) and
@@ -64,6 +85,62 @@ BODY_SHOWN = 200
 FAILED_STATES: frozenset[str] = frozenset(
     {"failed", "aborted", "failed_analysis", "failed_processing", "failed_reporting", "banned"}
 )
+
+
+def _entries(value: Any) -> frozenset[str]:
+    """The entries of a comma-separated form value or of the list a row states for one."""
+    held = value if isinstance(value, list) else str("" if value is None else value).split(",")
+    return frozenset(text for one in held if (text := str(one).strip()))
+
+
+def _states_the_form(row: Mapping[str, Any], form: Mapping[str, str]) -> bool:
+    """Whether every field of ``form`` that a task's row states says what was sent.
+
+    An option the row states and the form does not is another value too, also
+    where no options were sent: they say how the sample was run.
+    """
+    for name in {*form, _OPTIONS_FIELD} & row.keys():
+        sent, stated = form.get(name, ""), row[name]
+        if isinstance(stated, bool):
+            if stated is not (sent.strip().lower() in _FLAG_SET):
+                return False
+        elif _entries(sent) != _entries(stated):
+            return False
+    return True
+
+
+def _in_some_zone(added: datetime, earliest: datetime, latest: datetime) -> bool:
+    """Whether ``added``, a time without its zone, is between the two UTC times in some zone."""
+    # The furthest zone in which it is not before the first bound.
+    zone = min((added - earliest) // _ZONE_STEP * _ZONE_STEP, _ZONES_WIDTH)
+    return zone >= -_ZONES_WIDTH and added - zone <= latest
+
+
+def _one_added_between(
+    rows: list[dict[str, Any]], earliest: datetime, latest: datetime
+) -> str | None:
+    """The id of the one task of ``rows`` added between the two UTC times; ``None`` where that
+    is not known.
+
+    CAPE states a task's time without its zone: it must fit in UTC or in this
+    machine's zone. One that fits in another alone may be an older task, so it
+    leaves the answer unknown, as a second that fits and one with no readable
+    time do.
+    """
+    known = {timedelta(), datetime.now(UTC).astimezone().utcoffset() or timedelta()}
+    fits: set[str] = set()
+    for row in rows:
+        try:
+            added = datetime.fromisoformat(str(row.get("added_on") or ""))
+        except ValueError:
+            return None
+        if added.tzinfo is not None:
+            added = added.astimezone(UTC).replace(tzinfo=None)
+        if any(earliest <= added - zone <= latest for zone in known):
+            fits.add(str(row["id"]))
+        elif _in_some_zone(added, earliest, latest):
+            return None
+    return fits.pop() if len(fits) == 1 else None
 
 
 class CAPEv2Client:
@@ -116,6 +193,8 @@ class CAPEv2Client:
         self._timeout = timeout
         # How a retried artefact fetch waits; a test hands in its own.
         self._sleep = time.sleep
+        # What the job's record says of a task's submission, by the task.
+        self._notes: dict[str, str] = {}
         self._upload_timeout = max(int(upload_timeout), int(timeout))
         self._headers: dict[str, str] = {}
         self._token = token_value
@@ -162,6 +241,12 @@ class CAPEv2Client:
             mask: Applied to every answer text a failure quotes (a submitted value
                 it withholds).
 
+        A post whose connection broke may have made a task, so CAPE's tasks of
+        the file are asked before it is posted again (:meth:`_answer_or_task`).
+        Each submission carries a random text in ``custom``, which CAPE gives
+        back with the task, so its own is known among them; a ``custom`` of
+        ``extra_fields`` is sent in its place.
+
         Returns:
             Task ID string.
 
@@ -186,6 +271,9 @@ class CAPEv2Client:
         for name, value in (extra_fields or {}).items():
             if value:
                 form[str(name)] = str(value)
+        mark = "" if form.get(_MARK_FIELD) else str(uuid.uuid4())
+        if mark:
+            form[_MARK_FIELD] = mark
 
         logger.info(
             "CAPEv2Client: submitting '%s' to %s%s",
@@ -193,11 +281,12 @@ class CAPEv2Client:
             self._base_url,
             # The field names only: a value may be a job's launch arguments,
             # which can hold a secret the sample needs.
-            f" (fields: {', '.join(sorted(form))})" if form else "",
+            f" (fields: {', '.join(sorted(form))})",
         )
         withheld = self._withheld(mask)
-        with open(path, "rb") as f:
-            try:
+
+        def post() -> Any:
+            with open(path, "rb") as f:
                 # Its own deadline. The client-wide ``timeout`` is sized for
                 # ``GET /apiv2/tasks/view/<id>/`` — a few hundred bytes of JSON
                 # — and a sample upload is orders of magnitude larger while
@@ -205,23 +294,28 @@ class CAPEv2Client:
                 # 2026-08-07 that mismatch produced "Submission request failed:
                 # timed out" 35 s in, and the run silently lost its sandbox.
                 #
-                # Deliberately no retry, unlike ``wait_for_completion``: this
+                # Never blindly repeated, unlike ``wait_for_completion``: this
                 # POST is not idempotent, a request that timed out client-side
                 # may still have been accepted, and a blind retry would burn a
                 # second detonation slot on a one-VM instance.
-                response = self._http.post(
+                return self._http.post(
                     "/apiv2/tasks/create/file/",
                     data=form,
                     files={"file": (path.name, f, "application/octet-stream")},
                     timeout=self._upload_timeout,
                 )
-            except Exception as exc:
-                said = mask(str(exc)) if mask else str(exc)
-                # The cause is dropped only where its own text could carry a
-                # value the mask withholds.
-                raise SandboxError(f"Submission request failed: {said}") from (
-                    None if mask else exc
-                )
+
+        try:
+            response, note = self._answer_or_task(post, path, form, mark)
+        except Exception as exc:
+            said = mask(str(exc)) if mask else str(exc)
+            # The cause is dropped only where its own text could carry a
+            # value the mask withholds.
+            raise SandboxError(f"Submission request failed: {said}") from (None if mask else exc)
+        if isinstance(response, str):
+            if note:
+                self._notes[response] = note
+            return response
 
         self._raise_for_status(response, "submit", withheld)
         try:
@@ -247,7 +341,192 @@ class CAPEv2Client:
             raise SandboxError(f"Unexpected submit response: {withheld(str(data))}")
 
         logger.info("CAPEv2Client: task_id=%s assigned.", task_id)
+        self._answered(str(task_id))
+        if note:
+            self._notes[str(task_id)] = note
         return str(task_id)
+
+    def _answered(self, task_id: str) -> None:
+        """Keep ``task_id`` as one a post of this process made."""
+        from malspark.providers.sandbox.triage import _answered
+
+        _answered(f"{self._base_url}#{task_id}")
+
+    def submission_note(self, task_id: str) -> str:
+        """What the job's record says of how ``task_id`` was submitted; ``""`` for nothing."""
+        return self._notes.get(str(task_id), "")
+
+    def _answer_or_task(
+        self, post: Callable[[], Any], path: Path, form: Mapping[str, str], mark: str
+    ) -> tuple[Any, str]:
+        """CAPE's answer to ``post``, or the id of the task a post it did not answer for made;
+        and what the job's record says of a second post, ``""`` where there was none.
+
+        The file is sent at most twice. A post no connection was made for sent
+        nothing and is made again (``post_until_connected``). One that was sent
+        and not answered can have been taken in full: its task is looked up
+        (:meth:`_task_of_the_post`) and gone on with, and only where none is
+        known to be it is the file posted once more; where the tasks cannot be
+        listed, or the job was cancelled, it is not. A task can be listed only
+        after the look-up, so the note of a second post always says that CAPE
+        may hold two. A task known by its form alone is noted as that.
+        """
+        import httpx
+
+        from malspark.providers.sandbox.triage import (
+            _in_flight,
+            never_connected,
+            post_until_connected,
+            stop_a_cancelled_post,
+            wait_to_post_again,
+        )
+        from malspark.providers.submission import SECOND_SUBMISSION_NOTE, TASK_BY_FORM_NOTE
+
+        with open(path, "rb") as f:
+            sha256 = hashlib.file_digest(f, "sha256").hexdigest()
+        what = "CAPEv2 submit"
+        posted_at = datetime.now(UTC)
+
+        def first_post() -> Any:
+            nonlocal posted_at
+            posted_at = datetime.now(UTC)
+            return post()
+
+        with _in_flight(f"{self._base_url}#{sha256}"):
+            try:
+                return post_until_connected(first_post, what=what, sleep=self._sleep), ""
+            except httpx.TransportError as exc:
+                if never_connected(exc):
+                    raise
+                first = exc
+            wait_to_post_again(first, what=what, sleep=self._sleep)
+            made, marked = self._task_of_the_post(first, sha256, form, mark, posted_at)
+            if made:
+                return made, "" if marked else TASK_BY_FORM_NOTE
+            stop_a_cancelled_post(what)
+            try:
+                answer = post()
+            except httpx.TransportError as exc:
+                wait_to_post_again(exc, what=what, sleep=self._sleep)
+                made, marked = self._task_of_the_post(exc, sha256, form, mark, posted_at)
+                if made:
+                    by_form = "" if marked else f"; {TASK_BY_FORM_NOTE}"
+                    return made, f"{SECOND_SUBMISSION_NOTE}{by_form}"
+                raise SandboxError(
+                    f"{first}; posted once more: {exc}; whether CAPE took the file is unknown"
+                ) from exc
+        return answer, SECOND_SUBMISSION_NOTE
+
+    def _task_of_the_post(
+        self,
+        lost: Exception,
+        sha256: str,
+        form: Mapping[str, str],
+        mark: str,
+        posted_at: datetime,
+    ) -> tuple[str | None, bool]:
+        """The task the post of ``form`` that failed with ``lost`` made, ``None`` where none is
+        known to be its; and whether it gave the post's ``mark`` back.
+
+        Read from CAPE's tasks of the file (by its SHA-256). The one that gives
+        ``mark`` back is the post's, whatever CAPE made of its other fields (it
+        picks a package's variant, names an export in the options and tags the
+        architecture itself): the first of several, as of a post it answered.
+        One that states any other text there is another post's.
+
+        Where a task states no such field, or the operator's options hold it
+        (``mark`` is ``""``), one is taken only where every field of the form it
+        states agrees (:func:`_states_the_form`) and it is the only such task
+        added between ``posted_at`` and now, on CAPE's own clock
+        (:func:`_one_added_between`), that no other post was answered with; and
+        none is while another post of the same file is in flight.
+
+        Raises where the tasks could not be listed: whether the file was taken
+        is then not known.
+        """
+        from malspark.providers.errors import ArtefactFetchFailed
+        from malspark.providers.sandbox.triage import (
+            _ANSWERED_SAMPLES,
+            _IN_FLIGHT,
+            _POSTS_LOCK,
+            clock_ahead,
+        )
+
+        try:
+            response, rows = self._tasks_of(sha256)
+        except ArtefactFetchFailed as exc:
+            raise SandboxError(
+                f"{lost}; CAPE's tasks of the file could not be listed ({exc.cause}), so whether "
+                "CAPE took the file is unknown, and it is not posted again"
+            ) from exc
+        # Read once the tasks are listed: a listing that was waited for can hold
+        # one added meanwhile.
+        now = datetime.now(UTC)
+        rows = [row for row in rows if isinstance(row, dict) and row.get("id") not in (None, "")]
+        marked = [str(row["id"]) for row in rows if mark and row.get(_MARK_FIELD) == mark]
+        made: str | None
+        if marked:
+            made = min(marked, key=lambda one: (len(one), one))
+        else:
+            with _POSTS_LOCK:
+                if _IN_FLIGHT[f"{self._base_url}#{sha256}"] > 1:
+                    return None, False
+                answered = frozenset(_ANSWERED_SAMPLES)
+            ahead = clock_ahead(response, now)
+            made = _one_added_between(
+                [
+                    row
+                    for row in rows
+                    if f"{self._base_url}#{row['id']}" not in answered
+                    and _states_the_form(row, form)
+                ],
+                (posted_at + ahead - _TASK_CLOCK_SLACK).replace(tzinfo=None),
+                (now + ahead + _TASK_CLOCK_SLACK).replace(tzinfo=None),
+            )
+        if made is None:
+            return None, False
+        self._answered(made)
+        logger.info("CAPEv2Client: the unanswered submission is task %s; going on with it.", made)
+        return made, bool(marked)
+
+    def _tasks_of(self, sha256: str) -> tuple[Any, list[Any]]:
+        """CAPE's tasks of the file with ``sha256``, with the answer that listed them.
+
+        Asked again after a transient failure as an artefact is, a lost
+        connection waited out (``with_fetch_retries``); one that lasts, or a
+        refusal (the search can be switched off), raises
+        ``ArtefactFetchFailed``, never an empty list.
+        """
+        from malspark.providers.sandbox.triage import (
+            ArtefactAttemptFailed,
+            status_failure,
+            with_fetch_retries,
+        )
+
+        def once() -> tuple[Any, list[Any]]:
+            response = self._http.get(f"/apiv2/tasks/search/sha256/{sha256}/")
+            if int(response.status_code) >= 400:
+                raise status_failure(response)
+            try:
+                data = self._payload(response, "task search", self._withheld())
+            except SandboxError as exc:
+                raise ArtefactAttemptFailed(str(exc), transient=False) from exc
+            rows = data.get("data")
+            if rows in (None, ""):
+                rows = []
+            if not isinstance(rows, list):
+                raise ArtefactAttemptFailed("no list of tasks", transient=False)
+            return response, rows
+
+        listed: tuple[Any, list[Any]] = with_fetch_retries(
+            once,
+            artefact="list of the file's tasks",
+            what="CAPEv2 submission",
+            sleep=self._sleep,
+            interval=10.0,
+            client=self._http,
+        )
+        return listed
 
     def wait_for_completion(
         self,

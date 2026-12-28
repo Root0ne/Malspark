@@ -500,9 +500,11 @@ class EvidenceRecorder:
         structured_content: dict[str, Any] | None = None,
         whole: str | None = None,
         whole_structure: dict[str, Any] | None = None,
+        record_from: Sequence[str] = (),
         hints: Any = None,
         failure_note: Callable[[], str] | None = None,
         beside: Beside = NOTHING_BESIDE,
+        entry_structure: dict[str, Any] | None = None,
     ) -> LedgerEntry:
         """Append one entry and return it, so the caller can quote its id.
 
@@ -535,7 +537,9 @@ class EvidenceRecorder:
         (``schemas.evidence_spill``): the answer when the guardrail cut it or
         the conversation had no room for it, the structure when the entry
         keeps none although it adds something to the text. A repeat keeps
-        neither; the entry it names holds the answer. ``hints`` are the MCP
+        neither; the entry it names holds the answer. ``record_from`` are the
+        texts a reputation lookup's record is read from where the guardrail
+        cut its answer (``schemas.evidence.build_entry``). ``hints`` are the MCP
         hints the tool's own server gave it when it was attached, kept on the
         entry's facts record beside the declaration.
 
@@ -551,6 +555,10 @@ class EvidenceRecorder:
         says whether the call failed and what it is as a structure. The lines
         naming the blocks no text can show are no part of the entry. The run's
         corpus holds both apart from the answer's own text.
+
+        ``entry_structure`` is the structure kept in place of ``output``'s own
+        where the model's copy went without a part of its rows
+        (``CallAnswer.entry_structure``).
 
         A call with a ``null`` the tool boundary dropped or the transport
         withheld (``agents.null_arguments``) names each such field on
@@ -597,11 +605,14 @@ class EvidenceRecorder:
             hints=hints,
             documents=beside.documents,
             documents_dropped=beside.dropped,
+            record_from=record_from,
         )
         if failure_note is not None and not entry.ok and not repeated_of:
             note = failure_note()
             if note:
                 entry.remediation = f"{entry.remediation}; {note}" if entry.remediation else note
+        if entry_structure is not None and entry.structured is not None:
+            entry.structured = entry_structure
         entry._spill = self.spill
         if self.spill is not None and not repeated_of:
             self._keep_whole(
@@ -2290,13 +2301,15 @@ def unchanged_notice(
     narrowing: Sequence[str] = (),
     *,
     pending: bool = False,
+    usual: str = "",
     last_warning: str = "",
 ) -> str:
     """The fact under a third or later equal answer in a row to one call that ran.
 
     ``times`` counts the answers, the one above included; ``entry_id`` holds
     the first of them. A ``pending`` one is sent nowhere else: asking again is
-    how its answer is fetched. ``last_warning`` is the sentence of the one
+    how its answer is fetched, and ``usual`` says how long that took before in
+    the run (:func:`usual_wait`). ``last_warning`` is the sentence of the one
     before the loop ends as stalled.
     """
     said = (
@@ -2304,8 +2317,37 @@ def unchanged_notice(
         f"the first in [{entry_id}]."
     )
     if pending:
-        return f"{said}{last_warning}"
+        return f"{said}{usual}{last_warning}"
     return f"{said} For something new, {_do_something_else(tool, narrowing)}{last_warning}"
+
+
+def _a_time(seconds: float) -> str:
+    """``seconds`` as a reader says it: in seconds below two minutes, else in minutes."""
+    if seconds < 120:
+        whole = max(1, round(seconds))
+        return f"{whole} second{'' if whole == 1 else 's'}"
+    return f"{round(seconds / 60)} minutes"
+
+
+def usual_wait(tool: str, took: Sequence[float], waited: float) -> str:
+    """How long the finished waits for ``tool`` took in this run, and this one so far; or nothing.
+
+    ``took`` is each finished wait in seconds, shortest first, the middle one
+    said as the usual one. A fact and no advice: the call may be made again
+    at any time.
+    """
+    if not took:
+        return ""
+    usual, longest = _a_time(took[(len(took) - 1) // 2]), _a_time(took[-1])
+    if len(took) == 1:
+        before = f"one call of {tool} that was pending had its finished answer {usual}"
+        after = "after it was first made"
+    else:
+        before = f"{len(took)} calls of {tool} that were pending had their finished answer {usual}"
+        after = "after they were first made" + (
+            f", the longest {longest}" if longest != usual else ""
+        )
+    return f" Earlier in this run {before} {after}; this call was first made {_a_time(waited)} ago."
 
 
 def _read_it_again(entry_id: str) -> str:
@@ -2421,6 +2463,7 @@ def record_tools(
     on_question: Callable[[str], None] | None = None,
     image_range: Callable[[], ImageRange | None] | None = None,
     earlier: Callable[[], Sequence[Any]] | None = None,
+    imports: Callable[[Any, str], str] | None = None,
 ) -> list[BaseTool]:
     """Every tool, each writing its call to ``recorder`` and stamping the id.
 
@@ -2430,7 +2473,9 @@ def record_tools(
     the facts the run holds (``agents.image_range``): a failed call given an
     address outside it is told so. A failed call is told of the other tools of
     ``tools`` that could answer it (``agents.failed_call_notes``), read against
-    this loop's entries and the agent's ``earlier`` ones.
+    this loop's entries and the agent's ``earlier`` ones. ``imports`` answers what
+    stands beside an entry's answer, held to the sample's import table: the names
+    in it the table does not list (``agents.import_names``).
     """
     from malspark.agents.failed_call_notes import offered_tools
 
@@ -2446,6 +2491,7 @@ def record_tools(
             image_range,
             offered,
             earlier,
+            imports,
         )
         for tool in tools
     ]
@@ -2461,6 +2507,7 @@ def _record_tool(
     image_range: Callable[[], ImageRange | None] | None = None,
     offered: Sequence[OfferedTool] = (),
     earlier: Callable[[], Sequence[Any]] | None = None,
+    imports: Callable[[Any, str], str] | None = None,
 ) -> Any:
     """One tool, rebuilt so its result is recorded and stamped.
 
@@ -2473,13 +2520,19 @@ def _record_tool(
     from langchain_core.tools import StructuredTool
 
     from malspark.agents.output_shortening import bounding_arguments, narrowing_arguments
-    from malspark.agents.server_names import ServerNamedTool, server_names, to_server_names
+    from malspark.agents.server_names import (
+        ServerNamedTool,
+        given_at_default,
+        server_names,
+        to_server_names,
+    )
     from malspark.agents.tool_pinning import (
         declared_facts_of,
         declared_name_of,
         declared_source_of,
         server_of,
     )
+    from malspark.core.declared_reading import with_arguments_at_default
 
     func = getattr(tool, "func", None)
     coroutine = getattr(tool, "coroutine", None)
@@ -2583,6 +2636,7 @@ def _record_tool(
 
     # What a failed call is told of the tools that could answer it.
     from malspark.agents.failed_call_notes import handed_out_note, other_readers_note
+    from malspark.agents.import_names import answer_note
 
     itself = next((o for o in offered if o.name == name), None)
 
@@ -2625,6 +2679,15 @@ def _record_tool(
             return note
 
         return _note
+
+    def _beside_answer(entry: LedgerEntry, text: str) -> str:
+        """What the platform says beside an answer's names and grades (``agents.import_names``)."""
+        try:
+            note = answer_note(text, None) if imports is None else imports(entry, text)
+        except Exception as exc:  # noqa: BLE001 — a note is never worth a lost call
+            logger.debug("the note beside '%s' was not read (%s).", name, exc)
+            return ""
+        return f"\n\n[platform] {note}" if note else ""
 
     def _charged(line: str, reserved: bool = False) -> str:
         """``line``, charged to this agent's conversation: it enters it beside the answer.
@@ -3132,6 +3195,7 @@ def _record_tool(
         failed: bool = False,
         fresh: bool = False,
         pending: bool = False,
+        usual: str = "",
         waited_for: bool = False,
     ) -> str:
         """What is appended to an answer given before, and nothing to one that is new.
@@ -3141,7 +3205,8 @@ def _record_tool(
         was noted. ``times`` is how many times in a row the call has given this
         answer, ``fresh`` an answer from the ledger whose fresh run is open.
         A ``pending`` answer is steered nowhere: its call is to be made again,
-        and it is told only of the end its loop comes to. ``waited_for`` says
+        and it is told only how long that took before in this run (``usual``)
+        and of the end its loop comes to. ``waited_for`` says
         which of the two limits that end is (:func:`may_be_waited_for`).
         """
         if repeats is None:
@@ -3158,6 +3223,7 @@ def _record_tool(
                 times,
                 narrowing,
                 pending=pending,
+                usual=usual,
                 last_warning=ends,
             )
             return f"\n\n{notice}"
@@ -3175,6 +3241,21 @@ def _record_tool(
             holds_less=repeats.repeat_of(name, kwargs) != repeated,
         )
         return f"\n\n{notice}"
+
+    def _usual_wait(
+        kwargs: dict[str, Any], started: float, *, pending: bool, finished: bool
+    ) -> str:
+        """Note a pending or finished answer; for a pending one, how long such calls took so far."""
+        waits = getattr(recorder.counter, "waits", None)
+        if waits is None:
+            return ""
+        tool, call = (server or source or "", declared_name or name), RepeatGuard._key(name, kwargs)
+        if finished:
+            waits.finished(tool, call, time.monotonic())
+        if not pending:
+            return ""
+        since = waits.pending(tool, call, started)
+        return usual_wait(name, waits.took(tool), time.monotonic() - since)
 
     def _takes_fresh_run(kwargs: dict[str, Any]) -> bool:
         """Whether this call is the fresh run an answer served from an earlier entry left owed.
@@ -3303,6 +3384,7 @@ def _record_tool(
         mark: Any = None,
         fresh: bool = False,
         beside: Beside = NOTHING_BESIDE,
+        entry_structure: dict[str, Any] | None = None,
     ) -> str:
         text = result_text(value)
         raw = _was_repaired(kwargs)
@@ -3372,7 +3454,11 @@ def _record_tool(
             whole=whole,
             whole_structure=whole_structure,
             beside=NOTHING_BESIDE if same else beside,
+            entry_structure=None if same else entry_structure,
         )
+        # What the model left out is filled with the default its tool's listing
+        # states: only here, where the listing is at hand, can the entry say so.
+        entry.facts = with_arguments_at_default(entry.facts, given_at_default(args_schema, kwargs))
         # The rest of the answer, inside the room its own text left of the
         # call's limit, and what of it did not fit.
         under = beside_shown(holder or entry.id, beside) + _charged(beside_left_out(beside))
@@ -3386,6 +3472,9 @@ def _record_tool(
         # A repeat holds only a note, which says nothing of the work.
         pending = not entry.repeated_of and awaits_its_answer(judged)
         waited_for = not entry.repeated_of and may_be_waited_for(judged, pending=pending)
+        usual = _usual_wait(
+            kwargs, started, pending=pending and entry.ok, finished=entry.ok and not waited_for
+        )
         # A repeat is noted under the entry that holds its answer, so a later
         # served or refused identical call names that entry, never the repeat.
         _note(
@@ -3420,7 +3509,7 @@ def _record_tool(
             unchanged = _steering(kwargs, None, times)
             return (
                 f"[{holder}]\n{fenced(str(holder), text)}{repaired}{shortened}{complete}{under}"
-                f"\n\n{same}{unchanged}"
+                f"{_charged(_beside_answer(entry, text))}\n\n{same}{unchanged}"
             )
         if repeats is not None and entry.ok and function is not None:
             repeats.note_function(function, entry.id, filed)
@@ -3456,10 +3545,12 @@ def _record_tool(
         # The answer as the one view shows it (``agents.tool_fence``): a text
         # answer inside a fence its content cannot close, a JSON one with its
         # raw breaks escaped; the platform's own notices stand outside it.
+        named = _beside_answer(entry, text) if entry.ok and not_shown is None else ""
         text = fenced(entry.id, text)
         if raw is not None:
             text = f"{text}{REPAIRED_NOTICE}"
-        text = f"{text}{shortened}{complete}{under}{_charged(failure_notice(noted))}"
+        text = f"{text}{shortened}{complete}{under}{_charged(named)}"
+        text = f"{text}{_charged(failure_notice(noted))}"
         # ``text``, not ``entry.output``: the ledger trims what it stores, and
         # what the model reads is not the ledger's business. The size of a tool
         # result in a prompt is decided where it has always been decided —
@@ -3478,6 +3569,7 @@ def _record_tool(
             times,
             failed=not entry.ok,
             pending=pending,
+            usual=usual,
             waited_for=waited_for,
         )
         return f"[{entry.id}]\n{text}{said}"
@@ -3689,6 +3781,7 @@ def _record_tool(
                     mark=mark,
                     fresh=fresh,
                     beside=call_answer.beside,
+                    entry_structure=call_answer.entry_structure,
                 )
             except SampleNotOpened as exc:
                 if not taken and _answered_too_late(token):
@@ -3763,6 +3856,7 @@ def _record_tool(
                     mark=mark,
                     fresh=fresh,
                     beside=call_answer.beside,
+                    entry_structure=call_answer.entry_structure,
                 )
             except asyncio.CancelledError:
                 # The loop is over and the call with it. It was made, so it is

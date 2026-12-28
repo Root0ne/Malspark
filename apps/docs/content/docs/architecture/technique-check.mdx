@@ -220,8 +220,7 @@ decide.
    **A retry changes only what it writes** (`pipeline.retry_merge`). A claim
    is named by its block number everywhere: its block's place among the
    answer's claim blocks, counted from 1 (`validation.claim_block_indexes`),
-   which is what a flag's path (`claims[<block>]`, the function-claim check's
-   included) and every question's "claim N" name. When the answer being fixed
+   which is what a flag's path (`claims[<block>]`) and every question's "claim N" name. When the answer being fixed
    was read from one written answer with every block it began read, none set
    aside by the consistency gate, and any number its headings wrote equal to
    the block's place (`retry_merge.numbering_unsettled`), and no whole answer
@@ -339,14 +338,27 @@ decide.
    claims stand as written, and the judge's technique question below asks
    about each technique no claim naming it describes. The answer stands; a kept
    id, or one never asked, is published as stated and nothing is noted on the
-   claim. OS Credential
+   claim. The check matches terms and does not read the sentence, so its finding
+   is no doubt a reader is given: its code is the one declared in
+   `validation.RECORDED_NOT_LISTED`. The finding is in the record
+   (`run_summary.validation.unresolved`, counted in `by_code`), the report's
+   Validation line, the run summary's text, the command line and the console say
+   how many findings there are and that their full text is in the run summary
+   JSON, and no published technique's row names it. OS Credential
    Dumping on "accesses the PEB … to bypass sandboxing" is asked; so is a true
    claim whose sentence uses none of the technique's words (Ingress Tool Transfer on "downloads and writes a file"), which the analyst may keep.
    A technique's procedure words (`validation.procedure_words`) are the
    calls, classes and artefacts the vendored data that ties an id to its
    procedures writes for it: the technique card's requirements and indicators
-   and the API catalogue's rule for the id (not its import lists), plus a
-   sub-technique's parent's. Only identifiers are taken: a name with a capital
+   and the API catalogue's rule for the id, plus a
+   sub-technique's parent's. More is read beside them: the identifiers in what the
+   shipped string rules that assert the id match (`data/yara_ttp_rules.yaml`:
+   `DisableRealtimeMonitoring` under Disable or Modify Tools) and in what another
+   technique's card tells the id apart by (`LoadLibrary` under Shared Modules);
+   and the calls the
+   API catalogue lists for it, in their ANSI, wide and extended spellings, only
+   where the sentence writes them as called ("asked through
+   GlobalMemoryStatus"), never where it lists an import table. Only identifiers are taken: a name with a capital
    after a small letter or an underscore (`GetComputerName`, `ITaskService`,
    `SecurityCenter2`, `Win32_`), or a module or Windows program name the text
    writes as something run or called (`calls into ntdll's`, `schtasks /create`,
@@ -357,7 +369,8 @@ decide.
    and its sub-techniques) writes it, a call of a module a family's data names
    counted for that family too: measured, one family writes every word except
    `InternetReadFile`, `LdrGetProcedureAddress`, `NtLoadDriver` and
-   `RtlGetVersion`, calls of WinINet or ntdll that two families write. A sentence's word
+   `RtlGetVersion`, calls of WinINet or ntdll that two families write. A word written with its underscore open names a
+   family of classes (`Win32_` is in `Win32_Process`). A sentence's word
    counts in the same shape: an identifier the card writes as an identifier, in
    its ANSI, wide and extended spellings; a program, a module or a call of a
    module the card writes as what is called (`calls into ntdll's …`) only where
@@ -371,12 +384,22 @@ decide.
    Evasion; "file" is in twenty families' names, so `DeleteFileW` shares
    nothing with File Deletion). None of these counts at a place the absence
    reader reads as absent ("does not invoke wmic", "not an ordinary
-   LoadLibrary/GetProcAddress pair"), nor anywhere in a sentence that says the
+   LoadLibrary/GetProcAddress pair"), nor anywhere in a statement that says the
    behaviour was not seen, run or used ("imported but never referenced", "but
-   no request was seen"): those are asked the does-not-describe question as
-   before, and the absence question reads only what it read before. The vendored
-   ATT&CK table holds names, tactics and platforms only, so the catalogue's
-   descriptions, detection text and procedure examples are not read, and the
+   no request was seen"), which ends at a full stop, a semicolon or a "but" after
+   those words ("the caller is not read, but it calls ..."): those are asked the does-not-describe question as
+   before, and the absence question reads only what it read before. The
+   catalogue's own words are read for every technique
+   (`data/attck_technique_words.json`, built from its description and detection
+   text; no sentence of them is stored): the identifiers, programs and command
+   lines that at most two technique families write, a command line wherever the
+   sentence writes it (`vssadmin delete` under Inhibit System Recovery), and the
+   short form the text gives the technique's own name (`WMI`). A short form
+   counts only beside one more word of its technique, from its text, however
+   many families write it, or from its card and API rule ("a WMI query"):
+   `TLS` and `COM` alone are as often the protocol and a file's ending. They are weighed
+   among themselves, since most words of a card are in the texts of many of the
+   catalogue's families. The catalogue's procedure examples are not read, and the
    capa rules are downloaded beside the repository, not vendored. The words
    are built once per technique.
    A sentence also describes its technique by the plain words the vendored
@@ -400,8 +423,27 @@ decide.
    are not what the data says of one technique. They are read as procedure
    words are: none counts in a sentence that says the behaviour was not seen,
    nor a word the absence reader reads as absent or one after a negating word
-   of its own clause ("no string is encoded and nothing is decoded"). Measured
-   on every stored claim with a technique of five runs (1,103 pairs): the
+   of its own clause ("no string is encoded and nothing is decoded"). Beside
+   each id's own texts, a wider set is read, weighed among the wider sets: what
+   another technique's card says tells the id apart, and the words joined in
+   the calls the API catalogue lists for it (`GetLogicalDrives`: "logical",
+   "drive"). A third set, by the same rule, is the content words of the
+   catalogue's own description and detection text for every technique, weighed
+   among themselves within the id's ATT&CK domain. The words an identifier of the
+   sentence joins are read as its words
+   (`SeRestorePrivilege` writes "privilege"), and under a discovery technique
+   "enumeration" counts as a second word beside one of the technique's own.
+   A sentence also describes its technique where the claim cites an entry of
+   the run in which a rule or signature names that technique, and says in its
+   own words what the row is called (`validation.said_by_a_cited_row`,
+   `analysis.technique_rows`): the first word of the row's name, its act, and
+   one more, the share of the name written and the weight of those words adding
+   up to one. "Encodes data with a rolling key" on a cited row named "encode
+   data using a rolling key" is read so; a claim that only says that a rule
+   carries the tag, or quotes the row's name, is asked. An entry cited after
+   `NOT IN:` is left out, and so is a row that asserts nothing of the sample.
+   The judge's technique question and the check of a technique the judge maps
+   read the same rows and words. Measured on every stored claim with a technique of five runs (1,103 pairs): the
    question fell from 399 to 292 asked, and on a hand-labelled sample of 100
    asked pairs from 73 asked of true claims to 42, every one of the 27 asked of
    claims that do not describe their technique still asked.
@@ -867,9 +909,11 @@ only when the two sentences are the same but for their values. Any other value
 a replaced claim named that its new wording states in no spelling, and that
 still stands elsewhere, is stated as one the claim no longer names
 (`RevisionMerge.unnamed`), in one sentence per revision that gives the claims'
-numbers and the values. A part of a number written with thousands separators
-(`2,504`) is no such value, and no old or new value of a correction; where such a
-number changed, no other number is stated as corrected. Where no
+numbers and the values. A number written with thousands separators (`2,504`) is
+one value, the same as `2504`, and no part of it is one; `443,445`, which may be
+a list, is also stated where 443 and 445 are, and `1,234KB` is no value, as
+`1234KB` is none. A path on a drive is one value with either slash, and a
+registry path with or without the colon after its root (`HKLM:\`). Where no
 claim can be read in a revision, the answer in force stands but for the claims
 an exactly read `WITHDRAW` line takes out, with its findings, artifacts, open
 questions and disputes also where the last claim goes, and the merge says that no
@@ -899,7 +943,19 @@ that claim itself and a block of the same revision restates it, that block
 replaces it without the address test. What it does not do: it never withdraws
 the claim. With no block restating it, the claim stays in force, carried, with
 the line's mark where a line named it, and the line rule never withdraws a
-claim the disputes refer to, however the item reads. Only a `WITHDRAW` line,
+claim the disputes refer to, however the item reads. A debate round tells each analyst how a
+claim stays and how it is taken out (`taken_back.take_out_rule`), with the
+numbers of its claims a blocking line takes out where the revision neither
+writes them again nor names them in its disputes, and a revision that takes
+something of its own back in prose without such a line, while claims it did not
+write again would stand, is asked once which of them it means: the question
+holds its own sentences, the claims the revision writes (as many as the
+agent's input room holds, the rest counted) and the claims that would stand by
+number, and the `WITHDRAW` lines it
+answers with are put after its text and read as any are
+(`taken_back.with_claims_taken_back`). A claim it does not name stands, one it
+takes back in part among them where no claim of the revision states the rest.
+With `validation.feedback` at `record_only` it is not asked. Only a `WITHDRAW` line,
 or a block under the claim's number that declares the withdrawal, withdraws a
 claim. The item names the claim as its own ("my own earlier claim 17", "my
 claims 3 and 4", with a round only where that round is the answer in force's;
@@ -1237,124 +1293,6 @@ turn, each once, and what the analyst answers stands.
     had. One that keeps the library-only claims is kept, with the finding
     recorded.
   - *Why.* One analyst's answer was mostly such claims.
-- **A function claim its function's facts do not hold**
-  (`isr.function_claim_unheld`, `pipeline/function_claims.py`).
-  - *Which claims.* A claim that cites the listing of a function the
-    analyst's own calls decompiled (read as the decompiled-not-described
-    question reads them) or disassembled whole. When the claim cites the
-    listings of several functions, the ones its sentence names are taken, and
-    with none named, all of them.
-  - *What a claim names.* The Windows function names its sentence writes: an
-    identifier the vendored export catalogue or this run's own facts know,
-    written with a capital after its first letter, or alone in a code span
-    (`send`, `send()`), so neither a word of running text nor a name inside a
-    span's expression is read as one. An item of a slash list is read exactly as
-    written: `NtCreateFile/WriteFile` names both, and in `InternetOpenW/ConnectA`
-    only the first is a name. And the strings it quotes, in quotes or
-    in a code span holding quotes, of three characters or more with a letter or
-    a digit in them, read as claimed strings only when a strings source holds
-    them as data: a strings tool's answer, FLOSS's, the blob decoder's, or the
-    index's rows; a quoted phrase none holds (a capa rule's name, a paraphrase)
-    is recorded as not checked. A name or a value inside a statement of absence
-    ("does not use X", read by the absence question's own reader) is no claimed
-    one. Nor is a name the sentence's grammar writes as a copy of the
-    routine, in a closed set of forms: followed by `-like`, `-style` or
-    `-equivalent` or by `implementation`, `reimplementation`, `clone`,
-    `replacement`, `equivalent` or `substitute`, or preceded by `reimplements`
-    or by `implements its own` / `implements their own`. Every other place is
-    read as a call: a plain `implements` ("implements CreateProcessW-based
-    spawning"), a name followed by `-based`, `-driven` or `-backed`, a copula or
-    a likeness ("is a VirtualAlloc helper", "acts as a
-    WinExec launcher", "is a hand-rolled atoi"), an article ("a
-    ReadProcessMemory of its own PEB") and a name used as a verb ("`memcpy`s
-    each"). Each name is read once, at its first place it is claimed, and the
-    absence reader reads only the sentence holding it. The model is asked to
-    write nothing new; the claim format is unchanged.
-  - *Whose a value is.* A value is the function's the claim names last before
-    it in its own sentence (an abbreviation's dot, or a dot inside a token or a
-    number, ends no sentence). Between two functions, a value the sentence
-    says is called or used by the second ("`CreateFileW` is called by
-    0x401000") is the second's, and one that may belong to either is recorded
-    as given to none. When the claim names no function at all, every
-    value is the cited function's. When it names one anywhere, a value its
-    sentence gives no function is recorded as given to none, saying whether it
-    comes before every function its sentence names or its sentence names
-    none; a value given to a function the cited listings do not reach is
-    recorded as given elsewhere.
-  - *Where a value holds.* In this order: the listing's own text; the
-    function's row in the pack's function index (its imports, its calls
-    through slots the hash resolution fills, resolved names, decoded and plain
-    strings and capa rules); the row of every function reachable from it
-    through call edges, a breadth-first walk over the index's whole call graph
-    with no depth bound, read once per listed function, a claim naming several
-    holding a value when any one's reach holds it (routines passed as
-    arguments, a thread's start or a callback, are no call edges and are not
-    followed); and the places the run's hash-resolution and
-    decoded-string answers put inside any of them. Nothing else excuses a
-    value. API names are compared without regard to case, a module in front
-    read off, the ANSI and wide spellings read as one name as the API
-    catalogue compares them; strings by one whole-value reading in every
-    source (`whole_value_in`): a value inside a listing's text, inside any
-    decoded or plain string, capa rule or placed value of the reachable rows,
-    or inside an index row's string (which makes it a sample string), held at
-    its own boundaries, so a decoded command line holds the quoted group name
-    it passes and a URL the host it names, and a value that is only part of a
-    longer token is held by none. The run's texts are indexed once by their
-    runs of letters and digits, and a value is read only in the texts holding
-    its rarest run.
-  - *The question.* One per claim block, naming every value held nowhere:
-    "claim n names X for function F [ev_…]; neither its listing nor its index
-    row [ev_…] holds X, and no function reachable from F through its call
-    edges holds it (k functions reachable); routines passed as arguments (a
-    thread's start, a callback) are not followed, only calls; F's row holds
-    …", the row in the pack's
-    own words, counted instead when those run past a finding row's bound. It
-    asks to keep the claim and say where the code shows it, to correct the name
-    or the function, or to withdraw the claim, with a reason.
-  - *What stands.* A correction leaves no finding. A kept claim stays, with the
-    finding recorded; §13 folds identical findings as it folds any. A retry
-    with fewer claim blocks is kept by the count rule the library-only question
-    already used: its blocks, less those any question asked about (library-only
-    or function claims), are at least as many as the first answer's blocks less
-    its asked ones. The rule counts blocks; it does not match them one by one,
-    so a retry that withdraws an asked claim and rewrites another is judged by the count, as the library path is. Withdrawn asked claims are not
-    asked about again as dropped work. A question no time was left for is
-    recorded as not asked. No claim is edited or dropped by the platform.
-  - *When the fact is absent.* Nothing is stated, and the loop's record in the
-    run summary (`budget.<agent>.function_claims`) gives each such claim or
-    value with `no:` and why: the run holds no function index, or its answer
-    was not kept whole; the index does not know the function; the pack the
-    analyst was shown left the function's row out for room; the decoder stopped
-    in a function reachable from it; a quoted value no strings source holds;
-    the facts or the check failed (its exception's type). An API name is also
-    not checked where a reachable function makes calls the index cannot name:
-    a call through a slot the hash resolution fills is named, and only a call
-    through a register no load names, an indirect jump, or a slot nothing
-    names leaves the name unchecked, since such a call may be the one the claim
-    names; nor where the index lists no callees for the functions that are no
-    row. The record also counts the claims checked and asked about.
-  - *The judge.* A kept finding is shown to the judge in the note that already
-    carries the technique check's kept findings, under its own heading, as the
-    facts alone, without the sentence asking the analyst to keep or withdraw;
-    a finding never asked stands under a heading of its own that says so.
-  - *Cost.* Linear in the claims, the index rows and the listings' size, and
-    in the call graph once per listed function, whatever the number of claims:
-    the rows are keyed by offset once, each listing and each row is read once,
-    the names a sentence may name and the sample strings are gathered once per
-    answer, each listed function's reach is walked once, and only a question
-    counts the functions a claim's several functions reach together. A
-    sentence's own reading is bounded per value: a dot's word is read back
-    over the longest abbreviation at most, and a statement of absence over a
-    name within the name's own clause: each clause's cues are found in one
-    pass and the readings that reach back over the clause (a negated noun
-    list, the ", such as" list a noun negation names, a negated verb's object)
-    worked out once per cue, a name then read by its place against them and
-    within the negation window around it, and a clause holding no word a
-    statement of absence is read from read for no name in it. The total is
-    linear in the text however many names one clause holds.
-  - *Why.* A reverser's claims named calls and behaviours for functions whose
-    listings do not make them, and nothing put the function's own facts
-    beside them.
 
 The cap the check reads is the one the call was built with. The container
 records it on the model it builds (`context_window.record_built_cap`), and the
@@ -1419,7 +1357,10 @@ costs another run, while the opposite mistake would leave the agent without its
 result. A failure is pending only when it says to wait or to try again; a status
 or a percentage in it says what went wrong. When a call that ran gives the same
 answer three times in a row, the model is told so as a fact, with the entry
-that holds the first of them (`unchanged_notice`). Answers are compared as the
+that holds the first of them (`unchanged_notice`). Where it is a pending answer
+and other calls of that tool were pending in this run and got their finished
+answer, the same line says how long that took and how long this call has waited
+(`usual_wait`, `WaitTimes`); the call is made each time all the same. Answers are compared as the
 tool gave them, not as they were shown: the room of the conversation shrinks
 with every turn, so one long answer is cut shorter each time and is still the
 same answer, while two that differ only past the cut are two. Whether an

@@ -36,7 +36,7 @@ _NEGATION = re.compile(
 )
 # Where a clause ends inside a sentence: a mark, a citation's bracket, or a word
 # that joins two clauses.
-_CLAUSE_SPLIT = re.compile(
+CLAUSE_SPLIT = re.compile(
     r"[;:,()\[\]—–]|\s(?:but|while|whereas|although|though|so|because|since)\s",
     re.IGNORECASE,
 )
@@ -86,7 +86,7 @@ def carries_negation(text: str) -> bool:
 
 def clauses_of(sentence: str) -> list[str]:
     """The clauses of a sentence, in the order they stand, empty ones left out."""
-    return [part.strip() for part in _CLAUSE_SPLIT.split(sentence) if part and part.strip()]
+    return [part.strip() for part in CLAUSE_SPLIT.split(sentence) if part and part.strip()]
 
 
 def negated_clauses(sentence: str) -> list[str]:

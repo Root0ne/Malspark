@@ -680,6 +680,57 @@ class Image:
         self._absolute_references(array, width, absolute, wanted_va, spans, places)
         return {target: sorted(held) for target, held in places.items()}
 
+    def referred_share(self, ranges: Sequence[tuple[int, int]]) -> float:
+        """The share of the offsets of ``ranges`` that a place in an executable section refers to.
+
+        ``ranges`` are file offsets with lengths, none inside another. A place
+        refers to an offset as :meth:`references` reads it: by an absolute
+        address or, in an x64 image, a displacement. Read a window at a time,
+        each position once.
+        """
+        held: list[tuple[int, int]] = []
+        for offset, length in ranges:
+            rva = self.rva_of_offset(offset)
+            if rva is not None and length > 0:
+                held.append((rva, length))
+        held.sort()
+        size = sum(length for _, length in ranges)
+        if not held or not size:
+            return 0.0
+        starts = np.asarray([rva for rva, _ in held], dtype=np.int64)
+        lengths = np.asarray([length for _, length in held], dtype=np.int64)
+        first = np.concatenate(([0], np.cumsum(lengths)))
+        marked = np.zeros(int(first[-1]), dtype=bool)
+
+        def _mark(rvas: np.ndarray) -> None:
+            rvas = rvas[(rvas >= starts[0]) & (rvas < int((starts + lengths).max()))]
+            which = np.searchsorted(starts, rvas, side="right") - 1
+            within = rvas - starts[which]
+            inside = within < lengths[which]
+            marked[first[which[inside]] + within[inside]] = True
+
+        array = np.frombuffer(self.data, dtype=np.uint8)
+        spans = [
+            (s.raw_offset, s.raw_offset + len(self.section_view(s)), s)
+            for s in self.sections
+            if s.executable
+        ]
+        width = 8 if self.is64 else 4
+        for low, high in _merged([(low, high) for low, high, _ in spans]):
+            for value, _ in _values(array, low, high, width):
+                # An address below the image base wraps round to one past every section.
+                from_base = value - np.uint64(self.image_base)
+                _mark(from_base[from_base < np.uint64(1 << 32)].astype(np.int64))
+        if self.is64:
+            read = 0
+            for low, high, delta in sorted((low, high, s.rva - low) for low, high, s in spans):
+                for value, begin in _values(array, max(low, read), high, 4):
+                    disp = value.astype(np.int64)
+                    disp -= (disp >= 1 << 31) * (1 << 32)
+                    _mark(np.arange(begin, begin + len(disp), dtype=np.int64) + 4 + disp + delta)
+                read = max(read, high)
+        return float(np.count_nonzero(marked)) / size
+
     def _absolute_references(
         self,
         array: np.ndarray,
@@ -771,6 +822,21 @@ class Image:
                         at = at[reach[holder] >= at + 4]
                         WORK["appends"] += len(at)
                         found[int(wanted[which])].update(at.tolist())
+
+
+def _values(array: np.ndarray, low: int, high: int, width: int) -> Iterator[tuple[np.ndarray, int]]:
+    """The little-endian ``width``-byte value at each position of ``[low, high)``, by windows.
+
+    Each window comes with the position of its first value.
+    """
+    last = high - width
+    for begin in range(low, last + 1, _SCAN_WORDS):
+        stop = min(last + 1, begin + _SCAN_WORDS)
+        value = np.zeros(stop - begin, dtype=np.uint64)
+        for index in range(width):
+            piece = array[begin + index : stop + index].astype(np.uint64)
+            value |= piece << np.uint64(8 * index)
+        yield value, begin
 
 
 def _merged(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:

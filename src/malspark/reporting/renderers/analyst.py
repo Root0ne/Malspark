@@ -31,6 +31,7 @@ from bisect import bisect_right
 from collections.abc import Callable, Iterable, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from malspark.core.logger import logger
@@ -50,10 +51,14 @@ from malspark.reporting.detection_signatures import (
     rule_standing,
 )
 from malspark.reporting.judge_reasons import judge_reasons_shown, reason_marks
+from malspark.reporting.ledger_projection import ACTED_ON_BY_THE_SAMPLE
 from malspark.reporting.models import (
     DetectionRule,
     LimitationInventory,
     MalwareReport,
+    NetworkDomain,
+    NetworkIP,
+    NetworkURL,
     TechnicalSubsection,
     outcome_words,
 )
@@ -64,7 +69,9 @@ from malspark.reporting.renderers.markdown import (
     _NETWORK_KINDS,
     _PIPE,
     ANALYST_LIMITATIONS_TITLE,
+    NO_ACTION_RECOMMENDED,
     SUMMARY_SUBJECTS,
+    TLS_MAKER_UNSTATED,
     _code_span,
     _degraded_sentence,
     _divider,
@@ -82,6 +89,7 @@ from malspark.reporting.renderers.markdown import (
     _left_out,
     _link_target,
     _named_value,
+    _no_verdict_given,
     _observed_cell,
     _observed_requests,
     _one_line,
@@ -101,14 +109,17 @@ from malspark.reporting.renderers.markdown import (
     _titled_format,
     _value_parts,
     _whole,
+    analysts_words,
     confidence_word,
     dropped_by,
     dropped_size_cell,
+    heading_under,
     inside_a_token_kept,
     is_carve_note,
     judge_cut_note,
     lost_tools_sentence,
     not_started_by_the_sample_line,
+    recommends_nothing,
     report_title,
     signed_words,
     started_by_the_sample,
@@ -128,6 +139,12 @@ from malspark.utils.sentence_cut import left_out_span
 
 if TYPE_CHECKING:
     from malspark.reporting.renderers.markdown import MarkdownRenderer, _Context
+
+# Said under the requests of a run whose every observed request is known to be another's.
+NO_CHANNEL_OF_THE_SAMPLE = (
+    "No command-and-control channel of the sample was recorded in this run: no record places a "
+    "request above in the sample's process tree."
+)
 
 # Where a pattern that opens with spaces may start: at the first space of a run,
 # never at a later one. A match from a later space is one from the first with
@@ -793,17 +810,24 @@ def _subheading(number: str, title: str) -> str:
     return f"### {number} {_one_line(title)}"
 
 
-def _behind(key: str, keep: Callable[[str], str], *, absent: tuple[str, ...] = ()) -> str:
+def _behind(
+    key: str,
+    keep: Callable[[str], str],
+    *,
+    absent: tuple[str, ...] = (),
+    titled: Callable[[str], str] = str,
+) -> str:
     """The line a section ends with: the bundle's sections behind it, linked.
 
     Each title is one the bundle always prints (a numbered section or
     subsection prints a line when it has nothing); ``absent`` names one it
-    does not print for this report. Each link is set aside from the closing
+    does not print for this report, and ``titled`` gives a title as this
+    report's verdict words it. Each link is set aside from the closing
     pass by ``keep``, as a note marker is.
     """
     links = ", ".join(
         keep(f"[{title}]({BUNDLE_HTML}#{bundle_anchor(title)})")
-        for title in _BEHIND.get(key, ())
+        for title in map(titled, _BEHIND.get(key, ()))
         if title not in absent
     )
     return f"_In the evidence bundle: {links}._" if links else ""
@@ -1568,6 +1592,8 @@ class _Analyst:
         report = self.report
         if report.verdict_not_assessed:
             return f"not assessed ({_one_line(report.verdict_not_assessed)})"
+        if report.verdict_not_given:
+            return _one_line(report.verdict_as_published())
         said = _confidence_words(report.overall_confidence)
         return f"{_one_line(report.verdict)}" + (f" ({said})" if said else "")
 
@@ -1664,8 +1690,10 @@ class _Analyst:
         if report.verdict_not_assessed:
             lines.append(
                 "\n> **[NO VERDICT]** No verdict was assessed: "
-                f"{_one_line(report.verdict_not_assessed)}, so no judge ran."
+                f"{_one_line(report.verdict_not_assessed)}, so no judge stated one."
             )
+        elif report.verdict_not_given:
+            lines.append(_no_verdict_given(report))
         elif report.overall_confidence is None:
             lines.append(
                 "\n> **[NO CONFIDENCE ASSESSED]** The judge assessed no confidence for this "
@@ -1773,7 +1801,7 @@ class _Analyst:
         summary = report.run_summary or {}
         profile = summary.get("profile") or {}
         analysts = [str(a) for a in profile.get("analysts") or []]
-        team = f" ({len(analysts)} analyst{'s' if len(analysts) != 1 else ''})" if analysts else ""
+        team = f" ({len(analysts)} analysts)" if len(analysts) > 1 else ""
         kind = _inline_safe(ident.file_type, plain=ctx.plain)
         # Said as it happened: a run stopped before its verdict stage had no judge and no
         # report model write (``verdict_not_assessed``).
@@ -1781,15 +1809,15 @@ class _Analyst:
             f"it is partial: {_one_line(report.verdict_not_assessed)}, so no judge stated a "
             "verdict. "
             if report.verdict_not_assessed
+            else f"no judge gave a verdict ({_one_line(report.verdict_not_given)}) and a report "
+            "model wrote the assessed prose. "
+            if report.verdict_not_given
             else "a judge stated the verdict and a report model wrote the assessed prose. "
         )
         said = (
             f"This report covers one file, {name} ({kind}, {ident.file_size_bytes:,} bytes), "
-            "submitted for analysis and examined by an automated team of language-model "
-            f"analysts{team} working over tool servers; {who}"
-            + ctx.sandbox_sentence()
-            + " A step or finding read from the code is marked assessed; one a sandbox watched "
-            "is marked observed."
+            f"submitted for analysis and examined by {analysts_words(report)}"
+            f"{team} working over tool servers; {who}" + ctx.sandbox_sentence() + self._marks_said()
         )
         lost = lost_tools_sentence(report, ctx)
         if lost:
@@ -1905,6 +1933,36 @@ class _Analyst:
 
     # -- 4. execution flow -------------------------------------------------
 
+    def _step_observed(self, step: Any) -> bool:
+        """Whether a step of the execution flow is printed as observed.
+
+        A step called observed that the voice check left standing, or that no sandbox
+        observation stands behind, is printed as assessed; the single-file report, which the
+        bundle prints, keeps the finding (T-555).
+        """
+        return (
+            step.voice == "observed"
+            and str(step.order) not in self.ctx.flow_findings
+            and self.ctx.sandbox_observed
+        )
+
+    def _marks_said(self) -> str:
+        """How the steps of the execution flow are marked, counted from the steps printed."""
+        steps = list(self.ta.execution_flow) if self.ta is not None else []
+        if not steps:
+            return ""
+        observed = sum(1 for step in steps if self._step_observed(step))
+        marks = [
+            f"{n} {'is' if n == 1 else 'are'} marked {words}"
+            for n, words in (
+                (observed, "observed in the sandbox"),
+                (len(steps) - observed, "assessed, the report model's reading of the evidence"),
+            )
+            if n
+        ]
+        whole = f"the {len(steps)} steps" if len(steps) > 1 else "the one step"
+        return f" Of {whole} of the execution flow, {' and '.join(marks)}."
+
     def flow(self) -> str:
         steps = list(self.ta.execution_flow) if self.ta is not None else []
         self._prints("execution_flow")
@@ -1924,15 +1982,7 @@ class _Analyst:
             edges = [f"    s{n} --> s{n + 1}" for n in range(1, len(labels))]
             lines.extend([*_fenced("\n".join(["flowchart TD", *nodes, *edges]), "mermaid"), ""])
         for index, step in enumerate(sorted(steps, key=lambda s: s.order), start=1):
-            # A step called observed that the voice check left standing, or that
-            # no sandbox observation stands behind, is printed as assessed; the
-            # single-file report, which the bundle prints, keeps the finding (T-555).
-            observed = (
-                step.voice == "observed"
-                and str(step.order) not in self.ctx.flow_findings
-                and self.ctx.sandbox_observed
-            )
-            mark = "observed" if observed else "assessed"
+            mark = "observed" if self._step_observed(step) else "assessed"
             said = f"{self._line(step.action, step.evidence_refs)} _({mark})_"
             lines.append(_prose_step(index, said))
         return "\n".join([*lines, "", _behind("flow", self.ctx.keep)])
@@ -1956,6 +2006,7 @@ class _Analyst:
         def numbered() -> str:
             return f"5.{next(number)}"
 
+        titled = partial(heading_under, report=report)
         if report.capabilities_narrative:
             body = [self._prose(p) + "\n" for p in report.capabilities_narrative if p.strip()]
             blocks.extend(self._subsection(numbered(), "Overview", [], body))
@@ -1967,7 +2018,7 @@ class _Analyst:
         if any(sub is not None and sub.body.strip() for sub in prose) or cipher:
             blocks.extend(
                 self._subsection(
-                    numbered(), "Packing, obfuscation and anti-analysis", prose, cipher
+                    numbered(), titled("Packing, obfuscation and anti-analysis"), prose, cipher
                 )
             )
         if ta is not None and ta.string_resolution is not None:
@@ -1979,16 +2030,16 @@ class _Analyst:
         persistence = self._persistence()
         prose = [ta.persistence_detail] if ta else []
         if any(sub is not None and sub.body.strip() for sub in prose) or persistence:
-            blocks.extend(self._subsection(numbered(), "Persistence", prose, persistence))
+            blocks.extend(self._subsection(numbered(), titled("Persistence"), prose, persistence))
         commands = self._commands_started()
         prose = [ta.discovery] if ta else []
         if any(sub is not None and sub.body.strip() for sub in prose) or commands:
-            blocks.extend(self._subsection(numbered(), "Discovery", prose, commands))
+            blocks.extend(self._subsection(numbered(), titled("Discovery"), prose, commands))
         payloads = self._payloads()
         prose = [ta.payloads] if ta else []
         if any(sub is not None and sub.body.strip() for sub in prose) or payloads:
             blocks.extend(
-                self._subsection(numbered(), "Payloads and dropped files", prose, payloads)
+                self._subsection(numbered(), titled("Payloads and dropped files"), prose, payloads)
             )
         if ta is not None:
             ransomware = _states_ransomware(report)
@@ -2039,7 +2090,7 @@ class _Analyst:
     def _commands_started(self) -> list[str]:
         # Only the sample's own processes, by the export's lineage rule; the ones
         # left out are said under a table that has rows.
-        commands, others = started_by_the_sample(self.report)
+        commands, _others = started_by_the_sample(self.report)
         if not commands:
             return []
         lines = ["Commands the sample started _(observed)_:", "", _row("PID", "Command line")]
@@ -2047,7 +2098,7 @@ class _Analyst:
         for node in commands[:20]:
             lines.append(_row(node.pid, _code_span(_whole(self.ctx.plain(node.command_line)))))
         lines.extend(_left_out(len(commands), 20, "commands"))
-        lines.extend(not_started_by_the_sample_line(others, _BUNDLE_TREE))
+        lines.extend(not_started_by_the_sample_line(self.report, _BUNDLE_TREE))
         return [*lines, ""]
 
     def _payloads(self) -> list[str]:
@@ -2198,7 +2249,9 @@ class _Analyst:
                 )
                 body.extend([_left_out_rows(carried, len(out_flags) - carried, "flag row"), ""])
             blocks.extend([_subheading("6.3", "Commands"), "", *body])
-        lines = [_heading(6, "Command and control"), ""]
+
+        titled = partial(heading_under, report=self.ctx.report)
+        lines = [_heading(6, titled("Command and control")), ""]
         lines.extend(
             blocks
             or [
@@ -2206,7 +2259,7 @@ class _Analyst:
                 "",
             ]
         )
-        return "\n".join([*lines, _behind("c2", self.ctx.keep)])
+        return "\n".join([*lines, _behind("c2", self.ctx.keep, titled=titled)])
 
     def _channels(self) -> list[str]:
         channels = self.report.c2_channels
@@ -2277,6 +2330,37 @@ class _Analyst:
                 break
         return lines
 
+    def _no_channel_of_the_sample(self) -> bool:
+        """Whether every observed request is known to be another's and no traffic is the sample's.
+
+        A process the sandbox records the sample's tree acting on may act for it, and one whose
+        lineage is disputed, or that a part of a view alone names, is not known to be another's.
+        Nor is an observed address whose maker the record does not state.
+        """
+        net = self.report.network
+        if net is None or self.report.c2_channels:
+            return False
+        rows: list[NetworkURL | NetworkDomain | NetworkIP] = [*net.urls, *net.domains, *net.ips]
+        observed = [row for row in rows if row.source == "sandbox"]
+        if any(row.sample_process_tree for row in observed) or any(
+            ACTED_ON_BY_THE_SAMPLE in held.model_dump_json()
+            for held in (*observed, *net.named_beside.values())
+        ):
+            return False
+        if any(
+            row.sample_process_tree is None and not row.unlisted_processes
+            for row in observed
+            if isinstance(row, NetworkIP)
+        ):
+            return False
+        requests = [row for row in observed if isinstance(row, NetworkURL)]
+        return bool(requests) and all(
+            row.sample_process_tree is False
+            and row.made_by is not None
+            and not (row.made_by.disputed or row.made_by.more)
+            for row in requests
+        )
+
     def _requests(self) -> list[str]:
         net = self.report.network
         whose, table = _observed_requests(self.report, self.ctx.plain, status=False)
@@ -2284,10 +2368,13 @@ class _Analyst:
         if table:
             said = " ".join(filter(None, ("Requests", whose, "_(observed)_:")))
             lines.extend([said, "", *table, ""])
+        if self._no_channel_of_the_sample():
+            lines.extend([NO_CHANNEL_OF_THE_SAMPLE, ""])
         if net is not None and (net.ja3_fingerprints or net.ja3s_fingerprints):
             prints = [f"JA3 {_code_span(_one_line(j))}" for j in net.ja3_fingerprints]
             prints += [f"JA3S {_code_span(_one_line(j))}" for j in net.ja3s_fingerprints]
-            lines.extend(["TLS fingerprints _(observed)_: " + ", ".join(prints) + ".", ""])
+            said = f"TLS fingerprints {TLS_MAKER_UNSTATED} _(observed)_: "
+            lines.extend([said + ", ".join(prints) + ".", ""])
         return lines
 
     # -- 7. conclusion -----------------------------------------------------
@@ -2601,28 +2688,30 @@ class _Analyst:
         carries (``rule_standing``). A format left without a draft says why
         (``drafts_not_built``).
         """
-        from malspark.reporting.renderers.markdown import _RULE_SECTIONS
+        from malspark.reporting.rule_matches_said import (
+            WHAT_A_MATCH_IS,
+            engine_matches,
+            matches_sentence,
+        )
 
-        matched = [s for s in self.report.sections if s.key in _RULE_SECTIONS]
+        matched = engine_matches(self.report)
         rules = self.report.detection_signatures
         not_built = self.report.drafts_not_built
         if not rules and not matched and not not_built:
             return []
         lines = ["### 8.2 Detection rules", ""]
-        # The rules that matched the sample, by name, as the single-file report
-        # names them; their rows are the bundle's.
-        for section in matched:
-            at = section.columns.index("Rule") if "Rule" in section.columns else 0
-            every = [_one_line(row[at]) for row in section.rows if len(row) > at]
-            names = ", ".join(_code_span(self.ctx.plain(n)) for n in every[:20]) or "none"
-            more = f" and {len(every) - 20} more (in the bundle)" if len(every) > 20 else ""
-            title = self.ctx.value(_one_line(section.title), pipes=True)
-            lines.append(
-                _item(
-                    f"Matched the sample, {title}: {names}{more}"
-                    + self.notes.marker(section.evidence_ids)
-                )
+        # The matched rules the report rests on, by name, one line an engine;
+        # the others are counted and their rows are the bundle's.
+        if matched:
+            lines.extend([WHAT_A_MATCH_IS, ""])
+        for engine in matched:
+            said = matches_sentence(
+                self.ctx.value(engine.engine, pipes=True),
+                [_code_span(self.ctx.plain(name)) for name in engine.named],
+                engine.others,
+                where="the bundle",
             )
+            lines.append(_item(said + self.notes.marker(list(engine.evidence_ids))))
         if matched and (rules or not_built):
             lines.append("")
         for rule in rules:
@@ -2700,7 +2789,11 @@ class _Analyst:
         recs = self.report.defensive_recommendations
         lines = [_heading(9, "Recommendations"), ""]
         if not recs:
-            lines.append("The report model gave no recommendation in this run.")
+            lines.append(
+                NO_ACTION_RECOMMENDED
+                if recommends_nothing(self.report)
+                else "The report model gave no recommendation in this run."
+            )
         else:
             lines.extend([_row("Priority", "Category", "Action", "Rationale", "Technique")])
             lines.append(_divider(5))
@@ -2990,6 +3083,8 @@ class _Analyst:
         said: list[str] = []
         if report.verdict_not_assessed:
             said.append(f"No verdict was assessed: {_one_line(report.verdict_not_assessed)}.")
+        if report.verdict_not_given:
+            said.append(f"No verdict was given: {_one_line(report.verdict_not_given)}.")
         if report.degraded_mode:
             said.append(_degraded_sentence(report, ctx))
         if report.limitation_inventory is not None:

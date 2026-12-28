@@ -51,8 +51,10 @@ from malspark.core.token_ledger import read_structured_reply, say_structured_rep
 from malspark.llm.answer_text import structured_answer_text
 from malspark.llm.registry import schema_tool_worth_offering, structured_output_supported_for_llm
 from malspark.pipeline.feedback_mode import feeds_back
+from malspark.pipeline.outcome import INCONCLUSIVE_REASONS, normalise_verdict
 from malspark.pipeline.validation import (
     KEPT_WITH_A_FINDING,
+    NO_RECOMMENDATION_CODE,
     CapabilityGrounding,
     EntryTexts,
     ValidationTally,
@@ -66,11 +68,13 @@ from malspark.pipeline.validation import (
     ledger_absence_contradictions,
     misstated_entry_contents,
     narrative_capability_violations,
+    no_recommendation_violations,
     pack_line_ids,
     raised_only_in_retry,
     recommendation_indicator_violations,
     recommendation_technique_violations,
     record_flagged_statements,
+    recorded_not_asked,
     retry_with_feedback,
     schema_violations,
     technique_name_violations,
@@ -79,6 +83,7 @@ from malspark.pipeline.validation import (
 )
 from malspark.reporting import tool_kinds
 from malspark.reporting.dedupe import distinct_signatures, signature_identity_without_processes
+from malspark.reporting.judge_decision import judge_stated_the_verdict
 from malspark.reporting.models import (
     DefensiveRecommendation,
     KeyFinding,
@@ -93,6 +98,7 @@ from malspark.reporting.publish_words import (
     UNPUBLISHED_STATE,
 )
 from malspark.reporting.round_clock import correction_held
+from malspark.schemas.judgement import BENIGN_VERDICT, MALWARE_VERDICT, SUSPICIOUS_VERDICT
 from malspark.utils.json_cleaner import safe_parse_json
 
 # ---------------------------------------------------------------------------
@@ -108,11 +114,12 @@ class NarrativeOutput(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     # Lower bounds only: an answer is as long as its evidence needs, and the
-    # model decides that. A summary, findings and recommendations each have
-    # to be there; no upper bound cuts what the evidence supports.
+    # model decides that. A summary, findings and the list of recommendations
+    # each have to be there; an empty list says that no action follows from this
+    # run, and no upper bound cuts what the evidence supports.
     executive_summary: str = Field(min_length=120)
     key_findings: list[KeyFinding] = Field(min_length=2)
-    defensive_recommendations: list[DefensiveRecommendation] = Field(min_length=3)
+    defensive_recommendations: list[DefensiveRecommendation]
 
 
 # The exact object the answer has to be, with an example of every field. A model
@@ -127,7 +134,7 @@ EXPECTED_OBJECT = """{
     {
       "category": "edr_hunting",
       "action": "The concrete step to take.",
-      "rationale": "Why this sample makes it necessary.",
+      "rationale": "The finding of this run that is its reason.",
       "priority": "P1",
       "technique_id": "T1490",
       "detection": "The exact observable: API, registry key, event id or rule."
@@ -167,6 +174,22 @@ from offline backups.",
 }"""
 
 
+# The example a run whose verdict is Benign is shown: an invented tool, and no action.
+BENIGN_EXAMPLE_OBJECT = """{
+  "executive_summary": "The file is a command-line image converter, as its version resource \
+and its usage text say [ev_0004, ev_0009]. Its code was read and one run without arguments was \
+watched; the program printed its usage text and ended [ev_0012]. The digest of its signature \
+was not verified, and no run with arguments was made.",
+  "key_findings": [
+    {"text": "It converts image files between formats named on its command line.",
+     "evidence_ids": ["ev_0009"]},
+    {"text": "No run with arguments was made, so the conversion was read and not watched.",
+     "evidence_ids": ["ev_0012"]}
+  ],
+  "defensive_recommendations": []
+}"""
+
+
 # ---------------------------------------------------------------------------
 # Prompt construction
 # ---------------------------------------------------------------------------
@@ -174,6 +197,11 @@ from offline backups.",
 
 # Where rule 5 names the rule tables a detection may point at (:func:`system_prompt`).
 _RULE_POINTER = "\x00rule pointer\x00"
+# Where the parts the verdict sets stand (:class:`_VerdictQuestions`).
+_SUMMARY_ASKED = "\x00summary\x00"
+_FINDINGS_ASKED = "\x00findings\x00"
+_ACTIONS_ASKED = "\x00actions\x00"
+_EXAMPLE_SHOWN = "\x00example\x00"
 # Each rule-table kind's word when no tool of the kind is shipped or tabled.
 _NEUTRAL_RULE_WORDS: dict[str, str] = {
     "event_rules": "event-rule",
@@ -222,9 +250,105 @@ def rule_pointer(report: Any = None) -> str:
     return f"{'an' if pointer[:1] in 'aeiou' else 'a'} {pointer} pointer"
 
 
+@dataclass(frozen=True)
+class _VerdictQuestions:
+    """What the narrative is asked under one kind of verdict: the parts of the prompt it sets."""
+
+    # What the summary says (rule 3), what the findings cover (rule 4) and when an action is
+    # one of this run's (rule 5).
+    summary: str
+    findings: str
+    actions: str
+    example: str
+
+
+_AS_A_THREAT = _VerdictQuestions(
+    summary=(
+        "This is a verdict/impact briefing ONLY — state the classification, the severity, "
+        "the single most important risk, and the containment call to action."
+    ),
+    findings=(
+        "Cover what the sample is, what it does, how it persists, how it talks "
+        "to its C2, how it is detected and what is uncertain."
+    ),
+    actions="one entry per action a finding of this run gives a reason for",
+    example=EXAMPLE_OBJECT,
+)
+_AS_A_BENIGN_PROGRAM = _VerdictQuestions(
+    summary=(
+        "Say what the program is, what was examined and with what result, then, as plain "
+        "facts, what this run did not check. Name no risk, containment or malicious cause "
+        "that nothing above points to."
+    ),
+    findings="Cover what the program is, what it does and what was not checked.",
+    actions="[], unless the evidence above itself gives a reason for an action",
+    example=BENIGN_EXAMPLE_OBJECT,
+)
+_AS_AN_OPEN_QUESTION = _VerdictQuestions(
+    summary=(
+        "No verdict was reached: say what was examined and with what result, and what would "
+        "settle it."
+    ),
+    findings="Cover what the file is, what it does and what would settle the verdict.",
+    actions=(
+        "one entry per action that would settle the verdict or that a finding of this run "
+        "gives a reason for, or []"
+    ),
+    example=EXAMPLE_OBJECT,
+)
+
+
+def _questions_for(report: Any) -> _VerdictQuestions:
+    """The questions the verdict that stands puts, by the one reading of a verdict word.
+
+    A report whose verdict nobody assessed, one of an inconclusive run
+    (``outcome.INCONCLUSIVE_REASONS``) and one published as Suspicious where the judge
+    stated no verdict (``judge_decision.judge_stated_the_verdict``) hold a word that stands
+    in for one; with no report the questions are a threat's.
+    """
+    if report is None:
+        return _AS_A_THREAT
+    stands = normalise_verdict(report.verdict)
+    inconclusive = any(reason in INCONCLUSIVE_REASONS for reason in report.degradation_reasons)
+    stood_in = stands == SUSPICIOUS_VERDICT and not judge_stated_the_verdict(report)
+    if stands is None or report.verdict_not_assessed or inconclusive or stood_in:
+        return _AS_AN_OPEN_QUESTION
+    return _AS_A_BENIGN_PROGRAM if stands == BENIGN_VERDICT else _AS_A_THREAT
+
+
+def _asks_for_actions(report: Any) -> bool:
+    """Whether an empty list of actions is asked for once more: the verdict is Malware."""
+    return (
+        _questions_for(report) is _AS_A_THREAT
+        and normalise_verdict(report.verdict) == MALWARE_VERDICT
+    )
+
+
+def _prompt_of(questions: _VerdictQuestions, pointer: str) -> str:
+    out = _SYSTEM_PROMPT_TEMPLATE
+    for mark, said in (
+        (_SUMMARY_ASKED, questions.summary),
+        (_FINDINGS_ASKED, questions.findings),
+        (_ACTIONS_ASKED, questions.actions),
+        (_EXAMPLE_SHOWN, questions.example),
+        (_RULE_POINTER, pointer),
+    ):
+        out = out.replace(mark, said)
+    return out
+
+
 def system_prompt(report: Any = None) -> str:
-    """The narrative's system prompt, its rule pointer read from ``report``'s rule tables."""
-    return _SYSTEM_PROMPT_TEMPLATE.replace(_RULE_POINTER, rule_pointer(report))
+    """The narrative's system prompt: what it asks for follows ``report``'s verdict
+    (:func:`_questions_for`), its rule pointer the report's rule tables."""
+    return _prompt_of(_questions_for(report), rule_pointer(report))
+
+
+def system_prompts() -> list[str]:
+    """The prompt under each kind of verdict, with the shipped rule pointer."""
+    return [
+        _prompt_of(questions, rule_pointer())
+        for questions in (_AS_A_THREAT, _AS_A_BENIGN_PROGRAM, _AS_AN_OPEN_QUESTION)
+    ]
 
 
 _SYSTEM_PROMPT_TEMPLATE = (
@@ -232,29 +356,27 @@ _SYSTEM_PROMPT_TEMPLATE = (
     "Write in calm, technical prose suitable for a SOC handover. "
     "STRICT RULES:\n"
     "1. DO NOT invent capabilities, families, or TTPs. Only describe what the "
-    "deterministic evidence below supports. A sandbox answer with nothing in it is "
+    "evidence below supports. A sandbox answer with nothing in it is "
     "not an execution: describe sandbox behaviour, seen or absent, only where a "
     "sandbox entry above records some. " + QUOTED_VALUE_STATEMENT + "\n"
     "2. Every MITRE ATT&CK technique you cite must appear in parentheses with "
     "its ID, e.g. 'inhibit system recovery (T1490)'.\n"
-    "3. executive_summary: one paragraph of at least 120 characters, no headings. This "
-    "is a verdict/impact briefing ONLY — state the classification, the severity, "
-    "the single most important risk, and the containment call to action. Do NOT "
-    "enumerate individual techniques here.\n"
+    "3. executive_summary: one paragraph of at least 120 characters, no headings. "
+    + _SUMMARY_ASKED
+    + " Do NOT enumerate individual techniques here.\n"
     '4. key_findings: a JSON ARRAY of at least two objects, each {"text": one finding, '
     '"evidence_ids": [the ev_ ids it stands on]}. Emit the key ONCE with a list '
-    "value. Cover what the sample is, what it does, how it persists, how it talks "
-    "to its C2, how it is detected and what is uncertain. Cite only ev_ ids that "
+    "value. " + _FINDINGS_ASKED + " Cite only ev_ ids that "
     "appear in the evidence above; leave evidence_ids empty rather than invent one. "
     "A finding may only summarise what the evidence above holds: never introduce a "
     "fact nothing above states.\n"
-    "5. defensive_recommendations: at least three entries, one per action. Each entry "
+    "5. defensive_recommendations: " + _ACTIONS_ASKED + ". Each entry "
     "is a JSON object "
     "with EXACTLY these six fields, and the first four are REQUIRED:\n"
     "   - `category`: one of firewall, edr_hunting, registry_hardening, gpo, "
     "patching, user_awareness, other\n"
     "   - `action`: the concrete step to take\n"
-    "   - `rationale`: why this sample makes that step necessary\n"
+    "   - `rationale`: the finding of this run that is its reason\n"
     "   - `priority`: P0, P1 or P2 — P0 only for active C2 / exfiltration / "
     "wiper-grade prevention, P1 for hardening, P2 for hunt / telemetry tasks\n"
     "   - `technique_id`: the ATT&CK technique it defends against, chosen from "
@@ -277,7 +399,7 @@ _SYSTEM_PROMPT_TEMPLATE = (
     "8. Answer with exactly this JSON object, these keys and no others:\n"
     + EXPECTED_OBJECT
     + "\nFor example (the shape only; write what this run's evidence supports):\n"
-    + EXAMPLE_OBJECT
+    + _EXAMPLE_SHOWN
 )
 # The prompt with the shipped rule pointer: a report holding no rule table.
 _SYSTEM_PROMPT = system_prompt()
@@ -300,7 +422,9 @@ def support_note(mapping: Any) -> str:
     observation, code listing or rule match stands behind it`` (or ``as not
     observed``, or, with a source placed nowhere, ``what such a citation shows
     is not counted``), from
-    ``corroboration.support_sentence``; ``""`` for any other.
+    ``corroboration.support_sentence``; ``""`` for any other. An entry whose rows of the
+    sample's own processes hold what a statement says is named: the act was recorded there,
+    and the count alone would tell a writer it was not.
     """
     from malspark.analysis.corroboration import support_sentence
 
@@ -309,7 +433,11 @@ def support_note(mapping: Any) -> str:
         getattr(mapping, "source_kinds", None),
         len(getattr(mapping, "sources", None) or []),
     )
-    return f"published as {sentence}" if sentence else ""
+    if not sentence:
+        return ""
+    shown = [str(entry) for entry in getattr(mapping, "shown_in", None) or []]
+    said = f"; observed in {', '.join(shown)}, not counted as a separate source" if shown else ""
+    return f"published as {sentence}{said}"
 
 
 def _parse_keeping_duplicate_keys(text: str) -> dict[str, Any] | None:
@@ -466,6 +594,12 @@ def build_prompt_text(
     return "\n".join(lines)
 
 
+# Whose each block of the prompt is: the verdict and what is stated with it are the judge's, a
+# model's; what follows is what the run's tools recorded and the platform's code made of it.
+JUDGE_STATEMENTS_HEADING = "STATED BY THE JUDGE"
+RECORDED_HEADING = "RECORDED BY THE TOOLS AND THE CODE"
+
+
 def findings_lines(
     report: MalwareReport,
     isr_reports: Any = None,
@@ -479,30 +613,46 @@ def findings_lines(
     same facts. ``answers`` is the round's read of the IOC table
     (:func:`_published_or_none`), read here where none is handed.
     """
-    lines: list[str] = [
-        "DETERMINISTIC FINDINGS",
-        "----------------------",
-        f"Verdict: {report.verdict}",
+    family = (
+        "Attribution family: "
+        + (quoted_value(report.attribution.family) if report.attribution.family else "unknown")
+        + " "
+        + (
+            "(confidence not assessed)"
+            if report.attribution.family_confidence is None
+            else f"(confidence {report.attribution.family_confidence:.2f})"
+        )
+    )
+    # A family the sandbox named, where the judge named none, is no statement of the judge's.
+    of_the_sandbox = report.attribution.family_source == "sandbox"
+    verdict = [
+        (
+            f"Verdict: not assessed ({report.verdict_not_assessed})"
+            if report.verdict_not_assessed
+            else f"Verdict: {report.verdict_as_published()}"
+        ),
         (
             "Overall confidence: not assessed"
             if report.overall_confidence is None
             else f"Overall confidence: {report.overall_confidence:.2f}"
         ),
+    ]
+    # Nor is a verdict the run published without one of the judge's.
+    of_the_judge = judge_stated_the_verdict(report)
+    lines: list[str] = [
+        JUDGE_STATEMENTS_HEADING,
+        "-" * len(JUDGE_STATEMENTS_HEADING),
+        *(verdict if of_the_judge else []),
         (f"Severity: {report.severity.rating}" if report.severity else "Severity: not assessed"),
         # The category is a model's word: quoted as any value from outside.
         "Malware category: "
         + (quoted_value(report.malware_category) if report.malware_category else "unknown"),
-        (
-            "Attribution family: "
-            + (quoted_value(report.attribution.family) if report.attribution.family else "unknown")
-            + " "
-            + (
-                "(confidence not assessed)"
-                if report.attribution.family_confidence is None
-                else f"(confidence {report.attribution.family_confidence:.2f})"
-            )
-        ),
+        *([] if of_the_sandbox else [family]),
         "",
+        RECORDED_HEADING,
+        "-" * len(RECORDED_HEADING),
+        *([] if of_the_judge else [*verdict, ""]),
+        *([family, ""] if of_the_sandbox else []),
     ]
 
     # Every published fact below is shown whole: no count and no character cut
@@ -1081,6 +1231,10 @@ class NarrativeAgent:
         # only appends to the one answered.
         kept: Any = None
         structured: Any = None
+        # The first answer that fits, whichever path gave it: it stands where a question
+        # asked about it, its empty list of actions included, brings no answer that fits.
+        fits: NarrativeOutput | None = None
+        actions_wanted = _asks_for_actions(report)
         if (
             self._structured_path()
             and not spend_ceiling_set(getattr(self, "token_ledger", None))
@@ -1130,11 +1284,18 @@ class NarrativeAgent:
                     )
                 result = read.parsed
                 if isinstance(result, NarrativeOutput):
-                    return self._kept_with_ungrounded_recorded(
-                        result, grounding, known_ids, citable, evidence, answers, published
-                    )
-                kept = read.kept
-                say_structured_reply("NarrativeAgent", read)
+                    if (
+                        result.defensive_recommendations
+                        or not (actions_wanted and feeds_back())
+                        or _narrative_payload(read.raw) is None
+                    ):
+                        return self._kept_with_ungrounded_recorded(
+                            result, grounding, known_ids, citable, evidence, answers, published
+                        )
+                    kept, fits = read.raw, result
+                else:
+                    kept = read.kept
+                    say_structured_reply("NarrativeAgent", read)
             except Exception as exc:  # noqa: BLE001
                 logger.warning(
                     "NarrativeAgent: structured_output path failed (%s); trying manual JSON parse.",
@@ -1210,8 +1371,14 @@ class NarrativeAgent:
         answer_read = [""]
 
         def _parse(answer: Any) -> dict[str, Any] | None:
+            nonlocal fits
             answer_read[0] = structured_answer_text(answer, _message_text)
-            return _narrative_payload(answer)
+            payload = _narrative_payload(answer)
+            if fits is None and not schema_violations(
+                NarrativeOutput, payload, code="narrative.schema"
+            ):
+                fits = NarrativeOutput.model_validate(payload)
+            return payload
 
         # Every finding the summary was shown: one first raised by the retry's
         # answer was never put to the model, and is recorded as not asked.
@@ -1223,6 +1390,11 @@ class NarrativeAgent:
 
         # Why the summary's correction brought no answer, where it brought none.
         uncorrected: list[str] = []
+
+        def _first_that_fits(answer: NarrativeOutput) -> NarrativeOutput:
+            return self._kept_with_ungrounded_recorded(
+                answer, grounding, known_ids, citable, evidence, answers, published, shown
+            )
 
         try:
             payload, violations, retries = await retry_with_feedback(
@@ -1246,6 +1418,13 @@ class NarrativeAgent:
                         technique_name_violations,
                         lambda p: recommendation_indicator_violations(p, answers),
                         lambda p: recommendation_technique_violations(p, published),
+                        # Once: the same answer given again is an answer.
+                        lambda p: (
+                            no_recommendation_violations(p)
+                            if actions_wanted
+                            and not any(v.code == NO_RECOMMENDATION_CODE for v in shown)
+                            else []
+                        ),
                     ]
                 ],
                 parse=_parse,
@@ -1255,10 +1434,21 @@ class NarrativeAgent:
                 on_uncorrected=uncorrected.append,
             )
         except SpendCeilingStop as stop:
+            if fits is not None:
+                self._say_degraded(
+                    f"The narrative round's answer stands with its findings, not corrected: {stop}."
+                )
+                return _first_that_fits(fits)
             logger.warning("NarrativeAgent: the round is not written: %s.", stop)
             self.unwritten = str(stop)
             return None
         except Exception as exc:  # noqa: BLE001
+            if fits is not None:
+                self._say_degraded(
+                    "The narrative round's answer stands with its findings, its correction "
+                    f"failed ({type(exc).__name__})."
+                )
+                return _first_that_fits(fits)
             logger.error("NarrativeAgent: manual-parse fallback failed (%s); NO NARRATIVE.", exc)
             self.unwritten = f"the narrative round failed ({type(exc).__name__})"
             return None
@@ -1275,6 +1465,8 @@ class NarrativeAgent:
         # Nothing rewrites the prose.
         broken = [v for v in violations if v.code not in KEPT_WITH_A_FINDING]
         ungrounded = [v for v in violations if v.code in KEPT_WITH_A_FINDING]
+        if broken and fits is not None:
+            return _first_that_fits(fits)
         if broken:
             # ``error``: reaching here means the report ships with no narrative
             # at all, which is a visible hole rather than a degraded detail.
@@ -1473,13 +1665,16 @@ class NarrativeAgent:
         evidence: EntryTexts | None = None,
         answers: Any = None,
         published: list[str] | None = None,
+        shown: Sequence[Violation] = (),
     ) -> NarrativeOutput:
-        """The structured path's answer, with its over-claims and stray citations recorded.
+        """An answer kept as it is, with its over-claims and stray citations recorded.
 
         No retry here: ``with_structured_output`` owns the conversation and
-        there is no turn to add one to. The answer is still checked, because a
-        report that over-claims is no better for having been produced by the
-        path that usually works.
+        there is no turn to add one to, or the retry brought no answer that
+        fits. The answer is still checked, because a report that over-claims
+        is no better for having been produced by the path that usually works.
+        ``shown`` is what the model was asked about this answer: those rows say
+        so, and a question about its empty list of actions stands as one.
         """
         answer = output.model_dump()
         with answer_of(NarrativeOutput):
@@ -1494,9 +1689,10 @@ class NarrativeAgent:
                 *technique_name_violations(answer),
                 *(recommendation_indicator_violations(answer, answers) if answers else []),
                 *recommendation_technique_violations(answer, published),
+                *(v for v in shown if v.code == NO_RECOMMENDATION_CODE),
             ]
         self.validation_tally.count(found)
-        self._record_ungrounded(found, asked=False)
+        self._record_ungrounded(recorded_not_asked(found, shown))
         return output
 
     def _build_prompt(

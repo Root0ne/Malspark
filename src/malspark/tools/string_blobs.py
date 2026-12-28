@@ -123,6 +123,19 @@ others are counted under ``unreferenced`` and listed only when the caller asks
 (``include_unreferenced``), because a string a program walks to from another
 one is real and not referred to by address.
 
+Which of them are recovered. A short text is also what chance gives: so many
+positions, keys and lengths are tried that random bytes pass the test now and
+then, and code refers to tables too. ``malspark.tools.string_blob_chance``
+counts what was tried over this file, and each row states how many texts of its
+length or longer random bytes would give under its scheme (``chance_texts``):
+over every place, or, for a header that code refers to, at the places code
+refers to (``chance_at``).
+``results`` holds a reading code refers to, or whose other reading a decoder
+recovered, only where that number is under ``CHANCE_BOUND``, or where a second
+text under the same key tells the two from chance; a decoder's own agreement
+needs no number. Any other such reading is stated under ``candidates``, never as
+a recovered text.
+
 Nothing is limited by default: ``limit`` pages the answer only when asked. One
 bound is on the work, not the answer: the texts stated behind stored keys may
 overlap, and past the first piece of each, one range of the file decodes at most
@@ -143,6 +156,7 @@ from typing import Any
 import numpy as np
 
 from malspark.tools import call_sites, emulated_strings, pe_image
+from malspark.tools.string_blob_chance import CHANCE_BOUND, SMALL_NUMBER, Chance, past_chance
 
 TOOL = "decode_string_blobs"
 
@@ -186,6 +200,22 @@ READABLE_TEST = (
     "content passes counting as text, and encoded bytes that hold no zero byte and do not "
     "already read as text, so such a string whose encoded bytes are printable is not decoded "
     "here; a stored key is read up to 32 bytes long"
+)
+
+
+# Where a row's ``chance_texts`` counts, when not over every place of the sections.
+CHANCE_AT = "chance_at"
+CODE_REFERRED = "places code refers to"
+# What tells a recovered text from a chance reading, stated with the answer.
+RECOVERED_TEST = (
+    f"results holds a text only where random bytes in these sections, and the tables of small "
+    f"numbers the file holds, would give fewer than {CHANCE_BOUND} texts of its length or longer "
+    "under its scheme, counting every position, key and length tried (chance_texts; for a header "
+    "that code refers to, that count times the share of the sections' offsets that code refers "
+    f"to, said as {CHANCE_AT}: {CODE_REFERRED}), or where another decoder recovered it too or "
+    "another text stands under the same key; any other reading that code refers to, or whose "
+    "other reading a decoder recovered, is a candidate, not a recovered text, and is listed "
+    "under candidates with that number"
 )
 
 
@@ -300,6 +330,10 @@ class Found:
     # A sweep's text whose key turns the non-zero byte after it into its NUL:
     # the key explains where the text ends (``_bounded_runs``).
     terminated: bool = False
+    # A sweep's text whose encoded bytes are all small numbers, with no end its
+    # key explains: one key in four reads any table of such numbers as letters
+    # (``string_blob_chance``).
+    small_numbers: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -404,6 +438,10 @@ def _bounded_runs(
         yield int(starts[index]), int(ends[index]), bool(terminated[index])
 
 
+def _small_numbers(encoded: bytes) -> bool:
+    return max(encoded) < SMALL_NUMBER
+
+
 def _xor8(raw: bytes, base: int, min_len: int) -> Iterator[Found]:
     zeros = np.frombuffer(raw, dtype=np.uint8) == 0
     for key in range(1, 256):
@@ -420,6 +458,7 @@ def _xor8(raw: bytes, base: int, min_len: int) -> Iterator[Found]:
                 {"key": f"{key:#04x}"},
                 text,
                 terminated=terminated,
+                small_numbers=not terminated and _small_numbers(raw[start:end]),
             )
 
 
@@ -510,6 +549,7 @@ def _rolling(raw: bytes, base: int, min_len: int, sweep: bool, headers: bool) ->
                     {"first_key": f"{(constant + start) & 0xFF:#04x}", "step": 1},
                     text,
                     terminated=terminated,
+                    small_numbers=not terminated and _small_numbers(encoded),
                 )
 
 
@@ -899,6 +939,8 @@ def _error(message: str) -> dict[str, Any]:
 # The count of decodings no code refers to that were compared with only part
 # of a decoder's rows (``recovered_partial``), kept apart from ``unreferenced``.
 NOT_COMPARED = "not_compared"
+# The readings code refers to that chance alone may have given (``RECOVERED_TEST``).
+CANDIDATES = "candidates"
 # Why some keyed headers were left unread, when any were (``_KeyedWork``).
 KEYED_UNREAD = "keyed_headers_unread"
 
@@ -953,6 +995,8 @@ class Decoded:
     overlapping: list[tuple[list[str], int, int]] = field(default_factory=list)
     # The keyed headers whose text was not decoded, the work bound met (``_KeyedWork``).
     keyed_unread: int = 0
+    # The ranges of the file the schemes read, each once, by the offset each begins at.
+    ranges: list[tuple[int, bytes]] = field(default_factory=list)
 
 
 def _span_length(item: Found) -> int:
@@ -1207,6 +1251,7 @@ def decode(
     # overlaps no other is decoded as it always was (``_read_together``).
     groups = _read_together(image)
     keyed_unread = 0
+    ranges: list[tuple[int, bytes]] = []
     for section in image.data_sections():
         held = groups.get(id(section))
         if held is None:
@@ -1214,6 +1259,7 @@ def decode(
         section = held[0]
         raw = image.data_bytes(section)
         base = section.raw_offset
+        ranges.append((base, raw))
         found: list[Found] = []
         if "xor_keyed_header" in wanted:
             work = _KeyedWork(len(raw))
@@ -1341,6 +1387,7 @@ def decode(
             if len(names) > 1
         ],
         keyed_unread=keyed_unread,
+        ranges=ranges,
     )
 
 
@@ -1522,19 +1569,51 @@ def decode_string_blobs(
         ):
             recovered_by.setdefault(str(recovered_row["string"]), recovered_row)
 
-    targets: set[int] = set()
-    for item in items:
-        for at in (item.blob_offset, item.text_offset):
-            rva = image.rva_of_offset(at)
-            if rva is not None:
-                targets.add(rva)
-    references = image.references(targets)
+    # Each item's blob and text, where the image maps them.
+    stood = [
+        {
+            rva
+            for at in (item.blob_offset, item.text_offset)
+            if (rva := image.rva_of_offset(at)) is not None
+        }
+        for item in items
+    ]
+    references = image.references(set().union(*stood))
+
+    chance = Chance(
+        [raw for _, raw in decoded.ranges],
+        base64_runs=_BASE64,
+        longest_key=LONGEST_KEY,
+        shortest_stated=_STATED_MIN_LENGTH,
+    )
+    referred = [any(references.get(rva) for rva in places) for places in stood]
+    # Of a header's readings chance gives, those at places code refers to, where this one is.
+    by_code = [
+        item.scheme in _HEADER_SCHEMES
+        and any(
+            (holder := image.section_at_offset(at)) is not None and holder.executable
+            for rva in places
+            for at in references.get(rva, [])
+        )
+        for item, places in zip(items, stood, strict=True)
+    ]
+    share = (
+        image.referred_share([(at, len(raw)) for at, raw in decoded.ranges])
+        if any(by_code)
+        else 1.0
+    )
+    numbers = [
+        chance.expected(item) * (min(1.0, share * len(places)) if by else 1.0)
+        for item, places, by in zip(items, stood, by_code, strict=True)
+    ]
+    told = past_chance(chance, zip(items, numbers, referred, strict=True))
 
     results: list[dict[str, Any]] = []
+    candidates: list[dict[str, Any]] = []
     unreferenced: list[dict[str, Any]] = []
     not_compared: list[dict[str, Any]] = []
     also = 0
-    for item in items:
+    for item, number, by in zip(items, numbers, by_code, strict=True):
         text = item.text.rstrip(b"\0").decode("latin-1")
         blob_rva = image.rva_of_offset(item.blob_offset)
         text_rva = image.rva_of_offset(item.text_offset)
@@ -1566,6 +1645,8 @@ def decode_string_blobs(
             "parameters": item.parameters,
             "text": text,
             "encoding": item.encoding,
+            "chance_texts": float(f"{number:.2g}"),
+            **({CHANCE_AT: CODE_REFERRED} if by else {}),
             "references": [
                 {
                     "at": place["rva"],
@@ -1612,8 +1693,11 @@ def decode_string_blobs(
                 "function_rva": matched.get("function_rva"),
                 "called_at_rva": matched.get("called_at_rva"),
             }
-        if row["references"] or row_field in row or alternative_field in row:
+        shown = row["references"] or alternative_field in row
+        if row_field in row or (shown and id(item) in told):
             results.append(row)
+        elif shown:
+            candidates.append(row)
         elif recovered_partial:
             not_compared.append(row)
         else:
@@ -1629,6 +1713,7 @@ def decode_string_blobs(
         "schemes": list(wanted),
         "sections": [s.name for s in image.data_sections()],
         "readable_test": READABLE_TEST,
+        "recovered_test": RECOVERED_TEST,
         "min_len": minimum,
         "longest_key": LONGEST_KEY,
         # Unknown, not zero, when the decoder's rows could not be read.
@@ -1645,6 +1730,7 @@ def decode_string_blobs(
         "total": len(results),
         "page_offset": start,
         "next_offset": start + len(page) if more else None,
+        **({CANDIDATES: candidates} if candidates else {}),
         "unreferenced": len(unreferenced),
         "ambiguous_spans": decoded.ambiguous,
         "outranked_spans": decoded.outranked,

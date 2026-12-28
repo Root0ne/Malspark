@@ -104,7 +104,15 @@ vendored set of published algorithms, each with every reading and every place
 the value stands; and `decode_string_blobs` (`tools.string_blobs`), the text
 its data sections keep encoded under a stated set of generic key schemes, each
 with the code that refers to it and, when FLOSS recovered the same text, FLOSS's
-routine. Where a reference loads the address of the text's encoded bytes as a
+routine. A text counts as recovered only where random bytes in those sections
+would give fewer than 0.01 texts of its length or longer under its scheme
+(every position, key and length tried is counted, and where the encoded bytes
+are all small numbers the file's own tables of them, `tools.string_blob_chance`;
+for a header that code refers to, times the share of the sections' offsets that
+code refers to),
+or where FLOSS recovered it too or a second text stands under the same key; a
+shorter one is a candidate, shown with that number and never as recovered
+text. Where a reference loads the address of the text's encoded bytes as a
 call argument, the decoder states that call beside it, as the call the encoded
 bytes are passed to (`passed_to`, `address_of`: the callee and the argument
 position, `tools.call_sites`): an x64 `lea` into `rcx`, `rdx`, `r8` or `r9`, or
@@ -196,7 +204,7 @@ anti-disassembly, anti-forensic, anti-AV, anti-emulation or debugger-evasion
 rule with none (a stack string is not an `SIDT`); an anti-analysis rule whose
 namespace states no kind agrees with every row in its function. A TEB/PEB read with no such rule is counted: the 32-bit
 UCRT's exit path reads the PEB's `NtGlobalFlag` itself, and capa leaves the
-library functions it recognises out. An `INT3` counts only alone, not as the byte before a
+library functions it recognises out. An `INT3` (`CC`, or `CD 03` in two bytes) counts only alone, not as the byte before a
 function and not right after a call, jump or return (compilers put one after a
 call that never returns and pad with one where nothing falls through); a
 `CPUID` counts only where the code sets the hypervisor leaf in `eax`, or sets
@@ -375,21 +383,29 @@ is whole only when as many distinct routines were read as the answer states it
 lists, so `total` must be the index's own number of routines holding artefacts,
 never the number a page or a filter returned. An answer proves nothing whole
 when it says itself that it is a page or a cut (`truncated`, `next_offset`, a
-page number, a `total_matched`, `returned` or `total_count` that differs from
-`total`), when it holds a routine's line the platform cannot read, or when it
+page number, a `total_matched` or `returned` that differs from `total`), when it
+states a `total_count` other than `total` (which may count the program's
+functions, so it does not say the index lists others), when it holds a routine's line the platform cannot read, or when it
 was asked for with a filter or a start the platform knows by name (`query`,
 `filter`, `pattern`, `offset`) or a limit it reached. Where an answer or the
-pack's entry states more routines than were read, a name is denied only among
-the routines read. Where two answers list different routines, or different calls
-in one routine, both are read and each call is cited to the answer that lists
-it; this holds beside the pack's own whole rows too, so a call one answer lists
-is never said to be listed nowhere. The writer's line is left out where its
-bound has no room for it beside the pack.
+pack's entry states more routines than were read, or an answer holds a line the
+platform cannot read, a name is denied only among the routines read, and an index
+whole for its own answers alone is said to be theirs. An answer no routine can be
+read from is named beside the ones that were read, and so is one with a line that
+could not be. An import is one name in every spelling: with its library or without,
+by ordinal (`#115`, `Ordinal_115`), and with an import slot's or a calling
+convention's marks (`__imp_Name`, `_Name@8`), in an answer and in a report's
+sentence alike. An ordinal keeps its library (`LIB.dll!Ordinal_115`): the number
+written alone is the one import that has it, and where two libraries of the file do,
+or an export does, nothing is said of it. Where two answers list different routines,
+or different calls in one routine, both are read and each call is cited to the
+answer that lists it; this holds beside the pack's own whole rows too, so a call one
+answer lists is never said to be listed nowhere. The writer's line is left out where
+its bound has no room for it beside the pack.
 "No function index was read" is said only where no answer is there; an entry
 that lists no routine is named with why (dropped, failed, not shown, no code
 read). A text line counts a routine's strings without writing them, so its
-strings are said counted, never absent, and the function claim check, which
-needs the strings and the callees, does not read these lines.
+strings are said counted, never absent.
 
 A sample that resolves its imports by hash calls each through a pointer it
 fills itself, so its import cells alone name almost nothing. The index reads
@@ -446,8 +462,7 @@ the callees of the functions that are no row (`other_callees`, so the call
 graph is whole), and per function the calls that still name nothing
 (`calls_unnamed`): through a register no load names, through a base and
 displacement or an index, every indirect jump that goes through no named or
-import slot, and a call through a slot nothing names. The function claim check
-reads them to know where an absent call is no fact.
+import slot, and a call through a slot nothing names.
 
 The analysis server serves the same index as the tool `function_index`
 (`path`, optional `address`, `carved_path`), built by the same code from the
@@ -845,13 +860,34 @@ The pack states facts and draws no conclusion, and it never fails a job: a tool
 that raises or answers with an error is an entry with `ok=False` and a
 degradation reason `triage.<tool>_failed`, the next tool runs, and a reputation
 lookup that has no enabled server is an entry saying so rather than a silence.
-A failure that a later equal call to the same server made good before the
-verdict, with an answer that is not empty, is no longer such a reason: it
-neither marks the run degraded nor tells the judge to weigh its confidence, and
-it stays on the record among the redone calls (`run_summary.evidence.redone`).
-An answer of a server step, a reputation lookup's aside, that the tool-output
+A server that could not be attached, or that does not offer the step's tool, was
+sent no request: the entry says `not run: the server gave no tool to call` and
+why, and the step still failed. One that could not be attached is tried once
+more after the last step, where the pack's budget leaves the time one attach may
+take. A server that is there again is asked each step that missed it; one still
+gone is asked none after the first. Both tries stay in the ledger, an answer
+takes the failure away, and a step that waited on that answer runs then.
+A failure that a later answer made good before the verdict is no longer a
+degradation reason: it neither marks the run degraded nor tells the judge to
+weigh its confidence. The answer is of the same call to the same server (it is
+then listed in `run_summary.evidence.redone`), or it answers the same question,
+whichever server gave it and whoever asked, where it is whole, not empty, about
+the sample and asked for no less. A tool of the same declared kind answers the
+same question. Where the kind was read off a tool's name, or the failed tool's
+source declares it for more than one tool, only the tool of the same name does. A
+reputation lookup is answered by any lookup of the same hash, and the answer to
+another step of the pack is that step's alone. An argument at the default its
+tool's listing states, and a limit or an offset of 0, ask for the whole; any
+other argument the failed call did not set may have asked for a part. Of what the
+failed call did set, a number the later one left out may go, and so may a limit
+or an offset left at the default; an index left at the default names another
+item. The reason that a server could not be attached goes with the step's once
+that same server has answered, unless an agent met the failure too and went
+without its tools.
+An answer of a server step or of the reputation lookup that the tool-output
 guardrail cut is recorded as cut, and its line says how much was left out
-before it states what is there.
+before it states what is there. A lookup's counts are read from the whole
+answer.
 The pack's facts — `has_signature`, `reputation_malicious`, `rule_hits` and
 `hits["<key>"]` (the rules that matched in every rule-matching answer recorded
 so far, by kind, by declared corroboration name and by server; the legacy
@@ -862,17 +898,36 @@ declines, with the reason recorded, when `triage.enabled` is off, when the
 stage withholds the built-in tools, or when there is no sample on disk to read.
 The `measurement` baseline has no triage stage at all.
 
+**A match is read with what an analyst wrote against it.** Where a claim in
+force denies a match of the pack in so many words, with the match itself as what
+the sentence is about ("the row at 0x1a20 is not a cipher"), the sentence is
+quoted under the pack with its analyst's label, at most three a rule, for every
+later model and for the models that write the report
+(`pipeline.rule_match_statements`). Where another claim in force takes the same
+match as true, the line says that it is disputed and quotes that claim too. A
+sentence that denies something else, or only says the place was not read, is
+left out. The block stands in the room the pack leaves, at most a tenth of its
+bound, and counts what it leaves out; it comes after the part of the prompt a
+provider caches, which so stays the same from round to round. The match stays
+listed; whether the sentence refutes it is the reader's to judge.
+
 **Every model reads it.** `triage_pack.render_pack` turns the entries into one
 line each — `[ev_0001] identity: pe windows, 4,486,656 bytes, …`,
-`[ev_0003] signature: none`, `[ev_0007] yara: 2 hits of 30 rules (…)`,
-`[ev_0008] capa: 6 capabilities over 212 functions (parse PE header [T1129] @ 0x1a20 0x2b40, …); …; in brackets the ATT&CK ids that rule asserts`,
+`[ev_0003] signature: none`, `[ev_0007] yara: 2 hits of 30 rules (name "what the rule says", …)`,
+`[ev_0008] capa: 6 rules matched over 212 functions (parse PE header [T1129] @ 0x1a20 0x2b40, …); …; in brackets the ATT&CK ids that rule asserts; a match is a pattern found in code, text or recorded events, a lead and not shown behaviour, whatever the rule is called`,
 `[ev_0014] resolved hashes: 2 values the file holds name Windows functions or modules (…); all 2 shown: 0x09ce0d4a = kernel32.dll/kernelbase.dll!VirtualAlloc [crc32_ascii] @ 0x1041 (in 0x1000); …`,
 `[ev_0015] decoded blobs: 1 texts decoded from the data sections by the platform's static schemes, nothing run (…); all 1 shown: "open the settings file"@0x3080 [xor8 key 0x9c] referred to at 0x1123 (in 0x1100)`,
 `[ev_0017] reputation: VirusTotal: 31 of 75 engines flag it as malicious, labels Filisto` — cut at
 `reporting.upstream_findings_max_chars` (derived from the served window at
 its default of 0, like a tool answer's cap) with a last line saying how many
-entries were left out and that their full output is a tool call away. The
-decoded strings are one line: the counts, then each string quoted as
+entries were left out and that their full output is a tool call away. A line
+says how far its check went: a code signature is "not verified" unless the answer
+says it was, and a YARA hit carries its rule's description, cut with `…` past 160
+characters. A catalogue behaviour carries the share of benign files whose imports
+hold it, however this file came by the names, and a technique the share its rarest
+matched rule fires on. Where the sandbox's rows name their task, the processes and
+the TCP and UDP flows are counted for each task. The
+decoded strings are one line: the counts, what the kind `decoded` is, then each string quoted as
 `"string"@offset` (a decoded string's call site, a stack or tight string's
 routine, relative to the image base) grouped by the routine that produced it,
 at most 100 strings and 3,000 characters with each string cut at 120; a line
@@ -899,14 +954,27 @@ agent was shown the pack, the pack's ids are citable by every agent:
 empty when a pack is present — only a run with nothing citable at all (the
 measurement baseline) is exempt.
 
+The sandbox's processes line lists each image with how many processes ran it
+and its first six different command lines, each cut at 300 characters with a
+mark, the sample's own process tree first and said to be so. The first line of
+each kind of command (`command_kinds`, as the process view counts them) comes
+before a second line of any, and up to twelve kinds are all shown; where more
+lines stand in the entry, the image's head says how many of how many are shown,
+of the kinds too where one is left out, and names the entry. The head also
+counts the processes of the image for which no command line was recorded. A line
+that left something out or cut a command line says once, at its end, which call
+lists every row. Where the sandbox recorded no command line, the
+line is the images' names. In the copy the report's writers read, who open no
+entry themselves, the line ends with the entries in which the analysts searched
+those processes, what each asked for and how many rows it found.
+
 The reputation line states the labels the answer carries. VirusTotal's own
 MCP server answers with `detections`, one result label per engine that
 detected the file, and no popular threat classification; the line counts those
 labels exactly as written and names them with how many engines gave each,
-most first and then in the answer's order, at most twenty, with the number of
-distinct labels left out — `VirusTotal: 52 of 75 engines flag it as malicious, 52 detection labels,
-47 distinct (engines per label, most first, 20 shown): Gen:Variant.… ×4, …
-(+27 more distinct labels)`. Nothing is merged or normalised and no family is
+most first and then in the answer's order, at most twenty, with how many of the
+distinct labels are listed — `VirusTotal: 52 of 75 engines flag it as malicious, 52 detection labels,
+47 distinct (engines per label, most first, 20 of 47 listed): Gen:Variant.… ×4, …`. Nothing is merged or normalised and no family is
 read out of them; an answer that does carry a popular classification still has
 its suggested label and names listed as `labels …`.
 

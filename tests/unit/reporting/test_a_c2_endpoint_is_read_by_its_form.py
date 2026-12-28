@@ -20,7 +20,7 @@ from malspark.reporting.renderers.markdown import _endpoint
 
 # The mark names the test that refused the host and what it read.
 HOST_MARK = " (fails the host test: "
-ADDRESS_MARK = " (not an address this run may publish)"
+ADDRESS_MARK = " (not an address this run publishes as an indicator)"
 
 
 # Written from the forms a value takes (a namespace prefix, a drive, a share,

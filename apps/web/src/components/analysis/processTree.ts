@@ -71,6 +71,8 @@ export function behaviourPids(mr: MalwareReport | null | undefined): Map<number,
     for (const pid of d.queried_pids ?? []) add(pidOf(pid), "made a DNS query");
   }
   for (const r of mr?.dynamic?.registry_mods ?? []) {
+    // A row that only reads or opens a key names its readers.
+    if (r.operation === "query") continue;
     for (const pid of r.pids ?? []) add(pidOf(pid), "wrote to the registry");
   }
   return out;

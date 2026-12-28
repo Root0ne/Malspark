@@ -16,9 +16,11 @@ with.
 
 from __future__ import annotations
 
+import heapq
 import os
 import re
 import threading
+from bisect import bisect_right
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -334,7 +336,9 @@ def yara_scan(
             answer["native_error"] = f"{type(exc).__name__}: {exc}"
         else:
             native: dict[str, Any] = {
-                "matches": _yara_native_matches(layer, hits),
+                "matches": _with_routines(
+                    _yara_native_matches(layer, hits), data if path is not None else b""
+                ),
                 "engine": "yara",
                 **answer,
             }
@@ -352,7 +356,46 @@ def yara_scan(
     # rather than passed off as the engine's own empty answer.
     answer["engine"] = "literal_fallback"
     answer["engine_note"] = LITERAL_FALLBACK_NOTE
-    return {"matches": _yara_regex_matches(layer, data), **answer}
+    matches = _with_routines(_yara_regex_matches(layer, data), data if path is not None else b"")
+    return {"matches": matches, **answer}
+
+
+# What a match in a section that holds no code says in the place of its routine.
+NO_ROUTINE_IN = "none: {section} holds no code"
+
+
+def _with_routines(rows: list[dict[str, Any]], data: bytes) -> list[dict[str, Any]]:
+    """``rows`` with the ``routine`` each match of a file that lists its functions lies in.
+
+    The routine's start, as an offset from the image base, from the file's own
+    function table (``pe_image``); for a match in a section that holds no code,
+    that it lies in none. A file with no such table keeps its rows as they are,
+    and so does a match outside every section or in code the table does not
+    list. One search of the table a match.
+    """
+    from malspark.tools import pe_image
+
+    if not rows or data[:2] != b"MZ":
+        return rows
+    try:
+        image = pe_image.parse(data)
+    except Exception as exc:  # noqa: BLE001 — a file that maps to no image has no routines
+        logger.debug("yara_scan: the file's functions were not read (%s)", type(exc).__name__)
+        return rows
+    if not image.function_starts:
+        return rows
+    for match in (m for row in rows for m in row["strings"]):
+        section = image.section_at_offset(match["offset"])
+        if section is None:
+            continue
+        if not section.executable:
+            match["routine"] = NO_ROUTINE_IN.format(section=section.name or "its section")
+            continue
+        rva = image.rva_of_offset(match["offset"])
+        start = image.function_at(rva) if rva is not None else None
+        if start is not None:
+            match["routine"] = hex(start)
+    return rows
 
 
 # What an answer from the literal fallback says about what it checked.
@@ -772,12 +815,97 @@ def capa(
             ),
             "tool": "capa",
         }
+    capabilities = _capa_capabilities(document)
+    starts = capa_function_starts(document)
+    library = capa_library_functions(document)
+    _add_routines(capabilities, starts, library)
     return {
-        "capabilities": _capa_capabilities(document),
+        "capabilities": capabilities,
         "meta": _capa_meta(document),
-        "function_starts": capa_function_starts(document),
-        "library_functions": capa_library_functions(document),
+        "function_starts": starts,
+        "library_functions": library,
     }
+
+
+# How many of a rule's matches state their routine, and how many of the other
+# rules matching in that routine each names.
+ROUTINES_PER_RULE = 40
+RULES_PER_ROUTINE = 3
+# A rule that matches in more than one routine in this many says nothing about
+# any one of them, and is not named beside another's match.
+COMMON_RULE_SHARE = 20
+
+
+def _add_routines(
+    capabilities: list[dict[str, Any]], starts: list[str], library: list[dict[str, str]] | str
+) -> None:
+    """Say in which routine each match of a rule that names a technique lies.
+
+    ``routines`` gives, per match, its ``address``, the start of the
+    ``routine`` that holds it (the nearest function start at or before it), the
+    ``library`` name capa's signatures give that routine, and ``also``: up to
+    :data:`RULES_PER_ROUTINE` other rules that match in it, the rarest first,
+    ``also_left_out`` counting the rest. A rule that matches in more than one
+    routine in :data:`COMMON_RULE_SHARE` is named beside no match. At most
+    :data:`ROUTINES_PER_RULE` matches of a rule are listed,
+    ``routines_left_out`` counting the others. Facts of the match and nothing
+    more. A file with no function starts, and a match outside the image, get
+    none. Linear in the matches, but for one search of the starts for each.
+    """
+    held = sorted(int(start, 16) for start in starts)
+    if not held:
+        return
+
+    def routine_of(address: str) -> int | None:
+        if not address.startswith("0x"):
+            return None
+        index = bisect_right(held, int(address, 16)) - 1
+        return held[index] if index >= 0 else None
+
+    placed = [
+        [(a, r) for a in row["addresses"] if (r := routine_of(a)) is not None]
+        for row in capabilities
+    ]
+    spread = [len({routine for _address, routine in matches}) for matches in placed]
+    matching: dict[int, dict[int, None]] = {}
+    for index, matches in enumerate(placed):
+        if spread[index] > max(1, len(held) // COMMON_RULE_SHARE):
+            continue
+        for _address, routine in matches:
+            matching.setdefault(routine, {})[index] = None
+    # The rarest rules of each routine, one more than are named: a rule is not
+    # named beside its own match.
+    rarest = {
+        routine: heapq.nsmallest(
+            RULES_PER_ROUTINE + 1, rules, key=lambda i: (spread[i], capabilities[i]["rule"], i)
+        )
+        for routine, rules in matching.items()
+    }
+    named = (
+        {row["address"]: row["name"] for row in library if row.get("name")}
+        if isinstance(library, list)
+        else {}
+    )
+    for index, matches in enumerate(placed):
+        if not matches or not capabilities[index]["attck"]:
+            continue
+        rows: list[dict[str, Any]] = []
+        for address, routine in matches[:ROUTINES_PER_RULE]:
+            row: dict[str, Any] = {"address": address, "routine": hex(routine)}
+            if hex(routine) in named:
+                row["library"] = named[hex(routine)]
+            others = matching.get(routine, {})
+            count = len(others) - (index in others)
+            if count:
+                row["also"] = [capabilities[i]["rule"] for i in rarest[routine] if i != index][
+                    :RULES_PER_ROUTINE
+                ]
+                if count > RULES_PER_ROUTINE:
+                    row["also_left_out"] = count - RULES_PER_ROUTINE
+            rows.append(row)
+        capabilities[index]["routines"] = rows
+        if len(matches) > ROUTINES_PER_RULE:
+            capabilities[index]["routines_left_out"] = len(matches) - ROUTINES_PER_RULE
 
 
 def _capa_capabilities(document: dict[str, Any]) -> list[dict[str, Any]]:
@@ -789,6 +917,8 @@ def _capa_capabilities(document: dict[str, Any]) -> list[dict[str, Any]]:
     analysed at, which is the number a disassembler that loaded the file
     elsewhere agrees with (FLOSS's ``function_rva`` is the same kind of
     number). A match with no address — a file-scope rule — has none listed.
+    The routine each lies in is added to the rules that name a technique
+    (:func:`_add_routines`).
     """
     base = _capa_base_address(document)
     rows: list[dict[str, Any]] = []
@@ -953,6 +1083,7 @@ def _capa_meta(document: dict[str, Any]) -> dict[str, Any]:
         "format": str(analysis.get("format") or ""),
         "arch": str(analysis.get("arch") or ""),
         "os": str(analysis.get("os") or ""),
-        "rule_count": len(document.get("rules") or {}),
+        # The document holds the rules that matched, never how many were run.
+        "rules_matched": len(document.get("rules") or {}),
         "sha256": str(sample.get("sha256") or ""),
     }

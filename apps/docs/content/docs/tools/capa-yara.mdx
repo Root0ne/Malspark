@@ -85,6 +85,14 @@ matches no rule in it:
   `function_starts`. A run that looked for none says why in their place: no
   signature directory, or capa loads no signatures for that format and
   backend.
+- Each rule that names a technique lists its matches with the routine that holds
+  each (`routines`): the match's `address`, the start of the `routine`, the
+  `library` name of a function capa identified, and `also`, up to three other
+  rules that match in the same routine, the rarest first. A rule that matches in
+  more than one routine in twenty is not named there. A rule's first 40 matches
+  are listed and the rest counted (`routines_left_out`). A file capa gives no
+  function starts for has no such list. These are facts of the match: none of
+  them says whether the rule is right.
 - A workstation gets the signatures with `make setup` or `make external`.
 
 To run without library identification, set `core.static.capa.signatures_dir`
@@ -117,6 +125,10 @@ What a scan did not decide is in its answer, beside what it matched:
   by the YARA engine and by the literal search that stands in for it.
 - A rule's row lists the first 64 places of each of its strings.
   `strings_cut` names a string found in more places, with how many.
+- A place in a file that lists its own functions (a PE's exception directory)
+  states its `routine`, the start of the function that holds it as an offset
+  from the image base, or that it lies in none where its section holds no code.
+  A file with no such table states neither.
 
 A YARA pattern must be a fact about a sample rather than a word that describes
 one; how the shipped rules are written, and how a rule asserts nothing when it

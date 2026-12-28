@@ -1379,6 +1379,12 @@ _SAMPLE_OPEN_KINDS: tuple[tuple[str, str], ...] = (
 )
 
 
+def named_to_open(sample_open: Any) -> frozenset[str]:
+    """The tools a block's ``sample_open`` names, whose kind the block thereby states."""
+    held = (str(getattr(sample_open, name, "") or "") for name, _kind in _SAMPLE_OPEN_KINDS)
+    return frozenset(name for name in held if name)
+
+
 def closes_the_world(effects: Any) -> bool:
     """Whether a block's ``default_effects`` say its tools run nothing and reach no network."""
     return (
@@ -1409,8 +1415,15 @@ def _in_block(facts: ToolFacts, tool: str, default_effects: Any, sample_open: An
     where its ``sample_open`` names the arguments a program is named by
     (:func:`program_arguments`), the tool takes one: a tool of such a server
     that names no program reads what every job shares (the programs open on
-    it, its scripts, its project), which another job may change.
+    it, its scripts, its project), which another job may change. A listing of
+    those is read as one (``server_listing``).
     """
+    from malspark.core.program_reading import (
+        LISTING_KIND,
+        SERVER_LISTING_KIND,
+        names_the_server_s_own,
+    )
+
     held = _set(facts)
     for field_name, kind in _SAMPLE_OPEN_KINDS:
         if tool and str(getattr(sample_open, field_name, "") or "") == tool:
@@ -1423,11 +1436,14 @@ def _in_block(facts: ToolFacts, tool: str, default_effects: Any, sample_open: An
                 # verb; a tool that takes code to run keeps saying so.
                 held.pop("effects", None)
             break
-    if held.get("read_only"):
-        named = program_arguments(sample_open)
-        program = str((held.get("arguments") or {}).get("program") or "")
-        if not closes_the_world(default_effects) or (named and program not in named):
-            held.pop("read_only", None)
+    named = program_arguments(sample_open)
+    arguments = held.get("arguments") or {}
+    names_none = bool(named) and str(arguments.get("program") or "") not in named
+    if held.get("read_only") and (not closes_the_world(default_effects) or names_none):
+        held.pop("read_only", None)
+    if held.get("kind") == LISTING_KIND and names_none and "address" not in arguments:
+        if names_the_server_s_own(tool):
+            held["kind"] = SERVER_LISTING_KIND
     try:
         return ToolFacts.model_validate(held)
     except ValueError:

@@ -990,6 +990,17 @@ class TechniqueDecision(_SpecConformantModel):
     decision: Literal["keep", "drop"]
     # The judge's reason as it wrote it, whole.
     reason: str = ""
+    # The ledger entry a keep names and the row of it, copied by the judge as it
+    # wrote it: never printed as the entry's own text. A keep whose row fails the
+    # check (``extractors.act_rows``) keeps the judge's words and carries the
+    # check's code and finding; one that stands on a row the check could not
+    # settle (its place in the entry, or its kind) carries the finding alone. Each
+    # is left out of the serialised decision when empty, so one written before it
+    # existed dumps as it did.
+    evidence_id: str = Field(default="", exclude_if=lambda value: not value)
+    row: str = Field(default="", exclude_if=lambda value: not value)
+    declined_by_check: str = Field(default="", exclude_if=lambda value: not value)
+    check_finding: str = Field(default="", exclude_if=lambda value: not value)
 
 
 class CheckedDecision(_SpecConformantModel):
@@ -1002,6 +1013,8 @@ class CheckedDecision(_SpecConformantModel):
     checked as an analyst's claim of it is; one that fails a check is recorded
     as ``decline`` with the check's code (``declined_by_check``) and finding
     (``check_finding``), the judge's own entries and reason kept beside them.
+    ``evidence_id`` and ``row`` are the one entry and row a map names, as on a
+    :class:`TechniqueDecision`.
     Kept apart from :class:`TechniqueDecision`, whose words an earlier reader
     of the review knows, so such a reader still reads every keep and drop.
     """
@@ -1013,6 +1026,8 @@ class CheckedDecision(_SpecConformantModel):
     evidence_ids: list[str] = Field(default_factory=list)
     declined_by_check: str = ""
     check_finding: str = ""
+    evidence_id: str = Field(default="", exclude_if=lambda value: not value)
+    row: str = Field(default="", exclude_if=lambda value: not value)
 
 
 class TechniqueReview(_SpecConformantModel):
@@ -1043,7 +1058,8 @@ class TechniqueReview(_SpecConformantModel):
     shortened: str | None = None
     # The techniques asked with the ATT&CK check's finding that no claim
     # naming them describes them, each with that finding as the question
-    # showed it; the report prints it beside the judge's answer.
+    # showed it; the report says it only of a technique the judge dropped, as
+    # what the judge was asked after.
     undescribed: dict[str, str] = Field(default_factory=dict)
     # The techniques the question put to the judge with the fact that only
     # processes outside the sample's tree stand behind them, each with that
@@ -1061,6 +1077,22 @@ class TechniqueReview(_SpecConformantModel):
     checked_decisions: list[CheckedDecision] = Field(
         default_factory=list, exclude_if=lambda value: not value
     )
+    # Whether the question asked for the row that shows each technique: a keep
+    # is then published on such a row alone, and a technique the answer leaves
+    # out is not published. A review written before the question asked for one
+    # says nothing here, dumps as it did, and its keeps stay published.
+    rows_asked: bool = Field(default=False, exclude_if=lambda value: not value)
+    # The techniques whose decision could not be read out of an answer that was
+    # cut at the output limit or whose JSON is broken: each stands as one of a
+    # question that had no answer, never as one the judge left out.
+    unread: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
+    # The techniques the answer keeps or maps and a later part of it, not read
+    # for certain, drops or declines: each stands, and its row says so.
+    contradicted: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
+    # Of the techniques the question had no answer for, or none that could be
+    # read, the ones no entry cited for which holds a row that can show an act:
+    # those are not published, and the others are, marked as not confirmed.
+    without_a_row: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
 
     def decision_for(self, technique_id: str) -> TechniqueDecision | CheckedDecision | None:
         """What the answer said of ``technique_id``, or ``None`` when it said nothing."""

@@ -22,6 +22,13 @@ sections can name nothing at all.
 The verdict is one of `Malware`, `Suspicious` or `Benign`. `verdict_reading`
 says how it was read: `stated` when the judge wrote it, and `unrecognised`,
 `unstated` or `fallback` when the judge's answer could not be read as written.
+When no judge gave a verdict at all (it did not answer, or stated none and its
+bundle decides none), `Suspicious` is published in its place, and
+`verdict_not_given` holds why: in the API's answer and report list, in the
+report JSON and in `run_summary`. The field is absent or `null` otherwise. The report's
+verdict line, its methodology and its run appendix, the command line, the console's
+header, the description of a drafted YARA rule and of the exported STIX report, and a
+MISP tag (`malspark:verdict-given="no"`) say it beside the word.
 Severity, category and family are the judge's; the builder computes no
 replacement for them.
 
@@ -334,8 +341,12 @@ selection is a whole value a log records, never a cut one and never a sandbox
 signature's name or description, which the rule's description names instead. A
 host value the analysis states that the table publishes is selected in the log
 that records its kind, one Sigma draft per log source: a file (past its known
-folders) and a folder (a whole path component) in `file_event`, an alternate
-data stream in `create_stream_hash`, a scheduled task in Security event 4698, a
+folders) and a folder (a whole path component) in `file_event`, which selects
+the creation of a file and so leaves out a file the sandbox recorded the sample
+to have changed, renamed or only opened and never to have created, and one whose
+ending many recorded files carry behind a complete name (the rule's description
+counts them, with why), an alternate data stream in `create_stream_hash`, a scheduled task in
+Security event 4698, a
 named pipe in `pipe_created`, a registry key or value in `registry_event`. A
 mutex, which no Windows log records, gets none. A service gets none either: a
 service the analysis states is never published.

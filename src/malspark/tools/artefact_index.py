@@ -1404,19 +1404,6 @@ def rule_cells(row: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     return [cell for cell in held or [] if isinstance(cell, Mapping)]
 
 
-def rule_count_words(row: Mapping[str, Any]) -> tuple[str, str]:
-    """How a count of ``row``'s rule cells is worded, one and many.
-
-    Named by the shipped matcher only where the row holds its rules under
-    that matcher's name (every rule came from it); else a neutral word, so a
-    count never names a matcher that did not run.
-    """
-    shipped = rules_field(shipped=True)
-    if shipped != RULES_FIELD_NEUTRAL and shipped in row:
-        return f"{shipped} rule", f"{shipped} rules"
-    return "rule", "rules"
-
-
 # A function start list from an answer that lists starts: ``(the source's
 # name, the entry's id, the starts as offsets from the image base)``.
 StartSource = tuple[str, str, Sequence[Any]]
@@ -2019,7 +2006,8 @@ def function_index(
 
 def rows_of(data: Mapping[str, Any]) -> Sequence[Mapping[str, Any]]:
     """The rows of an index answer, the readable ones only."""
-    return [row for row in data.get("rows") or [] if isinstance(row, Mapping)]
+    rows = data.get("rows")
+    return [row for row in rows if isinstance(row, Mapping)] if isinstance(rows, list) else []
 
 
 # -- the table, as the pack and the analysis server write it ----------------------
@@ -2049,9 +2037,8 @@ def sample_text(value: Any) -> str:
 # What the index says it does not cover: the sources it did not join, how many
 # functions the decoder stopped in, the places no function holds, the cut of the
 # import table, and per function the calls that name nothing. Read by the head
-# of its table (:func:`head_text`) and the function facts
-# (``pipeline.function_claims.function_facts``), and, as the one definition, by
-# the reading of an entry's state (``schemas.entry_reading``).
+# of its table (:func:`head_text`) and, as the one definition, by the
+# reading of an entry's state (``schemas.entry_reading``).
 NOT_JOINED = "absent"
 UNDECODED_FUNCTIONS = "undecoded_functions"
 # How many of those stopped at bytes the file's section table names more than
@@ -2269,7 +2256,7 @@ def relation_parts(row: Mapping[str, Any]) -> list[str]:
 # the key it says it under is the kind of answer it lacks.
 RULES_NOT_JOINED = (
     "no: this tool runs no rule matcher, which takes minutes; the triage pack's function_index "
-    "entry joins the rule matches the pack recorded"
+    "entry joins the rule matches the pack recorded, where the run state says its output was kept"
 )
 RULES_KIND = "capability_rules"
 

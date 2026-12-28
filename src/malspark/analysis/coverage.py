@@ -174,8 +174,9 @@ GUARD_NOTE = "counted apart from the calls, as the evidence counts are"
 # ---------------------------------------------------------------------------
 
 # A negation that negates the word after it on its own: "not packed", "no
-# mutex", "never beaconed", "did not beacon" ("n't" endings too).
-_STRONG_NEGATIONS = frozenset({"no", "not", "never", "none", "nothing", "cannot"})
+# mutex", "never beaconed", "did not beacon" ("n't" endings too), "neither a
+# service nor a task".
+_STRONG_NEGATIONS = frozenset({"no", "not", "never", "none", "nothing", "cannot", "neither", "nor"})
 # A negation that says something was not found only beside a word of finding:
 # "without any trace of", "zero matches".
 _WEAK_NEGATIONS = frozenset({"without", "zero"})
@@ -228,6 +229,35 @@ _CLAUSE_SPLIT_RE = re.compile(
     re.IGNORECASE,
 )
 _QUOTES = "'\"‘’“”`"
+# Where a new part of a clause begins, the word that opens it left with it.
+_PART_RE = re.compile(
+    r"(?=[,(]|\b(?:and|or|which|with|without|that|whether|so|because|when|if|where)\b)",
+    re.IGNORECASE,
+)
+# The fewest words a part states something in, where it does not name the sample.
+_STATING_WORDS = 3
+# The words that open what the words before them say, doubt or deny.
+_REPORTED_BY = frozenset({"that", "whether", "if"})
+# "that" as the subject of its own part ("a payload that is not signed"), which describes the
+# noun before it; before a noun it opens what a source says ("the table shows that no ...").
+_DESCRIBES_RE = re.compile(
+    r"that\s+(?:is|are|was|were|has|have|had|do|does|did|can|could|will|would|must|cannot|never"
+    r"|\w+n['’]t)\b",
+    re.IGNORECASE,
+)
+# A part after a denial that states something of its own: its first word is its subject, the
+# sample.
+_OWN_STATEMENT_RE = re.compile(
+    r"(?:[,(]|and\b|so\b|because\b)?\s*(?:(?:then|instead|also|rather|the|this)\s+)*+"
+    r"(?:program|" + "|".join(sorted(_SELF_WORDS)) + r")\s",
+    re.IGNORECASE,
+)
+# A word that stands for what an earlier part names: "it installs one named X".
+_REFERS_BACK_RE = re.compile(
+    r"\b(?:ones?|them)\b(?=\s*(?:$|[,(]|\w+ed\b"
+    r"|(?:as|at|by|for|from|in|itself|on|to|under|with)\b))",
+    re.IGNORECASE,
+)
 
 
 def _tokens(text: str) -> list[str]:
@@ -314,8 +344,9 @@ def negative_clauses(text: str) -> list[str]:
     "however", "although", "though", "while", "whereas", "yet"; "not yet" stays
     whole). A clause reads as negative when it holds a negation that stands
     over the word after it ("no", "not", "never", "none", "nothing",
-    "cannot", a word ending in "n't": "not packed", "no network activity",
-    "did not beacon"), a weak negation ("without", "zero") beside a word of
+    "cannot", "neither", "nor", a word ending in "n't": "not packed", "no
+    network activity", "did not beacon", "neither a service nor a task was
+    found"), a weak negation ("without", "zero") beside a word of
     finding, or a word of absence ("absent", "lacks", "missing"). A negation
     followed by a word that makes it assert ("no doubt", "not only", "no
     longer", "does not require") negates nothing, and a clause that claims
@@ -323,6 +354,71 @@ def negative_clauses(text: str) -> list[str]:
     A mixed claim counts for its negative clauses alone. One pass.
     """
     return [clause for clause, negative in _clauses(text) if negative]
+
+
+def asserted_clauses(text: str) -> list[str]:
+    """What ``text`` asserts: its clauses that do not read as negative (:func:`negative_clauses`),
+    and of one that does the parts that state something beside its negation."""
+    asserted: list[str] = []
+    for clause, negative in _clauses(text):
+        asserted.extend(_stated_beside_a_negation(clause) if negative else [clause])
+    return asserted
+
+
+def _stated_beside_a_negation(clause: str) -> list[str]:
+    """The statements of a negative ``clause`` that its negation does not reach, in order.
+
+    "It installs a service, and no run key is written" states the service, and so does "it
+    drops a payload that is not signed" the payload. A list of names before the negation
+    ("services and tasks were not changed") is what it denies, so one part has to hold a
+    statement's words or name the sample. After a negation only a part with the sample as its
+    own subject states anything ("no run key is written, and it installs a service"), not one
+    that goes on with what is denied or doubted ("no evidence that it installs a service").
+    A statement that refers back ("if no service exists, it installs one") is given with the
+    part it refers to. A clause no part of which is negative by itself states nothing.
+    """
+    stated: list[str] = []
+    said: list[str] = []
+    states = found = reported = False
+    denied = ""
+
+    def _end() -> None:
+        if states:
+            stated.append("".join(said))
+
+    for part in _PART_RE.split(clause):
+        words = _tokens(part)
+        opener = words[0] if words else ""
+        if _clause_is_negative(part):
+            if opener in ("that", "whether") and not _DESCRIBES_RE.match(part) and said:
+                # The words that report it ("the table shows") state nothing themselves.
+                said.pop()
+                states = any(map(_states, said))
+            _end()
+            said, states, found, denied = [], False, True, part
+            reported = opener == "whether"
+            continue
+        if found and not said:
+            if opener in _REPORTED_BY:
+                reported = True
+            if (reported and not part.lower().startswith("and")) or not _OWN_STATEMENT_RE.match(
+                part
+            ):
+                continue
+            if _REFERS_BACK_RE.search(part):
+                said.append(denied)
+            reported = False
+        said.append(part)
+        states = states or _states(part)
+    if found:
+        _end()
+    return stated
+
+
+def _states(part: str) -> bool:
+    """Whether a part of a clause holds a statement's words or names the sample."""
+    words = _tokens(part)
+    return len(words) >= _STATING_WORDS or not _SELF_WORDS.isdisjoint(words)
 
 
 def states_a_negative(text: str) -> bool:

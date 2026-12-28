@@ -328,6 +328,49 @@ def unstated_verdict_reason(bundle: Any) -> str:
     )
 
 
+# Why nobody gave a verdict, for a judge whose call a spend ceiling refused.
+VERDICT_REFUSED_BY_CEILING = "a spend ceiling refused the judge's call"
+
+
+def judge_did_not_answer(failure: str) -> str:
+    """Why nobody gave a verdict, for a judge whose turn raised: the failure's class alone."""
+    return f"the judge did not answer ({failure})"
+
+
+def verdict_not_given(bundle: Any, *, refused: bool = False) -> str:
+    """Why no judge gave the verdict this run publishes, or ``""`` where one did.
+
+    The inconclusive word is then the platform's, published because a reader
+    of the exports expects one of three. Two bundles hold no verdict at all:
+    the one the platform built with no answer to read (a timeout, or a call a
+    spend ceiling ``refused``), and one that states none and whose objects
+    decide none. A word that could not be read, or a verdict read out of the
+    judge's text or its objects, is the judge's in some measure, and
+    :func:`verdict_reading` says in which.
+    """
+    from malspark.agents.judge_agent import VERDICT_TIMEOUT_REASON
+
+    fallback = getattr(bundle, "x_malspark_fallback_verdict", None)
+    if fallback is not None:
+        if getattr(fallback, "source", "") != "pipeline":
+            return ""
+        return VERDICT_REFUSED_BY_CEILING if refused else VERDICT_TIMEOUT_REASON
+    if verdict_reading(bundle) == VERDICT_READ_UNSTATED and not _decided_by_the_objects(bundle):
+        return f"{UNSTATED_VERDICT_OPENING} and the objects of its bundle decide none"
+    return ""
+
+
+def verdict_as_published(verdict: str, not_given: str | None) -> str:
+    """The verdict's word on one line, saying beside it that nobody gave it where nobody did.
+
+    ``not_given`` is why (:func:`verdict_not_given`); a verdict given is its word alone.
+    """
+    if not not_given:
+        return verdict
+    why = " ".join(not_given.split())
+    return f"{verdict} (no verdict was given: {why}; the word is published in its place)"
+
+
 def _decided_by_the_objects(bundle: Any) -> str:
     """The verdict a bundle's object set decides where the judge stated none, or ``""``."""
     kinds = {getattr(obj, "type", "") for obj in getattr(bundle, "objects", None) or []}
@@ -458,19 +501,144 @@ def _holds_its_text(entry: Any, kind: str) -> bool:
     return any(isinstance(answer.get(part), list | dict) and answer[part] for part in parts)
 
 
+# The words of an argument that says which part or form of a whole list is asked for,
+# and those that name the program or file the list is of.
+_NARROWING_WORDS = frozenset(
+    "count cursor end filter format length limit max min offset order page size sort start".split()
+)
+_WHOLE_WORDS = frozenset({"program", "binary", "file", "sample"})
+_NAMING_WORDS = frozenset({"name", "id", "path"})
+# A dump of bytes: eight pairs or groups of four hex digits in a row, or one run longer
+# than any digest.
+_BYTES_RE = re.compile(r"\b(?:(?:[0-9A-Fa-f]{2} ){8}|(?:[0-9A-Fa-f]{4} ){8}|[0-9A-Fa-f]{130})")
+# Running text: four words in a row.
+_RUNNING_TEXT_RE = re.compile(r"\b(?:[^\W\d_]+[ ,;]+){3}[^\W\d_]")
+
+
+def _asks_about_a_part(name: str) -> bool:
+    """Whether an argument's name asks about one thing in the program, not for a list of all."""
+    from malspark.core.program_reading import name_words
+
+    words = set(name_words(name))
+    if words <= _NARROWING_WORDS:
+        return False
+    return not (words & _WHOLE_WORDS and words <= _WHOLE_WORDS | _NAMING_WORDS)
+
+
+def _json_answer(entry: Any) -> Any:
+    """An entry's answer read as JSON; ``None`` for one that is not."""
+    from malspark.schemas.evidence import parse_structured
+
+    answer = getattr(entry, "structured", None)
+    return parse_structured(str(getattr(entry, "output", "") or "")) if answer is None else answer
+
+
+def _texts(entry: Any) -> list[str] | None:
+    """The texts an entry's answer holds, a JSON one's values; ``None`` if the budget took it."""
+    output = str(getattr(entry, "output", "") or "")
+    answer = _json_answer(entry)
+    if answer is None:
+        return None if getattr(entry, "truncated", False) and not output.strip() else [output]
+    out: list[str] = []
+    pending: list[Any] = [answer]
+    while pending:
+        held = pending.pop()
+        if isinstance(held, str):
+            out.append(held)
+        elif isinstance(held, dict):
+            pending.extend(held.values())
+        elif isinstance(held, list):
+            pending.extend(held)
+    return out
+
+
+def _lists_texts(answer: Any) -> bool:
+    """Whether a JSON answer holds a list of two texts or more: the lines of a plain one."""
+    pending: list[Any] = [answer]
+    while pending:
+        held = pending.pop()
+        if isinstance(held, dict):
+            pending.extend(held.values())
+        elif isinstance(held, list):
+            if sum(isinstance(each, str) for each in held) > 1:
+                return True
+            pending.extend(held)
+    return False
+
+
+def _facts_by_name(entry: Any) -> Any:
+    """What the name of a tool that states no kind gives, with the arguments its call gave.
+
+    Read as a program server's listing is (``core.program_reading.program_facts``),
+    for the one question whether an answer read the sample: for every other the
+    tool declares nothing. ``None`` where the names cannot be read.
+    """
+    from malspark.core.declared_reading import declared_name
+    from malspark.core.program_reading import program_facts
+
+    given: dict[str, Any] = {str(name): {} for name in getattr(entry, "args", None) or {}}
+    try:
+        return program_facts({"name": declared_name(entry), "inputSchema": {"properties": given}})
+    except ValueError:
+        return None
+
+
+def _answered_beyond_its_name(entry: Any, kind: str, roles: Mapping[str, str]) -> bool:
+    """Whether a call answered with more than the ``kind`` its tool's name gave says.
+
+    Code or bytes in the answer are more, and so is an answer the byte budget
+    took, which can no longer be asked. An act's answer is one statement: one of
+    several lines, or a JSON list of texts, is more, and so is a call that names an
+    address to read or one that opens and names nothing to open. A list of how the
+    program is laid out, or of what its server holds, is asked for whole: a call that
+    asks about one thing in it may be answered with that thing's code, and a JSON
+    answer with running text in it holds more than names. (A plain list of names has
+    words in a row too.) ``roles`` are the roles of the tool's arguments.
+    """
+    from malspark.core.builtin_declarations import ACT_KINDS, OPENING_KINDS
+    from malspark.core.undeclared_tools import holds_code
+
+    texts = _texts(entry)
+    if texts is None or any(holds_code(text) or _BYTES_RE.search(text) for text in texts):
+        return True
+    args = getattr(entry, "args", None) or {}
+    given = {str(n) for n, v in args.items() if v not in (None, "") and not isinstance(v, bool)}
+    answer = _json_answer(entry)
+    if kind in ACT_KINDS:
+        lines = (sum(1 for line in text.splitlines() if line.strip()) for text in texts)
+        if _lists_texts(answer) or any(count > 1 for count in lines):
+            return True
+        if kind in OPENING_KINDS and not {"path", "program"} & set(roles):
+            return True
+        return kind != "program_edit" and roles.get("address") in given
+    if answer is not None and any(_RUNNING_TEXT_RE.search(text) for text in texts):
+        return True
+    return any(
+        _asks_about_a_part(name) for name in given - {roles.get("path"), roles.get("program")}
+    )
+
+
 def _reads_the_sample(entry: Any) -> bool:
     """Whether the tool behind an entry reads the sample's code, its text or its behaviour.
 
-    By its declared kind (``builtin_declarations.UNREAD_KINDS`` holds those
-    that do not), never by its name; a tool that declares no kind does, and so
-    does one that says it answers the sample's strings, or an answer that holds
-    its text (:func:`_holds_its_text`). What the platform serves in process for
+    By its declared kind (``builtin_declarations.UNREAD_KINDS``, ``ACT_KINDS``
+    and ``LAYOUT_KINDS`` hold those that do not); a tool that declares no kind
+    does, unless its name says it is an act or lists a layout
+    (:func:`_facts_by_name`), and so does one that says it answers the sample's
+    strings, or an answer that holds its text (:func:`_holds_its_text`). A kind
+    a name gave says so little of a tool that the call and its answer are read
+    too (:func:`_answered_beyond_its_name`). What the platform serves in process for
     the run's own record, and a question put to the team, whose own calls are
     entries of their own, do not (``analysis.tool_effects.is_platform_internal``).
     """
     from malspark.analysis.tool_effects import is_platform_internal
-    from malspark.core.builtin_declarations import UNREAD_KINDS
-    from malspark.core.declared_reading import facts_of, kind_of
+    from malspark.core.builtin_declarations import ACT_KINDS, LAYOUT_KINDS, UNREAD_KINDS
+    from malspark.core.declared_reading import (
+        facts_of,
+        kind_free_facts,
+        kind_is_declared,
+        kind_of,
+    )
     from malspark.reporting.tool_kinds import stored_platform_kind
 
     if is_platform_internal(entry):
@@ -478,7 +646,17 @@ def _reads_the_sample(entry: Any) -> bool:
     facts = facts_of(entry)
     if facts is not None and facts.holds_strings:
         return True
-    kind = kind_of(entry) or stored_platform_kind(entry)
+    own = kind_of(entry)
+    kind = own or stored_platform_kind(entry)
+    stated = kind_is_declared(entry) if own else bool(kind)
+    roles = kind_free_facts(entry).arguments
+    if not kind:
+        named = _facts_by_name(entry)
+        if named is None or named.holds_strings:
+            return True
+        kind, roles = named.kind, named.arguments
+    if kind in ACT_KINDS or kind in LAYOUT_KINDS:
+        return not stated and _answered_beyond_its_name(entry, kind, roles)
     return kind not in UNREAD_KINDS or _holds_its_text(entry, kind)
 
 

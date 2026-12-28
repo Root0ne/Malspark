@@ -168,7 +168,11 @@ is assembled from what the run gathered rather than recomputed beside it:
   the technique), one
   sentence (`analysis.corroboration.support_sentence`) that the judge's
   evidence summary, the report models' published-techniques lines and the
-  export carry alike; a row short of two independent sources adds "they cite
+  export carry alike. Where an entry placed nowhere has a row of the sample's
+  own process tree whose command line holds what a statement says (a search of
+  several processes, an item of a further detonation), the report models' line
+  adds "observed in ev_…, not counted as a separate source" (`shown_in`,
+  `validation.shown_not_counted`); the count and the label stay; a row short of two independent sources adds "they cite
   1 independent source, each counted once". The export keeps `uses` and marks
   this run's `uses` edge to the technique, a judge-made one included, with
   `x_malspark_support` (`capability` or `unobserved`) and
@@ -378,12 +382,46 @@ is assembled from what the run gathered rather than recomputed beside it:
   not, asked once either way with the check's finding under it
   (`undescribed_technique_finding`) — (`capability_matrix.judge_questions`),
   each with the claim or finding text and its evidence ids: keep or drop, with
-  a reason. The check is asked as the analysts' check asks it
+  a reason, and for a keep the one entry and the row of it that show the act
+  (`evidence_id`, `row`). **A keep and a map stand on that row**
+  (`extractors.act_rows`): the entry is one of the run's ledger, its call
+  answered and it is no lookup of the catalogue; the row is found in its answer,
+  as the ledger keeps it or as the judge was shown it, white space, escapes,
+  quotation marks, doubled backslashes, line numbers and cut marks aside, a
+  record's fields in any order and a shortened row by its pieces, all of them in
+  one record; and it is of a kind that can show an act, read from what the
+  entry declares or, for a tool nobody declared, from what its answer holds: a
+  line of code, of a macro or of a script, a record of the run, or what a
+  signature was seen on (a description, a value, a command beside it, with or
+  without a process) or the value a rule matched in a field of an event, the
+  image of a process among them. Refused is only what is seen to show no act by itself: a
+  rule match, a signature's name or count, a string, stored bytes, a
+  cross-reference, a decoded text, an import, and what a catalogue or a
+  reputation service says. A row whose kind or place the check cannot settle
+  stands, and its note says so: a row not found as quoted in code or in a record
+  of the run, one not in what is left of an entry that is stored shortened, one
+  of a tool whose answer the check does not know (a name, a rule or a title there
+  opens no event), and one of a kind that tells of the file, such as its header
+  or its list of functions, whose note reads "which is neither a line of code nor
+  a record of the run". The report prints the entry's id,
+  never the judge's copy as the entry's text. One whose row does not stand is not
+  published and reads "the judge kept it and named no row that shows the act",
+  with why; the judge's decision, entry, row and reason stay on the review beside
+  the check's code (`technique.no_row_shows_it`) and finding. The check reads the
+  kind of a row; whether the act in it is the one the technique names is the
+  judge's to say. **The question offers what was read and not cited**
+  (`TechniqueQuestion.offered`): at most six code entries of the claiming analyst
+  on a routine the claim, a cited entry's own call, a cited cross-reference or a
+  cited rule match names, or whose code refers to one; for a technique nobody
+  claims, any analyst's. Each is listed by id under its technique, and the text of
+  one that lists the routine itself is shown where the window has room left after
+  the cited entries. The check is asked as the analysts' check asks it
   (`claim_asked_whether_it_describes`: not of a claim that reads as absence, or
   whose id the catalogue does not know or the sample cannot host), and its
   finding is stated as the term match it is: no claim naming the technique uses
   the catalogue's terms for it. The review keeps each finding it asked with
-  (`undescribed`), and the row prints it beside the judge's answer and reason.
+  (`undescribed`); the row of a technique the judge dropped says what it was
+  asked after, beside the judge's reason, and a published row does not name it.
   Each asked technique that has a reasoning card shows the card's lines under
   its claims, as reference, with one line above the techniques saying what a
   card is; the techniques asked are the same with or without cards. The cards
@@ -429,8 +467,8 @@ is assembled from what the run gathered rather than recomputed beside it:
   entry that ties the act to the sample. Such a technique is published only on the judge's
   keep, from its bundle too: dropped, it reads as any dropped one, and where the
   question was put and nothing was answered for it, a failed question included,
-  it reads "not answered: the judge was asked about it and gave no answer", with
-  the fact. A question never put (nothing that places a process, a verdict that timed out,
+  it reads "not answered: the judge was asked about it and gave no answer" (or
+  "and its answer could not be read for it"), with the fact. A question never put (nothing that places a process, a verdict that timed out,
   a spend ceiling, `record_only`) withholds nothing. The review keeps the fact
   (`foreign`). A row of an asserting tool that states only processes outside the
   tree raised it (`sample_process_tree: false`) asserts no technique of the
@@ -480,8 +518,8 @@ is assembled from what the run gathered rather than recomputed beside it:
   reports and the evidence, so the claimed, finding and undescribed ones keep
   their place. Each one left out is recorded in `not_asked` with why, and the
   question says how many were left out. A checked technique is answered
-  `map`, with the ledger entries it rests on (`evidence_ids`), or `decline`,
-  with a reason; a keep or a drop on it, or a map on any other technique,
+  `map`, with the ledger entries it rests on (`evidence_ids`) and the row of one
+  of them that shows the act, or `decline`, with a reason; a keep or a drop on it, or a map on any other technique,
   decides nothing, and one left unanswered is not published. In a free-text
   answer the decision is the word after the id's separator, else the first map
   or decline on the line, and a map's entries are the ids written outside its
@@ -494,12 +532,13 @@ is assembled from what the run gathered rather than recomputed beside it:
   (`attck.map_rests_on_its_lookup`; an entry whose answer's declared field
   names the id, or any other entry, counts), then the catalogue, absence,
   scope and describe checks of `validate_isr`, all declined as not checked
-  when the catalogue cannot be read; and a
+  when the catalogue cannot be read; then the row it names, as a keep's; and a
   mapped parent technique one of whose sub-techniques the report publishes is
   declined (`attck.parent_of_a_published_sub_technique`), since a
   sub-technique says its parent. A map that fails is recorded as `decline`
   with the check's code and finding (`declined_by_check`, `check_finding`),
-  the judge's entries and reason kept beside them, and is never published; one
+  the judge's entries and reason kept beside them, and is never published (one
+  that failed on its row stands in the matrix, unpublished, with why); one
   that stands is published as a technique the judge states — its row and
   mapping list the mapped entries as sources and carry the judge-only note —
   and so reaches the STIX attack-patterns, its mapped entries written on the
@@ -521,12 +560,31 @@ is assembled from what the run gathered rather than recomputed beside it:
   cell (200 characters in the table, 300 in the list), a reason that is all
   working prints its last sentence, a first sentence longer than the cell is
   cut at a word, and the cut mark stands where anything is left out; every
-  network value in it is defanged. With no answer — the
-  question timed out or failed, the verdict itself timed out, or no line of
-  the answer is in the form asked — nothing is withheld but a technique only
-  another process did, above: each other technique is what
-  it would have been without the question, and a published one is marked "not
-  confirmed by the judge". An enterprise-only technique on an APK run with
+  network value in it is defanged. A technique an answer leaves out while it
+  decides others is not published and reads "not answered". An answer whose JSON
+  is broken is read object by object, a row that does not parse by its fields;
+  a technique whose decision cannot be read out of an answer that is broken, or
+  that the output limit cut, is recorded as `unread` and treated as one of a
+  question with no answer, its row saying that the judge's answer could not be
+  read for it. In such an answer the text a row copies may read as a row of its
+  own, so a technique is dropped or declined only by a row that is whole, with
+  all before it whole too, or by the words that open the first row that is not;
+  one decided in two ways is `unread`, except that what whole rows keep, nothing
+  behind them undoes; and a keep or a map read in part whose row does not stand
+  is `unread`, never refused. A later JSON value or row takes the place of what
+  the answer said before it only where it decides every technique that did;
+  otherwise it may be the rest of the answer or a text the answer quotes, so it
+  adds what it says as not certain, and the answer counts as not read whole. A
+  keep or a map that such a later part drops or declines stands (`contradicted`),
+  and its row says "a later part of the judge's answer, not read for certain,
+  says otherwise". With no answer at all — the question timed out or failed, the verdict itself timed out, or no
+  line of the answer is in the form asked — a technique only another process did
+  is withheld where the question was put, above, and a claimed one the bundle
+  does not carry is withheld where no entry cited for it holds a row that can
+  show an act; each other technique is what it would have been without the
+  question, and a published one is marked "not confirmed by the judge". A review
+  stored before the question asked for a row says so by carrying no
+  `rows_asked`: its keeps stay published. An enterprise-only technique on an APK run with
   both mismatches unresolved is in the matrix, with the reason, and on none of
   the three surfaces. The check's own carve-outs decide what survives, and
   `PRE` is the one that matters most because the answer is read to publish

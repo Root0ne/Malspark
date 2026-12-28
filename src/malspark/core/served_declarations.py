@@ -881,11 +881,11 @@ def laid_under(
     under the effects of each tool its server listed, last
     (``derived_declarations.with_server_effects``): a tool nothing has listed
     has not said whether it does otherwise, so the statement says nothing of it.
-    Which fields of each tool's effects only the platform's reading gave is kept apart
+    Which of a tool's kind and effects only the platform's reading gave is kept apart
     (``Declared.read_fields``), never in the tools in force.
     """
     from malspark.core.declared_reading import shipped_tools_of
-    from malspark.core.derived_declarations import with_server_effects
+    from malspark.core.derived_declarations import named_to_open, with_server_effects
 
     if not held and not read and not program:
         return declared
@@ -936,13 +936,16 @@ def laid_under(
         tools=tools,
         served_fields=said,
         served_claims=claims,
-        read_fields=_read_fields(tools, unread, removed),
+        read_fields=_read_fields(tools, unread, removed, named_to_open(declared.sample_open)),
     )
 
 
-# The fields of a tool's effects the tool-effects part says in the voice of where they
-# came from (``analysis.tool_effects``), dotted as :data:`Declared.served_fields` are.
+# A tool's kind, which says more of the tool where a declaration states it than where
+# its name gave it (``declared_reading.kind_is_declared``), and the fields of its effects
+# the tool-effects part says in the voice of where they came from
+# (``analysis.tool_effects``), dotted as :data:`Declared.served_fields` are.
 READ_FIELDS: tuple[str, ...] = (
+    "kind",
     "discloses_sample",
     "effects.executes",
     "effects.network",
@@ -966,23 +969,30 @@ def _set_value(facts: ToolFacts | None, dotted: str) -> tuple[bool, Any]:
 
 
 def _read_fields(
-    tools: Mapping[str, ToolFacts], unread: Mapping[str, ToolFacts], removed: Iterable[str]
+    tools: Mapping[str, ToolFacts],
+    unread: Mapping[str, ToolFacts],
+    removed: Iterable[str],
+    opening: Iterable[str] = (),
 ) -> dict[str, tuple[str, ...]]:
     """Per tool, the :data:`READ_FIELDS` the platform's reading set, not a declaration.
 
     Each field ``tools`` set that the same tools without the reading (``unread``: the
     block's own, its server's declaration and the block's statement of its tools as a
     whole) leave unset or set otherwise. Every field of a tool the block removed is the
-    platform's cautious reading. Read by no decision: only stored with each entry.
+    platform's cautious reading. The kind of a tool in ``opening``, those the block's
+    ``sample_open`` names, is the block's statement. Stored with each entry; no decision
+    is made of it before the call.
     """
     gone = set(removed)
+    stated = set(opening)
     out: dict[str, tuple[str, ...]] = {}
     for name, facts in tools.items():
         before = None if name in gone else unread.get(name)
         read = tuple(
             dotted
             for dotted in READ_FIELDS
-            if _set_value(facts, dotted)[0]
+            if not (dotted == "kind" and name in stated)
+            and _set_value(facts, dotted)[0]
             and _set_value(facts, dotted) != _set_value(before, dotted)
         )
         if read:

@@ -31,6 +31,7 @@ from malspark.agents.evidence_recorder import (
     holds_a_settled_answer,
     record_tools,
     seeded_repeat_guard,
+    usual_wait,
 )
 from malspark.agents.mcp_client import (
     TRUNCATION_MARKER,
@@ -563,6 +564,52 @@ class TestAnAnswerCutToItsRoom:
         assert {entry.truncated for entry in recorder.entries[:3]} == {tokens < 1_000_000}
         assert "the same answer 3 times in a row" in answers[2]
         assert "For something new" not in answers[2], "a pending answer is steered nowhere"
+
+    def test_a_pending_one_says_how_long_such_a_call_took_before_in_the_run(self) -> None:
+        calls: list[str] = []
+        counter = EvidenceCounter()
+        clock = _Clock()
+        waiting, done = '{"status": "running"}', '{"status": "completed"}'
+        with patch("malspark.agents.evidence_recorder.time.monotonic", clock):
+            for minutes in (3, 5, 9):
+                first, _recorder, _guard = _loop(
+                    _tool(
+                        "task", [waiting, waiting, waiting, done], calls, server="s", read_only=True
+                    ),
+                    counter=counter,
+                )
+                for _ in range(3):
+                    untold = first["task"].invoke({"item": str(minutes)})
+                    clock.now += minutes * 20
+                first["task"].invoke({"item": str(minutes)})
+                if minutes == 3:
+                    assert "Earlier in this run" not in untold, "nothing is known yet"
+            other, _recorder, _guard = _loop(
+                _tool("task", waiting, calls, server="s", read_only=True),
+                _tool("else", waiting, calls, server="s", read_only=True),
+                counter=counter,
+            )
+            told, unknown = [], []
+            for _ in range(4):
+                told.append(other["task"].invoke(ASK))
+                unknown.append(other["else"].invoke(ASK))
+                clock.now += 20
+
+        assert calls.count("task") == 16, "no call is refused"
+        assert "Earlier in this run" not in told[1]
+        assert told[2].endswith(
+            " Earlier in this run 3 calls of task that were pending had their finished answer "
+            "5 minutes after they were first made, the longest 9 minutes; this call was first "
+            "made 40 seconds ago."
+        )
+        assert not any("Earlier in this run" in answer for answer in unknown)
+
+    def test_one_finished_wait_is_said_as_one(self) -> None:
+        assert usual_wait("task", [], 5.0) == ""
+        assert usual_wait("task", [61.0], 1.0) == (
+            " Earlier in this run one call of task that was pending had its finished answer "
+            "61 seconds after it was first made; this call was first made 1 second ago."
+        )
 
     def test_one_whose_server_says_beside_its_text_that_it_runs_is_pending(self) -> None:
         calls: list[str] = []

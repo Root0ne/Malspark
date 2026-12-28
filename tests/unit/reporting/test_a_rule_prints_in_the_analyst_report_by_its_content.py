@@ -75,6 +75,8 @@ ROOT = Path(__file__).resolve().parents[3]
 # none of them trimmed: that sentence of each analyst report is the only change.
 # Re-pinned when an observed request came to be listed with whose it is: the line above the
 # requests' table of the report that holds one is the only change.
+# Re-pinned when the marks of the flow's steps came to be counted from the steps and the debate
+# to be said only where the run records one: a sentence of the scope and one of the methodology.
 GOLDEN = ROOT / "tests" / "fixtures" / "golden" / "reporting" / "no_rules.json"
 HOST = "gate9.example.org"
 URL = f"https://{HOST}/live/"
@@ -747,6 +749,8 @@ class TestARunThatDraftedNoRuleReadsAsBefore:
     def test_byte_for_byte(self, name: str, layout: str) -> None:
         # Re-pinned when a value read out of the capture came to be refused under the
         # publish rule's subject (T-811): the user agent row of one report's full layout.
+        # Re-pinned when no heading of a Benign report came to name a malicious purpose: the
+        # headings of the benign report and the link to one of them.
         report = no_rule_reports()[name]
 
         assert (

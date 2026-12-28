@@ -195,7 +195,9 @@ class TestOneFieldOfARow:
     def test_the_other_processes_calls_are_read(self, view: Any, value: Any) -> None:
         made = {"api": "NtCreateMutant", "arguments": {"MutexName": "m"}}
         processes = [{"pid": 84, "calls": value}, {"pid": 85, "calls": [made]}]
-        answer = view({"behavior": {"processes": processes}})
+        # The commands run are held too: the calls alone state none, which would be said.
+        behavior = {"processes": processes, "summary": {"executed_commands": []}}
+        answer = view({"behavior": behavior})
         assert "absent" not in answer and "error" not in answer
         if view is sandbox_api_calls:
             assert [row["api"] for row in answer["apis"]] == ["NtCreateMutant"]

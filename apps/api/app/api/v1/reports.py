@@ -138,6 +138,9 @@ async def _detail(svc: ReportService, report: Any) -> ReportDetailResponse:
     reading = (report.run_summary or {}).get("verdict_reading")
     if isinstance(reading, str) and reading:
         detail = detail.model_copy(update={"verdict_reading": reading})
+    not_given = (report.run_summary or {}).get("verdict_not_given")
+    if isinstance(not_given, str) and not_given:
+        detail = detail.model_copy(update={"verdict_not_given": not_given})
     document = await svc.served_document(report)
     # The reads are finished; a connection is not held while the page is prepared.
     await end_read_transaction(svc.db)

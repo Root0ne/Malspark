@@ -151,6 +151,23 @@ def pid_of(value: Any) -> str:
     return ""
 
 
+def stated_id(row: Mapping[str, Any], keys: tuple[str, ...] = PROCESS_ID_KEYS) -> Any:
+    """What ``row`` states under the first of ``keys`` that holds a process id, as it writes it.
+
+    ``keys`` are :data:`PROCESS_ID_KEYS` for a process's own id and
+    :data:`PROCESS_PARENT_KEYS` for its parent's. Where none holds an id, what
+    the last of them the row has holds (``0``, the form's "not stated"), and
+    ``None`` where the row has none of them.
+    """
+    value = None
+    for key in keys:
+        if key in row:
+            value = row[key]
+            if pid_of(value):
+                return value
+    return value
+
+
 def signature_pids(signature: Mapping[str, Any]) -> list[str]:
     """The processes one signature row's hit was seen in, as pid texts, in order, once each.
 
@@ -254,8 +271,13 @@ UNSETTLED_LAUNCHER_FILES_KEY = "launcher_unsettled_written_files"
 # a count of the calls read is then a floor.
 CALLS_NOT_COUNTED_KEY = "api_calls_not_all_counted"
 # The channels the mapping reader read in part, each to how many of its rows
-# were not read and how many there were: said in the channel's own view.
+# were not read, how many there were, and whether its path was cut there (then
+# there were more matches than that): said in the channel's own view.
 CHANNELS_READ_IN_PART_KEY = "channels_read_in_part"
+# The reader that built a detonation's report (``DetonationRecord.normalised_by``),
+# in the platform's own read of its network view: the report reads the rows
+# with it.
+ENTRY_READER_KEY = "normalised_by"
 # Every platform mark a document can carry at its top level: the one list. A
 # sandbox's own report holding a key under one of these words is not the
 # platform's mark, and a reader that does not set the mark itself never passes

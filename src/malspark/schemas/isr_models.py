@@ -277,11 +277,85 @@ def judge_dropped_reason(reason: str) -> str:
 # How the row of a technique opens that is published only on the judge's keep, where the
 # judge was asked about it and gave no answer.
 JUDGE_NOT_ANSWERED_MARKER = "not answered: the judge was asked about it and gave no answer"
+# The same where the judge answered and what it said of the technique could not be read.
+JUDGE_ANSWER_NOT_READ_MARKER = (
+    "not answered: the judge was asked about it and its answer could not be read for it"
+)
 
 
-def judge_not_answered_reason(fact: str) -> str:
-    """Why a technique that needs the judge's keep and got no answer is not published."""
-    return f"{JUDGE_NOT_ANSWERED_MARKER}, asked after {fact}"
+def judge_not_answered_reason(fact: str, *, unread: bool = False) -> str:
+    """Why a technique that needs the judge's keep and got no answer is not published.
+
+    ``fact`` is what the judge was asked after, where the question said one;
+    ``unread`` says that an answer came and could not be read for it.
+    """
+    marker = JUDGE_ANSWER_NOT_READ_MARKER if unread else JUDGE_NOT_ANSWERED_MARKER
+    return f"{marker}, asked after {fact}" if fact else marker
+
+
+# How the row of a technique opens that the judge kept or mapped on no row of an entry that
+# can show the act (``extractors.act_rows``), the check's finding following in brackets.
+JUDGE_KEPT_WITHOUT_A_ROW_MARKER = "the judge kept it and named no row that shows the act"
+JUDGE_MAPPED_WITHOUT_A_ROW_MARKER = "the judge mapped it and named no row that shows the act"
+
+# Why a technique is not published when the question to the judge had no answer at all and
+# nothing cited for it could have shown the judge the act.
+NO_ANSWER_AND_NO_ROW_REASON = (
+    "not confirmed: the question to the judge had no answer, and no entry cited for it "
+    "holds a row that can show the act"
+)
+# The same of a technique for which the judge's answer could not be read: it was cut at the
+# output limit, or its JSON was broken there.
+UNREAD_ANSWER_AND_NO_ROW_REASON = (
+    "not confirmed: the judge's answer could not be read for it, and no entry cited for it "
+    "holds a row that can show the act"
+)
+# What the row of such a technique says that is published, before the unconfirmed marker.
+JUDGE_ANSWER_UNREAD_NOTE = "the judge's answer could not be read for it"
+# What the row of a technique says that the judge kept or mapped and a later part of the
+# same answer, broken or quoted, drops or declines.
+JUDGE_CONTRADICTED_NOTE = "a later part of the judge's answer, not read for certain, says otherwise"
+
+
+def judge_without_a_row_reason(decision: str, finding: str) -> str:
+    """Why a technique the judge kept or mapped without a row that stands is not published."""
+    marker = (
+        JUDGE_MAPPED_WITHOUT_A_ROW_MARKER if decision == "map" else JUDGE_KEPT_WITHOUT_A_ROW_MARKER
+    )
+    said = str(finding or "").strip()
+    return f"{marker} ({said})" if said else marker
+
+
+def is_judge_without_a_row(not_published: str) -> bool:
+    """Whether a matrix row's ``not_published`` says no row that shows the act was named:
+    :func:`judge_without_a_row_reason`'s, or one of the two of an answer that is missing or
+    could not be read."""
+    return (
+        str(not_published or "")
+        .strip()
+        .startswith(
+            (
+                JUDGE_KEPT_WITHOUT_A_ROW_MARKER,
+                JUDGE_MAPPED_WITHOUT_A_ROW_MARKER,
+                NO_ANSWER_AND_NO_ROW_REASON,
+                UNREAD_ANSWER_AND_NO_ROW_REASON,
+            )
+        )
+    )
+
+
+# How the note on a kept or mapped technique names the entry whose row the judge copied, and
+# what follows where the check could not settle all of that row.
+JUDGE_ROW_NOTE = "the judge names a row of "
+ROW_NOT_FOUND = "which was not found there as quoted"
+ROW_SHORTENED = "which was not found there: the entry is stored shortened"
+ROW_KIND_UNREAD = "whose kind could not be settled"
+ROW_OF_THE_FILE = "which is neither a line of code nor a record of the run"
+
+
+def judge_row_note(entry_id: str, finding: str = "") -> str:
+    """The note naming the entry a kept or mapped technique's row is of, never the row's text."""
+    return f"{JUDGE_ROW_NOTE}{entry_id}{f', {finding}' if finding else ''}"
 
 
 def is_judge_dropped(not_published: str) -> bool:
@@ -296,7 +370,11 @@ def is_judge_dropped(not_published: str) -> bool:
 
 def is_judge_not_answered(not_published: str) -> bool:
     """Whether a matrix row's ``not_published`` is :func:`judge_not_answered_reason`'s."""
-    return str(not_published or "").strip().startswith(JUDGE_NOT_ANSWERED_MARKER)
+    return (
+        str(not_published or "")
+        .strip()
+        .startswith((JUDGE_NOT_ANSWERED_MARKER, JUDGE_ANSWER_NOT_READ_MARKER))
+    )
 
 
 def judge_kept_note(reason: str) -> str:
@@ -505,6 +583,21 @@ class ClaimEvidence(BaseModel):
     def note_number(self, number: str | None) -> None:
         """Record the number this claim's heading wrote."""
         self._number = None if number is None else str(number)
+
+    # How many entry ids the job had issued when the answer that wrote this
+    # claim arrived: an id another agent's call takes afterwards is none the
+    # claim could cite. Recorded where the answer is read, never serialised;
+    # ``None`` for a claim read outside a job or built any other way.
+    _issued: int | None = PrivateAttr(default=None)
+
+    @property
+    def issued(self) -> int | None:
+        """How many entry ids were issued when this claim's answer arrived, or ``None``."""
+        return self._issued
+
+    def note_issued(self, issued: int | None) -> None:
+        """Record how many entry ids were issued when this claim's answer arrived."""
+        self._issued = issued
 
 
 class Artifact(BaseModel):

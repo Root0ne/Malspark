@@ -54,6 +54,7 @@ from malspark.pipeline.routing import (
     debate_route,
 )
 from malspark.pipeline.state import AgentArgument
+from malspark.pipeline.taken_back import TAKE_OUT_RULE
 from malspark.schemas.isr_models import AgentISR, ClaimEvidence
 from tests.linear_cost import assert_ratio
 
@@ -424,7 +425,7 @@ class TestTheNarrowedPrompt:
         assert LINE_STATIC_R2 not in feedback
         assert LINE_NOT_BLOCKING not in feedback
         assert feedback.startswith("The reports agree on the loader.")
-        assert feedback.endswith("Confidence: 0.60")
+        assert feedback.endswith(f"Confidence: 0.60\n\n{TAKE_OUT_RULE}")
 
     def test_a_peer_cited_in_a_clause_sharing_nothing_with_the_claim_is_shown_whole(self) -> None:
         update, agents = _revise(_mediator(revise=["static", "all_tools_static_r2", "dynamic"]))

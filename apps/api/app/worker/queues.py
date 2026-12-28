@@ -6,10 +6,12 @@ both need lives here rather than in either of them.
 
 from __future__ import annotations
 
-from urllib.parse import unquote, urlparse
+from typing import Any
+from urllib.parse import parse_qs, unquote, urlparse
 
 from arq.connections import RedisSettings
 from arq.constants import default_queue_name
+from redis.asyncio.connection import to_bool
 
 # The queue each worker reads. The analyses stay on arq's default queue — the
 # name every existing deployment's Redis already holds — and the enrichment
@@ -25,27 +27,59 @@ ENRICHMENT_QUEUE = f"{default_queue_name}:enrichment"
 ATTCK_QUEUE = f"{default_queue_name}:attck"
 
 
-def build_redis_settings(redis_url: str) -> RedisSettings:
-    """Build arq's RedisSettings from a redis:// URL, credentials included.
+# Fixed words: the parser's own quote the part it could not read, which is part
+# of the password where that holds an unencoded ``/`` or ``#``.
+REDIS_URL_UNREADABLE = (
+    "REDIS_URL cannot be read: percent-encode the user and the password, "
+    "and give the port and the database as numbers"
+)
 
-    ``redis://:${REDIS_PASSWORD}@redis:6379/0`` (the compose default once Redis
-    runs with --requirepass) carries a password. arq's own ``RedisSettings.
-    from_dsn`` parses that password correctly; the bug this function fixed
-    was in ``WorkerSettings``'s previous hand-rolled URL parsing, which
-    dropped it — every queue command the worker issued then came back NOAUTH
-    against a password-protected Redis.
+# What a ``rediss://`` URL's query may say of the certificates, as the Redis
+# client names it. arq knows no other of the client's certificate options.
+_TLS_OPTIONS = ("ssl_keyfile", "ssl_certfile", "ssl_cert_reqs", "ssl_ca_certs", "ssl_ca_data")
+
+
+def build_redis_settings(redis_url: str) -> RedisSettings:
+    """arq's RedisSettings from ``REDIS_URL``: the login, database and certificates it names.
+
+    The job queue and every other connection of the platform open the same
+    URL, so both take the same user, password and database from it: the user
+    and the password of the URL's own part, percent-decoded, before those of
+    its query (``?username=…&password=…``), and the query's ``db`` before the
+    path. arq's own ``RedisSettings.from_dsn`` reads neither the credentials
+    of a query nor an encoded one. Of the query's other options the queue takes
+    the certificate ones arq knows (``ssl_check_hostname`` and
+    ``_TLS_OPTIONS``) and leaves the rest, timeouts among them, at arq's own.
+
+    Raises:
+        ValueError: :data:`REDIS_URL_UNREADABLE`, where the URL cannot be read.
     """
+    try:
+        return _redis_settings(redis_url)
+    except ValueError:
+        raise ValueError(REDIS_URL_UNREADABLE) from None
+
+
+def _redis_settings(redis_url: str) -> RedisSettings:
     parsed = urlparse(redis_url)
+    asked = {name: unquote(values[0]) for name, values in parse_qs(parsed.query).items()}
+    unix = parsed.scheme == "unix"
+    path = "" if unix else parsed.path.strip("/")
+    # ``rediss://`` is Redis over TLS; connecting in the clear to a TLS-only
+    # endpoint fails every queue command.
+    tls = parsed.scheme == "rediss"
+    certificates: dict[str, Any] = {n: asked[n] for n in _TLS_OPTIONS if tls and n in asked}
+    if tls and "ssl_check_hostname" in asked:
+        certificates["ssl_check_hostname"] = bool(to_bool(asked["ssl_check_hostname"]))
     return RedisSettings(
         host=parsed.hostname or "localhost",
         port=parsed.port or 6379,
-        database=int((parsed.path or "/0").strip("/") or 0),
+        unix_socket_path=unquote(parsed.path) if unix else None,
+        database=int(asked.get("db") or path or 0),
         # The userinfo is percent-encoded in a URL (a password with ``@``,
-        # ``:`` or ``/`` has to be): ``urlparse`` leaves it so, and the server
-        # then received the encoded text as the password.
-        username=unquote(parsed.username) if parsed.username else None,
-        password=unquote(parsed.password) if parsed.password else None,
-        # ``rediss://`` is Redis over TLS; connecting in the clear to a
-        # TLS-only endpoint fails every queue command.
-        ssl=parsed.scheme == "rediss",
+        # ``:`` or ``/`` has to be), and the server takes it decoded.
+        username=unquote(parsed.username or "") or asked.get("username") or None,
+        password=unquote(parsed.password or "") or asked.get("password") or None,
+        ssl=tls,
+        **certificates,
     )

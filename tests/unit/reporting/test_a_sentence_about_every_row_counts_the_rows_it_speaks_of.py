@@ -134,13 +134,13 @@ def test_a_held_sandbox_report_is_counted_and_never_said_to_record_the_sample() 
 
     said = (
         "A sandbox report is held listing 2 processes, 1 signature and 1 row of its "
-        "dropped-files list, and the sandbox is the source of 1 network row."
+        "dropped-files list, and the sandbox is the source of 1 domain."
     )
     assert said in bundle
     assert said in analyst
     assert _line(bundle, "- Sandbox:") == (
         "- Sandbox: a report is held listing 2 processes, 1 signature and 1 row of its "
-        "dropped-files list; the source of 1 network row"
+        "dropped-files list; the source of 1 domain"
     )
     assert "recorded the sample's behaviour" not in bundle + analyst
 
@@ -152,8 +152,8 @@ def test_network_rows_alone_are_counted_as_the_sandbox_s() -> None:
     )
     bundle = MarkdownRenderer(layout=BUNDLE).render(report)
 
-    assert "The sandbox is the source of 1 network row." in bundle
-    assert _line(bundle, "- Sandbox:") == "- Sandbox: the source of 1 network row"
+    assert "The sandbox is the source of 1 domain." in bundle
+    assert _line(bundle, "- Sandbox:") == "- Sandbox: the source of 1 domain"
 
 
 def test_a_sandbox_not_called_is_said_as_before() -> None:
@@ -174,7 +174,7 @@ def _method(summary: dict[str, object]) -> str:
 def test_a_judge_bundle_the_size_of_the_exported_one_is_said_as_before() -> None:
     line = _method({"judge_stix_object_count": 27, "stix_object_count": 27})
 
-    assert "a judge stated the verdict and the STIX bundle, and a report model wrote" in line
+    assert "A judge stated the verdict and the STIX bundle, and a report model wrote" in line
     assert "The judge's STIX bundle holds" not in line
 
 
@@ -183,7 +183,7 @@ def test_a_judge_bundle_of_another_size_is_counted_beside_the_exported_one() -> 
     empty = _method({"judge_stix_object_count": 0, "stix_object_count": 18})
 
     for line in (smaller, empty):
-        assert "a judge stated the verdict, and a report model wrote the assessed prose." in line
+        assert "A judge stated the verdict, and a report model wrote the assessed prose." in line
         assert "the STIX bundle," not in line
     assert "The judge's STIX bundle holds 16 objects; the exported one holds 9 objects." in smaller
     assert "The judge's STIX bundle holds no object; the exported one holds 18 objects." in empty
@@ -192,7 +192,7 @@ def test_a_judge_bundle_of_another_size_is_counted_beside_the_exported_one() -> 
 def test_a_run_that_recorded_no_count_of_the_judge_s_says_nothing_of_the_bundle() -> None:
     line = _method({"stix_object_count": 33})
 
-    assert "a judge stated the verdict, and a report model wrote the assessed prose." in line
+    assert "A judge stated the verdict, and a report model wrote the assessed prose." in line
     assert "STIX" not in line
 
 

@@ -645,6 +645,7 @@ def _inputs() -> AnswerCheckInputs:
         alignment_threshold=0.3,
         alignment_margin=0.4,
         issued=None,
+        technique_rows=None,
     )
 
 
@@ -659,7 +660,6 @@ class TestTheComposition:
                     _inputs(),
                     whole_answer=[],
                     unread=[],
-                    functions=[],
                     weak_alignment_challenges=False,
                     callees=callees,
                 )

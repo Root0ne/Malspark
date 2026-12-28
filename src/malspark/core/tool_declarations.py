@@ -3023,10 +3023,12 @@ class Declared:
     # said as the server's, read only by a reader that applies it to be more
     # careful (``agents.tool_pinning``).
     served_claims: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
-    # Per tool, the fields of its effects in force that the platform's own reading of
-    # its listing or program gave, not a declaration (``served_declarations.READ_FIELDS``):
-    # stored with each entry, and read only by the tool-effects part's lines, which say
-    # each such field as taken (``core.declared_reading.platform_read``).
+    # Per tool, its kind and the fields of its effects in force that the platform's own
+    # reading of its listing or program gave, not a declaration
+    # (``served_declarations.READ_FIELDS``): stored with each entry, and read by the
+    # tool-effects part's lines, which say each such effect as taken
+    # (``core.declared_reading.platform_read``), and by what asks whether an answer read
+    # the sample (``core.declared_reading.kind_is_declared``).
     read_fields: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
     @classmethod
@@ -3176,7 +3178,7 @@ class ToolDeclarations:
         return dict(held.served_claims.get(tool, {})) if held is not None else {}
 
     def read_fields_for(self, source: SourceRef | str, tool: str) -> tuple[str, ...]:
-        """The fields of ``tool``'s effects under ``source`` that the platform read, not declared.
+        """The fields of ``tool`` under ``source`` that the platform read, not declared.
 
         Empty for a tool whose every such field a declaration states
         (:attr:`Declared.read_fields`).

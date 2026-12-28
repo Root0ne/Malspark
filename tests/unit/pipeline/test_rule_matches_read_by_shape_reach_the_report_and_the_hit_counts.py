@@ -237,8 +237,10 @@ class TestNoRuleHitListNamesTheShapedRows:
         text = MarkdownRenderer().render(self._report())
         hits = _block(text, "### Rule hits", r"^#{2,3} ")
         matched = _block(text, "Rules that matched this sample", r"^#{2,4} ")
+        assert "sig_a" in hits
+        # No finding of this report rests on them: 10.1 counts the declared tool's rules.
+        assert "matched and no finding of this report rests on" in matched
         for block in (hits, matched):
-            assert "sig_a" in block
             assert "rule_alpha" not in block and SHAPE_RULE_TITLE not in block
         # The table is still drawn, as evidence, in Appendix A.
         appendix = _block(text, "## Appendix A.", r"^## ")
@@ -250,7 +252,7 @@ class TestNoRuleHitListNamesTheShapedRows:
 
         text = MarkdownRenderer(layout=ANALYST).render(self._report())
         detection = _block(text, "### 8.2 Detection rules", r"^#{2,3} ")
-        assert "sig_a" in detection
+        assert "matched and no finding of this report rests on" in detection
         assert "rule_alpha" not in detection and SHAPE_RULE_TITLE not in detection
 
 

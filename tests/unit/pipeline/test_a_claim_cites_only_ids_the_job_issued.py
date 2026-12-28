@@ -5,9 +5,12 @@ of the job; an id past that count names no entry at all. A claim citing one is
 asked once (``isr.unissued_evidence``), whether or not it names a technique and
 whatever else its line cites. The check reads the job's issued ids, never the
 analyst's own citable list: an analyst citing another analyst's real entry is
-citing the run's evidence. An id in the sentence is read the same way and is
-still no citation. A sandbox item id (``proc:9``) is asked about where the
-sandbox report it names an item of is known.
+citing the run's evidence, for a technique as for any claim. An id in the
+sentence is read the same way, and is a citation where it stands in brackets. A
+sandbox item id (``proc:9``) is asked about where the sandbox report it names an
+item of is known.
+
+The findings, the open questions and the disputes are read the same way.
 
 Every sentence and id here is made up for the test.
 """
@@ -27,10 +30,18 @@ from malspark.pipeline.validation import (
     UNGROUNDED_TECHNIQUE_CODE,
     UNISSUED_EVIDENCE_CODE,
     Violation,
+    _items_meant,
     validate_isr,
 )
 from malspark.schemas.evidence import EvidenceCounter, LedgerEntry, unissued_ids
-from malspark.schemas.isr_models import AgentISR, ClaimEvidence
+from malspark.schemas.isr_models import (
+    AgentISR,
+    Artifact,
+    ClaimEvidence,
+    Finding,
+    OpenQuestion,
+)
+from tests.linear_cost import assert_scales
 
 
 def _claim(evidence: str, technique: str | None = None, text: str = "it reads a file") -> Any:
@@ -128,8 +139,14 @@ class TestTheClaimCheck:
         assert found.subject == "ev_0012"
         assert "ev_0005" not in found.message.split("which")[0]
 
+    def test_an_id_too_short_to_be_issued_is_asked(self) -> None:
+        (found,) = _unissued(_found(_claim("[ev_7], [ev_0002]", text="EV_12 shows it")))
+
+        assert "EVIDENCE names ev_7, which this run never issued" in found.message
+        assert "The claim sentence names ev_12, " in found.message
+
     def test_a_malformed_id_is_not_read(self) -> None:
-        assert _unissued(_found(_claim("[ev_12], ev_0005x, [ev_0002]"))) == []
+        assert _unissued(_found(_claim("ev_0005x, dev_7, ev_, [ev_0002]"))) == []
 
     def test_an_id_in_a_code_span_on_the_evidence_line_is_read(self) -> None:
         # The EVIDENCE line is the claim's citation, quoted or not.
@@ -160,6 +177,53 @@ class TestTheClaimCheck:
         assert len(_unissued(_found(*claims))) == 1
 
 
+class TestOutsideTheClaims:
+    def _found(self, issued: int | None = 10, **parts: Any) -> list[Violation]:
+        isr = AgentISR(agent_id="static", domain="static", claims=[], **parts)
+        return _unissued(validate_isr(isr, ledger_ids=["ev_0002"], issued=issued))
+
+    def test_a_finding_is_asked_once_with_every_id_it_names(self) -> None:
+        held = Artifact(kind="iocs", value="a.example", evidence_ids=["ev_0044"])
+        finding = Finding(
+            title="It reads a file",
+            detail="as ev_0033 shows",
+            evidence_ids=["ev_0002", "ev_0011"],
+            artifacts=[held],
+        )
+
+        (found,) = self._found(findings=[Finding(title="Fine"), finding])
+
+        assert found.path == "static.findings[1]"
+        assert "The finding 'It reads a file' names ev_0033, ev_0011, ev_0044" in found.message
+        assert "ev_0002" not in found.message and "under the same title" in found.message
+
+    def test_an_open_question_is_asked_in_its_own_words(self) -> None:
+        question = OpenQuestion(
+            question="Is the key fixed?", why_open="other", detail="ev_5 is cut", evidence_ids=[]
+        )
+
+        (found,) = self._found(open_questions=[question])
+
+        assert found.path == "static.open_questions[0]" and found.subject == "ev_5"
+        assert "The open question 'Is the key fixed?' names ev_5" in found.message
+
+    def test_the_disputes_are_one_question(self) -> None:
+        (found,) = self._found(dissent_items=["ev_0050 shows no beacon", "nor does ev_0051"])
+
+        assert found.path == "static.dissent_items"
+        assert "Your DISPUTES section names ev_0050, ev_0051, " in found.message
+        assert "Write each dispute that names one again under DISPUTES in the same" in found.message
+
+    def test_issued_ids_and_a_missing_count_ask_nothing(self) -> None:
+        parts = {
+            "findings": [Finding(title="It reads", evidence_ids=["ev_0007"])],
+            "dissent_items": ["ev_0003 shows no beacon"],
+        }
+
+        assert self._found(**parts) == []
+        assert self._found(issued=None, dissent_items=["ev_0050"]) == []
+
+
 class TestATechniqueClaimCitingOnlyUnissuedIds:
     def test_it_is_one_question_and_says_the_ids_were_never_issued(self) -> None:
         found = _found(_claim("[ev_9999]", technique="T1055"))
@@ -168,10 +232,28 @@ class TestATechniqueClaimCitingOnlyUnissuedIds:
         assert "ev_9999" in found[0].message
         assert "never issued" in found[0].message
 
-    def test_an_issued_id_of_another_agent_beside_it_keeps_both_questions(self) -> None:
-        found = _found(_claim("[ev_0007], [ev_9999]", technique="T1055"))
+    def test_an_issued_id_of_another_agent_is_a_citation(self) -> None:
+        # ev_0007 is another agent's entry: the job issued it, so it is the run's.
+        assert _found(_claim("[ev_0007]", technique="T1055")) == []
 
-        assert sorted(v.code for v in found) == [UNGROUNDED_TECHNIQUE_CODE, UNISSUED_EVIDENCE_CODE]
+        (found,) = _found(_claim("[ev_0007], [ev_9999]", technique="T1055"))
+
+        assert found.code == UNISSUED_EVIDENCE_CODE
+        assert found.subject == "ev_9999"
+
+    def test_a_findings_row_may_cite_another_agent_s_entry(self) -> None:
+        isr = _isr(_claim("an import", technique="T1055"))
+        isr.findings = [Finding(title="injects", technique_ids=["T1055"], evidence_ids=["ev_0007"])]
+
+        assert validate_isr(isr, ledger_ids=["ev_0002"], issued=10) == []
+        # Never issued: the claim holds no citation, and the finding is asked about its own.
+        found = validate_isr(isr, ledger_ids=["ev_0002"], issued=6)
+        assert [v.code for v in found] == [UNGROUNDED_TECHNIQUE_CODE, UNISSUED_EVIDENCE_CODE]
+
+    def test_without_a_count_only_the_ids_given_are_citations(self) -> None:
+        (found,) = _found(_claim("[ev_0007]", technique="T1055"), issued=None)
+
+        assert found.code == UNGROUNDED_TECHNIQUE_CODE
 
     def test_an_unissued_id_in_the_sentence_joins_that_question(self) -> None:
         (found,) = _found(_claim("[ev_9998]", technique="T1055", text="ev_9999 shows it"))
@@ -180,7 +262,13 @@ class TestATechniqueClaimCitingOnlyUnissuedIds:
         assert "EVIDENCE names ev_9998, " in found.message
         assert "The claim sentence names ev_9999, " in found.message
 
-    def test_an_id_in_the_sentence_is_no_citation(self) -> None:
+    @pytest.mark.parametrize("cited", ["[ev_0002]", "(ev_0007)", "[ev_0002, ev_0007]"])
+    def test_an_id_the_sentence_cites_in_brackets_is_a_citation(self, cited: str) -> None:
+        claim = _claim("as listed.", technique="T1055", text=f"it injects code {cited}")
+
+        assert _found(claim) == []
+
+    def test_an_id_named_in_the_prose_is_no_citation(self) -> None:
         (issued,) = _found(_claim("an import", technique="T1055", text="ev_0002 shows it"))
         (never,) = _found(_claim("an import", technique="T1055", text="ev_9999 shows it"))
 
@@ -211,14 +299,47 @@ class TestSandboxItemIds:
         assert found.message.count("file:9") == 1
         assert "sandbox report" in found.message
 
-    def test_an_item_of_a_later_detonation_is_named_with_it(self) -> None:
-        items = ItemIndex({"files": 3}, later={"d2": ItemIndex({"files": 9})})
+    # file:7 is an item of d2 and d3, file:9 of d3 alone, file:12 of none.
+    SEVERAL = ItemIndex(
+        {"files": 3}, later={"d2": ItemIndex({"files": 8}), "d3": ItemIndex({"files": 9})}
+    )
 
-        (found,) = self._asked(_claim("[ev_0002], [file:7]"), items)
-        (nowhere,) = self._asked(_claim("[ev_0002], [file:12]"), items)
+    def test_an_item_only_a_later_detonation_holds_is_asked_as_written(self) -> None:
+        # What can be settled is written in as the answer is read
+        # (test_a_sandbox_item_is_written_with_the_one_detonation_it_can_mean.py).
+        (found,) = self._asked(_claim("[ev_0002], [file:9]"), self.SEVERAL)
 
-        assert "written with its name: d2/file:7." in found.message
-        assert "detonation" not in nowhere.message
+        assert "written with its name: d3/file:9." in found.message
+        assert self._asked(_claim("[ev_0002], [d3/file:9]"), self.SEVERAL) == []
+        assert self._asked(_claim("[d3/file:9]", technique="T1055"), self.SEVERAL) == []
+
+    @pytest.mark.parametrize(
+        ("evidence", "text"),
+        [
+            ("[ev_0002], [file:7]", "it reads a file"),
+            ("[ev_0002], [file:7]", "in d2 and in d3 it reads a file"),
+        ],
+    )
+    def test_an_item_two_detonations_may_be_meant_by_is_asked(
+        self, evidence: str, text: str
+    ) -> None:
+        (found,) = self._asked(_claim(evidence, text=text), self.SEVERAL)
+
+        assert found.subject == "file:7"
+        assert "written with its name: d2/file:7, d3/file:7." in found.message
+
+    def test_an_item_no_detonation_holds_is_asked(self) -> None:
+        (found,) = self._asked(_claim("[ev_0002], [file:12]"), self.SEVERAL)
+
+        assert "detonation" not in found.message
+
+    def test_many_items_cost_their_length(self) -> None:
+        def cited(size: int) -> Any:
+            written = " ".join(f"d2 [file:{n}]" for n in range(20, 20 + size))
+            return _claim(f"[ev_0002] {written}", text="in d3 it reads a file")
+
+        assert_scales(cited, 200, lambda claim: self._asked(claim, self.SEVERAL))
+        assert_scales(cited, 200, lambda claim: _items_meant(claim, self.SEVERAL))
 
     @pytest.mark.parametrize("item", ["file:3", "d2/file:1"])
     def test_an_item_the_report_holds_is_not_asked(self, item: str) -> None:
@@ -296,8 +417,11 @@ class _Analyst(BaseAnalyst):
 
 
 def _check(analyst: _Analyst, first: str) -> AgentISR:
+    return _checked(analyst, analyst._text_to_isr(first, 0))
+
+
+def _checked(analyst: _Analyst, isr: AgentISR) -> AgentISR:
     analyst._container = SimpleNamespace(event_sink=object())
-    isr = analyst._text_to_isr(first, 0)
     with (
         patch("malspark.agents.base_agent.validity_check_available", return_value=True),
         patch.object(BaseAnalyst, "_fits_the_window", lambda *_a: True),
@@ -324,6 +448,144 @@ def test_the_turn_asks_about_an_id_the_job_s_counter_never_issued(mode: str) -> 
     assert [c.evidence_ref for c in result.claims] == ["[ev_0050]"]
 
 
+@pytest.fixture
+def asks(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("malspark.core.config.get_settings", lambda: _settings("feed_back"))
+
+
+@pytest.mark.usefixtures("asks")
+def test_the_disputes_the_retry_writes_again_take_their_place() -> None:
+    analyst = _Analyst(["DISPUTES:\n- [ev_0002] shows no beacon.\n"])
+    first = analyst._text_to_isr(FIXED, 1)
+    first.dissent_items = ["[ev_0050] shows no beacon."]
+
+    result = _checked(analyst, first)
+
+    assert len(analyst.seen_turns) == 1
+    assert result.dissent_items == ["[ev_0002] shows no beacon."]
+    assert [c.evidence_ref for c in result.claims] == ["[ev_0003]"]
+
+
+@pytest.mark.usefixtures("asks")
+def test_an_open_question_written_again_replaces_the_one_asked_about() -> None:
+    block = (
+        '```malspark-findings\n{"open_questions": [{"question": "Is the key fixed?", '
+        '"why_open": "other", "evidence_ids": ["ev_0002"]}]}\n```'
+    )
+    analyst = _Analyst([block])
+    first = analyst._text_to_isr(FIXED, 0)
+    first.open_questions = [
+        OpenQuestion(
+            question="Is the key fixed [ev_0050]?", why_open="other", evidence_ids=["ev_0050"]
+        )
+    ]
+
+    result = _checked(analyst, first)
+
+    assert [(q.question, q.evidence_ids) for q in result.open_questions] == [
+        ("Is the key fixed?", ["ev_0002"])
+    ]
+    assert [c.evidence_ref for c in result.claims] == ["[ev_0003]"]
+
+
+@pytest.mark.usefixtures("asks")
+@pytest.mark.parametrize(
+    "again", ["[ev_0002] shows no beacon.", "The capture holds no beacon ([ev_0002])."]
+)
+def test_the_disputes_not_written_again_stay(again: str) -> None:
+    analyst = _Analyst([f"DISPUTES:\n- {again}\n"])
+    first = analyst._text_to_isr(FIXED, 1)
+    first.dissent_items = [
+        "The peer's key is no key.",
+        "[ev_0050] shows no beacon.",
+        "The mutex is the packer's ([ev_0001]).",
+    ]
+
+    result = _checked(analyst, first)
+
+    assert result.dissent_items == [
+        "The peer's key is no key.",
+        again,
+        "The mutex is the packer's ([ev_0001]).",
+    ]
+
+
+@pytest.mark.usefixtures("asks")
+def test_a_dispute_asked_about_and_left_unwritten_stays() -> None:
+    analyst = _Analyst(["DISPUTES:\n- [ev_0002] shows no beacon.\n"])
+    first = analyst._text_to_isr(FIXED, 1)
+    first.dissent_items = ["[ev_0051] names no key.", "[ev_0050] shows no beacon."]
+
+    result = _checked(analyst, first)
+
+    assert result.dissent_items == ["[ev_0051] names no key.", "[ev_0002] shows no beacon."]
+
+
+@pytest.mark.usefixtures("asks")
+def test_one_new_wording_for_two_disputes_asked_about_replaces_neither() -> None:
+    analyst = _Analyst(["DISPUTES:\n- The capture holds no beacon ([ev_0002]).\n"])
+    first = analyst._text_to_isr(FIXED, 1)
+    first.dissent_items = ["[ev_0050] names no key.", "[ev_0051] shows no beacon."]
+
+    result = _checked(analyst, first)
+
+    assert result.dissent_items == [
+        "[ev_0050] names no key.",
+        "[ev_0051] shows no beacon.",
+        "The capture holds no beacon ([ev_0002]).",
+    ]
+
+
+@pytest.mark.usefixtures("asks")
+@pytest.mark.parametrize("corrected", ["ev_0002", "ev_0003"])
+@pytest.mark.parametrize("asked_at", [0, 1])
+def test_of_two_questions_in_the_same_words_the_one_asked_about_is_replaced(
+    asked_at: int, corrected: str
+) -> None:
+    def _question(entry: str) -> OpenQuestion:
+        return OpenQuestion(question="Is the key fixed?", why_open="other", evidence_ids=[entry])
+
+    block = (
+        '```malspark-findings\n{"open_questions": [{"question": "Is the key fixed?", '
+        f'"why_open": "other", "evidence_ids": ["{corrected}"]}}]}}\n```'
+    )
+    analyst = _Analyst([block])
+    first = analyst._text_to_isr(FIXED, 0)
+    first.open_questions = [_question("ev_0003")]
+    first.open_questions.insert(asked_at, _question("ev_0050"))
+
+    result = _checked(analyst, first)
+
+    # Written with the id of the other, the two are one question.
+    assert sorted(q.evidence_ids[0] for q in result.open_questions) == sorted(
+        {corrected, "ev_0003"}
+    )
+
+
+@pytest.mark.usefixtures("asks")
+@pytest.mark.parametrize(
+    "titles", [("Ключ в файле", "Имя мьютекса"), ("It reads a key", "It reads a key")]
+)
+def test_the_finding_asked_about_is_the_one_replaced(titles: tuple[str, str]) -> None:
+    block = (
+        f'```malspark-findings\n{{"findings": [{{"title": "{titles[1]}", '
+        '"detail": "corrected", "evidence_ids": ["ev_0002"]}]}\n```'
+    )
+    analyst = _Analyst([block])
+    first = analyst._text_to_isr(FIXED, 0)
+    first.findings = [
+        Finding(title=titles[0], detail="kept", evidence_ids=["ev_0001"]),
+        Finding(title=titles[1], detail="asked", evidence_ids=["ev_0050"]),
+    ]
+
+    result = _checked(analyst, first)
+
+    assert [(f.title, f.detail) for f in result.findings] == [
+        (titles[0], "kept"),
+        (titles[1], "corrected"),
+    ]
+
+
 def test_an_analyst_without_a_counter_is_not_asked() -> None:
     analyst = _Analyst([], counted=False)
 
@@ -331,3 +593,30 @@ def test_an_analyst_without_a_counter_is_not_asked() -> None:
 
     assert analyst.seen_turns == []
     assert not [v for v in analyst.validation_findings if v.code == UNISSUED_EVIDENCE_CODE]
+
+
+def test_a_claim_is_held_to_what_was_issued_when_its_answer_arrived(mode: str) -> None:
+    """Another agent of the job takes ids while the answer is checked: none is the claim's."""
+    analyst = _Analyst([FIXED])
+    arrived = analyst._text_to_isr(UNISSUED.replace("ev_0050", "ev_0004"), 0)
+    analyst.evidence_counter.next_id()
+
+    with patch.object(analyst, "_text_to_isr", side_effect=[arrived]):
+        _check(analyst, "")
+
+    assert arrived.claims[0].issued == 3
+    if mode == "feed_back":
+        assert "ev_0004, which this run never issued" in str(analyst.seen_turns[0][-1].content)
+        return
+    (found,) = [v for v in analyst.validation_findings if v.code == UNISSUED_EVIDENCE_CODE]
+    assert "ev_0001 to ev_0003" in found.message
+
+
+def test_the_count_holds_for_a_technique_claim_and_is_not_stored() -> None:
+    late, early = _claim("[ev_0004]", technique="T1055"), _claim("[ev_0004]", technique="T1055")
+    late.note_issued(3)
+    early.note_issued(4)
+
+    assert [v.code for v in _found(late)] == [UNGROUNDED_TECHNIQUE_CODE]
+    assert _found(early) == []
+    assert late.model_dump() == early.model_dump()

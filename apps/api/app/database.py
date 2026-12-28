@@ -9,6 +9,7 @@ Provides:
 
 from collections.abc import AsyncGenerator
 
+from fastapi.exceptions import RequestValidationError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -17,6 +18,7 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.orm import DeclarativeBase
 from sqlalchemy.pool import NullPool
+from starlette.exceptions import HTTPException
 
 from app.config import settings
 from app.logging_config import get_logger
@@ -102,6 +104,11 @@ async def get_db() -> AsyncGenerator[AsyncSession]:
         try:
             yield session
             await session.commit()
+        except (HTTPException, RequestValidationError):
+            # An answer the route chose (a 404, a 409), or a request it could
+            # not read: nothing of the database failed, and the access log has it.
+            await session.rollback()
+            raise
         except Exception as exc:
             logger.error(
                 f"Database session error, rolling back: {exc}",

@@ -1184,7 +1184,7 @@ def _unpack_under_staging(path: str, sample_digest: str = "") -> dict[str, Any]:
 @mcp.tool(**_DECLARED["archive_list"])
 @reads_a_carved_file
 def archive_list(path: str, limit: int = 500, carved_path: str = "") -> dict[str, Any]:
-    """List a zip, 7z, tar or gzip archive's members without extracting them."""
+    """List a zip, 7z, tar, gzip, bzip2 or xz archive's members without extracting them."""
     return _guard(
         "archive_list",
         binary_tools.archive_list,
@@ -1249,7 +1249,11 @@ async def capa(
     backend: str = "auto",
     carved_path: str = "",
 ) -> dict[str, Any]:
-    """Run capa and report the capabilities it finds, with ATT&CK and MBC metadata."""
+    """Run capa and report the rules that matched, with their ATT&CK and MBC metadata.
+
+    A match is a pattern of code or text found, a lead: it does not show what
+    the code does, whatever the rule is called.
+    """
     # One run per call shape at a time: a retry of the same call joins the run
     # already going, and a run every caller has abandoned is killed with its
     # child (``tools.children``).
@@ -1296,7 +1300,8 @@ async def floss(
     virtual address, and ``function_rva`` relative to the image base, which is
     the address to look at in a disassembler) and, for a decoded string, the
     ``called_at`` call site. The first call emulates and takes up to a few
-    minutes; later pages of the same answer are immediate.
+    minutes; later pages of the same answer are immediate. ``decoded`` is any
+    text an emulated routine wrote, whether or not the file hides it.
 
     Paged like ``strings``: read ``next_offset`` and pass it as ``offset``.
     ``kinds`` keeps some of "decoded", "stack", "tight"; ``pattern`` keeps the
@@ -1426,13 +1431,18 @@ def decode_string_blobs(
     emulated. Only text that passes the test the answer states under
     ``readable_test`` is reported.
 
-    ``results`` holds the decodings some code or data refers to by address, or
-    that FLOSS also recovered in this run: each with the blob's offset from the
-    image base, the scheme and its parameters, the text, and the places that
-    refer to it with the function around each when the file's function table
-    says (``floss`` gives FLOSS's routine and call site when it decoded the
-    same text). Where a place loads the address of the encoded bytes as an
-    argument and the next transfer of control in its function is a call,
+    ``results`` holds the recovered texts: decodings some code or data refers to
+    by address whose length chance does not give over this file (``recovered_test``),
+    or that FLOSS also recovered in this run. A shorter one code refers to is under
+    ``candidates`` with ``chance_texts``, how many such texts random bytes would
+    give (at the places ``chance_at`` names, else anywhere in the data sections):
+    a reading to check, not a text of the sample. Each result comes with
+    the blob's offset from the image base, the scheme and its parameters, the
+    text, and the places that refer to it with the function around each when
+    the file's function table says (``floss`` gives FLOSS's routine and call
+    site when it decoded the same text). Where a place loads the address of the
+    encoded bytes as an argument and the next transfer of control in its
+    function is a call,
     ``passed_to`` names that call's target (an import, a function address, or
     the slot a pointer is read from) and the argument position, and
     ``output_passed_to`` the next call in the function that receives the frame
@@ -1512,8 +1522,9 @@ def function_index(path: str, address: str = "", carved_path: str = "") -> dict[
     row of the function that starts at it or holds it, ``address_read`` which
     reading answered and whether the address is the start or inside, and
     ``callers`` and ``callees`` its neighbours; an address no function starts
-    at or holds is a ``no:`` sentence. Nothing is run. The triage pack's ledger
-    entry holds the index built with capa; its id is in the run-state block.
+    at or holds is a ``no:`` sentence. Nothing is run. The triage pack builds its
+    index with capa; the run-state block names that entry and says whether its
+    output was kept.
     """
     return _guard(
         artefact_index_tools.TOOL,

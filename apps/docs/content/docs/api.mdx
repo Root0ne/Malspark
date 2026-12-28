@@ -403,11 +403,17 @@ a run in mock mode). Each row gives:
   asked for. Beside it, `arguments_honoured` says whether the provider passed
   the text to the sample (`true` or `false`, from the run's launch record), and
   `arguments_via`, where present, how it was carried (a declared form field,
-  CAPE's option string, a generated launcher). A surface that prints a launch
+  CAPE's option string, a generated launcher). Both speak of the submission;
+  `launch_by_task`, where the launch record and the report settle it, lists the
+  tasks that ran the sample `with_arguments`, `without_arguments` and
+  `not_settled`, each list at most 32 names; `launch_by_task_cut` says how many
+  more were left out of which. A surface that prints a launch
   text writes it inert, on one line with its markup escaped; the JSON keeps it
   whole.
 - `provider`, the sandbox provider's declared id, and `task_id`, the task id
-  its submission answered.
+  its submission answered. `submission_note`, only where the sample was sent,
+  the sandbox did not answer and it was submitted once more, or its task was
+  known by its form alone, says that the sandbox may hold a second task of it.
 - `reported`, whether a sandbox report came back, and `failure`, why not, where
   none did.
 - `detonated`: `true` when the sample was run for this report, `false` for a
@@ -566,7 +572,9 @@ serve a kept report's content as it was built, with nothing added to the
 exported bundle: the mark is on the report, its degradation reasons and the
 list item. The dashboard's `verdict_distribution` counts completed jobs only,
 like its average duration and its tool usage; a failed job that kept its
-report is counted under `jobs_by_status.failed` and not by its verdict.
+report is counted under `jobs_by_status.failed` and not by its verdict. A
+completed run with `verdict_not_given` is in `verdicts_not_given` and in no
+count of the distribution.
 
 `stix` serves the exported bundle, as the report stored it. Its id and the
 object ids the platform writes are derived from the report's identity (the
@@ -744,7 +752,7 @@ the Verdict row, and the confidence and severity rows say so in a note.
 
 | Section | Paired by |
 | :-- | :-- |
-| `verdict` | the field: verdict (with `verdict_reading`), confidence, severity, family (with `family_source` and its evidence ids), category |
+| `verdict` | the field: verdict (with `verdict_reading`, and `verdict_not_given` where nobody gave it), confidence, severity, family (with `family_source` and its evidence ids), category |
 | `attack` | `ttp_mappings.technique_id`; the confidence source comes from the capability matrix |
 | `indicators` | `consolidated_iocs` kind and value. A row stored without a kind (a stored report without the column, whose network values may be defanged) is keyed by its type and value as stored and pairs only with rows of that shape; against the other shape both runs' rows are listed by run, with a note. A report without the table is read from its network block, which records no publish decision, and says so |
 | `key_findings` | exact text only |

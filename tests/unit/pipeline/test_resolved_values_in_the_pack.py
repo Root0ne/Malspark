@@ -220,7 +220,7 @@ class TestTheLines:
         whole = triage_pack._decoded_blobs(payload)
         cut = triage_pack._decoded_blobs(payload, max_chars=len(whole) // 2)
         assert "one decode_string_blobs call away at offset" in cut
-        assert "3 more decodings no code refers to" in cut
+        assert "3 more readings no code refers to" in cut
 
     def test_lone_hits_become_a_count_before_any_hit_is_cut(self) -> None:
         def row(index: int) -> dict[str, Any]:

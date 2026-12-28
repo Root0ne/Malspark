@@ -117,7 +117,8 @@ import inspect
 import json
 import re
 import time
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections import Counter
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -141,6 +142,7 @@ from malspark.analysis.anti_analysis import (
     run_pass,
     scan_kind,
 )
+from malspark.analysis.appended_endings import APPENDED_ENDINGS_KEY
 from malspark.analysis.pcap_summary import (
     ASKED_NOTE,
     CAPTURE_OF_KEY,
@@ -158,9 +160,12 @@ from malspark.analysis.technique_ids import technique_ids_in
 from malspark.core import cancellation, platform_sources
 from malspark.core.declared_reading import (
     FACTS_VERSION,
+    arguments_at_default,
     consumer_kinds,
+    declared_name,
     facts_of,
     kind_free_facts,
+    kind_is_declared,
     kind_of,
     reads_as,
 )
@@ -182,6 +187,7 @@ from malspark.core.pack_steps import (
     written_for,
 )
 from malspark.core.reputation import (
+    REPUTATION_KIND,
     ReputationRecord,
     counts_line,
     is_lookup,
@@ -198,7 +204,8 @@ from malspark.pipeline.sandbox_status import (
     sandbox_status,
 )
 from malspark.providers import sandbox_tools
-from malspark.schemas.answer_completeness import cut_note
+from malspark.providers.command_kinds import command_kinds
+from malspark.schemas.answer_completeness import cut_note, read_answer
 from malspark.schemas.evidence import (
     ENTRY_ID_AFTER_ESCAPE_RE,
     ENTRY_ID_JOIN_RE,
@@ -212,7 +219,10 @@ from malspark.schemas.sandbox_document import place as report_place
 from malspark.schemas.sandbox_report import (
     LINEAGE_LAUNCHER,
     MEMORY_REGIONS_KEY,
+    PLATFORM_FILES_KEY,
+    PROCESS_TASK_KEY,
     SAMPLE_TREE_KEY,
+    WHOSE_ACT_KEY,
     dropped_split,
     dropped_words,
     dumped_from_memory,
@@ -500,41 +510,199 @@ def run_is_degraded(
     )
 
 
-def standing_reasons(reasons: Iterable[Any] | None, ledger: Iterable[Any]) -> list[str]:
-    """The pack's ``reasons`` less each failure a later equal call of the run made good.
+def standing_reasons(
+    reasons: Iterable[Any] | None,
+    ledger: Iterable[Any],
+    attach_failures: Mapping[str, int] | None = None,
+) -> list[str]:
+    """``reasons`` less each failure of the pack a later answer of the run made good.
 
     A failed step's reason goes only when every failed call of the pack behind
-    it was redone (``reporting.redone_calls``, the map the run summary's
-    ``evidence.redone`` lists it by) by the server that failed, with an answer
-    that says something: what the step was to establish is on the record then,
-    and the run lost nothing. A reason no failed entry of the pack stands
-    behind stays, and so does every other one. Never raises.
+    it was made good, and a call is in one of two ways: it was redone
+    (``reporting.redone_calls``, the map the run summary's ``evidence.redone``
+    lists it by) by the server that failed, or a later answer to the same
+    question, from whichever server and whoever asked, says as much of the
+    sample (:func:`_answers_the_step`). Either answer says something: what the
+    step was to establish is on the record then, and the run lost nothing. A
+    call the budget stopped, or whose server gave no tool to call, is read as
+    one that failed; a step with nothing to ask is not.
+
+    The reason a server could not be attached goes with the pack's own calls
+    that met it: when each was made good, that server itself has answered since,
+    and none but they met it. ``attach_failures`` is how often each server
+    failed to attach in this job (``ServerRegistry.attach_failures``): one more
+    than the pack's calls is an agent that went without the server's tools, and
+    the reason stays. ``None`` where nobody counted (a stored run): the ledger
+    alone says.
+
+    A reason no failed entry of the pack stands behind stays, and so does every
+    other one. Never raises.
     """
     held = [str(reason) for reason in reasons or []]
-    if not any(_FAILED_RE.match(reason) for reason in held):
+    unattached = {reason: _unattached_server(reason) for reason in held}
+    if not any(_FAILED_RE.match(reason) or unattached[reason] for reason in held):
         return held
     try:
+        from malspark.reporting.ledger_entities import about_the_sample
         from malspark.reporting.redone_calls import redone_failures
 
         entries = sorted(ledger, key=lambda entry: entry.seq)
-        failed = [
-            entry
-            for entry in entries
-            if entry.agent == PIPELINE
-            and not (entry.ok or entry.repeated_of or _was_not_made(entry))
-        ]
+        failed = [entry for entry in entries if entry.agent == PIPELINE and _cost_the_run(entry)]
         redone: set[str] = set()
         for server in {entry.server for entry in failed}:
             own = [e for e in entries if e.server == server and not (e.ok and _says_nothing(e))]
             redone.update(row["entry_id"] for row in redone_failures(own))
-        made_good: dict[str, bool] = {}
+        about = about_the_sample(lambda: pack_entries(entries))
         for entry in failed:
-            reason = failure_reason(_failed_step(entry))
-            made_good[reason] = made_good.get(reason, True) and entry.id in redone
+            if entry.id not in redone and any(
+                _answers_the_step(entry, later, about) for later in entries
+            ):
+                redone.add(entry.id)
+        made_good: dict[str, bool] = {}
+        met: dict[str, list[int]] = {}
+        for entry in failed:
+            behind = [failure_reason(_failed_step(entry))]
+            if _was_unattached(entry):
+                behind.append(_unattached_reason(str(entry.server)))
+                met.setdefault(str(entry.server), []).append(entry.seq)
+            for reason in behind:
+                made_good[reason] = made_good.get(reason, True) and entry.id in redone
+        for server, seen in met.items():
+            others = attach_failures is not None and attach_failures.get(server, 0) > len(seen)
+            if others or not any(
+                later.server == server and later.seq > seen[-1] and _answered_well(later)
+                for later in entries
+            ):
+                made_good[_unattached_reason(server)] = False
     except Exception as exc:  # noqa: BLE001 — a redo that could not be read redoes nothing
         logger.warning("triage pack: redone failures were not read (%s).", type(exc).__name__)
         return held
     return [reason for reason in held if not made_good.get(reason, False)]
+
+
+def _cost_the_run(entry: LedgerEntry) -> bool:
+    """Whether a pack entry is a failure: a call that broke, or one the run lost unmade."""
+    if entry.ok or entry.repeated_of:
+        return False
+    return not _was_not_made(entry) or lost_unmade(entry) or _stopped_by_budget(entry)
+
+
+def _answers_the_step(
+    failed: LedgerEntry, later: LedgerEntry, about: Callable[[LedgerEntry], bool]
+) -> bool:
+    """Whether ``later`` says of the sample what the failed call of the pack was to say.
+
+    By the kind both tools declare, never by a server. Where that kind does not
+    settle the question (:func:`_alone_of_its_kind`) the tool must be the same
+    one by its own name; every lookup of a hash asks the same. An answer to
+    another step of the pack is that step's own. The answer is whole (not cut,
+    no page of a longer one), says something and is about the sample; two
+    lookups by a hash give the same one. An argument the later call set to
+    anything the failed call did not may have asked for a part, so it makes
+    nothing good, unless it is the default its tool's listing states
+    (``declared_reading.arguments_at_default``), which asks for nothing; a number
+    the failed call set may bound nothing (:func:`_bounds_nothing`). What names the
+    subject (a path, a program, a hash) is read by its declared role.
+    """
+    if later.seq <= failed.seq or not later.ok:
+        return False
+    if later.agent == PIPELINE and _asked_by(later) != _asked_by(failed):
+        return False
+    lookup = _failed_step(failed) == REPUTATION_STEP
+    kind = REPUTATION_KIND if lookup else kind_of(failed)
+    if not kind or kind_of(later) != kind:
+        return False
+    if not lookup and declared_name(later) != declared_name(failed):
+        if not (kind_is_declared(later) and _alone_of_its_kind(failed)):
+            return False
+    if not _answered_well(later) or not about(later):
+        return False
+    if read_answer(later.structured, args=later.args).partial:
+        return False
+    was, now = _asked_beside_the_subject(failed), _asked_beside_the_subject(later)
+    if was.pop("hash", None) != now.pop("hash", None):
+        return False
+    at_default = arguments_at_default(later)
+    return all(
+        was.get(name) == now.get(name)
+        or (name not in was and name in at_default)
+        or (name in was and _bounds_nothing(name, was[name], now, at_default))
+        for name in {*was, *now}
+    )
+
+
+def _bounds_nothing(
+    name: str, was: Any, now: Mapping[str, Any], at_default: Collection[str]
+) -> bool:
+    """Whether a number the failed call set may go where the later answer is whole.
+
+    The later call left it out, or holds its tool's default for one that pages: any
+    other number may say which item is asked for, and the default names another.
+    """
+    from malspark.agents.output_shortening import paging_arguments
+
+    if not _is_number(was):
+        return False
+    return name not in now or (name in at_default and bool(paging_arguments([name])))
+
+
+def _asked_by(entry: LedgerEntry) -> tuple[Any, str]:
+    """The step of the pack an entry answers: the stamp of an operator's, and its tool's name."""
+    return (entry.pack_step or {}).get("id"), _failed_step(entry)
+
+
+def _alone_of_its_kind(entry: LedgerEntry) -> bool:
+    """Whether a declaration states an entry's kind, and for no second tool of its source.
+
+    By the declarations in force. A source they do not hold may have others; an
+    entry that recorded no source names none.
+    """
+    from malspark.core.declared_reading import declarations, in_process_tools
+
+    if not kind_is_declared(entry):
+        return False
+    source, kind = str(entry.source or ""), kind_of(entry)
+    if not source:
+        return True
+    tools = in_process_tools(source) or getattr(declarations().source(source), "tools", None)
+    return tools is not None and sum(facts.kind == kind for facts in tools.values()) < 2
+
+
+def _answered_well(entry: LedgerEntry) -> bool:
+    """Whether an entry holds its answer whole, and one that says something."""
+    from malspark.reporting.redone_calls import _answers
+
+    return entry.ok and _answers(entry) and not _says_nothing(entry)
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+def _asked_beside_the_subject(entry: LedgerEntry) -> dict[str, Any]:
+    """The arguments a call set, but for the sample's path or program; a digest as ``hash``.
+
+    An empty value sets nothing, nor does a 0 in an argument that pages: no limit,
+    no offset. Any other 0 may name a part, the first of many. A lookup nobody
+    could make is filed with the digest alone, as ``sha256``.
+    """
+    from malspark.agents.output_shortening import paging_arguments
+
+    roles = dict(kind_free_facts(entry).arguments)
+    asked = {
+        str(name): value
+        for name, value in (entry.args or {}).items()
+        if value not in (None, "", [], {})
+        and not (_is_number(value) and value == 0 and paging_arguments([name]))
+    }
+    # An argument no declaration says the role of may name another file: it stays.
+    for role in ("path", "program"):
+        if roles.get(role):
+            asked.pop(str(roles[role]), None)
+    digest = asked.pop(str(roles.get("hash") or "sha256"), None)
+    if digest is not None:
+        asked["hash"] = str(digest).strip().lower()
+    return asked
 
 
 def _says_nothing(entry: LedgerEntry) -> bool:
@@ -546,9 +714,15 @@ def _says_nothing(entry: LedgerEntry) -> bool:
 
 
 def _failed_step(entry: LedgerEntry) -> str:
-    """The name a failed pack entry's reason gives it: its tool's, or the reputation step's."""
+    """The name a failed pack entry's reason gives it: its tool's, or the reputation step's.
+
+    The step as shipped stamps its entries with nothing, so its lookup is known
+    by its declared kind; a server step an operator added is named by its tool.
+    """
     step = (entry.pack_step or {}).get("id")
-    return REPUTATION_STEP if step == REPUTATION_STEP else entry.tool
+    if step == REPUTATION_STEP or (not step and is_lookup_entry(entry)):
+        return REPUTATION_STEP
+    return entry.tool
 
 
 def reason_sentence(reason: str) -> str:
@@ -764,7 +938,8 @@ class ServerAnswer:
 # (``None``: no budget). A file placeholder's value (``FILE_PLACEHOLDERS``) is
 # the artefact's id in the job's store, and the call hands the server the path
 # it opens that file at. It never raises: a call that could not be made answers
-# ``ok=False``, its error starting ``not run:`` when no call was made at all.
+# ``ok=False``, its error starting ``not run:`` when no call was made at all, and
+# :data:`NO_TOOL_TO_CALL` when that was the server's doing.
 ServerStepCall = Callable[[PackStep, Mapping[str, str], float | None], ServerAnswer]
 
 # Why a server step of a pack run with no tool server registry was not called.
@@ -858,6 +1033,13 @@ class _Pack:
         self._marks: dict[str, dict[str, Any]] = {}
         # The job's capture and report as the store holds them: id and why not.
         self._job_files: dict[str, tuple[str, str]] = {}
+        # The steps whose server could not be attached, in order, each with
+        # the values of the call that met it (``None``: the lookup) and that
+        # server, asked once more at the pack's end; and the steps something
+        # they name kept from running.
+        self._unattached: list[tuple[PackStep, Mapping[str, str] | None, str]] = []
+        self._again = False
+        self._kept_back: set[str] = set()
 
     # -- recording --------------------------------------------------------
 
@@ -966,7 +1148,7 @@ class _Pack:
 
     def _record_not_run(self, tool: str, args: dict[str, Any], spent: float) -> None:
         """The entry for a step the budget stopped before it started."""
-        message = f"{NOT_RUN_PREFIX} the pack's budget of {int(spent)} s was spent before this step"
+        message = f"{STOPPED_BY_BUDGET}{int(spent)} s was spent before this step"
         self.result.stopped_by_budget.append(tool)
         entry = self.recorder.record(
             tool=tool,
@@ -981,7 +1163,9 @@ class _Pack:
         self._failed(tool, entry)
 
     def _failed(self, tool: str, entry: LedgerEntry) -> None:
-        self.result.failed.append(tool)
+        # A second try that fails too is the failure already counted.
+        if not self._again:
+            self.result.failed.append(tool)
         logger.warning("triage pack: %s failed (%s).", tool, entry.error)
 
     def _record_absent(self, tool: str, args: dict[str, Any], reason: str) -> None:
@@ -1019,6 +1203,7 @@ class _Pack:
                 self._run_step(step)
                 for early in starting.get(step.id, ()):
                     self._start_early(early)
+            self._ask_again()
         finally:
             for pool in self._pools:
                 pool.shutdown(wait=False)
@@ -1051,6 +1236,7 @@ class _Pack:
             unmet = self._unmet(step)
             if unmet:
                 self._early.pop(step.id, None)
+                self._kept_back.add(step.id)
                 self._record_absent(step.called, self._shown(step), unmet)
             elif step.builtin:
                 _BUILTIN_STEPS[step.id](self, step)
@@ -1059,13 +1245,74 @@ class _Pack:
         else:
             self._format_skipped.add(step.id)
         self._done.add(step.id)
-        written = self.recorder.entries[held:]
-        self._entries_of[step.id] = list(written)
+        self._entries_of[step.id] = self._stamp(step, held)
+
+    def _stamp(self, step: PackStep, held: int) -> list[LedgerEntry]:
+        """The entries ``step`` wrote after the first ``held``, stamped with what it declares."""
+        written = list(self.recorder.entries[held:])
         _annotate(step, written)
         for entry in written:
             extra = self._marks.pop(entry.id, None)
             if extra:
                 entry.pack_step = {**(entry.pack_step or {"v": 1, "id": step.id}), **extra}
+        return written
+
+    def _ask_again(self) -> None:
+        """Ask once more, after the last step, each server that could not be attached.
+
+        A server that closed one connection is often there again by the time the
+        rest of the pack has run. Both tries stay in the ledger. An answer takes
+        the step's failure away and lets the steps run that named what it
+        establishes; a second failure adds none, and the server's other steps are
+        not asked then. No server is attached again where less of the budget is
+        left than one attach may take, and a spent budget asks nobody.
+        """
+        from malspark.providers.servers import REATTACH_TIMEOUT
+
+        waiting, self._unattached = self._unattached, []
+        answered: set[str] = set()
+        # Each server asked again, and whether it was there.
+        there: dict[str, bool] = {}
+        for step, values, server in waiting:
+            cancellation.check(f"before the triage pack's second try of step {step.id}")
+            if not there.get(server, True):
+                logger.info("triage pack: %s was not asked again; %s is gone.", step.id, server)
+                continue
+            left = self._budget_left()
+            short = left is not None and server not in there and left < REATTACH_TIMEOUT
+            if short or self._over_budget() is not None:
+                logger.info("triage pack: %s was not asked again; no time is left.", step.id)
+                continue
+            held = len(self.recorder.entries)
+            self._again = True
+            try:
+                if values is None:
+                    self._reputation(step)
+                elif self.server_step is not None:
+                    self.steps_run += 1
+                    self._record_answer(
+                        self.server_step(step, values, self._budget_left()),
+                        step.called,
+                        step,
+                        values,
+                    )
+            finally:
+                self._again = False
+            written = self._stamp(step, held)
+            self._entries_of.setdefault(step.id, []).extend(written)
+            there[server] = not any(_was_unattached(entry) for entry in written)
+            if any(entry.ok for entry in written):
+                failed = REPUTATION_STEP if values is None else step.called
+                if failed in self.result.failed:
+                    self.result.failed.remove(failed)
+                answered.add(step.id)
+        for step in self.steps:
+            named = {step.reads, *(condition.step for condition in step.when)}
+            if step.id in self._kept_back and named & answered and not self._unmet(step):
+                cancellation.check(f"before the triage pack's step {step.id}")
+                self._run_step(step)
+                if any(entry.ok for entry in self._entries_of[step.id]):
+                    answered.add(step.id)
 
     # -- what a step needs before it runs -----------------------------------
 
@@ -1374,8 +1621,8 @@ class _Pack:
         values: Mapping[str, str] | None = None,
     ) -> None:
         """One server call's entry, with the files it read and wrote kept for its stamp."""
-        # A reputation lookup's entry holds the counts it read, whichever step
-        # asked it, and is filed without what the guardrail cut around them.
+        # A reputation lookup's entry holds the counts of the answer whole,
+        # whichever step asked it and whatever the guardrail cut around them.
         lookup = step is not None and is_lookup(_server_facts(step))
         entry = self.recorder.record(
             tool=answer.tool,
@@ -1389,15 +1636,19 @@ class _Pack:
             duration_ms=answer.duration_ms,
             structured_content=answer.structured_content,
             beside=answer.beside,
-            cut=None if lookup else answer.cut,
-            not_shown=None if lookup else answer.not_shown,
-            whole=None if lookup else answer.whole,
+            cut=answer.cut,
+            not_shown=answer.not_shown,
+            whole=answer.whole,
+            record_from=(answer.whole or "", answer.output) if lookup else (),
             declared_name=called,
         )
         # A call that was never made is an absence, as a lookup with no
-        # server to ask is; one that was made and failed is a failure.
-        if not entry.ok and not _was_not_made(entry):
+        # server to ask is; one that was made and failed is a failure, and so
+        # is one a server that was to answer gave no tool for.
+        if not entry.ok and (not _was_not_made(entry) or lost_unmade(entry)):
             self._failed(answer.tool, entry)
+            if step is not None and _was_unattached(entry) and not self._again:
+                self._unattached.append((step, dict(values or {}), str(entry.server)))
         mark: dict[str, Any] = {}
         read = {name: values[name] for name in FILE_PLACEHOLDERS if values and values.get(name)}
         if read:
@@ -1606,8 +1857,8 @@ class _Pack:
         A skip — no reputation server enabled, or the setting off — is an
         entry under the pipeline with ``ok=False`` and no degradation reason:
         the run is not thinner than it was configured to be. A call that was
-        made and failed is recorded under the server it was made to, and that
-        one does degrade the run.
+        made and failed, or that found its server not there, is recorded under
+        that server, and that one does degrade the run.
         """
         if self.reputation is None:
             return
@@ -1640,6 +1891,8 @@ class _Pack:
         if not entry.ok:
             if entry.server != PIPELINE:
                 self._failed(REPUTATION_STEP, entry)
+                if _was_unattached(entry) and not self._again:
+                    self._unattached.append((step, None, str(entry.server)))
             return
         # The count the lookup's declaration read from its answer when the
         # entry was written (``core.reputation``); ``None`` for an answer that
@@ -4027,7 +4280,11 @@ def _index_block(entry: LedgerEntry, room: int | None) -> str | None:
         return line if room is None or len(line) <= room else None
     data = entry.structured
     rows = list(artefact_index.rows_of(data))
-    head = f"[{entry.id}] {_label_of(entry)}: {artefact_index.head_text(data, len(rows))}"
+    said = artefact_index.head_text(data, len(rows))
+    if not isinstance(data.get("rows"), list) and not data.get(artefact_index.NOT_READ):
+        # What was not read counts no routine.
+        said = "no: it holds no readable rows"
+    head = f"[{entry.id}] {_label_of(entry)}: {said}"
     if room is not None and len(head) > room:
         return None
     labels = _rule_labels()
@@ -4373,6 +4630,7 @@ def pack_block(
     later_chars: int | None = None,
     *,
     normalised_by: Sequence[str] | None | _Unstated = UNSTATED,
+    searches: Sequence[LedgerEntry] = (),
 ) -> str:
     """The heading and the rendered pack, or ``""`` when there is no pack.
 
@@ -4381,12 +4639,17 @@ def pack_block(
     reader of its sandbox report: with it, the capture line says what the
     pack's network view says of each conversation's address
     (:func:`_addresses_read`); a pack rendered with no reader stated says
-    nothing of them.
+    nothing of them. ``searches`` are the searches of the sandbox's processes
+    the processes line names (:func:`process_searches`).
     """
     if not entries and not unread_rows_sentence(entries):
         return ""
-    with _addresses_read(entries, normalised_by):
-        return f"{PACK_HEADING}\n{render_pack(entries, max_chars, later_chars)}"
+    token = _PROCESS_SEARCHES.set(searches)
+    try:
+        with _addresses_read(entries, normalised_by):
+            return f"{PACK_HEADING}\n{render_pack(entries, max_chars, later_chars)}"
+    finally:
+        _PROCESS_SEARCHES.reset(token)
 
 
 # What the pack's network view says of each address, while a pack rendered
@@ -4475,16 +4738,15 @@ def _line_of(entry: LedgerEntry) -> str:
         not_made = _was_not_made(entry)
         verb = "not done" if not_made else "failed"
         said = f"{verb} ({_sample(_one_line(entry.error or entry.output))})"
-        unasked = not_made and reads_as(entry, "triage_pack._REPUTATION_TOOLS")
+        unasked = not_made and (lookup or reads_as(entry, "triage_pack._REPUTATION_TOOLS"))
         return f"[{entry.id}] {label}: {said}{LOOKUP_NOT_MADE_NOTE if unasked else ''}"
     shown, data = _shown(entry)
     render = _RENDERERS.get(shown)
     answer = reputation_of(entry) if lookup else None
-    # Before the answer: a line too long for its room is cut at its end. The
-    # lookup's line states its counts alone.
-    partial = "" if lookup else cut_note(entry)
+    # Before the answer: a line too long for its room is cut at its end.
+    partial = cut_note(entry)
     if answer is not None:
-        return f"[{entry.id}] {REPUTATION_STEP}: {_reputation_facts(entry, answer)}"
+        return f"[{entry.id}] {REPUTATION_STEP}: {partial}{_reputation_facts(entry, answer)}"
     if getattr(entry, "truncated", False) and not entry.output:
         # apply_budget dropped the result; "recorded" would read as one.
         return f"[{entry.id}] {label}: output dropped (evidence byte budget); call the tool for it"
@@ -4507,6 +4769,12 @@ def _line_of(entry: LedgerEntry) -> str:
 
 # How an entry the pipeline wrote about a call it did not make begins.
 NOT_RUN_PREFIX = "not run:"
+# How the entry of a call no request went out for ends that the run was to have:
+# its server could not be attached, or does not offer the tool. No call was
+# made, and the run lost its answer (:func:`lost_unmade`).
+NO_TOOL_TO_CALL = NOT_RUN_PREFIX + " the server gave no tool to call ({why})"
+# How the entry of a step the pack's budget stopped begins.
+STOPPED_BY_BUDGET = NOT_RUN_PREFIX + " the pack's budget of "
 # How the line of a reputation lookup that was not made ends.
 LOOKUP_NOT_MADE_NOTE = "; this says nothing about the sample"
 
@@ -4532,6 +4800,50 @@ def was_not_made(entry: Any) -> bool:
     return str(text or "").startswith(NOT_RUN_PREFIX)
 
 
+def _said_of_failure(entry: Any) -> str:
+    if isinstance(entry, Mapping):
+        return str(entry.get("error") or entry.get("output") or "")
+    return str(getattr(entry, "error", None) or getattr(entry, "output", None) or "")
+
+
+def lost_unmade(entry: Any) -> bool:
+    """Whether an entry is a call never made because its server gave no tool to call.
+
+    Unlike a step with nothing to ask, the run was to have its answer
+    (:data:`NO_TOOL_TO_CALL`).
+    """
+    return _said_of_failure(entry).startswith(NO_TOOL_TO_CALL.split("{", 1)[0])
+
+
+def _stopped_by_budget(entry: Any) -> bool:
+    return _said_of_failure(entry).startswith(STOPPED_BY_BUDGET)
+
+
+def _unattached_reason(server: str) -> str:
+    from malspark.providers.servers import UNAVAILABLE_REASON
+
+    return UNAVAILABLE_REASON.format(name=server)
+
+
+def _unattached_server(reason: str) -> str:
+    """The server a degradation reason says could not be attached, or ``""``."""
+    head, tail = _unattached_reason("\0").split("\0")
+    if not (reason.startswith(head) and reason.endswith(tail)):
+        return ""
+    return reason[len(head) : len(reason) - len(tail)]
+
+
+def _was_unattached(entry: Any) -> bool:
+    """Whether an entry says its own server could not be attached.
+
+    An entry stored before such a call was filed as not made holds the reason
+    alone.
+    """
+    reason = _unattached_reason(str(getattr(entry, "server", None) or ""))
+    said = _said_of_failure(entry)
+    return said == reason or (lost_unmade(entry) and reason in said)
+
+
 def _short(text: str | None, limit: int | None = None) -> str:
     """``text`` on one line, whole, or cut to ``limit`` (the pack's detail by default)."""
     flat = " ".join(str(text or "").split())
@@ -4540,8 +4852,12 @@ def _short(text: str | None, limit: int | None = None) -> str:
     return flat if limit is None or len(flat) <= limit else flat[: max(1, limit - 1)] + "…"
 
 
-def _names(values: Any, head: int | None = None) -> str:
-    """The names, all of them, or the first ``head`` (the pack's detail) and how many more."""
+def _names(values: Any, head: int | None = None, what: str = "listed") -> str:
+    """The names, all of them, or how many of how many are listed and the first ``head``.
+
+    The count stands before the names (:func:`_part_of`), ``what`` its noun;
+    ``head`` is the pack's detail unless given.
+    """
     items = [str(v) for v in (values or []) if str(v).strip()]
     if not items:
         return ""
@@ -4549,7 +4865,18 @@ def _names(values: Any, head: int | None = None) -> str:
         head = _detail().list_head
     if head is None or len(items) <= head:
         return ", ".join(items)
-    return f"{', '.join(items[:head])} (+{len(items) - head} more)"
+    if head <= 0:
+        return f"0 of {_n(len(items))} {what}"
+    return _part_of(head, len(items), what) + ", ".join(items[:head])
+
+
+def _part_of(shown: int, total: int, what: str = "places") -> str:
+    """``2 of 7 places: ``, before a list that is not whole; ``""`` before a whole one.
+
+    A count of what is left out stands at the head of its own list: behind
+    the last item it reads as the next list's.
+    """
+    return f"{_n(shown)} of {_n(total)} {what}: " if shown < total else ""
 
 
 def _cut(raw: str, width: int | None, *, path: bool = False) -> str:
@@ -4742,6 +5069,14 @@ def _hashes(data: dict[str, Any]) -> str:
 _SIGNING_SCHEMES = ("authenticode", "apk", "macho")
 
 
+def _verified_words(block: Mapping[str, Any]) -> str:
+    """What the answer says of a signature it found: checked, or only that one is there."""
+    valid = block.get("valid")
+    if isinstance(valid, bool):
+        return "valid" if valid else "not valid"
+    return "not verified"
+
+
 def _signature(data: dict[str, Any]) -> str:
     if data.get("applicable") is False:
         return "no code-signing scheme for this format"
@@ -4749,13 +5084,15 @@ def _signature(data: dict[str, Any]) -> str:
     auth = data.get("authenticode") or {}
     if isinstance(auth, dict) and auth.get("present"):
         who = ", ".join(f"{k} {_sample(auth[k])}" for k in ("subject", "issuer") if auth.get(k))
-        present.append(f"authenticode present{f' ({who})' if who else ''}")
+        held = f"authenticode present, {_verified_words(auth)}"
+        present.append(f"{held}{f' ({who})' if who else ''}")
     apk = data.get("apk") or {}
     if isinstance(apk, dict) and apk.get("present"):
-        present.append(f"apk {', '.join(str(s) for s in apk.get('schemes') or []) or 'present'}")
+        schemes = ", ".join(str(s) for s in apk.get("schemes") or []) or "present"
+        present.append(f"apk {schemes}, {_verified_words(apk)}")
     macho = data.get("macho") or {}
     if isinstance(macho, dict) and macho.get("present"):
-        present.append("mach-o code signature present")
+        present.append(f"mach-o code signature present, {_verified_words(macho)}")
     if not present and _carries_signature(data) is None:
         # A file the tool could not read for one is not an unsigned one.
         blocks = (block for block in (auth, apk, macho) if isinstance(block, dict))
@@ -4807,7 +5144,11 @@ def _pe(data: dict[str, Any]) -> str:
     packers = [
         p.get("name", p) if isinstance(p, dict) else p for p in data.get("packer_signatures") or []
     ]
-    parts.append(f"packer signatures {_names(packers) or 'none'}")
+    if packers:
+        parts.append(f"packer signatures {_names(packers)}")
+    elif data.get("packer_signatures") is not None:
+        # A list of known packers that names none is no word on whether one was used.
+        parts.append("packer signatures none matched (no proof that none is used)")
     overlay = data.get("overlay") or {}
     if isinstance(overlay, dict) and overlay.get("present"):
         parts.append(f"overlay {_n(overlay.get('size'))} bytes")
@@ -4876,9 +5217,8 @@ def _macho(data: dict[str, Any]) -> str:
     shown = slices if head is None else slices[:head]
     text = f"{'fat' if data.get('fat') else 'thin'}, {len(slices)} slices"
     if shown:
-        text += ": " + " | ".join(_macho_slice(row) for row in shown)
-        if len(shown) < len(slices):
-            text += f" (+{len(slices) - len(shown)} more)"
+        text += f": {_part_of(len(shown), len(slices), 'listed')}"
+        text += " | ".join(_macho_slice(row) for row in shown)
     if "entitlements_present" in data:
         text += f"; entitlements {'present' if data['entitlements_present'] else 'absent'}"
     return text
@@ -5018,9 +5358,24 @@ def _file_names_said(data: dict[str, Any]) -> str:
     return text
 
 
+# How much of what a rule says of itself its line keeps: every shipped rule's text whole.
+_RULE_SAID_CHARS = 160
+
+
+def _rule_described(match: dict[str, Any]) -> str:
+    """A matched rule's name with what the rule says of itself, which may say how little it is."""
+    name = str(match.get("rule") or match.get("name") or "")
+    meta = match.get("meta")
+    said = meta.get("description") if isinstance(meta, dict) else None
+    if not name.strip() or not str(said or "").strip():
+        return name
+    width = min(_RULE_SAID_CHARS, _detail().text_head or _RULE_SAID_CHARS)
+    return f'{name} "{_sample_text(said, width)}"'
+
+
 def _yara(data: dict[str, Any]) -> str:
     matches = [m for m in (data.get("matches") or []) if isinstance(m, dict)]
-    names = [str(m.get("rule") or m.get("name") or "") for m in matches]
+    names = [_rule_described(m) for m in matches]
     text = f"{len(matches)} hits of {data.get('rule_count', '?')} rules"
     if names:
         text = f"{text} ({_names(names)})"
@@ -5043,18 +5398,27 @@ def _capa(data: dict[str, Any]) -> str:
     it, and the rules left out for room are counted with theirs.
     """
     rows = [r for r in (data.get("capabilities") or []) if isinstance(r, dict)]
-    text = f"{len(rows)} capabilities{_over_functions(data)}"
+    text = f"{_n(len(rows))} rule{'' if len(rows) == 1 else 's'} matched{_over_functions(data)}"
     if not rows:
         return text
     head = _detail().list_head
     shown = rows if head is None else rows[:head]
     items = [item for item in (_capa_item(r) for r in shown) if item.strip()]
-    text += f" ({', '.join(items)}{_rules_left_out(rows[len(shown) :])})"
+    text += _rules_left_out(rows[len(shown) :])
+    if items:
+        text += f" ({', '.join(items)})"
     if any(r.get("addresses") for r in rows):
         text += "; each rule @ the offsets from the image base where it matched"
     if any(technique_ids_in(r.get("attck")) for r in rows):
         text += "; in brackets the ATT&CK ids that rule asserts"
-    return text
+    return f"{text}; {A_MATCH_IS_A_LEAD}"
+
+
+# Said at the end of a code-rule line: what a match shows, and what it does not.
+A_MATCH_IS_A_LEAD = (
+    "a match is a pattern found in code, text or recorded events, a lead and not shown "
+    "behaviour, whatever the rule is called"
+)
 
 
 def _over_functions(data: dict[str, Any]) -> str:
@@ -5077,14 +5441,13 @@ def _over_functions(data: dict[str, Any]) -> str:
 
 
 def _rules_left_out(rows: list[dict[str, Any]]) -> str:
-    """`` (+3 more rules, with T1027, T1140)``: the rules with no room, and the ids they assert."""
+    """``, 3 of them not listed (they assert T1027, T1140)``: the rules left out."""
     if not rows:
         return ""
     ids = technique_ids_in([i for row in rows for i in technique_ids_in(row.get("attck"))])
-    if not ids:
-        return f" (+{len(rows)} more)"
-    noun = "rule" if len(rows) == 1 else "rules"
-    return f" (+{len(rows)} more {noun}, with {_names(ids)})"
+    return f", {_n(len(rows))} of them not listed" + (
+        f" (they assert {_names(ids, what='ids')})" if ids else ""
+    )
 
 
 def _capa_item(row: dict[str, Any]) -> str:
@@ -5100,8 +5463,7 @@ def _capa_item(row: dict[str, Any]) -> str:
     shown = addresses if head is None or len(addresses) <= head else addresses[:head]
     if not shown:
         return f"{rule} @ {len(addresses)} places"
-    more = f" (+{len(addresses) - len(shown)} more)" if len(shown) < len(addresses) else ""
-    return f"{rule} @ {' '.join(shown)}{more}"
+    return f"{rule} @ {_part_of(len(shown), len(addresses))}{' '.join(shown)}"
 
 
 # Said beside a count read from the job's own detonation alone, in a pack that
@@ -5176,16 +5538,34 @@ def _sigma(data: dict[str, Any]) -> str:
     return text
 
 
+def _benign_share(rate: Any) -> tuple[float, str] | None:
+    """The measured share of benign files an association holds on, and as a line writes it:
+    one that rounds to nothing though a file shows it is not written as none."""
+    share = rate.get("seen_on_benign_percent") if isinstance(rate, dict) else None
+    if isinstance(share, bool) or not isinstance(share, int | float):
+        return None
+    return share, "<0.1%" if not share and rate.get("seen_on_benign_files") else f"{share}%"
+
+
+def _with_shares(shares: dict[str, tuple[float, str] | None], what: str) -> str:
+    """The names, each with its share where one was measured, behind what the shares are of."""
+    head = f" (with the share of benign files {what})" if any(shares.values()) else ""
+    named = [f"{name} {share[1]}" if share else name for name, share in shares.items()]
+    return f"{head} {_names(named)}"
+
+
 def _api_capability(data: dict[str, Any]) -> str:
     rows = [r for r in (data.get("capabilities") or []) if isinstance(r, dict)]
     catalogued = [r for r in rows if r.get("category")]
     behaviours = sorted({str(r.get("category")) for r in catalogued})
-    techniques: list[str] = []
+    # Each with the share of the rarest rule the names matched for it.
+    techniques: dict[str, tuple[float, str] | None] = {}
     for row in rows:
         for cited in row.get("techniques") or []:
             tid = str(cited.get("technique_id") or "") if isinstance(cited, dict) else ""
-            if tid and tid not in techniques:
-                techniques.append(tid)
+            if tid:
+                shares = [techniques.get(tid), _benign_share(cited.get("measured"))]
+                techniques[tid] = min(filter(None, shares), default=None)
     # An association from a reference table, not an observation: BitBlt and
     # CreateCompatibleDC are listed under screen capture on any GUI program.
     text = (
@@ -5195,9 +5575,14 @@ def _api_capability(data: dict[str, Any]) -> str:
     if data.get("resolved_at_runtime_from_hashes") and all(r.get("obtained") for r in rows):
         text += f" (names {RESOLVED_AT_RUNTIME}, not imports)"
     if behaviours:
-        text += f", behaviours {_names(behaviours)}"
+        rates = data.get("behaviour_rates")
+        rates = rates if isinstance(rates, dict) else {}
+        # The shares are of files that import the names, however this file came by them.
+        held = {name: _benign_share(rates.get(name)) for name in behaviours}
+        text += f", behaviours{_with_shares(held, 'whose imports hold it')}"
     if techniques:
-        text += f", associated techniques {_names(techniques)}"
+        said = _with_shares(techniques, "its rarest matched rule fires on")
+        text += f", associated techniques{said}"
     return text
 
 
@@ -5242,8 +5627,149 @@ def _where_given(
     return line
 
 
+# How many different command lines the processes line shows of one image, how
+# many where each is of a kind of its own, and how much of each.
+COMMAND_LINES_SHOWN = 6
+COMMAND_KINDS_SHOWN = 12
+COMMAND_LINE_CHARS = 300
+
+# The searches of the sandbox's processes a pack written for the report's
+# writers names (:func:`process_searches`), who open no entry themselves; none
+# outside. An agent's copy names none: it would change with every search.
+_PROCESS_SEARCHES: ContextVar[Sequence[LedgerEntry]] = ContextVar(
+    "pack_process_searches", default=()
+)
+_SEARCHES_NAMED = 30
+
+
+def process_searches(rows: Any) -> list[LedgerEntry]:
+    """The run's answers of the item reader asked for processes by a text or a process id."""
+    out: list[LedgerEntry] = []
+    for row in rows or []:
+        try:
+            entry = row if isinstance(row, LedgerEntry) else LedgerEntry.model_validate(row)
+        except Exception:  # noqa: BLE001 — :func:`pack_entries` counts and says an unreadable row
+            continue
+        if not entry.ok or kind_of(entry) != "sandbox_items" or not isinstance(entry.args, dict):
+            continue
+        asked = entry.args
+        if str(asked.get("section") or "").strip().lower() == "processes" and (
+            asked.get("contains") or asked.get("pid")
+        ):
+            out.append(entry)
+    return out
+
+
+def _searches_said() -> str:
+    """The searches of the detonation the line is of: each entry, what it asked and found."""
+    from malspark.analysis.detonation_reads import later_detonation_name
+
+    current = _CURRENT.get()
+    of = later_detonation_name(current) if current is not None else ""
+    said = []
+    for entry in _PROCESS_SEARCHES.get():
+        if later_detonation_name(entry) != of:
+            continue
+        asked = entry.args or {}
+        what = (
+            _quoted(_cut(str(asked["contains"]), 80))
+            if asked.get("contains")
+            else f"process id {_sample_text(asked.get('pid'), 20)}"
+        )
+        found = entry.structured.get("matched") if isinstance(entry.structured, dict) else None
+        rows = f", {_n(found)} row{'' if found == 1 else 's'}" if isinstance(found, int) else ""
+        said.append(f"[{entry.id}] ({what}{rows})")
+    if not said:
+        return ""
+    return f"; searches of these processes stand in {_names(said, _SEARCHES_NAMED, 'entries')}"
+
+
+def _command_line_width() -> int:
+    detail = _detail().text_head
+    return COMMAND_LINE_CHARS if detail is None else min(detail, COMMAND_LINE_CHARS)
+
+
+def _command_line(line: str) -> str:
+    """A process's command line, quoted, at most :data:`COMMAND_LINE_CHARS` of it."""
+    return f'"{_sample_text(line, _command_line_width(), quoted=True)}"'
+
+
+def _image_commands(image: str, rows: list[dict[str, Any]], entry: str) -> tuple[str, bool]:
+    """One image: how many processes ran it, its first command lines, and whether that is all.
+
+    The first line of each kind (``command_kinds``), up to
+    :data:`COMMAND_KINDS_SHOWN` of them, comes before a second line of any. The
+    head says how many rows state no command line and, where more lines stand
+    in the entry, how many of how many are shown, kinds too where one is left
+    out.
+    """
+    lines = [str(row.get("command_line") or "").strip() for row in rows]
+    first = {line: at for at, line in reversed(list(enumerate(lines))) if line}
+    distinct = sorted(first, key=first.__getitem__)
+    kinds = [kind.example for kind in command_kinds((first[line], line) for line in distinct)]
+    head = _detail().list_head
+    most = min(COMMAND_KINDS_SHOWN, max(COMMAND_LINES_SHOWN, len(kinds)))
+    picked = list(dict.fromkeys([*kinds, *distinct]))[: most if head is None else min(head, most)]
+    text = f"{image} ×{_n(len(rows))}"
+    said = []
+    if not distinct:
+        said.append("no command line recorded")
+    elif unstated := lines.count(""):
+        said.append(f"{_n(unstated)} with no command line recorded")
+    if len(picked) < len(distinct):
+        where = f" in {entry}" if entry else ""
+        of_kinds = f" and {len(picked)} of {_n(len(kinds))} kinds"
+        said.append(
+            f"{len(picked)} of {_n(len(distinct))} distinct command lines"
+            f"{of_kinds if len(picked) < len(kinds) else ''}, "
+            f"{_n(len(distinct) - len(picked))} more{where}"
+        )
+    if said:
+        text += f" ({'; '.join(said)})"
+    whole = len(picked) == len(distinct) and all(
+        len(line) <= _command_line_width() for line in picked
+    )
+    shown = sorted(picked, key=first.__getitem__)
+    if shown:
+        text += f": {', '.join(_command_line(line) for line in shown)}"
+    return text, whole
+
+
+def _by_task(
+    render: Callable[[dict[str, Any]], str], what: str, *lists: str
+) -> Callable[[dict[str, Any]], str]:
+    """``render``'s line, and how many rows of ``lists`` each task of the sandbox holds.
+
+    One detonation can run the file in several guests, and a count over all of them
+    is no guest's, nor is one of a single guest's rows every guest's. Said only where
+    the view holds every row and one names its task; rows that name none are counted
+    as such.
+    """
+
+    def line(data: dict[str, Any]) -> str:
+        rows = [r for key in lists for r in data.get(key) or [] if isinstance(r, dict)]
+        tasks = Counter(str(r.get("task") or r.get(PROCESS_TASK_KEY) or "") for r in rows)
+        unnamed = tasks.pop("", 0)
+        # A list answered in part states its whole count beside it, or the next page.
+        paged = data.get("next_offset") is not None or any(f"{key}_total" in data for key in lists)
+        if not tasks or paged:
+            return render(data)
+        said = [f"{_sample(task)} {_n(count)}" for task, count in tasks.items()]
+        if unnamed:
+            said.append(f"no task named {_n(unnamed)}")
+        return f"{render(data)}; {what} by task: {', '.join(said)}"
+
+    return line
+
+
 def _sandbox_processes(data: dict[str, Any]) -> str:
+    """The processes: each image with its count and command lines, the sample's tree first.
+
+    The names alone where the sandbox recorded no command line.
+    """
     rows = [r for r in (data.get("processes") or []) if isinstance(r, dict)]
+    if any(str(r.get("command_line") or "").strip() for r in rows):
+        return _processes_by_image(data, rows)
     # A process's image name is the sample's to choose; the words beside a
     # row the view marks as where the sandbox started the submitted file from
     # are the platform's (``sandbox_report.staged_words``).
@@ -5256,13 +5782,65 @@ def _sandbox_processes(data: dict[str, Any]) -> str:
     return f"{text} ({_names(names)})" if names else text
 
 
+def _processes_by_image(data: dict[str, Any], rows: list[dict[str, Any]]) -> str:
+    groups: dict[bool | None, dict[tuple[str, str], list[dict[str, Any]]]] = {}
+    for row in rows:
+        side = row.get(SAMPLE_TREE_KEY)
+        side = side if isinstance(side, bool) else None
+        image = (str(row.get("name") or ""), staged_words(row))
+        groups.setdefault(side, {}).setdefault(image, []).append(row)
+    current = _CURRENT.get()
+    entry = f"[{current.id}]" if current is not None else ""
+    total = sum(map(len, groups.values()))
+    head = _detail().list_head
+    left = total if head is None else min(head, total)
+    whole = left == total
+    text = f"{_n(data.get('total', len(rows)))} processes"
+    if left < total:
+        text += f", {_part_of(left, total, 'images listed').removesuffix(': ')}"
+    for side, whose in (
+        (True, "in the sample's process tree"),
+        (False, "outside the sample's process tree"),
+        (None, "not placed by the report"),
+    ):
+        images = groups.get(side)
+        if not images or left <= 0:
+            continue
+        said = [
+            _image_commands(
+                _sample(name, path=True) + (f" ({words})" if words else ""), held, entry
+            )
+            for (name, words), held in list(images.items())[:left]
+        ]
+        left -= len(said)
+        whole = whole and all(all_of_it for _text, all_of_it in said)
+        # A report that places no process says nothing of the tree.
+        text += f"; {whose}: " if len(groups) > 1 or side is not None else ": "
+        text += " | ".join(image for image, _all_of_it in said)
+    # A line cut to its count alone is an entry left out, which the pack says itself.
+    if not whole and head != 0 and current is not None:
+        from malspark.analysis.detonation_reads import later_detonation_name
+
+        name = later_detonation_name(current)
+        of = f" with detonation {name}" if name else ""
+        text += f"; `{current.tool}`{of} lists every row, its command line whole"
+    return text + _searches_said()
+
+
+# What the network line says of a view with no row: a sandbox's lists are what
+# it chose to state, so none is no proof that nothing was contacted.
+NO_NETWORK_ROW = (
+    "no network activity recorded (the sandbox's lists need not hold every contact there was)"
+)
+
+
 def _sandbox_network(data: dict[str, Any]) -> str:
     parts = [
         f"{key} {data.get(f'{key}_total', len(data[key]))}"
         for key in sandbox_tools.NETWORK_VIEW_KINDS
         if data.get(key)
     ]
-    none = "no row of the kinds given" if data.get("absent") else "no network activity recorded"
+    none = "no row of the kinds given" if data.get("absent") else NO_NETWORK_ROW
     text = ", ".join(parts) or none
     # Whose rows they are is said in the room the pack leaves its words.
     makers = _network_makers() if _FURTHER_WORDS.get() else ""
@@ -5355,24 +5933,38 @@ LAUNCHER_S_SIGNATURE = "a signature of the platform's launcher, not in the count
 def _signature_indicators(
     name: str, held: list[dict[str, Any]], left_out: Any, launcher: bool = False
 ) -> str:
-    """A signature's indicators as its entry holds them, with what the entry left out.
+    """A signature's indicators as its entry holds them, how many of the report's before them.
 
+    An indicator the report repeats is counted as often as the report states it.
     ``launcher``: the entry's rows, and so the line's count, hold no such
     signature, and it is the generated launcher's.
     """
     head = _detail().list_head
     shown = held if head is None else held[:head]
-    whose = f" ({LAUNCHER_S_SIGNATURE})" if launcher else ""
-    text = f"{_sample(name)}{whose}: " + " | ".join(_indicator(i) for i in shown)
+    in_entry = _times_stated(held)
+    beyond = left_out if isinstance(left_out, int) and not isinstance(left_out, bool) else 0
+    counted = f"{_n(_times_stated(shown))} of {_n(in_entry + max(0, beyond))} listed"
     if len(shown) < len(held):
-        text += f" (+{len(held) - len(shown)} more held by this entry)"
-    if isinstance(left_out, int) and not isinstance(left_out, bool) and left_out > 0:
-        text += f" (+{left_out} more the report states, beyond this entry)"
-    return text
+        counted += f", {_n(in_entry)} in this entry"
+    if launcher:
+        counted += f"; {LAUNCHER_S_SIGNATURE}"
+    return f"{_sample(name)} ({counted}): " + " | ".join(_indicator(i) for i in shown)
 
 
-def _indicator_groups(data: dict[str, Any]) -> list[str]:
-    """Each signature's indicators the entry lists, in the entry's order, one text each."""
+def _times_stated(indicators: list[dict[str, Any]]) -> int:
+    """How many indicators of the report the entry's rows stand for, each repeat counted."""
+    return sum(
+        times if isinstance(times := item.get("times"), int) and times > 1 else 1
+        for item in indicators
+    )
+
+
+def _indicator_groups(data: dict[str, Any]) -> list[tuple[str, bool]]:
+    """Each signature's indicators the entry lists, in the entry's order, one text each.
+
+    Beside each text, whether one of the indicators it shows states values and
+    no word of what was done with them (neither an event nor a description).
+    """
     groups: dict[str, list[dict[str, Any]]] = {}
     for item in data.get("indicators") or []:
         if isinstance(item, dict):
@@ -5386,11 +5978,17 @@ def _indicator_groups(data: dict[str, Any]) -> list[str]:
     # A page of the rows, or part of the indicators, does not settle whose it is.
     whole = "next_offset" not in data
     return [
-        _signature_indicators(
-            name,
-            held,
-            left.get(name),
-            whole and name not in counted and not left.get(name) and _of_the_launcher(held),
+        (
+            _signature_indicators(
+                name,
+                held,
+                left.get(name),
+                whole and name not in counted and not left.get(name) and _of_the_launcher(held),
+            ),
+            any(
+                item.get("values") and not (item.get("event") or item.get("description"))
+                for item in held[: _detail().list_head]
+            ),
         )
         for name, held in groups.items()
     ]
@@ -5408,7 +6006,10 @@ def _indicators_suffix(data: dict[str, Any], room: int | None) -> str:
 
     Each signature's indicators whole or not at all, in the entry's order; the
     signatures whose indicators are not shown are counted, with where they
-    are. ``""`` where the entry holds none, or not even the count fits.
+    are. ``""`` where the entry holds none, or not even the count fits. What
+    the entry says once of the indicators it lists
+    (``sandbox_tools.INDICATORS_STATEMENT_KEY``) follows them, where one of
+    those shown needs it and in the room they all leave.
     """
     if room == 0:
         return ""
@@ -5419,18 +6020,23 @@ def _indicators_suffix(data: dict[str, Any], room: int | None) -> str:
     if head == 0:
         said = _indicators_not_shown(len(parts))
         return said if room is None or len(said) <= room else ""
-    text = ""
-    for at, part in enumerate(parts if head is None else parts[:head]):
+    text, shown = "", 0
+    for at, (part, _open) in enumerate(parts if head is None else parts[:head]):
         rest = len(parts) - at - 1
         tail = len(_indicators_not_shown(rest)) if rest else 0
         line = f"{text}; {'indicators of ' if not at else ''}{part}"
         if room is not None and len(line) + tail > room:
-            said = text + _indicators_not_shown(len(parts) - at)
-            return said if len(said) <= room else text
-        text = line
-    shown = len(parts) if head is None else min(head, len(parts))
+            break
+        text, shown = line, at + 1
     if shown < len(parts):
-        text += _indicators_not_shown(len(parts) - shown)
+        said = _indicators_not_shown(len(parts) - shown)
+        if room is None or len(text) + len(said) <= room:
+            text += said
+    statement = data.get(sandbox_tools.INDICATORS_STATEMENT_KEY)
+    if statement and any(is_open for _part, is_open in parts[:shown]):
+        said = f"; {_one_line(str(statement))}"
+        if room is None or len(text) + len(said) <= room:
+            text += said
     return text
 
 
@@ -5445,6 +6051,8 @@ def _sandbox_signatures(data: dict[str, Any]) -> str:
     names = [
         f"{name} (outside the sample's process tree)"
         if name and r.get(SAMPLE_TREE_KEY) is False
+        else f"{name} (names no process)"
+        if name and r.get(WHOSE_ACT_KEY)
         else name
         for name, r in zip(names, rows, strict=True)
     ]
@@ -5476,7 +6084,9 @@ def _sandbox_dropped(data: dict[str, Any]) -> str:
     if not isinstance(total, int):
         return f"{total} files"
     launcher = data.get("platform_files_total", len(data.get("platform_files") or []))
-    return dropped_words(total - regions, regions, launcher)
+    words = dropped_words(total - regions, regions, launcher)
+    endings = data.get(APPENDED_ENDINGS_KEY)
+    return f"{words}; {_sample(endings)}" if endings else words
 
 
 def _sandbox_channels(data: dict[str, Any]) -> str:
@@ -5512,7 +6122,8 @@ def _sandbox_sections(data: dict[str, Any]) -> str:
         elif name == "processes":
             forms = sandbox_sections.process_id_forms(row)
             parts.append(f"{named} {count} ({_names(forms)})" if forms else f"{named} {count}")
-        elif launcher := row.get("platform_files"):
+        elif row.get(PLATFORM_FILES_KEY) or row.get(MEMORY_REGIONS_KEY):
+            launcher = row.get(PLATFORM_FILES_KEY) or 0
             regions = row.get(MEMORY_REGIONS_KEY) or 0
             words = dropped_words(count - launcher - regions, regions, launcher)
             ids = f"{prefix}:1" if count == 1 else f"{prefix}:1 to {prefix}:{count}"
@@ -5553,11 +6164,16 @@ def _pcap(
     the TLS names the capture holds, or their count. What is still left takes
     the names and requests each conversation carried
     (``pcap_summary.asked_words``), in order, with what they prove said once,
-    and last what follows where no flow row holds an address
-    (``ledger_projection.NO_FLOW_ROW``). The line begins with
+    then what follows where no flow row holds an address
+    (``ledger_projection.NO_FLOW_ROW``), and last, once, what that does not
+    mean (``ledger_projection.NO_FLOW_NOTE``). The line begins with
     whose capture it is, where the submission opened several tasks.
     """
-    from malspark.reporting.ledger_projection import NO_FLOW_ROW
+    from malspark.reporting.ledger_projection import (
+        NO_FLOW_NOTE,
+        NO_FLOW_ROW,
+        NO_FLOW_ROW_HOLDS,
+    )
 
     of = _sample(capture_of_words(data.get(CAPTURE_OF_KEY)))
     if data.get("empty"):
@@ -5608,7 +6224,13 @@ def _pcap(
     asked = [asked_words(row) if further else "" for row in conversations]
     lists = [lists_asked(row) for row in conversations]
 
-    def _line(shown: int, said: Sequence[str] = (), tls: str = "", named_in: int = -1) -> str:
+    def _line(
+        shown: int,
+        said: Sequence[str] = (),
+        tls: str = "",
+        named_in: int = -1,
+        noted: bool = False,
+    ) -> str:
         if not conversations:
             among = f" among the addresses read ({unread})" if unread else ""
             return f"{head}; no external conversations{among}{named}{tail}"
@@ -5624,6 +6246,8 @@ def _pcap(
         # Below zero nothing is said of them: the size the line is chosen at.
         if named_in >= 0 and (unsaid := sum(lists[named_in:shown])):
             notes.append(f"the names and requests sent in {_n(unsaid)} of these are in the entry")
+        if noted:
+            notes.append(NO_FLOW_NOTE)
         counted += f" ({'; '.join(notes)})" if notes else ""
         # Each line holds commas and semicolons of its own: the rows are parted by a bar.
         rows = " | ".join(
@@ -5704,7 +6328,14 @@ def _pcap(
             break
         left = None if left is None else left - extra
         said[index] = whole
-    return _line(low, said, tls, named_in) if tls or named_in >= 0 or any(said) else line
+    if not (tls or named_in >= 0 or any(said)):
+        return line
+    line = _line(low, said, tls, named_in)
+    if further and {NO_FLOW_ROW, NO_FLOW_ROW_HOLDS} & set(said):
+        noted = _line(low, said, tls, named_in, noted=True)
+        if left is None or len(noted) - len(line) <= left:
+            return noted
+    return line
 
 
 def _most_within(total: int, size: Callable[[int], int], room: int | None) -> int:
@@ -5819,7 +6450,7 @@ def _decoded_strings(data: dict[str, Any], max_chars: int | None = None) -> str:
     kinds = ", ".join(f"{_n(counts.get(kind, 0))} {kind}" for kind in emulated_strings.KINDS)
     head = (
         f"{_n(total)} recovered by emulation ({kinds}{f'; {looked}' if looked else ''}); "
-        f"{DECODED_STRINGS_PROVENANCE}"
+        f"{emulated_strings.DECODED_IS}; {DECODED_STRINGS_PROVENANCE}"
     )
     offsets = (
         'each as "string"@offset from the image base (a decoded string\'s call site, '
@@ -5921,9 +6552,7 @@ def _hash_item(row: dict[str, Any]) -> str:
     places = [p for p in row.get("occurrences") or [] if isinstance(p, dict)]
     head = _detail().list_head
     shown = places if head is None else places[:head]
-    where = " ".join(_hash_place(p) for p in shown)
-    if len(shown) < len(places):
-        where += f" (+{len(places) - len(shown)} more places)"
+    where = _part_of(len(shown), len(places)) + " ".join(_hash_place(p) for p in shown)
     return f"{row.get('value')} = {readings}" + (f" @ {where}" if where else "")
 
 
@@ -6136,9 +6765,8 @@ def _blob_item(row: dict[str, Any]) -> str:
     places = [p for p in row.get("references") or [] if isinstance(p, dict)]
     head = _detail().list_head
     shown = places if head is None else places[:head]
-    refs = " ".join(f"{p.get('at')}{_around(p)}{_passed_to(p)}" for p in shown)
-    if len(shown) < len(places):
-        refs += f" (+{len(places) - len(shown)} more)"
+    refs = _part_of(len(shown), len(places))
+    refs += " ".join(f"{p.get('at')}{_around(p)}{_passed_to(p)}" for p in shown)
     where = row.get("rva") or f"file {row.get('offset')}"
     item = f"{text}@{where} [{scheme}]"
     if refs:
@@ -6161,10 +6789,11 @@ DECODED_BLOBS_PROVENANCE = (
 )
 
 # What the schemes cannot see, said wherever their answer is shown, so an empty
-# or short line is not read as the file holding no other encoded text.
+# or short line is not read as a finding about the whole file; whether the file
+# holds such text is nothing the schemes looked at, so nothing is said of it.
 DECODED_BLOBS_RECALL = (
     "text whose encoded bytes already read as printable text is not decoded by these schemes "
-    "unless a header states where it ends, so other encoded text may remain"
+    "unless a header states where it ends"
 )
 
 
@@ -6186,6 +6815,40 @@ def _partial_compare() -> str:
     return f"{DECODED_BLOBS_PARTIAL_COMPARE} ({_one_line(str(said))})"
 
 
+def _chance_readings(data: Mapping[str, Any]) -> str:
+    """``; 1 reading code refers to is of a length …, no recovered text: …``, or ``""``.
+
+    The answer's ``candidates``, those code refers to apart from those that are
+    listed for their other reading alone: each with how many texts of its length
+    or longer random bytes would give there, as many as the pack's detail shows.
+    """
+    rows = [r for r in data.get(string_blobs.CANDIDATES) or [] if isinstance(r, dict)]
+    head = _detail().strings_shown
+    said = ""
+    for whose, held in (
+        ("code refers to", [r for r in rows if r.get("references")]),
+        (
+            "no code refers to, listed for the other reading a decoder recovered,",
+            [r for r in rows if not r.get("references")],
+        ),
+    ):
+        if not held:
+            continue
+        shown = held if head is None else held[:head]
+        items = "; ".join(
+            f"{_blob_item(row)}, {row.get('chance_texts')} such texts expected by chance"
+            + (f" at {at}" if (at := row.get(string_blobs.CHANCE_AT)) else "")
+            for row in shown
+        )
+        many = len(held) != 1
+        said += (
+            f"; {_n(len(held))} reading{'s' if many else ''} {whose} {'are' if many else 'is'} "
+            f"of a length chance gives too, {'candidates' if many else 'a candidate'} and no "
+            f"recovered text: {_part_of(len(shown), len(held))}{items}"
+        )
+    return said
+
+
 def _decoded_blobs(data: dict[str, Any], max_chars: int | None = None) -> str:
     """The texts the platform decoded from the data sections, and who refers to each.
 
@@ -6202,23 +6865,26 @@ def _decoded_blobs(data: dict[str, Any], max_chars: int | None = None) -> str:
     not_compared = int(data.get(string_blobs.NOT_COMPARED) or 0)
     unread = data.get(string_blobs.KEYED_UNREAD)
     apart = (
-        f"; {_n(not_compared)} more decodings no code refers to and not compared with the "
+        f"; {_n(not_compared)} more readings no code refers to and not compared with the "
         "decoder's whole rows, not shown, listed with include_unreferenced"
         if not_compared
         else ""
     )
     counts = (
         f"{f'{_n(also)} also recovered by {decoders}; ' if decoders else ''}"
-        f"{_n(unreferenced)} more decodings no code refers "
+        f"{_n(unreferenced)} more readings no code refers "
         "to, not shown, one decode_string_blobs call away with include_unreferenced"
         f"{apart}{f'; {partial_compare}' if partial_compare else ''}"
         f"{f'; {_one_line(str(unread))}' if unread else ''}"
     )
+    chance = _chance_readings(data)
     if not rows:
-        return (
-            f"no encoded text found by the platform's static schemes ({counts}); "
-            f"{DECODED_BLOBS_RECALL}"
-        )
+        none = f"no encoded text found by the platform's static schemes ({counts})"
+        said = f"{none}{chance}; {DECODED_BLOBS_RECALL}"
+        if chance and max_chars is not None and len(said) > max_chars:
+            count = len(data[string_blobs.CANDIDATES])
+            said = f"{none}; {_n(count)} listed under candidates; {DECODED_BLOBS_RECALL}"
+        return said
     head = (
         f"{_n(total)} texts decoded from the data sections by the platform's static schemes, "
         f"nothing run ({counts}); {DECODED_BLOBS_RECALL}; {DECODED_BLOBS_PROVENANCE}; each as "
@@ -6234,10 +6900,14 @@ def _decoded_blobs(data: dict[str, Any], max_chars: int | None = None) -> str:
             else DECODED_BLOBS_ROOM_SENTENCE.format(shown=_n(shown), total=_n(total), offset=shown)
         )
         items = "; ".join(_blob_item(row) for row in rows[:shown])
-        return f"{head}; {said}" + (f": {items}" if shown else "")
+        # Told whole only in room every recovered text leaves.
+        return f"{head}; {said}" + (f": {items}" if shown else "") + (beside if shown else "")
 
     strings_shown = _detail().strings_shown
     shown = len(rows) if strings_shown is None else min(len(rows), strings_shown)
+    beside = chance
+    if chance and max_chars is not None and len(_line(shown)) > max_chars:
+        beside = f"; {_n(len(data[string_blobs.CANDIDATES]))} more listed under candidates"
     return _fit(_line, shown, max_chars)
 
 
@@ -6280,9 +6950,7 @@ def _behaviour_item(
     items = [str(i) for i in row.get("items") or []]
     head = _detail().list_head
     shown = items if head is None else items[:head]
-    cited = ", ".join(shown) + (
-        f" +{len(items) - len(shown)} more" if len(shown) < len(items) else ""
-    )
+    cited = _part_of(len(shown), len(items), "items") + ", ".join(shown)
     said = f"{row.get('kind')} {_quoted(str(row.get('value') or ''))}"
     attribution = behaviour_code.attribution_words(row)
     if attribution and not with_words:
@@ -6299,9 +6967,8 @@ def _behaviour_item(
     if not held:
         return f"{said} {only}"
     places = held if head is None else held[:head]
-    words = " and ".join(_behaviour_holding(h, functions) for h in places)
-    if len(places) < len(held):
-        words += f" (+{len(held) - len(places)} more places)"
+    words = _part_of(len(places), len(held))
+    words += " and ".join(_behaviour_holding(h, functions) for h in places)
     return f"{said} held at {words}"
 
 
@@ -6603,10 +7270,7 @@ def _place(place: dict[str, Any]) -> str:
 def _places(places: list[dict[str, Any]]) -> str:
     head = _detail().list_head
     shown = places if head is None else places[:head]
-    said = " ".join(_place(p) for p in shown)
-    if len(shown) < len(places):
-        said += f" (+{len(places) - len(shown)} more places)"
-    return said
+    return _part_of(len(shown), len(places)) + " ".join(_place(p) for p in shown)
 
 
 def _constant_item(row: dict[str, Any]) -> str:
@@ -6680,9 +7344,7 @@ def _anti_analysis_item(group: tuple[tuple[str, str], list[dict[str, Any]]]) -> 
     ]
     head = _detail().list_head
     shown = places if head is None else places[:head]
-    said = " ".join(shown)
-    if len(shown) < len(places):
-        said += f" (+{len(places) - len(shown)} more places)"
+    said = _part_of(len(shown), len(places)) + " ".join(shown)
     rules = list(dict.fromkeys(str(c.get("rule")) for row in rows for c in _rule_marks(row)))
     agrees = f" (agrees with {_rules_named()}: {', '.join(rules)})" if rules else ""
     return f"{category}: {what} @ {said}{agrees}"
@@ -7085,8 +7747,8 @@ def _detection_labels(labels: list[str]) -> str:
     ranked = sorted(counts, key=lambda label: -counts[label])
     detail = _detail()
     shown = ranked if detail.labels_shown is None else ranked[: detail.labels_shown]
-    bound = f", {len(shown)} shown" if len(ranked) > len(shown) else ""
-    text = (
+    bound = f", {len(shown)} of {len(ranked)} listed" if len(ranked) > len(shown) else ""
+    return (
         f"{len(labels)} detection labels, {len(ranked)} distinct "
         f"(engines per label, most first{bound}): "
         + ", ".join(
@@ -7094,9 +7756,6 @@ def _detection_labels(labels: list[str]) -> str:
             for label in shown
         )
     )
-    if len(ranked) > len(shown):
-        text += f" (+{len(ranked) - len(shown)} more distinct labels)"
-    return text
 
 
 def _pack_kind(tool: str) -> str:
@@ -7360,8 +8019,13 @@ _RENDERERS: dict[str, Callable[[dict[str, Any]], str]] = {
     "event_rules": _sigma,
     "api_catalogue": _api_capability,
     "command_match": _lolbin,
-    "sandbox_processes": _where_given(_sandbox_processes, "processes"),
-    "sandbox_network": _where_given(_sandbox_network, *sandbox_tools.NETWORK_VIEW_KINDS),
+    "sandbox_processes": _where_given(
+        _by_task(_sandbox_processes, "processes", "processes"), "processes"
+    ),
+    "sandbox_network": _where_given(
+        _by_task(_sandbox_network, "tcp and udp flows", "tcp", "udp"),
+        *sandbox_tools.NETWORK_VIEW_KINDS,
+    ),
     "sandbox_signatures": _where_given(_sandbox_signatures, "signatures"),
     "sandbox_dropped_files": _where_given(_sandbox_dropped, "dropped", "files"),
     "sandbox_channels": _where_given(_sandbox_channels, "channels"),

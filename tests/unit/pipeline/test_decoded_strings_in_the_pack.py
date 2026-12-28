@@ -315,6 +315,7 @@ class TestTheLine:
         line = _line("floss", _answer(ROWS))
         assert line.startswith("[ev_0012] decoded strings: 5 recovered by emulation")
         assert "(4 decoded, 1 stack, 0 tight" in line
+        assert "decoded is any text an emulated routine wrote" in line
         assert "all 5 shown" in line
         assert 'routine 0x66e0: "fizzbuz"@0x2939, "Sample_widget"@0x212f' in line
         assert '"https://example.test/item/"@0x5a1f' in line

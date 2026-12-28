@@ -618,6 +618,9 @@ class TriageReportReader(ReportReader):
         guest_pid=("extra.pid",),
         process_guest_pid=("pid",),
         target_guest_pid=("pid_target",),
+        # A file, a key or an address; "File created" and "Key opened" are
+        # descriptions.
+        act_in_description=("ioc",),
     )
 
     def read(

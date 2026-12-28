@@ -102,6 +102,8 @@ class ClaimInForce:
     carried_since_round: int | None = None
     # The later wording it stands beside (``ClaimEvidence.carried_beside``), or ``""``.
     carried_beside: str = ""
+    # The lines that contested it and were not answered (``ClaimEvidence.carried_contested_by``).
+    carried_contested_by: tuple[str, ...] = ()
     # The technique ids the claim's block listed, in its order, each once.
     technique_ids: tuple[str, ...] = ()
     # Of those, the ids the catalogue does not have (``technique_id_valid``
@@ -162,6 +164,7 @@ def claims_in_force(isr_reports: Mapping[str, Any] | None) -> list[ClaimInForce]
                     added_by_retry_in_round=_retry_round(claim),
                     carried_since_round=_retry_round(claim, "carried_since_round"),
                     carried_beside=str(getattr(claim, "carried_beside", "") or ""),
+                    carried_contested_by=tuple(getattr(claim, "carried_contested_by", None) or ()),
                     technique_ids=tuple(ids.get(block, ())),
                     unverified_technique_ids=tuple(unverified.get(block, ())),
                     absence_kept_technique_ids=tuple(kept.get(block, ())),
@@ -241,6 +244,11 @@ def _same_place(one: int, other: int) -> bool:
     )
 
 
+def addresses_in(text: str) -> frozenset[int]:
+    """The value of every code location ``text`` names (:func:`_address_re`)."""
+    return frozenset(_address(m.group(1)) for m in _address_re().finditer(text))
+
+
 @dataclass(frozen=True)
 class _Body:
     lowered: str
@@ -250,7 +258,7 @@ class _Body:
     def of(cls, text: str) -> _Body:
         return cls(
             lowered=text.lower(),
-            addresses=frozenset(_address(m.group(1)) for m in _address_re().finditer(text)),
+            addresses=addresses_in(text),
         )
 
     def cites(self, label: str) -> bool:
@@ -313,6 +321,7 @@ def _row(
         added_by_retry_in_round=claim.added_by_retry_in_round,
         carried_since_round=claim.carried_since_round,
         carried_beside=claim.carried_beside,
+        carried_contested_by=list(claim.carried_contested_by),
         technique_ids=list(claim.technique_ids),
         unverified_technique_ids=list(claim.unverified_technique_ids),
         absence_kept_technique_ids=list(claim.absence_kept_technique_ids),

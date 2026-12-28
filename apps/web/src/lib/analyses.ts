@@ -31,6 +31,8 @@ export interface AnalysisRow {
   durationSeconds: number | null;
   /** Present once the run produced a report; a running job has neither. */
   verdict: string | null;
+  /** Why nobody gave the verdict, where nobody did; `null` otherwise. */
+  verdictNotGiven: string | null;
   confidence: number | null;
   malwareCategory: string | null;
   /** The sentence a report kept from a failed run carries; `null` for a
@@ -83,6 +85,7 @@ export function analysisRows(
       createdAt: job.created_at,
       durationSeconds: job.duration_seconds,
       verdict: report?.verdict ?? null,
+      verdictNotGiven: report?.verdict_not_given ?? null,
       confidence: report?.overall_confidence ?? null,
       malwareCategory: report?.malware_category ?? null,
       incompleteReason: report?.incomplete_reason ?? null,
@@ -100,6 +103,7 @@ export function analysisRows(
       createdAt: report.created_at,
       durationSeconds: null,
       verdict: report.verdict,
+      verdictNotGiven: report.verdict_not_given ?? null,
       confidence: report.overall_confidence,
       malwareCategory: report.malware_category,
       incompleteReason: report.incomplete_reason ?? null,

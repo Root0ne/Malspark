@@ -2521,6 +2521,7 @@ FORMER_SEED_PROMPT_DIGESTS: dict[str, frozenset[str]] = {
             "f0add93b08ffd9897fdb84d80f16f8b956681e28c2c3fbce8276f2746c6388b7",
             "92a7c46822a62261aa3ece79d887a94190135aaa02e49798ba4d5bc27f0b0c40",
             "d96125386cb202d2638f6a36f9b53b3969a2c709423022f751887a5abd5e74bb",
+            "87bac69bfb44eb1681681154a26b45f63b0be96720d72a945c2ab9a85dd03fbd",
         }
     ),
     "triage": frozenset(
@@ -4775,7 +4776,7 @@ class ReportingConfig(BaseModel):
     auto_generate_detection_rules: bool = True
     # The wall clock for the check of a drafted detection rule against the
     # sample it was drafted from (``reporting.detection_signatures``); a check
-    # that runs past it leaves the rule marked as not checked.
+    # that runs past it with no answer yet leaves the rule marked as not checked.
     detection_rule_check_seconds: Annotated[int, Field(ge=1)] = 60
 
     # --- Report-reshaping (professional-report front-matter + Composer) ---

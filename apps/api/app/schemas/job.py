@@ -491,6 +491,11 @@ class ReportDetailResponse(BaseModel):
     # not be read", and the difference lives only in a free-text degradation
     # sentence. ``None`` for a report stored before the field existed.
     verdict_reading: str | None = None
+    # Why no judge gave the verdict above, where none did: the judge did not
+    # answer, or stated none and its bundle decides none. ``verdict`` then
+    # holds the word published in its place. ``None`` where a verdict was
+    # given and for a report stored before the field existed.
+    verdict_not_given: str | None = None
     # ``None`` when nothing assessed one. A client shows "not assessed" for it
     # rather than 0, which is a confidence and a different statement.
     overall_confidence: float | None

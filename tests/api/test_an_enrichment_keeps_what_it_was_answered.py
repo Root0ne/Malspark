@@ -437,6 +437,22 @@ async def test_a_shutdown_while_the_tool_servers_close_keeps_the_answers() -> No
     assert tools.closed_by is task
 
 
+@pytest.mark.asyncio
+async def test_an_event_that_is_never_published_is_logged_with_its_reason() -> None:
+    async def _never(*args: Any) -> None:
+        await asyncio.Event().wait()
+
+    row = _two_domains()
+    with (
+        patch.object(enrich_worker, "ENRICH_CLOSE_GRACE", 0.05),
+        patch("app.worker.analysis_worker._publish_event", _never),
+        patch.object(enrich_worker.logger, "warning") as warned,
+    ):
+        await _enrich(_Db(row), _answers_one)
+    said = [call.args[0] % call.args[1:] for call in warned.call_args_list]
+    assert [line for line in said if "publish failed (TimeoutError" in line]
+
+
 # A tool server that writes a line no reader can decode once ``argv[1]`` exists,
 # then says so in ``argv[2]``.
 BREAKING_SERVER = """
@@ -461,22 +477,61 @@ app.run()
 """
 
 
+def _breaking(tmp_path: Path, *names: str) -> tuple[Any, Path, Path]:
+    """Settings of one server per name, and the files that break the first and say it broke."""
+    script, go, broken = tmp_path / "server.py", tmp_path / "go", tmp_path / "broken"
+    script.write_text(BREAKING_SERVER, encoding="utf-8")
+    servers = {}
+    for name in names:
+        breaks = str(go) if name == names[0] else str(tmp_path / "never")
+        servers[name] = MCPServerConfig.model_validate(
+            {
+                "enabled": True,
+                "command": sys.executable,
+                "args": [str(script), breaks, str(broken)],
+                "roles": ["reputation"],
+            }
+        )
+    return SimpleNamespace(mcp=SimpleNamespace(servers=servers)), go, broken
+
+
+@pytest.mark.asyncio
+async def test_a_connection_that_fails_between_two_questions_does_not_cost_the_first_answer(
+    tmp_path: Path,
+) -> None:
+    names = ("intel", "second")
+    core, go, broken = _breaking(tmp_path, *names)
+    row = _two_domains()
+
+    async def _asks_them(payload: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+        for name in names:
+            assert "70" in str(await kwargs["tool_caller"](name, "lookup", {"addr": FIRST}))
+        await _answers_one(payload, **kwargs)
+        go.touch()
+        while not broken.exists():
+            await asyncio.sleep(0.01)
+        # The next question's turn, which the failure of the first server does not end.
+        await asyncio.sleep(1)
+        assert "70" in str(await kwargs["tool_caller"]("second", "lookup", {"addr": SECOND}))
+        return payload
+
+    with (
+        patch("app.services.enrichment_sources.asks_a_server", return_value=True),
+        patch("app.services.enrichment_sources.ready_sources", AsyncMock(return_value=[])),
+        patch.object(enrich_worker.runtime_config, "core", AsyncMock(return_value=core)),
+    ):
+        task = asyncio.create_task(_enrich(_Db(row), _asks_them))
+        done, _ = await asyncio.wait({task}, timeout=60)
+    assert done and task.result()["status"] == "ok"
+    assert row.stored["network"]["domains"][0].get("reputation") == ANSWER
+
+
 @pytest.mark.parametrize("during", ["store", "close"])
 @pytest.mark.asyncio
 async def test_a_connection_that_fails_after_the_answers_does_not_cost_them(
     tmp_path: Path, during: str
 ) -> None:
-    script, go, broken = tmp_path / "server.py", tmp_path / "go", tmp_path / "broken"
-    script.write_text(BREAKING_SERVER, encoding="utf-8")
-    server = MCPServerConfig.model_validate(
-        {
-            "enabled": True,
-            "command": sys.executable,
-            "args": [str(script), str(go), str(broken)],
-            "roles": ["reputation"],
-        }
-    )
-    core = SimpleNamespace(mcp=SimpleNamespace(servers={"intel": server}))
+    core, go, broken = _breaking(tmp_path, "intel")
     row = _two_domains()
     write, close = enrich_worker.write_under_lock, ServerToolCaller.aclose
     attached: list[bool] = []

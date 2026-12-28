@@ -20,8 +20,9 @@ writes, a fragment — moves it, and no real value is masked out of anything:
   of its tool sentence, with the judge's and the mediator's tools as set up;
 - the narrative's (``narrative_agent.system_prompt``), every format fragment
   ``prompt_fragments.format_fragment`` can produce, and the prompts a call
-  sends as a constant: the view prompts, the judge's verdict and technique
-  questions, the composer's, the question round's and the summariser's.
+  sends as a constant: the view prompts, the question which claims a revision
+  takes back, the judge's verdict and technique questions, the composer's, the
+  question round's and the summariser's.
 
 ``PROMPT_SITES`` names, for every place in the code that builds a system
 message, which of these renders it. The proof that the map is complete is
@@ -51,6 +52,7 @@ PROMPT_CONSTANTS: dict[str, tuple[tuple[str, str], ...]] = {
         ("malspark.agents.base_agent", "_VIEW_SYSTEM"),
         ("malspark.agents.base_agent", "_VIEW_SYSTEM_WITHOUT_TECHNIQUES"),
     ),
+    "claims taken back": (("malspark.agents.base_agent", "_TAKEN_BACK_SYSTEM"),),
     "judge verdict": (("malspark.agents.judge_agent", "JUDGE_VERDICT_SYSTEM"),),
     "mediation extraction": (("malspark.agents.judge_agent", "MEDIATION_EXTRACTION_SYSTEM"),),
     "technique questions": (("malspark.agents.judge_agent", "TECHNIQUE_QUESTION_SYSTEM"),),
@@ -84,6 +86,7 @@ PROMPT_SITES: dict[str, str | None] = {
     "malspark.agents.base_agent:BaseAnalyst._tools_free_turns": ANALYSTS,
     "malspark.agents.base_agent:BaseAnalyst.answer_task": ANALYSTS,
     "malspark.agents.base_agent:BaseAnalyst._invoke_view": "views",
+    "malspark.agents.base_agent:BaseAnalyst.claims_it_takes_back": "claims taken back",
     "malspark.agents.configurable_analyst:ConfigurableAnalyst.analyze": ANALYSTS,
     "malspark.agents.configurable_analyst:ConfigurableAnalyst.analyze_isr": ANALYSTS,
     "malspark.agents.dynamic_analyst:DynamicAnalyst.analyze_isr": ANALYSTS,
@@ -218,13 +221,13 @@ def setup_prompts(
     judge_tools: Iterable[list[Any]] = (),
 ) -> dict[str, list[str]]:
     """Every system prompt the platform can send for this job, by name, for the placeholder job."""
-    from malspark.reporting.narrative_agent import system_prompt as narrative_prompt
+    from malspark.reporting.narrative_agent import system_prompts as narrative_prompts
 
     return {
         **_constants(),
         "format fragments": format_fragments(),
         "mediator": mediator_prompts(judge_tools),
-        "narrative": [narrative_prompt(None)],
+        "narrative": narrative_prompts(),
         **analyst_prompts(container, analysts),
     }
 

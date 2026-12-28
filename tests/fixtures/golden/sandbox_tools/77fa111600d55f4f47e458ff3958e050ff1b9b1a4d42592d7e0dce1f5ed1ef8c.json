@@ -2113,6 +2113,7 @@
         "time": 164.9296169281006
       }
     ],
+    "times_unit": "unit not stated by the sandbox: first_seen, time",
     "udp": [
       {
         "dport": 53,
@@ -3227,7 +3228,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 21:14:09,151",
         "name": "77fa111600d55f4f47e4.exe",
-        "pid": null,
+        "pid": 3340,
         "ppid": 2508,
         "sample_process_tree": true,
         "staged_by_sandbox": true
@@ -3237,6 +3238,9 @@
     "total": 1
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "3340": 150
+    },
     "registry": [
       {
         "key": "HKEY_CURRENT_USER",
@@ -3989,6 +3993,7 @@
         "value": null
       }
     ],
+    "rows_read_only": 150,
     "total": 150
   },
   "sandbox_services_and_tasks": {

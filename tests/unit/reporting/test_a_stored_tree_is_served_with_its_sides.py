@@ -133,6 +133,37 @@ def test_a_launched_detonation_s_marks_are_read_first(launched: str) -> None:
         assert _sides(nodes) == ({10: False, 20: True, 30: True} if name == launched else unread)
 
 
+LAUNCHER = {
+    "sample_member": "member.exe",
+    "launcher_member": "launch.ps1",
+    "script_host_images": ["powershell.exe"],
+}
+
+
+@pytest.mark.parametrize("above", [False, True], ids=["beside the member", "above the member"])
+def test_a_script_host_whose_attribution_is_not_established_states_nothing(above: bool) -> None:
+    """The member's listed parent is the desktop, so a host beside it is not the launcher's."""
+    member = _node(20, 12 if above else 10, "C:\\Temp\\member.exe", marked=True)
+    host = _node(12, 10, "powershell.exe", _node(13, 12, "conhost.exe"))
+    host["command_line"] = "powershell.exe -File C:\\Temp\\launch.ps1"
+    if above:
+        host["children"].append(member)
+    beside = [host] if above else [host, member]
+    tree = [_node(10, 4, "explorer.exe", *beside, _node(40, 10, "powershell.exe"))]
+    stored = _document(tree, detonation_trees={"d2": copy.deepcopy(tree)})
+    uploads = [{"detonation": name, "launch_launcher": LAUNCHER} for name in ("d1", "d2")]
+    stored["run_summary"] = {"disclosure": {"uploads": uploads}}
+    said = {10: False, 12: False if above else None, 13: False, 20: True, 40: False}
+
+    loaded = MalwareReport.model_validate(stored).model_dump(mode="json")["dynamic"]
+    served = with_process_sides(stored)["dynamic"]
+
+    for dynamic in (loaded, served):
+        for nodes in (dynamic["process_tree"], dynamic["detonation_trees"]["d2"]):
+            sides = _sides(nodes)
+            assert {pid: None if at == "absent" else at for pid, at in sides.items()} == said
+
+
 def test_a_tree_that_states_a_side_is_left_as_it_is_beside_one_that_states_none() -> None:
     stated = _tree()
     stated[0]["children"][0]["children"][0]["sample_process_tree"] = False

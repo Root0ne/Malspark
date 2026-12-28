@@ -136,6 +136,9 @@ export interface ReportSummaryDTO {
   /** Set on a report kept from a run that failed after the report was built:
    *  where the run failed and the error id. Absent or `null` otherwise. */
   incomplete_reason?: string | null;
+  /** Why nobody gave the verdict, where nobody did; `verdict` is then the word
+   *  published in its place. Absent or `null` where one was given. */
+  verdict_not_given?: string | null;
 }
 
 export interface AgentFindingDTO {
@@ -173,6 +176,10 @@ export interface ReportDetailDTO {
   job_id: string;
   verdict: string;
   verdict_reading?: VerdictReading | null;
+  /** Why no judge gave `verdict`, where none did (it did not answer, or stated
+   *  none and its bundle decides none); `verdict` is then the word published in
+   *  its place. Absent or `null` where one was given. */
+  verdict_not_given?: string | null;
   /** `null` when nothing assessed one: a verdict the pipeline wrote
    *  because the judge never answered has no confidence. */
   overall_confidence: number | null;
@@ -212,6 +219,8 @@ export interface DashboardStatsDTO {
   total_samples: number;
   jobs_by_status: Record<string, number>;
   verdict_distribution: Record<string, number>;
+  /** Completed runs no judge gave a verdict; none of them is in the distribution. */
+  verdicts_not_given?: number;
   avg_duration_seconds: number | null;
 }
 
@@ -955,7 +964,8 @@ class ApiClient {
    *  A 422 — an unknown key, a read-only key, an unsupported `format`, or a
    *  value that fails the same validation `PATCH` runs — surfaces as a
    *  `SettingsValidationError` carrying the per-key error map, exactly like
-   *  `patchSettings`. */
+   *  `patchSettings`; a key changed since the version `versions` names for it
+   *  is a `SettingsConflictError`, and nothing is imported. */
   async importSettings(body: ImportRequest): Promise<PatchResult> {
     const res = await this.settingsFetch("/api/v1/settings/import", {
       method: "POST",

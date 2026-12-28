@@ -469,7 +469,7 @@ def _launch_marks_read(report: dict[str, Any]) -> dict[str, Any]:
     from malspark.reporting.platform_names import uploads_of
 
     launched = {
-        str(upload.get("detonation") or "") or FIRST_DETONATION
+        str(upload.get("detonation") or "") or FIRST_DETONATION: upload["launch_launcher"]
         for upload in uploads_of(report.get("run_summary"))
         if isinstance(upload.get("launch_launcher"), dict)
     }
@@ -477,20 +477,32 @@ def _launch_marks_read(report: dict[str, Any]) -> dict[str, Any]:
         return report
     read = dict(dynamic)
     if FIRST_DETONATION in launched:
-        read["process_tree"] = _marks_stated(dynamic.get("process_tree"))
+        read["process_tree"] = _marks_stated(
+            dynamic.get("process_tree"), launched[FIRST_DETONATION]
+        )
     trees = dynamic.get("detonation_trees")
     if isinstance(trees, dict):
         read["detonation_trees"] = {
-            name: _marks_stated(nodes) if name in launched else nodes
+            name: _marks_stated(nodes, launched[name]) if name in launched else nodes
             for name, nodes in trees.items()
         }
     return {**report, "dynamic": read}
 
 
-def _marks_stated(nodes: Any) -> Any:
-    """A stored tree's nodes, each ``marked`` one stating it is in the sample's tree."""
+def _marks_stated(nodes: Any, launcher: Any) -> Any:
+    """A stored tree's nodes, each ``marked`` one stating it is in the sample's tree.
+
+    The launch record marked every process of the sample's, so of the others
+    each one the listing settles states its side too
+    (``sandbox_report.process_sides``), but for a script host whose attribution
+    to the ``launcher`` of the record is not established
+    (``sandbox_report.hosts_not_established``): of it nothing is said, as in a
+    new run.
+    """
     if not isinstance(nodes, list):
         return nodes
+    from malspark.schemas.sandbox_report import hosts_not_established, process_sides
+
     out: list[Any] = []
     # (a stored node's list, the list its reading is written to)
     pending: list[tuple[list[Any], list[Any]]] = [(nodes, out)]
@@ -508,6 +520,18 @@ def _marks_stated(nodes: Any) -> Any:
                 pending.append((node["children"], children))
                 node["children"] = children
             into.append(node)
+    roots = [root for root in out if isinstance(root, dict)]
+    sides = process_sides(roots, whole=True)
+    if sides:
+        for host in hosts_not_established(roots, launcher):
+            sides.pop(host, None)
+    walked: list[Any] = [*out]
+    while walked:
+        node = walked.pop()
+        if isinstance(node, dict):
+            if id(node) in sides:
+                node.setdefault("sample_process_tree", sides[id(node)])
+            walked.extend(node.get("children") or [])
     return out
 
 
@@ -567,7 +591,10 @@ class IndicatorRecord(BaseModel):
     it, ``registry`` where nothing tells a key from a value), a mutex or a
     digest. ``process_id`` is the id the report's process list gives the
     process, ``guest_pid`` the guest's where the report states one, ``task``
-    the task both are of.
+    the task both are of. ``file_acts`` is what the sandbox's words beside a
+    path say was done with the file (``reporting.file_acts``), empty where they
+    say no such act; ``sample_process_tree`` is then whether they place the
+    process in the sample's tree.
     """
 
     model_config = _STRICT_CONFIG
@@ -577,6 +604,10 @@ class IndicatorRecord(BaseModel):
     process_id: str
     guest_pid: str = Field(default="", exclude_if=lambda value: not value)
     task: str = Field(default="", exclude_if=lambda value: not value)
+    file_acts: list[Literal["created", "written", "changed", "renamed", "opened"]] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
+    sample_process_tree: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     # The detonations the indicator was observed in (``ObservedIn``).
     observed_in: list[ObservedIn] = _observed_in()
 
@@ -598,6 +629,10 @@ class DynamicBehavior(BaseModel):
     )
     registry_mods: list[RegistryMod] = Field(default_factory=list)
     file_operations: list[dict[str, Any]] = Field(default_factory=list)
+    # The paths a sandbox's own lists of written files hold, in the answers the
+    # run read; they state neither a process nor an act. Left out of the dump
+    # where the run read no such list.
+    listed_writes: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     notable_apis: list[dict[str, Any]] = Field(default_factory=list)
     # The behaviour categories of the APIs the sandbox recorded the sample
     # calling, counted per category by what an API catalogue answer of the run
@@ -965,6 +1000,19 @@ class NetworkURL(BaseModel):
     observed_in: list[ObservedIn] = _observed_in()
 
 
+class NamedBeside(BaseModel):
+    """The processes a value's records name where they leave open whose its traffic is.
+
+    Said beside the open state, and read by no decision. ``more`` is that they name further
+    processes, left out here.
+    """
+
+    model_config = _STRICT_CONFIG
+
+    processes: list[str] = Field(default_factory=list)
+    more: bool = Field(default=False, exclude_if=lambda value: not value)
+
+
 class NetworkIOCs(BaseModel):
     """Container for every typed network indicator from the sandbox."""
 
@@ -976,6 +1024,11 @@ class NetworkIOCs(BaseModel):
     user_agents: list[str] = Field(default_factory=list)
     ja3_fingerprints: list[str] = Field(default_factory=list)
     ja3s_fingerprints: list[str] = Field(default_factory=list)
+    # The processes named beside an open state, by the url or name of its row. Left out of
+    # a dump where the records of none name one.
+    named_beside: dict[str, NamedBeside] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
 
     @model_validator(mode="after")
     def _an_address_is_an_address(self) -> NetworkIOCs:
@@ -1241,6 +1294,9 @@ class TTPMapping(BaseModel):
     independent_sources: int = 0
     source_kinds: dict[str, int] = Field(default_factory=dict)
     support: str = ""
+    # The entries among ``sources`` that are counted nowhere and whose rows of the sample's
+    # own processes hold what a statement says (``validation.shown_not_counted``).
+    shown_in: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     # The layers in ``contributing_layers`` that named it only in claims a
     # tool-less retry added and nothing of their own backs
     # (``validation.retry_claim_unbacked``): listed, never counted as a layer
@@ -1394,10 +1450,11 @@ RuleClause = Literal["sha256", "imphash", "strings"]
 
 
 class ValueLeftOut(BaseModel):
-    """A value a built draft's selection left out, and why (``detection_signatures``).
+    """A value a built draft left out, and why (``detection_signatures``).
 
     Kept on the rule's record, never printed: ``why`` is the catalogue's reason
-    or the selected value it is taken out for (``selection_specific``).
+    or the selected value it is taken out for (``selection_specific``), or why
+    a file name is not matched on (``file_acts``), which the draft counts.
     """
 
     model_config = _STRICT_CONFIG
@@ -1801,7 +1858,9 @@ class InventorySection(BaseModel):
     """One section of the sandbox report's index: its item count, or why it holds none
     (``unavailable``: the report lists it as unavailable from its sandbox; else the report
     does not carry it). ``moved``: the rows the platform moved out of it, by the channel
-    they were moved to; left out of the dump where there are none."""
+    they were moved to. ``regions`` and ``launcher``: how many of the items are dumped memory
+    regions and rows the platform's own launcher left, where the index counts them apart from
+    written files. Each is left out of the dump where there are none."""
 
     model_config = _STRICT_CONFIG
 
@@ -1809,6 +1868,8 @@ class InventorySection(BaseModel):
     items: int | None = None
     unavailable: bool = False
     moved: dict[str, int] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    regions: int = Field(default=0, exclude_if=lambda value: not value)
+    launcher: int = Field(default=0, exclude_if=lambda value: not value)
 
 
 class InventoryCapture(BaseModel):
@@ -1855,6 +1916,16 @@ class InventoryQuestion(BaseModel):
         return bool(self.addresses) and len(self.listed) == len(self.addresses)
 
 
+class InventoryTable(BaseModel):
+    """An analyst's table that types addresses, names or URLs which the words of its kind
+    keep from being read as indicators: its kind and how many such rows it has."""
+
+    model_config = _STRICT_CONFIG
+
+    kind: str
+    rows: int
+
+
 class LimitationInventory(BaseModel):
     """What the run could not do, measured once from the ledger at report time.
 
@@ -1876,6 +1947,8 @@ class LimitationInventory(BaseModel):
     # Routines whose code an entry lists, the routines they call that no entry lists,
     # and the first of those on the path from a start the answers state, by rank.
     listed: int = 0
+    # How many of the listed ones no entry keeps the whole code of.
+    listed_in_part: int = Field(default=0, exclude_if=lambda value: not value)
     unread: int = 0
     unread_first: list[int] = Field(default_factory=list)
     not_offered: list[InventoryTool] = Field(default_factory=list)
@@ -1888,6 +1961,10 @@ class LimitationInventory(BaseModel):
     questions: list[InventoryQuestion] = Field(default_factory=list)
     # Each sandbox task granted less analysis time than was asked.
     short_analyses: list[InventoryShortAnalysis] = Field(default_factory=list)
+    # Each analyst's table with typed network values that were not read as indicators.
+    tables_not_read: list[InventoryTable] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
 
 
 class C2Channel(BaseModel):
@@ -2182,6 +2259,9 @@ class ClaimNotDiscussed(BaseModel):
     # The later wording of it that stands beside it (``ClaimEvidence.carried_beside``).
     # Left out of the serialised row when empty.
     carried_beside: str = Field(default="", exclude_if=lambda value: not value)
+    # The lines of the debate that contested the carried claim and were not answered
+    # (``ClaimEvidence.carried_contested_by``). Left out of the serialised row when empty.
+    carried_contested_by: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
     # Every technique id the claim names, in its order: a claim mapped to
     # several techniques is one row with all of them.
     technique_ids: list[str] = Field(default_factory=list)
@@ -2488,6 +2568,10 @@ class EvidenceIndexRow(BaseModel):
     # (``LedgerEntry.agent_tab``), which places a section of an operator's
     # tool when its kind places none. ``None`` where none was, and left out.
     agent_tab: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    # Whether the entry is a reputation lookup whose arguments name only digests
+    # that are none of the sample's: its answer is about another file. Left out
+    # where false.
+    of_another_file: bool = Field(default=False, exclude_if=lambda value: not value)
     # The further detonation the entry is the platform's read of, with its
     # launch (``ledger_projection.observed_mark``), which a value resting on
     # the entry is marked with (``detonation_marks.entry_marks``). Empty, and
@@ -2582,6 +2666,12 @@ class MalwareReport(BaseModel):
         """A stored report's launched processes, read by the launch (:func:`_launch_marks_read`)."""
         return _launch_marks_read(value) if isinstance(value, dict) else value
 
+    def verdict_as_published(self) -> str:
+        """The verdict's word, saying beside it that nobody gave it where nobody did."""
+        from malspark.pipeline.outcome import verdict_as_published
+
+        return verdict_as_published(self.verdict, self.verdict_not_given)
+
     schema_version: Literal["1.0"] = "1.0"
     generated_at: datetime = Field(default_factory=get_utcnow)
 
@@ -2593,6 +2683,13 @@ class MalwareReport(BaseModel):
     # instead, with no judge named. ``None`` on every report a judge, or the
     # pipeline standing in for a judge that did not answer, gave a verdict.
     verdict_not_assessed: str | None = None
+    # Why no judge gave the verdict above, where none did
+    # (``pipeline.outcome.verdict_not_given``): the judge did not answer, or it
+    # stated none and its bundle decides none. ``verdict`` then holds the
+    # inconclusive word, which a consumer reads as before, and every surface
+    # that prints it says beside it that nobody gave it. Left out of the dump
+    # where a verdict was given, as on a report stored before the field.
+    verdict_not_given: str | None = Field(default=None, exclude_if=lambda value: value is None)
     # ``None`` when nothing assessed a confidence — a verdict the pipeline
     # wrote itself because the judge never answered. It is not defaulted to
     # 0.0 for the same reason ``severity`` is not defaulted to "Informational":
@@ -2771,6 +2868,12 @@ class MalwareReport(BaseModel):
     # search that returns its own query. Not sightings; stated in the reason
     # so the report never says no tool saw a value an answer holds.
     tool_queries: dict[str, list[tuple[str, str]]] | None = None
+    # The successful answers that search could not read, as ``(entry id, tool)``: the
+    # byte budget kept no text of them and the run's own copy holds none. Left out of
+    # the dump where it read every one.
+    answers_not_searched: list[tuple[str, str]] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
     # For the ones of them no answer holds: the capture entries that hold the
     # value only among the names and requests a conversation's packets carried,
     # the client's own text, which decide nothing (``reporting.asked_names``).

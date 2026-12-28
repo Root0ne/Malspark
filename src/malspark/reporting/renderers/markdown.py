@@ -99,6 +99,7 @@ from malspark.reporting.dedupe import (
     signature_identity_without_processes,
 )
 from malspark.reporting.defang import ProseDefanger, defang, inert_text
+from malspark.reporting.judge_decision import is_benign
 from malspark.reporting.judge_reasons import (
     JUDGE_REASON_WIDTH,
     judge_reasons_shown,
@@ -107,6 +108,7 @@ from malspark.reporting.judge_reasons import (
     status_parts,
 )
 from malspark.reporting.ledger_projection import (
+    FIRST_DETONATION,
     FORM_URL,
     NO_HOST_FORMS,
     cell_network_values,
@@ -133,6 +135,7 @@ from malspark.reporting.models import (
     ConsolidatedIOC,
     DetectionRule,
     DraftNotBuilt,
+    DynamicBehavior,
     LimitationInventory,
     MalwareReport,
     PersistenceMechanism,
@@ -159,6 +162,11 @@ from malspark.reporting.renderers.prose_forms import (
     references_for_render,
     section_reference,
     tidied,
+)
+from malspark.reporting.rule_matches_said import (
+    WHAT_A_MATCH_IS,
+    engine_matches,
+    matches_sentence,
 )
 from malspark.reporting.technique_evidence import (
     evidence_words,
@@ -579,8 +587,10 @@ class MarkdownRenderer:
             # banner says what happened instead of naming a judge.
             lines.append(
                 "\n> **[NO VERDICT]** No verdict and no confidence were assessed: "
-                f"{_one_line(report.verdict_not_assessed)}, so no judge ran."
+                f"{_one_line(report.verdict_not_assessed)}, so no judge stated one."
             )
+        elif report.verdict_not_given:
+            lines.append(_no_verdict_given(report))
         elif report.overall_confidence is None:
             lines.append(
                 "\n> **[NO CONFIDENCE ASSESSED]** This verdict carries no "
@@ -1038,7 +1048,7 @@ class MarkdownRenderer:
         blocks.append(
             _subsection(
                 "5.1",
-                "Packing, obfuscation and anti-analysis",
+                heading_under("Packing, obfuscation and anti-analysis", report),
                 _section_5_prose(ta, "5.1"),
                 measured,
                 ctx,
@@ -1173,7 +1183,7 @@ class MarkdownRenderer:
         blocks.append(
             _subsection(
                 "5.4",
-                "Persistence",
+                heading_under("Persistence", report),
                 _section_5_prose(ta, "5.4"),
                 measured,
                 ctx,
@@ -1185,7 +1195,7 @@ class MarkdownRenderer:
 
         # 5.5 Discovery.
         measured = []
-        commands, others = started_by_the_sample(report)
+        commands, _others = started_by_the_sample(report)
         if commands:
             measured.extend([f"_{OBSERVED}:_ commands the sample started", ""])
             measured.append(_row("PID", "Command line"))
@@ -1193,11 +1203,11 @@ class MarkdownRenderer:
             for node in commands[:20]:
                 measured.append(_row(node.pid, _code_span(_whole(ctx.plain(node.command_line)))))
             measured.extend(_left_out(len(commands), 20, "commands"))
-            measured.extend(not_started_by_the_sample_line(others))
+            measured.extend(not_started_by_the_sample_line(report))
         blocks.append(
             _subsection(
                 "5.5",
-                "Discovery",
+                heading_under("Discovery", report),
                 _section_5_prose(ta, "5.5"),
                 measured,
                 ctx,
@@ -1292,12 +1302,13 @@ class MarkdownRenderer:
         if net is not None and (net.ja3_fingerprints or net.ja3s_fingerprints):
             prints = [f"JA3 {_code_span(_one_line(j))}" for j in net.ja3_fingerprints]
             prints += [f"JA3S {_code_span(_one_line(j))}" for j in net.ja3s_fingerprints]
-            measured.extend(["", f"_{OBSERVED}:_ TLS fingerprints " + ", ".join(prints) + "."])
+            said = f"_{OBSERVED}:_ TLS fingerprints {TLS_MAKER_UNSTATED}: "
+            measured.extend(["", said + ", ".join(prints) + "."])
         prose = _section_5_prose(ta, "5.7")
         blocks.append(
             _subsection(
                 "5.7",
-                "Command and control",
+                heading_under("Command and control", report),
                 prose,
                 measured,
                 ctx,
@@ -1360,7 +1371,7 @@ class MarkdownRenderer:
         blocks.append(
             _subsection(
                 "5.8",
-                "Payloads and dropped files",
+                heading_under("Payloads and dropped files", report),
                 _section_5_prose(ta, "5.8"),
                 measured,
                 ctx,
@@ -1409,7 +1420,7 @@ class MarkdownRenderer:
         if dyn is None:
             lines.append(
                 "The sandbox recorded network activity only; it is in "
-                f"{section_reference('Command and control')} and "
+                f"{_capability_reference('Command and control')} and "
                 f"{section_reference(INDICATORS_TITLE)}." + ctx.partial_sentence()
             )
             return "\n".join(lines)
@@ -1954,23 +1965,20 @@ class MarkdownRenderer:
 
     def _section_detection(self, report: MalwareReport, ctx: _Context) -> str:
         blocks: list[str] = []
-        rules = [s for s in report.sections if s.key in _RULE_SECTIONS]
-        if rules:
+        matched = engine_matches(report)
+        if matched:
             body = [_subheading("10.1", "Rules that matched this sample", MEASURED), ""]
-            for section in rules:
-                at = section.columns.index("Rule") if "Rule" in section.columns else 0
-                every = [_one_line(row[at]) for row in section.rows if len(row) > at]
-                names = every[:20]
-                ids = f" ({_ids(section.evidence_ids)})" if section.evidence_ids else ""
-                more = (
-                    f" and {len(every) - 20} more ({section_reference(STATIC_TITLE)})"
-                    if len(every) > 20
-                    else ""
-                )
+            body.extend([WHAT_A_MATCH_IS, ""])
+            for engine in matched:
+                ids = f" ({_ids(list(engine.evidence_ids))})" if engine.evidence_ids else ""
                 body.append(
                     _item(
-                        f"{ctx.value(section.title, pipes=True)}{ids}: "
-                        + ((", ".join(_code_span(ctx.plain(n)) for n in names) + more) or "none")
+                        matches_sentence(
+                            f"{ctx.value(engine.engine, pipes=True)}{ids}",
+                            [_code_span(ctx.plain(name)) for name in engine.named],
+                            engine.others,
+                            where=section_reference(STATIC_TITLE),
+                        )
                     )
                 )
             body.extend(
@@ -2077,10 +2085,13 @@ class MarkdownRenderer:
         recs = report.defensive_recommendations
         mitigations = _attck_mitigation_block(report)
         if not recs:
+            answered = recommends_nothing(report)
             lines = [
-                _heading(11, "Recommendations", MEASURED),
+                _heading(11, "Recommendations", REPORT_MODEL if answered else MEASURED),
                 "",
-                "Not written in this run: the report model gave no recommendation.",
+                NO_ACTION_RECOMMENDED
+                if answered
+                else "Not written in this run: the report model gave no recommendation.",
             ]
             if mitigations:
                 lines.extend(["", mitigations])
@@ -2369,12 +2380,21 @@ class MarkdownRenderer:
 
         validation = summary.get("validation") or {}
         # Each identical finding once, with how many times it was left: a
-        # record stored before the run summary folded them is folded here.
-        from malspark.pipeline.validation import folded_rows, unresolved_total
+        # record stored before the run summary folded them is folded here. The
+        # findings of a check more often wrong than right are counted, not listed
+        # (``validation.RECORDED_NOT_LISTED``).
+        from malspark.pipeline.validation import (
+            folded_rows,
+            listed_findings,
+            not_listed_clause,
+            unresolved_total,
+        )
 
         unresolved = folded_rows(
             [row for row in (validation.get("unresolved") or []) if isinstance(row, dict)]
         )
+        not_listed = not_listed_clause(unresolved)
+        unresolved = listed_findings(unresolved)
         exports = [row for row in unresolved if str(row.get("code", "")).startswith("stix.")]
         others = [row for row in unresolved if row not in exports]
         # A question the producer answered as it allows is not left unresolved:
@@ -2394,6 +2414,7 @@ class MarkdownRenderer:
                     if advisory_total
                     else ""
                 )
+                + (f"; recorded, not listed: {not_listed}" if not_listed else "")
                 + (f"; checks that could not run: {', '.join(not_run)}" if not_run else "")
                 + "."
             )
@@ -2516,6 +2537,8 @@ class MarkdownRenderer:
         return "\n".join(lines).rstrip()
 
     def _appendix_run(self, report: MalwareReport, ctx: _Context | None = None) -> str:
+        from malspark.pipeline.outcome import verdict_as_published
+
         run_summary = report.run_summary or {}
         # The platform's own words around values each set in by itself
         # (:func:`_placed`): its spans kept, every other character Markdown
@@ -2559,7 +2582,8 @@ class MarkdownRenderer:
             lines.append(_item(f"Per stage: {spent_per_stage}"))
         verdict = run_summary.get("final_decision")
         if verdict:
-            lines.append(_item(f"Verdict: {verdict}"))
+            said = verdict_as_published(str(verdict), run_summary.get("verdict_not_given"))
+            lines.append(_item(f"Verdict: {said}"))
         # Said whenever no live sandbox observed the run: a reader of the
         # report's prose has to be able to tell a detonation that did nothing
         # from none at all.
@@ -2817,7 +2841,7 @@ class MarkdownRenderer:
             # Said as it happened: the run stopped before its verdict stage, so
             # no judge stated a verdict or a bundle and no report model wrote.
             lines.append(
-                "This report was produced by an automated team of language-model analysts "
+                f"This report was produced by {analysts_words(report)} "
                 "working over tool servers, and is partial: "
                 f"{_one_line(report.verdict_not_assessed)}, so no judge stated a verdict "
                 "or a STIX bundle. What the run had produced when it stopped is shown. "
@@ -2825,10 +2849,15 @@ class MarkdownRenderer:
             )
         else:
             stated, counted = _judge_bundle(summary)
+            given = (
+                f"no judge gave a verdict ({_one_line(report.verdict_not_given)})"
+                if report.verdict_not_given
+                else f"a judge stated the verdict{stated}"
+            )
             lines.append(
-                "This report was produced by an automated team of language-model analysts "
-                "working over tool servers. The analysts' claims were negotiated, a judge "
-                f"stated the verdict{stated}, and a report model wrote the assessed prose."
+                f"This report was produced by {analysts_words(report)} working over tool "
+                f"servers. {_after_the_debate(report, given)}, and a report model wrote the "
+                "assessed prose."
                 f"{counted} Every tool call is in Appendix A. " + CUT_CELL_SENTENCE
             )
         lines.append("")
@@ -2885,6 +2914,18 @@ _RULE_SECTIONS = tuple(section_key_of_kind(kind) for kind in RULE_TABLES)
 # How the report builder begins the reason for an absent summary. Spelled here
 # rather than imported so the renderer keeps no import of the builder.
 _NO_SUMMARY_PREFIX = "the report model wrote no summary"
+
+# The recommendations section of a report whose model answered with an empty list.
+NO_ACTION_RECOMMENDED = "The report model recommends no action on the findings of this run."
+
+
+def recommends_nothing(report: MalwareReport) -> bool:
+    """Whether the report's model wrote its summary and answered that no action follows."""
+    return (
+        not report.defensive_recommendations
+        and bool(report.executive_summary)
+        and not any(str(r).startswith(_NO_SUMMARY_PREFIX) for r in report.degradation_reasons)
+    )
 
 
 def _inconclusive_reasons() -> tuple[str, ...]:
@@ -3793,6 +3834,40 @@ def _judge_bundle(summary: Mapping[str, Any]) -> tuple[str, str]:
     )
 
 
+def analysts_words(report: MalwareReport) -> str:
+    """Who examined the file: a team, or the one analyst of a run whose profile names one."""
+    profile = (report.run_summary or {}).get("profile")
+    named = profile.get("analysts") if isinstance(profile, dict) else None
+    if len(named or []) == 1:
+        return "one language-model analyst"
+    return "an automated team of language-model analysts"
+
+
+def debate_held(report: MalwareReport) -> bool | None:
+    """Whether the run held a round of debate, or ``None`` where the run does not say.
+
+    Read from the negotiation's own record: one that did not apply, or that ended with no
+    round completed, was no debate; one with no reason for its end was not recorded.
+    """
+    negotiation = (report.run_summary or {}).get("negotiation") or report.negotiation_summary
+    if not isinstance(negotiation, dict):
+        return None
+    rounds = negotiation.get("rounds_completed")
+    if isinstance(rounds, int) and not isinstance(rounds, bool) and rounds > 0:
+        return True
+    reason = str(negotiation.get("termination_reason") or "unknown")
+    return None if reason == "unknown" else False
+
+
+def _after_the_debate(report: MalwareReport, judged: str) -> str:
+    """What is said of the judge, after what the run records of a debate before it."""
+    held = debate_held(report)
+    if held is None:
+        return judged[:1].upper() + judged[1:]
+    said = "The analysts' claims were negotiated," if held else "No debate was held;"
+    return f"{said} {judged}"
+
+
 def _objects(count: int) -> str:
     return "no object" if not count else f"{count} object{'' if count == 1 else 's'}"
 
@@ -3801,54 +3876,108 @@ def _sandbox_held(report: MalwareReport) -> list[str]:
     """What the report holds from a sandbox, as counts of its rows: the sandbox report's
     processes, signatures, the rows of its dropped-files list (a memory region apart from a
     file) and of its mutex list, any other file-operation row and its registry rows, and the
-    network rows the sandbox is the source of. Each is counted as held, whichever process it
-    names (T-780), and the rows of ``file_operations`` by what the projection recorded each
-    as (``operation`` ``write``, ``memory dump`` or ``mutex``, ``ledger_projection``): a row
-    of the dropped-files list is no file operation the record shows."""
-    from malspark.schemas.sandbox_report import MEMORY_DUMP
-
+    domains, addresses and URLs the sandbox is the source of, each value once and never called
+    rows: the rows of the sandbox's network view are others. Each is counted as held, whichever
+    process it names (T-780), and the rows of ``file_operations`` by what the projection recorded
+    each as (``operation`` ``write``, ``memory dump`` or ``mutex``, ``ledger_projection``): a row
+    of the dropped-files list is no file operation the record shows. A run that read a further
+    detonation holds a report of each, counted for itself (:func:`_detonations_held`)."""
     out: list[str] = []
     dyn = report.dynamic
+    several = dyn is not None and bool(dyn.detonation_trees)
     if dyn is not None:
-
-        def processes(nodes: Iterable[ProcessNode]) -> int:
-            return sum(1 + processes(node.children) for node in nodes)
-
-        def operations(name: str) -> int:
-            return sum(
-                1
-                for op in dyn.file_operations
-                if isinstance(op, dict) and op.get("operation") == name
-            )
-
-        dropped, mutexes = operations("write"), operations("mutex")
-        regions = operations(MEMORY_DUMP)
-        counted = (
-            (processes(dyn.process_tree), "process", "processes"),
-            (len(printed_signatures(dyn.sandbox_signatures)), "signature", "signatures"),
-            (dropped, "row of its dropped-files list", "rows of its dropped-files list"),
-            (regions, "memory region it dumped", "memory regions it dumped"),
-            (mutexes, "mutex name", "mutex names"),
-            (
-                len(dyn.file_operations) - dropped - regions - mutexes,
-                "file-operation row",
-                "file-operation rows",
-            ),
-            (len(dyn.registry_mods), "registry row", "registry rows"),
-        )
-        listed = [f"{n} {one if n == 1 else many}" for n, one, many in counted if n]
         out.append(
-            f"a report is held listing {_joined(listed)}"
-            if listed
-            else "a report is held listing no process, signature, dropped-files row, mutex "
-            "name, file-operation row or registry row"
+            _detonations_held(dyn)
+            if several
+            else "a report is held listing "
+            + _sandbox_rows(
+                dyn.process_tree, dyn.sandbox_signatures, dyn.file_operations, dyn.registry_mods
+            )
         )
     net = report.network
-    rows = [*(net.domains if net else []), *(net.ips if net else []), *(net.urls if net else [])]
-    sourced = sum(1 for row in rows if getattr(row, "source", None) == "sandbox")
+    kinds = (
+        (net.domains if net else [], "fqdn", "domain", "domains"),
+        (net.ips if net else [], "address", "IP address", "IP addresses"),
+        (net.urls if net else [], "url", "URL", "URLs"),
+    )
+    sourced = [
+        f"{n} {one if n == 1 else many}"
+        for rows, value, one, many in kinds
+        if (n := len({getattr(r, value) for r in rows if getattr(r, "source", None) == "sandbox"}))
+    ]
     if sourced:
-        out.append(f"the source of {sourced} network row{'' if sourced == 1 else 's'}")
+        over = " over all detonations" if several else ""
+        out.append(f"the source of {_joined(sourced)}{over}")
     return out
+
+
+def _sandbox_rows(
+    tree: list[ProcessNode],
+    signatures: list[SandboxSignature],
+    operations: list[dict[str, Any]],
+    registry: list[RegistryMod],
+) -> str:
+    """The rows of one sandbox report, counted by the list each comes from."""
+    from malspark.schemas.sandbox_report import MEMORY_DUMP
+
+    def processes(nodes: Iterable[ProcessNode]) -> int:
+        return sum(1 + processes(node.children) for node in nodes)
+
+    def of(name: str) -> int:
+        return sum(1 for op in operations if isinstance(op, dict) and op.get("operation") == name)
+
+    dropped, mutexes, regions = of("write"), of("mutex"), of(MEMORY_DUMP)
+    counted = (
+        (processes(tree), "process", "processes"),
+        (len(printed_signatures(signatures)), "signature", "signatures"),
+        (dropped, "row of its dropped-files list", "rows of its dropped-files list"),
+        (regions, "memory region it dumped", "memory regions it dumped"),
+        (mutexes, "mutex name", "mutex names"),
+        (
+            len(operations) - dropped - regions - mutexes,
+            "file-operation row",
+            "file-operation rows",
+        ),
+        (len(registry), "registry row", "registry rows"),
+    )
+    listed = [f"{n} {one if n == 1 else many}" for n, one, many in counted if n]
+    return _joined(listed) if listed else _NO_SANDBOX_ROW
+
+
+_NO_SANDBOX_ROW = (
+    "no process, signature, dropped-files row, mutex name, file-operation row or registry row"
+)
+
+
+def _detonations_held(dyn: DynamicBehavior) -> str:
+    """What the report of each detonation the run read lists, the job's own first.
+
+    A row several detonations observed is a row of each (``marks_of``). The registry rows are
+    read from the job's own detonation alone, so nothing is said of a further one's.
+    """
+    held = [
+        (FIRST_DETONATION, "the job's own", dyn.process_tree),
+        *(
+            (name, f"detonation {name.removeprefix('d')}", tree)
+            for name, tree in dyn.detonation_trees.items()
+        ),
+    ]
+    said = []
+    for name, which, tree in held:
+
+        def seen(row: Any, name: str = name) -> bool:
+            return any(mark.detonation == name for mark in marks_of(row))
+
+        rows = _sandbox_rows(
+            tree,
+            [row for row in dyn.sandbox_signatures if seen(row)],
+            [row for row in dyn.file_operations if seen(row)],
+            dyn.registry_mods if name == FIRST_DETONATION else [],
+        )
+        if rows == _NO_SANDBOX_ROW and name != FIRST_DETONATION:
+            rows = "no process, signature, dropped-files row, mutex name or file-operation row"
+        said.append(f"{which} listing {rows}")
+    return f"a report is held of each of {len(held)} detonations: {'; '.join(said)}"
 
 
 def _sandbox_held_sentence(report: MalwareReport) -> str:
@@ -6071,6 +6200,7 @@ def _claims_not_discussed_lines(report: MalwareReport, ctx: _Context) -> list[st
     # not listed: each is in the run summary and the evidence bundle.
     carried: dict[str, list[int]] = {}
     earlier: dict[str, int] = {}
+    contested: dict[str, int] = {}
     listed = []
     for row in rows:
         since = getattr(row, "carried_since_round", None)
@@ -6079,6 +6209,7 @@ def _claims_not_discussed_lines(report: MalwareReport, ctx: _Context) -> list[st
         if isinstance(since, int) and not isinstance(since, bool) and since > 0:
             carried.setdefault(row.agent, []).append(since)
             earlier[row.agent] = earlier.get(row.agent, 0) + bool(row.carried_beside)
+            contested[row.agent] = contested.get(row.agent, 0) + bool(row.carried_contested_by)
         else:
             listed.append(row)
     for agent, rounds in carried.items():
@@ -6087,6 +6218,10 @@ def _claims_not_discussed_lines(report: MalwareReport, ctx: _Context) -> list[st
             if earlier[agent]
             else ""
         )
+        if contested[agent]:
+            beside = (
+                beside.rstrip(",") + f", {contested[agent]} of them contested and not answered,"
+            )
         lines.append(
             _item(
                 f"**{ctx.plain(agent)}**: {len(rounds)} claim{'s' if len(rounds) != 1 else ''} "
@@ -6434,7 +6569,7 @@ def analyst_list_note(
             + "."
         )
     shown = {
-        "persistence": f" Its rows are in {section_reference('Persistence')} under Assessed, "
+        "persistence": f" Its rows are in {_capability_reference('Persistence')} under Assessed, "
         f"and its Run keys, tasks and services in {section_reference(INDICATORS_TITLE)} as "
         "the analyst's, each with the publish rule's answer.",
         "values": values,
@@ -6444,6 +6579,11 @@ def analyst_list_note(
         f"_Listed by {who}: a model's table, not a tool's output.{where} No measured table, "
         "count, rule match or capability profile reads it._"
     )
+
+
+def _capability_reference(title: str) -> str:
+    """A reference to a capability subsection under whichever of its headings is printed."""
+    return section_reference(title, BENIGN_HEADINGS[title])
 
 
 def _plain_heading(title: Any) -> str:
@@ -6504,6 +6644,21 @@ def _unquoted(line: str) -> str:
     """
     found = _QUOTE_OPENER.match(line)
     return line if found is None else line[: found.end()] + "\\" + line[found.end() :]
+
+
+# The headings that name a malicious purpose, as both reports print them under a Benign verdict.
+BENIGN_HEADINGS: dict[str, str] = {
+    "Packing, obfuscation and anti-analysis": "Encoding, privileges and environment checks",
+    "Persistence": "Settings kept between runs",
+    "Discovery": "File and system queries",
+    "Command and control": "Network connections",
+    "Payloads and dropped files": "Files it carries or writes",
+}
+
+
+def heading_under(title: str, report: MalwareReport) -> str:
+    """``title`` as it reads under the verdict that stands."""
+    return BENIGN_HEADINGS.get(title, title) if is_benign(report) else title
 
 
 def _absent_subsection(number: str, title: str, line: str) -> str:
@@ -6836,14 +6991,25 @@ def _titled_format(plain: Callable[[str], str]) -> Callable[[str], str]:
 
 
 def _verdict_voice(report: MalwareReport) -> str:
-    """Who gave the verdict: the judge, or nobody when no verdict stage ran."""
-    return NOT_ASSESSED if report.verdict_not_assessed else JUDGE
+    """Who gave the verdict: the judge, or nobody when no verdict stage ran or no judge did."""
+    return NOT_ASSESSED if report.verdict_not_assessed or report.verdict_not_given else JUDGE
+
+
+def _no_verdict_given(report: MalwareReport) -> str:
+    """The header's banner over a word published in place of a verdict nobody gave."""
+    return (
+        "\n> **[NO VERDICT GIVEN]** No judge gave a verdict on this sample: "
+        f"{_one_line(report.verdict_not_given)}. {report.verdict} is published in its place, "
+        "with no confidence."
+    )
 
 
 def _verdict_words(report: MalwareReport) -> str:
     if report.verdict_not_assessed:
         # The schema's placeholder is not printed: no stage reached a verdict.
         return f"not assessed ({_one_line(report.verdict_not_assessed)})"
+    if report.verdict_not_given:
+        return _one_line(report.verdict_as_published())
     return f"{report.verdict} ({confidence_phrase(report.overall_confidence, 'the judge')})"
 
 
@@ -6888,9 +7054,14 @@ def _verdict_line(report: MalwareReport) -> str:
 
 def _reputation_line(report: MalwareReport) -> str:
     """The sample's own reputation lookup, as the tool answered it, or that there was none."""
-    entries = [row for row in report.evidence_index if tool_kinds.is_of(row, _REPUTATION_TOOLS)]
-    if not entries:
+    lookups = [row for row in report.evidence_index if tool_kinds.is_of(row, _REPUTATION_TOOLS)]
+    if not lookups:
         return "no reputation lookup in this run"
+    # A lookup of another file (a dropped one, a memory dump) says nothing of the sample.
+    entries = [row for row in lookups if not row.of_another_file]
+    if not entries:
+        others = ", ".join(row.id for row in lookups)
+        return f"no reputation lookup of this file in this run; {others}: of other files"
     ids = {row.id for row in entries}
     # Each tool named once before its entries: four lookups of one sample are
     # four ids, not four repetitions of the tool's name.
@@ -7042,7 +7213,9 @@ def _endpoint(value: str) -> str:
         # The publish rule's own question, asked of an address a model wrote:
         # a private or reserved one is nothing a consumer could act on.
         if not address_is_publishable(host, ""):
-            return f"{written} (not an address this run may publish)"
+            from malspark.reporting.renderers.stix_renderer import NO_INDICATOR_ADDRESS
+
+            return f"{written} ({NO_INDICATOR_ADDRESS})"
         return written
     # The rule's own reason, the URL's where a URL was read: the parser's, a
     # missing host's or its host's, and the host test's for a host.
@@ -7365,10 +7538,13 @@ def _attack_row(
     # row: the ATT&CK checks, and the judge crediting a source that never
     # named it. Matched on what the finding is about (``subject``), because
     # its message can name other techniques — an unknown id's names the
-    # closest real ones — and those rows are not what it is about.
+    # closest real ones — and those rows are not what it is about. A finding
+    # that is recorded and not listed is no doubt beside the row either.
+    from malspark.pipeline.validation import listed_findings
+
     notes = [
         str(r.get("code"))
-        for r in ctx.unresolved
+        for r in listed_findings(ctx.unresolved)
         if str(r.get("code", "")).startswith(_TECHNIQUE_FINDING_CODES)
         and _finding_technique(r) == cell.technique_id.upper()
     ]
@@ -7992,17 +8168,28 @@ def started_by_the_sample(report: MalwareReport) -> tuple[list[ProcessNode], lis
     their own lineage, and one with no recorded pid by its own facts and its
     parent.
     """
-    from malspark.schemas.sandbox_report import PLACED_IN_TREE, process_placement
+    started, others, _unsettled = _commands_by_place(report)
+    return started, others
+
+
+def _commands_by_place(
+    report: MalwareReport,
+) -> tuple[list[ProcessNode], list[ProcessNode], set[int]]:
+    """The two lists of :func:`started_by_the_sample`, and which processes (by ``id``) the
+    listing does not settle (``PLACED_UNSETTLED``): neither the sample's nor another's."""
+    from malspark.schemas.sandbox_report import (
+        PLACED_IN_TREE,
+        PLACED_UNSETTLED,
+        process_placement,
+    )
 
     dynamic = report.dynamic
     roots = distinct_processes(dynamic.process_tree if dynamic else [])
-    in_tree = {
-        id(node)
-        for node, where in process_placement(
-            roots, str(report.identity.file_name or ""), str(report.identity.hashes.sha256 or "")
-        )
-        if where == PLACED_IN_TREE
-    }
+    placed = process_placement(
+        roots, str(report.identity.file_name or ""), str(report.identity.hashes.sha256 or "")
+    )
+    in_tree = {id(node) for node, where in placed if where == PLACED_IN_TREE}
+    unsettled = {id(node) for node, where in placed if where == PLACED_UNSETTLED}
     started: list[ProcessNode] = []
     others: list[ProcessNode] = []
 
@@ -8016,24 +8203,36 @@ def started_by_the_sample(report: MalwareReport) -> tuple[list[ProcessNode], lis
 
     for root in roots:
         _walk(root)
-    return started, others
+    return started, others, unsettled
 
 
 def not_started_by_the_sample_line(
-    others: list[ProcessNode], tree: str = "the process tree"
+    report: MalwareReport, tree: str = "the process tree"
 ) -> list[str]:
     """The line under a table of the sample's commands for the processes it leaves out,
-    naming where ``tree`` lists every process."""
-    if not others:
+    naming where ``tree`` lists every process.
+
+    A process the listing does not settle is said as such, apart from the
+    ones that are not the sample's.
+    """
+    _started, others, unsettled = _commands_by_place(report)
+    said = []
+    for held, words in (
+        ([n for n in others if id(n) not in unsettled], "not attributed to the sample"),
+        (
+            [n for n in others if id(n) in unsettled],
+            "not settled, since the listing does not say whether the process is the sample's",
+        ),
+    ):
+        if not held:
+            continue
+        pids = ", ".join(str(node.pid) for node in held[:10])
+        more = f" and {len(held) - 10:,} more" if len(held) > 10 else ""
+        many = "" if len(held) == 1 else "s"
+        said.append(f"{len(held):,} command line{many} {words} (pid{many} {pids}{more})")
+    if not said:
         return []
-    pids = ", ".join(str(node.pid) for node in others[:10])
-    more = f" and {len(others) - 10:,} more" if len(others) > 10 else ""
-    one = len(others) == 1
-    return [
-        "",
-        f"_Not listed: {len(others):,} command line{'' if one else 's'} not attributed to "
-        f"the sample (pid{'' if one else 's'} {pids}{more}); {tree} lists every process._",
-    ]
+    return ["", f"_Not listed: {'; '.join(said)}; {tree} lists every process._"]
 
 
 def _as_is(text: str) -> str:
@@ -8783,6 +8982,8 @@ def _left_out(total: int, shown: int, what: str) -> list[str]:
 REQUESTS_OF_THE_SAMPLE = "of the sample's process tree"
 REQUESTS_NOT_ESTABLISHED = "whose attribution is not established"
 REQUESTS_OF_OTHERS = "that no record places in the sample's process tree"
+# Whose the connections of the TLS fingerprints are: a fingerprint names no process.
+TLS_MAKER_UNSTATED = "of connections whose process the record does not name"
 
 
 def _observed_requests(
@@ -8797,6 +8998,7 @@ def _observed_requests(
     leaves none of them out.
     """
     from malspark.reporting.renderers.stix_renderer import (
+        REQUEST_ADDRESS_REACHED,
         REQUEST_NOT_ESTABLISHED,
         one_reading,
         request_made_by,
@@ -8811,7 +9013,13 @@ def _observed_requests(
         ]
     if not rows:
         return "", []
-    rows.sort(key=lambda r: (r[1] is not True, r[1] is False, r[2] == REQUEST_NOT_ESTABLISHED))
+    rows.sort(
+        key=lambda r: (
+            r[1] is not True,
+            r[1] is False,
+            r[1] is None and REQUEST_ADDRESS_REACHED not in r[2],
+        )
+    )
     own = {is_own for _request, is_own, _by in rows}
     # Whether a row says more than the line above the table does.
     whose, each = "", True

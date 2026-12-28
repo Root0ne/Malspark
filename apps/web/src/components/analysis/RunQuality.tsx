@@ -4,6 +4,7 @@ import { useRun } from "@/lib/useRun";
 import { rosterNames } from "@/lib/rosterNames";
 import {
   bundleLossSentence,
+  connectionWaitSentence,
   corpusHeldSentence,
   serverRestSentence,
   tokensSentence,
@@ -12,11 +13,18 @@ import {
   partialGroundingSentence,
 } from "@/lib/report-utils";
 import { enrichmentAskSentence, enrichmentAsks } from "@/lib/enrichment";
+import { writtenText } from "@/lib/detonationMarks";
 import { degradedBannerText } from "@/lib/degradedBanner";
-import { validationRowClass, validationRowText } from "@/lib/validationRows";
+import {
+  listedRows,
+  notListedLine,
+  validationRowClass,
+  validationRowText,
+} from "@/lib/validationRows";
 import {
   assessedSeverity,
   verdictHeadline,
+  verdictNotGivenNote,
   verdictReadingNote,
   VERDICT_CONFLICT_NOTE,
 } from "@/lib/verdictHeader";
@@ -72,6 +80,7 @@ export default function RunQuality() {
     assessedSeverity(mr),
   );
   const readingNote = verdictReadingNote(report?.verdict_reading);
+  const notGivenNote = verdictNotGivenNote(report?.verdict, report?.verdict_not_given ?? mr?.verdict_not_given);
   const stopNote = jobStopNote(job?.status, job?.error_message);
   const profile = (runSummary as {
     profile?: { name?: string; analysts?: string[] } | null;
@@ -107,7 +116,9 @@ export default function RunQuality() {
             <h3 className="text-[11px] text-text-muted mb-1.5">Verdict</h3>
             <p className={headline.conflict ? "text-status-orange" : undefined}>{headline.text}</p>
             {headline.conflict && <p className="text-status-orange">{VERDICT_CONFLICT_NOTE}</p>}
-            {readingNote && <p className="text-status-orange">{readingNote}</p>}
+            {notGivenNote
+              ? <p className="text-status-orange" data-testid="verdict-not-given">{notGivenNote}</p>
+              : readingNote && <p className="text-status-orange">{readingNote}</p>}
             {/* The run's own words for why it is not whole, which the
                 remarks under the header say only generically. */}
             {report.incomplete_reason && (
@@ -361,6 +372,7 @@ function RunRecord({
   if (!runSummary) return null;
   const triage = runSummary.triage ?? null;
   const validation = runSummary.validation ?? null;
+  const notListed = notListedLine(validation?.unresolved ?? []);
   const retryMode = Object.entries(runSummary.nudge?.retry_mode ?? {});
   const toolAsks = Object.entries(runSummary.nudge?.no_tool_call ?? {});
   const bundleLoss = bundleLossSentence(runSummary.truncation ?? null);
@@ -371,6 +383,7 @@ function RunRecord({
     (block?.fallbacks ?? []).map((row) => ({ agent, reason: row.reason })),
   );
   const rests = runSummary.server_rests ?? [];
+  const connectionWaits = runSummary.connection_waits ?? [];
   const operatorChoices = runSummary.operator_choices ?? [];
   const enrichmentAsked = enrichmentAsks(runSummary);
   const configRows = Object.entries(config ?? {});
@@ -438,6 +451,11 @@ function RunRecord({
                 {row.agent} fell back to another model — {row.reason}.
               </li>
             ))}
+            {connectionWaits.map((row, i) => (
+              <li key={`wait-${i}`} className="text-status-orange break-words" data-testid="connection-wait">
+                Waited for a lost connection: {writtenText(connectionWaitSentence(row))}.
+              </li>
+            ))}
             {rests.map((row, i) => (
               <li key={`rest-${i}`} className="text-status-orange">
                 {serverRestSentence(row)}
@@ -455,11 +473,12 @@ function RunRecord({
             {bundleLoss && <li className="text-text-muted">{bundleLoss}</li>}
             {partialGrounding && <li className="text-text-muted">{partialGrounding}</li>}
             {corpusHeld && <li className="text-text-muted">{corpusHeld}</li>}
-            {(validation?.unresolved ?? []).map((item, i) => (
+            {listedRows(validation?.unresolved ?? []).map((item, i) => (
               <li key={i} className={validationRowClass(item)}>
                 {validationRowText(item)}
               </li>
             ))}
+            {notListed && <li className="text-text-muted">{notListed}</li>}
             {retryMode.map(([agent, mode]) => (
               <li key={agent} className="text-text-muted">
                 {agent} needed the final-answer nudge sent as {mode}.

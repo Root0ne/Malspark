@@ -136,6 +136,8 @@ export interface CallMapFunction {
   read_by: string[];
   calls: string[];
   called_by: string[];
+  /** What the ledger keeps of a listing it does not hold whole, entry by entry; absent where it holds it whole. */
+  notes?: string[];
 }
 
 /** The job's call map, derived from its stored ledger when asked for. `roots`

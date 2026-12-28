@@ -46,9 +46,11 @@ class AnalysisService:
     async def _get_arq_redis(self) -> ArqRedis:
         """Lazy-initialize ARQ Redis connection for job enqueueing."""
         if self._arq_redis is None:
-            from arq.connections import RedisSettings, create_pool
+            from arq.connections import create_pool
 
-            self._arq_redis = await create_pool(RedisSettings.from_dsn(settings.redis_url))
+            from app.worker.queues import build_redis_settings
+
+            self._arq_redis = await create_pool(build_redis_settings(settings.redis_url))
         return self._arq_redis
 
     # ── Job Lifecycle ────────────────────────────────────────────
@@ -314,6 +316,7 @@ class AnalysisService:
     async def get_user_stats(self, user: User) -> dict[str, Any]:
         """Get analysis statistics for the dashboard."""
         from app.models.report import AnalysisReport
+        from app.services.report_service import why_not_given
 
         # Total jobs
         total_result = await self.db.execute(
@@ -332,14 +335,21 @@ class AnalysisService:
         # Verdict distribution, over completed jobs only, as the average
         # duration and the tool usage are. A failed job can keep the report it
         # built (marked incomplete); ``jobs_by_status`` counts that job as
-        # failed, and its verdict is not a completed run's verdict.
+        # failed, and its verdict is not a completed run's verdict. A run no
+        # judge gave a verdict (``run_summary.verdict_not_given``) is counted
+        # apart: the word on its row stands in for one.
         verdict_result = await self.db.execute(
-            select(AnalysisReport.verdict, func.count())
+            select(AnalysisReport.verdict, func.count(), func.count(why_not_given()))
             .join(AnalysisJob, AnalysisReport.job_id == AnalysisJob.id)
             .where(AnalysisJob.created_by == user.id, AnalysisJob.status == "completed")
             .group_by(AnalysisReport.verdict)
         )
-        verdict_counts: dict[str, int] = {row[0]: int(row[1]) for row in verdict_result.all()}
+        verdict_counts: dict[str, int] = {}
+        verdicts_not_given = 0
+        for verdict, runs, without in verdict_result.all():
+            verdicts_not_given += int(without)
+            if runs > without:
+                verdict_counts[verdict] = int(runs - without)
 
         # Average analysis time
         avg_result = await self.db.execute(
@@ -360,6 +370,7 @@ class AnalysisService:
             "total_samples": total_samples.scalar() or 0,
             "jobs_by_status": status_counts,
             "verdict_distribution": verdict_counts,
+            "verdicts_not_given": verdicts_not_given,
             "avg_duration_seconds": round(float(avg_duration), 1) if avg_duration else None,
         }
 

@@ -228,20 +228,26 @@ def summary_counts_line(summary: Any) -> str:
 
     The verdict (``final_decision``), the negotiation rounds, the techniques
     an analyst claimed (``corroboration`` rows with a ``claimed_by``), the
-    feedback retries and the unresolved findings (``validation``). A log line
+    feedback retries and the unresolved findings (``validation``), less those
+    the report counts and does not list, which are said beside them. A log line
     built from these says what the stored summary and the report say.
     """
+    from malspark.pipeline.validation import listed_findings, not_listed_clause
+
     stored = dict(summary or {})
     negotiation = stored.get("negotiation") or {}
     validation = stored.get("validation") or {}
     corroborated = stored.get("corroboration") or {}
     claimed = sum(1 for row in corroborated.values() if corroboration_row(row)["claimed_by"])
+    unresolved = list(validation.get("unresolved") or [])
+    not_listed = not_listed_clause(unresolved)
     return (
         f"verdict={stored.get('final_decision')}, "
         f"rounds={int(negotiation.get('rounds_completed') or 0)}, "
         f"claimed techniques={claimed}, "
         f"validation retries={int(validation.get('retries') or 0)}, "
-        f"unresolved={unresolved_total(list(validation.get('unresolved') or []))}"
+        f"unresolved={unresolved_total(listed_findings(unresolved))}"
+        + (f", not listed={not_listed}" if not_listed else "")
     )
 
 
@@ -1481,6 +1487,9 @@ class RunSummary:
     # read; written to the dict only when set, so a summary without it reads
     # as it always has.
     environment: dict[str, Any] | None = None
+    # Why no judge gave ``final_decision``, where none did
+    # (``pipeline.outcome.verdict_not_given``). Written to the dict only then.
+    verdict_not_given: str = ""
     # ``dedupe`` is deliberately not a field here. What the report folded is
     # counted while the report's sections are built, which happens after this
     # object exists, so the report builder writes ``dedupe`` onto the summary
@@ -1508,6 +1517,8 @@ class RunSummary:
 
     def to_markdown(self) -> str:
         """Render the full run summary as a human-readable Markdown report."""
+        from malspark.pipeline.outcome import verdict_as_published
+
         sample_label = f"{self.file_hash}"
         if self.file_name:
             sample_label = f"{self.file_name} ({self.file_hash})"
@@ -1516,7 +1527,7 @@ class RunSummary:
             "# Malspark Analysis Report",
             "",
             f"**Sample**: `{sample_label}`  ",
-            f"**Verdict**: {self.final_decision}  ",
+            f"**Verdict**: {verdict_as_published(self.final_decision, self.verdict_not_given)}  ",
             f"**STIX objects**: {self.stix_object_count}{self._judge_bundle_note()}  ",
             f"**Elapsed**: {self.elapsed_seconds:.1f}s  ",
             *([f"**Sandbox**: {self.sandbox['statement']}  "] if self.sandbox else []),
@@ -1684,14 +1695,19 @@ class RunSummary:
 
         # Validation loop
         if self.validation:
+            from malspark.pipeline.validation import listed_findings, not_listed_clause
+
             v = self.validation
+            listed = listed_findings(v.unresolved)
+            not_listed = not_listed_clause(v.unresolved)
             lines += [
                 "## Validation",
                 "",
                 "| Metric | Value |",
                 "|---|---|",
                 f"| Feedback retries | {v.retries} |",
-                f"| Unresolved findings | {unresolved_total(v.unresolved)} |",
+                f"| Unresolved findings | {unresolved_total(listed)} |",
+                *([f"| Recorded, not listed | {not_listed} |"] if not_listed else []),
                 "",
             ]
             if v.by_code:
@@ -1710,10 +1726,10 @@ class RunSummary:
                 lines += ["**Items a validation retry withdrew:**", ""]
                 lines += [f"- {row.get('sentence', '')}" for row in withdrawn]
                 lines.append("")
-            if v.unresolved:
+            if listed:
                 lines.append("**Still wrong after the retry:**")
                 lines.append("")
-                for row in v.unresolved:
+                for row in listed:
                     times = f" (left {row['count']} times)" if row.get("count") else ""
                     lines.append(
                         f"- `{row.get('agent', '?')}` / `{row.get('code', '?')}`{times}: "
@@ -1988,6 +2004,8 @@ class RunSummary:
             result["sandbox_run_limit"] = dict(self.sandbox_run_limit)
         if self.earlier_runs_ignored:
             result["earlier_runs_ignored"] = True
+        if self.verdict_not_given:
+            result["verdict_not_given"] = self.verdict_not_given
         with_isolated_memory(result, self.isolated_memory)
 
         if self.validation:
@@ -2174,13 +2192,6 @@ class RunSummaryBuilder:
             salvages = [
                 dict(row["salvage"]) for row in loops if isinstance(row.get("salvage"), dict)
             ]
-            # What the function claim check read of each loop's answer: the
-            # claims checked and asked about, and each with no fact, with why.
-            function_claims = [
-                dict(row["function_claims"])
-                for row in loops
-                if isinstance(row.get("function_claims"), dict)
-            ]
             # What the question about the unread callees of what it described
             # listed, at most how many, and which of them it read after it.
             callees_question = [
@@ -2211,7 +2222,6 @@ class RunSummaryBuilder:
                 ),
                 "caps": caps,
                 **({"salvages": salvages} if salvages else {}),
-                **({"function_claims": function_claims} if function_claims else {}),
                 **({"callees_question": callees_question} if callees_question else {}),
                 **({"own_question": own_question} if own_question else {}),
                 # A validation turn a loop's time could not hold, and why.

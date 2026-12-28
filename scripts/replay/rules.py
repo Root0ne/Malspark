@@ -93,6 +93,12 @@ NARRATIVE_CHECKS: tuple[str, ...] = (
     "recommendation_indicator_violations",
     "recommendation_technique_violations",
 )
+NARRATIVE_NOT_REPLAYED: dict[str, str] = {
+    "no_recommendation_violations": (
+        "whether an empty list of actions was asked about is not in the stored record, and "
+        "one given again stands"
+    ),
+}
 COMPOSER_CHECKS: tuple[str, ...] = (
     "schema_violations",
     "section_capability_violations",
@@ -501,14 +507,14 @@ class _Own:
     items: Any
     decompiled: list[Any]
     image_bases: tuple[int, ...]
-    listed: list[Any]
-    facts: Any
-    facts_failed: str
+    issued: int | None
+    technique_rows: Any
 
 
 def _own(run: _Run, agent: str, before: datetime | None) -> _Own:
     """The analyst's own entries up to ``before`` (all of them when ``None``), and the pack's."""
     from malspark.analysis.sandbox_sections import item_index_of
+    from malspark.analysis.technique_rows import TechniqueRows
     from malspark.pipeline.validation import (
         analyst_ledger_ids,
         decompiled_functions,
@@ -528,40 +534,14 @@ def _own(run: _Run, agent: str, before: datetime | None) -> _Own:
     # The platform's own derivations; an analyst's earlier rounds are among its
     # own entries here, which the ledger holds whole.
     image_bases = run_image_bases(own, image_bases_in(pack))
-    listed: list[Any] = []
-    facts: Any = None
-    failed = ""
-    from malspark.pipeline.function_claims import facts_unread, function_facts, listed_functions
-
-    listed = listed_functions(own)
-    if listed:
-        run.name(
-            "analysts",
-            "the function-claim check reads the triage pack as an analyst was shown it; the "
-            "bound the run cut the pack at is not recorded, so the pack is read whole",
-        )
-        try:
-            from malspark.agents.function_map import function_artefacts
-            from malspark.pipeline.triage_pack import pack_block
-
-            facts = function_facts(
-                own,
-                function_artefacts(pack),
-                pack_entries=pack,
-                facts_block=pack_block(pack, 0),
-                bases=image_bases,
-            )
-        except Exception as exc:  # noqa: BLE001 — the platform's own words for it
-            failed = facts_unread(exc)
     return _Own(
         entries=own,
         ledger_ids=analyst_ledger_ids(own, [], [e.id for e in pack]),
         items=item_index_of(pack),
         decompiled=decompiled_functions(own),
         image_bases=image_bases,
-        listed=listed,
-        facts=facts,
-        facts_failed=failed,
+        issued=_issued(run, until),
+        technique_rows=TechniqueRows(_ledger_until(run, until)),
     )
 
 
@@ -586,25 +566,40 @@ def _parse_answer(run: _Run, agent: str, domain: str, text: str, revision_round:
     analyst.logger = _LOG
     analyst._findings_buffer = []
     analyst._artifacts_buffer = []
+    # The entries an analyst is briefed with: the parser reads the sandbox's items off them.
+    analyst.pack_entries = list(run.pack)
     prose = analyst._capture_findings(text)
     isr = analyst._text_to_isr(prose, revision_round)
     return analyst._drain_findings(isr)
 
 
-def _issued(run: _Run) -> int | None:
-    """How many entry ids the job's counter issued, read off the run's whole ledger.
+def _ledger_until(run: _Run, until: float | None) -> list[Any]:
+    """The entries of every agent started by ``until`` (all of them when ``None``); one with
+    no recorded start is kept."""
+    return [
+        entry
+        for entry in run.ledger
+        if until is None or entry.started_at is None or float(entry.started_at) <= until
+    ]
+
+
+def _issued(run: _Run, until: float | None = None) -> int | None:
+    """How many entry ids the job's counter had issued by ``until``, read off the run's ledger.
 
     The counter issues ``ev_0001`` up to its count and the ledger keeps every
-    entry, so the highest id the ledger holds is the count; ``None`` for a run
-    that stored no ledger, of which nothing can be said.
+    entry, so the highest id the ledger holds by then is the count: none before
+    the first entry. ``None`` for a run that stored no ledger, of which nothing
+    can be said.
     """
     from malspark.schemas.evidence import ENTRY_ID_RE
 
     numbers = [
         int(text[3:])
-        for text in (str(entry.id).strip() for entry in run.ledger)
+        for text in (str(entry.id).strip() for entry in _ledger_until(run, until))
         if ENTRY_ID_RE.fullmatch(text)
     ]
+    if not numbers and until is not None and _issued(run) is not None:
+        return 0
     return max(numbers) if numbers else None
 
 
@@ -641,16 +636,6 @@ def _analyst_checks(
             techniques=techniques,
         )
         unread = v.parse_violations(isr, techniques=techniques)
-    functions: list[Any] = []
-    if own.listed:
-        from malspark.pipeline.function_claims import FunctionClaimCheck, check_function_claims
-
-        check = (
-            FunctionClaimCheck(not_checked=[own.facts_failed])
-            if own.facts_failed
-            else check_function_claims(isr, own.listed, own.facts, own.image_bases)
-        )
-        functions = list(check.violations)
     inputs = v.AnswerCheckInputs(
         attck=knowledge,
         ledger_ids=own.ledger_ids,
@@ -666,7 +651,8 @@ def _analyst_checks(
         alignment=None,
         alignment_threshold=float(_setting("validation.alignment_threshold")),
         alignment_margin=float(_setting("validation.alignment_margin")),
-        issued=_issued(run),
+        issued=own.issued,
+        technique_rows=own.technique_rows,
     )
     callees = None
     if whole and agent and agent not in run.callees_asked:
@@ -677,7 +663,6 @@ def _analyst_checks(
         inputs,
         whole_answer=whole_answer,
         unread=unread,
-        functions=functions,
         weak_alignment_challenges=False,
         callees=callees,
     )
@@ -950,7 +935,7 @@ def _in_force(run: _Run, agent: str, row: Mapping[str, Any]) -> dict[str, Any]:
     or not the analyst was shown the finding, and an absence claim is noted
     only when it was (the stored ``asked: false`` rows say which it was not).
     """
-    from malspark.pipeline.validation import settle_validation_marks
+    from malspark.pipeline.validation import complete_item_citations, settle_validation_marks
     from malspark.schemas.isr_models import AgentISR, ClaimEvidence
 
     claims: list[Any] = []
@@ -983,6 +968,8 @@ def _in_force(run: _Run, agent: str, row: Mapping[str, Any]) -> dict[str, Any]:
         findings=findings,
         artifacts=artifacts,
     )
+    # As the platform reads an answer: a run stored before it did has them as written.
+    complete_item_citations(isr, run.pack)
     run.isrs[agent] = isr
     techniques = bool(_agent_setting(run, agent, "attck_techniques"))
     found = _analyst_checks(run, isr, _own(run, agent, None), techniques, whole=False)
@@ -1304,20 +1291,38 @@ def _stored_review(run: _Run) -> Any:
 
     The review is the judge's second answer, about the techniques its bundle
     left out; the stored record keeps only what the matrix wrote of it: which
-    techniques it dropped, kept or left unconfirmed, and its reasons.
+    techniques it dropped, kept or left unconfirmed, its reasons, the entry a
+    keep names a row of, and what the row check found.
     """
+    from malspark.extractors.act_rows import NO_ROW_CODE
     from malspark.schemas.isr_models import (
+        JUDGE_ANSWER_UNREAD_NOTE,
+        JUDGE_CONTRADICTED_NOTE,
+        JUDGE_KEPT_WITHOUT_A_ROW_MARKER,
+        JUDGE_MAPPED_WITHOUT_A_ROW_MARKER,
+        JUDGE_ROW_NOTE,
+        NO_ANSWER_AND_NO_ROW_REASON,
+        UNREAD_ANSWER_AND_NO_ROW_REASON,
         is_judge_unconfirmed,
         judge_dropped_reason,
         judge_kept_note,
         judge_not_answered_reason,
     )
-    from malspark.schemas.stix_models import TechniqueDecision, TechniqueReview
+    from malspark.schemas.stix_models import CheckedDecision, TechniqueDecision, TechniqueReview
 
     dropped, kept = judge_dropped_reason(""), judge_kept_note("")
-    not_answered = judge_not_answered_reason("")
+    left_out = judge_not_answered_reason("")
+    not_answered = f"{left_out}, asked after "
+    not_read = judge_not_answered_reason("", unread=True) + ", asked after "
     asked: list[str] = []
     decisions: list[Any] = []
+    checked: list[Any] = []
+    without_a_row: list[str] = []
+    unread: list[str] = []
+    contradicted: list[str] = []
+    unconfirmed = False
+    # Whether any cell says what only a question that asked for the row decides.
+    rows_asked = False
     foreign: dict[str, str] = {}
     for cell in (run.stored.report or {}).get("capability_matrix") or []:
         if not isinstance(cell, dict):
@@ -1341,16 +1346,65 @@ def _stored_review(run: _Run) -> Any:
             asked.append(tid)
             foreign[tid] = not_published[len(not_answered) :]
             continue
+        if not_published.startswith(not_read):
+            asked.append(tid)
+            foreign[tid] = not_published[len(not_read) :]
+            unread.append(tid)
+            rows_asked = True
+            continue
+        if not_published == left_out:
+            asked.append(tid)
+            rows_asked = True
+            continue
+        if not_published in (NO_ANSWER_AND_NO_ROW_REASON, UNREAD_ANSWER_AND_NO_ROW_REASON):
+            asked.append(tid)
+            without_a_row.append(tid)
+            if not_published == UNREAD_ANSWER_AND_NO_ROW_REASON:
+                unread.append(tid)
+            rows_asked = True
+            continue
+        if not_published.startswith(JUDGE_MAPPED_WITHOUT_A_ROW_MARKER):
+            asked.append(tid)
+            rows_asked = True
+            checked.append(
+                CheckedDecision(
+                    technique_id=tid,
+                    decision="decline",
+                    reason=str(next(iter(cell.get("evidence") or ()), "")),
+                    evidence_ids=list(cell.get("evidence_ids") or ()),
+                    declined_by_check=NO_ROW_CODE,
+                    check_finding=_reason_after(not_published, JUDGE_MAPPED_WITHOUT_A_ROW_MARKER),
+                )
+            )
+            continue
         kept_note = next((n for n in notes if n.startswith(kept)), None)
+        row_note = next((n for n in notes if n.startswith(JUDGE_ROW_NOTE)), "")
         if kept_note is not None:
             asked.append(tid)
+            if JUDGE_CONTRADICTED_NOTE in notes:
+                contradicted.append(tid)
+            refused = not_published.startswith(JUDGE_KEPT_WITHOUT_A_ROW_MARKER)
+            entry_id, _, finding = row_note[len(JUDGE_ROW_NOTE) :].partition(", ")
+            if refused:
+                finding = _reason_after(not_published, JUDGE_KEPT_WITHOUT_A_ROW_MARKER)
+            rows_asked = rows_asked or refused or bool(row_note)
             decisions.append(
                 TechniqueDecision(
-                    technique_id=tid, decision="keep", reason=_reason_after(kept_note, kept)
+                    technique_id=tid,
+                    decision="keep",
+                    reason=_reason_after(kept_note, kept),
+                    evidence_id=entry_id,
+                    declined_by_check=NO_ROW_CODE if refused else "",
+                    check_finding=finding,
                 )
             )
         elif is_judge_unconfirmed(str(cell.get("note") or "")):
             asked.append(tid)
+            if JUDGE_ANSWER_UNREAD_NOTE in notes:
+                unread.append(tid)
+                rows_asked = True
+            else:
+                unconfirmed = True
     if not asked:
         return None
     run.name(
@@ -1358,7 +1412,22 @@ def _stored_review(run: _Run) -> Any:
         "the judge's technique review, a second answer of the judge's, is not stored; its "
         "decisions are read back from the stored capability matrix",
     )
-    return TechniqueReview(asked=list(dict.fromkeys(asked)), decisions=decisions, foreign=foreign)
+    return TechniqueReview(
+        asked=list(dict.fromkeys(asked)),
+        decisions=decisions,
+        foreign=foreign,
+        checked_decisions=checked,
+        rows_asked=rows_asked,
+        without_a_row=without_a_row,
+        unread=unread,
+        contradicted=contradicted,
+        # A technique published unconfirmed beside one the row check decided is
+        # one of a question that had no answer at all, unless its row says that
+        # the answer could not be read for it.
+        unanswered="read back from the stored matrix"
+        if set(without_a_row) - set(unread) or (rows_asked and unconfirmed)
+        else None,
+    )
 
 
 def _verdict_fallback(bundle: Any, decision: str, codes: set[str]) -> dict[str, Any] | None:
@@ -1464,15 +1533,15 @@ def _degradation(
     judge node's do; a stored degraded report with no reason stays degraded.
     A stored reason that is the operator's choice (``pipeline.operator_choice``)
     is moved to the choices, as the judge node now lists it, and named; one of
-    the pack that a later equal call made good before the verdict is left out,
-    and named.
+    the pack that a later answer to its question made good before the verdict is
+    left out, and named.
     """
     from malspark.pipeline.nodes import informational_reasons
     from malspark.pipeline.operator_choice import SampleFacts, split_operator_choices
     from malspark.pipeline.outcome import corrected_reasons
     from malspark.pipeline.triage_pack import run_is_degraded, standing_reasons
 
-    # As the judge node: a pack failure a later equal call made good is no loss.
+    # As the judge node: a pack failure whose question was answered later is no loss.
     written = [str(reason) for reason in stored.get("degradation_reasons") or []]
     standing = standing_reasons(written, _before_the_verdict(run))
     made_good = len(written) - len(standing)
@@ -1514,9 +1583,9 @@ def _degradation(
     if made_good:
         run.name(
             "report",
-            f"{made_good} stored degradation reason(s) are a triage pack failure a later equal "
-            "call of the run made good: the run lost nothing by it, so it is no reason of the "
-            "report and stays in the run summary's record as redone",
+            f"{made_good} stored degradation reason(s) are a triage pack failure whose question "
+            "the run answered later: the run lost nothing by it, so it is no reason of the "
+            "report, and the failed call stays in the evidence record",
         )
     if moved:
         run.name(
@@ -2686,6 +2755,7 @@ def _settings_notes(run: _Run) -> None:
     for part, missing in (
         ("analysts", ANALYST_NOT_REPLAYED),
         ("judge", JUDGE_NOT_REPLAYED),
+        ("narrative", NARRATIVE_NOT_REPLAYED),
         ("composer", COMPOSER_NOT_REPLAYED),
         ("agreement", AGREEMENT_NOT_REPLAYED),
     ):

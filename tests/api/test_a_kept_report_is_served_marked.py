@@ -128,6 +128,7 @@ async def test_the_report_list_carries_the_mark() -> None:
         row.created_at = None
         row.original_filename = "a.exe"
         row.findings_count = 0
+        row.verdict_not_given = None
         return row
 
     count = MagicMock()

@@ -15,6 +15,7 @@ from malspark.providers.sandbox.rest_mapping import (
     compile_mapping,
     node_count,
 )
+from malspark.providers.sandbox_tools import read_view
 from malspark.reporting.ledger_projection import network_from_sandbox_report
 from malspark.schemas.sandbox_document import sandbox_document
 from malspark.schemas.sandbox_report import section_id
@@ -105,6 +106,26 @@ def test_a_channel_path_that_repeats_values_is_cut_at_the_report_s_size_and_says
     stats = result.stats["domains"]
     assert stats.truncated is True
     assert stats.matched <= node_count(payload)
+    (record,) = result.report.unread
+    assert record["artefact"] == "sandbox channel domains"
+    assert f"those after the first {stats.matched} were not read" in record["statement"]
+    view = read_view("sandbox_network", sandbox_document(result.report), None)
+    assert "network.domains" in view["read_in_part"]
+    assert f"those after the first {stats.matched} were not read" in view["rows_statement"]
+
+
+def test_an_open_channel_or_place_that_is_cut_says_so():
+    node: dict = {"name": "leaf"}
+    for _ in range(40):
+        node = {"name": "n", "kids": [node, {"name": "x"}]}
+    compiled = compile_mapping(
+        RestMappingConfig(channels={"x.names": "$..*..name"}, places={"memory": "$..*..name"})
+    )
+    result = apply_mapping(compiled, {"tree": node}, provider="rest", task_id="t")
+    assert [r["artefact"] for r in result.report.unread] == [
+        "sandbox channel x.names",
+        "sandbox place memory",
+    ]
 
 
 def test_a_short_channel_is_not_marked_truncated():

@@ -84,6 +84,10 @@ BY_A_NUMBER_ALONE = {TRAFFIC_PROCESS_KEY: "86"}
 REACHED = "not established; the sample's process tree reached its address"
 
 
+def _beside(named: str) -> str:
+    return f"not established; its records name {named}, which does not settle whose it is"
+
+
 def _request(name: str, **facts: Any) -> NetworkURL:
     return NetworkURL(
         url=f"http://{name}/x", method="GET", user_agent="Agent/1.0", source="sandbox", **facts
@@ -166,19 +170,24 @@ class TestOneAnswerForAllOfThem:
         assert "Made by" not in rows[0]
 
     @pytest.mark.parametrize(
-        "facts",
-        [{}, BY_A_HOST_NOT_SETTLED, BY_A_NUMBER_ALONE],
+        ("facts", "named"),
+        [
+            ({}, ""),
+            (BY_A_HOST_NOT_SETTLED, "wscript.exe (procid 86)"),
+            (BY_A_NUMBER_ALONE, "procid 86"),
+        ],
         ids=["no-process", "a-script-host-naming-the-launcher", "a-number-alone"],
     )
     def test_requests_whose_records_do_not_settle_it(
-        self, layout: str, facts: dict[str, Any]
+        self, layout: str, facts: dict[str, Any], named: str
     ) -> None:
-        # The record may name a process: it is not said that none is named.
         report = _recorded([{"uri": "/a", **facts}], [{"dport": 80, **facts}])
         line, rows, _after = _table(layout, report)
 
         assert line == _said(layout, "whose attribution is not established")
-        assert "Made by" not in rows[0]
+        assert ("Made by" in rows[0]) is bool(named)
+        # The process the record names stands beside the open state.
+        assert not named or rows[2][-1] == _beside(named)
 
     def test_one_of_two_records_that_names_no_process(self, layout: str) -> None:
         report = _recorded([{"uri": "/a", **BY_THE_UPDATER}, {"uri": "/a"}], [])
@@ -426,7 +435,8 @@ class TestTheProcessesOfAnotherLineage:
         line, rows, _after = _table(ANALYST, report)
 
         assert line == _said(ANALYST, "whose attribution is not established")
-        assert "Made by" not in rows[0]
+        (named,) = report.network.named_beside[request.url].processes
+        assert rows[2][-1] == _beside(named)
         for kind, value in (("url", request.url), ("ip", PUBLIC_ADDRESS)):
             answer = publish_answer(
                 kind, value, "sandbox", None, **sandbox_row_kwargs(report, kind, value)

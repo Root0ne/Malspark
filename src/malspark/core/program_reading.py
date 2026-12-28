@@ -112,6 +112,8 @@ STRINGS_KIND = "listing_strings"
 XREFS_KIND = "xrefs"
 STATUS_KIND = "status"
 OTHER_KIND = "utility"
+# A list of what the server itself holds: its analyzers, its scripts, its project.
+SERVER_LISTING_KIND = "server_listing"
 # The kind the tool a block's ``sample_open`` names to analyse is read as.
 ANALYSE_KIND = "analyse_sample"
 # An open of a project, not of a program.
@@ -152,7 +154,9 @@ def _names_one_function(obj: tuple[str, ...], props: Mapping[str, Any]) -> bool:
     """An object headed ``function`` whose arguments name one function: its address or name."""
     if not obj or _singular(obj[0]) != "function":
         return False
-    return any(named_as_address(n) or set(_words(n)) <= {"function", "name", "func"} for n in props)
+    return any(
+        named_as_address(n) or set(name_words(n)) <= {"function", "name", "func"} for n in props
+    )
 
 
 # How a verb reads, for the object it names: one that lists or reads (the
@@ -176,6 +180,12 @@ _EXAMINING_VERBS = frozenset({"scan", "examine", "audit"})
 # it, in the order they are tried. The same for every server: a word here is
 # the consumer's, never one tool's.
 OBJECT_KINDS: tuple[tuple[str, Any, str], ...] = (
+    # What a server can do, whichever program is open: these words and no other.
+    (
+        _LISTING,
+        _either(_exactly("analyzers"), _exactly("decompilers"), _exactly("calling", "conventions")),
+        SERVER_LISTING_KIND,
+    ),
     (_LISTING, _stem("import"), "import_listing"),
     (_LISTING, _stem("export"), "export_listing"),
     (_LISTING, _stem("segment", "section"), "segments"),
@@ -309,7 +319,7 @@ RUNS_UNSAID: dict[str, str] = {
 }
 
 
-def _words(name: str) -> tuple[str, ...]:
+def name_words(name: str) -> tuple[str, ...]:
     """A name's words in order: split at ``_``, ``-`` and spaces, camelCase split, lowercased."""
     spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", str(name))
     return tuple(part for part in re.split(r"[_\-\s]+", spaced.lower()) if part)
@@ -357,7 +367,7 @@ def program_kind(name: str, props: Mapping[str, Any] | None = None) -> str:
     Never empty: a name whose verb says nothing is ``utility``.
     """
     held_props: Mapping[str, Any] = props or {}
-    words = _words(name)
+    words = name_words(name)
     verb, batch = _verb(words)
     obj = _object(words)
     category = _CATEGORY_BY_FIRST_WORD.get(verb, "TOOL")
@@ -420,9 +430,21 @@ def _required(input_schema: Any) -> tuple[str, ...]:
     return tuple(n for n in (raw if isinstance(raw, list) else []) if isinstance(n, str))
 
 
+def names_the_server_s_own(name: str) -> bool:
+    """Whether a listing tool's name says it lists scripts, a project or the open programs.
+
+    A sample can hold scripts and a project of its own, so the name alone does
+    not settle it: read only where the block says its tools name the program
+    they read and this one names none (``derived_declarations._in_block``).
+    """
+    return bool(
+        {_singular(w) for w in _object(name_words(name))} & {"script", "project", "program"}
+    )
+
+
 def _names_a_file(name: str) -> bool:
     """Whether an argument's name says it names a file: a path's word, or file words alone."""
-    words = set(_words(name))
+    words = set(name_words(name))
     if not words:
         return False
     if words & _PATH_WORDS:
@@ -458,7 +480,7 @@ def _runs_what_it_is_given(
     them; for any verb, an expression evaluated as a condition or a filter.
     """
     for name in props:
-        words = set(_words(name))
+        words = set(name_words(name))
         if words & _CODE_WORDS:
             others = words - _CODE_WORDS
             if not others or not others <= _PROPERTY_WORDS:
@@ -514,7 +536,7 @@ def program_facts(
     props = _properties(input_schema)
     required = _required(input_schema)
     kind = program_kind(name, props)
-    words = _words(name)
+    words = name_words(name)
     verb, _batch = _verb(words)
     runs = _CATEGORY_BY_FIRST_WORD.get(verb) == "EXEC" or verb in _RUN_VERBS
     # The tag an undeclared tool is shown with, by its first word, however
@@ -569,25 +591,25 @@ def _aggregated(name: str, props: Mapping[str, Any], listed: Iterable[str]) -> l
     ``decompile_function``); or, failing those, the one tool whose object
     holds all of its own.
     """
-    words = _words(name)
+    words = name_words(name)
     verb, _batch = _verb(words)
     if verb in _BATCH_WORDS:
         return []
     obj = tuple(_singular(w) for w in _object(words) if w != "full")
     others: list[tuple[str, tuple[str, ...]]] = []
     for other in listed:
-        theirs = _words(other)
+        theirs = name_words(other)
         if set(theirs) & _AGGREGATE_WORDS or _verb(theirs)[0] != verb:
             continue
         others.append((other, tuple(_singular(w) for w in _object(theirs))))
     argued = {_singular(w) for n in props for w in [n.lower()]}
-    argued |= {"_".join(_singular(w) for w in _words(n)) for n in props}
+    argued |= {"_".join(_singular(w) for w in name_words(n)) for n in props}
     is_batch = bool(set(words) & _AGGREGATE_WORDS)
     if not is_batch:
         plural = _object(words)
         if not plural or plural[-1] == _singular(plural[-1]):
             return []
-        if not any(set(_words(n)) & {plural[-1], _singular(plural[-1])} for n in props):
+        if not any(set(name_words(n)) & {plural[-1], _singular(plural[-1])} for n in props):
             return []
     held = [o for o, theirs in others if theirs == obj]
     if held:

@@ -2,9 +2,10 @@
 
 ``builtin_declarations.UNREAD_KINDS`` holds the kinds whose answer does not
 read the sample's code, text or behaviour, and holds only kinds a declaration
-states. The others are listed here, so a kind added to a declaration is decided
-before it ships, and a word added to the reader of names cannot make a tool
-nobody declared one that read nothing.
+states; ``ACT_KINDS`` and ``LAYOUT_KINDS`` hold those a name can give as well,
+which the call and its answer settle where one did. The others are listed here,
+so a kind added to a declaration is decided before it ships, and a word added
+to the reader of names cannot make a tool nobody declared one that read nothing.
 """
 
 from __future__ import annotations
@@ -109,42 +110,13 @@ READING_KINDS = frozenset(
 
 # Kinds a name gives, which say nothing sure of the tool that carries it: what
 # a verb and an object word give a program tool nobody declared, or what an
-# entry stored without a source is read as by its name. Neither side holds
-# them; an answer of one counts as reading the sample, as an undeclared
-# tool's does.
+# entry stored without a source is read as by its name. No table holds them;
+# an answer of one counts as reading the sample, as an undeclared tool's does.
 READ_OFF_A_NAME = frozenset(
     {
-        "address_spaces",
         "check",
-        "current_address",
-        "decompiler_choice",
-        "decompiler_list",
         "documentation_completeness",
-        "entrypoints",
-        "export_listing",
-        "external_locations",
-        "file_import",
-        "file_info",
-        "file_list",
         "import",
-        "import_listing",
-        "library_list",
-        "load_sample",
-        "memory_maps",
-        "open_project_program",
-        "open_sample",
-        "program_edit",
-        "program_info",
-        "program_list",
-        "program_metadata",
-        "project_load",
-        "project_navigation",
-        "reanalysis",
-        "sample_close",
-        "segments",
-        "select_sample",
-        # Declared by shipped tools too, and so in doubt.
-        "status",
         "utility",
     }
 )
@@ -175,17 +147,22 @@ def _declared_kinds() -> set[str]:
 def test_every_declared_kind_is_decided_once() -> None:
     unread = set(bd.UNREAD_KINDS)
     assert not READING_KINDS & unread
-    assert not READ_OFF_A_NAME & (READING_KINDS | unread)
-    assert _declared_kinds() == READING_KINDS | READ_OFF_A_NAME | unread
+    named = set(bd.ACT_KINDS) | set(bd.LAYOUT_KINDS)
+    assert not set(bd.ACT_KINDS) & set(bd.LAYOUT_KINDS)
+    assert set(bd.OPENING_KINDS) <= set(bd.ACT_KINDS)
+    assert not named & (READING_KINDS | unread)
+    assert not READ_OFF_A_NAME & (READING_KINDS | unread | named)
+    assert _declared_kinds() == READING_KINDS | READ_OFF_A_NAME | unread | named
 
 
 def test_each_says_what_its_answer_is_instead() -> None:
-    assert all(meaning.strip() for meaning in bd.UNREAD_KINDS.values())
+    for table in (bd.UNREAD_KINDS, bd.ACT_KINDS, bd.LAYOUT_KINDS):
+        assert all(meaning.strip() for meaning in table.values())
 
 
 @pytest.mark.parametrize("kinds", [bd.OUTWARD_KINDS, bd.MOVING_KINDS])
 def test_what_a_service_holds_and_how_a_server_stands_read_nothing(kinds: dict[str, str]) -> None:
-    assert set(kinds) - READ_OFF_A_NAME <= set(bd.UNREAD_KINDS)
+    assert set(kinds) <= set(bd.UNREAD_KINDS) | set(bd.ACT_KINDS)
 
 
 def _words_of_the_reader() -> tuple[set[str], set[str]]:

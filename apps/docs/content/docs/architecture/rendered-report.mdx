@@ -15,7 +15,7 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   evidence columns, the import-table rules among its rows; §9 the indicators;
   §10 detection; §11 recommendations; §12 attribution with the similarity
   scores and the background; §13 limitations, where the tool failures, the
-  evidence bounds, every unresolved finding and the export decisions are said;
+  evidence bounds, the unresolved findings and the export decisions are said;
   and four appendices — the evidence index with every ledger section, the run
   summary, the references and the methodology. Every H2 ends with its voice, one
   of nine tags (`renderers/markdown.py:VOICES`): *Measured*, *Observed in
@@ -244,6 +244,11 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   stated of the process. The name and digest
   the task's own report states for its target are read beside the sample's:
   of a submitted archive the sandbox runs a member, under the member's name.
+  A process whose whole image path is one the report lists a dropped file with
+  the submitted digest at runs a copy of it: it is the sample's, and so is what
+  it started. Where only such copies are known, nothing is stated of the other
+  processes, one of which ran the submitted file under a name the report does
+  not say.
   Where no process runs either, nothing is stated of any process. The flag
   Triage gives a process (`orig`) is no lineage and is not read: the guest's
   desktop processes carry it, and a submitted program's own first process
@@ -408,7 +413,8 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   process", …); the row stays in the sandbox document and the ledger as
   recorded. An address none of whose flows the rule placed in the sample's
   tree says what the rule read in the flow rows to it (`flow_reading`, set by
-  the projection, absent on a report stored before it): no flow row, flow
+  the projection, absent on a report stored before it): no flow row (which the
+  row's context leaves to a `no:` that says it), flow
   rows it read no process id from, the processes it found the flows made by
   and the ones the other flows name by id that it did not place, each number
   under the field its row holds it in, a flow read in two views said once, a
@@ -456,8 +462,19 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   `kept_by` (the analysts whose artifact lists the value) and `mentioned_by`
   (an analyst's claim holding the value). A value is listed by an analyst's
   artifact (`ledger_projection.kept_network_values`) of a keeping kind only — `endpoints`, `network`, `iocs`, `c2` and their plain
-  spellings (`network_iocs`, `c2_endpoints`, `indicators`); a table of
-  contacted hosts is an observation and keeps nothing. A row has one type
+  spellings (`network_iocs`, `c2_endpoints`, `indicators`). Any other kind is
+  read by its words, joined by `_`, `-` or a space, and lists a value only where
+  an answer of the run holds it (`ledger_projection.tool_sightings`): any other
+  gets no row from its table and is asked of no outside source. A word that
+  names indicators (`ioc`, `indicator`, `c2`, `endpoint`, `contact`, `address`,
+  `url`, `domain` or their plurals) has the rows read that type their value, and
+  `note` or `notes` the cells that are a whole URL. A kind whose words say that
+  the table copies observed traffic (`observed`, `seen`, `contacted`, `traffic`,
+  `dns`, `sandbox`) or that its values are no indicators (`not`, `benign`,
+  `expected`, `negative`, `decoy`, `other`, `excluded`, `ignored`) keeps nothing,
+  whatever its other words are. A table with typed addresses, names or URLs that
+  the words of its kind keep from being read is named in section 11 with that
+  kind and how many such rows it has (`LimitationInventory.tables_not_read`). A row has one type
   cell: the column a heading names `type`, or else the first short cell (at
   most three words; a longer one is a note) naming a type, read by its last
   word with a `:port` taken off ("C2 domain" is `domain`, "ip:port" is `ip`).
@@ -556,7 +573,9 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   left after them. In what every line's words leave, each conversation takes
   what its packets asked for, in order, and the line counts those whose names
   had no room; then what follows where no flow row holds an address (the
-  second half above, which the two passes leave out); and last the network
+  second half above, which the two passes leave out), and after it, once
+  beside the count of conversations, that a missing flow row does not mean
+  there was no contact; and last the network
   line takes its count of the rows that name a process. The words are read from every task's flow rows, as the
   publish rule reads them; where the capture is one task's of several, those of
   an address only another task's rows hold end by saying so
@@ -629,7 +648,8 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   The user agent is read through `sandbox_report.request_user_agent` with the
   job's reader, which the report's build takes from the job's record
   (`network_from_ledger(..., normalised_by=...)`, the builder's
-  `sandbox_normalised_by`); a later detonation's request by `user_agent`.
+  `sandbox_normalised_by`); a later detonation's request with the reader the
+  platform's read of it states (`normalised_by`).
   A name's DNS answers are its `resolved_ips`. Such a value, with no second source, is refused by the string sweep's
   tests (`no: its row's source is strings and ...`, `strings_refusal`), what
   the search found and `<artifact> lists it` following as facts. A row an
@@ -911,7 +931,26 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   selected value lies under, or a longer spelling of a selected `contains`
   value, is taken out for the narrower one, case and separators folded
   (`_contained`). Each value taken out of a built draft is kept on the rule's
-  record (`DetectionRule.values_left_out`, not printed). A draft is tagged
+  record (`DetectionRule.values_left_out`, not printed). **`file_event` selects
+  the creation of a file**, so a file name leaves the draft for a reason the
+  record gives, and stays where the record says nothing (`reporting.file_acts`).
+  It is left out where a process of the sample's tree is recorded to have
+  renamed the file or opened it for modification or changed it; where the tree
+  only opened it and no list of dropped or written files holds it
+  (`DynamicBehavior.listed_writes`; the sandbox's words that the tree wrote to
+  that path list it too, and a listed row without a folder is the file of that
+  name); and where at least ten recorded files carry its ending behind a
+  complete name. A recorded creation admits it
+  whatever else is recorded, and so does one content under one name in several
+  folders of one detonation (a drive's path and the device's are one folder, as
+  are two guest users'), except for a name with such an ending. The files left
+  out are counted by why at the end of the rule's description. A name the
+  platform's launcher gave, and one with an appended ending in a run that gave
+  its files at least ten different ones, none on more than half of them
+  (`analysis.appended_endings`), is in no Sigma selection and is no YARA
+  string; a YARA string of a file only a detonation showed is taken out when
+  the draft's check scans the sample and does not find it, the next published
+  value taking its place, and the draft's closing comment counts them. A draft is tagged
   only with the techniques whose evidence quotes or roots name a selected
   value (`delimited_in`, a code mark read as a quote), and the tactics of
   their published cells. With no value left the report records why
@@ -1122,7 +1161,13 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   drafts off the event loop). The draft itself is never scanned: its
   `N of them` lists every match up to the engine's limit of a million per
   string, which a sample repeating a published name could turn into
-  gigabytes; a probe string stops at its first match. The rule's record
+  gigabytes; a probe string stops at its first match. The scan also asks, one
+  probe rule each, for the published values that may take the place of a file
+  name only a detonation showed. Where the sample lacks a string of that sort,
+  the draft is made once more without those it lacks and scanned within what is
+  left of the same budget: two scans for any number of names. Where the second
+  gives no answer, the record states what the first one found and the draft's
+  closing comment says so. The rule's record
   carries `matches_sample` (the whole-condition reporter's answer),
   `matched_by` (the clauses whose reporters held, in the draft's order, empty
   when none did) and `sample_strings` (each string with the offset of its
@@ -1159,6 +1204,13 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   name: the Precision line, or why the body is left out), both set where the
   record is built from `detection_signatures.rule_standing`, their single
   source, which the analyst report prints from and the console reads; a stored rule without them carries neither.
+* **A matched rule is named only where the report rests on it.** The detection
+  section says once that a match is a pattern found, not that the program does
+  what the rule is called, and gives one line an engine (any tool that declares
+  a rule kind): the matched rules a kept finding or the body names in a sentence
+  that denies nothing, and those that assert a published technique, by name; the
+  others as a count. The table of the rule hits in the evidence bundle holds
+  every row (`reporting.rule_matches_said`).
 * **A technique only a rule match stands behind says so.** A published
   technique a deterministic rule asserted and no analyst claimed is marked in
   the ATT&CK table: "rule match only (yara `rule`, N string(s)), no analyst
@@ -1181,7 +1233,13 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   `key_findings` (each `{text, evidence_ids}`) — the prompt asks for three to
   six and the schema accepts two, so two good bullets are kept rather than the
   round failing and taking the summary with it — and the
-  recommendations; it is not asked for capability paragraphs. The
+  recommendations; it is not asked for capability paragraphs. Its questions
+  follow the verdict (`narrative_agent.system_prompt`): Malware and Suspicious
+  are asked for the main risk and the containment, Benign for what the program
+  is, what was examined and what was not checked, a run without a verdict for
+  what would settle it, as is one published as Suspicious because the judge's word
+  was not read or not there. An empty list of recommendations is an answer; under
+  Malware it is asked for once more and stands when given again. The
   composer writes the background, the execution flow (`FlowStep{order,
   action, voice, evidence_refs}`, `voice` *observed* or *assessed*), the prose
   subsections for packing, API and string resolution, discovery, persistence,
@@ -1323,7 +1381,8 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   and
   `report.unpublished_value` (a section's prose — a body, the introduction, a
   flow step — names a network value the IOC table does not publish with no
-  `no: <reason>` beside that value; one question per section, each state said
+  `no: <reason>` beside that value, or after the list it stands in where each value
+  of the list is refused in the same words; one question per section, each state said
   once with its values and sentences; each kept sentence marked in place with
   its own values' states). A configuration, identifier or endpoint cell is not
   asked about: the report prints the IOC table's state beside an unpublished
@@ -1350,20 +1409,37 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   value no entry is known to hold is left out. The encryption, discovery,
   evasion and persistence sections are shown their categories' counts in each
   capability profile the run measured, under the key that names its scope:
-  `capability_profile_of_import_table` (the import table's names) and
-  `capability_profile_of_names_resolved_at_runtime_not_imports` (the names the
+  `names_in_the_import_table_by_catalogue_group` (the import table's names) and
+  `names_resolved_at_runtime_not_imports_by_catalogue_group` (the names the
   run resolved at runtime). A profile that was measured states every category
   of the section, a zero included; a profile that was not measured is not
   named. The string-resolution section is shown both whole profiles under the
   same two keys, and every other section shown the import table's whole
-  profile is shown it under `capability_profile_of_import_table`. The
+  profile is shown it under `names_in_the_import_table_by_catalogue_group`. The
   encryption, discovery and
   evasion sections are also shown `sandbox_called_<category>_api_count`: the
   APIs a sandbox API reading (kind
   `sandbox_api_calls`) recorded called, by the category an API catalogue
   answer of the run (kind `api_catalogue`) gave each name
   (`DynamicBehavior.api_capabilities`), so a sandbox-only crypto call asks the
-  encryption section. A zero count is not shown and asks nothing. The
+  encryption section. A zero count is not shown and asks nothing. The technique
+  ids a rule's author tagged a matched rule with stand under a heading of their
+  own (`TAGGED BY RULES`), each with what the run decided of it, and not among
+  the parsers' facts. A prose section is written only where the run has
+  something of its subject to say (`evidence_bundles.opens_section`): a claim
+  that asserts something of it (a part its negation does not reach counts for
+  itself), a
+  technique of it the run stands by, under a verdict other than Benign the own
+  technique of a kept claim whose row the judge did not drop, or a finding in
+  the file or an act of the sample's own processes; counts, rule tags and tool
+  answers no claim was drawn from open none. Under a Benign verdict the sections
+  about hiding and staying open on what the run found alone; the one about its
+  connections opens on a claim, where a sandbox answered, only if the sample's
+  own process tree made a flow, the claim cites the program's code alone and
+  speaks of connecting, or it says the program connects while the sandbox names
+  no process for a flow; and no section's title names a malicious
+  purpose, in the analyst report or in the evidence bundle
+  (`markdown.BENIGN_HEADINGS`). The
   encryption section is also shown `crypto_finding_entries`: every answered
   entry of a crypto-finding kind (`crypto_constants`), whichever server or
   pack step wrote it, so a published constant set found in the file asks the
@@ -1410,8 +1486,8 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   when the model's answer outgrew it, and a budget sized at the declared
   maximum alone gave a model whose maximum output reaches its window the
   whole window, leaving the prompt no room. No section schema and no
-  report prompt sets an upper size: the prose fields, the executive summary,
-  the key findings and the recommendations keep only their lower bounds. An answer the cap cuts is told so — `composer.cut_at_output_cap`,
+  report prompt sets an upper size: the prose fields, the executive summary
+  and the key findings keep only their lower bounds. An answer the cap cuts is told so — `composer.cut_at_output_cap`,
   naming the cap, the answer's size (characters, items begun, and — when a
   text field holds fewer values than items were begun — how many of them, at
   least, repeat a value in each text field) and its first 160
@@ -1488,12 +1564,14 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   names the producer of the number and is appended in step with it, so a
   relationship with no number never names the judge as the producer of an
   analyst's. An unresolved `stix.credit_without_claim` about a technique prints
-  beside its row, as the `attck.*` findings do. A finding is matched to a row
-  by what it is about: every technique check sets the violation's `subject`
-  to the technique id, and the row takes the findings whose `subject` is its
-  id. A stored row without one matches only the `TECHNIQUE <id>` its message
-  opens with. An `attck.unknown_id` message names the closest real techniques,
-  and matched on its words it printed "unresolved" on their valid rows.
+  beside its row, as the `attck.*` findings do, except that of a check whose
+  findings are counted and not listed (`validation.RECORDED_NOT_LISTED`). A
+  finding is matched to a row by what it is about: every technique check sets
+  the violation's `subject` to the technique id, and the row takes the findings
+  whose `subject` is its id. A stored row without one matches only the
+  `TECHNIQUE <id>` its message opens with. An `attck.unknown_id` message names
+  the closest real techniques, and matched on its words it printed "unresolved"
+  on their valid rows.
   An id the catalogue rejects is not published and says why: "no entry for
   this id in any domain", or, for an id `data/attck_retired_ids.json` carries,
   what happened to it (`attck_loader.retired_reason`: the release that retired

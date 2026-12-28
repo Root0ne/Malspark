@@ -10,7 +10,7 @@ answer is, and the record says what left it.
 A claim's values, all read by one reader (:func:`claim_identity`):
 
 - a number in hex (``0x…``) or in decimal, compared as one number, so ``0xf``
-  and ``15`` are the same value;
+  and ``15`` are the same value, and so are ``2,504``, ``2504`` and ``2 504``;
 - an ATT&CK technique id, in the claim text or on its technique line;
 - a quoted value with no space inside (in backticks or double quotes); quoted
   prose is words, not a value;
@@ -30,8 +30,10 @@ The search is generous about spelling, because the record must be right
 whenever it says a value is gone: a decompiler's name (``FUN_``, ``sub_``,
 ``fcn.``, ``LAB_``, ``loc_``) carries its address under any image base aligned
 to 64 KiB, a defanged host or URL is the value it defangs, a registry root is
-its short name, and a URL is found with or without its scheme. A host, an
-address, a path or a hash is found only as a whole one, and a quoted name only
+its short name with or without a colon after it, a path on a drive is written
+with either slash, a URL is found with or without its scheme, and ``443,445``,
+which may be a list written without spaces, is found as ``443 and 445`` too. A
+host, an address, a path or a hash is found only as a whole one, and a quoted name only
 as a whole word: ``10.0.0.1`` is not stated by ``10.0.0.12``, nor
 ``b.example.com`` by ``a.b.example.com``, nor "extra" by "extracted".
 
@@ -74,17 +76,23 @@ LEAST_ADDRESS = 0x100
 # A URL as written, its scheme aside: up to whitespace, a quote or a bracket
 # that cannot stand in one.
 _URL = re.compile(r"\b(?P<scheme>https?|ftp|wss?|tcp|udp)://(?P<rest>[^\s\"'`<>|\\^{}]++)", re.I)
-# A path on a Windows system: a drive, a ``%VARIABLE%``, a share or a registry
-# root, then everything up to whitespace or a mark no unquoted path holds. The
-# one folder with a space most paths go through is read whole.
+# A drive with either slash after it; "E:/F:" names two drives and no path.
+_DRIVE = r"[A-Z]:(?:\\|/(?!/|[A-Z](?![\w\\/.$~-])))"
+# A path on a Windows system: a drive with either slash, a ``%VARIABLE%``, a share
+# or a registry root, with or without the colon a shell writes after it, then
+# everything up to whitespace or a mark no unquoted path holds. The one folder
+# with a space most paths go through is read whole.
 _WINDOWS_PATH = re.compile(
-    r"(?<![\w\\%])(?:[A-Z]:\\|%\w++%\\|\\\\[\w.$-]++\\|HKEY_\w++\\|HK(?:LM|CU|CR|U|CC)\\)"
-    r"(?:Program Files(?: \(x86\))?\\)?[^\s\"'`<>|,;]++",
+    rf"(?<![\w\\%])(?:{_DRIVE}|%\w++%\\|\\\\[\w.$-]++\\"
+    r"|HKEY_\w++:?+\\|HK(?:LM|CU|CR|U|CC):?+\\)"
+    r"(?:Program Files(?: \(x86\))?[\\/])?[^\s\"'`<>|,;]++",
     re.IGNORECASE,
 )
 # The same path in quotes may hold any space.
 _QUOTED_PATH = re.compile(
-    r"[`\"]((?:[A-Z]:|%\w++%|HKEY_\w++|HK(?:LM|CU|CR|U|CC))\\[^`\"\n]++)[`\"]", re.IGNORECASE
+    rf"[`\"]((?:{_DRIVE}|(?:%\w++%|HKEY_\w++:?+|HK(?:LM|CU|CR|U|CC):?+)\\)"
+    r"[^`\"\n]++)[`\"]",
+    re.IGNORECASE,
 )
 # A path of two components or more from the root, or one file name under it. A
 # slash after a word character, a dot or another slash ("and/or", "TCP/IP", a
@@ -112,6 +120,10 @@ _REGISTRY_ROOTS = {
     "hkey_current_config": "hkcc",
 }
 _REGISTRY_ROOT = re.compile(r"\b(?:" + "|".join(_REGISTRY_ROOTS) + r")\b")
+# A short root with the colon a shell writes after it ("hklm:\\software").
+_ROOT_WITH_COLON = re.compile(r"\b(" + "|".join(_REGISTRY_ROOTS.values()) + r"):(?=\\)")
+# The start of a path on a drive, folded.
+_ON_A_DRIVE = re.compile(r"[a-z]:(?:\\|/(?!/))")
 # How many claims' identities are kept: a merge asks one claim's several times.
 _IDENTITIES_KEPT = 512
 # How many values are kept as they are searched for: a merge looks one up in every block.
@@ -138,8 +150,17 @@ _REFERENCE_NUMBER = re.compile(
 # The blank run a line opens with is matched whether a list number follows it or
 # not, so a run of empty lines is read once and not from each of them.
 _LIST_NUMBER = re.compile(r"(?m)^\s*+(?P<number>\(?\d++[.)](?=\s))?+")
-# A number written in groups of three digits ("2,504", "1'048'576").
-_GROUPED_NUMBER = re.compile(r"(?<!\d)(?<!\d[,'’])\d{1,3}(?:[,'’]\d{3})++(?!\d)")
+# A number written in groups of three digits ("2,504", "1'048'576"), any decimals
+# with it. One group more or less than three digits long makes it a list ("80,443,8080"),
+# and so do more than six groups.
+_GROUPED_NUMBER = re.compile(
+    r"(?<!\d)(?<!\d[,'’])[1-9]\d{0,2}(?:[,'’]\d{3}){1,5}+(?![,'’]?\d)(?:\.\d++)?+"
+)
+# The same with a space between the groups ("1 000 000"), a no-break or a thin one too.
+_SPACED_NUMBER = re.compile(
+    r"(?<![\w.,'’%-])(?<!\d[ \u00a0\u2009\u202f])[1-9]\d{0,2}"
+    r"(?:[ \u00a0\u2009\u202f]\d{3}){1,5}+(?![.,'’ \u00a0\u2009\u202f]?\d)"
+)
 
 
 def _without_hex_and_ids(text: str) -> str:
@@ -154,30 +175,69 @@ def _without_list_numbers(text: str) -> str:
     return _LIST_NUMBER.sub(lambda m: " " if m.group("number") else m.group(0), text)
 
 
+def _decimals_in(plain: str) -> tuple[set[int], set[str], set[str]]:
+    """The decimal numbers ``plain`` writes: in one run, in groups, and in groups that may be more.
+
+    The one reader of all. A number in groups ("757,440", "1 000 000") is one
+    number, given as written with commas, and no part of it is a number of its
+    own; one with decimals is none, as one in one run is not. The last are no
+    value a claim states, and are found where a value is looked for: one with a
+    letter, a sign or a percent mark right beside it ("1,234KB", "TCP-443,445"),
+    and one written with spaces that may be two numbers ("757 440").
+    """
+    grouped: set[str] = set()
+    unsure: set[str] = set()
+
+    def _spaced(match: re.Match[str]) -> str:
+        whole = re.sub(r"\s", ",", match.group(0))
+        if ",0" in whole:
+            # No number of a list opens with a zero.
+            return whole
+        unsure.add(whole)
+        return match.group(0)
+
+    plain = _SPACED_NUMBER.sub(_spaced, plain)
+
+    def _one(match: re.Match[str]) -> str:
+        whole = re.sub(r"['’]", ",", match.group(0))
+        before = plain[match.start() - 1] if match.start() else " "
+        after = plain[match.end()] if match.end() < len(plain) else " "
+        # A mark no number is read in, nor in what stands before it ("0.445,445.5").
+        mark = "0_"
+        if "." in whole:
+            return mark
+        if _wordlike(before) or before in ".%-" or _wordlike(after) or after == "%":
+            unsure.add(whole)
+            return mark
+        grouped.add(whole)
+        return " "
+
+    rest = _GROUPED_NUMBER.sub(_one, plain)
+    return {int(n) for n in _DECIMAL.findall(rest)}, grouped, unsure
+
+
+def _group_parts(value: str) -> tuple[int, ...]:
+    """The numbers of ``value``, written in groups, where it may be a list of them, else none.
+
+    A list writes no number with a leading zero: "8,080" is a number and no list.
+    """
+    parts = value.split(",")
+    return () if any(part[0] == "0" for part in parts) else tuple(int(part) for part in parts)
+
+
 def _stated_decimals(text: str) -> set[str]:
     """The decimal numbers a claim states as values, references and list numbers aside."""
     plain = _without_list_numbers(_REFERENCE_NUMBER.sub(" ", _without_hex_and_ids(text)))
-    return {str(int(n)) for n in _DECIMAL.findall(plain)}
-
-
-def grouped_parts(text: str) -> frozenset[str]:
-    """The decimals ``text`` holds only as a part of a number written with thousands separators.
-
-    The reader of decimals reads "2,504" as 2 and 504: neither is a value the
-    text names, unless it also stands by itself.
-    """
-    plain = _refanged(text)
-    if _GROUPED_NUMBER.search(plain) is None:
-        return frozenset()
-    apart = _stated_decimals(_GROUPED_NUMBER.sub(" x ", plain))
-    return frozenset(_stated_decimals(plain) - apart)
+    single, grouped, _unsure = _decimals_in(plain)
+    return {str(n) for n in single} | grouped
 
 
 @dataclass(frozen=True)
 class ClaimIdentity:
     """Every distinguishing value one claim names, as :func:`claim_identity` reads them.
 
-    ``numbers`` hold hex as ``0x…`` and decimals as digits, ``techniques`` the
+    ``numbers`` hold hex as ``0x…`` and decimals as digits, one written in
+    groups of three with its commas ("757,440"), ``techniques`` the
     ids; ``quoted``, ``names`` (a decompiler's), ``network`` (hosts, addresses
     and URLs), ``files`` (paths and file names) and ``hashes`` are ``{the value
     folded: as the claim wrote it}``.
@@ -305,7 +365,7 @@ def subject_values(text: str) -> dict[str, str]:
     names = {
         value: written
         for value, written in read.quoted.items()
-        if not value.isdecimal()
+        if _sought(value).number is None
         and not _HEX.fullmatch(value)
         and not _DECOMPILER_NAME.fullmatch(value)
         and not is_technique_id(written.upper())
@@ -396,12 +456,17 @@ class _Searched:
     offsets: frozenset[int] = frozenset()
     # Each whole run of hex digits as long as a hash.
     hashes: frozenset[str] = frozenset()
+    # Each part of a number written in groups that may be a list.
+    parts: frozenset[int] = frozenset()
+    # Each number stated in groups and in no other way.
+    in_groups: frozenset[int] = frozenset()
 
 
 def _comparable(text: str) -> str:
     """``text`` as a value is searched for in it: folded, one spelling per registry root."""
     folded = re.sub(r"\\{2,}", lambda _m: "\\", str(text).casefold())
-    return _REGISTRY_ROOT.sub(lambda m: _REGISTRY_ROOTS[m.group(0)], folded)
+    folded = _REGISTRY_ROOT.sub(lambda m: _REGISTRY_ROOTS[m.group(0)], folded)
+    return _ROOT_WITH_COLON.sub(r"\1", folded)
 
 
 def _searched(text: str) -> _Searched:
@@ -409,7 +474,11 @@ def _searched(text: str) -> _Searched:
     numbers = {int(m.group(1), 16) for m in _HEX.finditer(plain)}
     names = {int(m.group(1), 16) for m in _DECOMPILER_NAME.finditer(plain)}
     offsets = frozenset(n % _IMAGE_BASE_ALIGNMENT for n in numbers | names if n >= LEAST_ADDRESS)
-    numbers.update(int(n) for n in _DECIMAL.findall(_without_hex_and_ids(plain)))
+    single, whole, unsure = _decimals_in(_without_hex_and_ids(plain))
+    grouped = whole | unsure
+    numbers |= single
+    in_groups = frozenset(int(value.replace(",", "")) for value in grouped) - numbers
+    numbers |= in_groups
     return _Searched(
         numbers=numbers | names,
         names=names,
@@ -417,6 +486,8 @@ def _searched(text: str) -> _Searched:
         folded=_comparable(plain),
         offsets=offsets,
         hashes=frozenset(m.group(0).casefold() for m in _HASH.finditer(plain)),
+        parts=frozenset(part for value in grouped for part in _group_parts(value)),
+        in_groups=in_groups,
     )
 
 
@@ -466,18 +537,22 @@ def _written_in(value: str, folded: str, whole: bool) -> bool:
 class _Sought:
     """How a text is searched for one value: what it is, and as what it is looked up.
 
-    ``number`` is the value of a hex or decimal number, ``address`` of a
+    ``number`` is the value of a hex or decimal number, ``listed`` the numbers
+    of one written in groups that may be a list, ``address`` the value of a
     decompiler's name; ``text`` any other value as it is searched for, and
-    ``whole`` whether it is one of several parts (a host, a path).
+    ``whole`` whether it is one of several parts (a host, a path). A path
+    ``on_a_drive`` is looked for with either slash, and held with backslashes.
     """
 
     technique: bool = False
     hash: str = ""
     hexadecimal: bool = False
     number: int | None = None
+    listed: tuple[int, ...] = ()
     address: int | None = None
     text: str = ""
     whole: bool = False
+    on_a_drive: bool = False
 
 
 @functools.lru_cache(maxsize=_SOUGHT_KEPT)
@@ -495,10 +570,27 @@ def _sought(value: str) -> _Sought:
     if value.isdecimal():
         # A decimal number; a superscript or circled digit is a digit and no number.
         return _Sought(number=int(value))
+    if _GROUPED_NUMBER.fullmatch(value) and _decimals_in(value)[1] == {value}:
+        return _Sought(number=int(value.replace(",", "")), listed=_group_parts(value))
     text = _comparable(value)
+    if _ON_A_DRIVE.match(text):
+        return _Sought(text=text.replace("/", "\\"), whole=True, on_a_drive=True)
     if "://" in text:
         text = text.partition("://")[2]
     return _Sought(text=text, whole=bool(text) and any(mark in text for mark in "./\\:"))
+
+
+def _number_is_in(sought: _Sought, searched: _Searched) -> bool:
+    """Whether a text writes the number, by itself or in a list written without spaces.
+
+    One in groups that may be such a list is also written where each of its
+    numbers stands, by itself or in such a list, in any order.
+    """
+    if sought.number in searched.numbers or sought.number in searched.parts:
+        return True
+    return bool(sought.listed) and all(
+        part in searched.numbers or part in searched.parts for part in sought.listed
+    )
 
 
 def _is_stated(value: str, searched: _Searched) -> bool:
@@ -512,13 +604,14 @@ def _is_stated(value: str, searched: _Searched) -> bool:
             address >= LEAST_ADDRESS and address % _IMAGE_BASE_ALIGNMENT in searched.offsets
         )
     if (number := sought.number) is not None:
-        if number in searched.numbers:
+        if _number_is_in(sought, searched):
             return True
         return any(
             name > number and (name - number) % _IMAGE_BASE_ALIGNMENT == 0
             for name in searched.names
         )
-    return _written_in(sought.text, searched.folded, sought.whole)
+    folded = searched.folded.replace("/", "\\") if sought.on_a_drive else searched.folded
+    return _written_in(sought.text, folded, sought.whole)
 
 
 def _whole_text(revision: Any, answer: str) -> str:

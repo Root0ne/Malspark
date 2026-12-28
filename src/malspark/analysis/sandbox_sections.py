@@ -73,6 +73,7 @@ from malspark.schemas.sandbox_document import (
 )
 from malspark.schemas.sandbox_report import (
     MEMORY_REGIONS_KEY,
+    PLATFORM_FILES_KEY,
     SECTION_IDS,
     dropped_split,
     reading_of_run,
@@ -178,6 +179,10 @@ _SUMMARY_LISTS: dict[str, tuple[str, ...]] = {
     "commands": ("summary.executed_commands",),
     "services": ("summary.created_services", "summary.started_services"),
 }
+
+# The names a report gives a list of the files a run wrote, the last part of
+# its place: what ``files`` items of such a list are, and a section's own rows.
+WRITE_LISTS = frozenset({"write_files", "wrote_files", "file_writes", "files_written"})
 
 # The network lists, in the order ``sandbox_tools.sandbox_network`` lists them.
 NETWORK_KINDS: tuple[str, ...] = ("dns", "hosts", "http", "tcp", "udp", "domains", "icmp", "tls")
@@ -742,6 +747,12 @@ class Sections:
         held: dict[str, Any] = self._signature_indicators().of_item(row)
         return held
 
+    def indicators_statement(self, items: Iterable[Mapping[str, Any]]) -> dict[str, str]:
+        """What an answer of these signature items says once of the indicators they list."""
+        listed = (one for item in items for one in item.get("indicators") or [])
+        said: dict[str, str] = self._signature_indicators().statement(listed)
+        return said
+
     def _indicators_hold(self, row: Any, needle: str) -> bool:
         """Whether any indicator the report states for a signature row holds ``needle``."""
         from malspark.providers.sandbox_tools import _signature_name
@@ -1006,7 +1017,7 @@ def section_index(
         if name == "processes":
             row.update(_compact_process_ids(section.ids))
         if name == "dropped":
-            row.update(_launcher_split(section, normalised_by))
+            row.update(_dropped_kinds(section, normalised_by))
         moved = moved_rows(report, name)
         if moved:
             row[MOVED_KEY] = moved
@@ -1017,15 +1028,17 @@ def section_index(
     return answer
 
 
-def _launcher_split(section: Section, normalised_by: Sequence[str] | None) -> dict[str, int]:
+def _dropped_kinds(section: Section, normalised_by: Sequence[str] | None) -> dict[str, int]:
     """How many of the dropped rows are the platform's launcher's, and of the rest memory regions.
 
     The split the dropped-files view makes, so both count one list alike;
-    ``{}`` where no row is the launcher's, and the count of the items says all.
+    ``{}`` where every row is a written file, and the count of the items says all.
     """
     rows = (row for part in section.parts for row in part.rows)
     _files, regions, launcher = dropped_split(rows, reading_of_run(normalised_by))
-    return {"platform_files": launcher, MEMORY_REGIONS_KEY: regions} if launcher else {}
+    if launcher:
+        return {PLATFORM_FILES_KEY: launcher, MEMORY_REGIONS_KEY: regions}
+    return {MEMORY_REGIONS_KEY: regions} if regions else {}
 
 
 def _ranges(numbers: Iterable[int]) -> list[list[int]]:
@@ -1119,6 +1132,27 @@ def cited_item_ids(text: str) -> list[str]:
             if is_item_id(item):
                 found[item] = None
     return list(found)
+
+
+def with_items_qualified(text: str, detonations: Mapping[str, str], *, cited: bool = False) -> str:
+    """``text`` with each item id of ``detonations`` written with the detonation it is mapped to.
+
+    The ids are lower-cased, as :func:`item_ids_in` gives them; every other
+    character stays as written. ``cited`` rewrites only what a statement cites
+    in brackets, as :func:`cited_item_ids` reads it.
+    """
+
+    def _one(found: re.Match[str]) -> str:
+        said = found.group(0)
+        return qualified(detonations.get(said.lower(), ""), said)
+
+    def _part(found: re.Match[str]) -> str:
+        said = found.group(0)
+        return ITEM_ID_RE.sub(_one, said) if is_item_id(said) else said
+
+    if not cited:
+        return ITEM_ID_RE.sub(_one, text)
+    return _BRACKETED_RE.sub(lambda group: re.sub(r"[^,;\[\]]+", _part, group.group(0)), text)
 
 
 def is_item_id(text: str) -> bool:

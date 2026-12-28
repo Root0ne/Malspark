@@ -1,0 +1,238 @@
+{
+ "about": "Whose each observed HTTP request is, as the report's table and the console say it (stix_renderer.request_made_by); written from that function by tests/unit/reporting/test_the_console_says_whose_a_request_is_as_the_report_does.py.",
+ "ips": [
+  {
+   "address": "192.0.2.1",
+   "source": "sandbox",
+   "sample_process_tree": true
+  },
+  {
+   "address": "192.0.2.2",
+   "source": "sandbox",
+   "sample_process_tree": false
+  },
+  {
+   "address": "192.0.2.3",
+   "source": "strings",
+   "sample_process_tree": true
+  },
+  {
+   "address": "2001:db8::1",
+   "source": "sandbox",
+   "sample_process_tree": true
+  }
+ ],
+ "named_beside": {
+  "http://none.example/named": {
+   "processes": [
+    "one.exe (procid 4)"
+   ]
+  },
+  "http://192.0.2.1/reached-and-named": {
+   "processes": [
+    "one.exe (procid 4)",
+    "procid 5"
+   ],
+   "more": true
+  }
+ },
+ "cases": [
+  {
+   "request": {
+    "url": "http://own.example/a",
+    "sample_process_tree": true,
+    "source": "sandbox"
+   },
+   "own": true,
+   "by": "the sample's process tree"
+  },
+  {
+   "request": {
+    "url": "http://own.example/both",
+    "sample_process_tree": true,
+    "made_by": {
+     "outside": [
+      "other.exe (procid 4)"
+     ]
+    },
+    "source": "sandbox"
+   },
+   "own": true,
+   "by": "the sample's process tree"
+  },
+  {
+   "request": {
+    "url": "http://none.example/",
+    "source": "sandbox"
+   },
+   "own": null,
+   "by": "not established"
+  },
+  {
+   "request": {
+    "url": "http://192.0.2.1:8080/reached",
+    "source": "sandbox"
+   },
+   "own": null,
+   "by": "not established; the sample's process tree reached its address"
+  },
+  {
+   "request": {
+    "url": "http://[2001:db8::1]/reached",
+    "source": "sandbox"
+   },
+   "own": null,
+   "by": "not established; the sample's process tree reached its address"
+  },
+  {
+   "request": {
+    "url": "http://192.0.2.2/not-reached",
+    "source": "sandbox"
+   },
+   "own": null,
+   "by": "not established"
+  },
+  {
+   "request": {
+    "url": "http://192.0.2.3/only-in-the-strings",
+    "source": "sandbox"
+   },
+   "own": null,
+   "by": "not established"
+  },
+  {
+   "request": {
+    "url": "http://denied.example/",
+    "sample_process_tree": false,
+    "source": "sandbox"
+   },
+   "own": false,
+   "by": "not established"
+  },
+  {
+   "request": {
+    "url": "http://192.0.2.1/others",
+    "sample_process_tree": false,
+    "made_by": {
+     "outside": [
+      "one.exe (procid 4)",
+      "procid 5"
+     ],
+     "launcher": [
+      "host.exe (procid 6)"
+     ],
+     "unlisted": [
+      "procid 7"
+     ],
+     "disputed": [
+      "two.exe (procid 8)"
+     ],
+     "more": true
+    },
+    "source": "sandbox"
+   },
+   "own": false,
+   "by": "a process outside the sample's process tree (one.exe (procid 4), procid 5) and the launcher's process (host.exe (procid 6)) and a process the report does not list (procid 7) and a process whose lineage the report's two facts dispute (two.exe (procid 8)) (and further processes)"
+  },
+  {
+   "request": {
+    "url": "http://part.example/",
+    "unplaced": {
+     "processes": [
+      "one.exe (procid 4)"
+     ]
+    },
+    "source": "sandbox"
+   },
+   "own": false,
+   "by": "a process that could not be placed, as only part of the network view was read (one.exe (procid 4))"
+  },
+  {
+   "request": {
+    "url": "http://part.example/one-view",
+    "unplaced": {
+     "processes": [
+      "procid 4",
+      "procid 5"
+     ],
+     "views": [
+      "d2"
+     ],
+     "more": true
+    },
+    "source": "sandbox"
+   },
+   "own": false,
+   "by": "a process that could not be placed, as only part of detonation d2's network view was read (procid 4, procid 5) (and further processes)"
+  },
+  {
+   "request": {
+    "url": "http://part.example/views",
+    "unplaced": {
+     "processes": [
+      "procid 4"
+     ],
+     "views": [
+      "d1",
+      "d2"
+     ],
+     "placed": {
+      "outside": [
+       "two.exe (procid 8)"
+      ],
+      "more": true
+     }
+    },
+    "source": "sandbox"
+   },
+   "own": false,
+   "by": "a process outside the sample's process tree (two.exe (procid 8)) (and further processes) and a process that could not be placed, as only part of the network views of detonations d1 and d2 was read (procid 4)"
+  },
+  {
+   "request": {
+    "url": "http://part.example/unnamed-view",
+    "unplaced": {
+     "processes": [
+      "procid 4"
+     ],
+     "views": [
+      "",
+      "d2"
+     ]
+    },
+    "source": "sandbox"
+   },
+   "own": false,
+   "by": "a process that could not be placed, as only part of the network views was read (procid 4)"
+  },
+  {
+   "request": {
+    "url": "http://part.example/no-process",
+    "unplaced": {
+     "views": [
+      "d2"
+     ]
+    },
+    "source": "sandbox"
+   },
+   "own": null,
+   "by": "not established"
+  },
+  {
+   "request": {
+    "url": "http://none.example/named",
+    "source": "sandbox"
+   },
+   "own": null,
+   "by": "not established; its records name one.exe (procid 4), which does not settle whose it is"
+  },
+  {
+   "request": {
+    "url": "http://192.0.2.1/reached-and-named",
+    "source": "sandbox"
+   },
+   "own": null,
+   "by": "not established; the sample's process tree reached its address; its records name one.exe (procid 4), procid 5 (and further processes), which does not settle whose it is"
+  }
+ ]
+}

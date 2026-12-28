@@ -62,7 +62,9 @@ ALLOWED = {
     ("src/malspark/pipeline/artefacts.py", "ArtefactStore._local_copy"): TRANSFER,
     ("src/malspark/pipeline/artefacts.py", "_open_beneath_at"): TRANSFER,
     ("src/malspark/pipeline/artefacts.py", "_open_beneath_by_path"): TRANSFER,
-    ("src/malspark/loaders/cape2_client.py", "CAPEv2Client.submit"): TRANSFER,
+    ("src/malspark/loaders/cape2_client.py", "CAPEv2Client.submit.post"): TRANSFER,
+    # The digest CAPE is asked for its tasks of the file by.
+    ("src/malspark/loaders/cape2_client.py", "CAPEv2Client._answer_or_task"): HASH,
     ("src/malspark/loaders/cape2_client.py", "CAPEv2Client._write_capture"): TRANSFER,
     # The sample's bytes stored whole in a launcher's archive for the upload;
     # only its PE header is looked at, to refuse what a launcher cannot start.

@@ -1593,6 +1593,7 @@
         "time": 126.86703395843506
       }
     ],
+    "times_unit": "unit not stated by the sandbox: first_seen, time",
     "udp": [
       {
         "dport": 53,
@@ -2323,13 +2324,16 @@
         "command_line": "",
         "first_seen": "2026-08-10 21:59:29,813",
         "name": "rundll32.exe",
-        "pid": null,
+        "pid": 2308,
         "ppid": 2508
       }
     ],
     "total": 1
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "2308": 9
+    },
     "registry": [
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\SideBySide",
@@ -2377,6 +2381,7 @@
         "value": null
       }
     ],
+    "rows_read_only": 9,
     "total": 9
   },
   "sandbox_services_and_tasks": {

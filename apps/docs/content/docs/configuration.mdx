@@ -32,7 +32,7 @@ same contract in short form.
 | Variable | Required | Default | Notes |
 | :-- | :-- | :-- | :-- |
 | `DATABASE_URL` | yes | `postgresql+asyncpg://malspark:malspark_dev@127.0.0.1:5432/malspark` | Async driver. |
-| `REDIS_URL` | yes | `redis://127.0.0.1:6379/0` | Job queue, events, rate-limit counters. |
+| `REDIS_URL` | yes | `redis://127.0.0.1:6379/0` | Job queue, events, rate-limit counters. A user and a password may stand before the host or in the query (`?username=…&password=…`), percent-encoded. Neither the API nor a worker starts on an address it cannot read. For `rediss://` the query may name the certificates (`ssl_cert_reqs`, `ssl_ca_certs`, `ssl_ca_data`, `ssl_certfile`, `ssl_keyfile`, `ssl_check_hostname`). |
 | `MINIO_ENDPOINT` | yes | `127.0.0.1:9000` | Host and port, no scheme. |
 | `MINIO_ACCESS_KEY` | yes | `minioadmin` | |
 | `MINIO_SECRET_KEY` | yes | — | Refused outside debug while unset or left at `minioadmin`. |
@@ -842,12 +842,20 @@ overwrites, names the ids a previous release had, the release that retired them
 and, where the bundle states one, the id that revoked them — so an older
 report's `T1562.001` is reported as retired rather than as an invented id, and
 the data builders can retarget it mechanically.
+`data/attck_technique_words.json`, written by the same script from the same
+bundles, holds for each technique the words the catalogue's description and
+detection text use for how it is done: the identifiers, programs and command
+lines few technique families write, the content words few of them write, and the
+short form the text gives the technique's own name with all the content words of
+that technique's text. It holds no sentence of the
+catalogue and nothing of its procedure examples; only the check that asks
+whether a claim describes its technique reads it.
 `src/malspark/memory/attck_loader.py` downloads and caches each domain's STIX
 bundle under `~/.cache/malspark/attck/` (or `MALSPARK_ATTCK_CACHE`) for the ranked
 index alone — `tools.knowledge.resolve_technique` and the alignment gate — and
 consults it for platforms only when a real id is missing from the vendored
 table. Enterprise is required; Mobile and ICS are additive, and a box that can
-reach neither keeps working with a narrower catalog. Regenerate all three files
+reach neither keeps working with a narrower catalog. Regenerate all four files
 with `uv run python scripts/knowledge/prepare_attck_malware_fixtures.py`.
 
 A failed index build is remembered for `validation.index_retry_seconds`
@@ -1137,6 +1145,15 @@ handed over whole, written without the whitespace — parseable, every value the
 tool's, and with no notice, because nothing was left out — and the run summary
 counts it as `tool_output_compacted`. Only a compact form that still does not
 fit meets the shortener, and what the shortener then cuts is the compact form.
+
+The shortener takes away no more than the limit asks for, be the answer one long
+string, many of them, a list of large rows or a nested document. Every key
+stays, long strings are cut and long lists end early, the next row of a list is
+kept in part where there is room for some of it, and what was left out is
+counted beside the place it was taken from. Only where the cut would fall more
+than twelve lists deep is the outermost row left out whole. An agent that was
+handed such an answer is offered `read_evidence` from its next turn, which pages
+through the whole one.
 
 **When the room runs out, the tool phase ends.** Below about a thousand
 characters an answer cannot survive its own notice, so nothing of it is handed
@@ -1812,17 +1829,25 @@ smallest answer it can give, nothing is sent and the request is refused (409)
 with what was spent, the ceiling and what the question needs. What was spent
 is read from the job's `model_usage` events, and from its run summary and what
 each follow-up's row says it cost where the events are past
-`core.events.retention_days`, whichever is more. Questions on one job are
-answered one at a time while a ceiling is set, so two asked together never
+`core.events.retention_days`, whichever is more. The smallest answer a question
+is asked to be worth is the mean of the reporter's own, by the run summary once
+the events are gone. Questions on one job are answered one at a time while a
+ceiling is set, the job's or the reporter's own, so two asked together never
 spend the same remainder, and one API process asks at most four questions at
 once, whatever their jobs; the others wait. Each of the four holds one database
 connection outside `DB_POOL_SIZE` while its model answers. A question whose
-connection cannot be opened is refused (503) and not asked. Where that
+connection cannot be opened, or whose database does not answer on it within 15
+seconds, is refused (503) and not asked. Where that
 connection is lost while the model answers (PostgreSQL restarted), the question
 is still answered, and one asked meanwhile counts the same remainder, so the
 ceiling can be passed by the cost of one question. What a cancelled question had
 spent by then counts. The ceiling is the one in force when the question is
 asked. With no ceiling none of this applies.
+
+The reporter's own ceiling (below) counts over the job too: a question starts
+from what the reporter spent in the run and in every follow-up before it, and is
+refused (409) where that has reached the ceiling. What earlier follow-ups of a
+model with no price used is counted while the job's usage events are stored.
 
 **An agent's own ceiling.** An `llm.agents.<key>` entry may set
 `max_spend_usd`, what that agent's priced calls may cost in US dollars, and
@@ -2733,7 +2758,7 @@ refused save names its step problems beside every other refusal; a stale
 stored step sent back exactly as stored, wherever it stands, blocks no other
 save, and no new or changed item rides on it. A server step whose server the team withholds or that is not
 configured is a `not run:` entry, not a failure; a call that fails is a
-failure of its tool. Every entry an operator's step writes carries the step
+failure of its tool, and so is a server that could not be attached. Every entry an operator's step writes carries the step
 (`pack_step`), so the pack reads it back without the settings.
 
 **The steps of a server's tool.** The shipped list names no server and no
@@ -2929,8 +2954,7 @@ agreements likewise, and `decode_string_blobs` compares under
 the shipped FLOSS's strings, else under `decoder_rows_compared`,
 `also_recovered_by_decoder` and `decoder`. Where no answer of the kind came
 back (the tool failed), the shipped names are kept only while the step list
-still runs the shipped tool. A function claim an analyst writes is checked
-against the rules of either field.
+still runs the shipped tool.
 
 The technique check's one heuristic part has five settings in the same
 group: `validation.alignment_gate` (`auto` runs the alignment gate only on a
@@ -3581,13 +3605,14 @@ The names it may use:
 | `has_sandbox_report` | The same fact, named for readability. |
 | `has_pcap` | Whether the report carries a non-empty network block. |
 | `stages.<key>.<field>` | A stage result: `ran`, `reason`, `claim_count`, `technique_ids`, `finding_count`, `agents`. |
-| `triage.<field>` | What the triage pack and the run so far established: `has_signature` (`None` when the signing check gave no answer or could not read the file: the bare fact and its `not` then both do not hold, while `triage.has_signature != True` holds and runs the stage there too), `reputation_malicious` (a count, or `None` when no lookup answered with one), `rule_hits` (how many rules matched in every answer of a rule-matching kind recorded so far — `capability_rules`, `signature_rules`, `event_rules` — the pack's and earlier stages' alike, whichever server answered; an undeclared tool's matches read by their shape never count here), and `yara_hits` and `capa_hits`, kept for the teams that read them: the pack's own signature-rule and capability-rule counts. |
+| `triage.<field>` | What the triage pack and the run so far established: `has_signature` (`None` when the signing check gave no answer or could not read the file, and where the triage pack is off or has not run: the bare fact and its `not` then both do not hold, while `triage.has_signature != True` holds and runs the stage there too), `reputation_malicious` (a count, or `None` when no lookup answered with one), `rule_hits` (how many rules matched in every answer of a rule-matching kind recorded so far — `capability_rules`, `signature_rules`, `event_rules` — the pack's and earlier stages' alike, whichever server answered; an undeclared tool's matches read by their shape never count here), and `yara_hits` and `capa_hits`, kept for the teams that read them: the pack's own signature-rule and capability-rule counts. |
 | `triage.hits["<key>"]` | The same count for one key: an answer's declared kind (`signature_rules`), the name its tool declares for corroboration (`source`, such as `yara`), or the key of the tool server that answered (`acmescan`). `rule_matches_by_shape` alone counts the distinct rules a tool that declares no kind names as matched by its answer's shape: a shape names no kind and reads an indicator list or a technique catalogue as it reads rules, so these count under no other key and not toward `rule_hits`. A key nothing counted reads as `0`; the key is written as a literal. |
 
 `stages["triage"].ran` is the same lookup as `stages.triage.ran`. A stage the
 run never reached reads as one that did not run, so naming a stage that was
 itself skipped is not an error. A team without a triage pack reads `triage`
-as nothing established: `false`, `None`, and every count `0`.
+as nothing established: `None` for the signing and the reputation, and every
+count `0`.
 
 Examples:
 
@@ -3788,7 +3813,7 @@ transport on another host. Two environment variables configure that, and with
 | variable | default | meaning |
 | :-- | :-- | :-- |
 | `MALSPARK_STAGING_DIR` | a `malspark-analysis-mcp` directory under the system temp dir | the base uploads land under |
-| `MALSPARK_STAGING_TTL_HOURS` | `24` | how long a staged sample, and a payload carved out of one, is kept; `0` disables pruning |
+| `MALSPARK_STAGING_TTL_HOURS` | `24` | how long a staged sample, and a payload carved out of one, is kept; `0` disables pruning. The compose stack hands it on from `docker/.env` |
 
 `MALSPARK_STAGING_DIR` is the **base**, and each job writes into one directory of
 its own inside it — `job-<the job's id>`, holding that job's uploads and its
@@ -4260,7 +4285,7 @@ it:
 | `discloses_sample` | the tool sends the sample, or its bytes, out of the deployment |
 | `effects` | what a call does beyond answering, each part optional and said to be undeclared when left out: `executes` (`no`, `native`, `emulation` or `sandbox`: whether the call runs the sample's code, and how), `network` (`true` or `false`: whether the tool itself reaches a network service beyond its own server; or one of three named ways it reaches one only: `on_refresh`, only to fetch or refresh reference data it keeps, such as the ATT&CK bundle once stale or embedding weights on first use, never with anything of the sample; `case_store`, the configured case-memory store, placed by the disclosure's case-memory row where that row places it at a host; `operator_sandbox`, the sandbox service its server fronts, at the address the operator configured; whether that is the operator's own, and so not a third party, is never taken from the declaration: the report derives it from where the disclosure places the call, and says it cannot be told where the disclosure cannot place it), `third_party` (`no`, `hash` or `bytes`: what of the sample it sends to a third party; `bytes` and `discloses_sample` say the same, and either one makes the call an upload in the disclosure block) `why_undeclared` (why a part is left out, printed with it) and `when` (the condition under which a declared effect happens, printed with it). A tick of `discloses_sample` lifts the tool's effects to `third_party: bytes` and a network that carries them, whatever the shipped effects say, so ticking it on a shipped tool (`put_sample` on a remote analysis server) saves; a save whose own effects send the sample or its hash with `network` `false`, `on_refresh` or `case_store` is refused. An operator's `effects` is merged with the shipped one sub-field by sub-field (`tool_declarations.SUBFIELD_MERGED`) and stored as the sub-fields that differ, so a later release's correction of another sub-field still reaches the tool; `effects: null` clears it. Printed per tool called in the report's **Tool effects** block; an operator declares a third-party server's tools here as a built-in's are. Every built-in tool declares all three (`builtin_declarations._with_effects`, held by a test that sweeps every shipped block): the CAPE sidecar's status, search, task status, report, IOC and configuration tools reach `operator_sandbox` and its `submit_file` hands the sample to it to run (`executes: sandbox`); radare2's analysis step (its block's `analyse_effects`, for the `analyze` its `sample_open` names) is `executes: emulation` `when` the analysis level is 2 or above, where r2mcp runs `aaa`, whose type matching (`aaft`) emulates each function with ESIL; VirusTotal's `submit_file` and `submit_local_file` are read from its listing as handing the sample to a third party's sandbox (`executes: sandbox`, `network: true`, `discloses_sample`; see "A reputation service read from what it lists"), since the service may run what it is sent; the ATT&CK knowledge tools, `family_lookup` and `similar_cases` are `on_refresh` (the bundle once stale, the embedding weights on first use), and the triage pack's `function_matches` is `case_store`. Ghidra's and radare2's tools are read from what each lists, under their blocks' `default_effects` (see "A decompiler's or disassembler's tools read from what it lists"): a tool that requires an argument naming code, a script or a command (Ghidra's `run_ghidra_script` and `run_script_inline`, radare2's `run_command`) runs whatever it is given and declares none, with that as its `why_undeclared`, and an `emulate` verb emulates. A tool map stored whole keeps the shipped `effects` of each shipped tool it leaves them out of, merged per field as a stored change is (`tool_declarations.FIELDS_AFTER_WHOLE_MAPS`): a value the operator set wins |
 | `read_only` | the tool changes nothing and answers an identical call the same (read-only or idempotent): a revision that repeats an identical call of an earlier round is answered from that round's entry, as a tool its server marks `readOnlyHint` is, while no call that is not read-only has run on the same server since that entry was recorded; any other tool runs again. The platform's own sidecars declare their reading tools themselves; Ghidra's and radare2's are read from what each lists: a listing, read or code listing that takes no file path and, where its block's `sample_open` names the argument a program is named by, takes it, read-only only while the block's `default_effects` say its tools run nothing and reach no network (see "A decompiler's or disassembler's tools read from what it lists") |
-| `holds_strings` | the answer holds the sample's strings as data though its kind is not a strings kind (a reverser's tool of another kind whose name says strings, such as Ghidra's `batch_string_anchor_report` and `find_undocumented_by_string`); a function claim's quoted value is looked for in it |
+| `holds_strings` | the answer holds the sample's strings as data though its kind is not a strings kind (a reverser's tool of another kind whose name says strings, such as Ghidra's `batch_string_anchor_report` and `find_undocumented_by_string`); the tool counts as one that read the sample |
 | `observes` | the answer of a tool of its kind is an observation independent of the file's text: the tool watched the sample run, or recovered a value the file's bytes do not spell. A cited entry of it confirms a path, a registry key or a mutex the string sweep read, as a sandbox's or a decoder's does; a tool of a kind that does not say so reads the file's text again and confirms nothing, and a tool that declares no kind confirms and is named for it. The platform's own observing kinds say so in its shipped declaration (`builtin_declarations.OBSERVING_KINDS`). Read through the kind |
 | `reads_delay_imports` | the tool's import rows cover the imports the format binds late: the PE delay-load table, or the one import table ELF keeps them in (the shipped `pe_info` and `elf_info`). A format answer read whole is the binary's complete import list only when its tool declares this or the answer carries a `delay_imports` list; otherwise the report's binary facts call the list partial |
 | `routed_formats` | the routed sample formats a format-specific tool serves, each a known format the router gives a sample (`extractors.sample_identity.routed_formats()`: `pe`, `elf`, `mach-o`, `apk`, `dex`, `ole2`, `ooxml`, `pdf` …); a name it never gives, such as `macos` or `exe`, is refused on save, since it would drop the tool's reason for every sample, and so is `unknown`, the label of a sample of no known format, which no tool serves. When the tool cannot answer on its server, a sample of another known format loses nothing by it, so its unavailability is not recorded as a degradation of that run; a sample of an unknown format, and a tool that declares none, keep the reason. The shipped analysis server declares its parsers' formats in its own listing (`services/analysis-mcp/server.py`: `pe_info` `pe`, `elf_info` `elf`, `macho_info` `mach-o`, `apk_info` `apk` and `dex`, `document_info` `ole2`, `ooxml` and `pdf`); a built-in server's tool whose stored declaration does not set the field is read with the formats it ships with (`declared_reading.routed_formats_of`) |
@@ -4711,7 +4736,7 @@ shape:
   `decoded_strings`, `listing_strings`, `listing_all_strings` and
   `string_search` hold the sample's strings, as does any tool declaring
   `holds_strings`. The decompiled-function list, the
-  function map, a function claim's check, a repeated decompile and the static
+  function map, a repeated decompile and the static
   turn's tool line read it so, and a call gives its address in the argument
   `arguments.address` names, then in the shared list (`address`, `addr`,
   `function_address`, `ea`, `va`, `start_address`, `entry_address`), then,
@@ -5382,7 +5407,8 @@ raises:
 ```
 
 The codes are `missing_dependency`, `timeout`, `bad_argument`, `no_such_file`,
-`unsupported_format`, `not_configured` and `tool_failed`; a code of your own is
+`unsupported_format`, `broken_format` (the first bytes are a format's and the file
+does not read as one), `not_configured` and `tool_failed`; a code of your own is
 kept as written. `malspark.tools.errors.tool_error(code, message, tool=...)`
 builds the shape with the authored remediation for the code, and each sidecar's
 guard maps an exception it catches to a code. The flat shape, `{"error": "<text>"}`, is read too: the sidecars rewrite it into the
@@ -5781,7 +5807,11 @@ fails. A key of a setting retired with no effect — `core.preprocessing.summari
 `core.preprocessing.summarizer_model`, `core.reporting.narrative_max_tokens` —
 is refused the same way, and its error says it is retired, what replaced it and
 to delete that key from the file and import again. A successful import
-writes one audit row (`settings.import`) naming the applied keys. The console previews the document against the current
+writes one audit row (`settings.import`) naming the applied keys. `versions` in
+the body names, per key, the `updated_at` that `GET /api/v1/settings` served it
+with (`null` for no stored row), as on `PATCH /api/v1/settings`: a key saved or
+reset since is refused with 409 and a per-key error, and nothing is imported. The
+console sends the versions its preview was made from. The console previews the document against the current
 configuration before sending it.
 
 ## Secrets

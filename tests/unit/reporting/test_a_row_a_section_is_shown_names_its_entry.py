@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from malspark.reporting.composer import _bundle_text
+from malspark.reporting.composer import RULE_FACTS_HEADING, _bundle_text
 from malspark.reporting.evidence_bundles import bundle_for, is_empty
 from malspark.reporting.models import (
     EvidenceIndexRow,
@@ -69,10 +69,10 @@ def _report(outputs: list[dict[str, Any]], **static: Any) -> MalwareReport:
     )
 
 
-def _facts(section: str, report: MalwareReport) -> list[str]:
+def _facts(section: str, report: MalwareReport, heading: str = "DETERMINISTIC FACTS:") -> list[str]:
     bundle = bundle_for(section, report, report.technical_evidence)
     text = _bundle_text(section, bundle)
-    return text.split("DETERMINISTIC FACTS:\n", 1)[1].split("\n\n", 1)[0].splitlines()
+    return text.split(f"{heading}\n", 1)[1].split("\n\n", 1)[0].splitlines()
 
 
 def test_a_packer_check_names_the_reading_that_looked() -> None:
@@ -120,7 +120,8 @@ def test_each_technique_names_its_own_entries_and_not_the_profile_s() -> None:
             {"technique_id": "T1140", "source": "elsewhere", "kind": "capability_rules"},
         ],
     )
-    profile, techniques = _facts("evasion_antiforensics", report)
+    (profile,) = _facts("evasion_antiforensics", report)
+    techniques = _facts("evasion_antiforensics", report, RULE_FACTS_HEADING)[0]
     assert profile.endswith(" (source: ev_0040)")
     assert techniques == (
         '- evasion_techniques: ["T1027", "T1622", "T1140"] '
@@ -134,7 +135,9 @@ def test_of_several_rule_answers_only_the_ones_holding_the_id_are_named() -> Non
         _output(9, "rules", {"rules": [{"id": "T1140"}]}, _RULES),
     ]
     hit = {"technique_id": "T1140", "source": "rulekit", "kind": "capability_rules"}
-    (line,) = _facts("evasion_antiforensics", _report(outputs, api_technique_hits=[hit]))
+    line = _facts(
+        "evasion_antiforensics", _report(outputs, api_technique_hits=[hit]), RULE_FACTS_HEADING
+    )[0]
     assert line == '- evasion_techniques: ["T1140"] (source: T1140: ev_0009)'
 
 

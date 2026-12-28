@@ -240,7 +240,13 @@ RIP-relative displacements in x64 code and absolute virtual addresses anywhere
 that land on the blob or its text — or that FLOSS recovered too in this
 process (`floss`, with FLOSS's routine and call site; FLOSS's kept result is
 read, never run); the rest are counted under `unreferenced` and listed with
-`include_unreferenced`. Where a reference loads the address of the text's
+`include_unreferenced`. A text code refers to is a result only where random
+bytes in these sections would give fewer than 0.01 texts of its length or longer
+under its scheme, counting every position, key and length tried
+(`chance_texts`; for a header that code refers to, times the share of the
+sections' offsets that code refers to, which `chance_at` says), or where a second
+text stands under the same key; any other is
+listed under `candidates` with that number and is no recovered text. Where a reference loads the address of the text's
 encoded bytes as a call argument, the reference carries `passed_to` (and
 `address_of`: `blob` or, past a header, `text`): the call's address, the argument
 position (and, on x64, the register) and the callee — the import the file's

@@ -81,6 +81,18 @@ describe("the pids other fields tie to a behaviour", () => {
     expect(tied.get(1180)).toEqual(["wrote to the registry"]);
     expect(tied.size).toBe(2);
   });
+
+  it("does not say of a process that only read a key that it wrote", () => {
+    const mr = {
+      dynamic: {
+        registry_mods: [
+          { operation: "query", pids: ["1180", "2040"] },
+          { operation: "delete", pids: ["2040"] },
+        ],
+      },
+    } as unknown as MalwareReport;
+    expect([...behaviourPids(mr)]).toEqual([[2040, ["wrote to the registry"]]]);
+  });
 });
 
 describe("a process stored without its lists", () => {
@@ -99,7 +111,7 @@ describe("a process stored without its lists", () => {
   it("opens in the side panel with no children and nothing injected", () => {
     const row = processRows([bare], new Map(), CLOSED)[0] as Extract<ProcessRow, { kind: "process" }>;
     const html = renderToStaticMarkup(createElement(ProcessDetail, { row }));
-    expect(html).toContain("Nothing recorded");
+    expect(html).not.toContain("Injects into");
     expect(html).toMatch(/Child processes<\/dt><dd[^>]*>0</);
   });
 });
@@ -119,5 +131,10 @@ describe("the side panel's words for a process nothing ties to the sample", () =
   it("says it is outside the tree only where the row states so", () => {
     expect(said({ sample_process_tree: false })).toContain("Outside the sample");
     expect(said({ sample_process_tree: false })).not.toContain(UNSAID);
+  });
+
+  it("names an injection only where one is recorded", () => {
+    expect(said({})).not.toContain("Injects into");
+    expect(said({ injected_into: [9] })).toContain("Injects into");
   });
 });

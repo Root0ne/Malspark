@@ -218,6 +218,38 @@ class JobAnswers:
             return found[0], found[1], found[2], found[3], found[5], found[6]
 
 
+class WaitTimes:
+    """How long the calls of a job that were answered pending took to their finished answer.
+
+    Counted from the first time a call was made to the first answer of the
+    same call that says its work is over, whichever agent of the job made
+    either. Kept by tool, so an agent that waits for one is told what the
+    others took. A call that never finished counts for nothing.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._since: dict[tuple[Any, Any], float] = {}
+        self._took: dict[Any, list[float]] = {}
+
+    def pending(self, tool: Any, call: Any, started: float) -> float:
+        """Note a pending answer to a call made at ``started``; when that call was first made."""
+        with self._lock:
+            return self._since.setdefault((tool, call), started)
+
+    def finished(self, tool: Any, call: Any, now: float) -> None:
+        """Note a finished answer; of a call that was never pending there is nothing to keep."""
+        with self._lock:
+            since = self._since.pop((tool, call), None)
+            if since is not None:
+                self._took.setdefault(tool, []).append(now - since)
+
+    def took(self, tool: Any) -> list[float]:
+        """The seconds each finished wait for ``tool`` took, shortest first."""
+        with self._lock:
+            return sorted(self._took.get(tool, ()))
+
+
 class EvidenceCounter:
     """The per-job source of entry ids.
 
@@ -242,6 +274,8 @@ class EvidenceCounter:
         # The answers the job's calls hold whole, for an identical call of
         # any agent of the job (``JobAnswers``).
         self.answers = JobAnswers()
+        # How long the job's pending calls took to their finished answer.
+        self.waits = WaitTimes()
 
     def next_id(self) -> tuple[str, int]:
         """The next ``(entry_id, seq)`` pair, seq being 1-based."""
@@ -259,8 +293,9 @@ class EvidenceCounter:
 def issued_by(counter: Any) -> int | None:
     """How many entry ids the job's ``counter`` has issued, read at the moment it is asked.
 
-    Every agent of the job draws from one counter, so a check reads it when it
-    runs, after the agent's own calls and any a concurrent agent made. ``None``
+    Every agent of the job draws from one counter, and a concurrent agent may
+    draw from it at any time, so what an answer may cite is read when the answer
+    arrives (``BaseAnalyst._answer_arrived``), after the agent's own calls. ``None``
     with no counter (an agent outside a job), of which nothing can be said.
     """
     return int(counter.issued) if counter is not None else None
@@ -806,6 +841,7 @@ def build_entry(
     declared_name: str | None = None,
     documents: str = "",
     documents_dropped: int = 0,
+    record_from: Sequence[str] = (),
 ) -> LedgerEntry:
     """One entry, with the output trimmed and parsed the same way every time.
 
@@ -884,6 +920,11 @@ def build_entry(
     ``embedded_text``, inside the room ``output`` leaves of ``max_chars``, and
     all else the entry says is read from the answer's own text: whether the
     call failed, its structure and its reputation record.
+
+    ``record_from`` are the texts of a reputation lookup's answer that hold more
+    than a cut ``output`` does, the whole one first: the record is read from the
+    first that gives a count, so a cut costs the run none. Without one, a cut
+    answer has no record.
     """
     safe_args = dict(args) if isinstance(args, dict) else {}
     full = str(output or "")
@@ -911,7 +952,8 @@ def build_entry(
             ok, error = False, said
     # The platform cut or replaced the answer: the conversation had no room for
     # it, or the guardrail or a ceiling left a prefix. No reputation record is
-    # read from such an output (``_reputation_at_write``).
+    # read from such an output (``_reputation_at_write``), only from the texts
+    # the caller hands beside it.
     cut = bool(not_shown) or len(text) < len(full) or int(chars_dropped) > 0
     # A failure message is held to the same result budget as the output, and
     # the cut is stated the same way (the closing "…", the entry ``truncated``):
@@ -962,9 +1004,9 @@ def build_entry(
         agent_tab=agent_tab or None,
         reputation=_reputation_at_write(
             facts,
-            ok=ok and not repeated_of and not cut,
-            output=full,
-            structured=structured,
+            ok=ok and not repeated_of,
+            texts=[text for text in record_from if text] if cut else [full],
+            structured=None if cut else structured,
             server=server,
             source=source,
         ),
@@ -1011,7 +1053,7 @@ def _reputation_at_write(
     facts: dict[str, Any] | None,
     *,
     ok: bool,
-    output: str,
+    texts: Sequence[str],
     structured: Any,
     server: str | None,
     source: str | None = None,
@@ -1019,15 +1061,22 @@ def _reputation_at_write(
     """A reputation lookup's answer read through its stored facts, to be stored with the entry.
 
     Read from the whole answer, so a later budget that drops the output keeps
-    what the answer said.
+    what the answer said: the first of ``texts`` that gives a count, else the
+    first that could be read.
     """
     if facts is None or not ok:
         return None
     from malspark.core.reputation import record_at_write
 
-    return record_at_write(
-        facts, ok=ok, output=output, structured=structured, server=server, source=source
-    )
+    held: dict[str, Any] | None = None
+    for text in texts:
+        read = record_at_write(
+            facts, ok=ok, output=text, structured=structured, server=server, source=source
+        )
+        if read is not None and read.get("malicious") is not None:
+            return read
+        held = held or read
+    return held
 
 
 def _structured_beside(content: Any, text: str, parsed: Any) -> dict[str, Any] | None:

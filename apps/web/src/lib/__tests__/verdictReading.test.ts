@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { degradedBannerText } from "@/lib/degradedBanner";
-import { verdictReadingNote } from "@/lib/verdictHeader";
+import { verdictNotGivenNote, verdictReadingNote } from "@/lib/verdictHeader";
 import type { VerdictReading } from "@/lib/api";
 
 /**
@@ -53,6 +53,18 @@ describe("the note beside the verdict", () => {
       expect(note.length).toBeGreaterThan(40);
       expect(note.endsWith(".")).toBe(true);
     }
+  });
+});
+
+describe("the note on a verdict nobody gave", () => {
+  it("names the word, why, and that it carries no confidence", () => {
+    expect(verdictNotGivenNote("Suspicious", "the judge did not answer")).toBe(
+      "No verdict was given: the judge did not answer. Suspicious is published in its place, with no confidence.",
+    );
+  });
+
+  it("says nothing where a verdict was given or the report predates the field", () => {
+    for (const why of [null, undefined, " "]) expect(verdictNotGivenNote("Suspicious", why)).toBeNull();
   });
 });
 

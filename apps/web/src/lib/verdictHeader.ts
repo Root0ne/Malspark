@@ -167,6 +167,24 @@ const READING_NOTES: Partial<Record<VerdictReading, string>> = {
     "read, and no confidence is published for it.",
 };
 
+/** What stands right beside a verdict's word that nobody gave. */
+export const NO_VERDICT_GIVEN_SHORT = "no verdict was given";
+
+/**
+ * The sentence under a verdict no judge gave, or `null` where one did.
+ *
+ * The word itself stays what the exports carry, so the reason is said beside
+ * it wherever the word is drawn.
+ */
+export function verdictNotGivenNote(
+  verdict: string | null | undefined,
+  why: string | null | undefined,
+): string | null {
+  const said = why?.trim();
+  if (!said) return null;
+  return `No verdict was given: ${said}. ${verdictLabel(verdict)} is published in its place, with no confidence.`;
+}
+
 /** The one-line note a reading earns beside the verdict, or `null`. */
 export function verdictReadingNote(
   reading: VerdictReading | null | undefined,

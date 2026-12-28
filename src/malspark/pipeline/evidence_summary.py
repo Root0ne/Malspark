@@ -38,7 +38,8 @@ from malspark.schemas.isr_models import carried_beside_number
 
 # The tools whose technique id is a statement about this sample are the ones
 # that declare ``asserts_techniques`` (a rule that matched it, a table matching
-# one of its command lines, a sandbox signature raised while it ran), each
+# one of its command lines, a sandbox signature raised while it ran, which says
+# whose act it is only where it names a process), each
 # under the name its declaration gives a corroboration row (``source``; the
 # tool's own name when it gives none). Nothing else asserts: a reference
 # lookup answers what an id is, not what the sample does, and the catalogue's
@@ -51,6 +52,13 @@ from malspark.schemas.isr_models import carried_beside_number
 OTHERS_NOT_COUNTED = (
     " [a sandbox signature raised only by processes outside the sample's process tree is not "
     "counted]"
+)
+
+
+# Added to the line of a technique every tagging sandbox signature of which names
+# no process: it stays a source, and is not said to be the sample's own act.
+WHOSE_ACT_NOT_SAID = (
+    " [the sandbox signature that names it names no process: whose act it describes is not stated]"
 )
 
 
@@ -120,6 +128,31 @@ def _left_to_others(ledger: Sequence[Any] | None) -> dict[str, set[str]]:
         for tid in _named_in(entry, answer) - _named_in(entry, kept):
             found.setdefault(tid, set()).add(bare_name(getattr(entry, "tool", "")))
     return found
+
+
+def _whose_act_unstated(
+    ledger: Sequence[Any] | None, ordered: Mapping[str, Collection[str]]
+) -> set[str]:
+    """The techniques sandbox signatures assert whose every tagging row names no process.
+
+    Such a row says so itself (``sandbox_report.WHOSE_ACT_KEY``); an answer
+    recorded before rows did says nothing. Linear in the ledger.
+    """
+    from malspark.schemas.sandbox_report import WHOSE_ACT_KEY
+
+    unstated: set[str] = set()
+    placed: set[str] = set()
+    for entry in ledger or ():
+        if kind_of(entry) != "sandbox_signatures" or asserting_source(entry) is None:
+            continue
+        asked = ordered.get(str(getattr(entry, "id", "") or "").strip().lower(), ())
+        answer = rows_of_the_sample(getattr(entry, "structured", None), asked)
+        rows = answer.get("signatures") if isinstance(answer, Mapping) else None
+        for row in rows if isinstance(rows, list) else ():
+            if isinstance(row, Mapping):
+                into = unstated if row.get(WHOSE_ACT_KEY) else placed
+                into.update(technique_ids_in(row.get("technique_ids")))
+    return unstated - placed
 
 
 @dataclass(frozen=True)
@@ -283,7 +316,8 @@ def summarise(
     ``traced`` is the run's corroboration rows (``validation.corroboration``):
     with them, each line also states the ledger sources its technique traces
     to, a fact beside the sources that named it. A line says where a sandbox
-    signature that names its technique is not counted (:func:`_left_to_others`).
+    signature that names its technique is not counted (:func:`_left_to_others`), and
+    where each that is names no process (:func:`_whose_act_unstated`).
     An agent's number is the one its answer in force holds (:class:`Held`).
     """
     rows = collect(isrs, ledger)
@@ -297,6 +331,7 @@ def summarise(
     ]
     held = _held_by_agent(isrs, invalid_technique_ids(ledger))
     others = _left_to_others(ledger)
+    unstated = _whose_act_unstated(ledger, launch_ordered(ledger))
     shown = sorted(rows.items(), key=lambda item: (-len(item[1]), item[0]))
     for tid, sources in shown:
         rendered = "; ".join(
@@ -308,6 +343,7 @@ def summarise(
             + _source_facts((traced or {}).get(tid))
             # A tool another row of which names the technique is counted.
             + (OTHERS_NOT_COUNTED if others.get(tid, set()) - {n for n, _ in sources} else "")
+            + (WHOSE_ACT_NOT_SAID if tid in unstated else "")
         )
     return "\n".join(lines)
 

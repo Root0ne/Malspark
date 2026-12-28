@@ -309,6 +309,31 @@ def test_a_stored_process_row_s_flag_is_not_read_and_its_launch_lineage_is() -> 
     assert [node.sample_process_tree for node in dynamic.process_tree] == [None, True, False, False]
 
 
+def test_rows_kept_before_they_stated_a_side_are_read_by_the_launch_lineage_together() -> None:
+    from malspark.providers.sandbox_tools import sandbox_processes
+    from malspark.reporting.ledger_projection import _process_nodes
+
+    # The launch record marked every process of the sample's: what it left is another's.
+    rows = [
+        (4, 0, "explorer.exe", ""),
+        (5, 4, "powershell.exe", "launcher"),
+        (6, 5, "sample.exe", "sample"),
+        (7, 4, "pwsh.exe", "launcher, not established"),
+    ]
+    sides = [False, False, True, None]
+    held = [
+        {"pid": pid, "ppid": ppid, "name": name, **({"platform_lineage": said} if said else {})}
+        for pid, ppid, name, said in rows
+    ]
+    assert [node.sample_process_tree for node in _process_nodes({"processes": held})] == sides
+    kept = [
+        {"pid": pid, "ppid": ppid, "name": name, "extra": {"platform_lineage": said}}
+        for pid, ppid, name, said in rows
+    ]
+    view = sandbox_processes({"behavior": {"processes": kept}})["processes"]
+    assert [row.get("sample_process_tree") for row in view] == sides
+
+
 def test_a_node_stored_with_the_sandbox_s_flag_reads_without_it() -> None:
     from malspark.reporting.models import ProcessNode
 
@@ -334,9 +359,11 @@ BENCHMARK = Path(".superpowers") / "sdd" / "mandate-2026-09-17" / "benchmark" / 
 # written by the summary's own line (T-710): these records counted the packets toward each
 # peer alone, so each line says the peer was sent them and that what it sent and the other
 # end are not recorded. Every other line of the capture summary is the one dev drew. The
-# tool's indicator table heads its first column with whose kind it prints (T-778).
+# tool's indicator table heads its first column with whose kind it prints (T-778). run7's
+# "Functions examined" line counts the whole function index, which an answer about one routine
+# had replaced: that line is the only change.
 STORED_REBUILDS = {
-    "run7": (89, "f5f95c2eece28f65"),
+    "run7": (89, "71341ca3aaf6f2ef"),
     "run5": (102, "b5777c8407fa49f2"),
     "run4": (92, "8d8792ba1b8140d8"),
     "local8": (40, "8d89c8149fb17c4f"),

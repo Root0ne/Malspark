@@ -201,7 +201,7 @@
   },
   {
    "function": "malspark.reporting.renderers.stix_renderer:_evidence_answer",
-   "condition": "every row's publish answer and every judge value's, on every surface that prints or reads it: yes with the evidence reason, or no with each refusing test as its own part and the facts after them; a listed value's answer gives the listing's test and the judge's keep for a network value, and, as facts, that the judge did not keep any other kind where the judge's indicators were read and none names it, and what the whole-value search found; a row of another source the search found is refused by its own tests with the search's entries and who lists it as facts; a value the run's records only mention, which the judge's indicator names, says as a fact why that keep publishes nothing where no answered question with that fact is recorded: it was raised by the last answer, it was not asked, or none is recorded; a registry row of another source than the file's text that the declared catalogue calls every host's is refused with the catalogue's reason, for a value with the fact that only the data written there can be the sample's; a path or a registry row of the file's text, or a judge's asked as the sweep's, that the catalogue calls every host's is refused with the catalogue's reason, the row it is from, a second source that holds it or that the publish rule's lookup found none and each cited holder, a recovery of it, and a search's finding facts after it",
+   "condition": "every row's publish answer and every judge value's, on every surface that prints or reads it: yes with the evidence reason, or no with each refusing test as its own part and the facts after them; an address the rule takes for no indicator (private, reserved or a value that only reads as one), and a URL whose host is one, is refused as no address this run publishes as an indicator; a listed value's answer gives the listing's test and the judge's keep for a network value, and, as facts, that the judge did not keep any other kind where the judge's indicators were read and none names it, and what the whole-value search found; a row of another source the search found is refused by its own tests with the search's entries and who lists it as facts; a value the run's records only mention, which the judge's indicator names, says as a fact why that keep publishes nothing where no answered question with that fact is recorded: it was raised by the last answer, it was not asked, or none is recorded; a registry row of another source than the file's text that the declared catalogue calls every host's is refused with the catalogue's reason, for a value with the fact that only the data written there can be the sample's; a path or a registry row of the file's text, or a judge's asked as the sweep's, that the catalogue calls every host's is refused with the catalogue's reason, the row it is from, a second source that holds it or that the publish rule's lookup found none and each cited holder, a recovery of it, and a search's finding facts after it",
    "basis": [
     "the row's kind, value, source and reputation",
     "the run's second-source record, recovery and verdict",
@@ -212,9 +212,10 @@
     "tests/unit/reporting/test_a_listing_s_refusal_says_what_the_search_found.py::TestEveryReaderComposesFromTheParts::test_the_indicator_table_prints_the_composition",
     "tests/unit/reporting/test_a_stated_publish_state_is_not_marked_again.py::TestAListingStateRestatedWordForWord::test_it_states_the_value_s_publish_state",
     "tests/unit/reporting/test_a_location_every_host_has_is_refused_on_every_route.py::TestTheStringSweepRoute::test_a_swept_path_a_second_source_holds_is_refused_by_the_catalogue",
-    "tests/unit/reporting/test_an_autorun_is_the_sample_s_and_named_by_its_value.py::TestAValueEveryHostHas::test_it_is_refused_with_its_reason_and_its_data"
+    "tests/unit/reporting/test_an_autorun_is_the_sample_s_and_named_by_its_value.py::TestAValueEveryHostHas::test_it_is_refused_with_its_reason_and_its_data",
+    "tests/unit/reporting/test_whose_traffic_a_value_is_stands_beside_it.py::test_an_address_that_is_no_indicator_is_said_so_in_one_wording"
    ],
-   "text_digest": "7a1e333dbdaaf27eea03f761c6a4d57e5388b5281f53701c28e489a074e456ba"
+   "text_digest": "8a093c62c00577cf1f89114859714f7b60156d1069060f8dbdf2669e1953ab77"
   },
   {
    "constant": "malspark.reporting.renderers.stix_renderer:QUERY_ANSWERS_APART",
@@ -239,18 +240,20 @@
   },
   {
    "function": "malspark.reporting.renderers.stix_renderer:judge_only_reason",
-   "condition": "the refusal of a value only the judge's indicator names, that no row holds and the whole-value search found in no tool answer: that no tool answer in this run holds it, or, for a report stored before the search was run for the judge's values, that no tool answer it keeps does; or that only what the search set apart holds it (an answer to a query for it, what a capture's conversation asked its peer for), by its entries",
+   "condition": "the refusal of a value only the judge's indicator names, that no row holds and the whole-value search found in no tool answer: that no tool answer in this run holds it, or, where the run kept no text of an answer, that no answer whose text it kept does, with the answers it could not read; or, for a report stored before the search was run for the judge's values, that no tool answer it keeps does; or that only what the search set apart holds it (an answer to a query for it, what a capture's conversation asked its peer for), by its entries",
    "basis": [
     "the judge's indicators (judge_value_answer: no row holds the value)",
-    "the report's tool_sightings, tool_queries and peers_asked for the value's key, or the stored report's kept tool sections"
+    "the report's tool_sightings, tool_queries and peers_asked for the value's key, or the stored report's kept tool sections",
+    "the report's answers_not_searched"
    ],
    "test": [
     "tests/unit/reporting/test_what_a_peer_was_asked_for_decides_nothing.py::test_a_value_only_a_conversation_asked_for_is_said_to_be_that",
     "tests/unit/reporting/test_a_judge_value_is_searched_for_before_it_is_called_the_judge_s_alone.py::test_a_value_no_answer_holds_is_the_judge_s_alone",
     "tests/unit/reporting/test_a_judge_value_is_searched_for_before_it_is_called_the_judge_s_alone.py::test_a_value_only_a_query_for_it_holds_says_so",
-    "tests/unit/reporting/test_a_judge_value_is_searched_for_before_it_is_called_the_judge_s_alone.py::test_a_stored_report_says_only_its_kept_sections_were_searched"
+    "tests/unit/reporting/test_a_judge_value_is_searched_for_before_it_is_called_the_judge_s_alone.py::test_a_stored_report_says_only_its_kept_sections_were_searched",
+    "tests/unit/reporting/test_a_value_ends_stands_and_counts_as_the_record_holds_it.py::TestTheSearchReadsTheRunSOwnCopy::test_the_reason_says_what_was_not_read"
    ],
-   "text_digest": "6987bac7f05e21015fb51218262d5778987ec7c0627f8fe3dbab488bc5c08929"
+   "text_digest": "2b39e9e86028295bc03f8c2fe423828b3ac51e9c2f8d0cac819e5eeba1cc8159"
   },
   {
    "constant": "malspark.reporting.renderers.stix_renderer:SEARCH_READ_NO_ANSWER",
@@ -380,6 +383,17 @@
     "tests/unit/reporting/test_a_strings_refusal_says_what_the_code_tested.py::TestEachCitedHolderIsAFact::test_a_cited_reading_of_the_bytes_is_named_with_its_entry_and_standing"
    ],
    "text_digest": "912d8101074d3ffbe6d0397e2c354ad183ef14e1c76357f2e01dfaaf0dd53e2a"
+  },
+  {
+   "constant": "malspark.reporting.renderers.stix_renderer:NO_INDICATOR_ADDRESS",
+   "condition": "beside an address the rule takes for no indicator, private, reserved or a value that only reads as one, wherever the value itself stands in the report: in the publish answer and beside a command-and-control endpoint",
+   "basis": [
+    "address_is_publishable of the value and its row's source"
+   ],
+   "test": [
+    "tests/unit/reporting/test_whose_traffic_a_value_is_stands_beside_it.py::test_an_address_that_is_no_indicator_is_said_so_in_one_wording"
+   ],
+   "text_digest": "a93184fb82c796b59969dffd31502e202b25d817af14a55056adc2ab609ad69c"
   }
  ]
 }

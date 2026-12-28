@@ -41,7 +41,7 @@ PUBLISHED = "gate.example.com"
 REFUSED = "198.51.100.7"
 # What the one publish rule answers for a documentation address the sandbox
 # recorded: the table these checks read is rebuilt from the report's evidence.
-REFUSAL = "no: not an address this run may publish"
+REFUSAL = "no: not an address this run publishes as an indicator"
 
 
 def _report() -> MalwareReport:

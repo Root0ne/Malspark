@@ -437,7 +437,7 @@ class TestTheJudgeQuestionBound:
     room, the reports and the evidence shorten, and no undescribed technique is
     left out or recorded as not asked. A question that brings no answer leaves
     every technique asked as it would be without the question, marked as not
-    confirmed by the judge, with the check's finding beside it.
+    confirmed by the judge; the check's finding is no doubt beside it.
     """
 
     @pytest.fixture
@@ -503,8 +503,7 @@ class TestTheJudgeQuestionBound:
         published = {m.technique_id for m in mappings}
         for tid in ids:
             assert tid in published
-            assert JUDGE_UNCONFIRMED_TECHNIQUE_MARKER in by_id[tid].note
-            assert "no claim naming it uses the catalogue's terms for it" in by_id[tid].note
+            assert by_id[tid].note == JUDGE_UNCONFIRMED_TECHNIQUE_MARKER
 
 
 @pytest.fixture(scope="module")

@@ -50,7 +50,7 @@ PUBLISHED = "gate.example.com"
 REFUSED = "198.51.100.7"
 # What the one publish rule answers for a documentation address the sandbox
 # recorded: the table these checks read is rebuilt from the report's evidence.
-REFUSAL = "no: not an address this run may publish"
+REFUSAL = "no: not an address this run publishes as an indicator"
 
 
 def _report(*hosts: NetworkDomain, **over: Any) -> MalwareReport:
@@ -371,7 +371,7 @@ class TestTheReportStatesTheState:
         channel = next(line for line in text.splitlines() if line.startswith("| fallback"))
         # An endpoint already marked as no address the run may publish keeps
         # that mark alone; a documentation address is one.
-        assert "(not an address this run may publish)" in channel
+        assert "(not an address this run publishes as an indicator)" in channel
         assert "no:" not in channel
 
     def test_an_endpoint_with_no_mark_of_its_own_carries_the_table_s_state(self) -> None:

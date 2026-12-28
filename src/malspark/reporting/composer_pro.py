@@ -54,10 +54,14 @@ from malspark.pipeline.validation import (
     image_bases_in,
 )
 from malspark.reporting.evidence_bundles import (
+    JUDGE_FACTS,
     LISTED_QUESTIONS_FACT,
     MEASURED_LIST_FACT,
     NOT_PRINTED_FACT,
     OTHER_QUESTIONS_FACT,
+    family_said,
+    judge_stated,
+    verdict_said,
 )
 from malspark.reporting.models import CapabilityBullet, MalwareReport, TechniqueProcedure
 from malspark.schemas.evidence import read_text
@@ -132,13 +136,9 @@ def _assessment_facts(report: MalwareReport) -> dict[str, Any]:
     attr = report.attribution
     family = str(attr.family or "").strip()
     facts: dict[str, Any] = {
-        "verdict": (
-            f"not assessed ({report.verdict_not_assessed})"
-            if report.verdict_not_assessed
-            else report.verdict
-        ),
+        "verdict": verdict_said(report),
         "verdict_confidence": _confidence_words(report.overall_confidence),
-        "family": family if family.lower() not in ("", "unknown") else "",
+        "family": family_said(report) if family.lower() not in ("", "unknown") else "",
         "family_confidence": _confidence_words(attr.family_confidence) if family else "",
         "category": report.malware_category if report.malware_category != "unknown" else "",
         "severity": report.severity.rating if report.severity else "",
@@ -307,6 +307,7 @@ def analyst_bundle(
             "tool_outputs": [],
             "binary": binary,
             "facts": _assessment_facts(report),
+            JUDGE_FACTS: judge_stated(report),
         }
     if section == "conclusion":
         facts = _assessment_facts(report)
@@ -326,6 +327,7 @@ def analyst_bundle(
             "tool_outputs": [],
             "binary": binary,
             "facts": facts,
+            JUDGE_FACTS: judge_stated(report),
         }
     if section == "limitations" and report.limitation_inventory is not None:
         return {
@@ -365,6 +367,7 @@ def analyst_bundle(
                     f"{tid} {name}".strip() for tid, (name, _t, _r) in published.items()
                 ]
             },
+            JUDGE_FACTS: judge_stated(report),
         }
     raise KeyError(section)
 

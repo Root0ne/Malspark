@@ -28,7 +28,15 @@ from malspark.analysis.launch_facts import given_names_facts
 from malspark.analysis.sandbox_sections import ItemIndex, split_qualifier
 from malspark.reporting import tool_kinds
 from malspark.reporting.dedupe import distinct_processes
-from malspark.reporting.models import MalwareReport, is_open_question_section
+from malspark.reporting.judge_decision import judge_stated_the_verdict
+from malspark.reporting.models import (
+    MalwareReport,
+    NetworkDomain,
+    NetworkIOCs,
+    NetworkIP,
+    NetworkURL,
+    is_open_question_section,
+)
 from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY, flow_row_read, section_id
 from malspark.tools.strings import URL_MAY_END_EARLIER
 
@@ -212,7 +220,36 @@ _SECTION_CLAIM_KEYWORDS: dict[str, tuple[str, ...]] = {
     "payloads": ("payload", "drop", "carve", "embedded", "stage", "download", "inject", "overlay"),
 }
 
+# The sections about hiding and staying. Under a Benign verdict a claim that touches
+# their words mostly says what was looked for, so only what the run found opens them.
+_HIDING_SECTIONS = frozenset({"packing_obfuscation", "persistence_detail", "evasion_antiforensics"})
 
+# The ATT&CK tactics whose techniques a section writes about, by the catalogue's own slugs,
+# and the techniques one section writes about whatever their tactic. A claim reaches a
+# section by what its analyst classified it as first: its sentence may name the act in
+# words no keyword above holds.
+_SECTION_TACTICS: dict[str, frozenset[str]] = {
+    "discovery": frozenset({"discovery"}),
+    "persistence_detail": frozenset({"persistence"}),
+    "evasion_antiforensics": frozenset({"defense-evasion", "stealth", "defense-impairment"}),
+    "communications": frozenset({"command-and-control", "exfiltration"}),
+    "command_and_control": frozenset({"command-and-control", "exfiltration"}),
+}
+# A technique listed here reaches its own section and not its tactic's.
+_SECTION_TECHNIQUES: dict[str, frozenset[str]] = {
+    "packing_obfuscation": frozenset({"T1027", "T1140"}),
+    "encryption_scheme": frozenset({"T1486"}),
+}
+_OWN_SECTION = frozenset().union(*_SECTION_TECHNIQUES.values())
+
+
+# The key of a claim that lists technique ids (``ClaimInForce.technique_ids``), which route
+# it; a claim listing none has no such key.
+TECHNIQUES = "technique_ids"
+# The key of a claim a section is shown by its technique alone, no keyword of the section
+# standing in it: what such claims take of a section's window is bounded
+# (``section_room.claims_fitting``).
+BY_TECHNIQUE = "by_technique"
 # The key of a claim the mediator ruled on at the round limit
 # (``ClaimEvidence.limit_rulings``) that holds its evidence without the
 # rulings' notes. Their reasons name entries and functions the claim itself
@@ -231,9 +268,11 @@ def _routed(claim: Mapping[str, Any]) -> str:
 def _claims_text(report: MalwareReport, isr_reports: dict[str, Any] | None) -> list[dict[str, str]]:
     """Every claim in force as ``{claim, evidence_ref, agent, label}``, in the answers' order.
 
-    A claim the mediator ruled on at the round limit, or one that stands beside
-    a later wording of it, also holds :data:`ROUTED_REF`, its evidence without
-    that note, which routes it; the composer renders the fields above alone.
+    A claim the mediator ruled on at the round limit, one that stands beside a
+    later wording of it, or one contested and not answered, also holds
+    :data:`ROUTED_REF`, its evidence without that note, and one listing technique
+    ids holds them (:data:`TECHNIQUES`): both route it; the composer renders the
+    fields above alone.
 
     ``label`` names the claim by its analyst and its number in the answer in
     force (``claim_coverage.claim_label``): the name the coverage check reads
@@ -255,18 +294,22 @@ def _claims_text(report: MalwareReport, isr_reports: dict[str, Any] | None) -> l
         carried = carried_note(claim)
         return f"{ref} ({carried})" if carried else ref
 
-    def _row(claim: Any) -> dict[str, str]:
-        row = {
+    def _row(claim: Any) -> dict[str, Any]:
+        row: dict[str, Any] = {
             "claim": claim.claim,
             "evidence_ref": _noted(claim),
             "agent": claim.agent,
             "label": claim.label,
         }
-        if claim.limit_rulings or claim.carried_beside:
-            # Routed by the evidence it had before the rulings, or the values of
-            # a later wording it stands beside, were noted.
+        if claim.technique_ids:
+            row[TECHNIQUES] = claim.technique_ids
+        if claim.limit_rulings or claim.carried_beside or claim.carried_contested_by:
+            # Routed by the evidence it had before the rulings, the values of a later
+            # wording it stands beside, or the lines that contested it, were noted.
             row[ROUTED_REF] = _noted(
-                dataclasses.replace(claim, limit_rulings=(), carried_beside="")
+                dataclasses.replace(
+                    claim, limit_rulings=(), carried_beside="", carried_contested_by=()
+                )
             )
         return row
 
@@ -394,10 +437,29 @@ def mentions(text: str, keywords: tuple[str, ...]) -> bool:
     return False
 
 
-def _filter_claims(claims: list[dict[str, str]], keywords: tuple[str, ...]) -> list[dict[str, str]]:
-    if not keywords:
-        return []
-    return [c for c in claims if mentions(_routed(c), keywords)]
+def _classified_for(claim: Mapping[str, Any], section: str) -> bool:
+    """Whether a technique the claim lists is one ``section`` writes about (:func:`_is_about`)."""
+    return any(_is_about(section, str(tid)) for tid in claim.get(TECHNIQUES) or ())
+
+
+def _filter_claims(
+    claims: list[dict[str, Any]], keywords: tuple[str, ...], section: str = ""
+) -> list[dict[str, Any]]:
+    """The claims shown to ``section``, in the answers' order: by the technique each lists and
+    its tactic (:func:`_classified_for`), marked :data:`BY_TECHNIQUE`, and by ``keywords``
+    for one that is not."""
+    out: list[dict[str, Any]] = []
+    for claim in claims:
+        if mentions(_routed(claim), keywords):
+            out.append(claim)
+        elif section and _classified_for(claim, section):
+            out.append({**claim, BY_TECHNIQUE: True})
+    return out
+
+
+def _section_claims(claims: list[dict[str, Any]], section: str) -> list[dict[str, Any]]:
+    """The claims ``section`` is shown (:func:`_filter_claims`), by its own words."""
+    return _filter_claims(claims, _SECTION_CLAIM_KEYWORDS.get(section, ()), section)
 
 
 def cited_entry_ids(claims: list[dict[str, str]]) -> set[str]:
@@ -483,7 +545,7 @@ def _filter_tool_outputs(
                         "symbol": str(o.get("symbol") or ""),
                         **({"entry": _entry(o, index)} if index is not None else {}),
                         # Whole: the composer shares the section's window
-                        # among the answers it shows (``ReportComposer._item_chars``).
+                        # among the answers it shows (``composer._fitted``).
                         "output": "" if batch else str(o.get("output") or ""),
                         **({"embedded_text": embedded} if embedded else {}),
                     }
@@ -598,10 +660,7 @@ def function_table(
             by_address.setdefault(address, []).append(row)
         for entry_id in dict.fromkeys(cite.split(" ", 1)[0] for cite in row.cites):
             by_entry.setdefault(entry_id, []).append(row)
-    section_claims = {
-        section: _filter_claims(claims, _SECTION_CLAIM_KEYWORDS.get(section, ()))
-        for section in _CODE_SECTIONS
-    }
+    section_claims = {section: _section_claims(claims, section) for section in _CODE_SECTIONS}
     for section, picked in section_claims.items():
         for claim in picked:
             for row in _claimed_rows(claim, by_address, by_entry, bases):
@@ -800,9 +859,56 @@ PLATFORM_CITED_FACTS: frozenset[str] = frozenset(
         OTHER_QUESTIONS_FACT,
     }
 )
+# The network values whose row stands on an analyst's list alone (its source): those no
+# answered entry is known to hold and the judge kept none of, and those one of them names.
+LISTED_NETWORK_FACT = "network_values_only_an_analyst_listed"
+NAMED_NETWORK_FACT = "network_values_an_analyst_listed_and_an_entry_or_the_judge_names"
+# The section facts no parser read, by whose they are: the composer writes each group, and
+# what was read (:data:`READ_FACTS`), under its own heading, and a key in none of them under
+# the record's, which is true of any. The judge's are its own only where this report's
+# decision holds them (:func:`judge_stated`).
+_DECIDED_FACTS = frozenset({"verdict", "top_ttps", "ttps", "published_techniques"})
+_RATED_FACTS = frozenset(
+    {
+        "confidence",
+        "verdict_confidence",
+        "family_confidence",
+        "category",
+        "severity",
+        "business_impact",
+        "likely_targets",
+    }
+)
+JUDGED_FACTS: frozenset[str] = _DECIDED_FACTS | _RATED_FACTS | {"family"}
+LISTED_FACTS: frozenset[str] = frozenset({"persistence_assessed", LISTED_NETWORK_FACT})
+# The facts that are technique ids a rule's author tagged the rule with, and the bundle's key
+# for what the run decided of each.
+RULE_FACTS = ("discovery_techniques", "evasion_techniques")
+RULE_DECISIONS = "rule_decisions"
+RECORD_FACTS: frozenset[str] = frozenset(
+    {
+        "limitations_recorded",
+        "open_questions",
+        "no_sandbox_observation",
+        "degraded_run",
+        "verdict_not_assessed",
+        NAMED_NETWORK_FACT,
+        REDONE_CALLS_FACT,
+        MEASURED_LIST_FACT,
+        NOT_PRINTED_FACT,
+        LISTED_QUESTIONS_FACT,
+        OTHER_QUESTIONS_FACT,
+    }
+)
+# The bundle's key for the facts the judge stated in this report.
+JUDGE_FACTS = "judge_facts"
 # The fact mapping each of the sample's values to the entries holding it
 # (:func:`value_entries`): its values are the sample's, its ids the platform's.
 VALUE_HOLDERS_FACT = "entries_holding"
+# The fact saying whose the traffic of each url, domain and ip is (:func:`_traffic_makers`).
+TRAFFIC_MAKERS_FACT = "traffic_made_by"
+# What it says of a value no sandbox recorded traffic to.
+NO_TRAFFIC_RECORDED = "no traffic recorded: the value is read in the file or in an analyst's answer"
 
 
 # The fact naming the files of a launcher's archive, whose names are the platform's.
@@ -912,8 +1018,9 @@ def bundle_for(
     :func:`shown_to_section`; and the output of a tool its source declares
     nothing for when a claim of the section cites its entry:
     :func:`cited_undeclared_output`), ``facts`` (deterministic report data for the
-    section), and ``binary`` (what the file demonstrably is — see
-    :func:`binary_facts`).
+    section), :data:`JUDGE_FACTS` (which of them the judge stated, where the
+    section has any that it may have), and ``binary`` (what the file
+    demonstrably is — see :func:`binary_facts`).
 
     ``binary`` is separate from ``facts`` on purpose. :func:`is_empty` keys off
     ``facts``, and it is what makes the Composer skip a section instead of
@@ -962,7 +1069,7 @@ def _bundle_for(
             "tool_outputs": [],
             "binary": base,
             "facts": {
-                "verdict": report.verdict,
+                "verdict": verdict_said(report),
                 "confidence": (
                     None
                     if report.overall_confidence is None
@@ -972,6 +1079,7 @@ def _bundle_for(
                 "severity": report.severity.rating if report.severity else None,
                 "top_ttps": [technique_line(m) for m in report.ttp_mappings],
             },
+            JUDGE_FACTS: judge_stated(report),
         }
     if section == "introduction":
         return {
@@ -989,8 +1097,9 @@ def _bundle_for(
                 "platform": report.identity.platform,
                 "language_or_compiler": report.identity.language_or_compiler,
                 "category": report.malware_category,
-                "family": report.attribution.family if report.attribution else None,
+                "family": family_said(report),
             },
+            JUDGE_FACTS: judge_stated(report),
         }
     if section == "execution_flow":
         dynamic = report.dynamic
@@ -1034,6 +1143,7 @@ def _bundle_for(
             },
         }
     if section == "mitigations":
+        net = report.network
         return {
             "claims": all_claims,
             "tool_outputs": [],
@@ -1042,14 +1152,14 @@ def _bundle_for(
                 "ttps": [technique_line(m) for m in report.ttp_mappings],
                 "persistence": [p.kind for p in report.persistence],
                 "persistence_assessed": _assessed_persistence(report),
-                "has_network": bool(
-                    report.network and (report.network.domains or report.network.ips)
-                ),
+                **_has_network(net),
+                **(_analyst_listed(report, net.domains, net.ips) if net else {}),
             },
+            JUDGE_FACTS: judge_stated(report),
         }
     if section in ("communications", "command_and_control"):
         net = report.network
-        claims = _filter_claims(all_claims, _SECTION_CLAIM_KEYWORDS[section])
+        claims = _section_claims(all_claims, section)
         return _with_functions(
             section,
             {
@@ -1059,11 +1169,13 @@ def _bundle_for(
                 ),
                 "binary": base,
                 "facts": {
-                    "domains": [d.fqdn for d in (net.domains if net else [])],
-                    "ips": [_endpoint(i) for i in (net.ips if net else [])],
-                    "urls": [u.url for u in (net.urls if net else [])],
+                    "domains": _seen(net.domains if net else []),
+                    "ips": _seen(net.ips if net else []),
+                    "urls": _seen(net.urls if net else []),
                     "user_agents": (net.user_agents if net else []),
+                    TRAFFIC_MAKERS_FACT: _traffic_makers(report),
                     VALUE_HOLDERS_FACT: _network_holders(report),
+                    **(_analyst_listed(report, net.domains, net.ips, net.urls) if net else {}),
                 },
             },
             report,
@@ -1077,7 +1189,7 @@ def _bundle_for(
     # A section describing packing that cannot see ``packer_matches`` has only
     # analyst claims to go on, and that is the same failure mode as the
     # conclusion's.
-    claims = _filter_claims(all_claims, _SECTION_CLAIM_KEYWORDS.get(section, ()))
+    claims = _section_claims(all_claims, section)
     facts = _technical_facts(section, report)
     return _with_functions(
         section,
@@ -1089,11 +1201,24 @@ def _bundle_for(
             "binary": base,
             "facts": facts,
             "fact_sources": _fact_sources(facts, report, tech_ev),
+            RULE_DECISIONS: _rule_decisions(facts, report),
         },
         report,
         tech_ev,
         isr_reports,
     )
+
+
+def _rule_decisions(facts: dict[str, Any], report: MalwareReport) -> dict[str, str]:
+    """What the run decided of each technique a rule's tag gives the section."""
+    from malspark.reporting.judge_decision import technique_decisions
+
+    decided = technique_decisions(report)
+    return {
+        tid: decided.get(tid.upper(), "no row in the report's technique table")
+        for key in RULE_FACTS
+        for tid in facts.get(key) or []
+    }
 
 
 def _with_functions(
@@ -1109,7 +1234,7 @@ def _with_functions(
     whole, with every entry that listed it; ``function_index``: one row for
     each function another section shows, so the section can still cite it
     (:func:`function_table`). Neither is a tool answer the section's window
-    is shared among (``ReportComposer._item_chars``). A section that reads no
+    is shared among (``composer._fitted``). A section that reads no
     code, and a run with no batch, gets neither key.
     """
     if section not in _CODE_SECTIONS:
@@ -1127,6 +1252,100 @@ def _with_functions(
 def _index_of(report: MalwareReport) -> dict[str, Any]:
     """The report's evidence index by entry id."""
     return {row.id: row for row in report.evidence_index}
+
+
+def judge_stated(report: MalwareReport) -> tuple[str, ...]:
+    """The keys of the section facts that are the judge's in this report.
+
+    Its ratings are its own wherever they stand; the verdict, the family and the techniques
+    only where it stated the verdict (``judge_decision.judge_stated_the_verdict``), and a
+    family the sandbox named where the judge named none is never its own.
+    """
+    if not judge_stated_the_verdict(report):
+        return tuple(sorted(_RATED_FACTS))
+    attr = report.attribution
+    named = {"family"} if attr.family and attr.family_source != "sandbox" else frozenset()
+    return tuple(sorted(_RATED_FACTS | _DECIDED_FACTS | named))
+
+
+def verdict_said(report: MalwareReport) -> str:
+    """The verdict as a section is told it; one no confidence stands beside says so, and one
+    the judge did not state why, in the words the report's head and its degradation reasons
+    use."""
+    from malspark.pipeline.outcome import answer_fault_clause
+
+    if report.verdict_not_assessed:
+        return f"not assessed ({report.verdict_not_assessed})"
+    if report.verdict_not_given:
+        return report.verdict_as_published()
+    if judge_stated_the_verdict(report):
+        unrated = report.overall_confidence is None
+        return f"{report.verdict} (no confidence assessed)" if unrated else report.verdict
+    faults = dict.fromkeys(answer_fault_clause(reason) for reason in report.degradation_reasons)
+    why = "; ".join(filter(None, faults)) or "the judge assessed none, or never answered at all"
+    return f"{report.verdict} (no confidence assessed: {why})"
+
+
+def family_said(report: MalwareReport) -> str | None:
+    """The family as a section is told it: one that is not the judge's (:func:`judge_stated`)
+    with who named it, as the report's head says it (``renderers.markdown.family_qualifier``)."""
+    from malspark.reporting.renderers.markdown import family_qualifier
+
+    attr = report.attribution
+    if not attr.family or "family" in judge_stated(report):
+        return attr.family
+    whose = "named by the judge" if attr.family_source == "judge" else family_qualifier(attr)
+    return f"{attr.family} ({whose})" if whose else attr.family
+
+
+def _network_value(row: Any) -> str:
+    """A network row's own value: the url, the name, or the address with its port."""
+    return str(getattr(row, "url", "") or getattr(row, "fqdn", "") or "") or _endpoint(row)
+
+
+def _seen(rows: Iterable[Any]) -> list[str]:
+    """The values of the network rows a tool recorded, not one whose row an analyst's list made."""
+    return [_network_value(row) for row in rows if row.source != "analyst"]
+
+
+def _has_network(net: NetworkIOCs | None) -> dict[str, bool]:
+    """``has_network`` where it is known: true of a host a tool recorded, false of a report
+    that holds no network value at all. Of any other, listed hosts alone, neither is stated."""
+    if net and _seen([*net.domains, *net.ips]):
+        return {"has_network": True}
+    return {} if net and (net.domains or net.ips or net.urls) else {"has_network": False}
+
+
+def _analyst_listed(report: MalwareReport, *kinds: Iterable[Any]) -> dict[str, list[str]]:
+    """The rows of ``kinds`` an analyst's list made, each under one of two section facts:
+    :data:`NAMED_NETWORK_FACT` where an answered entry holds the value (:func:`value_entries`)
+    or the judge kept it, as the publish rule reads it (``stix_renderer.kept_kwargs``), else
+    :data:`LISTED_NETWORK_FACT`. A fact without a value is left out."""
+    from malspark.reporting.renderers.stix_renderer import kept_kwargs, one_reading
+
+    rows = [row for each in kinds for row in each if row.source == "analyst"]
+    if not rows:
+        return {}
+    holders = _network_holders(report)
+    facts: dict[str, list[str]] = {}
+    with one_reading(report):
+        for row in rows:
+            value = _network_value(row)
+            named = value in holders or kept_kwargs(report, *_network_key(row))["kept_by"]
+            facts.setdefault(NAMED_NETWORK_FACT if named else LISTED_NETWORK_FACT, []).append(value)
+    return facts
+
+
+def _network_key(row: Any) -> tuple[str, str]:
+    """A network row's kind and the key its value is looked up by."""
+    from malspark.reporting.ledger_projection import value_key
+
+    kind, field_name = next(
+        (kind, name)
+        for kind, name in (("url", "url"), ("domain", "fqdn"), ("ip", "address"))
+        if hasattr(row, name)
+    )
+    return kind, value_key(kind, getattr(row, field_name))
 
 
 def _assessed_persistence(report: MalwareReport) -> list[str]:
@@ -1801,6 +2020,42 @@ def _network_holders(report: MalwareReport) -> dict[str, list[str]]:
     )
 
 
+def _traffic_makers(report: MalwareReport) -> dict[str, list[str]]:
+    """The urls, domains and ips of the report's network block by whose traffic each is.
+
+    In the words the report's own table of requests gives (``request_made_by``), so a writer
+    is told a request of the guest's system from the sample's. A value whose row does not say
+    where it was read is left out.
+    """
+    from malspark.reporting.renderers.stix_renderer import (
+        address_made_by,
+        one_reading,
+        request_made_by,
+    )
+
+    net = report.network
+    out: dict[str, list[str]] = {}
+    if net is None:
+        return out
+    with one_reading(report):
+        rows: list[tuple[str, NetworkURL | NetworkDomain | NetworkIP]] = [
+            *((u.url, u) for u in net.urls),
+            *((d.fqdn, d) for d in net.domains),
+            *((_endpoint(i), i) for i in net.ips),
+        ]
+        for value, row in rows:
+            if row.source is None:
+                continue
+            if row.source != "sandbox":
+                said = NO_TRAFFIC_RECORDED
+            elif isinstance(row, NetworkIP):
+                said = address_made_by(row)
+            else:
+                said = request_made_by(report, row)[1]
+            out.setdefault(said, []).append(value)
+    return out
+
+
 def _string_entries(report: MalwareReport) -> list[str]:
     """``ev_0012 (floss)`` for every answered entry whose output is the sample's strings."""
     return [
@@ -1845,8 +2100,8 @@ _SANDBOX_CALLED_CATEGORIES: dict[str, tuple[str, ...]] = {
 # run resolved at runtime instead (``static.api_capabilities_resolved``). A
 # count under a key that names no scope reads as true of the sample whole, and
 # an import-table zero then denies the names the run resolved.
-IMPORT_TABLE_PROFILE_FACT = "capability_profile_of_import_table"
-RESOLVED_PROFILE_FACT = "capability_profile_of_names_resolved_at_runtime_not_imports"
+IMPORT_TABLE_PROFILE_FACT = "names_in_the_import_table_by_catalogue_group"
+RESOLVED_PROFILE_FACT = "names_resolved_at_runtime_not_imports_by_catalogue_group"
 
 
 class _ImportTableCounts(dict[str, int]):
@@ -1900,6 +2155,50 @@ def _profile_counts(static: Any, *categories: str) -> dict[str, dict[str, int]]:
     return facts
 
 
+# The section facts a parser or another tool read, or the sandbox recorded, and the counts
+# over them.
+READ_FACTS: frozenset[str] = frozenset(
+    {
+        "file_type",
+        "platform",
+        "language_or_compiler",
+        "process_tree",
+        SANDBOX_START_FACT,
+        "sandbox_entries",
+        "exports",
+        "later_detonations",
+        "declared_permissions",
+        "persistence",
+        "persistence_mechanisms",
+        "has_network",
+        "domains",
+        "ips",
+        "urls",
+        "user_agents",
+        TRAFFIC_MAKERS_FACT,
+        VALUE_HOLDERS_FACT,
+        "string_entries",
+        "host_kind_strings",
+        "obfuscation_indicators",
+        "high_entropy_sections",
+        "packer_matches",
+        "packer_hint",
+        "packer_detected",
+        "static_import_count",
+        "static_import_count_is_of_part",
+        "strings_typed_as_indicators_count",
+        IMPORT_TABLE_PROFILE_FACT,
+        RESOLVED_PROFILE_FACT,
+        "crypto_finding_entries",
+        "carved_payloads",
+        "dropped_files",
+        *(
+            f"sandbox_called_{c}_api_count"
+            for held in _SANDBOX_CALLED_CATEGORIES.values()
+            for c in held
+        ),
+    }
+)
 # The facts measured in the file, each with the member of a format reading that
 # holds it: the entries behind one are the readings that hold that member.
 _FORMAT_FACT_MEMBERS: dict[str, tuple[str, ...]] = {
@@ -1910,7 +2209,7 @@ _FORMAT_FACT_MEMBERS: dict[str, tuple[str, ...]] = {
     "static_import_count": ("imports", "delay_imports"),
 }
 # The facts that list technique ids, each id with entries of its own.
-_TECHNIQUE_FACTS = frozenset({"discovery_techniques", "evasion_techniques"})
+_TECHNIQUE_FACTS = frozenset(RULE_FACTS)
 # The other facts of these sections that no entry is recorded for.
 _UNTRACED_FACTS = frozenset({"obfuscation_indicators", "persistence_mechanisms"})
 
@@ -2046,11 +2345,13 @@ def _technical_facts(section: str, report: MalwareReport) -> dict[str, Any]:
     if section == "configuration":
         net = report.network
         return {
-            "urls": [u.url for u in (net.urls if net else [])],
-            "domains": [d.fqdn for d in (net.domains if net else [])],
+            "urls": _seen(net.urls if net else []),
+            "domains": _seen(net.domains if net else []),
             "user_agents": (net.user_agents if net else []),
             "string_entries": _string_entries(report),
+            TRAFFIC_MAKERS_FACT: _traffic_makers(report),
             VALUE_HOLDERS_FACT: _network_holders(report),
+            **(_analyst_listed(report, net.urls, net.domains) if net else {}),
             **_sandbox_start(report),
         }
     if section == "host_identifiers":
@@ -2272,3 +2573,188 @@ def _opens_section(value: Any) -> bool:
     if isinstance(value, _ImportTableCounts):
         return any(value.values())
     return bool(value)
+
+
+# The facts that name where to look or who else was busy, not what the sample did.
+_POINTER_FACTS = frozenset({TRAFFIC_MAKERS_FACT, VALUE_HOLDERS_FACT})
+_NETWORK_FACTS = frozenset({"domains", "ips", "urls", "user_agents"})
+# The words of the network section that say how a program connects; "network" alone names
+# the subject ("before any network step").
+_CONNECTING_WORDS = (
+    *(word for word in _SECTION_CLAIM_KEYWORDS["command_and_control"] if word != "network"),
+    "socket",
+)
+# A claim's words for a connection the program makes, as its subject or as its maker. A
+# sentence on whose the recorded flows were names neither.
+_PROGRAM = r"(?:it|program|sample|malware|binary|payload|implant)"
+_CONNECTS = (
+    r"(?:connect|contact|beacon|send|post|download|upload|exfiltrate|fetch|request|communicate"
+    r"|talk|open|make|reach)(?:e?s)?"
+)
+_MADE = r"(?:made|sent|opened|started|requested|contacted|fetched|downloaded|uploaded)"
+_PROGRAM_CONNECTS_RE = re.compile(
+    rf"\b{_PROGRAM}\s+(?:(?:also|then|itself|first|later|directly)\s+)?{_CONNECTS}\b"
+    rf"|\b{_MADE}\s+by\s+(?:(?:the|this)\s+)?{_PROGRAM}\b(?!['’])",
+    re.IGNORECASE,
+)
+_ASKED_RE = re.compile(r"\b(?:whether|if)\b", re.IGNORECASE)
+
+
+def opens_section(
+    section: str,
+    bundle: dict[str, Any],
+    report: MalwareReport,
+    isr_reports: dict[str, Any] | None = None,
+) -> bool:
+    """Whether a run has something to say in a section that is written as prose.
+
+    One of three opens it: an analyst's claim that asserts something of its
+    subject or names a technique of it, a technique of its subject the run
+    stands by, or something found in the file or done by the sample's own
+    processes. A count, a catalogue's group of names, a rule's tag and a tool's
+    answer nobody drew a claim from are shown inside an opened section and open
+    none. A claim's technique is read from the answers in force
+    (``isr_reports``): the bundle holds the claims the section's words picked.
+    """
+    from malspark.reporting.judge_decision import is_benign, standing_techniques
+
+    benign = is_benign(report)
+    return (
+        any(_claim_opens(section, claim, report) for claim in bundle.get("claims") or [])
+        or any(_is_about(section, tid) for tid in standing_techniques(report))
+        or (not benign and _claimed_technique_opens(section, report, isr_reports))
+        or any(
+            _fact_opens(key, value, report, benign)
+            for key, value in (bundle.get("facts") or {}).items()
+        )
+    )
+
+
+def _claim_opens(section: str, claim: Mapping[str, Any], report: MalwareReport) -> bool:
+    """Whether a claim asserts something of the section's subject, in its own sentence.
+
+    A statement folded into the section names no analyst: its technique placed
+    it there, and under a Benign verdict that technique's own decision counts.
+    A claim about the network of a benign program a sandbox watched counts where
+    a flow is attributed to the program's own processes, and else by what it
+    says (:func:`_says_how_it_connects`): most such claims say whose the flows were.
+    """
+    from malspark.analysis.coverage import asserted_clauses
+    from malspark.reporting.judge_decision import is_benign
+
+    benign = is_benign(report)
+    if benign and section in _HIDING_SECTIONS:
+        return False
+    if not claim.get("agent"):
+        return not benign
+    keywords = _SECTION_CLAIM_KEYWORDS.get(section, ())
+    said = [c for c in asserted_clauses(claim.get("claim") or "") if mentions(c, keywords)]
+    if benign and section == "command_and_control" and _no_flow_of_its_own(report):
+        return _says_how_it_connects(claim, said, report)
+    return bool(said)
+
+
+def _says_how_it_connects(claim: Mapping[str, Any], said: list[str], report: MalwareReport) -> bool:
+    """Whether a claim's asserted clauses say how the program itself connects.
+
+    Two do where no recorded flow is known to be the program's: a claim that cites only
+    answers about its code and speaks of connecting, and one that says the program connects
+    where the sandbox names no process for a flow, so that it may be the program's.
+    """
+    if _cites_code_alone(claim, report) and any(mentions(c, _CONNECTING_WORDS) for c in said):
+        return True
+    unattributed = report.network is not None and any(
+        ip.source == "sandbox" and ip.sample_process_tree is None for ip in report.network.ips
+    )
+    return unattributed and any(_says_the_program_connects(clause) for clause in said)
+
+
+def _says_the_program_connects(clause: str) -> bool:
+    """Whether a clause says the program connects, and does not ask whether it does."""
+    found = _PROGRAM_CONNECTS_RE.search(clause)
+    return found is not None and _ASKED_RE.search(clause, 0, found.start()) is None
+
+
+def _cites_code_alone(claim: Mapping[str, Any], report: MalwareReport) -> bool:
+    """Whether a claim cites entries of the run and each one's answer is the file's code."""
+    from malspark.schemas.evidence import ENTRY_ID_RE
+
+    cited = {found.lower() for found in ENTRY_ID_RE.findall(_routed(claim))}
+    code = {
+        row.id
+        for row in report.evidence_index
+        if row.id in cited and tool_kinds.code_family_kind(row)
+    }
+    return bool(cited) and code == cited
+
+
+def _no_flow_of_its_own(report: MalwareReport) -> bool:
+    """Whether a sandbox watched the network and attributed no flow to the sample's processes.
+
+    One that names its connections unavailable did not watch it.
+    """
+    blind = {section_id(name) for name in (report.dynamic.unavailable if report.dynamic else [])}
+    if not sandbox_recorded(report) or blind & {"network", "network.tcp", "tcp"}:
+        return False
+    return not _sample_tree_made_a_flow(report)
+
+
+def _claimed_technique_opens(
+    section: str, report: MalwareReport, isr_reports: dict[str, Any] | None
+) -> bool:
+    """Whether a claim in force names a technique of the section's subject.
+
+    Published or not: a check may hold a row back and the behaviour the claim
+    states stands. A technique the judge dropped, under its own id or the one
+    that replaced it, opens nothing.
+    """
+    from malspark.memory.attck_loader import revoked_by
+    from malspark.reporting.claim_coverage import claims_in_force
+    from malspark.reporting.judge_decision import judge_dropped
+
+    named = {
+        tid.strip().upper() for claim in claims_in_force(isr_reports) for tid in claim.technique_ids
+    }
+    dropped = judge_dropped(report)
+    for tid in named - dropped:
+        current = revoked_by(tid) or tid
+        if current not in dropped and _is_about(section, current):
+            return True
+    return False
+
+
+def _is_about(section: str, technique_id: str) -> bool:
+    """Whether a technique is of the section's subject, by its own id or by its tactic; a
+    retired id is read by the one that replaced it."""
+    from malspark.memory.attck_loader import revoked_by, technique_entry
+
+    technique_id = technique_id.strip().upper()
+    technique_id = revoked_by(technique_id) or technique_id
+    base = technique_id.partition(".")[0]
+    if base in _OWN_SECTION:
+        return base in _SECTION_TECHNIQUES.get(section, frozenset())
+    entry = technique_entry(technique_id)
+    return entry is not None and not _SECTION_TACTICS.get(section, frozenset()).isdisjoint(
+        entry.tactics
+    )
+
+
+def _fact_opens(key: str, value: Any, report: MalwareReport, benign: bool) -> bool:
+    """Whether one fact is a finding in the file or an act of the sample's own processes."""
+    if not value or key in _TECHNIQUE_FACTS or key in _POINTER_FACTS:
+        return False
+    if isinstance(value, dict | int | float):  # a count, or counts by group
+        return False
+    if key == "dropped_files":
+        return any(
+            isinstance(op, dict)
+            and op.get("operation") == "write"
+            and op.get(SAMPLE_TREE_KEY) is not False
+            for op in (report.dynamic.file_operations if report.dynamic else [])
+        )
+    if key in _NETWORK_FACTS and benign:
+        # An address a benign program holds is a string; a connection it made is an act.
+        return _sample_tree_made_a_flow(report)
+    if key == "ips" and report.network is not None:
+        return any(ip.sample_process_tree is not False for ip in report.network.ips)
+    return True

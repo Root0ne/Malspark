@@ -31,7 +31,9 @@ import json
 import re
 from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime
+from itertools import chain, islice
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 from malspark.analysis.detonation_reads import later_detonation_name, own_detonation_read
@@ -64,6 +66,7 @@ from malspark.reporting.models import (
     FlowReading,
     ImportRow,
     MakerSource,
+    NamedBeside,
     NetworkDomain,
     NetworkIOCs,
     NetworkIP,
@@ -91,8 +94,6 @@ from malspark.schemas.sandbox_report import (
     LINEAGE_LAUNCHER_UNSETTLED,
     LINEAGE_SAMPLE,
     MEMORY_DUMP,
-    PLACED_IN_TREE,
-    PLACED_OUTSIDE,
     PROCESS_TASK_KEY,
     PROCESS_UNLISTED_KEY,
     SAMPLE_TREE_KEY,
@@ -104,10 +105,11 @@ from malspark.schemas.sandbox_report import (
     TRAFFIC_PROCESS_KEY,
     dumped_from_memory,
     flow_row_read,
-    process_placement,
+    process_sides,
     reading_of_run,
     request_user_agent,
     section_id,
+    sides_by_lineage,
 )
 from malspark.tools.strings import URL_MAY_END_EARLIER
 
@@ -160,6 +162,30 @@ def traffic_maker(row: Any) -> bool | tuple[str, str] | None:
     if held.get(PROCESS_UNLISTED_KEY) is True:
         return ("unlisted", named)
     return None
+
+
+def processes_left_open(row: Any) -> list[str]:
+    """The processes a traffic record names without saying whose they are.
+
+    What :func:`traffic_maker` answers ``None`` for while the record names a process: read
+    for the words beside the open state, never for the state.
+    """
+    flows = row.get(TRAFFIC_FLOWS_KEY) if isinstance(row, dict) else None
+    named: list[str] = []
+    for facts in flows if isinstance(flows, list) else [row]:
+        if not isinstance(facts, dict) or traffic_maker(facts) is not None:
+            continue
+        extra = facts.get("extra")
+        held = facts if TRAFFIC_PROCESS_KEY in facts or not isinstance(extra, dict) else extra
+        held = flow_row_read(held)
+        if procid := pid_of(held.get(TRAFFIC_PROCESS_KEY)):
+            image = str(held.get(FLOW_PROCESS_KEY) or "").strip()
+            named.append(
+                _flow_process_named(held, image)
+                if image
+                else f"procid {procid}{_acted_on_words(held)}"
+            )
+    return named
 
 
 def records_made_by(rows: Iterable[Any]) -> NetworkURL:
@@ -283,6 +309,10 @@ def rows_by_maker(entry: LedgerEntry) -> RowsByMaker | None:
     return RowsByMaker(rows, tree, outside, unlisted)
 
 
+# What stands after the name of a process the sandbox records the sample's tree acting on.
+ACTED_ON_BY_THE_SAMPLE = ", which the sandbox records a process of the sample's tree acting on: "
+
+
 def _acted_on_words(row: Mapping[str, Any]) -> str:
     """The sandbox's record of the sample's processes acting on the one a row names, as the words
     after its name (``ACTED_ON_KEY``); ``""`` where the row states none."""
@@ -301,11 +331,7 @@ def _acted_on_words(row: Mapping[str, Any]) -> str:
     if not said:
         return ""
     more = " and further processes of the tree" if row.get(ACTED_ON_MORE_KEY) else ""
-    return (
-        ", which the sandbox records a process of the sample's tree acting on: "
-        + " and ".join(said)
-        + more
-    )
+    return ACTED_ON_BY_THE_SAMPLE + " and ".join(said) + more
 
 
 def _flow_process_named(row: Mapping[str, Any], image: str) -> str:
@@ -353,7 +379,7 @@ class _MakerTally:
     other record is the sample's.
     """
 
-    __slots__ = ("named", "more", "sample", "seen", "unplaced", "unstated", "views")
+    __slots__ = ("beside", "named", "more", "sample", "seen", "unplaced", "unstated", "views")
 
     def __init__(self) -> None:
         self.sample = False
@@ -366,6 +392,8 @@ class _MakerTally:
         self.views: list[str] = []
         # Processes of the addresses' flows left unnamed here (``_ADDRESS_MAKERS_NAMED``).
         self.more = False
+        # Processes named by records that leave the state open (:func:`processes_left_open`).
+        self.beside: dict[str, None] = {}
 
     def add(self, answer: bool | tuple[str, str] | None) -> None:
         if answer is True:
@@ -392,8 +420,13 @@ class _MakerTally:
         or not, count as naming no process.
         """
         self.sample |= other.sample
+        self.beside.update(dict.fromkeys(islice(other.beside, limit)))
+        self.more |= limit is not None and len(other.beside) > limit
         if in_part:
             self.unstated |= other.unstated or bool(other.named) or bool(other.unplaced)
+            held = [*other.named.values(), other.unplaced]
+            self.beside.update(dict.fromkeys(islice(chain.from_iterable(held), limit)))
+            self.more |= limit is not None and sum(map(len, held)) > limit
             return
         self.unstated |= other.unstated
         for kind, names in other.named.items():
@@ -436,6 +469,14 @@ class _MakerTally:
             return
         row.sample_process_tree = False
         row.made_by = TrafficMakers.model_validate({**self.named, "more": self.more})
+
+    def left_beside(self) -> NamedBeside | None:
+        """The processes the records name where :meth:`state` leaves the value open."""
+        if self.sample or not self.unstated:
+            return None
+        named = dict.fromkeys(name for names in self.named.values() for name in names)
+        held = list({**named, **dict.fromkeys(self.unplaced), **self.beside})
+        return NamedBeside(processes=held, more=self.more) if held else None
 
 
 def _maker_sources(
@@ -824,6 +865,27 @@ def _import_read_partial(entry: LedgerEntry, data: dict[str, Any]) -> str:
     return ""
 
 
+def whole_import_reads(ledger: list[LedgerEntry]) -> list[tuple[str, list[tuple[str, str]]]]:
+    """Each format reading that read the sample's import tables whole: its entry, and each
+    row's module and function."""
+    from malspark.analysis.evidence_roots import files_read
+
+    file_of = files_read(ledger)
+    return [
+        (
+            entry.id,
+            [
+                (str(row.get("dll") or ""), str(row.get("function") or ""))
+                for key in ("imports", "delay_imports")
+                for row in data.get(key) or []
+                if isinstance(row, dict)
+            ],
+        )
+        for entry, data in _payloads(ledger, "format_info")
+        if "imports" in data and file_of(entry) == "" and not _import_read_partial(entry, data)
+    ]
+
+
 def _opt(value: Any) -> str | None:
     text = str(value or "").strip()
     return text or None
@@ -1141,6 +1203,16 @@ def _names_resolved_at_runtime(ledger: list[LedgerEntry], static: StaticAnalysis
         for name, held in _resolver_readings(ledger)
         if held and _canonical(name) not in imported
     }
+
+
+def names_the_run_resolved(ledger: list[LedgerEntry]) -> frozenset[str]:
+    """The function names the run resolved from a stored value or gave a slot the code calls
+    through (``slot_names.slot_names``), compared canonically."""
+    from malspark.analysis.slot_names import slot_names
+
+    slots = (held[0].rpartition("!")[2] for held in slot_names(ledger).values() if held)
+    read = (name for name, held in _resolver_readings(ledger) if held)
+    return frozenset(_canonical(name) for name in (*read, *slots))
 
 
 def _names_read_not_held(ledger: list[LedgerEntry], static: StaticAnalysis) -> set[str]:
@@ -1524,6 +1596,7 @@ def dynamic_from_ledger(ledger: list[LedgerEntry]) -> DynamicBehavior | None:
     dynamic.indicator_records = indicator_records(ledger)
 
     for _entry, data in _payloads(ledger, "sandbox_registry"):
+        reader = _reads_all(data)
         for row in data.get("registry") or []:
             if not isinstance(row, dict):
                 continue
@@ -1531,15 +1604,16 @@ def dynamic_from_ledger(ledger: list[LedgerEntry]) -> DynamicBehavior | None:
             if not key:
                 continue
             seen = True
+            operation = _registry_operation(row.get("operation"))
             dynamic.registry_mods.append(
                 RegistryMod(
                     hive=_hive_of(key),  # type: ignore[arg-type]
                     key=key,
-                    operation=_registry_operation(row.get("operation")),  # type: ignore[arg-type]
+                    operation=operation,  # type: ignore[arg-type]
                     # The value a write named, where the sandbox's call did.
                     value_name=_opt(row.get("value_name")),
                     new_value=_opt(row.get("value")),
-                    pids=_pids_of(row.get("pids")),
+                    pids=_pids_of(row.get("pids")) or (reader if operation == "query" else []),
                 )
             )
 
@@ -1599,6 +1673,7 @@ def dynamic_from_ledger(ledger: list[LedgerEntry]) -> DynamicBehavior | None:
                 _not_held(dropped, held_rows, observed_mark(dropped_entry))
             )
     _state_row_marks(dynamic.file_operations)
+    dynamic.listed_writes = _listed_writes(ledger)
 
     # A sandbox that cannot fill a section says so in the report's own
     # ``unavailable`` list, and that disclaimer is the difference between "the
@@ -1619,6 +1694,35 @@ def dynamic_from_ledger(ledger: list[LedgerEntry]) -> DynamicBehavior | None:
     # An analyst's table of processes is not the process tree: the tree is
     # what the sandbox recorded, and the analyst's list stays in Appendix A.
     return dynamic if seen else None
+
+
+def _listed_writes(ledger: list[LedgerEntry]) -> list[str]:
+    """The paths a sandbox's lists of written files hold in the answers the ledger holds, once each.
+
+    Read from the items of the files section and from a section answered as
+    the report holds it, by the names a report gives such a list
+    (``sandbox_sections.WRITE_LISTS``).
+    """
+    from malspark.analysis.sandbox_sections import WRITE_LISTS
+
+    rows: list[Any] = []
+
+    def _under(value: Any, depth: int = 0) -> None:
+        for name, held in value.items() if isinstance(value, Mapping) else ():
+            if name in WRITE_LISTS and isinstance(held, list):
+                rows.extend(held)
+            elif depth < 2:
+                _under(held, depth + 1)
+
+    for _entry, data in _payloads(ledger, "sandbox_items", detonations=True):
+        for item in data.get("items") or []:
+            if isinstance(item, Mapping) and item.get("kind") in WRITE_LISTS:
+                fields = item.get("fields")
+                rows.append(fields.get("value") if isinstance(fields, Mapping) else None)
+    for _entry, data in _payloads(ledger, "sandbox_report_section", detonations=True):
+        name = str(data.get("section") or "")
+        _under({name: data.get("rows"), "value": data.get("value")})
+    return list(dict.fromkeys(row for row in rows if isinstance(row, str) and row.strip()))
 
 
 # The registry hives a key path can name, and the label the typed model uses.
@@ -1657,10 +1761,23 @@ def _registry_operation(value: Any) -> str:
     return operation if operation in _REGISTRY_OPERATIONS else "query"
 
 
+def _reads_all(data: dict[str, Any]) -> list[str]:
+    """The process a registry answer says is behind every row that only reads; ``[]``: none.
+
+    Such an answer names it beside its rows and on none of them
+    (``sandbox_tools.sandbox_registry_ops``).
+    """
+    read_by = data.get("read_by")
+    if not isinstance(read_by, dict) or list(read_by.values()) != [data.get("rows_read_only")]:
+        return []
+    return _pids_of(list(read_by))
+
+
 def _stated_in_tree(row: Mapping[str, Any]) -> bool | None:
     """Whether a process row states its process is in the sample's tree; ``None``: not said.
 
-    A row stored before it stated so says it by its launch lineage. Its
+    A row stored before it stated so says it by its launch lineage
+    (:func:`_sides_of_rows` reads the rows of its answer beside it). Its
     ``marked`` with no such lineage was the sandbox's own flag, which is no
     lineage: not read.
     """
@@ -1670,20 +1787,31 @@ def _stated_in_tree(row: Mapping[str, Any]) -> bool | None:
     return {LINEAGE_SAMPLE: True, LINEAGE_LAUNCHER: False}.get(str(row.get(LINEAGE_KEY) or ""))
 
 
+def _sides_of_rows(rows: list[dict[str, Any]]) -> list[bool | None]:
+    """What each process row of one answer states of its side (:func:`_stated_in_tree`).
+
+    In an answer stored before its rows stated one, a launched run's rows are
+    read by their launch lineage together (``sandbox_report.sides_by_lineage``).
+    """
+    if any(isinstance(row.get(SAMPLE_TREE_KEY), bool) for row in rows):
+        return [_stated_in_tree(row) for row in rows]
+    return sides_by_lineage(rows, [str(row.get(LINEAGE_KEY) or "") for row in rows])
+
+
 def _process_nodes(data: dict[str, Any]) -> list[ProcessNode]:
     """The processes one process view's answer lists, as the report's nodes."""
+    rows = [row for row in data.get("processes") or [] if isinstance(row, dict)]
     return [
         ProcessNode(
             pid=_int(row.get("pid")),
             ppid=_int(row.get("ppid")),
             name=str(row.get("name") or ""),
             command_line=str(row.get("command_line") or ""),
-            sample_process_tree=_stated_in_tree(row),
+            sample_process_tree=side,
             task=str(row.get("task") or ""),
             staged_by_sandbox=row.get(STAGED_KEY) is True,
         )
-        for row in data.get("processes") or []
-        if isinstance(row, dict)
+        for row, side in zip(rows, _sides_of_rows(rows), strict=True)
     ]
 
 
@@ -2008,13 +2136,23 @@ def network_from_ledger(
             else:
                 tally.add(answer)
 
+    def _left_open(kind: str, key: str, row: Any, whole: bool) -> None:
+        # What a record names and leaves open, for the words beside an open state.
+        if key and (whole or viewing[0] not in whole_read) and (named := processes_left_open(row)):
+            tallies.setdefault((kind, key), _MakerTally()).beside.update(dict.fromkeys(named))
+
     # The names a DNS or HTTP view named, and the names only the capture's TLS
     # list recorded: a TLS name says nothing about which process made the
     # connection, so a name the capture alone holds is stated as such.
     resolved: set[str] = set()
     tls_names: set[str] = set()
 
-    from malspark.schemas.sandbox_document import ADDRESS_TYPES, DnsAnswers, dns_row_name
+    from malspark.schemas.sandbox_document import (
+        ADDRESS_TYPES,
+        ENTRY_READER_KEY,
+        DnsAnswers,
+        dns_row_name,
+    )
 
     # The addresses each name already holds, so a value is added once, and
     # each address as an answer first recorded it, which a name's sentence
@@ -2037,7 +2175,13 @@ def network_from_ledger(
     later_read = any(view.mark.detonation != FIRST_DETONATION for view in read)
     viewing = ["", ""]
     for index, (data, whole, mark, view_entry) in enumerate(read):
-        read_by = reading if view_entry is None or not later_detonation(view_entry) else None
+        # A further detonation's own reader, which the platform's read of it
+        # states; none in a run stored without it.
+        read_by = (
+            reading_of_run(data.get(ENTRY_READER_KEY))
+            if view_entry is not None and later_detonation(view_entry)
+            else reading
+        )
         marking[0] = mark
         viewing[0] = mark.detonation
         viewing[1] = (
@@ -2067,6 +2211,7 @@ def network_from_ledger(
                 # its maker, and a record naming none says nothing of the name.
                 if key == "dns" and name and _states_a_process(row):
                     _made("domain", value_key("domain", name), traffic_maker(row), whole, "lookups")
+                    _left_open("domain", value_key("domain", name), row, whole)
                 # The addresses the answer gave for it, as the record states them.
                 known_name = domains.get(value_key("domain", name)) if name else None
                 if known_name is None:
@@ -2122,6 +2267,7 @@ def network_from_ledger(
                 if isinstance(row, dict) and address:
                     row = flow_row_read(row)
                     _made("ip", address, traffic_maker(row), whole)
+                    _left_open("ip", address, row, whole)
                     flow_tally.add(index, address, row)
                     stated = row.get(SAMPLE_TREE_KEY)
                     # A page of a view cannot say that no flow to an address
@@ -2159,6 +2305,8 @@ def network_from_ledger(
                     _made("domain", value_key("domain", host), made, whole, "requests")
                 if url:
                     _made("url", _fold_url_host(url), made, whole)
+            _left_open("domain", value_key("domain", host) if host else "", row, whole)
+            _left_open("url", _fold_url_host(url) if url else "", row, whole)
             if _flows_left_out(row):
                 # The request names part of its flow id's processes.
                 for part in (("domain", value_key("domain", host)), ("url", _fold_url_host(url))):
@@ -2216,7 +2364,10 @@ def network_from_ledger(
     ):
         source = str(getattr(artifact, "source", "") or "").strip()
         by = f"an artifact of the {source} analyst" if source else "an analyst artifact"
+        asked_for = _kind_of(artifact) in _KEEPING_KINDS
         for kind, value in kept_network_values(artifact):
+            if not asked_for and not (sightings or {}).get(value_key(kind, value)):
+                continue
             _add(kind, value, "analyst")
             kept_key = (kind, value.strip().lower().rstrip("."))
             if by not in kept.setdefault(kept_key, []):
@@ -2273,6 +2424,8 @@ def network_from_ledger(
                     tally.take(flows, _ADDRESS_MAKERS_NAMED, in_part=domain.resolved_ips_partial)
                     counted.append((spelled.get(address_key(address), address), flows))
             tally.state(domain)
+            if (left := tally.left_beside()) is not None:
+                network.named_beside[domain.fqdn] = left
             if domain.made_by is not None:
                 domain.made_by.sources = _maker_sources(
                     [source_tallies.get((kind, key)) for kind in ("requests", "lookups")],
@@ -2280,7 +2433,10 @@ def network_from_ledger(
                 )
     for request in network.urls:
         if request.source == "sandbox":
-            tallies.get(("url", _fold_url_host(request.url)), _MakerTally()).state(request)
+            url_tally = tallies.get(("url", _fold_url_host(request.url)), _MakerTally())
+            url_tally.state(request)
+            if (left := url_tally.left_beside()) is not None:
+                network.named_beside[request.url] = left
     for ip in network.ips:
         answers = makers.get(("ip", ip.address), [])
         if (
@@ -2435,8 +2591,35 @@ def _strings_in(value: Any) -> Iterator[str]:
         yield str(value)
 
 
+def answers_kept_apart(
+    ledger: Iterable[LedgerEntry], corpus: Any
+) -> tuple[dict[str, str], list[tuple[str, str]]]:
+    """The answers the byte budget left out of the ledger, as the run's own copy holds them.
+
+    Two values: the text of each successful entry that no longer holds its answer
+    (``schemas.evidence.holds_its_answer``), by its id, read from ``corpus``; and the
+    ``(entry id, tool)`` of each one the copy holds nothing of, which no search can read.
+    """
+    from malspark.agents.run_evidence_corpus import read_of_entry
+    from malspark.schemas.evidence import holds_its_answer
+
+    held: dict[str, str] = {}
+    unread: list[tuple[str, str]] = []
+    for entry in ledger:
+        if not entry.ok or not entry.truncated or holds_its_answer(entry):
+            continue
+        text = read_of_entry(corpus, entry.id) if corpus is not None else ""
+        if text:
+            held[entry.id] = text
+        else:
+            unread.append((entry.id, entry.tool))
+    return held, unread
+
+
 def tool_sightings(
-    ledger: list[LedgerEntry], values: Iterable[tuple[str, str]]
+    ledger: list[LedgerEntry],
+    values: Iterable[tuple[str, str]],
+    kept_apart: Mapping[str, str] | None = None,
 ) -> tuple[dict[str, list[tuple[str, str]]], dict[str, list[tuple[str, str]]]]:
     """For each ``(kind, value)``, keyed by :func:`value_key`: the entries whose answer holds it.
 
@@ -2446,7 +2629,8 @@ def tool_sightings(
     set apart where the search found the value in none.
 
     Every successful entry is read — its structured answer's strings and its
-    text — and a value is found only as a value of its own
+    text, and the text ``kept_apart`` holds of it (:func:`answers_kept_apart`)
+    — and a value is found only as a value of its own
     (``whole_value_in``), so a longer token that happens to contain it does
     not count. An entry whose call arguments hold the value is not a sighting
     of it: a lookup's answer repeats the question it was asked. A value no
@@ -2459,7 +2643,13 @@ def tool_sightings(
         (
             entry.id,
             entry.tool,
-            " ".join([*_strings_in(entry.structured), read_text(entry)]).lower(),
+            " ".join(
+                [
+                    *_strings_in(entry.structured),
+                    read_text(entry),
+                    (kept_apart or {}).get(entry.id, ""),
+                ]
+            ).lower(),
             " ".join(_strings_in(entry.args)).lower(),
         )
         for entry in ledger or []
@@ -2559,8 +2749,11 @@ def sighting_keys(kind: str, value: Any) -> list[str]:
 # structured list of what it holds to be infrastructure. Nothing else lists —
 # a table of contacted hosts is a transcription of what the sandbox saw, and one
 # live run's analysts wrote exactly such observations down while calling them
-# noise. Tolerance is on the values, never on the kinds. A listing is stated
-# beside the row and never publishes it (``_state_who_kept``).
+# noise. These kinds are the ones asked for. Any other is read by its words
+# (:func:`_keeps_values`), which do not say whose a value is, so of its table a
+# value is taken only where an answer of the run holds it
+# (:func:`network_from_ledger`). A listing is stated beside the row and never
+# publishes it (``_state_who_kept``).
 _KEEPING_KINDS = frozenset(
     {
         "endpoints",
@@ -2573,6 +2766,46 @@ _KEEPING_KINDS = frozenset(
         "network_iocs",
         "c2_endpoints",
     }
+)
+# The words of any other kind that say its table lists indicators, those of a
+# note a file carries, and those that say it copies traffic the run observed or
+# that its values are no indicators, which win over every other word: such a
+# table is never read as a listing.
+_INDICATOR_WORDS = frozenset(
+    {
+        "ioc",
+        "iocs",
+        "indicator",
+        "indicators",
+        "c2",
+        "endpoint",
+        "endpoints",
+        "contact",
+        "contacts",
+        "address",
+        "addresses",
+        "url",
+        "urls",
+        "domain",
+        "domains",
+    }
+)
+_NOTE_WORDS = frozenset({"note", "notes"})
+_TRANSCRIPT_WORDS = frozenset(
+    """
+    observed seen traffic flow flows contacted connected requested queried resolved captured dns
+    sandbox pcap
+    """.split()
+)
+# The words that say a table's values are not indicators, not known to be, or somebody else's.
+_DENYING_WORDS = frozenset(
+    """
+    not no non never without benign legitimate legit clean good safe trusted harmless false negative
+    expected other decoy decoys ruled excluded exclude exclusions ignored ignore filtered rejected
+    discarded dismissed removed skipped unrelated irrelevant unconfirmed unverified allowlist
+    allowlisted whitelist whitelisted allowed noise related similar previous reference references
+    sinkhole sinkholes sinkholed
+    """.split()
 )
 # The kinds where an untyped cell is read as an address, a name or a URL: a
 # list of endpoints is nothing but those. An IOC list holds file names, hashes
@@ -2621,7 +2854,7 @@ _OTHER_TYPES = frozenset(
 )
 # A name whose last label is a file's extension is a file, not a host,
 # including the extensions that are also top-level domains.
-_FILE_LABELS = frozenset(
+FILE_LABELS = frozenset(
     {
         "exe",
         "dll",
@@ -2712,6 +2945,25 @@ def _kind_of(artifact: Any) -> str:
 def artifact_kind(kind: Any) -> str:
     """An artifact's kind as one spelling: lower case, spaces and hyphens as underscores."""
     return re.sub(r"[\s-]+", "_", str(kind or "").strip().lower())
+
+
+def _kind_words(kind: str) -> frozenset[str]:
+    return frozenset(artifact_kind(kind).split("_"))
+
+
+def _keeps_values(kind: str) -> bool:
+    """Whether a table of ``kind`` lists network values as indicators.
+
+    A kind that is asked for (:data:`_KEEPING_KINDS`), or one whose words say
+    it lists indicators or what a note says, unless they say that it copies
+    observed traffic or that its values are none.
+    """
+    if kind in _KEEPING_KINDS:
+        return True
+    words = _kind_words(kind)
+    return bool(words & (_INDICATOR_WORDS | _NOTE_WORDS)) and not words & (
+        _TRANSCRIPT_WORDS | _DENYING_WORDS
+    )
 
 
 # The artifact kinds whose typed rows list IOCs of any kind, and the non-network
@@ -2857,7 +3109,7 @@ def listing_kind(kind: Any) -> str:
     kind = artifact_kind(kind)
     if kind == "persistence":
         return "persistence"
-    return "values" if kind in _KEEPING_KINDS or kind in _IOC_LIST_KINDS else ""
+    return "values" if _keeps_values(kind) or kind in _IOC_LIST_KINDS else ""
 
 
 def analyst_listed_values(isrs: dict[str, AgentISR] | None) -> list[tuple[str, str]]:
@@ -2930,8 +3182,12 @@ def _heading_columns(artifact: Any) -> tuple[int, int] | None:
 def kept_network_values(artifact: Any) -> list[tuple[str, str]]:
     """The addresses, names and URLs an analyst's artifact keeps, each as ``(kind, value)``.
 
-    Only an artifact of a keeping kind (``endpoints``, ``network``, ``iocs``,
-    ``c2`` and their plain spellings) keeps anything. A row has at most one
+    Only an artifact of a keeping kind keeps anything: ``endpoints``,
+    ``network``, ``iocs``, ``c2`` and their plain spellings, and a kind whose
+    words say the same (:func:`_keeps_values`), read only where a row types
+    its value. A table of notes labels its rows in words of its own, which type
+    nothing: a cell of one that is a whole URL is read, and a typed row only
+    where the kind says besides that it lists indicators. A row has at most one
     type cell: the column a heading names ``type``, or else the first cell that
     names a type ("C2 domain", "IP Address", "ip:port" included). A type
     applies to one value cell only — the heading's value column, or the cell
@@ -2943,9 +3199,38 @@ def kept_network_values(artifact: Any) -> list[tuple[str, str]]:
     name only when it could be a host and does not end in a file's extension.
     """
     kind = _kind_of(artifact)
-    if kind not in _KEEPING_KINDS:
+    if not _keeps_values(kind):
         return []
-    bare = kind in _BARE_VALUE_KINDS
+    words = _kind_words(kind)
+    return _network_values_in(
+        artifact,
+        kind in _BARE_VALUE_KINDS,
+        typed=kind in _KEEPING_KINDS or bool(words & _INDICATOR_WORDS),
+        whole_urls=kind not in _KEEPING_KINDS and bool(words & _NOTE_WORDS),
+    )
+
+
+def typed_rows_not_kept(kind: Any, rows: list[list[str]], columns: list[str]) -> int:
+    """How many rows of an analyst's table type a network value the words of its kind keep unread.
+
+    ``0`` for a table whose kind lists indicators: its typed rows are read
+    (:func:`kept_network_values`).
+    """
+    tables = [SimpleNamespace(kind=kind, rows=[row], columns=columns) for row in rows]
+    return sum(
+        bool(_network_values_in(table, False)) and not kept_network_values(table)
+        for table in tables
+    )
+
+
+def _network_values_in(
+    artifact: Any, bare: bool, *, typed: bool = True, whole_urls: bool = False
+) -> list[tuple[str, str]]:
+    """The network values a table's rows hold, by :func:`kept_network_values`'s rules.
+
+    ``typed`` reads the value a row types, ``bare`` the untyped cells too, and
+    ``whole_urls`` those of them that are a URL with its scheme.
+    """
     rows = _rows_of(artifact)
     single = getattr(artifact, "value", None)
     if not rows and single and bare:
@@ -2975,16 +3260,20 @@ def kept_network_values(artifact: Any) -> list[tuple[str, str]]:
                 value_at = type_at - 1 if type_at > 0 else None
         if word in _OTHER_TYPES:
             continue
-        hint = _TYPE_ALIASES.get(word) if word else None
+        hint = _TYPE_ALIASES.get(word) if word and typed else None
         if hint is not None and value_at is not None:
-            typed = _of_kind(cell_network_values(row[value_at], hint), hint)
-            if not typed and headed is None and type_at and value_at == type_at + 1:
+            found = _of_kind(cell_network_values(row[value_at], hint), hint)
+            if not found and headed is None and type_at and value_at == type_at + 1:
                 # Value first, a note after the type ("relay.top", "domain",
                 # "C2"): the cell after the type is no value of it, so the
                 # value is the one before.
                 value_at = type_at - 1
-                typed = _of_kind(cell_network_values(row[value_at], hint), hint)
-            _keep(typed)
+                found = _of_kind(cell_network_values(row[value_at], hint), hint)
+            _keep(found)
+        if whole_urls and hint is None:
+            for cell in row:
+                if "://" in cell:
+                    _keep(cell_network_values(cell, None))
         if not bare:
             continue
         for index, cell in enumerate(row):
@@ -3033,7 +3322,7 @@ def cell_network_values(cell: str, hint: str | None) -> list[tuple[str, str]]:
     # be one and does not end in a file's extension.
     if "." not in name or not host_is_public(name):
         return []
-    if name.rsplit(".", 1)[-1] in _FILE_LABELS:
+    if name.rsplit(".", 1)[-1] in FILE_LABELS:
         return []
     return [("domain", name)]
 
@@ -3641,31 +3930,23 @@ def with_process_sides(document: Any) -> Any:
 def _sides_stated(stored: Any, read: Any, file_name: str, sha256: str) -> Any:
     """One detonation's stored process tree, each process stating the side the rule gives it.
 
-    ``read`` is ``stored`` with the platform's launch marks read. The rule is
-    ``sandbox_report.process_placement``, over each task's processes on their
-    own, since a pid is the task's. ``stored`` itself where one of its
+    ``read`` is ``stored`` with the platform's launch marks read, and is the
+    answer where those state a side: a process they leave unsaid stays so. The
+    rule is ``sandbox_report.process_sides``, over each task's processes on
+    their own, since a pid is the task's. ``stored`` itself where one of its
     processes states a side already, or where the rule settles none.
     """
     if not isinstance(stored, list) or not isinstance(read, list):
         return stored
-    pending: list[Any] = list(stored)
-    while pending:
-        node = pending.pop()
-        if isinstance(node, Mapping):
-            if node.get(SAMPLE_TREE_KEY) is not None:
-                return stored
-            pending.extend(node.get("children") or [])
-    tasks: dict[str, list[Any]] = {}
-    for root in read:
-        if isinstance(root, Mapping):
-            tasks.setdefault(str(root.get("task") or ""), []).append(root)
-    said = {PLACED_IN_TREE: True, PLACED_OUTSIDE: False}
-    sides = {
-        id(node): said[where]
-        for roots in tasks.values()
-        for node, where in process_placement(roots, file_name, sha256)
-        if where in said
-    }
+    for tree in (stored, read):
+        pending: list[Any] = list(tree)
+        while pending:
+            node = pending.pop()
+            if isinstance(node, Mapping):
+                if node.get(SAMPLE_TREE_KEY) is not None:
+                    return tree
+                pending.extend(node.get("children") or [])
+    sides = process_sides([root for root in read if isinstance(root, Mapping)], file_name, sha256)
     if not sides:
         return stored
     out: list[Any] = []
@@ -3804,6 +4085,8 @@ def network_from_sandbox_report(
 SAMPLE_TREE_FLOW = "the sandbox attributes a flow to it to the sample's process tree"
 NO_FLOW_ROW_HOLDS = "no flow row of the sandbox's network view holds it"
 NO_FLOW_ROW = f"{NO_FLOW_ROW_HOLDS}, so the record does not say which process made this traffic"
+# Said once on a line that says it of any address.
+NO_FLOW_NOTE = "a missing flow row does not mean there was no contact"
 # What follows those words for an address only another task's flows reached,
 # where the capture is one task's.
 OTHER_TASK_FLOW = "; that flow is of another task than the capture"

@@ -63,6 +63,7 @@ class Cancellation:
         self._running: list[str] = []
         self._interrupted: list[str] = []
         self._last_finished = ""
+        self._begun: set[str] = set()
         self._in_flight: dict[int, Callable[[], None]] = {}
         self._next = 0
 
@@ -104,6 +105,7 @@ class Cancellation:
     def node_started(self, name: str) -> None:
         with self._lock:
             self._running.append(str(name))
+            self._begun.add(str(name))
 
     def node_finished(self, name: str) -> None:
         with self._lock:
@@ -118,6 +120,11 @@ class Cancellation:
                 self._running.remove(str(name))
             if str(name) not in self._interrupted:
                 self._interrupted.append(str(name))
+
+    def began(self, name: str) -> bool:
+        """Whether the graph's node ``name`` was started at all, ended or not."""
+        with self._lock:
+            return str(name) in self._begun
 
     def where_stopped(self) -> str:
         """Where the pipeline stopped, from what happened: a check's own record first.

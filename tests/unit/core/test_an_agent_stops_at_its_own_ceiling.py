@@ -371,3 +371,22 @@ class TestTheLog:
             with pytest.raises(AgentCeilingStop):
                 model.invoke(_ASK)
         assert not [r for r in caplog.records if r.name == "langchain_core.callbacks.manager"]
+
+
+@pytest.mark.parametrize(
+    ("ceilings", "spent", "stopped"),
+    [
+        ({"usd": 0.5}, (0.5, 0), True),
+        ({"usd": 0.5}, (0.4, 9_000), False),
+        ({"unpriced_tokens": 1_000}, (3.0, 1_000), True),
+        ({"unpriced_tokens": 1_000}, (3.0, 999), False),
+    ],
+)
+def test_a_meter_that_continues_a_job_counts_what_the_agent_spent_in_it(
+    ceilings: dict[str, Any], spent: tuple[float, int], stopped: bool
+) -> None:
+    meter = SpendMeter(None, _PRICES)
+    meter.set_agent_ceiling("reporter", **ceilings)
+    meter.start_from(3.0, (), {"reporter": spent})
+    assert bool(meter.agent_refusal("reporter")[0]) is stopped
+    assert meter.agent_refusal("static") == ("", False)

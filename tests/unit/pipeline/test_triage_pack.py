@@ -541,7 +541,8 @@ class TestTheFactsAConditionReads:
 
     def test_a_run_without_the_pack_reads_as_nothing_established(self) -> None:
         ctx = stage_context(_state())
-        assert ctx.triage == TriageFacts()
+        # Whether the file is signed included: nothing checked it.
+        assert ctx.triage == TriageFacts(has_signature=None)
         assert evaluate("triage.reputation_malicious == None", ctx) is True
 
     def test_the_facts_are_read_off_the_tools_answers(self, tmp_path: Path) -> None:

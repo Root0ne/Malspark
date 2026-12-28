@@ -24,6 +24,7 @@ from malspark.reporting.builder import build_consolidated_iocs
 from malspark.reporting.misp import build_misp_attributes
 from malspark.reporting.models import (
     FileHashes,
+    FlowReading,
     JudgeIndicator,
     MalwareReport,
     NetworkIOCs,
@@ -31,6 +32,7 @@ from malspark.reporting.models import (
     SampleIdentity,
 )
 from malspark.reporting.renderers import stix_renderer
+from malspark.reporting.renderers.markdown import MarkdownRenderer
 from malspark.reporting.renderers.stix_renderer import (
     FLOW_NOT_PLACED,
     address_flow_reason,
@@ -102,6 +104,37 @@ def test_the_cell_of_a_tree_less_address_states_its_answer_s_reason(facts: Any) 
     assert row.context == reason
     assert row.description == reason
     assert row.published.startswith(f"no: {reason}")
+
+
+def test_that_no_flow_row_holds_an_address_is_said_once_on_its_row() -> None:
+    ip = _tree_less(flow_reading=FlowReading(views_read=1), asn="64500", geo="US")
+    report = _report(ip)
+    row = _row(report)
+    reason = address_flow_reason(ip)
+    assert reason.endswith("found no flow row to it")
+    assert row.context == row.description == "AS 64500; US"
+    assert row.published.startswith(f"no: {reason}")
+    report.consolidated_iocs = build_consolidated_iocs(report)
+    printed = MarkdownRenderer(layout="full").render(report).splitlines()
+    (line,) = [line for line in printed if line.startswith("| IPv4 |")]
+    assert line.count("no flow row to it") == 1
+
+
+def test_where_the_answer_publishes_the_address_its_cell_says_it() -> None:
+    ip = _tree_less(flow_reading=FlowReading(views_read=1))
+    row = _row(_report(ip, kept=True))
+    assert publishes(row.published)
+    assert row.context == address_flow_reason(ip)
+
+
+def test_where_the_answer_gives_another_reason_the_cell_says_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ip = _tree_less(flow_reading=FlowReading(views_read=1))
+    monkeypatch.setattr(
+        stix_renderer, "publish_answer", lambda *_args, **_more: "no: for another reason"
+    )
+    assert _row(_report(ip)).context == address_flow_reason(ip)
 
 
 def test_the_cell_beside_an_answer_naming_an_unlisted_process_names_it() -> None:

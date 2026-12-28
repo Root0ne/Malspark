@@ -1408,6 +1408,38 @@ def test_haiku8_s_true_limitation_repeated_on_its_body_passage_stands() -> None:
     assert not [v for v in found if v.path.startswith("sentences")]
 
 
+def test_an_item_a_quote_shares_one_word_with_is_recorded() -> None:
+    from malspark.reporting.section_agreement import keep_record_reason
+
+    sentence = "Whether the gates pass, and the C2 host reply format, were not established."
+    gates = "Whether the gates pass on a live host is not established."
+    assert keep_record_reason(sentence, gates).startswith("sharing one word alone with")
+    both = "Whether the gates pass is not established, nor is the host reply format."
+    assert keep_record_reason(sentence, both) == ""
+
+
+def test_generic_words_are_read_off_a_short_section_5() -> None:
+    from malspark.reporting.section_agreement import SECTION_5, Passage, generic_words
+
+    def section(*texts: str, written: bool = True) -> dict[str, Passage]:
+        write = (lambda _text: None) if written else None
+        return {
+            f"p{n}": Passage(id=f"p{n}", label="5.", text=text, kind=SECTION_5, write=write)
+            for n, text in enumerate(texts)
+        }
+
+    texts = (
+        "The gate routine at 0x401000 compares a counter.",
+        "The packer routine at 0x401000 decodes a buffer.",
+        "The beacon routine at 0x401000 opens a socket.",
+    )
+    # Standing in all three passages; an address never is generic, nor is a word of one.
+    assert generic_words(section(*texts)) == frozenset({"routine"})
+    # Two passages are too few to call a word common, and a table row is no passage.
+    assert generic_words(section(*texts[:2])) == frozenset()
+    assert generic_words(section(*texts, written=False)) == frozenset()
+
+
 def test_a_subject_of_generic_words_alone_stands_as_it_is() -> None:
     from malspark.reporting.section_agreement import kept_subject
 

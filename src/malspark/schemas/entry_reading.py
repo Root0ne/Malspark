@@ -138,12 +138,10 @@ its own today, and the states it answers for:
 * ``reporting/redone_calls._cut``: E2, E3, E4, E5a, E5b, and any entry whose
   output is empty (an E1 that answered nothing included).
 * ``reporting/ledger_entities`` ``index_whole``, ``agents/function_map``
-  ``index_cut``, ``pipeline/function_claims`` ``INDEX_CUT`` and
-  ``pipeline/run_state`` ``dropped``: ``truncated``, which is E2, E3, E4,
+  ``index_cut`` and ``pipeline/run_state`` ``dropped``: ``truncated``, which is E2, E3, E4,
   E5a and E5b.
 * E10, by each kind's own reader of its coverage fields:
-  ``tools/artefact_index.head_text`` and ``pipeline/function_claims``
-  ``function_facts`` (the function index), ``analysis/behaviour_code``
+  ``tools/artefact_index.head_text`` (the function index), ``analysis/behaviour_code``
   ``unread_words`` and the behaviour lines of ``reporting/ledger_report`` and
   ``pipeline/triage_pack`` (the behaviour links), and the pack's directed-text
   and unpacked-program lines.

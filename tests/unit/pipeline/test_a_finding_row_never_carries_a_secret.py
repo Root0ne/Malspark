@@ -301,7 +301,6 @@ class TestTheRecordOfTheOwnQuestion:
 # ``validation.py`` alone, and seven of the sites are in four other modules.
 WALKED: tuple[str, ...] = (
     "pipeline/validation.py",
-    "pipeline/function_claims.py",
     "pipeline/exit_branches.py",
     "pipeline/nodes.py",
     "agents/callees_question.py",
@@ -310,7 +309,9 @@ WALKED: tuple[str, ...] = (
     "agents/judge_postprocess.py",
     "reporting/question_round.py",
     "reporting/section_agreement.py",
+    "reporting/unread_denials.py",
     "reporting/composer_pro.py",
+    "extractors/act_rows.py",
 )
 
 # The values this codebase owns, per place. A bare spelling vouched for a name
@@ -332,6 +333,8 @@ CODE_OWNED: dict[tuple[str, str], frozenset[str]] = {
     # module constant; the answered row's count of those left is a count.
     ("agents/callees_question.py", "unread_callees_violation"): frozenset({"listed", "bound"}),
     ("agents/callees_question.py", "callees_asked_record"): frozenset({"left_unread"}),
+    # How many more denials stand beside the one quoted.
+    ("reporting/unread_denials.py", "denial_without_reading_violations"): frozenset({"more"}),
     # A bullet's place in the summary, counted from one.
     ("reporting/composer_pro.py", "summary_shape_violations"): frozenset({"number"}),
     # The ATT&CK catalogue's own answers about a technique, and the router's
@@ -357,10 +360,11 @@ CODE_OWNED: dict[tuple[str, str], frozenset[str]] = {
     # read from the code as whole numbers, around the code's place, its
     # expression and each row's id, each wrapped in the helper where written.
     ("pipeline/validation.py", "command_value_violations"): frozenset({"said"}),
-    # The claim's number is a count; the function and source phrases are built
-    # in the function from values each wrapped in the helper where written.
-    ("pipeline/function_claims.py", "_question"): frozenset({"number", "head", "sources"}),
     ("pipeline/validation.py", "unpublished_value_violations"): frozenset({"said"}),
+    # What an id stands in, a title or a question wrapped in the helper where
+    # written, and how that part is written again, in this module's own words.
+    ("pipeline/validation.py", "unissued_outside_claims"): frozenset({"what", "again"}),
+    ("pipeline/validation.py", "unissued_outside_claims._ask"): frozenset({"what", "again"}),
     # A join of this module's own vocabulary of unsupported claims.
     ("pipeline/validation.py", "unsupported_benign_violations"): frozenset({"listed"}),
     ("pipeline/validation.py", "unsupported_malware_violations"): frozenset({"listed"}),
