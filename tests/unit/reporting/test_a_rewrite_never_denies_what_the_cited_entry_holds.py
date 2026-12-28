@@ -459,6 +459,34 @@ def test_no_sentence_is_rewritten_on_an_open_question_alone(closing: bool) -> No
             "tool_failed [ev_0001].",
             "Whether the second start ended was not established [ev_0001].",
         ),
+        (
+            "The relay loads its driver [ev_0001].",
+            "Whether the relay loads it is an open question (filed as tool_failed) [ev_0001].",
+            "Whether the relay loads it was not established [ev_0001].",
+        ),
+        (
+            "The relay is signed [ev_0001].",
+            "It is an open question whether the relay is signed [ev_0001].",
+            "It was not established whether the relay is signed [ev_0001].",
+        ),
+        (
+            "The cipher and the key were read [ev_0001].",
+            "The cipher is an open question, filed as tool_failed, and the key was not read "
+            "[ev_0001].",
+            "The cipher was not established, and the key was not read [ev_0001].",
+        ),
+        # Where the sentence would not stay whole the label is left, and refused.
+        *(
+            ("The relay loads its driver [ev_0001].", rewrite, "")
+            for rewrite in (
+                "There is an open question, filed as tool_failed, about the driver [ev_0001].",
+                "How it loads is an open question that the read code does not answer [ev_0001].",
+                "Whether the driver loads was and remains an open question [ev_0001].",
+                "Whether it loads is an open question filed with the status tool_failed [ev_0001].",
+                "The load of the driver is an open question for a dynamic run [ev_0001].",
+                "Which loads first are open questions, both filed as tool_failed [ev_0001].",
+            )
+        ),
         # A rewrite in no word of the run's own stands as the model wrote it.
         (
             "The file is an unmodified relay build [ev_0001].",

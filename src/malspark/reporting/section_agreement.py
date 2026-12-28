@@ -4870,19 +4870,23 @@ def _an_open_question(source: Passage) -> bool:
 
 # The platform's own label of an open question, as a rewrite copies it off the fact: what the
 # question is about "is an open question, filed as tool_failed", or was "not established; the
-# question is filed as tool_failed".
+# question is filed as tool_failed". Read only where the sentence stays whole without it: a
+# mark, a citation, "and" or "whether" follows, and neither "there" nor "was and" stands before.
 _FILED = (
     r"filed\s+(?:as|after|on)\s+(?:an?\s+)?"
     r"(?:tool_failed|no[_ ]capable[_ ]tool|failed\s+(?:tool\s+)?call)"
 )
+_LABEL_ENDS = r"(?=\s*(?:$|[.;:,)\[]|(?:and|whether)\b))"
 _OPEN_LABEL = re.compile(
+    r"(?<!\bthere )(?<!\bis and )(?<!\bare and )(?<!\bwas and )(?<!\bwere and )"
     r"\b(?:(?P<one>is|was|remains)|are|were|remain)\s+(?:an\s+)?open\s+questions?\b"
     r"(?:\s+that\s+no\s+(?:capable\s+)?tool\s+answered)?"
-    rf"(?:,?\s+(?:that\s+(?:is|was)\s+)?{_FILED})?",
+    rf"(?:,?\s+(?:that\s+(?:is|was)\s+)?{_FILED}|\s+\({_FILED}\))?{_LABEL_ENDS}",
     re.IGNORECASE,
 )
 _FILED_BESIDE = re.compile(
-    rf"[;:,]\s+(?:and\s+)?the\s+question(?:\s+about\s+\w+)?\s+(?:is|was)\s+{_FILED}", re.IGNORECASE
+    rf"[;:,]\s+(?:and\s+)?the\s+question(?:\s+about\s+\w+)?\s+(?:is|was)\s+{_FILED}{_LABEL_ENDS}",
+    re.IGNORECASE,
 )
 _RUN_WORDS = re.compile(r"\bfiled\b|\bopen\s+question|tool_failed|no_capable_tool", re.IGNORECASE)
 
@@ -4897,7 +4901,8 @@ def _on_open_questions(passage: Passage, sources: Sequence[Passage | None]) -> b
 
 
 def _without_the_label(rewrite: str) -> str:
-    """``rewrite`` saying "was not established" where it copies the label of an open question."""
+    """``rewrite`` saying "was not established" where it copies the label of an open question
+    and stays a sentence so; every other copy is left as written, for the refusal."""
     text = _FILED_BESIDE.sub("", rewrite)
     return _OPEN_LABEL.sub(lambda m: ("was" if m["one"] else "were") + " not established", text)
 
