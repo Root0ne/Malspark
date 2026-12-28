@@ -25,8 +25,8 @@ from malspark.agents.judge_agent import (
 )
 from malspark.agents.ledger_reads import LedgerReads, not_bound_reason
 from malspark.agents.tool_answer_clearing import READ_EVIDENCE_TOOL
-from malspark.extractors.act_rows import NO_ROW_CODE
 from malspark.schemas.evidence import LedgerEntry
+from malspark.schemas.isr_models import ROW_KIND_UNREAD
 from tests.unit.agents.test_the_judge_decides_what_it_did_not_name import (
     EVIDENCE,
     LEFT_OUT,
@@ -265,8 +265,8 @@ class TestTheTechniqueQuestion:
         assert review is not None
         (kept,) = [d for d in review.decisions if d.technique_id == LEFT_OUT]
         assert (kept.decision, kept.evidence_id, kept.row) == ("keep", "ev_0012", DECODED)
-        # A decoded text nobody declared as code shows no act: the row is checked too.
-        assert kept.declined_by_check == NO_ROW_CODE
+        # The row is checked too: it is found, and nobody declared what the answer is.
+        assert (kept.declined_by_check, kept.check_finding) == ("", ROW_KIND_UNREAD)
 
     def test_the_question_is_unchanged_when_no_tool_is_called(self) -> None:
         reading = _ReadingLlm(_technique_answer())
