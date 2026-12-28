@@ -1,7 +1,8 @@
 """A slash inside a word separates a list or a relative path and starts no path of its own.
 
-A variable, a home or a format verb before the slash is no word, dots alone are none, and a
-system directory starts a path behind any word: a program may store its literals end to end.
+A variable, a home, a format verb or a one-letter option before the slash is no word, dots
+alone are none, and a system directory starts a path behind any word: a program may store
+its literals end to end.
 """
 
 from __future__ import annotations
@@ -27,6 +28,11 @@ def _paths(text: str) -> list[str]:
         "a/x/sys/unix.go",
         "tool@v1.2/a/b",
         "PROGRA~1/a/b",
+        "built-o/a/b",
+        "--o/a/b",
+        "-h/-s/-t",
+        "-y/n",
+        "2*3/a/b",
     ],
 )
 def test_the_tail_of_a_word_list_is_no_path(text: str) -> None:
@@ -53,6 +59,20 @@ def test_the_tail_of_a_word_list_is_no_path(text: str) -> None:
         ("../../etc/passwd", "/../etc/passwd"),
         ("./a/b", "/a/b"),
         ("not supported/proc/self/exe", "/proc/self/exe"),
+        ("open error/root/.ssh/authorized_keys", "/root/.ssh/authorized_keys"),
+        ("stopped/opt/.cache/worker", "/opt/.cache/worker"),
+        ("a word/bin/busybox", "/bin/busybox"),
+        ("a word/sbin/init", "/sbin/init"),
+        ("port/tmp/.X11-unix/x", "/tmp/.X11-unix/x"),
+        ("refused/home/user/.bashrc", "/home/user/.bashrc"),
+        ("a word/run/lock/x", "/run/lock/x"),
+        ("a word/boot/grub/grub.cfg", "/boot/grub/grub.cfg"),
+        ("%.*s/tmp/a", "/tmp/a"),
+        ("%.*s/srv/a", "/srv/a"),
+        ("%-*.*s/srv/a", "/srv/a"),
+        ("*/srv/a", "/srv/a"),
+        ("-o/tmp/out.bin", "/tmp/out.bin"),
+        ("fetch -O/srv/out.bin", "/srv/out.bin"),
     ],
 )
 def test_a_path_that_starts_a_word_is_read_whole(text: str, path: str) -> None:
@@ -67,6 +87,8 @@ def test_both_readers_of_a_file_s_strings_list_the_same_paths() -> None:
     assert listed == ["/.ssh/authorized_keys output/error/progress"]
 
 
-@pytest.mark.parametrize("piece", [b"a/", b"/", b"a", b"%s/", b"a//", b"a/etc/ :"])
+@pytest.mark.parametrize(
+    "piece", [b"a/", b"/", b"a", b"%s/", b"a//", b"a/etc/ :", b"*", b"%*/", b"-o/"]
+)
 def test_a_long_list_costs_in_step_with_its_length(piece: bytes) -> None:
     assert_scales_grown(lambda n: piece * n, 2_000, lambda data: list(paths_in(data)))

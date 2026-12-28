@@ -196,16 +196,24 @@ _NAMED_AT_ITS_START_BY = frozenset(b"~@")
 # The directories of the file system standard that a source tree seldom has one named as
 # (``sys`` and ``lib`` it has). A program that stores its literals end to end writes such a
 # path behind another literal's last word.
-_SYSTEM_DIRECTORY_RE = re.compile(rb"/(?:dev|etc|proc|usr|var)/")
+_SYSTEM_DIRECTORY_RE = re.compile(
+    rb"/(?:bin|boot|dev|etc|home|opt|proc|root|run|sbin|tmp|usr|var)/"
+)
+# A width or a precision taken from an argument (``%.*s``, ``%-*.*s``).
+_VERB_BYTES = _WORD_RUN_BYTES | frozenset(b"*")
+# An option of one letter with its value run into it (``-o/srv/out.bin``), and a path of two
+# names or more, which tells that value from the next option of a list (``-h/-s``, ``-y/n``).
+_OPTION_RE = re.compile(rb"-[A-Za-z]")
+_TWO_NAMES_RE = re.compile(rb"/[A-Za-z0-9_.][A-Za-z0-9_\-.]*+/")
 
 
 def _starts_a_path(data: bytes, at: int, floor: int) -> bool:
     """Whether the slash at ``at`` starts a path, by the run of word characters before it.
 
     The slashes of ``output/error/progress`` separate a list, so a plain word before a slash
-    refuses it. Dots alone, a marked name (:data:`_NAMED_BY`) and any other character do
-    not, and neither does a word before a system directory. ``floor`` is where the last
-    match or refused slash ended, before which the run is not read again.
+    refuses it. Dots alone, a marked name (:data:`_NAMED_BY`), an option of one letter and
+    any other character do not, and neither does a word before a system directory. ``floor``
+    is where the last match or refused slash ended, before which the run is not read again.
     """
     start = at
     while start > floor and data[start - 1] in _WORD_RUN_BYTES:
@@ -215,6 +223,13 @@ def _starts_a_path(data: bytes, at: int, floor: int) -> bool:
         return True
     if mark in _NAMED_AT_ITS_START_BY and (start == 1 or data[start - 2] not in _WORD_RUN_BYTES):
         return True
+    if _OPTION_RE.fullmatch(data, start, at) and _TWO_NAMES_RE.match(data, at):
+        return True
+    if mark == ord("*"):
+        while start > floor and data[start - 1] in _VERB_BYTES:
+            start -= 1
+        if start and data[start - 1] == ord("%"):
+            return True
     return _SYSTEM_DIRECTORY_RE.match(data, at) is not None
 
 
