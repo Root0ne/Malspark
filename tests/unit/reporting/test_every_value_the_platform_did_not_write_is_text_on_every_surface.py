@@ -956,6 +956,8 @@ NOT_PRINTED = frozenset(
         "dynamic.indicator_records[].process_id",
         "dynamic.indicator_records[].task",
         "dynamic.indicator_records[].value",
+        # Read only to say whether a drafted rule keeps a file's name.
+        "dynamic.listed_writes[]",
         "dynamic.process_tree[].guest_pid",
         "dynamic.process_tree[].task",
         "dynamic.registry_mods[].new_value",
