@@ -5,3 +5,7 @@
 - **A number written with separators is one number wherever the values of two answers are compared.** "757,440" used to be read as 757 and 440, so the record of dropped values named parts of it. It is now named whole, is the same value as "757440" and "757 440", and is stated when a claim leaves it out while another still holds it. "1, 2" and "3,4 and 5" stay lists, "443,445" is not recorded as gone where the revision writes 443 and 445, and "1,234KB" is read by none of its parts.
 - **`HKLM:\...` and `C:/...` are read as paths.** A claim that lost one left no record. Each is now a value of its claim, the same as `HKLM\...` and `C:\...`.
 - **An entry id that was never issued is asked about wherever an analyst writes it.** Only claims were checked. A finding, an open question and the disputes are now asked about too, and an id of one or two digits is no longer passed over. An open question or a DISPUTES section written again in the answer takes the place of the first.
+
+### Removed
+
+- **An analyst is no longer asked about a call or a string its function's listing does not show** (`isr.function_claim_unheld`). Replayed on stored runs with every listing open, the question was mostly wrong: a decompiler prints a literal as a bare address and a call through a slot or a wrapper without its name. Nothing takes its place; the function index and the function map still show the analyst what each function holds.

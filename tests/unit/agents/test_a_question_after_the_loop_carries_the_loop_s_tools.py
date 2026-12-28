@@ -703,37 +703,6 @@ class TestEveryFallbackIsWordedForNoTools:
         assert out[-1].content == "items\nFor each item, write one line."
 
 
-class TestTheAskedBlocksAreThoseTheQuestionsNamed:
-    def test_the_first_answer_is_read_at_the_ledger_the_feedback_saw(self) -> None:
-        from malspark.pipeline.function_claims import FUNCTION_CLAIM_UNHELD_CODE
-
-        first = "CLAIM: it reads a file\nEVIDENCE: [ev_0500]\nCONFIDENCE: 0.6\nTECHNIQUE: T1005\n"
-        retry = "CLAIM 1: it reads a file\nEVIDENCE: [ev_0001]\nCONFIDENCE: 0.6\nTECHNIQUE: T1005\n"
-        analyst, _llm = _analyst([_call("decompile", "0x309c", "c1"), retry])
-        isr = analyst._text_to_isr(first, 0)
-        unheld = Violation(code=FUNCTION_CLAIM_UNHELD_CODE, message="its facts hold none of it")
-        read: list[tuple[bool, int]] = []
-
-        def _check(candidate: Any, *_a: Any) -> Any:
-            read.append((candidate is isr, len(analyst._evidence_entries)))
-            return MagicMock(flagged=[0], violations=[], checked=1, not_checked=[])
-
-        answers = iter([[unheld], [unheld], []])
-        with (
-            patch("malspark.pipeline.validation.validate_isr", lambda *_a, **_k: next(answers, [])),
-            patch("malspark.agents.base_agent.listed_functions", return_value={"0x1": object()}),
-            patch("malspark.agents.base_agent.function_facts", return_value=object()),
-            patch("malspark.agents.base_agent.check_function_claims", side_effect=_check),
-        ):
-            analyst._validate_isr(isr, "evidence")
-
-        # The retry's own call grew the ledger to one entry; the first answer's
-        # asked blocks were still read at the length the feedback saw.
-        assert len(analyst._evidence_entries) == 1
-        assert (True, 1) not in read
-        assert (True, 0) in read
-
-
 class TestTheRecordsGoOnTheAgentsOwnRow:
     def test_two_questions_after_a_callee_row_fold_into_the_stage_row(self) -> None:
         analyst, _llm = _analyst([])

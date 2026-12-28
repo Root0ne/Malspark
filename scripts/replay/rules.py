@@ -501,9 +501,6 @@ class _Own:
     items: Any
     decompiled: list[Any]
     image_bases: tuple[int, ...]
-    listed: list[Any]
-    facts: Any
-    facts_failed: str
 
 
 def _own(run: _Run, agent: str, before: datetime | None) -> _Own:
@@ -528,40 +525,12 @@ def _own(run: _Run, agent: str, before: datetime | None) -> _Own:
     # The platform's own derivations; an analyst's earlier rounds are among its
     # own entries here, which the ledger holds whole.
     image_bases = run_image_bases(own, image_bases_in(pack))
-    listed: list[Any] = []
-    facts: Any = None
-    failed = ""
-    from malspark.pipeline.function_claims import facts_unread, function_facts, listed_functions
-
-    listed = listed_functions(own)
-    if listed:
-        run.name(
-            "analysts",
-            "the function-claim check reads the triage pack as an analyst was shown it; the "
-            "bound the run cut the pack at is not recorded, so the pack is read whole",
-        )
-        try:
-            from malspark.agents.function_map import function_artefacts
-            from malspark.pipeline.triage_pack import pack_block
-
-            facts = function_facts(
-                own,
-                function_artefacts(pack),
-                pack_entries=pack,
-                facts_block=pack_block(pack, 0),
-                bases=image_bases,
-            )
-        except Exception as exc:  # noqa: BLE001 — the platform's own words for it
-            failed = facts_unread(exc)
     return _Own(
         entries=own,
         ledger_ids=analyst_ledger_ids(own, [], [e.id for e in pack]),
         items=item_index_of(pack),
         decompiled=decompiled_functions(own),
         image_bases=image_bases,
-        listed=listed,
-        facts=facts,
-        facts_failed=failed,
     )
 
 
@@ -641,16 +610,6 @@ def _analyst_checks(
             techniques=techniques,
         )
         unread = v.parse_violations(isr, techniques=techniques)
-    functions: list[Any] = []
-    if own.listed:
-        from malspark.pipeline.function_claims import FunctionClaimCheck, check_function_claims
-
-        check = (
-            FunctionClaimCheck(not_checked=[own.facts_failed])
-            if own.facts_failed
-            else check_function_claims(isr, own.listed, own.facts, own.image_bases)
-        )
-        functions = list(check.violations)
     inputs = v.AnswerCheckInputs(
         attck=knowledge,
         ledger_ids=own.ledger_ids,
@@ -677,7 +636,6 @@ def _analyst_checks(
         inputs,
         whole_answer=whole_answer,
         unread=unread,
-        functions=functions,
         weak_alignment_challenges=False,
         callees=callees,
     )

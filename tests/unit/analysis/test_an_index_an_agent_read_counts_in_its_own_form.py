@@ -20,7 +20,6 @@ from malspark.analysis.function_index_reads import index_reads, table_row
 from malspark.core.config import Settings
 from malspark.core.container import ServiceContainer
 from malspark.pipeline import nodes
-from malspark.pipeline.function_claims import function_facts
 from malspark.pipeline.run_state import index_read_line, render_run_state
 from malspark.pipeline.triage_pack import INDEX_TOOL, pack_entries
 from malspark.reporting.ledger_entities import hold_data, run_names
@@ -669,12 +668,6 @@ class TestTheOtherReaders:
         assert nodes.pack_text(self._state(), container, for_reporter=True) == "PACK"
         # No bound stays none; else the line's room is the pack's.
         assert seen == [bound - len(line) - 1 if bound else 0, bound]
-
-    def test_the_claim_check_reads_no_text_form(self) -> None:
-        # A line writes no string and no callee, so nothing a claim says is absent from it.
-        facts = function_facts([_entry(31, _table(ROWS))], function_artefacts([_dropped()]))
-        assert facts.absent.startswith("no: [ev_0024]")
-        assert not facts.rows
 
 
 def test_a_table_is_read_in_linear_time() -> None:

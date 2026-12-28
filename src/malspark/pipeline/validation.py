@@ -3809,8 +3809,7 @@ def technique_check_note(findings: Any) -> str:
     analyst was shown — the domain, the platforms, the candidates. A row the
     analyst was never asked about (``"asked": "false"``: no turn was left, or
     ``validation.feedback`` is ``record_only``) is listed under its own NOT
-    ASKED heading, as the function rows are, never as a claim kept when
-    questioned. Empty when there are none.
+    ASKED heading, never as a claim kept when questioned. Empty when there are none.
     """
     rows: list[Any] = []
     if isinstance(findings, dict):
@@ -3820,17 +3819,11 @@ def technique_check_note(findings: Any) -> str:
         rows.extend(findings or [])
     lines: list[str] = []
     techniques_unasked: list[str] = []
-    functions: list[str] = []
-    unasked: list[str] = []
     for row in rows:
         data = row if isinstance(row, dict) else getattr(row, "__dict__", {}) or {}
         code = str(data.get("code") or "")
         message = " ".join(str(data.get("message") or "").split())
         not_asked = str(data.get("asked") or "") == "false" or data.get("asked") is False
-        if code == FUNCTION_CLAIM_UNHELD:
-            # The facts alone: the sentence addressed to the analyst is not the judge's.
-            fact = " ".join(message.replace(FUNCTION_QUESTION_ASK, " ").split())
-            (unasked if not_asked else functions).append(f"- {code}: {fact}")
         if code not in (PLATFORM_MISMATCH_CODE, WEAK_ALIGNMENT_CODE):
             continue
         (techniques_unasked if not_asked else lines).append(f"- {code}: {message}")
@@ -3843,10 +3836,6 @@ def technique_check_note(findings: Any) -> str:
         )
     if techniques_unasked:
         notes.append(TECHNIQUE_CHECK_NOT_ASKED_HEAD + "\n" + "\n".join(techniques_unasked))
-    if functions:
-        notes.append(FUNCTION_CHECK_HEAD + "\n" + "\n".join(functions))
-    if unasked:
-        notes.append(FUNCTION_CHECK_NOT_ASKED_HEAD + "\n" + "\n".join(unasked))
     return "\n\n".join(notes)
 
 
@@ -3856,26 +3845,6 @@ TECHNIQUE_CHECK_NOT_ASKED_HEAD = (
     "TECHNIQUE CHECK, NOT ASKED — claims the ATT&CK check found a disagreement with, which "
     "the analyst was never asked about. The ids are the analysts' own; the check names what "
     "disagrees with them and nothing here changed them."
-)
-# The function claim check's code (``pipeline.function_claims``), named here so
-# the judge's note reads its rows without importing the check.
-FUNCTION_CLAIM_UNHELD = "isr.function_claim_unheld"
-FUNCTION_CHECK_HEAD = (
-    "FUNCTION CHECK — claims naming a call or a string for a function whose own facts hold "
-    "none of it, which the analyst was asked about and kept. The claims are the analysts' "
-    "own; the check names what the function's facts hold and nothing here changed them."
-)
-FUNCTION_CHECK_NOT_ASKED_HEAD = (
-    "FUNCTION CHECK, NOT ASKED — claims naming a call or a string for a function whose own "
-    "facts hold none of it, which the analyst was never asked about. Nothing here changed "
-    "the claims."
-)
-# What the function claim question asks of the analyst, after the facts it states;
-# the judge's note leaves it out.
-FUNCTION_QUESTION_ASK = (
-    "A claim about a function is published as what that function's code does. Keep the claim "
-    "if its code shows it and say where, correct the name or the function it is given to, or "
-    "withdraw the claim, with a reason; what you answer stands."
 )
 
 
@@ -20902,15 +20871,14 @@ def analyst_answer_checks(
     *,
     whole_answer: Sequence[Violation],
     unread: Sequence[Violation],
-    functions: Sequence[Violation],
     weak_alignment_challenges: bool,
     callees: Any,
 ) -> list[Violation]:
     """Every finding of the validation turn about one answer, in the turn's order.
 
-    ``whole_answer`` (:func:`whole_answer_questions`), ``unread`` (the parse's
-    findings, which the caller records) and ``functions`` (the function-claim
-    check's) are computed by the caller, which keeps what they record.
+    ``whole_answer`` (:func:`whole_answer_questions`) and ``unread`` (the parse's
+    findings, which the caller records) are computed by the caller, which keeps
+    what they record.
     ``callees`` is what the caller found around the routines the analyst read
     (``agents.callees_question.CalleesFound``), asked about when it lists any;
     ``None`` where the turn does not ask it (once per analyst and job).
@@ -20930,7 +20898,6 @@ def analyst_answer_checks(
         *([undescribed] if undescribed is not None else []),
         *([callees_asked] if callees_asked is not None else []),
         *([library_only] if library_only is not None else []),
-        *functions,
         *validate_isr(
             candidate,
             attck=inputs.attck,

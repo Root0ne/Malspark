@@ -25,7 +25,6 @@ from malspark.agents.function_map import _INDEX_KIND
 from malspark.agents.mcp_client import TRUNCATION_MARKER
 from malspark.agents.output_shortening import our_key_in, shorten_json_document
 from malspark.analysis import behaviour_code, directed_text
-from malspark.pipeline.function_claims import function_facts
 from malspark.schemas import entry_reading as reading_module
 from malspark.schemas.answer_completeness import completeness_line, read_answer
 from malspark.schemas.entry_reading import (
@@ -767,16 +766,13 @@ class TestGapsAreReadOnlyWhereTheKindCountsThem:
         for said in ("rules: no: not joined", "2 functions", "hashes 3", "cut at 512"):
             assert said in head
 
-    def test_the_kind_s_reader_reads_the_same_counts(self) -> None:
+    def test_the_calls_that_name_nothing_are_a_gap(self) -> None:
         document = {"image_base": "0x400000", "rows": [], "calls_unnamed": {"0x401000": 2}}
         entry = LedgerEntry.model_validate(
             _indexed(document, tool="index", stage="analysis", agent="static")
         )
 
-        facts = function_facts([entry], None)
-
         assert entry_reading(entry).gaps == {"calls_unnamed": {"0x401000": 2}}
-        assert facts.unnamed == {0x1000: 2}
 
 
 class TestAFullPageUnderABoundingArgument:

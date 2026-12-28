@@ -388,8 +388,7 @@ bound has no room for it beside the pack.
 "No function index was read" is said only where no answer is there; an entry
 that lists no routine is named with why (dropped, failed, not shown, no code
 read). A text line counts a routine's strings without writing them, so its
-strings are said counted, never absent, and the function claim check, which
-needs the strings and the callees, does not read these lines.
+strings are said counted, never absent.
 
 A sample that resolves its imports by hash calls each through a pointer it
 fills itself, so its import cells alone name almost nothing. The index reads
@@ -446,8 +445,7 @@ the callees of the functions that are no row (`other_callees`, so the call
 graph is whole), and per function the calls that still name nothing
 (`calls_unnamed`): through a register no load names, through a base and
 displacement or an index, every indirect jump that goes through no named or
-import slot, and a call through a slot nothing names. The function claim check
-reads them to know where an absent call is no fact.
+import slot, and a call through a slot nothing names.
 
 The analysis server serves the same index as the tool `function_index`
 (`path`, optional `address`, `carved_path`), built by the same code from the
