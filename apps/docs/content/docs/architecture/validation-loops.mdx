@@ -475,9 +475,9 @@ Two producers use it:
   sentence its row was about, and says that no turn was left to answer it.
 
   The run's record decides before a section does. Which act a row shows is the
-  model's to read, so code refuses no denial by itself. Beside a refusal that
-  opens the retry, every rewrite that adds or loses a denial on another model's
-  words is shown the rows of the entries cited on either side
+  model's to read, so code refuses no denial of an act by itself. Beside a refusal
+  that opens the retry, every rewrite that adds or loses a denial, or is less sure
+  than its sentence, on another model's words is shown the rows of the entries cited on either side
   (`agreement.entry_rows_shown`, a question and no finding): the sentence is to be
   kept if the rows show what it says, and the rewrite given again if they show what
   that says. A keep so offered is taken as given, in every passage; no section has
@@ -489,6 +489,18 @@ Two producers use it:
   carries, a value most entries hold. Nothing is asked where no row can be shown,
   and the question opens no turn of its own. The rows are part of an entry, so the
   entry is no source an answer may name.
+
+  A value an entry holds is not taken out on another section's word. A rewrite that
+  denies what its sentence did not, and no longer states a named value of it that an
+  entry holds (one the passage cites, else any of the run's), is refused
+  (`agreement.rewrite_loses_held_value`): the model may keep the value and say what
+  its entry shows of it, or keep the sentence, and one refused twice stands as it was
+  written. A rewrite that puts another value in its place and denies nothing is a
+  correction and is applied. A sentence of the summary, the conclusion or a value
+  cell that the model keeps on a quote the checks refuse loses the quote, not its
+  place, where the entries it cites hold at least half of the values it states and no
+  section 5 passage or fact says what it denies: it stands, recorded
+  (`agreement.held_kept`), with any value none of them holds named at its end.
 
   A rewrite that denies the family the judge decided on a debate round, an earlier
   step, is refused (`agreement.rewrite_denies_judge`), and a sentence it was refused

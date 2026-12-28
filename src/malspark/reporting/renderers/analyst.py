@@ -2213,6 +2213,14 @@ class _Analyst:
 
     # -- 6. command and control --------------------------------------------
 
+    def _not_borne_out(self, parts: Sequence[str]) -> str:
+        """The mark beside a row some of whose values no cited entry holds, naming them;
+        ``""`` for a row with none."""
+        if not parts:
+            return ""
+        named = ", ".join(_code_span(self.ctx.plain(_one_line(part))) for part in parts)
+        return f" (not borne out by the entries this row cites: {named})"
+
     def c2(self) -> str:
         ctx, ta = self.ctx, self.ta
         blocks: list[str] = []
@@ -2240,7 +2248,12 @@ class _Analyst:
                 # row whose text is a
                 # flagged sentence's is the bundle's too, and is counted by whether
                 # it carries the finding itself (T-844).
-                numbered = index in ctx.config_findings or index in ctx.config_unheld
+                # One a cited entry holds some of the values of is printed, the others
+                # named beside its value.
+                partly = ctx.config_partly.get(index, ())
+                numbered = index in ctx.config_findings or (
+                    index in ctx.config_unheld and not partly
+                )
                 if numbered or self._flagged_whole(item.key) or self._flagged_whole(item.value):
                     if numbered or self._carries_finding(item, item.key, item.value):
                         carried += 1
@@ -2253,7 +2266,9 @@ class _Analyst:
                 body.append(
                     _row(
                         self._cell(item.key),
-                        self._line(item.value, item.evidence_refs) + ctx.publish_state(item.value),
+                        self._line(item.value, item.evidence_refs)
+                        + ctx.publish_state(item.value)
+                        + self._not_borne_out(partly),
                         item.how_obtained,
                     )
                 )
@@ -2668,7 +2683,11 @@ class _Analyst:
             # row whose value is a flagged
             # sentence's text is the bundle's too, and is counted by whether it
             # carries the finding itself (T-844).
-            numbered = index in ctx.identifier_findings or index in ctx.identifier_unheld
+            # One a cited entry holds some of the values of is printed, the others named.
+            partly = ctx.identifier_partly.get(index, ())
+            numbered = index in ctx.identifier_findings or (
+                index in ctx.identifier_unheld and not partly
+            )
             if numbered or self._flagged_whole(item.value):
                 if numbered or self._carries_finding(
                     item, item.kind, *([item.purpose] if item.purpose.strip() else [])
@@ -2688,6 +2707,7 @@ class _Analyst:
                 f" _({_inline_safe(said, pipes=False, plain=ctx.plain)}"
                 + (f"; {state[1:-1]}" if state else "")
                 + ")_"
+                + self._not_borne_out(partly)
             )
             rows.append((self._cell(item.kind), ctx.plain(_one_line(stated)), role))
         lines = ["### 8.1 Indicators of compromise", ""]

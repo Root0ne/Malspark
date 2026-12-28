@@ -1424,7 +1424,9 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   number — a number first in its
   part is read alone, in decimal or hex, and one shorter than three characters
   holds nothing; a cell of one span and an identifier
-  row are read whole; rows citing the same entries are one question, which
+  row are read whole, and, where no cited entry holds it so, value by value where it
+  joins several with a comma, a slash or a word such as "and" or "with", each a literal
+  of its own (`validation.joined_values`); rows citing the same entries are one question, which
   says of each row's value, or of each span no cited entry holds whole or
   inside a longer run from twelve characters on, what was
   searched and what a cited entry holds — not found as a whole value, read as
@@ -1437,11 +1439,14 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   never read alone — never that a span is in none of the cited entries, and, for a path, the whole leading part
   of at least two components a cited entry holds, where every string of that
   sentence prints as it is; a kept row is marked beside its evidence, and a row
-  whose finding was never asked says so),
+  whose finding was never asked says so; the analyst report leaves a kept row to the
+  bundle, but prints one a cited entry holds another value of, with those none holds
+  named beside it),
   `report.value_inside_a_longer_token` (a cited entry holds the value's text, or
   that of each span no entry holds whole, only with letters or digits running
   on at an end, outside a recorded field and with no space at the other end, which
-  a command line writes; the text is at least the keep check's quote floor long and cuts
+  a command line writes; the text is at least the keep check's quote floor long, or one of several values of
+  the row that long together, each among the strings one entry joins, and cuts
   no number — a digit against a digit, or a value of hexadecimal digits against
   a hexadecimal digit. A program that stores its strings one behind the other
   without a gap writes no end of a value; the code passes its length, and the

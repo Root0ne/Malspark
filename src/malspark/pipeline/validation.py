@@ -188,6 +188,8 @@ ROUTE_SEPARATOR = "\x1f"
 # What joins the places of one finding's statements inside a serialised row. A
 # place is written from field names, numbers, ``#``, ``*`` and ``?`` alone.
 STATEMENT_SEPARATOR = ","
+# The key of a serialised row holding ``Violation.unheld``, as JSON.
+UNHELD_KEY = "unheld"
 
 
 @dataclass(frozen=True)
@@ -274,6 +276,10 @@ class Violation:
     # off; the bound on each value it quotes still holds. Never stored on the
     # channel.
     instructs: bool = False
+    # For a table finding, the rows it names some of whose values a cited entry holds: each
+    # row's number with the values none does, so a renderer prints the row with those named
+    # (``stated_value_violations``). Carried by the run record's row as JSON (``"unheld"``).
+    unheld: tuple[tuple[int, tuple[str, ...]], ...] = ()
     # Where in the checked answer the statements this finding is about stand,
     # as :func:`locate_statements` writes them: the walk ``path`` uses
     # (``key_findings.1``, ``channels.0.note``) with the sentence's number
@@ -366,6 +372,7 @@ class ValidationTally:
                 **({"subject": v.subject} if v.subject else {}),
                 **({"statements": STATEMENT_SEPARATOR.join(v.statements)} if v.statements else {}),
                 **({"stood": v.stood} if v.stood else {}),
+                **({UNHELD_KEY: json.dumps(dict(v.unheld))} if v.unheld else {}),
             }
             for v in violations
         )
@@ -14482,6 +14489,31 @@ def _cell_spans(cell: str) -> list[_CellSpan]:
     return spans
 
 
+# What only joins two values of one cell: list punctuation, a word or a mark between spaces.
+_VALUE_JOIN_RE = re.compile(r" ?; |, (?:(?:and|or) )?| (?:and|or|with|plus|[/&+|]) ")
+# How a path opens: a drive, a hive, a variable, a share, a home folder or the root.
+_PATH_OPENS_RE = re.compile(r"[A-Za-z]:|HK[A-Z_]+|[%$~\\/]")
+
+
+def joined_values(text: str) -> list[str]:
+    """The values ``text`` joins ("alphaSvc and betaSvc", "A with B"), ``[]`` where it is one.
+
+    Joined only where every part states a literal by the reading of a cell's spans
+    (:func:`_cell_spans`), of a listed item's length at least, and a part holding a backslash
+    opens a path of its own: a folder's name with "and" in it, and a phrase of plain words,
+    are one value. The one reading of joined values for every table check.
+    """
+    parts = [part.strip() for part in _VALUE_JOIN_RE.split(" ".join(text.split()))]
+    if len(parts) < 2 or any(
+        len(part) < _LISTED_PART_FLOOR
+        or all(span.prose for span in _cell_spans(part))
+        or ("\\" in part and _PATH_OPENS_RE.match(part) is None)
+        for part in parts
+    ):
+        return []
+    return parts
+
+
 def _hive_and_rest(literal: str) -> tuple[str, str] | None:
     """The hive a registry path opens with, by its label, and the path after it; ``None`` for none.
 
@@ -14719,7 +14751,8 @@ def stated_value_violations(payload: Any, entries: EntryTexts | None) -> list[Vi
       letters or digits running on at an end
       (:func:`~malspark.agents._indicator_denylists.inside_a_longer_token_at`),
       the text at least ``absence_answers.QUOTE_FLOOR`` characters, the
-      keep check's floor. Such a text is held for the purpose of asking: it may
+      keep check's floor, or several values of one row that long together, each
+      among the strings one entry joins. Such a text is held for the purpose of asking: it may
       be one of several strings joined in that run, whose ends the writer read
       off the code; a value cut out of a recorded field, or with a space at its
       other end, is none (``stated_host_values.place_among_joined_strings``). The
@@ -14739,7 +14772,9 @@ def stated_value_violations(payload: Any, entries: EntryTexts | None) -> list[Vi
       of the cited entries.
 
     Each row is named by its number, which is how the report marks a row kept
-    after it.
+    after it. A span that joins values is read value by value where a cited entry holds
+    one of them (:func:`joined_values`), and a row some of whose values are held is said
+    to be one (``Violation.unheld``), with those that are not.
 
     Not asked here: a row citing no entry the run holds text for (the uncited
     questions ask it), a row with a cited entry known to be partial (the value
@@ -14831,12 +14866,26 @@ def stated_value_violations(payload: Any, entries: EntryTexts | None) -> list[Vi
         )
         return not named and all(_literal_held(number, among, True) for number in after)
 
-    def _inside(literal: str, among: set[str]) -> list[tuple[str, tuple[str, bool] | None]]:
+    def _inside(
+        literal: str, among: set[str], listed: Sequence[str] = ()
+    ) -> list[tuple[str, tuple[str, bool] | None]]:
         # Each cited entry that holds the literal's text inside a longer run of
         # what can be joined strings, with the run as the entry holds it. A text
-        # holds the value's inner runs whole (:meth:`EntryTexts.may_hold`).
+        # holds the value's inner runs whole (:meth:`EntryTexts.may_hold`). One shorter than
+        # the floor is read with the values its row lists beside it: long enough together,
+        # and each among the strings one entry joins.
         if len(literal) < QUOTE_FLOOR:
-            return []
+            if len(listed) < 2 or sum(map(len, listed)) < QUOTE_FLOOR:
+                return []
+            among = {
+                ref
+                for ref in among
+                if all(
+                    len(value) >= _LISTED_PART_FLOOR
+                    and _placed_inside(entries, ref, value, joined=True) is not None
+                    for value in listed
+                )
+            }
         runs = _TEXT_RUN_RE.findall(literal.lower())
         inner = " ".join(runs[1:-1])
         candidates = _may_hold(inner) & among if inner else among
@@ -14893,6 +14942,8 @@ def stated_value_violations(payload: Any, entries: EntryTexts | None) -> list[Vi
         # cited entry holds in either way, and what a cited entry holds of a path.
         unheld: dict[tuple[str, ...], list[tuple[int, str, str, list[str], list[str]]]] = {}
         unheld_at: dict[tuple[str, ...], list[int]] = {}
+        # Of those rows, the ones a cited entry holds another value of.
+        partly: dict[tuple[str, ...], list[tuple[int, tuple[str, ...]]]] = {}
         # By the entries cited: each row inside a longer run, with each text
         # read out of a run, its entry and the run.
         inside: dict[
@@ -14936,16 +14987,32 @@ def stated_value_violations(payload: Any, entries: EntryTexts | None) -> list[Vi
                 # A number standing alone in its part is read as a value of
                 # its own, in decimal or hex; one shorter than a listed item's
                 # floor holds nothing (T-555).
-                missing = [
-                    span
-                    for span in spans
-                    if (len(span) < _LISTED_PART_FLOOR and _ONLY_A_NUMBER_RE.fullmatch(span))
-                    or not (
+                missing = []
+                part_held = False
+                for span in spans:
+                    if not (
+                        len(span) < _LISTED_PART_FLOOR and _ONLY_A_NUMBER_RE.fullmatch(span)
+                    ) and (
                         _literal_held(span, among, numbers)
                         or _numbers_held(span, after_a_word.get(span, ()), among)
                         or _joined_in(entries, cited, span)
-                    )
-                ]
+                    ):
+                        part_held = True
+                        continue
+                    # A span joining values is read value by value where an entry holds one.
+                    joined = joined_values(span)
+                    lacking = [
+                        part
+                        for part in joined
+                        if not (
+                            _literal_held(part, among, numbers) or _joined_in(entries, cited, part)
+                        )
+                    ]
+                    if len(lacking) < len(joined):
+                        part_held = True
+                        missing.extend(lacking)
+                    else:
+                        missing.append(span)
                 if not missing:
                     continue
                 if value not in held_elsewhere:
@@ -14957,7 +15024,11 @@ def stated_value_violations(payload: Any, entries: EntryTexts | None) -> list[Vi
                 # The cell's whole text inside a run, or each span no entry holds.
                 whole = _inside(value, among)
                 read_out = (
-                    {value: whole} if whole else {span: _inside(span, among) for span in missing}
+                    {value: whole}
+                    if whole
+                    else {span: _inside(span, among, missing) for span in missing}
+                    if whole
+                    else {span: _inside(span, among, missing) for span in missing}
                 )
                 # A cell with a span held nowhere is asked about that span alone.
                 asked = [span for span in missing if not (whole or read_out[span])]
@@ -14983,6 +15054,8 @@ def stated_value_violations(payload: Any, entries: EntryTexts | None) -> list[Vi
                 (index + 1, label, value, [] if asked == [value] else asked, notes)
             )
             unheld_at.setdefault(tuple(cited), []).append(at)
+            if part_held:
+                partly.setdefault(tuple(cited), []).append((index + 1, tuple(asked)))
         for refs, rows in unheld.items():
             named = safe_finding_value(", ".join(entries.named(ref) for ref in refs))
             # Each row said for itself: what was searched, and what a cited entry holds.
@@ -15023,6 +15096,10 @@ def stated_value_violations(payload: Any, entries: EntryTexts | None) -> list[Vi
                     ),
                     path=f"{list_key}.value:{','.join(refs)}",
                     statements=tuple(f"{list_key}.{row_at}.value" for row_at in unheld_at[refs]),
+                    unheld=tuple(
+                        (number, tuple(safe_finding_value(part) for part in parts))
+                        for number, parts in partly.get(refs, [])
+                    ),
                 )
             )
         # One finding per row, recorded and never asked.
