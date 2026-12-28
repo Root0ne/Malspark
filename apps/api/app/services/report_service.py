@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from arq import ArqRedis
+from malspark.pipeline.outcome import INCONCLUSIVE_VERDICT
 from malspark.reporting.builder import full_ioc_list, ioc_table
 from malspark.reporting.detection_signatures import analyst_print_gate, rule_standing
 from malspark.reporting.models import ConsolidatedIOC, DetectionRule
@@ -18,7 +19,7 @@ from malspark.reporting.stated_host_values import listed_only
 from malspark.reporting.string_row_form import exported_form, string_row_forms
 from malspark.schemas.judgement import BENIGN_INDICATOR_TYPE, UNKNOWN_INDICATOR_TYPE
 from malspark.schemas.stix_models import tlp_name, with_current_property_names
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -456,6 +457,21 @@ def with_current_iocs(mr: Any, owner: str) -> tuple[Any, str | None]:
     return served, note
 
 
+def why_not_given() -> Any:
+    """A row's ``run_summary.verdict_not_given``: why no judge gave its verdict, or ``NULL``.
+
+    Asked only of a row whose verdict is the word published in place of one: a
+    stored summary holds the whole run's record, and a list or a count that opened
+    every row's would unpack them all for one word of a few.
+    """
+    return case(
+        (
+            AnalysisReport.verdict == INCONCLUSIVE_VERDICT,
+            AnalysisReport.run_summary["verdict_not_given"].astext,
+        )
+    )
+
+
 def run_record(report: AnalysisReport) -> RunRecord:
     """A stored report as the run diff reads it, every value as stored."""
     job = report.job
@@ -546,6 +562,7 @@ class ReportService:
                 AnalysisReport.created_at,
                 AnalysisReport.mitre_techniques,
                 AnalysisReport.incomplete_reason,
+                why_not_given().label("verdict_not_given"),
                 findings_count.label("findings_count"),
             )
             .join(AnalysisJob, AnalysisReport.job_id == AnalysisJob.id)
@@ -575,6 +592,8 @@ class ReportService:
                     # A report kept from a job that failed after it was built
                     # says so in the list too; ``None`` for a completed run.
                     "incomplete_reason": row.incomplete_reason,
+                    # Why no judge gave ``verdict``, where none did.
+                    "verdict_not_given": row.verdict_not_given,
                 }
             )
 

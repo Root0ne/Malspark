@@ -2609,6 +2609,12 @@ class MalwareReport(BaseModel):
         """A stored report's launched processes, read by the launch (:func:`_launch_marks_read`)."""
         return _launch_marks_read(value) if isinstance(value, dict) else value
 
+    def verdict_as_published(self) -> str:
+        """The verdict's word, saying beside it that nobody gave it where nobody did."""
+        from malspark.pipeline.outcome import verdict_as_published
+
+        return verdict_as_published(self.verdict, self.verdict_not_given)
+
     schema_version: Literal["1.0"] = "1.0"
     generated_at: datetime = Field(default_factory=get_utcnow)
 
@@ -2620,6 +2626,13 @@ class MalwareReport(BaseModel):
     # instead, with no judge named. ``None`` on every report a judge, or the
     # pipeline standing in for a judge that did not answer, gave a verdict.
     verdict_not_assessed: str | None = None
+    # Why no judge gave the verdict above, where none did
+    # (``pipeline.outcome.verdict_not_given``): the judge did not answer, or it
+    # stated none and its bundle decides none. ``verdict`` then holds the
+    # inconclusive word, which a consumer reads as before, and every surface
+    # that prints it says beside it that nobody gave it. Left out of the dump
+    # where a verdict was given, as on a report stored before the field.
+    verdict_not_given: str | None = Field(default=None, exclude_if=lambda value: value is None)
     # ``None`` when nothing assessed a confidence — a verdict the pipeline
     # wrote itself because the judge never answered. It is not defaulted to
     # 0.0 for the same reason ``severity`` is not defaulted to "Informational":

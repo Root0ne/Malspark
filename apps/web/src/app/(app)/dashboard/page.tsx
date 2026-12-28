@@ -13,6 +13,7 @@ import { useAuth } from "@/lib/auth";
 import { formatDuration, timeAgo } from "@/lib/report-utils";
 import { statusTone } from "@/lib/status";
 import { verdictBucket, verdictLabel, verdictTone } from "@/lib/verdict";
+import { NO_VERDICT_GIVEN_SHORT } from "@/lib/verdictHeader";
 import { enrichmentWorkerNotice, type StatusNotice } from "./enrichmentNotice";
 import { unavailableToolsNotice, type UnavailableToolsNotice } from "./unavailableToolsNotice";
 import { mockModeNotice, type MockModeNotice } from "./mockModeNotice";
@@ -102,7 +103,7 @@ function mapApiStats(s: DashboardStatsDTO): DisplayStats {
     malicious_count: verdictLookup["malicious"] || 0,
     suspicious_count: verdictLookup["suspicious"] || 0,
     benign_count: verdictLookup["benign"] || 0,
-    verdict_slices: verdictSlices(byVerdict),
+    verdict_slices: verdictSlices(byVerdict, s.verdicts_not_given),
     avg_duration_seconds: s.avg_duration_seconds || 0,
   };
 }
@@ -284,6 +285,11 @@ export default function DashboardPage() {
                         className={`text-[11px] font-medium px-2 py-0.5 rounded border bg-bg-elevated ${verdictTone(job.verdict).border} ${verdictTone(job.verdict).text}`}
                       >
                         {verdictLabel(job.verdict)}
+                      </span>
+                    )}
+                    {job.verdictNotGiven && (
+                      <span className="text-xs text-text-muted" title={job.verdictNotGiven}>
+                        {NO_VERDICT_GIVEN_SHORT}
                       </span>
                     )}
                     {(!job.verdict || job.status !== "completed") && (

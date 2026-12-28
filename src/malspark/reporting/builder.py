@@ -307,6 +307,7 @@ class MalwareReportBuilder:
         defense = attck_defense_rows(mappings)
         report = MalwareReport(
             verdict=verdict,
+            verdict_not_given=str(self.run_summary.get("verdict_not_given") or "") or None,
             overall_confidence=self.overall_confidence,
             malware_category=self.malware_category,
             severity=severity,

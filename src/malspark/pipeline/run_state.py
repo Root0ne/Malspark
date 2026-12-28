@@ -33,6 +33,7 @@ from pydantic import ValidationError
 from malspark.core.declared_reading import kind_of, reads_as, recorded
 from malspark.core.reputation import is_lookup_entry, reputation_of
 from malspark.pipeline.triage_pack import (
+    LOOKUP_NOT_MADE_NOTE,
     NOT_RUN_PREFIX,
     PIPELINE,
     pack_entries,
@@ -282,7 +283,7 @@ def _lines(
     # worth as much to a model as the answer.
     reputation = [e for e in pack if reads_as(e, "run_state.reputation")]
     if reputation:
-        lines.append(_cut(render_pack([reputation[-1]], 0)))
+        lines.append(_cut(render_pack([reputation[-1]], 0), LOOKUP_NOT_MADE_NOTE))
     # Where the pack holds no answered lookup, a declared lookup an agent made
     # itself is shown beside the pack's own line, read through its declaration;
     # a call to a tool nobody declared that was given the sample's SHA-256 is
@@ -517,8 +518,12 @@ def _agents_lookups(rows: list[Any], sha256: str) -> tuple[LedgerEntry | None, L
     return declared, undeclared
 
 
-def _cut(line: str) -> str:
-    return line if len(line) <= _LINE_CHARS else line[: _LINE_CHARS - 1] + "…"
+def _cut(line: str, closing: str = "") -> str:
+    """``line`` cut to the block's room; the words it closes on, where it does, are kept."""
+    if len(line) <= _LINE_CHARS:
+        return line
+    end = f"…){closing}" if closing and line.endswith(closing) else "…"
+    return line[: _LINE_CHARS - len(end)] + end
 
 
 def _get(row: Any, key: str) -> Any:

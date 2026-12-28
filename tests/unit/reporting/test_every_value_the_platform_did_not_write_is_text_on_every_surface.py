@@ -145,6 +145,7 @@ PROVENANCE: list[tuple[str, str]] = [
             "unmapped_behaviours",
             "acknowledgements",
             "verdict_not_assessed",
+            "verdict_not_given",
             "conclusion",
             r"persistence\[\]\.(evidence_ref|technique_id)",
         )

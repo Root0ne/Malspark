@@ -546,6 +546,7 @@ def _verdict_items(run: RunRecord) -> list[_Item]:
     mr = _map(run.malware_report)
     summary = _map(run.run_summary)
     reading = _text(summary.get("verdict_reading")) or None
+    not_given = _text(summary.get("verdict_not_given"))
     # The report row's columns are what every other surface prints; the
     # document's own fields stand in only for a record that has no row.
     verdict: Any
@@ -569,7 +570,15 @@ def _verdict_items(run: RunRecord) -> list[_Item]:
     # reading, which the verdict row already compares. Shown, not compared.
     from_reading = frozenset({"stated_by"})
     return [
-        _Item("verdict", "Verdict", {"value": verdict, "reading": reading}),
+        _Item(
+            "verdict",
+            "Verdict",
+            {
+                "value": verdict,
+                "reading": reading,
+                **({"not_given": not_given} if not_given else {}),
+            },
+        ),
         _Item(
             "confidence",
             "Confidence",

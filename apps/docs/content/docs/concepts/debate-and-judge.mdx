@@ -149,8 +149,13 @@ Nor is a run Benign that recorded answers of which none read the sample,
 whatever its analysts wrote. Answers that say which file it is, how it is laid
 out, who signed it or what a catalogue or a service holds do not examine it; one
 that reads its code, its text or its behaviour does. So does the answer of a tool
-that declares no kind, whatever its name suggests, and a report a sandbox
-produced. A judge that answers Benign over such a run is asked once. If it keeps
+that declares no kind and a report a sandbox produced. Opening, selecting or
+changing the program on its server, how a server, a service or one of its tasks
+stands, and a list of imports, exports, segments or of the server's own analyzers
+and scripts examine nothing either. Where no declaration says that a tool does
+one of these and only its name suggests it, on any server, its call and its
+answer decide: code, bytes, or an answer about one thing in the program counts.
+A judge that answers Benign over such a run is asked once. If it keeps
 the word, the run publishes Suspicious with the reason, is marked degraded and
 publishes no confidence.
 
@@ -160,7 +165,8 @@ states none, the objects of its bundle decide: a malware object reads as
 Malware, and indicators or techniques alone as Suspicious. When they decide
 nothing, the inconclusive verdict, Suspicious, is published, never Benign.
 Either way the run is marked degraded with the reason, and no confidence is
-published.
+published. Where nothing decided it, or the judge never answered, the report and
+the console say beside the word that no verdict was given, and why.
 
 Each technique is checked before it is published. The id must exist in the
 ATT&CK catalogue for the sample's platform, and a claim behind it must

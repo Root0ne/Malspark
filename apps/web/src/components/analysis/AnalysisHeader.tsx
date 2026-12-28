@@ -12,6 +12,7 @@ import { formatBytes, formatDateTime, formatDuration, truncateMiddle } from "@/l
 import { jobFinished } from "@/lib/runFailure";
 import { statusTone } from "@/lib/status";
 import { verdictLabel, verdictTone } from "@/lib/verdict";
+import { NO_VERDICT_GIVEN_SHORT } from "@/lib/verdictHeader";
 import { canAskFollowUp } from "./followUps";
 import ConfidenceMeter from "./ConfidenceMeter";
 import {
@@ -51,6 +52,8 @@ const MAX_TAGS = 3;
 export interface HeaderFacts {
   verdict: string | null;
   verdictWord: string;
+  /** Why nobody gave the verdict, where nobody did; said beside its word. */
+  notGiven: string | null;
   confidence: VerdictConfidence;
   family: string | null;
   name: string;
@@ -78,6 +81,7 @@ export function headerFacts(
         : reportError || !job
           ? "Report not loaded"
           : "No report stored",
+    notGiven: (report?.verdict_not_given ?? mr?.verdict_not_given)?.trim() || null,
     /* The confidence the API publishes with the verdict. A verdict it
      * published without one (a fallback reading) is "not assessed", never the
      * structured report's own number. */
@@ -166,6 +170,11 @@ export default function AnalysisHeader({
         <p className={`flex items-center gap-2 text-base font-semibold ${tone.text}`} data-testid="verdict-word">
           <span aria-hidden="true" className="h-2.5 w-2.5 rounded-full" style={{ background: tone.fill }} />
           {facts.verdictWord}
+          {facts.notGiven && (
+            <span className="text-sm font-normal text-status-orange" title={facts.notGiven} data-testid="verdict-not-given">
+              {NO_VERDICT_GIVEN_SHORT}
+            </span>
+          )}
         </p>
         {/* On a phone the meter takes the line under the verdict, so the
             verdict and the actions share the first. */}
@@ -275,6 +284,7 @@ export function CompactVerdict({ facts }: { facts: HeaderFacts }) {
       <span className={`flex shrink-0 items-center gap-1.5 font-semibold ${tone.text}`}>
         <span aria-hidden="true" className="h-2 w-2 rounded-full" style={{ background: tone.fill }} />
         {facts.verdictWord}
+        {facts.notGiven && <span className="font-normal text-status-orange">{NO_VERDICT_GIVEN_SHORT}</span>}
       </span>
       <span className="hidden shrink-0 md:inline-flex">
         <ConfidenceMeter confidence={facts.confidence} compact />

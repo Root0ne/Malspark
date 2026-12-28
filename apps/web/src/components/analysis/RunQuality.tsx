@@ -19,6 +19,7 @@ import { validationRowClass, validationRowText } from "@/lib/validationRows";
 import {
   assessedSeverity,
   verdictHeadline,
+  verdictNotGivenNote,
   verdictReadingNote,
   VERDICT_CONFLICT_NOTE,
 } from "@/lib/verdictHeader";
@@ -74,6 +75,7 @@ export default function RunQuality() {
     assessedSeverity(mr),
   );
   const readingNote = verdictReadingNote(report?.verdict_reading);
+  const notGivenNote = verdictNotGivenNote(report?.verdict, report?.verdict_not_given ?? mr?.verdict_not_given);
   const stopNote = jobStopNote(job?.status, job?.error_message);
   const profile = (runSummary as {
     profile?: { name?: string; analysts?: string[] } | null;
@@ -109,7 +111,9 @@ export default function RunQuality() {
             <h3 className="text-[11px] text-text-muted mb-1.5">Verdict</h3>
             <p className={headline.conflict ? "text-status-orange" : undefined}>{headline.text}</p>
             {headline.conflict && <p className="text-status-orange">{VERDICT_CONFLICT_NOTE}</p>}
-            {readingNote && <p className="text-status-orange">{readingNote}</p>}
+            {notGivenNote
+              ? <p className="text-status-orange" data-testid="verdict-not-given">{notGivenNote}</p>
+              : readingNote && <p className="text-status-orange">{readingNote}</p>}
             {/* The run's own words for why it is not whole, which the
                 remarks under the header say only generically. */}
             {report.incomplete_reason && (

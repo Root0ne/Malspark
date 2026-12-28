@@ -200,7 +200,7 @@ def test_a_tool_that_runs_any_script_it_is_given_is_left_undeclared(
         "whatever script or command it is given, so what it does is whatever that does."
     ]
     # The reason is the platform's reading of the tool's listing, not a declaration.
-    assert facts["platform_read"] == ["effects.why_undeclared"]
+    assert facts["platform_read"] == ["kind", "effects.why_undeclared"]
 
 
 def _declared_as_shipped(key: str) -> dict[str, Any]:
@@ -286,6 +286,29 @@ def test_the_cape_sidecar_asks_the_operator_s_own_sandbox(
     facts = facts_record("provider:cape2", tool, declared=shipped)
     assert facts is not None and facts["kind"] == ""
     assert facts["effects"] == {"executes": "no", "network": network, "third_party": "no"}
+
+
+@pytest.mark.parametrize("tool", ["get_cuckoo_status", "get_task_status"])
+def test_a_status_the_sidecar_could_not_read_is_filed_as_failed(tool: str) -> None:
+    """The sidecar says an error in prose, which is read of a tool that declares no kind."""
+    from malspark.schemas.evidence import build_entry
+
+    def filed(output: str) -> tuple[bool, str | None]:
+        entry = build_entry(
+            entry_id="ev_0001",
+            stage="dynamic",
+            agent="a",
+            server=None,
+            source="provider:cape2",
+            tool=tool,
+            args={},
+            output=output,
+            seq=1,
+        )
+        return entry.ok, entry.error
+
+    assert filed("Error: CAPE API unreachable") == (False, "Error: CAPE API unreachable")
+    assert filed('{"error": false, "data": "reported"}') == (True, None)
 
 
 def test_a_submission_to_the_sidecar_s_sandbox_is_told_where_the_disclosure_placed_it(

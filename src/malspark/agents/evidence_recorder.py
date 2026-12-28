@@ -500,6 +500,7 @@ class EvidenceRecorder:
         structured_content: dict[str, Any] | None = None,
         whole: str | None = None,
         whole_structure: dict[str, Any] | None = None,
+        record_from: Sequence[str] = (),
         hints: Any = None,
         failure_note: Callable[[], str] | None = None,
         beside: Beside = NOTHING_BESIDE,
@@ -535,7 +536,9 @@ class EvidenceRecorder:
         (``schemas.evidence_spill``): the answer when the guardrail cut it or
         the conversation had no room for it, the structure when the entry
         keeps none although it adds something to the text. A repeat keeps
-        neither; the entry it names holds the answer. ``hints`` are the MCP
+        neither; the entry it names holds the answer. ``record_from`` are the
+        texts a reputation lookup's record is read from where the guardrail
+        cut its answer (``schemas.evidence.build_entry``). ``hints`` are the MCP
         hints the tool's own server gave it when it was attached, kept on the
         entry's facts record beside the declaration.
 
@@ -597,6 +600,7 @@ class EvidenceRecorder:
             hints=hints,
             documents=beside.documents,
             documents_dropped=beside.dropped,
+            record_from=record_from,
         )
         if failure_note is not None and not entry.ok and not repeated_of:
             note = failure_note()
@@ -2504,13 +2508,19 @@ def _record_tool(
     from langchain_core.tools import StructuredTool
 
     from malspark.agents.output_shortening import bounding_arguments, narrowing_arguments
-    from malspark.agents.server_names import ServerNamedTool, server_names, to_server_names
+    from malspark.agents.server_names import (
+        ServerNamedTool,
+        given_at_default,
+        server_names,
+        to_server_names,
+    )
     from malspark.agents.tool_pinning import (
         declared_facts_of,
         declared_name_of,
         declared_source_of,
         server_of,
     )
+    from malspark.core.declared_reading import with_arguments_at_default
 
     func = getattr(tool, "func", None)
     coroutine = getattr(tool, "coroutine", None)
@@ -3422,6 +3432,9 @@ def _record_tool(
             whole_structure=whole_structure,
             beside=NOTHING_BESIDE if same else beside,
         )
+        # What the model left out is filled with the default its tool's listing
+        # states: only here, where the listing is at hand, can the entry say so.
+        entry.facts = with_arguments_at_default(entry.facts, given_at_default(args_schema, kwargs))
         # The rest of the answer, inside the room its own text left of the
         # call's limit, and what of it did not fit.
         under = beside_shown(holder or entry.id, beside) + _charged(beside_left_out(beside))

@@ -23,6 +23,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
+from pydantic import ValidationError
+
 from malspark.agents.base_agent import (
     NO_STRUCTURED_REPORT_STATUS,
     claims_under_disputes_sentence,
@@ -172,11 +174,13 @@ from malspark.pipeline.outcome import (
     VERDICT_READ_FALLBACK,
     corrected_reasons,
     decide_from_bundle,
+    judge_did_not_answer,
     normalise_verdict,
     read_stated_verdict,
     unrecognised_verdict_reason,
     unstated_verdict_reason,
     verdict_for_run,
+    verdict_not_given,
     verdict_reading,
 )
 from malspark.pipeline.revision_merge import (
@@ -210,6 +214,7 @@ from malspark.pipeline.sycophancy_detector import (
     detect_sycophancy,
 )
 from malspark.pipeline.triage_pack import (
+    NO_TOOL_TO_CALL,
     NOT_RUN_PREFIX,
     PIPELINE,
     CapaSettings,
@@ -218,6 +223,7 @@ from malspark.pipeline.triage_pack import (
     PackInputs,
     budgeted_entries,
     failure_reason,
+    lost_unmade,
     pack_block,
     pack_entries,
     process_searches,
@@ -1766,7 +1772,10 @@ def _reputation_lookup(container: ServiceContainer, sha256: str) -> Any:
             truncation_ledger=container.get_truncation_ledger(),
         )
         if not tools:
-            why = "; ".join(reasons) or f"{server} offered no tool named {tool_name}"
+            # No call was made, and the run was to have one: the entry says both.
+            why = NO_TOOL_TO_CALL.format(
+                why="; ".join(reasons) or f"{server} offered no tool named {tool_name}"
+            )
             return recorder.record(
                 tool=tool_name,
                 args=args,
@@ -1814,6 +1823,11 @@ def _reputation_lookup(container: ServiceContainer, sha256: str) -> Any:
             declared_name=tool_name,
             output=output,
             beside=answered.beside,
+            cut=answered.cut,
+            not_shown=answered.not_shown,
+            whole=answered.whole,
+            # The counts are the answer's, not those of what the guardrail left.
+            record_from=(answered.whole or "", output),
             started_at=wall_clock,
             duration_ms=int((time.monotonic() - started) * 1000),
         )
@@ -2185,7 +2199,10 @@ def _server_step_call(container: ServiceContainer, artefacts: Any = None) -> Any
         )
         if not tools:
             return answer(
-                "; ".join(reasons) or f"{server} offered no tool named {tool_name}", ok=False
+                NO_TOOL_TO_CALL.format(
+                    why="; ".join(reasons) or f"{server} offered no tool named {tool_name}"
+                ),
+                ok=False,
             )
         staged, staging_reasons = _stage(container, tools[:1], container.job_key())
         staged = _mounted(container, tools[:1], staged)
@@ -2252,7 +2269,8 @@ def tool_failures(
     Keyed by tool and message so a call that failed the same way five times
     is one row with a count of five; the report header and the console read
     this rather than walking the ledger. A step the pack's budget stopped is
-    not a failure and is left out, as the run-state block leaves it out.
+    not a failure and is left out, as the run-state block leaves it out; one
+    whose server gave no tool to call is an operator's to fix and is listed.
 
     Nothing is cut here unless the caller asks: ``limit`` is how many distinct
     failures are listed (the rest said as "and N more"), ``message_chars`` how
@@ -2274,7 +2292,7 @@ def tool_failures(
         if str(getattr(entry, "error", "") or "").startswith(REFUSAL_PREFIX):
             continue
         message = str(getattr(entry, "error", "") or getattr(entry, "output", "") or "").strip()
-        if message.startswith(NOT_RUN_PREFIX):
+        if message.startswith(NOT_RUN_PREFIX) and not lost_unmade(entry):
             continue
         if message_chars is not None:
             message = trim_output(message, message_chars)
@@ -7330,13 +7348,15 @@ def _failed_verdict_summary(
     own_stage: dict[str, Any] | None,
     reasons: list[str],
     choices: Sequence[str] = (),
+    not_given: str = "",
 ) -> dict[str, Any] | None:
     """The run summary of a run whose judge failed, or ``None`` when none can be built.
 
     What the run did is not lost with its verdict: the stages, the spend, the
     tokens, the bounds hit, the triage facts and the sandbox are read from the
     same places the judge's own summary reads them, the verdict is the
-    pipeline's Suspicious, and the run is degraded for ``reasons``. Each block
+    pipeline's Suspicious, said to be nobody's (``not_given``), and the run is
+    degraded for ``reasons``. Each block
     is read apart, so one that cannot be read leaves the others. Never raises.
     """
     try:
@@ -7374,6 +7394,7 @@ def _failed_verdict_summary(
                 logger.debug("failed-verdict summary: %s not read (%s).", name, exc)
         summary = builder.build().to_dict()
         summary["verdict_reading"] = VERDICT_READ_FALLBACK
+        summary["verdict_not_given"] = not_given
         return summary
     except Exception as exc:  # noqa: BLE001 — a summary never fails the fallback verdict
         logger.warning("RunSummary of the failed verdict not built (%s).", exc)
@@ -7511,6 +7532,24 @@ def _verdict_ceiling_reasons(
     return [str(v.message) for v in violations if v.code == VERDICT_AGENT_CEILING_CODE]
 
 
+def _standing_server_reasons(container: Any, ledger: Any) -> list[str]:
+    """The reasons of the servers this job could not attach, less those the run made good.
+
+    ``triage_pack.standing_reasons`` over the ledger's readable rows, with how
+    often each server failed to attach where the container counted it.
+    """
+    reasons = [str(reason) for reason in container.server_degradation_reasons()]
+    if not reasons:
+        return reasons
+    rows: list[LedgerEntry] = []
+    for row in ledger or ():
+        with suppress(ValidationError):
+            rows.append(row if isinstance(row, LedgerEntry) else LedgerEntry.model_validate(row))
+    count = getattr(container, "server_attach_failures", None)
+    failures = count() if callable(count) else None
+    return standing_reasons(reasons, rows, failures if isinstance(failures, dict) else None)
+
+
 def run_coverage(
     state: Mapping[str, Any],
     container: Any,
@@ -7533,7 +7572,9 @@ def run_coverage(
     server_reasons: list[str] = []
     shortened: list[str] = []
     with suppress(Exception):
-        server_reasons = [str(r) for r in container.server_degradation_reasons()]
+        server_reasons = _standing_server_reasons(
+            container, ledger if ledger is not None else state.get("evidence_ledger")
+        )
     with suppress(Exception):
         shortened = [str(r) for r in container.get_truncation_ledger().input_shortened]
     rests = held.get("server_rests")
@@ -7949,7 +7990,7 @@ def make_judge_node(
             # threat-intel lookups.
             _degradation_reasons.extend(
                 reason
-                for reason in container.server_degradation_reasons()
+                for reason in _standing_server_reasons(container, _ledger)
                 if reason_applies_to_format(reason, str(state.get("file_type") or ""))
             )
             # The operator's spend ceiling, when it ended tool phases: the
@@ -8317,6 +8358,14 @@ def make_judge_node(
                 _verdict_codes
                 & {VERDICT_FALLBACK_CODE, VERDICT_TIMEOUT_CODE, VERDICT_AGENT_CEILING_CODE}
             )
+            # Why nobody gave the verdict published, where nobody did: a field
+            # of its own in the run summary and the report, because the word
+            # beside it is one a judge may state.
+            _not_given = (
+                verdict_not_given(bundle, refused=VERDICT_AGENT_CEILING_CODE in _verdict_codes)
+                if isinstance(bundle, Bundle)
+                else ""
+            )
             if _stated is not None or _recorded:
                 _verdict_fallback = {
                     "decision": decision,
@@ -8340,6 +8389,8 @@ def make_judge_node(
                         and bundle.x_malspark_assessment is not None
                         and normalise_verdict(bundle.x_malspark_assessment.verdict) == decision
                     ),
+                    # For a run whose summary could not be built.
+                    **({"not_given": _not_given} if _not_given else {}),
                 }
 
             # What the analysts and the judge were told and did not fix. Both
@@ -8447,6 +8498,8 @@ def make_judge_node(
                 run_summary_dict["verdict_reading"] = (
                     verdict_reading(bundle) if isinstance(bundle, Bundle) else VERDICT_READ_FALLBACK
                 )
+                if _not_given:
+                    run_summary_dict["verdict_not_given"] = _not_given
                 # Read back from the summary as stored, so the line says what
                 # the stored summary and the report say.
                 logger.info("RunSummary built: %s", summary_counts_line(run_summary_dict))
@@ -8554,7 +8607,11 @@ def make_judge_node(
                 display_name=label_of(container, JUDGE_AGENT_KEY),
                 role="judge",
                 text=(
-                    f"Verdict: {decision}."
+                    (
+                        f"No verdict was given: {_not_given}. {decision} is published in its place."
+                        if _not_given
+                        else f"Verdict: {decision}."
+                    )
                     + (
                         " Run flagged as degraded — "
                         + "; ".join(_degradation_reasons)
@@ -8563,7 +8620,7 @@ def make_judge_node(
                         # the confidence it set was in the one it gave.
                         + (
                             ""
-                            if _inconclusive
+                            if _inconclusive or _not_given
                             else " The judge was told this and set its confidence knowing it."
                         )
                         if _degraded_mode
@@ -8655,6 +8712,7 @@ def make_judge_node(
             # and the coverage of a run whose judge failed were absent without
             # notice.
             _judge_failed = f"judge failed ({type(e).__name__}){_not_repeated}"
+            _no_verdict = judge_did_not_answer(type(e).__name__)
             # The reasons may not have been split yet: the judge can fail
             # before the body assembles them.
             _failed_reasons, _moved = split_operator_choices(_degradation_reasons, _not_configured)
@@ -8677,6 +8735,8 @@ def make_judge_node(
                         # The class of the failure and nothing else; the same
                         # rule the published line above follows.
                         "failure": describe_exception(e),
+                        # For a run whose summary could not be built.
+                        "not_given": _no_verdict,
                     },
                     "degraded_mode": True,
                     "degradation_reasons": _failed_reasons,
@@ -8687,6 +8747,7 @@ def make_judge_node(
                         _failed_record.get("stage_results"),
                         _failed_reasons,
                         _failed_choices,
+                        _no_verdict,
                     ),
                     "evidence_ledger": _judge_evidence(),
                     **_judge_budget(container),
@@ -9032,6 +9093,9 @@ def make_report_node(
             # produces. It walks every section of every report, which on a
             # full run is the other half of the report node's loop time.
             report = await asyncio.to_thread(builder.build_deterministic)
+            report.verdict_not_given = report.verdict_not_given or (_fallback or {}).get(
+                "not_given"
+            )
             # Thread the judge node's exact opcode-hash family overlap into the
             # report (deterministic code-reuse links). Best-effort post-build,
             # mirroring how ``similar_samples`` is populated in enrichment.
@@ -9447,7 +9511,7 @@ def make_report_node(
                 else f"{report.overall_confidence:.2f}"
             )
             _final_desc = (
-                f"Verdict: {report.verdict} "
+                f"Verdict: {report.verdict_as_published()} "
                 f"(confidence={_confidence}; "
                 f"severity={report.severity.rating if report.severity else 'not assessed'})"
             )

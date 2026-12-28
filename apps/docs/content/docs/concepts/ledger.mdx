@@ -62,7 +62,7 @@ This is `ev_0094` from the [benchmark](/docs/benchmark/) run, as
 | `ok`, `error`, `remediation` | Whether the call succeeded. A failed call is still an entry, with the error and what would fix it. |
 | `truncated` | Set when a per-agent byte budget dropped the output. The call is kept and counted. |
 | `repeated_of` | Set when the same call was made again and answered from the earlier entry. |
-| `facts` | What the platform knows about the tool: the kind of answer, and whether it executes the sample, uses the network or reaches a third party. |
+| `facts` | What the platform knows about the tool: the kind of answer, and whether it executes the sample, uses the network or reaches a third party. Also which arguments of the call hold the default the tool's listing states. |
 | `digest`, `chain` | The seal. See below. |
 
 ## How claims use it

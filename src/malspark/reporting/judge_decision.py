@@ -113,8 +113,8 @@ def judge_decision(report: MalwareReport) -> JudgeDecision:
 def judge_stated_the_verdict(report: MalwareReport) -> bool:
     """Whether the verdict ``report`` publishes is one the judge itself stated.
 
-    Not one nobody assessed, one the run put in the place of the judge's
-    (``outcome.verdict_for_run``), nor one the pipeline read another way
+    Not one nobody assessed or gave (``verdict_not_given``), one the run put in the place of
+    the judge's (``outcome.verdict_for_run``), nor one the pipeline read another way
     (``run_summary["verdict_reading"]``: no answer, none it could read, none stated). A
     confidence is published only with a verdict the judge stated, so an answer cut after
     its assessment counts by it. A report stored before the reading was kept says nothing
@@ -122,7 +122,9 @@ def judge_stated_the_verdict(report: MalwareReport) -> bool:
     """
     from malspark.pipeline.outcome import INCONCLUSIVE_REASONS, VERDICT_READ_STATED
 
-    if report.verdict_not_assessed or set(INCONCLUSIVE_REASONS) & set(report.degradation_reasons):
+    if report.verdict_not_assessed or report.verdict_not_given:
+        return False
+    if set(INCONCLUSIVE_REASONS) & set(report.degradation_reasons):
         return False
     reading = report.run_summary.get("verdict_reading") or VERDICT_READ_STATED
     return reading == VERDICT_READ_STATED or report.overall_confidence is not None

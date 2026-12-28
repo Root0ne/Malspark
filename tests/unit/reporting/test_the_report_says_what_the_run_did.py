@@ -83,9 +83,14 @@ class TestWhoExaminedTheFile:
         ],
     )
     def test_the_debate_is_said_as_it_was(self, rounds: int | None, reason: str, said: str) -> None:
-        _, bundle = _both(_report(run_summary=_summary(3, rounds, reason)))
-
+        report = _report(run_summary=_summary(3, rounds, reason))
+        _, bundle = _both(report)
         assert said in bundle
+
+        # Where no judge gave the verdict, the same clause leads what is said of that.
+        _, bundle = _both(report.model_copy(update={"verdict_not_given": "it did not answer"}))
+        led = said.replace("a judge stated the verdict", "no judge gave a verdict (it did not")
+        assert led.replace("A judge stated the verdict", "No judge gave a verdict (it") in bundle
 
 
 class TestEachDetonationIsCountedForItself:

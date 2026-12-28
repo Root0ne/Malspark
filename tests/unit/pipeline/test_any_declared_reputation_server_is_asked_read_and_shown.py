@@ -228,7 +228,7 @@ class TestThePackAsksIt:
         assert (entry.output, entry.embedded_text) == (json.dumps(ANSWER), "embedded words")
         assert entry.structured == ANSWER and result.facts.reputation_malicious == 9
 
-    def test_an_answer_the_guardrail_cut_keeps_its_counts_and_its_row(
+    def test_an_answer_the_guardrail_cut_says_so_and_keeps_its_counts_and_its_row(
         self, installed: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         settings = installed(_settings(hashrep=INVENTED))
@@ -237,23 +237,28 @@ class TestThePackAsksIt:
             result, _ = _ask(settings, tmp_path, json.dumps(ANSWER))
             (entry,) = [e for e in result.entries if e.server == "hashrep"]
             row = _reputation_row(MarkdownRenderer().render(_report([entry])))
-            return result.facts.reputation_malicious, entry.reputation, render_pack([entry], 0), row
+            held = (result.facts.reputation_malicious, entry.reputation, row)
+            return held, entry.truncated, render_pack([entry], 0)
 
-        whole = _read()
+        whole, was_cut, line = _read()
+        assert not was_cut and "Completeness" not in line
 
         async def cut(tool: _Tool, args: dict[str, Any]) -> str:
             note_answer_cut(1234)
-            note_answer_whole(tool.answer + " and more")
-            return tool.answer
+            note_answer_whole(tool.answer)
+            return tool.answer[:20]
 
         monkeypatch.setattr(_Tool, "ainvoke", cut)
-        assert _read() == whole
-        assert whole[0] == 9 and "9" in whole[3]
+        held, was_cut, line = _read()
+        assert held == whole and was_cut
+        assert whole[0] == 9 and "9" in whole[2]
+        assert "left out 1,234 characters of this answer" in line and "9" in line
 
     @pytest.mark.parametrize("held_back", [{"cut": 1234}, {"not_shown": 9_000}])
     def test_so_does_one_a_server_step_of_the_pack_asked(
         self, installed: Any, tmp_path: Path, held_back: dict[str, int]
     ) -> None:
+        """Also where the whole answer was not kept or is no document: what is there is read."""
         installed(_settings(hashrep=INVENTED))
         step = PackStep(id="rep", tool="lookup_digest", server="hashrep")
         inputs = _inputs(_write(tmp_path, "s.exe", _pe()), "pe", sha256=SHA, steps=(step,))
@@ -277,11 +282,14 @@ class TestThePackAsksIt:
             pack._server(step)
             (entry,) = recorder.entries
             row = _reputation_row(MarkdownRenderer().render(_report([entry])))
-            return entry.reputation, entry.truncated, render_pack([entry], 0), row
+            return (entry.reputation, row), entry.truncated, render_pack([entry], 0)
 
-        whole = _read()
-        assert _read(**held_back, whole=json.dumps(ANSWER) + " and more") == whole
-        assert whole[0]["malicious"] == 9 and "9" in whole[3]
+        whole, was_cut, line = _read()
+        assert whole[0]["malicious"] == 9 and "9" in whole[1] and not was_cut
+        for text in (json.dumps(ANSWER) + " and more", None):
+            held, was_cut, line = _read(**held_back, whole=text)
+            assert held == whole and was_cut
+            assert "characters" in line and "9" in line
 
     def test_its_failure_reads_as_a_reputation_failure(
         self, installed: Any, tmp_path: Path

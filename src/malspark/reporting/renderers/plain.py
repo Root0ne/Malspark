@@ -63,7 +63,7 @@ def _verdict(report: MalwareReport) -> Iterable[str]:
     if report.verdict_not_assessed:
         yield f"Verdict: not assessed ({report.verdict_not_assessed})"
         return
-    yield f"Verdict: {report.verdict}"
+    yield f"Verdict: {report.verdict_as_published()}"
     confidence = report.overall_confidence
     yield f"Confidence: {'not assessed' if confidence is None else f'{confidence:.0%}'}"
     yield f"Severity: {report.severity.rating if report.severity else 'not assessed'}"

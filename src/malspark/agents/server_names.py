@@ -25,7 +25,7 @@ from __future__ import annotations
 import functools
 import inspect
 import keyword
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Annotated, Any
 
 from langchain_core.tools import StructuredTool
@@ -131,6 +131,28 @@ def to_server_names(model: Any, kwargs: dict[str, Any]) -> dict[str, Any]:
     if not aliases:
         return kwargs
     return {aliases.get(name, name): value for name, value in kwargs.items()}
+
+
+def given_at_default(model: Any, kwargs: Mapping[str, Any]) -> tuple[str, ...]:
+    """The arguments of a call that hold the default ``model`` states, by the server's names.
+
+    ``model`` is built from the tool's own listing. An argument that must be
+    given and one of no stated default (held as ``None``) have none to hold.
+    """
+    fields = getattr(model, "model_fields", None)
+    if not isinstance(fields, dict):
+        return ()
+    aliases = _aliases(model)
+    found: list[str] = []
+    for name, field in fields.items():
+        named = str(aliases.get(name, name))
+        if field.is_required() or field.default is None or named not in kwargs:
+            continue
+        value = kwargs[named]
+        # ``True`` equals 1 and is another value.
+        if isinstance(value, bool) == isinstance(field.default, bool) and value == field.default:
+            found.append(named)
+    return tuple(found)
 
 
 def _with_aliases(offered: type[BaseModel], aliases: dict[str, str]) -> type[BaseModel]:

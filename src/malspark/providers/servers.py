@@ -300,7 +300,7 @@ def _run_async(coro: Any, label: str) -> None:
     """
     from malspark.agents.base_agent import run_coro_blocking
 
-    run_coro_blocking(coro, hard_timeout=120.0, label=label)
+    run_coro_blocking(coro, hard_timeout=REATTACH_TIMEOUT, label=label)
 
 
 def _run_async_result(coro: Any, label: str, hard_timeout: float) -> Any:
@@ -342,8 +342,8 @@ _ATTACHED_HANDLES: set[ServerHandle] = set()
 _HOOK_REGISTERED = threading.Event()
 
 
-# How long a server gets to come back up when it is attached again inside a
-# call: as long as a blocking attach waits for its handshake.
+# How long a blocking attach waits for a server's handshake, and as long a
+# server gets to come back up when it is attached again inside a call.
 REATTACH_TIMEOUT = 120.0
 
 
@@ -2412,6 +2412,9 @@ class ServerRegistry:
         # ``degradation_reasons`` so the run summary says which server was
         # missing, rather than the report simply being thinner than the last.
         self.degradation_reasons: list[str] = []
+        # How often each server failed to attach, by its key: what tells a
+        # failure the triage pack alone met from one an agent met too.
+        self.attach_failures: dict[str, int] = {}
 
     def answer_sizer(self) -> Any:
         """The MCP toolkit's own answer guardrail, for an in-process tool's answer.
@@ -2808,10 +2811,7 @@ class ServerRegistry:
                     role,
                     exc,
                 )
-                reason = UNAVAILABLE_REASON.format(name=handle.name)
-                reasons.append(reason)
-                if reason not in self.degradation_reasons:
-                    self.degradation_reasons.append(reason)
+                reasons.append(self._unattached(handle.name))
                 continue
             renamed = self._merge(handle, tools, seen)
             if renamed:
@@ -2856,10 +2856,7 @@ class ServerRegistry:
                     role,
                     exc,
                 )
-                reason = UNAVAILABLE_REASON.format(name=handle.name)
-                reasons.append(reason)
-                if reason not in self.degradation_reasons:
-                    self.degradation_reasons.append(reason)
+                reasons.append(self._unattached(handle.name))
                 continue
             renamed = self._merge(handle, tools, seen)
             if renamed:
@@ -2898,6 +2895,13 @@ class ServerRegistry:
             return [], [f"{unavailable}: {withheld}" if withheld else unavailable]
         return picked, []
 
+    def _unattached(self, name: str) -> str:
+        """Count one failed attach of server ``name`` and return the reason it gives the run."""
+        self.attach_failures[name] = self.attach_failures.get(name, 0) + 1
+        reason = UNAVAILABLE_REASON.format(name=name)
+        self._record([reason])
+        return reason
+
     def _record(self, reasons: list[str]) -> None:
         for reason in reasons:
             if reason not in self.degradation_reasons:
@@ -2927,9 +2931,7 @@ class ServerRegistry:
             handle.open(job_id, **context)
         except Exception as exc:  # noqa: BLE001 — a referenced server always degrades
             logger.warning("mcp server '%s' could not be attached: %s", handle.name, exc)
-            reasons = [UNAVAILABLE_REASON.format(name=handle.name)]
-            self._record(reasons)
-            return [], reasons
+            return [], [self._unattached(handle.name)]
         picked, reasons = self._ref_tools(handle, ref)
         self._record(reasons)
         tools: list[BaseTool] = []
@@ -2971,9 +2973,7 @@ class ServerRegistry:
             await handle.aopen(job_id, **context)
         except Exception as exc:  # noqa: BLE001 — a referenced server always degrades
             logger.warning("mcp server '%s' could not be attached: %s", handle.name, exc)
-            reasons = [UNAVAILABLE_REASON.format(name=handle.name)]
-            self._record(reasons)
-            return [], reasons
+            return [], [self._unattached(handle.name)]
         picked, reasons = self._ref_tools(handle, ref)
         self._record(reasons)
         tools: list[BaseTool] = []

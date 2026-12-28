@@ -1218,6 +1218,8 @@ def verdict_said(report: MalwareReport) -> str:
 
     if report.verdict_not_assessed:
         return f"not assessed ({report.verdict_not_assessed})"
+    if report.verdict_not_given:
+        return report.verdict_as_published()
     if judge_stated_the_verdict(report):
         unrated = report.overall_confidence is None
         return f"{report.verdict} (no confidence assessed)" if unrated else report.verdict

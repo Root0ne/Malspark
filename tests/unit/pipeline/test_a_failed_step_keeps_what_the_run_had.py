@@ -69,6 +69,7 @@ class TestAFailedJudgeKeepsTheRunsReasons:
         assert summary["degraded_mode"] is True
         assert summary["degradation_reasons"] == update["degradation_reasons"]
         assert summary["verdict_reading"] == VERDICT_READ_FALLBACK
+        assert summary["verdict_not_given"] == "the judge did not answer (TimeoutError)"
         assert summary["file_hash"] == "a" * 64
 
     def test_the_verdict_stage_is_said_to_have_failed(self) -> None:

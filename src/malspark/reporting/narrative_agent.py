@@ -502,7 +502,7 @@ def findings_lines(
         (
             f"Verdict: not assessed ({report.verdict_not_assessed})"
             if report.verdict_not_assessed
-            else f"Verdict: {report.verdict}"
+            else f"Verdict: {report.verdict_as_published()}"
         ),
         (
             "Overall confidence: not assessed"

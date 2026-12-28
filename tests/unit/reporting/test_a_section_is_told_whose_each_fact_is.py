@@ -316,6 +316,15 @@ class TestWhereNoJudgeDecided:
         held = _headings(section, _report(overall_confidence=None))
         assert held[JUDGED_FACTS_HEADING]["verdict"] == '"Malware (no confidence assessed)"'
 
+    @pytest.mark.parametrize("section", ["executive_summary", "summary", "conclusion"])
+    def test_a_word_published_where_no_judge_gave_a_verdict_says_so(self, section: str) -> None:
+        held = _headings(section, _unjudged(verdict_not_given="the judge did not answer"))
+        assert "verdict" not in held.get(JUDGED_FACTS_HEADING, {})
+        assert held[RECORD_FACTS_HEADING]["verdict"] == (
+            '"Suspicious (no verdict was given: the judge did not answer; the word is published '
+            'in its place)"'
+        )
+
     def test_a_run_with_no_verdict_says_so_in_its_place(self) -> None:
         held = _headings("summary", _unjudged(verdict_not_assessed="the run was stopped"))
         assert held[RECORD_FACTS_HEADING]["verdict"] == '"not assessed (the run was stopped)"'

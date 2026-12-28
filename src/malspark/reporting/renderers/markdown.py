@@ -588,6 +588,8 @@ class MarkdownRenderer:
                 "\n> **[NO VERDICT]** No verdict and no confidence were assessed: "
                 f"{_one_line(report.verdict_not_assessed)}, so no judge stated one."
             )
+        elif report.verdict_not_given:
+            lines.append(_no_verdict_given(report))
         elif report.overall_confidence is None:
             lines.append(
                 "\n> **[NO CONFIDENCE ASSESSED]** This verdict carries no "
@@ -2521,6 +2523,8 @@ class MarkdownRenderer:
         return "\n".join(lines).rstrip()
 
     def _appendix_run(self, report: MalwareReport, ctx: _Context | None = None) -> str:
+        from malspark.pipeline.outcome import verdict_as_published
+
         run_summary = report.run_summary or {}
         # The platform's own words around values each set in by itself
         # (:func:`_placed`): its spans kept, every other character Markdown
@@ -2564,7 +2568,8 @@ class MarkdownRenderer:
             lines.append(_item(f"Per stage: {spent_per_stage}"))
         verdict = run_summary.get("final_decision")
         if verdict:
-            lines.append(_item(f"Verdict: {verdict}"))
+            said = verdict_as_published(str(verdict), run_summary.get("verdict_not_given"))
+            lines.append(_item(f"Verdict: {said}"))
         # Said whenever no live sandbox observed the run: a reader of the
         # report's prose has to be able to tell a detonation that did nothing
         # from none at all.
@@ -2830,10 +2835,15 @@ class MarkdownRenderer:
             )
         else:
             stated, counted = _judge_bundle(summary)
+            given = (
+                f"no judge gave a verdict ({_one_line(report.verdict_not_given)})"
+                if report.verdict_not_given
+                else f"a judge stated the verdict{stated}"
+            )
             lines.append(
-                f"This report was produced by {analysts_words(report)} "
-                f"working over tool servers. {_debate_words(report)} judge "
-                f"stated the verdict{stated}, and a report model wrote the assessed prose."
+                f"This report was produced by {analysts_words(report)} working over tool "
+                f"servers. {_after_the_debate(report, given)}, and a report model wrote the "
+                "assessed prose."
                 f"{counted} Every tool call is in Appendix A. " + CUT_CELL_SENTENCE
             )
         lines.append("")
@@ -3823,12 +3833,13 @@ def debate_held(report: MalwareReport) -> bool | None:
     return None if reason == "unknown" else False
 
 
-def _debate_words(report: MalwareReport) -> str:
-    """What came before the judge, up to the article of the sentence on the judge."""
+def _after_the_debate(report: MalwareReport, judged: str) -> str:
+    """What is said of the judge, after what the run records of a debate before it."""
     held = debate_held(report)
     if held is None:
-        return "A"
-    return "The analysts' claims were negotiated, a" if held else "No debate was held; a"
+        return judged[:1].upper() + judged[1:]
+    said = "The analysts' claims were negotiated," if held else "No debate was held;"
+    return f"{said} {judged}"
 
 
 def _objects(count: int) -> str:
@@ -6934,14 +6945,25 @@ def _titled_format(plain: Callable[[str], str]) -> Callable[[str], str]:
 
 
 def _verdict_voice(report: MalwareReport) -> str:
-    """Who gave the verdict: the judge, or nobody when no verdict stage ran."""
-    return NOT_ASSESSED if report.verdict_not_assessed else JUDGE
+    """Who gave the verdict: the judge, or nobody when no verdict stage ran or no judge did."""
+    return NOT_ASSESSED if report.verdict_not_assessed or report.verdict_not_given else JUDGE
+
+
+def _no_verdict_given(report: MalwareReport) -> str:
+    """The header's banner over a word published in place of a verdict nobody gave."""
+    return (
+        "\n> **[NO VERDICT GIVEN]** No judge gave a verdict on this sample: "
+        f"{_one_line(report.verdict_not_given)}. {report.verdict} is published in its place, "
+        "with no confidence."
+    )
 
 
 def _verdict_words(report: MalwareReport) -> str:
     if report.verdict_not_assessed:
         # The schema's placeholder is not printed: no stage reached a verdict.
         return f"not assessed ({_one_line(report.verdict_not_assessed)})"
+    if report.verdict_not_given:
+        return _one_line(report.verdict_as_published())
     return f"{report.verdict} ({confidence_phrase(report.overall_confidence, 'the judge')})"
 
 
