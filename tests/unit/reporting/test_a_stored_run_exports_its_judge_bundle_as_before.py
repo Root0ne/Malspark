@@ -161,7 +161,12 @@ STORED_EXPORTS = {
 # `(rule match)` (T-845), the line over an analyst's table of values, which counts its rows by
 # where the values it types as an indicator are (C15), and the methodology's sentence on where
 # the JSON report holds the text a page cut was made from (T-780); the STIX does not.
-HAIKU4_RENDERS = ("7e09b7dd048031d8", "24ae03344694694f", "3d90ed8699ee10af")
+# Re-pinned when section 5 came to list of each rule engine the matched rules a finding or a
+# published technique names, with what a match says and how many further rules matched; when a
+# count of the sandbox's network rows came to name their kinds; and when the validator's
+# findings on what a claim describes came to be counted instead of printed, their code no
+# longer in the technique table; the STIX did not change.
+HAIKU4_RENDERS = ("77f9155d209cff7f", "ee3b5c2b10a00b25", "3d90ed8699ee10af")
 
 _UUID = re.compile(r"--[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _STAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})")

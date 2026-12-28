@@ -170,11 +170,16 @@ from tests.unit.reporting.test_an_entry_without_a_source_is_read_as_before impor
 # Re-pinned when every count of the sandbox's signatures a report prints came to be the rows
 # its signature table prints (T-882): a stored report that holds each signature row twice
 # prints the table's count in the two lines saying what the held sandbox report lists.
+# Re-pinned when section 5 came to list of each rule engine the matched rules a finding or a
+# published technique names, with what a match says and how many further rules matched; when a
+# count of the sandbox's network rows came to name their kinds; and when the validator's
+# findings on what a claim describes came to be counted instead of printed, their code no
+# longer in the technique table; the STIX did not change.
 STORED_RENDERS = {
-    "run7": ("bff9f09dec63c45a", "4bd6a1f77dfc769e", "b15eda451166721a"),
-    "run5": ("967237627a0887f3", "8b0b43b078596609", "da124711a6423447"),
-    "run4": ("c40089e6e512c7c6", "3e010be2a6089945", "c98bd74e8825a72a"),
-    "local8": ("24fa7a43d8606b6e", "ec2ed9879be550b4", "5ef0ca19f5e5ec42"),
+    "run7": ("d86d353cc2e28e0a", "728ef15b3523a2b5", "b15eda451166721a"),
+    "run5": ("dc4d7477f978f8b9", "d16d23a5a3e182f2", "da124711a6423447"),
+    "run4": ("14a64bb5f86cd56b", "08c01a2687ac04ad", "c98bd74e8825a72a"),
+    "local8": ("baf91cb3a27922cf", "7c59de4f96792848", "5ef0ca19f5e5ec42"),
 }
 
 _UUID = re.compile(r"--[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
