@@ -379,7 +379,8 @@ _INSTRUCTIONS: dict[str, str] = {
         "sense, and leave the purpose empty where neither says."
     ),
     "commands": (
-        "Extract the commands the sample accepts from its operator. Where the code you are "
+        "Extract the commands the sample accepts from its operator; its command-line "
+        "options are the flags section's. Where the code you are "
         "shown takes one branch per command value, give each command the value its branch is "
         "taken on as its id, in one base for every row, and describe what that branch's own "
         "code does."
@@ -532,7 +533,7 @@ _EXAMPLES: dict[str, str] = {
     ),
     "commands": (
         '{"commands": ['
-        '{"id": "--path", "name": "path", "description": "Limits encryption to one directory", '
+        '{"id": "0x02", "name": "path", "description": "Limits encryption to one directory", '
         '"evidence_refs": ["ev_0031"]}]}'
     ),
     "communications": (

@@ -5957,6 +5957,11 @@ def _decoded_groups(rows: list[dict[str, Any]]) -> str:
     return "; ".join(f"routine {routine}: {', '.join(items)}" for routine, items in groups.items())
 
 
+# The emulator calls "decoded" whatever an emulated routine wrote to memory: a formatter
+# of numbers writes text and decodes none.
+_KIND_WORDS = {"decoded": "written by a routine"}
+
+
 def _decoded_strings(data: dict[str, Any], max_chars: int | None = None) -> str:
     """An emulator's answer as counts, then the strings, the bound said when it cut.
 
@@ -5979,13 +5984,16 @@ def _decoded_strings(data: dict[str, Any], max_chars: int | None = None) -> str:
         text = f"{name} recovered no decoded, stack or tight strings"
         return f"{text} ({looked})" if looked else text
     total = max(int(data.get("total") or 0), len(rows))
-    kinds = ", ".join(f"{_n(counts.get(kind, 0))} {kind}" for kind in emulated_strings.KINDS)
+    kinds = ", ".join(
+        f"{_n(counts.get(kind, 0))} {_KIND_WORDS.get(kind, kind)}"
+        for kind in emulated_strings.KINDS
+    )
     head = (
         f"{_n(total)} recovered by emulation ({kinds}{f'; {looked}' if looked else ''}); "
         f"{DECODED_STRINGS_PROVENANCE}"
     )
     offsets = (
-        'each as "string"@offset from the image base (a decoded string\'s call site, '
+        'each as "string"@offset from the image base (a written string\'s call site, '
         "a stack or tight string's routine), grouped by the routine that produced it"
     )
     detail = _detail()
@@ -6321,10 +6329,11 @@ DECODED_BLOBS_PROVENANCE = (
 )
 
 # What the schemes cannot see, said wherever their answer is shown, so an empty
-# or short line is not read as the file holding no other encoded text.
+# or short line is not read as a finding about the whole file; whether the file
+# holds such text is nothing the schemes looked at, so nothing is said of it.
 DECODED_BLOBS_RECALL = (
     "text whose encoded bytes already read as printable text is not decoded by these schemes "
-    "unless a header states where it ends, so other encoded text may remain"
+    "unless a header states where it ends"
 )
 
 

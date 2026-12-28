@@ -149,7 +149,11 @@ _REG_RE = re.compile(
 # which is how a path actually appears in a binary, matched nothing. On a
 # Windows-focused analyzer that meant filesystem IOCs were quietly missing from
 # every report unless the sample happened to embed escaped text.
-_PATH_RE = re.compile(rb"(?:[A-Za-z]:[\\/]|/)[A-Za-z0-9_\-./\\ ]+")
+# A leading slash starts a path only where no word runs into it: the slashes of
+# ``output/error/progress`` separate a list. ``$HOME`` is the one word that may.
+_PATH_RE = re.compile(
+    rb"(?:[A-Za-z]:[\\/]|(?:(?<![A-Za-z0-9_\-.])|(?<=\$HOME))/)[A-Za-z0-9_\-./\\ ]+"
+)
 _EMAIL_RE = re.compile(rb"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 # The lookarounds are the token boundary. An underscore cannot appear in a
 # hostname label, so a match that begins or ends against one is the tail or the

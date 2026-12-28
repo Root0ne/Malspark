@@ -584,6 +584,8 @@ class TestAgainstTheSequentialBase:
     apart from the parsers' facts: that heading is the only change. Everything was
     re-pinned when a prose section came to need something to say: the test report gained
     one claim that gives each of them its subject, and that claim is the only change.
+    The commands request was re-pinned when its instruction came to leave the
+    command-line options to the flags section and its example to show no option.
     """
 
     def test_the_requests_and_the_report_are_those_of_the_base(self) -> None:
