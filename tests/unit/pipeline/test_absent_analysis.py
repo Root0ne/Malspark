@@ -206,6 +206,10 @@ NAMED_AND_NO_MORE = {
     "segments": _read_as("list_segments", ".text: 401000 - 402000\n.data: 403000 - 404000"),
     "which program": _read_as("get_program_info", '{"name": "a"}', {"program": "a"}),
     "analyzers": _read_as("list_analyzers", '["One", "Two"]'),
+    "imports, as JSON": _read_as("list_imports", '[{"library": "a.dll", "names": ["B", "C"]}]'),
+    "imports, in words": _read_as(
+        "list_imports", "1 a.dll FUNC First\n2 a.dll NONE FUNC Second one"
+    ),
     "calling conventions": _read_as("list_calling_conventions", "__cdecl\n__stdcall"),
 }
 
@@ -329,6 +333,14 @@ class TestWhatReadsTheSample:
             ("open_file", ["file_path"], "first line of it\nsecond line of it"),
             ("list_imports", ["name"], "an answer"),
             ("get_import_strings", [], "an answer"),
+            ("load_document", ["path"], json.dumps({"lines": ["Dear customer,", "regards"]})),
+            ("apply_yara_rules", ["path"], json.dumps({"matches": ["rule_a", "rule_b"]})),
+            ("create_timeline", ["task_id"], json.dumps({"events": [["started", "wrote"]]})),
+            (
+                "read_sections",
+                ["file_path"],
+                json.dumps({"sections": [{"title": "Page 1", "text": "Open it to see, please"}]}),
+            ),
         ],
     )
     def test_a_program_tool_nobody_declared_reads_it_whatever_its_name(

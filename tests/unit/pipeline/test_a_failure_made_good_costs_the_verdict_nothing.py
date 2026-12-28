@@ -259,6 +259,15 @@ class TestACallThatHoldsItsToolsDefaults:
         assert not self._stands(listed, {}, part="all")
         assert not self._stands(listed, {}, limit=200)
 
+    @pytest.mark.parametrize(
+        ("name", "was", "default"), [("index", 3, 0), ("detonation", 2, 1), ("pid", 412, 0)]
+    )
+    def test_a_default_that_names_another_item_is_another_question(
+        self, name: str, was: int, default: int
+    ) -> None:
+        assert self._stands({name: _listed("integer", default)}, {}, **{name: was})
+        assert not self._stands({name: _listed("integer", default)}, {}, **{name: default})
+
     def test_the_entry_names_them_as_the_server_does(self) -> None:
         from malspark.core.declared_reading import arguments_at_default
 

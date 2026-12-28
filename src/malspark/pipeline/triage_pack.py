@@ -117,7 +117,7 @@ import inspect
 import json
 import re
 import time
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -595,8 +595,8 @@ def _answers_the_step(
     anything the failed call did not may have asked for a part, so it makes
     nothing good, unless it is the default its tool's listing states
     (``declared_reading.arguments_at_default``), which asks for nothing; a number
-    it left out bounds nothing, as the answer is whole. What names the subject (a
-    path, a program, a hash) is read by its declared role.
+    the failed call set may bound nothing (:func:`_bounds_nothing`). What names the
+    subject (a path, a program, a hash) is read by its declared role.
     """
     if later.seq <= failed.seq or not later.ok:
         return False
@@ -616,12 +616,28 @@ def _answers_the_step(
     was, now = _asked_beside_the_subject(failed), _asked_beside_the_subject(later)
     if was.pop("hash", None) != now.pop("hash", None):
         return False
-    left_out = ({*was} - {*now}) | arguments_at_default(later)
+    at_default = arguments_at_default(later)
     return all(
         was.get(name) == now.get(name)
-        or (name in left_out and (name not in was or _is_number(was[name])))
+        or (name not in was and name in at_default)
+        or (name in was and _bounds_nothing(name, was[name], now, at_default))
         for name in {*was, *now}
     )
+
+
+def _bounds_nothing(
+    name: str, was: Any, now: Mapping[str, Any], at_default: Collection[str]
+) -> bool:
+    """Whether a number the failed call set may go where the later answer is whole.
+
+    The later call left it out, or holds its tool's default for one that pages: any
+    other number may say which item is asked for, and the default names another.
+    """
+    from malspark.agents.output_shortening import paging_arguments
+
+    if not _is_number(was):
+        return False
+    return name not in now or (name in at_default and bool(paging_arguments([name])))
 
 
 def _asked_by(entry: LedgerEntry) -> tuple[Any, str]:

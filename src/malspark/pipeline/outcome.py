@@ -511,6 +511,8 @@ _NAMING_WORDS = frozenset({"name", "id", "path"})
 # A dump of bytes: eight pairs or groups of four hex digits in a row, or one run longer
 # than any digest.
 _BYTES_RE = re.compile(r"\b(?:(?:[0-9A-Fa-f]{2} ){8}|(?:[0-9A-Fa-f]{4} ){8}|[0-9A-Fa-f]{130})")
+# Running text: four words in a row.
+_RUNNING_TEXT_RE = re.compile(r"\b(?:[^\W\d_]+[ ,;]+){3}[^\W\d_]")
 
 
 def _asks_about_a_part(name: str) -> bool:
@@ -523,14 +525,18 @@ def _asks_about_a_part(name: str) -> bool:
     return not (words & _WHOLE_WORDS and words <= _WHOLE_WORDS | _NAMING_WORDS)
 
 
-def _texts(entry: Any) -> list[str] | None:
-    """The texts an entry's answer holds, a JSON one's values; ``None`` if the budget took it."""
+def _json_answer(entry: Any) -> Any:
+    """An entry's answer read as JSON; ``None`` for one that is not."""
     from malspark.schemas.evidence import parse_structured
 
-    output = str(getattr(entry, "output", "") or "")
     answer = getattr(entry, "structured", None)
-    if answer is None:
-        answer = parse_structured(output)
+    return parse_structured(str(getattr(entry, "output", "") or "")) if answer is None else answer
+
+
+def _texts(entry: Any) -> list[str] | None:
+    """The texts an entry's answer holds, a JSON one's values; ``None`` if the budget took it."""
+    output = str(getattr(entry, "output", "") or "")
+    answer = _json_answer(entry)
     if answer is None:
         return None if getattr(entry, "truncated", False) and not output.strip() else [output]
     out: list[str] = []
@@ -544,6 +550,20 @@ def _texts(entry: Any) -> list[str] | None:
         elif isinstance(held, list):
             pending.extend(held)
     return out
+
+
+def _lists_texts(answer: Any) -> bool:
+    """Whether a JSON answer holds a list of two texts or more: the lines of a plain one."""
+    pending: list[Any] = [answer]
+    while pending:
+        held = pending.pop()
+        if isinstance(held, dict):
+            pending.extend(held.values())
+        elif isinstance(held, list):
+            if sum(isinstance(each, str) for each in held) > 1:
+                return True
+            pending.extend(held)
+    return False
 
 
 def _facts_by_name(entry: Any) -> Any:
@@ -568,11 +588,12 @@ def _answered_beyond_its_name(entry: Any, kind: str, roles: Mapping[str, str]) -
 
     Code or bytes in the answer are more, and so is an answer the byte budget
     took, which can no longer be asked. An act's answer is one statement: one of
-    several lines is more, and so is a call that names an address to read or one
-    that opens and names nothing to open. A list of how the program is laid out,
-    or of what its server holds, is asked for whole: a call that asks about one
-    thing in it may be answered with that thing's code. ``roles`` are the roles of
-    the tool's arguments.
+    several lines, or a JSON list of texts, is more, and so is a call that names an
+    address to read or one that opens and names nothing to open. A list of how the
+    program is laid out, or of what its server holds, is asked for whole: a call that
+    asks about one thing in it may be answered with that thing's code, and a JSON
+    answer with running text in it holds more than names. (A plain list of names has
+    words in a row too.) ``roles`` are the roles of the tool's arguments.
     """
     from malspark.core.builtin_declarations import ACT_KINDS, OPENING_KINDS
     from malspark.core.undeclared_tools import holds_code
@@ -582,12 +603,16 @@ def _answered_beyond_its_name(entry: Any, kind: str, roles: Mapping[str, str]) -
         return True
     args = getattr(entry, "args", None) or {}
     given = {str(n) for n, v in args.items() if v not in (None, "") and not isinstance(v, bool)}
+    answer = _json_answer(entry)
     if kind in ACT_KINDS:
-        if any(sum(1 for line in text.splitlines() if line.strip()) > 1 for text in texts):
+        lines = (sum(1 for line in text.splitlines() if line.strip()) for text in texts)
+        if _lists_texts(answer) or any(count > 1 for count in lines):
             return True
         if kind in OPENING_KINDS and not {"path", "program"} & set(roles):
             return True
         return kind != "program_edit" and roles.get("address") in given
+    if answer is not None and any(_RUNNING_TEXT_RE.search(text) for text in texts):
+        return True
     return any(
         _asks_about_a_part(name) for name in given - {roles.get("path"), roles.get("program")}
     )
