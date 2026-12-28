@@ -1939,7 +1939,12 @@ class _Analyst:
         ):
             if value:
                 lines.append(_row(algo, _code_span(str(value))))
-        listed = [*self._sections(), *self._imports(), *self._exports()]
+        listed = [
+            *self._sections(),
+            *self._imports(),
+            *self._exports(),
+            *self._own_functions(),
+        ]
         if listed:
             lines.extend(["", *listed])
         return "\n".join([*lines, "", _behind("metadata", self.ctx.keep)])
@@ -1978,6 +1983,21 @@ class _Analyst:
                 for dll, function in rows
             )
         return [said + "."]
+
+    def _own_functions(self) -> list[str]:
+        """How many functions of the program's own code the file states, and where they stand."""
+        own = self.report.own_functions
+        if own is None:
+            return []
+        title = "Static properties"
+        link = self.ctx.keep(f"[{title}]({BUNDLE_HTML}#{bundle_anchor(title)})")
+        one = own.total == 1
+        listed = f", {own.listed:,} of them listed by an analyst" if own.listed is not None else ""
+        return [
+            f"Functions of the program's own code, read from the file: {own.total:,}{listed}; "
+            f"the evidence bundle lists {'it' if one else 'them'} with "
+            f"{'its' if one else 'their'} texts under {link}."
+        ]
 
     def _exports(self) -> list[str]:
         static = self.report.static
@@ -2114,6 +2134,11 @@ class _Analyst:
                 head, _, rest = family.partition("\n")
                 title = head.split(" · ", 1)[0].removeprefix("### 5.9 ")
                 blocks.extend([_subheading(numbered(), title), self.notes.moved(rest), ""])
+        further = self._further_detonations()
+        if further:
+            blocks.extend(
+                [_subheading(numbered(), "Observed in further detonations"), "", *further]
+            )
         lines = [_heading(5, "Functionality"), ""]
         lines.extend(blocks or ["The report model described no capability in this run.", ""])
         return "\n".join([*lines, _behind("functionality", self.ctx.keep)])
@@ -2166,6 +2191,17 @@ class _Analyst:
         lines.extend(_left_out(len(commands), 20, "commands"))
         lines.extend(not_started_by_the_sample_line(self.report, _BUNDLE_TREE))
         return [*lines, ""]
+
+    def _further_detonations(self) -> list[str]:
+        """What each further detonation ran, by kind of command; nothing for one detonation."""
+        dynamic = self.report.dynamic
+        if dynamic is None or not dynamic.detonation_trees or not self.ctx.sandbox_observed:
+            return []
+        from malspark.reporting.renderers.detonation_parts import actions_lines
+
+        title = "Observed behaviour"
+        link = self.ctx.keep(f"[{title}]({BUNDLE_HTML}#{bundle_anchor(title)})")
+        return actions_lines(self.report, self.ctx, f"the evidence bundle's section {link}")
 
     def _payloads(self) -> list[str]:
         report, ctx = self.report, self.ctx

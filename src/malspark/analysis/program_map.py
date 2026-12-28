@@ -57,6 +57,9 @@ NO_INDEX = "the run holds no function index of the file"
 INDEX_FAILED = "[{entry}] the function index failed"
 INDEX_NOT_KEPT = "[{entry}] the function index's answer is not kept"
 
+# What a row lists of the calls its function makes.
+_CALLED = ("callees", "imports", "slot_calls")
+
 _ADDRESS = re.compile(r"\s*0x([0-9a-fA-F]{1,16})\s*")
 
 
@@ -84,7 +87,11 @@ class TextTable:
 
 @dataclass(frozen=True)
 class ProgramFunction:
-    """One function the index states: a row, or a function of the program's own code."""
+    """One function the index states: a row, or a function of the program's own code.
+
+    ``calls`` is how many different functions and imported or resolved names
+    its row lists as called; ``None`` for a function that is no row.
+    """
 
     address: int
     name: str = ""
@@ -93,6 +100,7 @@ class ProgramFunction:
     artefacts: int = 0
     texts: tuple[ProgramText, ...] = ()
     tables: tuple[TextTable, ...] = ()
+    calls: int | None = None
 
 
 @dataclass(frozen=True)
@@ -215,6 +223,7 @@ def _read(entry_id: str, data: Mapping[str, Any]) -> ProgramMap:
             _count(row.get("direct")),
             held,
             listed,
+            sum(len(row[key]) for key in _CALLED if isinstance(row.get(key), list)),
         )
         for text in held:
             texts.setdefault(text.address, text)

@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import islice
 
 # How many different values one place may hold and still keep its lines apart.
@@ -44,6 +44,8 @@ _NUMBER = re.compile(r"\d+(?::\d+){0,2}|\d+[.,]\d+|0x[0-9a-f]+", re.IGNORECASE)
 _OPTION = re.compile(r"((?:--?|/)[^\s/\\=:]+[=:]?)(.*)", re.DOTALL)
 _NAMED = re.compile(r"([A-Za-z_][\w.-]*=)(.*)", re.DOTALL)
 _PATH_START = re.compile(r"[A-Za-z]:[\\/]|\\\\|/|[%$~][^\s\\/]*[\\/]")
+# A path, a host's too (``\\host``, held without its first backslash), or digits alone.
+_COUNTED = re.compile(rf"{_PATH_START.pattern}|\\|\d[\d.]*\Z")
 _OPTION_INSIDE = re.compile(r"\s(?:-|/\w)")
 _EXTENSION_END = re.compile(r"[\\/][^\\/\s]*\.\w{1,8}$")
 
@@ -54,10 +56,15 @@ _RUNS = "\0runs "
 
 @dataclass(frozen=True)
 class DifferingPlace:
-    """A place where the lines of a kind differ: its first values and how many there are."""
+    """A place where the lines of a kind differ: its first values and how many there are.
+
+    ``counted_through``: every value there is a path or is written in digits
+    alone (an IPv4 address too), so none of them is a name or a mode.
+    """
 
     values: tuple[str, ...]
     different: int
+    counted_through: bool = field(default=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -107,6 +114,12 @@ def command_kinds(lines: Iterable[tuple[int, str]]) -> list[CommandKind]:
     return sorted(kinds, key=lambda kind: kind.rows[0])
 
 
+def arguments_of(line: str) -> str:
+    """What a command line hands its program: the line after its first argument."""
+    first = _TOKEN.match(line := line.strip())
+    return line[first.end() :].strip() if first else ""
+
+
 def _differing(lines: Iterable[tuple[str, ...]]) -> tuple[DifferingPlace, ...]:
     """The places at which the values of ``lines``, all of one form, are not all the same."""
     places: list[dict[str, str]] = []
@@ -115,7 +128,11 @@ def _differing(lines: Iterable[tuple[str, ...]]) -> tuple[DifferingPlace, ...]:
         for place, value in zip(places, held, strict=True):
             place.setdefault(value.casefold(), value)
     return tuple(
-        DifferingPlace(values=tuple(islice(place.values(), FEW_VALUES)), different=len(place))
+        DifferingPlace(
+            values=tuple(islice(place.values(), FEW_VALUES)),
+            different=len(place),
+            counted_through=all(_COUNTED.match(value) for value in place),
+        )
         for place in places
         if len(place) > 1
     )

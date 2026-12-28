@@ -408,6 +408,10 @@ class MalwareReportBuilder:
         report.evidence_index = evidence_index_rows(self.evidence_ledger)
         for index_row, entry in zip(report.evidence_index, self.evidence_ledger, strict=True):
             index_row.of_another_file = _looks_up_another_file(entry, report.identity.hashes)
+        # The program's own functions, for the printed table alone.
+        from malspark.reporting.program_functions import own_functions
+
+        report.own_functions = own_functions(ledger)
         # The published techniques a further detonation observed, marked with
         # the detonations that did: by the sandbox signatures that tag them and
         # by the reads behind them, which the evidence index marks.
