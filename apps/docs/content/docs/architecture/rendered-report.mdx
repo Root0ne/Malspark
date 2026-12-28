@@ -1185,7 +1185,9 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   follow the verdict (`narrative_agent.system_prompt`): Malware and Suspicious
   are asked for the main risk and the containment, Benign for what the program
   is, what was examined and what was not checked, a run without a verdict for
-  what would settle it. An empty list of recommendations is an answer. The
+  what would settle it, as is one published as Suspicious because the judge's word
+  was not read or not there. An empty list of recommendations is an answer; under
+  Malware it is asked for once more and stands when given again. The
   composer writes the background, the execution flow (`FlowStep{order,
   action, voice, evidence_refs}`, `voice` *observed* or *assessed*), the prose
   subsections for packing, API and string resolution, discovery, persistence,

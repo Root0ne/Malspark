@@ -51,9 +51,15 @@ from malspark.core.token_ledger import read_structured_reply, say_structured_rep
 from malspark.llm.answer_text import structured_answer_text
 from malspark.llm.registry import schema_tool_worth_offering, structured_output_supported_for_llm
 from malspark.pipeline.feedback_mode import feeds_back
-from malspark.pipeline.outcome import INCONCLUSIVE_REASONS, normalise_verdict
+from malspark.pipeline.outcome import (
+    INCONCLUSIVE_REASONS,
+    VERDICT_READ_UNRECOGNISED,
+    VERDICT_READ_UNSTATED,
+    normalise_verdict,
+)
 from malspark.pipeline.validation import (
     KEPT_WITH_A_FINDING,
+    NO_RECOMMENDATION_CODE,
     CapabilityGrounding,
     EntryTexts,
     ValidationTally,
@@ -67,6 +73,7 @@ from malspark.pipeline.validation import (
     ledger_absence_contradictions,
     misstated_entry_contents,
     narrative_capability_violations,
+    no_recommendation_violations,
     pack_line_ids,
     raised_only_in_retry,
     recommendation_indicator_violations,
@@ -94,7 +101,7 @@ from malspark.reporting.publish_words import (
     UNPUBLISHED_STATE,
 )
 from malspark.reporting.round_clock import correction_held
-from malspark.schemas.judgement import BENIGN_VERDICT
+from malspark.schemas.judgement import BENIGN_VERDICT, MALWARE_VERDICT, SUSPICIOUS_VERDICT
 from malspark.utils.json_cleaner import safe_parse_json
 
 # ---------------------------------------------------------------------------
@@ -267,7 +274,7 @@ _AS_A_THREAT = _VerdictQuestions(
         "Cover what the sample is, what it does, how it persists, how it talks "
         "to its C2, how it is detected and what is uncertain."
     ),
-    actions="one entry per action a finding of this run gives a reason for, or []",
+    actions="one entry per action a finding of this run gives a reason for",
     example=EXAMPLE_OBJECT,
 )
 _AS_A_BENIGN_PROGRAM = _VerdictQuestions(
@@ -286,7 +293,10 @@ _AS_AN_OPEN_QUESTION = _VerdictQuestions(
         "settle it."
     ),
     findings="Cover what the file is, what it does and what would settle the verdict.",
-    actions=_AS_A_THREAT.actions,
+    actions=(
+        "one entry per action that would settle the verdict or that a finding of this run "
+        "gives a reason for, or []"
+    ),
     example=EXAMPLE_OBJECT,
 )
 
@@ -294,17 +304,31 @@ _AS_AN_OPEN_QUESTION = _VerdictQuestions(
 def _questions_for(report: Any) -> _VerdictQuestions:
     """The questions the verdict that stands puts, by the one reading of a verdict word.
 
-    A report whose verdict nobody assessed, and one of an inconclusive run
-    (``outcome.INCONCLUSIVE_REASONS``), hold a word that stands in for a verdict; with no
-    report the questions are a threat's.
+    A report whose verdict nobody assessed, one of an inconclusive run
+    (``outcome.INCONCLUSIVE_REASONS``) and one published as Suspicious because the judge's
+    word was not read or not there (``verdict_reading`` of the run summary) hold a word that
+    stands in for a verdict; with no report the questions are a threat's.
     """
     if report is None:
         return _AS_A_THREAT
     stands = normalise_verdict(report.verdict)
     inconclusive = any(reason in INCONCLUSIVE_REASONS for reason in report.degradation_reasons)
-    if stands is None or report.verdict_not_assessed or inconclusive:
+    reading = (report.run_summary or {}).get("verdict_reading")
+    stood_in = stands == SUSPICIOUS_VERDICT and reading in (
+        VERDICT_READ_UNRECOGNISED,
+        VERDICT_READ_UNSTATED,
+    )
+    if stands is None or report.verdict_not_assessed or inconclusive or stood_in:
         return _AS_AN_OPEN_QUESTION
     return _AS_A_BENIGN_PROGRAM if stands == BENIGN_VERDICT else _AS_A_THREAT
+
+
+def _asks_for_actions(report: Any) -> bool:
+    """Whether an empty list of actions is asked for once more: the verdict is Malware."""
+    return (
+        _questions_for(report) is _AS_A_THREAT
+        and normalise_verdict(report.verdict) == MALWARE_VERDICT
+    )
 
 
 def _prompt_of(questions: _VerdictQuestions, pointer: str) -> str:
@@ -1198,6 +1222,10 @@ class NarrativeAgent:
         # only appends to the one answered.
         kept: Any = None
         structured: Any = None
+        # An answer that fits and whose empty list of actions is asked about goes the
+        # same way, and stands where that question brings no answer that fits.
+        fits: NarrativeOutput | None = None
+        actions_wanted = _asks_for_actions(report)
         if (
             self._structured_path()
             and not spend_ceiling_set(getattr(self, "token_ledger", None))
@@ -1247,11 +1275,18 @@ class NarrativeAgent:
                     )
                 result = read.parsed
                 if isinstance(result, NarrativeOutput):
-                    return self._kept_with_ungrounded_recorded(
-                        result, grounding, known_ids, citable, evidence, answers, published
-                    )
-                kept = read.kept
-                say_structured_reply("NarrativeAgent", read)
+                    if (
+                        result.defensive_recommendations
+                        or not (actions_wanted and feeds_back())
+                        or _narrative_payload(read.raw) is None
+                    ):
+                        return self._kept_with_ungrounded_recorded(
+                            result, grounding, known_ids, citable, evidence, answers, published
+                        )
+                    kept, fits = read.raw, result
+                else:
+                    kept = read.kept
+                    say_structured_reply("NarrativeAgent", read)
             except Exception as exc:  # noqa: BLE001
                 logger.warning(
                     "NarrativeAgent: structured_output path failed (%s); trying manual JSON parse.",
@@ -1363,6 +1398,13 @@ class NarrativeAgent:
                         technique_name_violations,
                         lambda p: recommendation_indicator_violations(p, answers),
                         lambda p: recommendation_technique_violations(p, published),
+                        # Once: the same answer given again is an answer.
+                        lambda p: (
+                            no_recommendation_violations(p)
+                            if actions_wanted
+                            and not any(v.code == NO_RECOMMENDATION_CODE for v in shown)
+                            else []
+                        ),
                     ]
                 ],
                 parse=_parse,
@@ -1392,6 +1434,10 @@ class NarrativeAgent:
         # Nothing rewrites the prose.
         broken = [v for v in violations if v.code not in KEPT_WITH_A_FINDING]
         ungrounded = [v for v in violations if v.code in KEPT_WITH_A_FINDING]
+        if broken and fits is not None:
+            return self._kept_with_ungrounded_recorded(
+                fits, grounding, known_ids, citable, evidence, answers, published
+            )
         if broken:
             # ``error``: reaching here means the report ships with no narrative
             # at all, which is a visible hole rather than a degraded detail.

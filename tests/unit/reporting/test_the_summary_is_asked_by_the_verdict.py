@@ -1,19 +1,23 @@
 """The narrative's questions follow the verdict that stands, and no action is an answer.
 
 A Benign report is asked what the program is, what was examined and what was not
-checked; a run without a verdict what would settle it. The answer may hold an empty
-list of actions under any verdict, and each renderer says so in those words.
+checked; a run without a verdict, or whose word stands in for one, what would settle it.
+The answer may hold an empty list of actions under any verdict, under Malware after it was
+asked for once more, and each renderer says so in those words.
 """
 
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from langchain_core.messages import AIMessage
 
 from malspark.pipeline.outcome import NO_CLAIMS_REASON
-from malspark.pipeline.validation import schema_violations
+from malspark.pipeline.validation import NO_RECOMMENDATION_CODE, schema_violations
 from malspark.reporting.builder import MalwareReportBuilder
 from malspark.reporting.models import (
     DefensiveRecommendation,
@@ -24,6 +28,7 @@ from malspark.reporting.models import (
 from malspark.reporting.narrative_agent import (
     BENIGN_EXAMPLE_OBJECT,
     EXAMPLE_OBJECT,
+    NarrativeAgent,
     NarrativeOutput,
     system_prompt,
     system_prompts,
@@ -45,7 +50,9 @@ def _printed(report: MalwareReport) -> tuple[str, str]:
 
 
 def _answer(**changes: Any) -> dict[str, Any]:
-    return {**json.loads(BENIGN_EXAMPLE_OBJECT), **changes}
+    """The Benign example, citing no entry: these runs have none."""
+    uncited = re.sub(r" ?\[ev_[^\]]*\]", "", BENIGN_EXAMPLE_OBJECT)
+    return {**json.loads(re.sub(r'"ev_\d+",? ?', "", uncited)), **changes}
 
 
 @pytest.mark.parametrize("verdict", ["Malware", "Suspicious"])
@@ -67,12 +74,36 @@ def test_a_benign_program_is_asked_what_was_examined_and_what_was_not() -> None:
     [
         {"verdict_not_assessed": "the run was stopped"},
         {"verdict": "Suspicious", "degradation_reasons": [NO_CLAIMS_REASON]},
+        {"verdict": "Suspicious", "run_summary": {"verdict_reading": "unrecognised"}},
+        {"verdict": "Suspicious", "run_summary": {"verdict_reading": "unstated"}},
     ],
 )
 def test_a_run_without_a_verdict_is_asked_what_would_settle_it(given: dict[str, Any]) -> None:
     prompt = system_prompt(_report(**given))
     assert "what would settle it" in prompt
     assert not any(words in prompt for words in _ASKED_OF_A_THREAT)
+
+
+@pytest.mark.parametrize(
+    "given",
+    [
+        # A verdict the judge stated without a number is a stated one.
+        {"verdict": "Suspicious", "run_summary": {"verdict_reading": "stated"}},
+        # The objects of the judge's bundle decided this one.
+        {"verdict": "Malware", "run_summary": {"verdict_reading": "unstated"}},
+        # A run stored before the field existed.
+        {"verdict": "Suspicious", "run_summary": {}},
+    ],
+)
+def test_a_verdict_that_is_the_judge_s_is_asked_as_one(given: dict[str, Any]) -> None:
+    assert all(words in system_prompt(_report(**given)) for words in _ASKED_OF_A_THREAT)
+
+
+def test_only_a_verdict_other_than_a_threat_is_offered_the_empty_list() -> None:
+    threat, benign, unsettled = system_prompts()
+    assert "gives a reason for. Each entry" in threat and "or []" not in threat
+    assert "defensive_recommendations: []" in benign
+    assert "would settle the verdict" in unsettled and "gives a reason for, or []" in unsettled
 
 
 def test_no_prompt_demands_a_number_of_actions_and_none_holds_a_marker() -> None:
@@ -111,3 +142,73 @@ def test_an_action_given_is_printed() -> None:
     )
     report = _report(executive_summary="x", defensive_recommendations=[action])
     assert NO_ACTION_RECOMMENDED not in _printed(report)[0]
+
+
+_ACTION = {
+    "category": "other",
+    "action": "Remove the file.",
+    "rationale": "It is malware.",
+    "priority": "P1",
+}
+
+
+def _model(*answers: dict[str, Any], structured: bool) -> MagicMock:
+    """A model giving ``answers`` in turn, as objects of the schema or as text."""
+    llm = MagicMock()
+    raws = [AIMessage(content=json.dumps(answer)) for answer in answers]
+    if structured:
+
+        def _parsed(raw: AIMessage) -> NarrativeOutput | None:
+            answer = json.loads(str(raw.content))
+            return NarrativeOutput.model_validate(answer) if "key_findings" in answer else None
+
+        replies = [{"raw": raw, "parsed": _parsed(raw), "parsing_error": None} for raw in raws]
+        llm.with_structured_output.return_value.ainvoke = AsyncMock(side_effect=replies)
+    llm.ainvoke = AsyncMock(side_effect=raws)
+    return llm
+
+
+async def _generated(
+    verdict: str, *answers: dict[str, Any], structured: bool
+) -> tuple[NarrativeOutput | None, NarrativeAgent, list[Any]]:
+    """The narrative, its agent, and the turns of each request."""
+    llm = _model(*answers, structured=structured)
+    supported = "malspark.reporting.narrative_agent.structured_output_supported_for_llm"
+    with patch(supported, return_value=structured):
+        agent = NarrativeAgent(llm=llm)
+        out = await agent.generate(_report(verdict=verdict))
+    sent = llm.with_structured_output.return_value.ainvoke if structured else llm.ainvoke
+    return out, agent, [call.args[0] for call in sent.await_args_list]
+
+
+@pytest.mark.parametrize("structured", [True, False])
+@pytest.mark.parametrize("again", [[_ACTION], []])
+@pytest.mark.asyncio
+async def test_under_malware_an_empty_list_is_asked_for_once_more(
+    structured: bool, again: list[Any]
+) -> None:
+    out, agent, asked = await _generated(
+        "Malware", _answer(), _answer(defensive_recommendations=again), structured=structured
+    )
+    assert len(asked) == 2
+    assert f"[{NO_RECOMMENDATION_CODE}]" in str(asked[1][-1].content)
+    assert out is not None and len(out.defensive_recommendations) == len(again)
+    # Given again it is the answer, and no finding stands against it.
+    assert not agent.validation_tally.unresolved
+
+
+@pytest.mark.parametrize("structured", [True, False])
+@pytest.mark.parametrize("verdict", ["Benign", "Suspicious"])
+@pytest.mark.asyncio
+async def test_under_another_verdict_an_empty_list_is_not_asked_about(
+    verdict: str, structured: bool
+) -> None:
+    out, _agent, asked = await _generated(verdict, _answer(), structured=structured)
+    assert len(asked) == 1 and out is not None and not out.defensive_recommendations
+
+
+@pytest.mark.asyncio
+async def test_an_answer_that_fits_stands_where_the_second_one_does_not() -> None:
+    out, _agent, asked = await _generated("Malware", _answer(), {"a": 1}, structured=True)
+    assert len(asked) == 2
+    assert out is not None and out.executive_summary == _answer()["executive_summary"]

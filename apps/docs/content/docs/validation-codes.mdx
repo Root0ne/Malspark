@@ -46,7 +46,7 @@ not prove the test makes the platform raise it. The tests are not listed here:
 one nothing raises and stored runs carry; the comment on that
 name says what reads it.
 
-**140 codes in 12 families:** [agreement](#agreement) 21 · [attck](#attck) 8 · [attribution](#attribution) 1 · [composer](#composer) 4 · [isr](#isr) 17 · [narrative](#narrative) 5 · [question](#question) 9 · [report](#report) 24 · [stix](#stix) 32 · [tool](#tool) 1 · [validation](#validation) 1 · [verdict](#verdict) 17. 15 code positions the register could not resolve are [listed at the end](#unresolved-code-positions).
+**141 codes in 12 families:** [agreement](#agreement) 21 · [attck](#attck) 8 · [attribution](#attribution) 1 · [composer](#composer) 4 · [isr](#isr) 17 · [narrative](#narrative) 6 · [question](#question) 9 · [report](#report) 24 · [stix](#stix) 32 · [tool](#tool) 1 · [validation](#validation) 1 · [verdict](#verdict) 17. 15 code positions the register could not resolve are [listed at the end](#unresolved-code-positions).
 
 ## agreement
 
@@ -468,6 +468,14 @@ No comment names its meaning, and `malspark.pipeline.validation:parse_violations
 - **Docs** [The technique check](/docs/architecture/technique-check/)
 
 ## narrative
+
+### `narrative.no_recommendation`
+
+A summary under a Malware verdict whose list of actions is empty. Asked once; an empty list given again is the answer, and the report says that no action is recommended.
+
+- **Raised at** `malspark.pipeline.validation:no_recommendation_violations`
+- **Constant** `malspark.pipeline.validation:NO_RECOMMENDATION_CODE`
+- **Docs** none
 
 ### `narrative.schema`
 
