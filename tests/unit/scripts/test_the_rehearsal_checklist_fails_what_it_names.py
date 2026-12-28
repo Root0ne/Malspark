@@ -299,7 +299,7 @@ class TestTheHolesAGreenRunCouldHide:
         # The sandbox saw a crypto API called: the encryption section had evidence.
         record.malware_report["dynamic"] = {"api_capabilities": {"crypto": 1}}
         statuses = section_statuses(record)
-        assert sum(s.startswith("not asked") for s in statuses.values()) == 5
+        assert sum(s.startswith("not asked") for s in statuses.values()) == 6
         assert statuses["encryption_scheme"].startswith("LOST: excused as evidence-empty")
         assert "every report section written or accounted for" in _failed(record)
 
@@ -341,11 +341,22 @@ class TestTheHolesAGreenRunCouldHide:
         record.claims_in_force = {"static": ["Its payload is pre-encrypted with ARC4."]}
         assert section_statuses(record)["encryption_scheme"].startswith("LOST")
 
-    def test_a_section_the_report_should_write_cannot_be_excused_as_evidence_empty(self) -> None:
+    def test_a_payload_section_is_excused_only_without_a_file_and_a_claim(self) -> None:
         record = _record()
         record.malware_report["technical_analysis"].pop("payloads")
         record.stub_log = [e for e in record.stub_log if e.get("section") != "payloads"]
         record.empty_evidence_sections = ["payloads"]
+        assert section_statuses(record)["payloads"].startswith("not asked")
+        for held in (
+            {"dynamic": {"file_operations": [{"path": "C:\\a.bin", "operation": "write"}]}},
+            {"static": {"embedded_resources": [{"id": "1", "carved": True}]}},
+        ):
+            record.malware_report.update(held)
+            status = section_statuses(record)["payloads"]
+            assert status.startswith("LOST: excused as evidence-empty")
+            for block in held:
+                record.malware_report.pop(block)
+        record.claims_in_force = {"static": ["It injects a payload into another process."]}
         assert section_statuses(record)["payloads"].startswith("LOST: excused as evidence-empty")
 
     def test_a_degradation_marks_a_section_not_written(self) -> None:

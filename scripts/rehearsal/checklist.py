@@ -261,12 +261,16 @@ def _measured_empty(record: RunRecord, section: str) -> bool:
     a crypto-finding kind (``evidence_bundles.is_crypto_finding``), and no
     claim in force holding one of the section's keywords anywhere in its
     words (the substring rule, wider than the product's word rule, so a
-    claim the product's matcher misses is never excused). Any other section
-    is read by :data:`EVIDENCE_EMPTY` alone.
+    claim the product's matcher misses is never excused). The payload section
+    is so where the report holds no written or carved file and no claim speaks
+    of one by the same rule. Any other section is read by :data:`EVIDENCE_EMPTY`
+    alone.
     """
+    if section == "payloads":
+        return not _holds_a_file(record.malware_report) and not _spoken_of(record, section)
     if section != "encryption_scheme":
         return False
-    from malspark.reporting.evidence_bundles import is_crypto_finding, section_keywords
+    from malspark.reporting.evidence_bundles import is_crypto_finding
     from malspark.reporting.models import EvidenceIndexRow
 
     report = record.malware_report
@@ -283,13 +287,29 @@ def _measured_empty(record: RunRecord, section: str) -> bool:
             return False
         if is_crypto_finding(row):
             return False
+    return not _spoken_of(record, section)
+
+
+def _spoken_of(record: RunRecord, section: str) -> bool:
+    """Whether a claim in force holds one of the section's keywords anywhere in its words."""
+    from malspark.reporting.evidence_bundles import section_keywords
+
     keywords = section_keywords(section)
-    for claims in record.claims_in_force.values():
-        for claim in claims:
-            lowered = str(claim).lower()
-            if any(keyword in lowered for keyword in keywords):
-                return False
-    return True
+    return any(
+        keyword in str(claim).lower()
+        for claims in record.claims_in_force.values()
+        for claim in claims
+        for keyword in keywords
+    )
+
+
+def _holds_a_file(report: dict[str, Any]) -> bool:
+    """Whether the stored report holds a file the sample carries or the sandbox saw written."""
+    embedded = (report.get("static") or {}).get("embedded_resources") or []
+    operations = (report.get("dynamic") or {}).get("file_operations") or []
+    return any(row.get("carved") for row in embedded) or any(
+        op.get("operation") == "write" for op in operations
+    )
 
 
 def section_statuses(record: RunRecord) -> dict[str, str]:
@@ -468,12 +488,13 @@ def _check_sections(record: RunRecord) -> Check:
             if statuses[s] != "written"
         ]
     else:
-        # A section lost is already named; one marked must be one the fault reaches.
+        # A section lost is already named; one marked must be one the fault reaches. One not
+        # asked was measured empty: an analyst's lost answer takes the claim it stood on.
         reaches = FAULT_REACHES.get(record.scenario, frozenset())
         lost += [
             f"{s} ({status}, which the {record.scenario} fault cannot cause)"
             for s, status in statuses.items()
-            if not status.startswith("LOST")
+            if not status.startswith(("LOST", "not asked"))
             and s not in reaches
             and (s in WRITTEN_SECTIONS and status != "written" or status == "marked not written")
         ]
