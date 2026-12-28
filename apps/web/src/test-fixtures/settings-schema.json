@@ -13314,7 +13314,7 @@
         "name": "signature_rules"
        },
        {
-        "meaning": "rules whose pattern stands in the code, with their places and techniques",
+        "meaning": "rules whose pattern was found, with the places it was found at and the techniques",
         "name": "capability_rules"
        },
        {

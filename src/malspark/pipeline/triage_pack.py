@@ -5082,8 +5082,8 @@ def _capa(data: dict[str, Any]) -> str:
 
 # Said at the end of a code-rule line: what a match shows, and what it does not.
 A_MATCH_IS_A_LEAD = (
-    "a match is a pattern of code or text found, a lead and not shown behaviour, whatever "
-    "the rule is called"
+    "a match is a pattern found in code, text or recorded events, a lead and not shown "
+    "behaviour, whatever the rule is called"
 )
 
 
