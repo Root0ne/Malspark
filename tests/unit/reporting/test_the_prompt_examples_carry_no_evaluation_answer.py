@@ -642,7 +642,9 @@ def _function_index_text() -> str:
     head_and_rows = whole.split("\n")[1:]
     assert len(head_and_rows) == len(rows) + 1
     assert head_and_rows[1].startswith("- 0x401000 (export ")
-    cut = triage_pack.render_pack([entry], len(head_and_rows[0]) + len(head_and_rows[1]) + 300)
+    # The rows may take a quarter of the room beyond it.
+    room = (len(head_and_rows[0]) + len(head_and_rows[1]) + 300) * 4 // 5
+    cut = triage_pack.render_pack([entry], room)
     assert cut.split("\n")[-1].startswith("2 more rows not shown here (pack room)")
     empty = triage_pack.render_pack(
         [entry.model_copy(update={"structured": {**data, "rows": [], "total": 0}})], 0

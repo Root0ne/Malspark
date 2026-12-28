@@ -16,7 +16,7 @@ import pytest
 
 from malspark.analysis.program_map import program_map
 from malspark.pipeline.run_state import index_sentence
-from malspark.pipeline.triage_pack import PIPELINE, hold_to_budget, render_pack
+from malspark.pipeline.triage_pack import INDEX_BUDGETS, PIPELINE, hold_to_budget, render_pack
 from malspark.schemas.evidence import (
     LedgerEntry,
     build_entry,
@@ -97,9 +97,9 @@ class TestTheIndexDisplacesNothingAndIsNotBlanked:
 
     def test_a_larger_one_is_cut_and_counted_and_another_pass_changes_nothing(self) -> None:
         index = _entry(1, _answer(own=5))
-        budget = stored_bytes(index) // 2
+        budget = stored_bytes(index) // (2 * INDEX_BUDGETS)
         assert hold_to_budget([index], budget) == 0
-        assert stored_bytes(index) <= budget
+        assert stored_bytes(index) <= INDEX_BUDGETS * budget
         assert index.truncated and index.output == json.dumps(index.structured)
         held = index.model_dump()
         assert hold_to_budget([index], budget) == 0
@@ -115,7 +115,7 @@ class TestTheIndexDisplacesNothingAndIsNotBlanked:
         index = _entry(1, _answer())
         index._spill = EvidenceSpill(put)
         whole = index.output
-        hold_to_budget([index], stored_bytes(index) // 2)
+        hold_to_budget([index], stored_bytes(index) // (2 * INDEX_BUDGETS))
         assert kept == {hashlib.sha256(whole.encode()).hexdigest(): whole.encode()}
         assert len(index.spilled) == 1
 
@@ -130,7 +130,7 @@ class TestTheIndexDisplacesNothingAndIsNotBlanked:
     def test_a_table_of_lines_keeps_its_first_lines(self) -> None:
         table = "\n".join(["a head:", *(f"- 0x{i:x}: called by 0, calls 0" for i in range(200))])
         index = _entry(1, {"image_base": hex(BASE), "total": 200, "table": table})
-        assert hold_to_budget([index], 2_000) == 0
+        assert hold_to_budget([index], 2_000 // INDEX_BUDGETS) == 0
         lines = index.structured["table"].split("\n")
         assert table.startswith(index.structured["table"]) and len(lines) > 10
         assert index.structured[LEFT_OUT] == {"table": 201 - len(lines)}
@@ -138,7 +138,7 @@ class TestTheIndexDisplacesNothingAndIsNotBlanked:
     @pytest.mark.parametrize("payload", [_answer(), "a text that is no answer " * 40])
     def test_only_what_cannot_be_cut_to_the_room_is_dropped(self, payload: Any) -> None:
         index = _entry(1, payload)
-        assert hold_to_budget([index], 60) == 1
+        assert hold_to_budget([index], 60 // INDEX_BUDGETS) == 1
         assert index.output == "" and index.truncated
 
     def test_a_structure_beside_another_answer_is_not_evicted_for_it(self) -> None:
@@ -168,7 +168,7 @@ class TestWhatACutIndexKeeps:
 
     def test_every_reader_sees_that_rows_are_missing(self) -> None:
         index = _entry(1, _answer(rows=40, own=4))
-        hold_to_budget([index], 4_000)
+        hold_to_budget([index], 4_000 // INDEX_BUDGETS)
         rows = len(index.structured["rows"])
         assert f"lists {rows} of the 40 functions" in index_sentence(index.id, index.structured)
         text = render_pack([index], 0)

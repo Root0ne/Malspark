@@ -2534,29 +2534,36 @@ def budgeted_entries(entries: list[LedgerEntry]) -> list[LedgerEntry]:
     ]
 
 
+# How many evidence byte budgets a function index may take for itself. It states every
+# call from both ends and every text by its function, which for a program of a few
+# thousand functions is more than one budget.
+INDEX_BUDGETS = 2
+
+
 def hold_to_budget(entries: list[LedgerEntry], budget: int) -> int:
     """Hold the pack's entries to the evidence byte budget; how many lost their output.
 
     Every place that stores the pack's entries calls this one. The shared
-    budget is charged as ``budgeted_entries`` says. A function index has as
-    many bytes again for itself: one that is larger keeps the part that fits
-    and says what it left out (``tools.index_answer.kept_within``), and loses
-    its output only where not even its head fits, or where it is in a form the
-    platform cannot cut. ``budget`` at or below zero is no bound.
+    budget is charged as ``budgeted_entries`` says. A function index has
+    ``INDEX_BUDGETS`` times that for itself: one that is larger keeps the part
+    that fits and says what it left out (``tools.index_answer.kept_within``),
+    and loses its output only where not even its head fits, or where it is in a
+    form the platform cannot cut. ``budget`` at or below zero is no bound.
     """
     trimmed, _ = apply_budget(budgeted_entries(entries), budget)
     if budget <= 0:
         return trimmed
+    room = INDEX_BUDGETS * budget
     for entry in entries:
-        if kind_of(entry) != INDEX_KIND or stored_bytes(entry) <= budget:
+        if kind_of(entry) != INDEX_KIND or stored_bytes(entry) <= room:
             continue
         answer = entry.structured
         if entry.ok and isinstance(answer, dict) and not entry.structured_from_server:
-            kept = kept_within(answer, budget)
+            kept = kept_within(answer, room)
             if kept is not None:
                 keep_part_of(entry, kept)
                 continue
-        trimmed += apply_budget([entry], budget)[0]
+        trimmed += apply_budget([entry], room)[0]
     return trimmed
 
 

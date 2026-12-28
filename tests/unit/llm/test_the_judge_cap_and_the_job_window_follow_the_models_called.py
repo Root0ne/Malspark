@@ -397,7 +397,9 @@ class TestTheReporter:
         container = _container(settings)
         cut: list[int] = []
         monkeypatch.setattr(
-            nodes, "pack_block", lambda _entries, chars, **_: cut.append(chars) or ""
+            nodes,
+            "pack_block_and_index_chars",
+            lambda _entries, chars, **_: (cut.append(chars) or "", 0),
         )
 
         job = nodes.upstream_chars(container)
@@ -421,7 +423,9 @@ class TestTheReporter:
         container = _container(settings)
         cut: list[int] = []
         monkeypatch.setattr(
-            nodes, "pack_block", lambda _entries, chars, **_: cut.append(chars) or ""
+            nodes,
+            "pack_block_and_index_chars",
+            lambda _entries, chars, **_: (cut.append(chars) or "", 0),
         )
 
         nodes.pack_text({}, container)
