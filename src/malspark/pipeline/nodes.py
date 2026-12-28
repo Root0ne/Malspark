@@ -221,10 +221,10 @@ from malspark.pipeline.triage_pack import (
     FlossSettings,
     PackEntries,
     PackInputs,
-    budgeted_entries,
     failure_reason,
+    hold_to_budget,
     lost_unmade,
-    pack_block,
+    pack_block_and_index_chars,
     pack_entries,
     process_searches,
     reason_sentence,
@@ -253,7 +253,6 @@ from malspark.reporting.redone_calls import redone_failures
 from malspark.reporting.round_clock import RoundClock, round_clock
 from malspark.schemas.evidence import (
     LedgerEntry,
-    apply_budget,
     fit_structures_to_budget,
     is_guard_answer,
     read_text,
@@ -3039,7 +3038,7 @@ def make_triage_node(
             # What the pack wrote, under the budget a finished pack applies; the
             # entries this node puts on the ledger itself are left out by id.
             held = list(recorder.entries)
-            apply_budget(budgeted_entries(held), inputs.evidence_budget_bytes)
+            hold_to_budget(held, inputs.evidence_budget_bytes)
             return held
 
         # A run stopped while the pack runs on its thread never reaches the
@@ -3066,7 +3065,7 @@ def make_triage_node(
             # the same budget a finished pack gets; the crash is the one
             # failure this path counts.
             entries = list(recorder.entries)
-            apply_budget(budgeted_entries(entries), inputs.evidence_budget_bytes)
+            hold_to_budget(entries, inputs.evidence_budget_bytes)
             update: dict[str, Any] = {
                 "triage_facts": {
                     **TriageFacts(has_signature=None).to_dict(),
@@ -3199,17 +3198,18 @@ def pack_text(
     Both copies end with what the claims in force say against a rule's match
     (``rule_match_statements``), in the room the rest leaves and at most a
     tenth of the bound: it takes no line of the pack, which so reads the same
-    whatever the claims say.
+    whatever the claims say. The function index's lines have a room beside the
+    bound (``triage_pack.render_pack``) and take none of the others'.
     """
     chars = upstream_chars(container)
     if for_reporter:
         chars = min(chars, upstream_chars(container, reporter=True))
     entries = pack_entries(state.get("evidence_ledger") or [])
-    pack = _pack_and_beside(state, container, entries, chars, for_reporter=for_reporter)
+    pack, listed = _pack_and_beside(state, container, entries, chars, for_reporter=for_reporter)
     denied = statements_block(
         triage_pack._rule_rows(entries),
         state.get("isr_reports"),
-        min(chars // 10, chars - len(pack) - 1) if chars > 0 else None,
+        min(chars // 10, chars - (len(pack) - listed) - 1) if chars > 0 else None,
         bases=pack_image_bases(state),
         engines={triage_pack.display_name(e) for e in triage_pack._rule_sources(entries)},
     )
@@ -3223,8 +3223,9 @@ def _pack_and_beside(
     chars: int,
     *,
     for_reporter: bool,
-) -> str:
-    """The pack in ``chars``, with the lines one reader alone is told (:func:`pack_text`)."""
+) -> tuple[str, int]:
+    """The pack in ``chars``, with the lines one reader alone is told (:func:`pack_text`),
+    and how many of its characters list the function index's functions, beside ``chars``."""
     # The run's reader: the capture line says what the pack's network view,
     # read with it, says of each conversation's address.
     normalised_by = _normalised_by_of(container)
@@ -3237,28 +3238,30 @@ def _pack_and_beside(
         # The writer opens no entry: the processes line says which searched them.
         searches = process_searches(state.get("evidence_ledger") or [])
         if again and (chars <= 0 or room > 0):
-            beside = pack_block(
+            beside, listed = pack_block_and_index_chars(
                 entries, max(room, 0), normalised_by=normalised_by, searches=searches
             )
-            if chars <= 0 or len(beside) <= room:
-                return f"{beside}\n{again}"
-        return pack_block(entries, chars, normalised_by=normalised_by, searches=searches)
+            if chars <= 0 or len(beside) - listed <= room:
+                return f"{beside}\n{again}", listed
+        return pack_block_and_index_chars(
+            entries, chars, normalised_by=normalised_by, searches=searches
+        )
     # An earlier run on this sample, after the pack, as hypotheses: the agents
     # check it; the report states only what this run found. The two share the
     # one bound, the earlier run taken off the pack's room with its break (a
     # bound of 0 or less is none, and the pack's smallest room is 1).
     earlier = earlier_run_text(container, str(state.get("file_hash") or ""))
     if not earlier:
-        return pack_block(entries, chars, normalised_by=normalised_by)
+        return pack_block_and_index_chars(entries, chars, normalised_by=normalised_by)
     # The earlier run shares the job's own room; a further detonation's lines
     # keep a room of the whole bound (``triage_pack.render_pack``).
-    pack = pack_block(
+    pack, listed = pack_block_and_index_chars(
         entries,
         chars if chars <= 0 else max(1, chars - len(earlier) - 2),
         chars,
         normalised_by=normalised_by,
     )
-    return "\n\n".join(part for part in (pack, earlier) if part)
+    return "\n\n".join(part for part in (pack, earlier) if part), listed
 
 
 def upstream_chars(container: ServiceContainer, *, reporter: bool = False) -> int:

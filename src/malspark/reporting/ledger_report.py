@@ -43,6 +43,7 @@ from malspark.analysis.pcap_summary import (
     summary_text,
     tls_name_lines,
 )
+from malspark.analysis.program_map import INDEX_KIND
 from malspark.analysis.stated_absence import absences_of
 from malspark.analysis.technique_ids import (
     asserts_of_the_sample,
@@ -1934,9 +1935,31 @@ def _generic_text(acc: _Sections, entry: LedgerEntry) -> None:
     acc.credit(section, entry)
 
 
+# The most functions or places a function index's list is drawn with, one by one.
+_INDEX_LISTED = 25
+
+
+def _index_in_numbers(data: dict[str, Any]) -> dict[str, Any]:
+    """A function index's answer with each long list by address as its number.
+
+    An index lists every function of the program, most of them its libraries':
+    that is a table for a reader of code, who has the entry, not for a report.
+    """
+    from malspark.tools.index_answer import by_address
+
+    return {
+        key: f"{len(value)}, listed by address in the evidence ledger's entry"
+        if by_address(key, value) and len(value) > _INDEX_LISTED
+        else value
+        for key, value in data.items()
+    }
+
+
 def _fallback(acc: _Sections, entry: LedgerEntry) -> None:
     data = entry.structured
     if isinstance(data, dict):
+        if tool_kinds.kind_of(entry) == INDEX_KIND:
+            data = _index_in_numbers(data)
         _generic_kv(acc, entry, data)
         return
     if isinstance(data, list):

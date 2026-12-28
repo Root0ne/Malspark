@@ -431,7 +431,8 @@ Two bounds keep the ledger from becoming the thing it records. Each output is
 trimmed on the way in, and each agent gets a byte budget
 (`report.evidence_budget_bytes`); past the budget an entry keeps its arguments,
 its outcome and its timing and drops its output, and the count of what was
-dropped reaches the run summary. The ledger lands in the pipeline state as an
+dropped reaches the run summary. The triage pack's function index has a budget
+of its own of the same size, and an index past it is kept in part. The ledger lands in the pipeline state as an
 append-only list and is persisted with the report, in the same transaction.
 
 An entry that lost its output that way says so with `truncated`, and the

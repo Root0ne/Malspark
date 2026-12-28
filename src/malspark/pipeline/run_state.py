@@ -30,6 +30,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from malspark.analysis.program_map import answer_map
 from malspark.core.declared_reading import kind_of, reads_as, recorded
 from malspark.core.reputation import is_lookup_entry, reputation_of
 from malspark.pipeline.triage_pack import (
@@ -42,6 +43,7 @@ from malspark.pipeline.triage_pack import (
 )
 from malspark.schemas.evidence import ENTRY_ID_RE, LedgerEntry, is_guard_answer
 from malspark.tools.artefact_index import SERVED_BY
+from malspark.tools.index_answer import left_out_of
 from malspark.utils.written_forms import pack_escaped
 
 __all__ = [
@@ -420,7 +422,8 @@ def index_sentence(entry_id: str, data: Any, *, dropped: bool = False, read_agai
 
     A count is stated only from a readable answer. An entry whose output the
     evidence byte budget dropped, or whose answer holds no readable rows, says
-    ``no:`` and why, and still where the whole index is served. How an agent read the
+    ``no:`` and why, and still where the whole index is served. An entry that keeps
+    a part of the rows says how many of them. How an agent read the
     index itself (``read_again``) is said wherever the entry does not keep its rows whole.
     """
     again = f" {read_again};" if read_again else ""
@@ -432,12 +435,23 @@ def index_sentence(entry_id: str, data: Any, *, dropped: bool = False, read_agai
         )
     if not isinstance(rows, list):
         return f"function index: [{entry_id}] no: it holds no readable rows;{again} {SERVED_BY}."
-    noun = "function" if len(rows) == 1 else "functions"
+    whole = len(rows) + left_out_of(data).get("rows", 0)
+    noun = "function" if whole == 1 else "functions"
+    part = f"{len(rows)} of the " if whole > len(rows) else ""
     return (
-        f"function index: [{entry_id}] lists the {len(rows)} {noun} holding artefacts of their "
-        f"own, each with its imports called, resolved names, strings, {_index_rules(rows)}, "
-        f"callers and callees;{again} {SERVED_BY}."
+        f"function index: [{entry_id}] lists {part or 'the '}{whole} {noun} holding artefacts of "
+        f"their own, each with its imports called, resolved names, strings, {_index_rules(rows)}, "
+        f"callers and callees{_own_said(entry_id, data)};{again} {SERVED_BY}."
     )
+
+
+def _own_said(entry_id: str, data: Mapping[str, Any]) -> str:
+    """How many functions the index places in the program's own code, and where they are shown."""
+    own = len(answer_map(entry_id, data).own())
+    if not own:
+        return ""
+    verb = "is" if own == 1 else "are"
+    return f"; {own} {verb} the program's own code, which the pack lists first with their texts"
 
 
 def _index_rules(rows: list[Any]) -> str:

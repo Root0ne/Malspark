@@ -2060,7 +2060,10 @@ record the call — the tool, the arguments, the outcome and the timing — and
 carry no output, and the report states how many were trimmed. Raise it for a
 deep reversing loop whose decompilation is the evidence; set it to `0` to keep
 every output, which is a supportable choice on a machine with room for it and
-a way to fill a JSONB column and a context window on one that has not.
+a way to fill a JSONB column and a context window on one that has not. The
+[function index](/docs/architecture/triage-pack/) of the triage pack is counted
+apart: it may take as many bytes again, and one that is larger keeps what fits
+and counts the rest instead of losing its output.
 
 Half a megabyte holds one loop's whole tool output up to a served window of
 about 183,000 tokens, which follows from the cap above: a loop's answers come

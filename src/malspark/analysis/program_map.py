@@ -47,6 +47,7 @@ __all__ = [
     "ProgramMap",
     "ProgramText",
     "TextTable",
+    "answer_map",
     "program_map",
 ]
 
@@ -232,6 +233,13 @@ def _read(entry_id: str, data: Mapping[str, Any]) -> ProgramMap:
         texts=texts,
         tables=tables,
     )
+
+
+def answer_map(entry_id: str, data: Any) -> ProgramMap:
+    """The map of one index answer a caller already holds; empty where it lists no rows."""
+    if isinstance(data, Mapping) and isinstance(data.get("rows"), list):
+        return _read(entry_id, data)
+    return ProgramMap(absent=INDEX_NOT_KEPT.format(entry=entry_id))
 
 
 def program_map(entries: Iterable[Any]) -> ProgramMap:

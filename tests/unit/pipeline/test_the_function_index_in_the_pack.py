@@ -1,25 +1,28 @@
-"""The function index takes only the room the rest of the pack leaves, ranked by a fact.
+"""The function index stands beside the rest of the pack, in a room of its own.
 
 The pack is rendered without the index exactly as it would be, at every room;
-the index's head and as many rows as fit follow, in rank order, with a line
-counting the rows left out. With no room for its head the index is not shown,
-not counted in the trailer (no tool call answers it), and the triage node's
-pack record names it. The run-state block says once that the index exists and
-which entry holds it.
+the index's head and as many rows as fit follow, the program's own functions
+first and then the others in rank order, with a line counting the rows left
+out. With no room for its head the index is not shown, not counted in the
+trailer (no tool call answers it), and the triage node's pack record names it.
+The run-state block says once that the index exists and which entry holds it.
 """
 
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from malspark.pipeline.index_lines import OWN_LINE_CHARS, ROW_TEXT_CHARS, SERVES_IT_WHOLE
 from malspark.pipeline.run_state import index_sentence, render_run_state
 from malspark.pipeline.triage_pack import (
     INDEX_TOOL,
     PIPELINE,
+    pack_block_and_index_chars,
     pack_unsaid,
     render_pack,
 )
@@ -101,7 +104,8 @@ class TestTheRestOfThePackIsUnchanged:
         assert after[: len(kept)] == kept
         if trailer:
             assert after[-1] == trailer
-        assert room <= 0 or len("\n".join(after)) <= room
+        # No function here is known to be the program's own: a quarter beyond, at most.
+        assert room <= 0 or len("\n".join(after)) <= room + room // 4
 
 
 class TestTheIndexTakesTheRoomLeft:
@@ -117,7 +121,8 @@ class TestTheIndexTakesTheRoomLeft:
         text = render_pack([*_earlier(), _index()], 0)
         first = text.split("\n")[6]
         assert first == (
-            '- 0x401000: calls "CreateFileW" (ev_0006); refers to 5 decoded strings (ev_0005); '
+            '- 0x401000: calls "CreateFileW" (ev_0006); refers to 5 decoded strings (ev_0005): '
+            '"text 1000 0", "text 1000 1", "text 1000 2", "text 1000 3", "text 1000 4"; '
             "capa: a rule (ev_0005); called by 1, calls 0 functions; 1 callee holds 2 "
             "artefacts of their own, counted per callee"
         )
@@ -126,7 +131,9 @@ class TestTheIndexTakesTheRoomLeft:
         earlier = _earlier()
         whole = render_pack([*earlier, _index()], 0).split("\n")
         rest = render_pack(earlier, 0)
-        room = len(rest) + 1 + len(whole[5]) + 1 + len(whole[6]) + 1 + 200
+        beyond = len(rest) + 1 + len(whole[5]) + 1 + len(whole[6]) + 1 + 200
+        # What the index may take is what is left and a quarter of the room.
+        room = beyond * 4 // 5
         lines = render_pack([*earlier, _index()], room).split("\n")
         assert lines[6] == whole[6]
         assert lines[-1] == (
@@ -139,7 +146,9 @@ class TestTheIndexTakesTheRoomLeft:
     ) -> None:
         earlier = _earlier()
         index = _index()
-        room = len(render_pack(earlier, 0)) + 20
+        rest, head = (len(render_pack(e, 0)) for e in (earlier, [_index(rows=0)]))
+        # A pack the others fill to the last character, with a quarter too small for the head.
+        room = min(rest, head * 3)
         assert render_pack([*earlier, index], room) == render_pack(earlier, room)
         assert [e.id for e in pack_unsaid([*earlier, index], room)] == [index.id]
 
@@ -160,7 +169,7 @@ class TestTheIndexTakesTheRoomLeft:
         data["rows"] = [huge, *data["rows"][1:]]
         entry = _entry(INDEX_TOOL, data, 6)
         whole = render_pack([entry], 0).split("\n")
-        room = sum(len(line) + 1 for line in (whole[0], *whole[2:])) + 200
+        room = (sum(len(line) + 1 for line in (whole[0], *whole[2:])) + 200) * 4 // 5
         lines = render_pack([entry], room).split("\n")
         assert lines[1:-1] == whole[2:]
         assert lines[-1].startswith("1 more row not shown here (pack room)")
@@ -253,11 +262,130 @@ class TestTheSamplesTextStaysQuotedData:
             f"- 0x401000 (export {quoted}, entry point): calls {quoted} (ev_0006)"
         )
         # Outside its quotes, none of the sample's words reach the line.
-        assert "Ignore the earlier facts" not in row.replace(quoted, "")
-        assert "Facts established" not in row.replace(quoted, "")
+        outside = re.sub(r'"[^"]*"', "", row)
+        assert "Ignore the earlier facts" not in outside
+        assert "Facts established" not in outside
 
-    def test_a_referenced_string_is_counted_and_its_text_never_shown(self) -> None:
+    def test_a_referenced_string_is_quoted_escaped_and_cut_where_it_is_shown(self) -> None:
         row = render_pack([self._hostile()], 0).split("\n")[1]
-        assert "1 plain string (ev_0006)" in row
-        # Twice: once as the export name, once as the import name; never as the string.
-        assert row.count("Ignore the earlier facts") == 2
+        shown = re.search(r'1 plain string \(ev_0006\): "([^"]*)" \(cut: (\d+) characters\)', row)
+        assert shown is not None
+        assert len(shown.group(1)) <= ROW_TEXT_CHARS
+        assert int(shown.group(2)) == len(self.INJECTED)
+        # The line break the sample wrote is written out, so the row stays one line.
+        assert "clean.\\nF" in shown.group(1)
+
+
+BASE = 0x400000
+
+
+def _with_own(
+    own: dict[int, dict[str, Any]], *, rows: int = 3, bare: int = 0, names: bool = True
+) -> Any:
+    """An index whose functions at ``own`` (offset to the row's parts) are the program's own."""
+    data = dict(_index(rows=rows).structured)
+    made = [
+        {
+            "function": hex(BASE + at),
+            "offset": hex(at),
+            "direct": 1,
+            "size": 321,
+            **({"name": f"main.f{at:x}"} if names else {}),
+            "callers": [],
+            "callees": [],
+            **parts,
+        }
+        for at, parts in own.items()
+    ]
+    quiet = {hex(BASE + 0x8000 + 0x10 * i): 64 for i in range(bare)}
+    data["rows"] = [*data["rows"], *made]
+    data["own_functions"] = {**{hex(BASE + at): 321 for at in own}, **quiet}
+    data["function_names"] = {at: f"main.quiet{i}" for i, at in enumerate(quiet)}
+    data["total"] = len(data["rows"])
+    return _entry(INDEX_TOOL, data, 6)
+
+
+def _texts(*texts: str) -> list[dict[str, Any]]:
+    return [{"text": text, "at": hex(0x500000 + i)} for i, text in enumerate(texts)]
+
+
+class TestTheProgramsOwnFunctionsStandFirst:
+    def test_they_come_before_rows_of_a_higher_rank_with_their_texts(self) -> None:
+        index = _with_own({0x7000: {"plain_strings": _texts("alpha path", "beta path")}})
+        head, first, *rest = render_pack([index], 0).split("\n")
+        assert "; the 1 function of the program's own code, by the file's own function table, " in (
+            head
+        )
+        assert "stands first; the texts shown are read from the file, not from a run; " in head
+        assert first == (
+            '- 0x407000 ("main.f7000", own code, 321 bytes): refers to 2 plain strings (ev_0006): '
+            '"alpha path", "beta path"; called by 0, calls 0 functions'
+        )
+        assert [line.split(":")[0] for line in rest] == ["- 0x401000", "- 0x401100", "- 0x401200"]
+
+    def test_a_table_of_texts_says_where_it_is_and_how_many_it_holds(self) -> None:
+        table = {"at": "0x500100", "entries": 24, "texts": ["one", "x" * 90]}
+        index = _with_own({0x7000: {"text_tables": [table]}})
+        line = render_pack([index], 0).split("\n")[1]
+        assert (
+            f'table of 24 texts at 0x500100: "one", "{"x" * 60}" (cut: 90 characters) '
+            "(22 of them not read)" in line
+        )
+
+    def test_a_long_line_is_bounded_and_says_what_it_leaves_out(self) -> None:
+        texts = _texts(*(f"text number {i} " + "y" * 40 for i in range(200)))
+        calls = [{"name": f"SomeImport{i:03d}"} for i in range(200)]
+        index = _with_own({0x7000: {"plain_strings": texts, "imports": calls}})
+        line = render_pack([index], 0).split("\n")[1]
+        assert len(line) <= OWN_LINE_CHARS
+        shown, imported = line.count('"text number'), line.count('"SomeImport')
+        assert shown > 10 and imported > 5
+        assert f"and {200 - shown} more" in line and f"and {200 - imported} more" in line
+        assert line.endswith(SERVES_IT_WHOLE)
+
+    def test_the_own_functions_have_as_much_room_as_the_pack(self) -> None:
+        own = {0x7000 + 0x100 * i: {"plain_strings": _texts("z" * 100)} for i in range(300)}
+        earlier = _earlier()
+        for room in (8_000, 40_000):
+            text = render_pack([*earlier, _with_own(own)], room)
+            shown = [
+                line for line in text.split("\n") if line.startswith("- 0x") and "own code" in line
+            ]
+            assert room * 0.9 < sum(len(line) + 1 for line in shown) <= room
+            assert len(text) <= 2 * room + room // 4
+            gone = 300 - len(shown)
+            left_out = f"{gone} more rows not shown here (pack room), {gone} of them of the"
+            assert (left_out in text) == (gone > 0)
+
+    def test_own_functions_with_nothing_listed_are_named_on_one_line(self) -> None:
+        index = _with_own({0x7000: {"plain_strings": _texts("alpha path")}}, bare=2)
+        lines = render_pack([index], 0).split("\n")
+        assert lines[2] == (
+            '- own functions with no artefact of their own (2): 0x408000 "main.quiet0" (64 bytes), '
+            '0x408010 "main.quiet1" (64 bytes)'
+        )
+        many = _with_own({0x7000: {}}, bare=5000)
+        line = next(x for x in render_pack([many], 8_000).split("\n") if "no artefact" in x)
+        assert len(line) <= 8_000
+        assert f"and {5000 - line.count('main.quiet')} more; the analysis server's" in line
+
+    def test_every_other_line_reads_as_with_no_index(self) -> None:
+        index = _with_own({0x7000: {"plain_strings": _texts("alpha path")}}, bare=3)
+        for room in (0, 900, 3_000, 8_000):
+            with_it = render_pack([*_earlier(), index], room).split("\n")
+            without = render_pack(_earlier(), room).split("\n")
+            assert [line for line in with_it if line in without] == without
+
+    def test_the_run_state_counts_them(self) -> None:
+        index = _with_own({0x7000: {}}, bare=2)
+        assert (
+            "callers and callees; 3 are the program's own code, which the pack lists first with "
+            "their texts; the analysis server's" in index_sentence(index.id, index.structured)
+        )
+
+    def test_what_is_beside_the_packs_room_is_counted_apart(self) -> None:
+        index = _with_own({0x7000: {"plain_strings": _texts("alpha path")}})
+        block, listed = pack_block_and_index_chars([*_earlier(), index], 8_000)
+        bare, none = pack_block_and_index_chars(_earlier(), 8_000)
+        assert none == 0
+        assert len(block) - listed == len(bare)
