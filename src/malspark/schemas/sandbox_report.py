@@ -1064,6 +1064,8 @@ def _unbracketed(host: str) -> str:
 # neither, and absent when the report does not say. A platform fact, so it is
 # right or it is not there.
 SAMPLE_TREE_KEY = "sample_process_tree"
+# The key a process row the platform writes holds its command line under.
+COMMAND_LINE_KEY = "command_line"
 # The image of the process outside the sample's tree that made a flow, on
 # the flow's row: which process reached the address, as the report names it.
 FLOW_PROCESS_KEY = "process"

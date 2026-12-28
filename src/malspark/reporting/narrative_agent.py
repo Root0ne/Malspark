@@ -300,7 +300,9 @@ def support_note(mapping: Any) -> str:
     observation, code listing or rule match stands behind it`` (or ``as not
     observed``, or, with a source placed nowhere, ``what such a citation shows
     is not counted``), from
-    ``corroboration.support_sentence``; ``""`` for any other.
+    ``corroboration.support_sentence``; ``""`` for any other. An entry whose rows of the
+    sample's own processes hold what a statement says is named: the act was recorded there,
+    and the count alone would tell a writer it was not.
     """
     from malspark.analysis.corroboration import support_sentence
 
@@ -309,7 +311,11 @@ def support_note(mapping: Any) -> str:
         getattr(mapping, "source_kinds", None),
         len(getattr(mapping, "sources", None) or []),
     )
-    return f"published as {sentence}" if sentence else ""
+    if not sentence:
+        return ""
+    shown = [str(entry) for entry in getattr(mapping, "shown_in", None) or []]
+    said = f"; observed in {', '.join(shown)}, not counted as a separate source" if shown else ""
+    return f"published as {sentence}{said}"
 
 
 def _parse_keeping_duplicate_keys(text: str) -> dict[str, Any] | None:

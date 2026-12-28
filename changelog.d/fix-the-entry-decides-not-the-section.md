@@ -20,3 +20,6 @@
   with that entry's rows**, and left out after a second refusal.
 - **A claim reaches a report section by the technique its analyst listed**, and by a
   word of its text as before.
+- **A technique labelled "not observed" names the cited search whose process rows show
+  the act** for the models that write the report. The count is unchanged. An item of a
+  further detonation states why it gives no evidence root.

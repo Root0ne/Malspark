@@ -1241,6 +1241,9 @@ class TTPMapping(BaseModel):
     independent_sources: int = 0
     source_kinds: dict[str, int] = Field(default_factory=dict)
     support: str = ""
+    # The entries among ``sources`` that are counted nowhere and whose rows of the sample's
+    # own processes hold what a statement says (``validation.shown_not_counted``).
+    shown_in: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     # The layers in ``contributing_layers`` that named it only in claims a
     # tool-less retry added and nothing of their own backs
     # (``validation.retry_claim_unbacked``): listed, never counted as a layer
