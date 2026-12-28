@@ -353,10 +353,11 @@ class TestOpenQuestionsFollowTheKeptAnswer:
         result = analyst.safe_analyze_isr("raw data")
 
         assert [c.technique_id for c in result.claims] == ["T1055", "T1055"]
+        # One written again takes its place, one left unwritten stays, a new one follows.
         assert [q.question for q in result.open_questions] == [
-            "retry question",
-            "shared question",
             "first question",
+            "shared question",
+            "retry question",
         ]
         assert analyst._open_questions_buffer == []
 

@@ -1002,13 +1002,15 @@ def test_each_sample_reader_is_held_as_the_sidecars_are(
     lighter = _render_with(tmp_path, *files, profiles=(profile,), env={variable: "1g"})
     held = lighter["services"][server_name]
     assert int(held["mem_limit"]) == int(held["memswap_limit"]) == GIB
-    # Its only secret is its own token; the rest says where it listens and reads.
+    # Its only secret is its own token; the rest says where it listens and reads,
+    # and how long it keeps a staged file.
     environment = server["environment"]
     assert set(environment) == {
         "MCP_AUTH_TOKEN",
         "MCP_BIND_ADDRESS",
         "MCP_PORT",
         "MALSPARK_SAMPLE_ROOTS",
+        "MALSPARK_STAGING_TTL_HOURS",
         "HOME",
     }
     assert environment["MCP_AUTH_TOKEN"] == OPTIONAL_ENV[f"{profile.upper()}_MCP_AUTH_TOKEN"]

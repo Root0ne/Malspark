@@ -34,6 +34,7 @@ from typing import Any
 
 from malspark.agents.tool_fence import quoted_value
 from malspark.analysis.coverage import states_a_negative
+from malspark.analysis.technique_ids import TECHNIQUE_ID_EXACT_RE
 from malspark.reporting.claim_coverage import addresses_in, claims_in_force
 from malspark.reporting.rule_matches_said import names_in, sentences_of
 
@@ -64,7 +65,6 @@ _OF_A_MATCH = re.compile(r"\b(?:rules?|rows?|match(?:es)?|hits?|labels?|tags?)\b
 _ASIDE = re.compile(r'"[^"]*"|“[^“”]*”|`[^`]*`|\([^()]*\)|\[[^\[\]]*\]')
 _TOKEN = re.compile(r"~+|[^\s~,/]+")
 _WORD = re.compile(r"[a-z0-9]{3,}")
-_TECHNIQUE = re.compile(r"T\d{4}(?:\.\d{3})?")
 # Words of rule names that say nothing of what the rule looks for.
 _COMMON_WORDS = frozenset(
     "and check code contain data file for from function get reference set the using via windows "
@@ -271,7 +271,7 @@ def _subject(
         if placed and (bare in _PLACED_BY or addresses_in(sentence[start : start + len(token)])):
             return True
         parts = re.findall(r"[a-z0-9]+", bare)
-        return bool(_TECHNIQUE.fullmatch(token)) or (
+        return bool(TECHNIQUE_ID_EXACT_RE.match(token)) or (
             bool(parts) and all(any(_alike(part, word) for word in own) for part in parts)
         )
 

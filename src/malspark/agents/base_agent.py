@@ -11972,15 +11972,15 @@ class BaseAnalyst(BudgetMeter, ABC):
                 parsed.findings = findings[f_mark:]
                 del findings[f_mark:]
             if isinstance(artifacts, list):
-                # As the open questions below: the retry's own, then each of
-                # the answer's it did not write again (``_unwritten_artifacts``).
+                # The retry's own, then each of the answer's it did not write
+                # again (``_unwritten_artifacts``).
                 own = artifacts[a_mark:]
                 del artifacts[a_mark:]
                 parsed.artifacts = [*own, *_unwritten_artifacts(isr.artifacts, own)]
             questions = getattr(self, "_open_questions_buffer", None)
             if isinstance(questions, list):
-                # The retry's own, then each of the answer's it did not repeat:
-                # a question is never lost because a retry left it unwritten.
+                # One the retry writes again takes its place, the others stay, and
+                # what is new follows: none is lost because a retry left it unwritten.
                 asked = questions[q_mark:]
                 del questions[q_mark:]
                 places = asked_places([v.path for v in shown], "open_questions")
