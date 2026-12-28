@@ -174,8 +174,9 @@ GUARD_NOTE = "counted apart from the calls, as the evidence counts are"
 # ---------------------------------------------------------------------------
 
 # A negation that negates the word after it on its own: "not packed", "no
-# mutex", "never beaconed", "did not beacon" ("n't" endings too).
-_STRONG_NEGATIONS = frozenset({"no", "not", "never", "none", "nothing", "cannot"})
+# mutex", "never beaconed", "did not beacon" ("n't" endings too), "neither a
+# service nor a task".
+_STRONG_NEGATIONS = frozenset({"no", "not", "never", "none", "nothing", "cannot", "neither", "nor"})
 # A negation that says something was not found only beside a word of finding:
 # "without any trace of", "zero matches".
 _WEAK_NEGATIONS = frozenset({"without", "zero"})
@@ -343,8 +344,9 @@ def negative_clauses(text: str) -> list[str]:
     "however", "although", "though", "while", "whereas", "yet"; "not yet" stays
     whole). A clause reads as negative when it holds a negation that stands
     over the word after it ("no", "not", "never", "none", "nothing",
-    "cannot", a word ending in "n't": "not packed", "no network activity",
-    "did not beacon"), a weak negation ("without", "zero") beside a word of
+    "cannot", "neither", "nor", a word ending in "n't": "not packed", "no
+    network activity", "did not beacon", "neither a service nor a task was
+    found"), a weak negation ("without", "zero") beside a word of
     finding, or a word of absence ("absent", "lacks", "missing"). A negation
     followed by a word that makes it assert ("no doubt", "not only", "no
     longer", "does not require") negates nothing, and a clause that claims

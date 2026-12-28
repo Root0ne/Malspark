@@ -9,4 +9,5 @@
   connections needs one the sample's own processes made, where a sandbox
   answered, or a claim that says how the program connects, and no section's
   title names a malicious purpose, in the analyst report or in the evidence
-  bundle.
+  bundle. "Neither a service nor a task was found" is read as a finding of
+  nothing: it opens no section, and the coverage lines say what looked.

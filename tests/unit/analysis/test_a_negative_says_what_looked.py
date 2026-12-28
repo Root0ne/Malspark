@@ -96,6 +96,10 @@ def _only_negative(record: dict[str, Any]) -> dict[str, Any]:
         "Did not beacon during the 120 s run",
         "It does not delete itself",
         "The 'found' list is empty: zero 'matches'.",
+        "Neither a service nor a scheduled task was found.",
+        "Neither run contacted them",
+        "The sample is neither packed nor signed.",
+        "Nor does it write a run key.",
     ],
 )
 def test_a_statement_that_something_was_not_found_reads_as_a_negative(text: str) -> None:
@@ -134,6 +138,10 @@ def test_a_positive_or_evasion_statement_is_not_read_as_a_negative(text: str) ->
             ["No mutex was found", "no DNS query was seen"],
         ),
         ("No URLs were found. [ev_0001]", ["No URLs were found [ev_0001]"]),
+        (
+            "It creates a mutex; neither a service nor a scheduled task was found.",
+            ["neither a service nor a scheduled task was found"],
+        ),
         ("It injects into explorer.exe, which holds the payload.", []),
     ],
 )

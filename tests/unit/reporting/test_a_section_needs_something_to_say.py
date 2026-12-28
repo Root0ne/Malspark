@@ -137,6 +137,10 @@ def test_a_sentence_that_also_denies_opens_by_what_it_states_first(said: str, op
         ("If no service exists, it installs one named X.", "persistence_detail"),
         ("It is not a service itself, it registers one named X.", "persistence_detail"),
         ("No run key is written, and it installs a service.", "persistence_detail"),
+        (
+            "Neither a run key nor a task is written, and it installs a service.",
+            "persistence_detail",
+        ),
         ("It installs a service when no copy is running.", "persistence_detail"),
         ("No module names it, because it hides behind an unhooked call.", "evasion_antiforensics"),
     ],
@@ -151,6 +155,8 @@ def test_a_statement_opens_its_section_whatever_the_sentence_also_denies(
     "said",
     [
         "There is no evidence that it installs a service.",
+        "Neither a service nor a scheduled task was found.",
+        "It is neither a service nor does it write a run key.",
         "There is no evidence that, at run time, it installs a service.",
         "It is not known whether it installs a service.",
         "It is not known whether, once started, it installs a service.",
