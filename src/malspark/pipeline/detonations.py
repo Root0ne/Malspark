@@ -34,8 +34,14 @@ detonations named, through the revision call a debate round makes. The turn
 is recorded (``container.further_turns``) and announced
 (``further_turn_started`` and ``further_turn_finished``).
 
-A job without a request runs exactly as it did: no request is pending on
-any entry, so nothing here runs and nothing is recorded or announced. The
+Before that, on the same entry, an analyst that holds the tool and reads the
+sandbox is asked once more whether to ask for a further detonation
+(:func:`ask_again`), where the job's launch had no arguments, no request is on
+the record, and the claims of agents that answered after it was briefed name
+options the file holds.
+
+A job without a request, and without that question, runs exactly as it did: no
+request is pending on any entry, so nothing here runs and nothing is recorded or announced. The
 step currently running is held per context on each entry (:func:`current_step`),
 which no output reads; the request tool reads it to say whether a step
 reachable after it can still carry a request out (:func:`carrying_steps`).
@@ -693,6 +699,85 @@ def _readers_owed(container: Any, state: Any) -> dict[str, list[DetonationRecord
     return owed
 
 
+def _to_ask_again(container: Any, state: Any) -> dict[str, tuple[str, tuple[str, ...]]]:
+    """Each analyst the question about the job's launch is put to once more: its step, and
+    the entries the others' claims naming the file's options cite.
+
+    An analyst whose opening holds now (``own_question.launch_opening``), with
+    an answer in force, beside at least one such claim of an agent whose
+    answer was not in the state it was briefed from. ``{}`` where none.
+    """
+    from malspark.agents.own_question import claims_naming, launch_opening
+    from malspark.pipeline.triage_pack import pack_entries
+
+    if any(
+        r.state in (ACCEPTED, JOINED) for r in getattr(container, "detonation_requests", None) or ()
+    ):
+        return {}
+    cache = getattr(container, "_agent_cache", None)
+    answers = (state or {}).get("isr_reports") or {}
+    out: dict[str, tuple[str, tuple[str, ...]]] = {}
+    rows = (state or {}).get("evidence_ledger") or []
+    held = {str(row.get("id") or "") for row in rows if isinstance(row, dict)}
+    pack: Any = None
+    for step in steps_of(container):
+        for name in step.agents if step.kind == "analysis" else ():
+            agent = cache.get(name) if isinstance(cache, dict) else None
+            if name not in answers or not callable(getattr(agent, "ask_after_the_others", None)):
+                continue
+            briefed = (getattr(agent, "run_state_source", None) or {}).get("isr_reports") or {}
+            later = [other for other in answers if other != name and other not in briefed]
+            if not later:
+                continue
+            if pack is None:
+                pack = pack_entries(rows)
+            opening = launch_opening(
+                container, name, getattr(agent, "tools", None) or (), pack, state
+            )
+            claimed = claims_naming(answers, later, opening.texts, held) if opening else ()
+            if claimed:
+                out[name] = (step.name, claimed)
+    return out
+
+
+async def ask_again(container: Any, state: Any) -> dict[str, Any]:
+    """The question about the job's launch put once more, as an update of the state.
+
+    Each analyst of :func:`_to_ask_again` is briefed with the state as it
+    stands and asked over its answer in force
+    (``BaseAnalyst.ask_after_the_others``), which stays as it is; the ledger
+    entries and the spend of the turn are returned. A request is filed as of
+    the analyst's own step, so this entry carries it out. Once one is
+    accepted no other analyst is asked. A failure leaves the run as it was.
+    """
+    from malspark.pipeline.nodes import _budget_update, _revision_input, brief_agent
+
+    update: dict[str, Any] = {}
+    for name, (step, claimed) in _to_ask_again(container, state).items():
+        if _pending(container):
+            break
+        try:
+            got = await asyncio.to_thread(_revision_input, state, container, name)
+            if got.absent:
+                continue
+            agent = container.get_agent(name)
+            brief_agent(agent, state, container)
+            token = _CURRENT_STEP.set(step)
+            try:
+                await asyncio.to_thread(
+                    agent.ask_after_the_others, state["isr_reports"][name], got.text, claimed
+                )
+            finally:
+                _CURRENT_STEP.reset(token)
+            ledger = [entry.model_dump(mode="json") for entry in agent.drain_evidence_entries()]
+            own: dict[str, Any] = {"evidence_ledger": ledger} if ledger else {}
+            own.update(_budget_update(agent, name))
+            update = _merge(update, own)
+        except Exception as exc:  # noqa: BLE001 — a question that failed costs no answer
+            logger.warning("%s was not asked again (%s).", name, type(exc).__name__)
+    return update
+
+
 def _asker_words(asker: dict[str, Any]) -> str:
     """One asker as a further turn is told it: the agent, and the entries it cited."""
     cited = ", ".join(asker.get("cited_entries") or [])
@@ -1049,6 +1134,10 @@ def on_entry(
         """What the step returns beside its own update, and what it only reads."""
         entries: list[dict[str, Any]] = []
         waited: list[DetonationRecord] = []
+        asked: dict[str, Any] = {}
+        if first_negotiation and turns_ahead(container):
+            asked = await ask_again(container, state)
+            state = _merge(dict(state or {}), asked) if asked else state
         if _wanted():
             await carry_out(container, state, name, entries, waited)
         # The platform's reads of each detonation that came back go out with
@@ -1062,7 +1151,16 @@ def on_entry(
             container._further_turns_given = True
             read = _merge(_merge(dict(state or {}), seen), extra)
             extra = _merge(extra, await further_turns(container, read, name))
-        return extra, seen
+        return (_merge(asked, extra) if asked else extra), seen
+
+    def _asks(state: Any) -> bool:
+        if not first_negotiation or not turns_ahead(container):
+            return False
+        try:
+            return bool(_to_ask_again(container, state))
+        except Exception as exc:  # noqa: BLE001 — a question that cannot be read is not asked
+            logger.warning("Whom to ask again could not be read (%s).", type(exc).__name__)
+            return False
 
     def _owed(state: Any) -> bool:
         return (
@@ -1086,7 +1184,7 @@ def on_entry(
                 _CURRENT_STEP.reset(token)
 
         async def _async_entry(state: Any, *args: Any, **kwargs: Any) -> Any:
-            if not (_wanted() or _owed(state)):
+            if not (_wanted() or _owed(state) or _asks(state)):
                 _note_seen(container, analysis_agents)
                 return await fn(state, *args, **kwargs)
             extra, seen = await _before(state)
@@ -1108,7 +1206,7 @@ def on_entry(
             _CURRENT_STEP.reset(token)
 
     def _sync_entry(state: Any, *args: Any, **kwargs: Any) -> Any:
-        if not (_wanted() or _owed(state)):
+        if not (_wanted() or _owed(state) or _asks(state)):
             _note_seen(container, analysis_agents)
             return fn(state, *args, **kwargs)
         extra, seen = _blocking(lambda: _before(state))

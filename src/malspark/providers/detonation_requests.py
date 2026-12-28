@@ -620,8 +620,8 @@ def limits_sentence(container: Any) -> str:
     )
     allowed = (
         f"The operator's settings allow further detonations, up to {ceiling - 1} beside the "
-        "job's own. The platform carries an accepted request out itself, with no further "
-        "approval step."
+        "job's own. The platform carries an accepted request out itself, and "
+        "nobody's approval is needed for it."
         if ceiling > 1
         else "The operator's settings allow no further detonation."
     )
