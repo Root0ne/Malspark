@@ -100,6 +100,7 @@ from malspark.analysis.sandbox_sections import (
     cited_item_ids,
     is_item_id,
     item_index_of,
+    split_qualifier,
 )
 from malspark.analysis.technique_ids import asserts_of_the_sample
 from malspark.core.declared_reading import (
@@ -224,6 +225,9 @@ NO_ITEM = "no: {item} is not an item of this run's sandbox report"
 # reader's network answer, or a network answer read whole.
 ITEM_ROW_UNREAD = "no: the reading found no row of {item} in the answers it indexed"
 ITEM_UNPLACED = "no: a sandbox `{section}` item names no process, flow or query to place"
+# An item of a further detonation: its processes and flows are that run's own, and a root
+# of the first run would join two that share a number.
+ITEM_LATER_RUN = "no: {item} is an item of a further detonation, whose rows are given no root"
 ITEM_NO_PID = "no: the report states no pid for this process"
 # A process item whose id the indexed listings of processes hold, but not as one
 # process at the item's place: an id a task lists twice, or a repeat past the
@@ -1255,6 +1259,8 @@ def _whole_network_answer(entry: Any) -> bool:
 
 def _item_root(item: str, joins: _Joins) -> tuple[str, str]:
     """``(root, "")`` for a sandbox item id the run's index holds, or ``("", why none)``."""
+    if split_qualifier(item)[0]:
+        return "", ITEM_LATER_RUN.format(item=item)
     prefix, _, rest = item.partition(":")
     section = SECTION_OF_PREFIX.get(prefix, "")
     if section == "processes":

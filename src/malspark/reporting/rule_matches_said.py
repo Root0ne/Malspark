@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from malspark.analysis.coverage import states_a_negative
+from malspark.analysis.technique_ids import TECHNIQUE_WORD_RE
 from malspark.reporting.claim_coverage import body_text
 from malspark.reporting.ledger_report import (
     RULE_TABLES,
@@ -34,7 +35,6 @@ WHAT_A_MATCH_IS = (
     "not that the program does what the rule is called."
 )
 
-_TECHNIQUE_RE = re.compile(r"\bT\d{4}(?:\.\d{3})?\b")
 # A sentence ends at its mark before white space, or at a line break. A rule's
 # name may hold a dot, never one before white space.
 _SENTENCE_END_RE = re.compile(r"(?<=[.!?;])\s+|\n+")
@@ -129,7 +129,9 @@ def engine_matches(report: MalwareReport) -> list[EngineMatches]:
             if name:
                 key = (section.key, _cell(row, tool_at) or whole, name)
                 asserted = rules.setdefault(key, set())
-                asserted.update(t for at in tagged for t in _TECHNIQUE_RE.findall(_cell(row, at)))
+                asserted.update(
+                    t for at in tagged for t in TECHNIQUE_WORD_RE.findall(_cell(row, at))
+                )
     if not rules:
         return []
     stated, denied = _stated_and_denied(report, (name for _, _, name in rules))

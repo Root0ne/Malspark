@@ -82,8 +82,9 @@ agent's claims from the same run, as the stored findings hold it:
 `ev_0019` is the pack's FLOSS answer and `ev_0021` its decoded string blobs.
 The command lines the claim names are decoded strings in them.
 
-Code checks every citation. A claim that cites no entry, cites one that does
-not exist, or cites one whose answer does not hold the value the claim states
+Code checks every citation. A claim may cite any entry of the run,
+whichever agent's call produced it. A claim that cites no entry, cites one that
+does not exist, or cites one whose answer does not hold the value the claim states
 is sent back to the analyst with a [validation code](/docs/concepts/validation/)
 such as `isr.ungrounded_technique` or `report.citation_wrong_entry`. The
 analyst gets a turn to fix it.

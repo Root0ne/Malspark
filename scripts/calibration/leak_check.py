@@ -73,6 +73,7 @@ THIRD_PARTY: dict[str, str] = {
     "data/attck_techniques.json": "MITRE ATT&CK's technique table",
     "data/attck_valid_ids.json": "MITRE ATT&CK's technique ids",
     "data/attck_retired_ids.json": "MITRE ATT&CK's retired technique ids",
+    "data/attck_technique_words.json": "words of MITRE ATT&CK's technique texts",
 }
 _HEX = re.compile(r"(?:[0-9a-f]{2})+")
 _HEX_SEPARATOR = r"[ :]?"

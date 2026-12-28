@@ -24,6 +24,7 @@ from typing import Any
 import pytest
 
 from malspark.agents.tool_fence import quoted_value
+from malspark.analysis.sandbox_sections import section_index
 from malspark.pipeline.nodes import evidence_summary
 from malspark.reporting.composer import _INSTRUCTIONS, _bundle_text
 from malspark.reporting.composer_pro import (
@@ -53,6 +54,7 @@ from malspark.reporting.renderers import MarkdownRenderer
 from malspark.reporting.renderers.layout import ANALYST, BUNDLE
 from malspark.reporting.section_agreement import FACT, passages_of
 from malspark.schemas.evidence import LedgerEntry
+from malspark.schemas.sandbox_report import LINEAGE_KEY, LINEAGE_LAUNCHER
 from tests.unit.reporting._report_inventory import plain, stored_runs
 
 GATE, OTHER, HELPER = 0x401A30, 0x401B40, 0x401C50
@@ -231,6 +233,46 @@ def test_a_section_rows_were_moved_out_of_says_how_many_and_where() -> None:
     # A section nothing was moved out of is stored as it was before.
     (plain,) = [s for s in inventory.sandbox_sections if s.name == "processes"]
     assert plain.model_dump() == {"name": "processes", "items": 3, "unavailable": False}
+
+
+_FILE = {"name": "note.txt", "sha256": "b" * 64}
+_REGION = {"name": "dump-1", "addr": 8192, "length": 10}
+_MARKED = {"kind": "region", "path": "C:\\a.dat"}
+_LAUNCHER = {**_FILE, LINEAGE_KEY: LINEAGE_LAUNCHER}
+
+
+@pytest.mark.parametrize(
+    ("rows", "reader", "said"),
+    [
+        ([_FILE, *[_REGION] * 5], None, "dropped (1 file, 5 memory regions)"),
+        # The mark a source declares decides a row its own shape would call a file.
+        ([_FILE, _MARKED], ("triage", "triage", "tasks"), "dropped (1 file, 1 memory region)"),
+        ([_REGION], None, "dropped (0 files, 1 memory region)"),
+        (
+            [_LAUNCHER, _FILE, _REGION],
+            None,
+            "dropped (1 file, 1 memory region, 1 more row left by the platform's own launcher)",
+        ),
+        ([_FILE, _FILE], None, "dropped (2)"),
+    ],
+)
+def test_a_dumped_region_is_counted_apart_from_a_written_file(
+    rows: list[dict[str, Any]], reader: tuple[str, ...] | None, said: str
+) -> None:
+    index = _index()
+    index.structured = section_index({"dropped_files": rows}, reader)
+    inventory = build_inventory(_report([index]), [index])
+    texts = [row.text for row in inventory_rows(inventory)]
+    assert any(said in text for text in texts), texts
+
+
+def test_an_index_that_states_no_kinds_is_counted_and_stored_as_before() -> None:
+    index = _index()
+    index.structured["sections"]["dropped"] = {"items": 6, "prefix": "drop"}
+    inventory = build_inventory(_report([index]), [index])
+    (dropped,) = [s for s in inventory.sandbox_sections if s.name == "dropped"]
+    assert dropped.model_dump() == {"name": "dropped", "items": 6, "unavailable": False}
+    assert any("dropped (6)" in row.text for row in inventory_rows(inventory))
 
 
 def test_a_listing_after_the_filer_s_last_entry_is_marked_so() -> None:

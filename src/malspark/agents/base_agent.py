@@ -95,6 +95,7 @@ from malspark.analysis.stated_absence import (
     stated_absences,
 )
 from malspark.analysis.technique_ids import ID_BODY, is_technique_id
+from malspark.analysis.technique_rows import TechniqueRows
 from malspark.core.config import get_settings
 from malspark.core.exceptions import AgentLoopCancelled, AnalystError, SampleNotOpened
 from malspark.core.input_meter import TOOL_LOOP, request_parts
@@ -202,6 +203,7 @@ from malspark.pipeline.validation import (
     claims_kept_under_disputes_finding,
     claims_repeated,
     claims_unread_replaced_row,
+    complete_item_citations,
     count_claim_blocks,
     decompiled_functions,
     describe_stands_alone,
@@ -7069,6 +7071,26 @@ class BaseAnalyst(BudgetMeter, ABC):
                 except Exception:  # noqa: BLE001 — a copy never costs the ledger
                     continue
 
+    def _answer_arrived(self, isr: AgentISR) -> AgentISR:
+        """``isr`` as its answer is read, before anything checks or stores its claims.
+
+        Each claim keeps how many entry ids the job had issued by now, and a
+        sandbox item written without the one detonation it can mean is written
+        with it (``validation.complete_item_citations``).
+        """
+        issued = issued_by(getattr(self, "evidence_counter", None))
+        for claim in isr.claims:
+            claim.note_issued(issued)
+        try:
+            complete_item_citations(isr, getattr(self, "pack_entries", None) or ())
+        except Exception as exc:  # noqa: BLE001 — an id left as written is asked about
+            self.logger.warning(
+                "%s: the sandbox items cited were not read (%s).",
+                self.name,
+                describe_exception_for_log(exc),
+            )
+        return isr
+
     def _keep_claims_for_function_map(self, isr: AgentISR) -> AgentISR:
         """``isr``, with its claims kept for the map's one-line summaries."""
         try:
@@ -11142,6 +11164,7 @@ class BaseAnalyst(BudgetMeter, ABC):
             exits: Any
             image_bases: Any
             own: Any
+            technique_rows: Any
 
         read: dict[int, _Ledger] = {}
 
@@ -11150,13 +11173,15 @@ class BaseAnalyst(BudgetMeter, ABC):
             held = read.get(len(own_entries))
             if held is not None:
                 return held
-            # What this analyst may cite: its own ledger as it stands, the
+            # What this analyst was shown: its own ledger as it stands, the
             # entries its own earlier rounds of this job produced (handed to
             # the job's ledger at their drain, and a revision still rests on
             # them), and the triage pack's entries, which every agent was
-            # shown. Another analyst's entries are not among them. It decides
-            # whether a technique claim that cites nothing is a violation: an
-            # analyst with none has nothing to cite.
+            # shown. Another analyst's entries are not among them, and a claim
+            # citing one cites the run's evidence all the same (``issued``).
+            # It decides whether a technique claim that cites nothing is a
+            # violation (an analyst with none has nothing to cite) and which
+            # ids that question names as examples.
             ledger_ids = analyst_ledger_ids(
                 own_entries,
                 _drained_ids_of(self) or [],
@@ -11188,7 +11213,18 @@ class BaseAnalyst(BudgetMeter, ABC):
                     describe_exception_for_log(exc),
                 )
                 exits = ListingsRead(listings=0, exits=())
-            held = _Ledger(ledger_ids, decompiled, exits, image_bases, own_entries)
+            # Every entry a claim may cite: the pack's, this analyst's and, off
+            # the state it was briefed with, the run's.
+            state = getattr(self, "run_state_source", None)
+            briefed = state.get("evidence_ledger") if isinstance(state, Mapping) else None
+            held = _Ledger(
+                ledger_ids,
+                decompiled,
+                exits,
+                image_bases,
+                own_entries,
+                TechniqueRows([*(briefed or ()), *pack, *own_entries]),
+            )
             read[len(own_entries)] = held
             return held
 
@@ -11295,8 +11331,10 @@ class BaseAnalyst(BudgetMeter, ABC):
                 alignment=gate,
                 alignment_threshold=threshold,
                 alignment_margin=margin,
-                # What the job's counter has issued when the answer is checked.
+                # What the job's counter has issued by now; a claim is held to
+                # what it had issued when its answer arrived (``claim.issued``).
                 issued=issued_by(getattr(self, "evidence_counter", None)),
+                technique_rows=ledger.technique_rows,
             )
 
         # The unread callees of what the answer describes are asked once per
@@ -11972,15 +12010,15 @@ class BaseAnalyst(BudgetMeter, ABC):
                 parsed.findings = findings[f_mark:]
                 del findings[f_mark:]
             if isinstance(artifacts, list):
-                # As the open questions below: the retry's own, then each of
-                # the answer's it did not write again (``_unwritten_artifacts``).
+                # The retry's own, then each of the answer's it did not write
+                # again (``_unwritten_artifacts``).
                 own = artifacts[a_mark:]
                 del artifacts[a_mark:]
                 parsed.artifacts = [*own, *_unwritten_artifacts(isr.artifacts, own)]
             questions = getattr(self, "_open_questions_buffer", None)
             if isinstance(questions, list):
-                # The retry's own, then each of the answer's it did not repeat:
-                # a question is never lost because a retry left it unwritten.
+                # One the retry writes again takes its place, the others stay, and
+                # what is new follows: none is lost because a retry left it unwritten.
                 asked = questions[q_mark:]
                 del questions[q_mark:]
                 places = asked_places([v.path for v in shown], "open_questions")
@@ -14035,7 +14073,8 @@ class BaseAnalyst(BudgetMeter, ABC):
             blocks_without_confidence=read.without_confidence,
             confidence_unreadable=read.confidence_unreadable,
         )
-        isr = self._keep_claims_for_function_map(self._with_claims_read(isr))
+        isr = self._answer_arrived(self._with_claims_read(isr))
+        isr = self._keep_claims_for_function_map(isr)
         # The answer as written, as the lenient reading records it: the
         # validation turn shows the analyst this, and its questions quote
         # lines (an unread TECHNIQUE line) the claims summary does not print.
@@ -14066,7 +14105,8 @@ class BaseAnalyst(BudgetMeter, ABC):
         (``AgentISR.answer_text``, :meth:`_written_answer`).
         """
         written = self._written_answer(text)
-        isr = self._keep_claims_for_function_map(self._parse_answer_text(text, revision_round))
+        isr = self._answer_arrived(self._parse_answer_text(text, revision_round))
+        isr = self._keep_claims_for_function_map(isr)
         isr.note_answer_text(written)
         return isr
 

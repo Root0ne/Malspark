@@ -73,6 +73,7 @@ from malspark.schemas.sandbox_document import (
 )
 from malspark.schemas.sandbox_report import (
     MEMORY_REGIONS_KEY,
+    PLATFORM_FILES_KEY,
     SECTION_IDS,
     dropped_split,
     reading_of_run,
@@ -1016,7 +1017,7 @@ def section_index(
         if name == "processes":
             row.update(_compact_process_ids(section.ids))
         if name == "dropped":
-            row.update(_launcher_split(section, normalised_by))
+            row.update(_dropped_kinds(section, normalised_by))
         moved = moved_rows(report, name)
         if moved:
             row[MOVED_KEY] = moved
@@ -1027,15 +1028,17 @@ def section_index(
     return answer
 
 
-def _launcher_split(section: Section, normalised_by: Sequence[str] | None) -> dict[str, int]:
+def _dropped_kinds(section: Section, normalised_by: Sequence[str] | None) -> dict[str, int]:
     """How many of the dropped rows are the platform's launcher's, and of the rest memory regions.
 
     The split the dropped-files view makes, so both count one list alike;
-    ``{}`` where no row is the launcher's, and the count of the items says all.
+    ``{}`` where every row is a written file, and the count of the items says all.
     """
     rows = (row for part in section.parts for row in part.rows)
     _files, regions, launcher = dropped_split(rows, reading_of_run(normalised_by))
-    return {"platform_files": launcher, MEMORY_REGIONS_KEY: regions} if launcher else {}
+    if launcher:
+        return {PLATFORM_FILES_KEY: launcher, MEMORY_REGIONS_KEY: regions}
+    return {MEMORY_REGIONS_KEY: regions} if regions else {}
 
 
 def _ranges(numbers: Iterable[int]) -> list[list[int]]:
@@ -1129,6 +1132,27 @@ def cited_item_ids(text: str) -> list[str]:
             if is_item_id(item):
                 found[item] = None
     return list(found)
+
+
+def with_items_qualified(text: str, detonations: Mapping[str, str], *, cited: bool = False) -> str:
+    """``text`` with each item id of ``detonations`` written with the detonation it is mapped to.
+
+    The ids are lower-cased, as :func:`item_ids_in` gives them; every other
+    character stays as written. ``cited`` rewrites only what a statement cites
+    in brackets, as :func:`cited_item_ids` reads it.
+    """
+
+    def _one(found: re.Match[str]) -> str:
+        said = found.group(0)
+        return qualified(detonations.get(said.lower(), ""), said)
+
+    def _part(found: re.Match[str]) -> str:
+        said = found.group(0)
+        return ITEM_ID_RE.sub(_one, said) if is_item_id(said) else said
+
+    if not cited:
+        return ITEM_ID_RE.sub(_one, text)
+    return _BRACKETED_RE.sub(lambda group: re.sub(r"[^,;\[\]]+", _part, group.group(0)), text)
 
 
 def is_item_id(text: str) -> bool:

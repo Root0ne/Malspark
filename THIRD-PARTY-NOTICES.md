@@ -11,7 +11,7 @@ their own licence files and are not listed here.
 
 | Part | Files | Terms |
 | :--- | :--- | :--- |
-| MITRE ATT&CK | `data/attck_techniques.json`, `data/attck_valid_ids.json`, `data/attck_retired_ids.json`, and the technique ids, names and definitions quoted or restated elsewhere, as in `data/attck_technique_cards.json` | [ATT&CK terms](#mitre-attck) |
+| MITRE ATT&CK | `data/attck_techniques.json`, `data/attck_valid_ids.json`, `data/attck_retired_ids.json`, `data/attck_technique_words.json` (words of the technique texts, no sentence), and the technique ids, names and definitions quoted or restated elsewhere, as in `data/attck_technique_cards.json` | [ATT&CK terms](#mitre-attck) |
 | MABEL dataset | `data/attck_case_corpus_v1.json`, `data/family_fingerprints_mabel_v1.json`, both made from it | [MIT](#mabel) |
 | scikit-learn's English stop words | `data/english_stopwords_v1.json` | BSD-3-Clause, printed in the file |
 | Export names from Wine's `.spec` files | `data/windows_export_names_v1.json` | The names only, no code or comment; the `.spec` files are LGPL-2.1-or-later |

@@ -50,6 +50,10 @@ def corroboration_row(row: Mapping[str, Any] | Sequence[str] | None) -> dict[str
             )
         if row.get("absence_sources"):
             out["absence_sources"] = [str(x) for x in row["absence_sources"]]
+        # The entries among them that give no root and whose rows of the sample's own
+        # processes hold what a statement says (``validation.shown_not_counted``).
+        if row.get("shown_in"):
+            out["shown_in"] = [str(x) for x in row["shown_in"]]
         if isinstance(row.get("source_kinds"), Mapping):
             out["source_kinds"] = {str(k): int(v) for k, v in row["source_kinds"].items()}
         if row.get("support"):

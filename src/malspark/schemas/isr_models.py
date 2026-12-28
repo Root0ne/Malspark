@@ -584,6 +584,21 @@ class ClaimEvidence(BaseModel):
         """Record the number this claim's heading wrote."""
         self._number = None if number is None else str(number)
 
+    # How many entry ids the job had issued when the answer that wrote this
+    # claim arrived: an id another agent's call takes afterwards is none the
+    # claim could cite. Recorded where the answer is read, never serialised;
+    # ``None`` for a claim read outside a job or built any other way.
+    _issued: int | None = PrivateAttr(default=None)
+
+    @property
+    def issued(self) -> int | None:
+        """How many entry ids were issued when this claim's answer arrived, or ``None``."""
+        return self._issued
+
+    def note_issued(self, issued: int | None) -> None:
+        """Record how many entry ids were issued when this claim's answer arrived."""
+        self._issued = issued
+
 
 class Artifact(BaseModel):
     """One concrete thing an analyst established, in the shape it has.

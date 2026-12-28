@@ -299,6 +299,12 @@ from malspark.reporting.absence_answers import (
     said_of,
     set_in_a_run,
 )
+from malspark.reporting.entry_denials import (
+    HeldValues,
+    affirmed_values,
+    entry_shown,
+    new_denials,
+)
 from malspark.reporting.models import (
     C2Channel,
     EncryptionScheme,
@@ -486,6 +492,15 @@ FAILURE_COUNT_CODE = "agreement.failure_count"
 JUDGE_LEFT_OUT_CODE = "agreement.judge_left_out"
 # The records of a sentence the round left out, which the analyst report counts.
 LEFT_OUT_CODES = frozenset({DROPPED_CODE, JUDGE_LEFT_OUT_CODE})
+# A rewrite that turns a sentence giving the family the judge decided into a denial of it on
+# a debate round, a step before that decision.
+REWRITE_DENIES_JUDGE_CODE = "agreement.rewrite_denies_judge"
+# The refusals after which a sentence stands as written, in every passage: what decides it is
+# the run's record, not the section it was read against.
+_STANDS_CODES = frozenset({REWRITE_DENIES_JUDGE_CODE})
+# The question beside a rewrite that changes what a sentence says happened, with the rows of
+# the entries cited on either side. No finding: asked beside one, recorded nowhere.
+ENTRY_ROWS_CODE = "agreement.entry_rows_shown"
 # What every retry turn of the round asks besides the fix: the whole answer.
 _EVERY_ROW = " Answer with every row again, this one included."
 
@@ -665,6 +680,8 @@ class Passage:
     # source only, named by another row, taking no row and no end of its own, and supplying no
     # keep's quote (T-613).
     source_only: bool = False
+    # The family the judge decided, on the passage stating it (``judge.family``); else ``""``.
+    family: str = ""
 
 
 def _ids(*sources: Any) -> frozenset[str]:
@@ -978,6 +995,7 @@ def judge_passages(decision: JudgeDecision) -> list[Passage]:
                 label="the judge's family",
                 text=quoted_value(decision.family) if decision.family else "no family named",
                 kind=JUDGE,
+                family=decision.family or "",
             )
         )
     for technique in decision.techniques:
@@ -1354,14 +1372,14 @@ def passages_of(
                 {str(_field(e, "id") or "").lower(): e for e in held},
             )
         )
-    # The texts the analyst report prints in their writer's own words, last: listed only where
-    # a source says otherwise, so no fact is read off them (T-613).
     every = [
         *facts,
         *decided,
         *coded,
         *debate,
         *uncoded,
+        # The texts the analyst report prints in their writer's own words, last: listed only where
+        # a source says otherwise, so no fact is read off them (T-613).
         *_verbatim_passages(report, degradations),
     ]
     by_id = {passage.id: passage for passage in every}
@@ -4845,6 +4863,90 @@ def _an_open_question(source: Passage) -> bool:
     return source.kind == FACT and "open question" in source.label
 
 
+# The platform's own label of an open question, as a rewrite copies it off the fact: what the
+# question is about "is an open question, filed as tool_failed", or was "not established; the
+# question is filed as tool_failed". Read only where the sentence stays whole without it: a
+# mark, a citation, "and" or "whether" follows, and neither "there" nor "was and" stands before.
+_FILED = (
+    r"filed\s+(?:as|after|on)\s+(?:an?\s+)?"
+    r"(?:tool_failed|no[_ ]capable[_ ]tool|failed\s+(?:tool\s+)?call)"
+)
+_LABEL_ENDS = r"(?=\s*(?:$|[.;:,)\[]|(?:and|whether)\b))"
+_OPEN_LABEL = re.compile(
+    r"(?<!\bthere )(?<!\bis and )(?<!\bare and )(?<!\bwas and )(?<!\bwere and )"
+    r"\b(?:(?P<one>is|was|remains)|are|were|remain)\s+(?:an\s+)?open\s+questions?\b"
+    r"(?:\s+that\s+no\s+(?:capable\s+)?tool\s+answered)?"
+    rf"(?:,?\s+(?:that\s+(?:is|was)\s+)?{_FILED}|\s+\({_FILED}\))?{_LABEL_ENDS}",
+    re.IGNORECASE,
+)
+_FILED_BESIDE = re.compile(
+    rf"[;:,]\s+(?:and\s+)?the\s+question(?:\s+about\s+\w+)?\s+(?:is|was)\s+{_FILED}{_LABEL_ENDS}",
+    re.IGNORECASE,
+)
+_RUN_WORDS = re.compile(r"\bfiled\b|\bopen\s+question|tool_failed|no_capable_tool", re.IGNORECASE)
+
+
+def _on_open_questions(passage: Passage, sources: Sequence[Passage | None]) -> bool:
+    """Whether a rewrite of ``passage`` rests on open questions alone."""
+    return (
+        not passage.verbatim
+        and bool(sources)
+        and all(s is not None and _an_open_question(s) for s in sources)
+    )
+
+
+def _without_the_label(rewrite: str) -> str:
+    """``rewrite`` saying "was not established" where it copies the label of an open question
+    and stays a sentence so; every other copy is left as written, for the refusal."""
+    text = _FILED_BESIDE.sub("", rewrite)
+    return _OPEN_LABEL.sub(lambda m: ("was" if m["one"] else "were") + " not established", text)
+
+
+def _open_question_alone(
+    row: AgreementRow, index: int, passage: Passage, sources: Sequence[Passage | None]
+) -> list[Violation]:
+    """The refusal of a rewrite resting on open questions alone: what an analyst could not
+    settle, or filed after a failed call, states nothing a sentence could say otherwise of.
+    One citing an entry the sentence or its passage cites, in no word of the run's own for
+    the question, says what that entry leaves unsettled, and is read as any other."""
+    if (
+        row.decision != "rewrite"
+        or not _on_open_questions(passage, sources)
+        or (
+            _RUN_WORDS.search(row.rewrite) is None
+            and set(entry_ids_in(row.rewrite)) & {*entry_ids_in(row.sentence), *passage.cites}
+        )
+    ):
+        return []
+    named = ", ".join(s.id for s in sources if s is not None)
+    return [
+        Violation(
+            code=UNKNOWN_SOURCE_CODE,
+            message=(
+                f"row {safe_finding_value(index + 1)} names {safe_finding_value(named)} as what "
+                f"states otherwise than {safe_finding_value(passage.id)}, but an open question "
+                "says what an analyst did not settle: it states nothing, and no sentence is "
+                "rewritten on it. Keep the sentence, name the source that states otherwise, or "
+                "say what was not established, citing an entry the passage cites."
+            ),
+            path=f"sentences.{index}.sources",
+        )
+    ]
+
+
+def _decided_by_none(
+    row: AgreementRow, index: int, passage: Passage, sentence: str, by_id: Mapping[str, Passage]
+) -> bool:
+    """Whether a rewrite resting on open questions alone is refused for that, or says once
+    their label is off it what the sentence says (:func:`repeats_sentence`)."""
+    sources = [by_id.get(_form(name)) for name in row.sources]
+    return bool(_open_question_alone(row, index, passage, sources)) or (
+        row.decision == "rewrite"
+        and _on_open_questions(passage, sources)
+        and repeats_sentence(sentence, row.rewrite)
+    )
+
+
 def _ledger_named(passage: Passage, by_id: dict[str, Passage]) -> frozenset[int]:
     """The addresses ``passage`` names that a fact shown holds (a routine, a slot, a datum
     the ledger's own lines name): a constant both passages write is no such address, nor
@@ -4949,6 +5051,8 @@ def _row_violations(
             )
         )
     sources = [by_id.get(_form(source)) for source in row.sources]
+    if unsettled := _open_question_alone(row, index, passage, sources):
+        return [*out, *unsettled]
     judged = _judge_named(sources)
     if judged and not _judge_drops(passage):
         # The judge's decision leaves a sentence out of the passages :func:`_judge_drops` names
@@ -5439,6 +5543,9 @@ def _told_the_end(
     end (:func:`_whole_ends`), each part no refusal of the row (``found`` and ``beside``, its
     others) carries already (T-600)."""
     if not found or passage is None or sentence is None:
+        return list(found)
+    if _stands(found):
+        # Such a sentence is not left out, whatever its passage: it stands as written.
         return list(found)
     held = bool(_ends_on_answer(passage, sentence))
     if not held and not (passage.closing and sentence in passage.unkept):
@@ -7489,7 +7596,9 @@ def _platform_rewrites(payload: Any, by_id: dict[str, Passage]) -> Any:
     """The payload with each section 5 rewrite resting on a fact written by the platform:
     the sentence unchanged and the facts' clauses (``_qualified``). Every other row as the
     model wrote it. A rewrite naming a passage of the judge's decision is read without it,
-    as every check and end reads it (:func:`_judge_less`, T-717). One pass over the rows."""
+    as every check and end reads it (:func:`_judge_less`, T-717). One resting on open
+    questions alone says "was not established" for their label (:func:`_without_the_label`).
+    One pass over the rows."""
     rows = payload.get("sentences") if isinstance(payload, dict) else None
     if not isinstance(rows, list):
         return payload
@@ -7524,6 +7633,13 @@ def _platform_rewrites(payload: Any, by_id: dict[str, Passage]) -> Any:
             ]
             if standing and facts:
                 row = {**row, "rewrite": _qualified(standing, facts)}
+        elif (
+            passage is not None
+            and isinstance(row, dict)
+            and row.get("decision") == "rewrite"
+            and _on_open_questions(passage, sources)
+        ):
+            row = {**row, "rewrite": _without_the_label(str(row.get("rewrite") or ""))}
         out.append(row)
     return {**payload, "sentences": out}
 
@@ -7616,6 +7732,7 @@ def agreement_violations(
     entries: EntryTexts | None = None,
     *,
     whole: bool = False,
+    refuted: Refuted | None = None,
 ) -> list[Violation]:
     """What is structurally wrong with the answer's rows, as the retry turn shows it.
 
@@ -7625,7 +7742,8 @@ def agreement_violations(
     A refused row for a sentence another row answers passing every check, its
     rewrite read against ``citable``, ``items`` and ``entries`` (:func:`_checked_rows`),
     asks nothing more (T-600). With ``whole``, a held sentence no row lists is quoted whole, as
-    the retry shows it; without, bounded, as its record keeps it (T-736).
+    the retry shows it; without, bounded, as its record keeps it (T-736). ``refuted`` is the
+    round's own record of the rewrites the entries say otherwise of (:class:`Refuted`).
     """
     by_id = {passage.id: passage for passage in passages}
     cut: dict[str, _Sentences] = {}
@@ -7644,7 +7762,9 @@ def agreement_violations(
     answering: dict[tuple[str, int], AgreementRow] = {}
     unread_told: set[tuple[str, int]] = set()
     rows = _rows(payload)
-    checked, passed = _checked_rows(rows, by_id, _sentences, citable, items, entries)
+    if refuted is None:
+        refuted = Refuted.of(entries)
+    checked, passed = _checked_rows(rows, by_id, _sentences, citable, items, entries, refuted)
     for _index, row, passage, found, rewritten_found, span, told in checked:
         if passage is not None and span is not None and (passage.id, span[0]) not in passed:
             # The row's last refusal is its rewrite's, where one is refused
@@ -7686,6 +7806,7 @@ def agreement_violations(
                 whole=whole,
             )
         )
+    out.extend(_rows_questions(checked, by_id, refuted))
     return out
 
 
@@ -7876,6 +7997,7 @@ def rewrites_violations(
     items: Any,
     entries: EntryTexts | None,
     passages: Sequence[Passage] = (),
+    refuted: Refuted | None = None,
 ) -> list[Violation]:
     """Each rewrite's prose findings, its row named in the path; a rewrite of a sentence
     the ledger's lines hold, among ``passages``, is told what becomes of it, and one of a
@@ -7891,7 +8013,9 @@ def rewrites_violations(
 
     out: list[Violation] = []
     payload = _placed(payload, by_id, _sentences)
-    checked, passed = _checked_rows(_rows(payload), by_id, _sentences, citable, items, entries)
+    checked, passed = _checked_rows(
+        _rows(payload), by_id, _sentences, citable, items, entries, refuted
+    )
     for index, _row, passage, own, rewritten, span, _told in checked:
         if passage is not None and span is not None and (passage.id, span[0]) in passed:
             continue
@@ -7946,6 +8070,8 @@ SYSTEM_PROMPT = (
     "A ledger.N fact states what the run's answers hold of a name: the routines calling an "
     "API (the call lines, each slot named), an export's address and callees, a decoded "
     "text's routines. "
+    "An entry's rows stand above a section 5 passage: where the rows shown hold what a "
+    "sentence says, no section 5 passage states otherwise. "
     "A debate round is the mediator's words: a line it closed counts as settled only "
     "with the entry it closed it on. " + QUOTED_VALUE_STATEMENT + "\n"
     "List each sentence of a passage written without the code that calls absent, unknown, "
@@ -8354,6 +8480,190 @@ def _unkept_closing_rewrite(
     )
 
 
+def _stands(found: Sequence[Violation]) -> bool:
+    """Whether a refusal says the sentence stands as written (:data:`_STANDS_CODES`) and none
+    says the ledger itself holds otherwise."""
+    return any(v.code in _STANDS_CODES for v in found) and not _ledger_says_otherwise(found)
+
+
+def _given_names(report: MalwareReport | None) -> frozenset[str]:
+    """The names the platform gave the sample: the submitted file's and its members'."""
+    given = [
+        str(getattr(getattr(report, "identity", None), "file_name", "") or ""),
+        *(row.name for row in getattr(report, "platform_given_names", None) or ()),
+    ]
+    return frozenset(name for name in given if name)
+
+
+@dataclass
+class Refuted:
+    """What the record of one round says of its rewrites, over both its answers.
+
+    ``places`` are the sentences a rewrite was refused for because the judge's decision says
+    otherwise of it, by passage and place: the first answer's row for one is not kept beside
+    the retry's. ``offered`` are those the question beside an entry's rows offered a keep of.
+    A keep of either is what the round itself told the model, so it is held to no quote."""
+
+    held: HeldValues | None = None
+    places: set[tuple[str, int]] = field(default_factory=set)
+    offered: set[tuple[str, int]] = field(default_factory=set)
+    # The characters of rows the last check's questions may still show, in all.
+    room: int = 0
+
+    @classmethod
+    def of(cls, entries: EntryTexts | None, report: MalwareReport | None = None) -> Refuted:
+        """The record of a round over ``entries``, the names the platform gave read off
+        ``report``."""
+        if entries is None or not entries.texts:
+            return cls()
+        return cls(held=HeldValues(entries, _given_names(report)))
+
+
+# The most ids a passage's record cites for them to stand for a sentence citing none: a
+# record citing more says nothing of which one the sentence rests on.
+_RECORD_CITES = 8
+_FAMILY_WORD = re.compile(r"\b(?:family|attribution)\b", re.IGNORECASE)
+
+
+def _lowers_the_judge(
+    row: AgreementRow, index: int, passage: Passage, by_id: dict[str, Passage]
+) -> list[Violation]:
+    """The refusal of a rewrite that turns a sentence giving the judge's family into a denial
+    of it on a debate round: the judge decided after the debate, so an earlier round states
+    nothing otherwise. A fact beside the round is the platform's to speak on, and a sentence
+    that denies something of the family already is not read."""
+    family = by_id[JUDGE_FAMILY_ID].family if JUDGE_FAMILY_ID in by_id else ""
+    sources = [s for n in row.sources if (s := by_id.get(_form(n))) is not None]
+    rounds = [s.id for s in sources if s.kind == DEBATE]
+    facts = [s for s in sources if s.kind == FACT]
+    if not family or not rounds or facts:
+        return []
+
+    def _of_it(text: str) -> bool:
+        return _FAMILY_WORD.search(text) is not None or family.lower() in text.lower()
+
+    if not _of_it(row.sentence) or any(_of_it(c) for c in negated_clauses(row.sentence)):
+        return []
+    if not any(_of_it(clause) for clause in new_denials(row.sentence, row.rewrite)):
+        return []
+    named = ", ".join(rounds)
+    one = len(rounds) == 1
+    return [
+        Violation(
+            code=REWRITE_DENIES_JUDGE_CODE,
+            message=(
+                f"row {safe_finding_value(index + 1)}: the judge decided the family "
+                f"{safe_finding_value(family)} after the debate; {safe_finding_value(named)} "
+                + ("is an earlier step and does" if one else "are earlier steps and do")
+                + f" not state otherwise than {safe_finding_value(passage.id)}. Keep the sentence."
+            ),
+            path=f"sentences.{index}.rewrite",
+        )
+    ]
+
+
+# The most characters of rows one sentence's question shows, and one retry's in all.
+_SENTENCE_ROWS_CHARS = 6_000
+_RETRY_ROWS_CHARS = 24_000
+
+
+def _rows_questions(
+    checked: Sequence[_CheckedRow], by_id: dict[str, Passage], refuted: Refuted
+) -> list[Violation]:
+    """One question per rewrite of a passage written without the code that adds or loses a
+    denial on another model's words, showing the rows of the entries cited on either side
+    (else of its passage's record): the round is shown the ids alone, and which side the
+    entry bears out is the model's to read. Not asked where no row of any of them is shown.
+    A sentence it offers a keep of is remembered (:attr:`Refuted.offered`). Each a question
+    and no finding (``Violation.question_only``)."""
+    held = refuted.held
+    if held is None:
+        return []
+    out: list[Violation] = []
+    # The entries shown whole so far, each with the row it stands beside: shown once a retry.
+    whole: dict[str, int] = {}
+    for index, row, passage, own, _rewritten, span, _told in checked:
+        if (
+            row.decision != "rewrite"
+            or passage is None
+            or span is None
+            or passage.kind != CLAIM_LED
+            or passage.verbatim
+            or any(v.code in _STANDS_CODES for v in own)
+        ):
+            continue
+        sources = [s for n in row.sources if (s := by_id.get(_form(n))) is not None]
+        words = [s.id for s in sources if s.kind in (SECTION_5, DEBATE, CLAIM_LED)]
+        if not words or not (
+            new_denials(span[2], row.rewrite) or new_denials(row.rewrite, span[2])
+        ):
+            continue
+        cited = list(
+            dict.fromkeys([*sorted(entry_ids_in(span[2])), *sorted(entry_ids_in(row.rewrite))])
+        ) or (sorted(passage.cites) if len(passage.cites) <= _RECORD_CITES else [])
+        cited = [i for i in cited if held.entries.has_text(i)]
+        if not cited:
+            continue
+        values = [
+            value
+            for value in {
+                **affirmed_values(span[2], denied=True),
+                **affirmed_values(row.rewrite, denied=True),
+            }
+            if not held.common(value)
+        ]
+        room = min(_SENTENCE_ROWS_CHARS, refuted.room)
+        parts: list[str] = []
+        shown = False
+        first: list[str] = []
+        for entry in cited:
+            part, rows_in_it = (
+                (f"{safe_finding_value(entry)}, shown whole at row {whole[entry]} above", True)
+                if entry in whole
+                else entry_shown(entry, held.entries.entries.get(entry), values, room)
+            )
+            if len(part) > room:
+                parts.append(f"{len(cited) - len(parts)} more entries cited, not shown")
+                break
+            room -= len(part)
+            parts.append(part)
+            shown = shown or rows_in_it
+            if entry not in whole and part.startswith(f"{safe_finding_value(entry)}, whole: "):
+                first.append(entry)
+        if not shown:
+            # Nothing the model could decide on.
+            continue
+        refuted.room -= sum(len(part) for part in parts)
+        whole.update(dict.fromkeys(first, index + 1))
+        keeps = not _keep_refused(passage, span[2])
+        if keeps:
+            refuted.offered.add((passage.id, span[0]))
+        out.append(
+            Violation(
+                code=ENTRY_ROWS_CODE,
+                message=(
+                    f"row {safe_finding_value(index + 1)} changes what "
+                    f"{safe_finding_value(passage.id)} says happened, on "
+                    f"{safe_finding_value(', '.join(words))}."
+                ),
+                path=f"sentences.{index}.rewrite",
+                shown=(
+                    f"The entries cited: {'; '.join(parts)}. The entry decides, not the section. "
+                    + (
+                        "If the rows show what the sentence says, keep it, naming "
+                        f"{safe_finding_value(' or '.join(words))}. "
+                        if keeps
+                        else ""
+                    )
+                    + "If the rows show what your rewrite says, give the rewrite again. "
+                    "The sources a row may name stay those listed."
+                ),
+                question_only=True,
+            )
+        )
+    return out
+
+
 # A row as :func:`_checked_rows` reads it: its index, the row as it ends
 # (:func:`_without_the_judge`), its passage, its own refusals, its rewrite's, the span of its
 # sentence, and the refusal only told of the passages of the judge's decision it names.
@@ -8375,6 +8685,7 @@ def _checked_rows(
     citable: Sequence[str],
     items: Any,
     entries: EntryTexts | None,
+    refuted: Refuted | None = None,
 ) -> tuple[list[_CheckedRow], set[tuple[str, int]]]:
     """Each row with the passage and the sentence it names, its own refusals
     (:func:`_row_violations`) and its rewrite's (:func:`_rewrite_violations`); and the
@@ -8382,8 +8693,8 @@ def _checked_rows(
     answer stands, and a refused row for the same sentence, before or after it, ends
     nothing and asks nothing more, in a closing passage as in any other (T-600). A row
     naming a passage of the judge's decision that is no drop is checked and ended as the
-    same row without it (:func:`_without_the_judge`); its refusal is only told (T-717)."""
-    passed: set[tuple[str, int]] = set()
+    same row without it (:func:`_without_the_judge`); its refusal is only told (T-717).
+    Each rewrite is then held to the run's record (:func:`_held_to_the_record`)."""
     checked: list[_CheckedRow] = []
     for index, named in rows:
         passage = by_id.get(_form(named.passage))
@@ -8422,8 +8733,6 @@ def _checked_rows(
         )
         for answer, at in answers:
             own = _row_violations(answer, index, by_id, sentences_of)
-            if passage is not None and at is not None and not own and not rewritten:
-                passed.add((passage.id, at[0]))
             # Each finding names the sentence its row answers, so a whole-field row's are
             # told and recorded sentence by sentence, as its rows apart would be (T-719).
             checked.append(
@@ -8437,7 +8746,44 @@ def _checked_rows(
                     _naming(told, answer.sentence),
                 )
             )
+    checked = _held_to_the_record(
+        checked, by_id, refuted if refuted is not None else Refuted.of(entries)
+    )
+    passed = {
+        (passage.id, at[0])
+        for _index, _row, passage, own, rewritten, at, _told in checked
+        if passage is not None and at is not None and not own and not rewritten
+    }
     return checked, passed
+
+
+def _held_to_the_record(
+    checked: list[_CheckedRow], by_id: dict[str, Passage], refuted: Refuted
+) -> list[_CheckedRow]:
+    """``checked`` with each rewrite denying the judge's family on a debate round refused. A
+    keep of a sentence such a rewrite was refused for, or of one the question beside an
+    entry's rows offered a keep of, is the end the round itself named: it is asked for no
+    source and no quote."""
+    found: dict[int, list[Violation]] = {}
+    refuted.room = _RETRY_ROWS_CHARS
+    for at, (index, row, passage, _own, _rewritten, span, _told) in enumerate(checked):
+        if row.decision != "rewrite" or passage is None or span is None or passage.verbatim:
+            continue
+        said = _lowers_the_judge(_with_sentence(row, span[2]), index, passage, by_id)
+        if said:
+            found[at] = _naming(said, row.sentence)
+            refuted.places.add((passage.id, span[0]))
+    out: list[_CheckedRow] = []
+    for at, (index, row, of, own, rewritten, span, told) in enumerate(checked):
+        if (
+            row.decision == "keep"
+            and of is not None
+            and span is not None
+            and (of.id, span[0]) in refuted.places | refuted.offered
+        ):
+            own = [v for v in own if v.code not in (KEEP_UNQUOTED_CODE, UNKNOWN_SOURCE_CODE)]
+        out.append((index, row, of, [*own, *found.get(at, [])], rewritten, span, told))
+    return out
 
 
 def apply_rows(
@@ -8448,6 +8794,7 @@ def apply_rows(
     items: Any = None,
     entries: EntryTexts | None = None,
     asked: bool = True,
+    refuted: Refuted | None = None,
 ) -> tuple[dict[str, int], list[Violation]]:
     """Put each rewrite that passes every check where its sentence stands; the counts.
 
@@ -8481,7 +8828,9 @@ def apply_rows(
     reason. A sentence of a passage printed in its writer's own words whose answer does not
     pass is left out, but where its drop names no source such a sentence is read against
     (:func:`_names_a_source`): recorded as asked about and left standing, as the text its
-    place stores holds it (T-613). Every other answer ends by the rules above.
+    place stores holds it (T-613). A sentence whose rewrite the run's record says otherwise of
+    (:data:`_STANDS_CODES`) stands as written in every passage, a closing one and one the
+    ledger's lines hold among them. Every other answer ends by the rules above.
     """
     by_id = {passage.id: passage for passage in passages}
     cut: dict[str, _Sentences] = {}
@@ -8533,7 +8882,7 @@ def apply_rows(
     unpassed: list[tuple[Passage, tuple[int, int, str, int], str, Sequence[Violation], str]] = []
     answered: set[tuple[str, int]] = set()
     rows = _rows(payload) if asked else []
-    checked, passed = _checked_rows(rows, by_id, _sentences, citable, items, entries)
+    checked, passed = _checked_rows(rows, by_id, _sentences, citable, items, entries, refuted)
     for index, row, passage, own, rewritten, span, _told in checked:
         found = [*own, *rewritten]
         if passage is not None and span is not None:
@@ -8752,6 +9101,12 @@ def apply_rows(
             counts["not_applied"] += 1
             continue
         if found:
+            if _stands(found) or _decided_by_none(row, index, passage, span[2], by_id):
+                # What decides the sentence is the entry it cites, or the judge's decision, and
+                # both say what it says; an open question decides nothing: it is neither
+                # rewritten nor left out.
+                counts["not_applied"] += 1
+                continue
             if passage.closing and (
                 _rests_on_a_source(row, by_id)
                 or (not refused and _unkept_closing_rewrite(passage, span[2], row, found, by_id))
@@ -9625,6 +9980,8 @@ async def _ask(
     answers: list[Any] = []
     # For each kept answer, whether the masking rule changed it (:data:`ANSWERS_MASKED`).
     masked: list[bool] = []
+    # What the entries and the judge's decision say otherwise of, over both answers.
+    refuted = Refuted.of(evidence_texts, report)
     # The answer the checks last read, whose rows the findings shown name by their place.
     checked: list[Any] = [None]
     # Every finding the round was asked about, each row's named by the sentence the row
@@ -9717,6 +10074,14 @@ async def _ask(
             read = AgreementRow.model_validate(row)
         except Exception:  # noqa: BLE001 — a row that fits no schema is no sound row
             return False
+        placed = _span(row)
+        if (
+            read.decision == "rewrite"
+            and placed is not None
+            and (placed[0].id, placed[1][0]) in refuted.places
+        ):
+            # Refused with the answer it stood in, which the row read alone does not show.
+            return False
         payload = _platform_rewrites({"sentences": [row]}, by_id)
         cut: dict[str, _Sentences] = {}
 
@@ -9751,9 +10116,9 @@ async def _ask(
                     AgreementOutput, p, code=SCHEMA_CODE, answer=answer_read[0]
                 ),
                 lambda p: agreement_violations(
-                    p, passages, citable, items, evidence_texts, whole=True
+                    p, passages, citable, items, evidence_texts, whole=True, refuted=refuted
                 ),
-                lambda p: rewrites_violations(p, citable, items, evidence_texts, passages),
+                lambda p: rewrites_violations(p, citable, items, evidence_texts, passages, refuted),
             ],
             parse=_parse,
             on_feedback=_on_feedback,
@@ -9780,7 +10145,7 @@ async def _ask(
     violations = _bounded_held(
         violations,
         lambda whole: agreement_violations(
-            payload, passages, citable, items, evidence_texts, whole=whole
+            payload, passages, citable, items, evidence_texts, whole=whole, refuted=refuted
         ),
     )
     # A question that is no finding (a judge refusal told beside a row's own, T-717) is
@@ -9815,6 +10180,7 @@ async def _ask(
         items=items,
         entries=evidence_texts,
         asked=not failed,
+        refuted=refuted,
     )
     if listed:
         tally.count(listed)

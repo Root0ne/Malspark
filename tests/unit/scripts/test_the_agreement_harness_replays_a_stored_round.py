@@ -1291,6 +1291,29 @@ def _runs_keeping_answers() -> list[Path]:
     )
 
 
+# The refusal of a rewrite resting on an open question alone, in its own words.
+_ON_A_QUESTION = "an open question says what an analyst did not settle"
+
+
+def _newly_ended(record: dict[str, Any]) -> set[str]:
+    """The passages a rule newer than the stored runs ended a sentence of: a rewrite the
+    judge's decision says otherwise of, and one resting on an open question or copying its
+    label."""
+    codes = section_agreement._STANDS_CODES
+    label = section_agreement._OPEN_LABEL
+    ended = {
+        row["passage"]
+        for row in record["rows"]
+        if codes & set(row["codes"]) or label.search(row["rewrite"])
+    }
+    told = [row["message"] for row in record["records"] if _ON_A_QUESTION in str(row["message"])]
+    return ended | {
+        row["passage"]
+        for row in record["rows"]
+        if any(f"than {row['passage']}, but {_ON_A_QUESTION}" in message for message in told)
+    }
+
+
 @pytest.mark.skipif(
     not _runs_keeping_answers(),
     reason="a stored run keeping the round's answers is not on this machine",
@@ -1299,6 +1322,7 @@ def test_a_stored_run_whose_first_turn_is_reproduced_replays_to_its_stored_repor
     """Every end but the wording of a refusal: a stored run keeps the message its own build
     wrote, and a later build may say the same refusal in other words."""
     checked = 0
+    wrong: dict[str, Any] = {}
     for run in _runs_keeping_answers():
         found = harness.recover(run)
         if found.case is not None:
@@ -1316,6 +1340,15 @@ def test_a_stored_run_whose_first_turn_is_reproduced_replays_to_its_stored_repor
         record = found.record
         assert found.case is not None and record is not None
         differing = harness.against_stored(run, found.case, record)
-        assert [d for d in differing if not _REWORDED_RE.fullmatch(d)] == [], found.run
+        differing = [d for d in differing if not _REWORDED_RE.fullmatch(d)]
+        ended = _newly_ended(record)
+        if ended:
+            # Stored before the round had these rules: the passages they end may differ, and
+            # with them the run's records and counts. Every other passage prints as stored.
+            texts = [line for line in differing if line.startswith("passage ")]
+            differing = [t for t in texts if t.split(":")[0].split(" ", 1)[1] not in ended]
+        if differing:
+            wrong[found.run] = {"differing": differing, "ended by the newer rules": sorted(ended)}
         checked += 1
     assert checked
+    assert wrong == {}

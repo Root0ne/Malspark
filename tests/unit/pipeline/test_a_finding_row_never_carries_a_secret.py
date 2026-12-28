@@ -309,6 +309,7 @@ WALKED: tuple[str, ...] = (
     "agents/judge_postprocess.py",
     "reporting/question_round.py",
     "reporting/section_agreement.py",
+    "reporting/unread_denials.py",
     "reporting/composer_pro.py",
     "extractors/act_rows.py",
 )
@@ -332,6 +333,8 @@ CODE_OWNED: dict[tuple[str, str], frozenset[str]] = {
     # module constant; the answered row's count of those left is a count.
     ("agents/callees_question.py", "unread_callees_violation"): frozenset({"listed", "bound"}),
     ("agents/callees_question.py", "callees_asked_record"): frozenset({"left_unread"}),
+    # How many more denials stand beside the one quoted.
+    ("reporting/unread_denials.py", "denial_without_reading_violations"): frozenset({"more"}),
     # A bullet's place in the summary, counted from one.
     ("reporting/composer_pro.py", "summary_shape_violations"): frozenset({"number"}),
     # The ATT&CK catalogue's own answers about a technique, and the router's

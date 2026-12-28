@@ -13,7 +13,10 @@ written as something run or called. An identifier written as joined words names
 each of its words. A sentence that names such a word only to say it is absent,
 names it only as an object, or says the behaviour was not seen is asked the
 does-not-describe question as before: the words widen what a claim of
-behaviour shares, nothing else.
+behaviour shares, nothing else. The identifiers of the shipped string rules that
+assert an id, and of what another technique's card tells it apart by, are read as
+such identifiers are, and the calls the API catalogue
+lists for it where the sentence writes them as called.
 
 Every sentence here is made up for the test.
 """
@@ -67,6 +70,17 @@ def _asked(text: str, technique: str) -> list[str]:
         ("The beacon loop goes out through the WinINet helper at 0x4d00.", "T1071.001"),
         # A call of a module the card writes as what is called ("ntdll's").
         ("0x4600 queries its own process with NtQueryInformationProcess.", "T1106"),
+        # What another technique's card tells this one apart by.
+        ("Helper 0x5120 loads its codec with LoadLibraryExW and binds two exports.", "T1129"),
+        # What a shipped string rule for the id matches.
+        ("Stage two sets DisableRealtimeMonitoring before it copies itself.", "T1685"),
+        # A call the API catalogue lists for the id, in any of its spellings.
+        ("The profile routine calls GetLogicalDrives and keeps the mask.", "T1082"),
+        ("Free pages are asked through GlobalMemoryStatus.", "T1082"),
+        # A family of classes the card writes with its underscore open.
+        ("The template creates a Win32_Process on the named host.", "T1047"),
+        # What is said after a "but" is not what was not seen.
+        ("The helper is not read, but FindFirstFileW stands in its table.", "T1083"),
         # A parent's word under its sub-technique.
         ("The loader registers itself through the ITaskService interface.", "T1053.005"),
         # An identifier of joined words writing a word of one family's names.
@@ -114,8 +128,9 @@ def test_a_procedure_word_is_a_shared_term(text: str, technique: str) -> None:
         # Another technique's procedure, not this one's.
         ("Module bases are found by walking the PEB loader list and hashing names.", "T1622"),
         ("The sample uses Volume Shadow Copy APIs and WMI providers.", "T1003"),
-        # The API catalogue's import lists are not read.
+        # A call the API catalogue lists, named in a table and not as called.
         ("Resolved but not observed: DeleteFileW and NtDeleteFile are in the table.", "T1070.004"),
+        ("The import table holds waveInOpen among forty names.", "T1123"),
         # Joined words whose parts the names of many families share.
         ("The helper reads its own image with ReadProcessMemory and GetFileSize.", "T1070.004"),
     ],
@@ -238,6 +253,9 @@ class TestTheWordsAreTheCatalogueData:
 
         # "... without going through LoadLibrary": the opposite of the technique.
         assert "loadlibrary" not in families
+        assert "loadlibrary" not in procedure_words("T1620").markers
+        # Other cards say it of the technique they tell apart.
+        assert "loadlibrary" in procedure_words("T1129").markers
         assert not validation._NEGATED_PHRASE_RE.sub("", "copied without LoadLibrary").count(
             "LoadLibrary"
         )
