@@ -124,11 +124,26 @@ def closed_cut(text: str, width: int) -> str:
 
 def closed_cut_parts(pieces: Parts, width: int) -> Parts:
     """``pieces`` cut as :func:`closed_cut` cuts the text they make, the cut mark and the
-    brackets it closes one piece the platform set."""
+    brackets it closes one piece the platform set. A mark the platform set that the cut falls
+    in, or right before, stands whole, past the width: half of one would print its Markdown as
+    text, and the words it marks would stand without it."""
+    return _parts_cut(pieces, width)[0]
+
+
+def _parts_cut(pieces: Parts, width: int) -> tuple[Parts, bool]:
+    """:func:`closed_cut_parts`'s pieces, and whether anything of the text was left out."""
     text = "".join(piece for piece, _set in pieces)
     if len(text) <= width:
-        return pieces
+        return pieces, False
     kept, marks = _closed_cut_at(text, width)
+    start = 0
+    for piece, platform in pieces:
+        end = start + len(piece)
+        if platform and kept and start <= kept < end:
+            if end == len(text):
+                return pieces, False
+            kept, marks = end, CUT_MARK + _closing(text[:end])
+        start = end
     out: Parts = []
     at = 0
     for piece, platform in pieces:
@@ -136,7 +151,7 @@ def closed_cut_parts(pieces: Parts, width: int) -> Parts:
             break
         out.append((piece[: kept - at], platform))
         at += len(piece)
-    return [*out, (marks, True)]
+    return [*out, (marks, True)], True
 
 
 def _closed_cut_at(text: str, width: int) -> tuple[int, str]:
@@ -293,10 +308,7 @@ def status_cuts(text: str, width: int, parts: Callable[[str], Parts] | None = No
     cut = len(marks)
     pieces = parts or (lambda t: [(t, False)])
 
-    def length(found: Parts) -> int:
-        return sum(len(piece) for piece, _set in found)
-
     if not through:
-        return cut + (length(pieces(said)) > width)
-    used, tail = length(pieces(said[:through])), length(pieces(said[through:]))
-    return cut + (bool(tail) and tail > max(0, width - used))
+        return cut + _parts_cut(pieces(said), width)[1]
+    used = sum(len(piece) for piece, _set in pieces(said[:through]))
+    return cut + _parts_cut(pieces(said[through:]), max(0, width - used))[1]

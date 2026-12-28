@@ -22,6 +22,7 @@ after this deterministic phase.
 from __future__ import annotations
 
 import dataclasses
+import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -36,10 +37,12 @@ from malspark.pipeline.outcome import (
     INCONCLUSIVE_VERDICT,
     normalise_verdict,
 )
+from malspark.reporting import tool_kinds
 from malspark.reporting.asked_names import AskedNames
 from malspark.reporting.dedupe import MergeTally, indicator_fingerprint, registry_record
 from malspark.reporting.ledger_projection import (
     analyst_listed_values,
+    answers_kept_apart,
     directed_text_from_ledger,
     dynamic_from_ledger,
     identity_from_ledger,
@@ -258,9 +261,9 @@ class MalwareReportBuilder:
             *analyst_listed_values(self.isr_reports),
             *((value.kind, value.value) for value in exported_indicator_values(self.stix_output)),
         ]
-        sightings, queries = tool_sightings(
-            [e for e in deciding if not getattr(e, "repeated_of", None)], searched_for
-        )
+        searched_in = [e for e in deciding if not getattr(e, "repeated_of", None)]
+        kept_apart, not_searched = answers_kept_apart(searched_in, deciding_corpus)
+        sightings, queries = tool_sightings(searched_in, searched_for, kept_apart)
         network = network_from_ledger(
             ledger,
             self.isr_reports,
@@ -344,6 +347,7 @@ class MalwareReportBuilder:
             code_constants=constants,
             tool_sightings=sightings,
             tool_queries=queries,
+            answers_not_searched=not_searched,
             peers_asked=names.asked_for(sightings, searched_for),
             references=references,
         )
@@ -375,6 +379,8 @@ class MalwareReportBuilder:
             extra_indicators=_indicators_merged_in_the_bundle(self.run_summary)
         )
         report.evidence_index = [evidence_index_row(entry) for entry in self.evidence_ledger]
+        for index_row, entry in zip(report.evidence_index, self.evidence_ledger, strict=True):
+            index_row.of_another_file = _looks_up_another_file(entry, report.identity.hashes)
         # The published techniques a further detonation observed, marked with
         # the detonations that did: by the sandbox signatures that tag them and
         # by the reads behind them, which the evidence index marks.
@@ -1669,6 +1675,27 @@ def identity_rows(hashes: Any, verdict: Any, report: Any = None) -> list[Consoli
             )
         )
     return out
+
+
+_DIGEST_RE = re.compile(r"(?:[0-9a-f]{32}|[0-9a-f]{40}|[0-9a-f]{64})", re.IGNORECASE)
+
+
+def _looks_up_another_file(entry: Any, hashes: Any) -> bool:
+    """Whether a reputation lookup's arguments name digests and none is the sample's.
+
+    Said only where each digest is of a kind the sample's own is known in; an
+    argument of any other form says nothing of the file.
+    """
+    if not tool_kinds.is_of(entry, "markdown._REPUTATION_TOOLS"):
+        return False
+    own = {str(getattr(hashes, kind, "") or "").lower() for kind in ("md5", "sha1", "sha256")}
+    asked = {
+        str(value).strip().lower()
+        for value in (entry.args or {}).values()
+        if _DIGEST_RE.fullmatch(str(value).strip())
+    }
+    known = {len(digest) for digest in own if digest}
+    return bool(asked) and not asked & own and {len(digest) for digest in asked} <= known
 
 
 def evidence_index_row(entry: Any) -> EvidenceIndexRow:

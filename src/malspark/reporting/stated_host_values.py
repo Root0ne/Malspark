@@ -1995,8 +1995,9 @@ class _ReportWrites:
     recorded: frozenset[tuple[str, str]]
     # The name of each value a recorded command writes, by its path.
     names: Mapping[tuple[str, str], str]
-    # The command lines, lower case, only processes outside the tree have.
-    outside: frozenset[str]
+    # The key or value of each write only processes outside the tree made
+    # (:func:`_outside_alone`).
+    outside: frozenset[tuple[str, str]]
 
 
 def _report_writes(report: Any) -> _ReportWrites:
@@ -2006,15 +2007,17 @@ def _report_writes(report: Any) -> _ReportWrites:
     def _build() -> _ReportWrites:
         channel = [_write(*record) for record in _channel_records(report)]
         lines = _report_lines(report)
-        outside = _outside_alone(lines)
+        written = [
+            (row.in_tree, _write(*held)) for row in lines for held in recorded_writes(row.line)
+        ]
+        outside = _outside_alone(written)
         settling = dict.fromkeys(channel)
         names: dict[tuple[str, str], str] = {}
-        for row in lines:
-            for write in (_write(*held) for held in recorded_writes(row.line)):
-                if write.name:
-                    names.setdefault(write.of_path, write.name)
-                if row.line.lower() not in outside:
-                    settling[write] = None
+        for _in_tree, write in written:
+            if write.name:
+                names.setdefault(write.of_path, write.name)
+            if write.of_path not in outside:
+                settling[write] = None
         by_name: dict[str, list[_Write]] = {}
         for write in settling:
             by_name.setdefault(write.name.lower(), []).append(write)
@@ -2029,13 +2032,16 @@ def _report_writes(report: Any) -> _ReportWrites:
     return _memo(report, "registry_writes", _build)  # type: ignore[no-any-return]
 
 
-def _outside_alone(lines: Iterable[RecordedLine]) -> frozenset[str]:
-    """The command lines, lower case, whose every process is marked outside the sample's tree."""
-    marks: dict[str, bool] = {}
-    for row in lines:
-        line = row.line.lower()
-        marks[line] = marks.get(line, True) and row.in_tree is False
-    return frozenset(line for line, outside in marks.items() if outside)
+def _outside_alone(written: Iterable[tuple[bool | None, _Write]]) -> frozenset[tuple[str, str]]:
+    """The key or value of each write a process outside the sample's tree made and none in it.
+
+    One write is one whatever command line carries it: a shell given a ``reg add`` and the
+    ``reg`` it starts record the same, so a line without a mark is read as the marked one is.
+    """
+    marks: dict[bool | None, set[tuple[str, str]]] = {True: set(), False: set(), None: set()}
+    for in_tree, write in written:
+        marks[in_tree].add(write.of_path)
+    return frozenset(marks[False] - marks[True])
 
 
 def command_piece(
@@ -2333,10 +2339,10 @@ def _write_held_in(rows: list[Any], entries: Any, report: Any) -> None:
 def _writes_recorded_in(lines: Iterable[RecordedLine], report: Any) -> list[_Write]:
     """The registry writes an entry's command lines record, but those of a process its row or
     ``report`` marks as outside the sample's tree."""
-    outside = _report_writes(report).outside
+    written = [(row.in_tree, _write(*held)) for row in lines for held in recorded_writes(row.line)]
+    outside = _report_writes(report).outside | _outside_alone(written)
     return [
-        _write(*held)
-        for row in lines
-        if row.in_tree is True or (row.in_tree is None and row.line not in outside)
-        for held in recorded_writes(row.line)
+        write
+        for in_tree, write in written
+        if in_tree is True or (in_tree is None and write.of_path not in outside)
     ]

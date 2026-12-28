@@ -2479,8 +2479,35 @@ def _strings_in(value: Any) -> Iterator[str]:
         yield str(value)
 
 
+def answers_kept_apart(
+    ledger: Iterable[LedgerEntry], corpus: Any
+) -> tuple[dict[str, str], list[tuple[str, str]]]:
+    """The answers the byte budget left out of the ledger, as the run's own copy holds them.
+
+    Two values: the text of each successful entry that no longer holds its answer
+    (``schemas.evidence.holds_its_answer``), by its id, read from ``corpus``; and the
+    ``(entry id, tool)`` of each one the copy holds nothing of, which no search can read.
+    """
+    from malspark.agents.run_evidence_corpus import read_of_entry
+    from malspark.schemas.evidence import holds_its_answer
+
+    held: dict[str, str] = {}
+    unread: list[tuple[str, str]] = []
+    for entry in ledger:
+        if not entry.ok or not entry.truncated or holds_its_answer(entry):
+            continue
+        text = read_of_entry(corpus, entry.id) if corpus is not None else ""
+        if text:
+            held[entry.id] = text
+        else:
+            unread.append((entry.id, entry.tool))
+    return held, unread
+
+
 def tool_sightings(
-    ledger: list[LedgerEntry], values: Iterable[tuple[str, str]]
+    ledger: list[LedgerEntry],
+    values: Iterable[tuple[str, str]],
+    kept_apart: Mapping[str, str] | None = None,
 ) -> tuple[dict[str, list[tuple[str, str]]], dict[str, list[tuple[str, str]]]]:
     """For each ``(kind, value)``, keyed by :func:`value_key`: the entries whose answer holds it.
 
@@ -2490,7 +2517,8 @@ def tool_sightings(
     set apart where the search found the value in none.
 
     Every successful entry is read — its structured answer's strings and its
-    text — and a value is found only as a value of its own
+    text, and the text ``kept_apart`` holds of it (:func:`answers_kept_apart`)
+    — and a value is found only as a value of its own
     (``whole_value_in``), so a longer token that happens to contain it does
     not count. An entry whose call arguments hold the value is not a sighting
     of it: a lookup's answer repeats the question it was asked. A value no
@@ -2503,7 +2531,13 @@ def tool_sightings(
         (
             entry.id,
             entry.tool,
-            " ".join([*_strings_in(entry.structured), read_text(entry)]).lower(),
+            " ".join(
+                [
+                    *_strings_in(entry.structured),
+                    read_text(entry),
+                    (kept_apart or {}).get(entry.id, ""),
+                ]
+            ).lower(),
             " ".join(_strings_in(entry.args)).lower(),
         )
         for entry in ledger or []

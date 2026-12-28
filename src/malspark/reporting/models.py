@@ -2501,6 +2501,10 @@ class EvidenceIndexRow(BaseModel):
     # (``LedgerEntry.agent_tab``), which places a section of an operator's
     # tool when its kind places none. ``None`` where none was, and left out.
     agent_tab: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    # Whether the entry is a reputation lookup whose arguments name only digests
+    # that are none of the sample's: its answer is about another file. Left out
+    # where false.
+    of_another_file: bool = Field(default=False, exclude_if=lambda value: not value)
     # The further detonation the entry is the platform's read of, with its
     # launch (``ledger_projection.observed_mark``), which a value resting on
     # the entry is marked with (``detonation_marks.entry_marks``). Empty, and
@@ -2784,6 +2788,12 @@ class MalwareReport(BaseModel):
     # search that returns its own query. Not sightings; stated in the reason
     # so the report never says no tool saw a value an answer holds.
     tool_queries: dict[str, list[tuple[str, str]]] | None = None
+    # The successful answers that search could not read, as ``(entry id, tool)``: the
+    # byte budget kept no text of them and the run's own copy holds none. Left out of
+    # the dump where it read every one.
+    answers_not_searched: list[tuple[str, str]] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
     # For the ones of them no answer holds: the capture entries that hold the
     # value only among the names and requests a conversation's packets carried,
     # the client's own text, which decide nothing (``reporting.asked_names``).

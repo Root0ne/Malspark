@@ -22,3 +22,12 @@
   calls them the judge's, apart from what tools and code recorded, so a summary
   no longer calls the verdict a computed one. Rows the analysts listed stand
   apart from the parsers' facts too.
+- **Values are read and counted as the record holds them.** A decoded text that
+  is a URL going on after a comma or semicolon ends before it, as one inside a
+  longer text does. The reputation cell cites the lookups of the sample and
+  leaves out those of other files. A width never cuts inside a mark the platform
+  set. A note given to a section's writer that its prose copied is printed as
+  the citation it stands for. The publish rule's search reads the run's own copy
+  of an answer the byte budget dropped, and names the answers it could not
+  read. A registry write recorded for a process outside the sample's tree is
+  told by its key and name, whatever command line carries it.

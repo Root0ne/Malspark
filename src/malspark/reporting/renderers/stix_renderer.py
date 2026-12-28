@@ -4007,7 +4007,10 @@ def listing_reason(
 
 
 def judge_only_reason(
-    searched: str = SEARCHED_THE_RUN, asked_in: str = "", peer_asked_in: str = ""
+    searched: str = SEARCHED_THE_RUN,
+    asked_in: str = "",
+    peer_asked_in: str = "",
+    not_searched: str = "",
 ) -> PublishAnswer:
     """The ``no:`` a judge value reads when no row and no tool answer holds it.
 
@@ -4016,7 +4019,9 @@ def judge_only_reason(
     search was run for the judge's values says only that no tool answer it
     keeps holds it. An answer to a query for the value is named as that, and
     so is a capture that holds it only among what a conversation asked its
-    peer for (``peer_asked_in``, :func:`peers_asked_in`).
+    peer for (``peer_asked_in``, :func:`peers_asked_in`). Where the run kept no
+    text of an answer (``not_searched``, the report's ``answers_not_searched``),
+    the search read the others, and the sentence says so.
     """
     if asked_in and peer_asked_in:
         unseen = (
@@ -4027,13 +4032,24 @@ def judge_only_reason(
         unseen = f"only {ASKED_OF_A_PEER} holds it ({peer_asked_in})"
     elif asked_in:
         unseen = f"only the answer to a query for it holds it ({asked_in})"
+    elif searched == SEARCHED_THE_RUN and not_searched:
+        unseen = "no tool answer whose text this run kept holds it"
     elif searched == SEARCHED_THE_RUN:
         unseen = "no tool answer in this run holds it"
     else:
         unseen = "no tool answer this report keeps holds it"
+    if not_searched:
+        unseen += f" (the text of {not_searched} was not kept)"
     return refused(
         f"named only by the judge's indicator; {unseen}, and no second source records it"
     )
+
+
+def _answers_not_searched(report: Any) -> str:
+    """The answers the run's whole-value search could not read, as ``ev_0002 (tool)`` each."""
+    rows = [f"{eid} ({tool})" for eid, tool in _field(report, "answers_not_searched") or []]
+    more = f" and {len(rows) - 5} more answers" if len(rows) > 5 else ""
+    return "; ".join(rows[:5]) + more
 
 
 def listed_value_sightings(report: Any, kind: str, value: str) -> tuple[str, str]:
@@ -6383,16 +6399,21 @@ def decoded_indicators(text: Any) -> list[str]:
     it (``tools.strings.iter_string_iocs``), so ``host:port``, a ``Host:``
     line or a URL inside a sentence yields its value. Anything else — a
     format string, a user agent, a path — holds none and is no candidate. A
-    URL in a longer text that may end earlier is its shorter reading alone: a
-    value here carries no note. A string that is a URL as a whole is one value.
+    URL that goes on after a comma or semicolon may end before it, and is its
+    shorter reading alone, a whole string of it too: a value here carries no note.
     """
     from malspark.reporting.ledger_projection import cell_network_values
-    from malspark.tools.strings import iter_string_iocs
+    from malspark.tools.strings import iter_string_iocs, url_readings
 
     whole = str(text or "").strip("\x00").strip()
     if not whole:
         return []
-    found = [value for _kind, value in cell_network_values(whole, None)]
+    found = []
+    for kind, value in cell_network_values(whole, None):
+        # The host is read of the whole text: a mark in the user part ends no URL.
+        ends = url_readings(value.encode("utf-8"))[0][0] if kind == "url" else None
+        shorter = value.encode("utf-8")[:ends].decode("utf-8", errors="ignore")
+        found.append(shorter if ends and url_host(shorter) == url_host(value) else value)
     found.extend(
         str(row.get("value") or "")
         for row in iter_string_iocs(whole.encode("utf-8", errors="ignore"))
@@ -7521,6 +7542,7 @@ def judge_value_answer(
                     where,
                     query_answers(report, kind, text),
                     peers_asked_in(report, kind, text),
+                    _answers_not_searched(report),
                 )
                 if where == SEARCHED_THE_RUN
                 else judge_only_reason(where)

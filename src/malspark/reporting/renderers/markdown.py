@@ -6984,9 +6984,14 @@ def _verdict_line(report: MalwareReport) -> str:
 
 def _reputation_line(report: MalwareReport) -> str:
     """The sample's own reputation lookup, as the tool answered it, or that there was none."""
-    entries = [row for row in report.evidence_index if tool_kinds.is_of(row, _REPUTATION_TOOLS)]
-    if not entries:
+    lookups = [row for row in report.evidence_index if tool_kinds.is_of(row, _REPUTATION_TOOLS)]
+    if not lookups:
         return "no reputation lookup in this run"
+    # A lookup of another file (a dropped one, a memory dump) says nothing of the sample.
+    entries = [row for row in lookups if not row.of_another_file]
+    if not entries:
+        others = ", ".join(row.id for row in lookups)
+        return f"no reputation lookup of this file in this run; {others}: of other files"
     ids = {row.id for row in entries}
     # Each tool named once before its entries: four lookups of one sample are
     # four ids, not four repetitions of the tool's name.
