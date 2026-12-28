@@ -1463,6 +1463,11 @@ class ServiceContainer:
         registry = self._server_registry_cache
         return list(registry.degradation_reasons) if registry is not None else []
 
+    def server_attach_failures(self) -> dict[str, int]:
+        """How often each tool server failed to attach this job, from the cached registry."""
+        registry = self._server_registry_cache
+        return dict(registry.attach_failures) if registry is not None else {}
+
     def server_not_configured_reasons(self) -> list[str]:
         """The reasons the attached servers' manifests mark unset settings, the operator's choice.
 

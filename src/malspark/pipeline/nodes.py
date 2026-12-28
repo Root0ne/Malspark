@@ -23,6 +23,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
+from pydantic import ValidationError
+
 from malspark.agents.base_agent import (
     NO_STRUCTURED_REPORT_STATUS,
     claims_under_disputes_sentence,
@@ -209,6 +211,7 @@ from malspark.pipeline.sycophancy_detector import (
     detect_sycophancy,
 )
 from malspark.pipeline.triage_pack import (
+    NO_TOOL_TO_CALL,
     NOT_RUN_PREFIX,
     PIPELINE,
     CapaSettings,
@@ -216,6 +219,7 @@ from malspark.pipeline.triage_pack import (
     PackInputs,
     budgeted_entries,
     failure_reason,
+    lost_unmade,
     pack_block,
     pack_entries,
     reason_sentence,
@@ -1763,7 +1767,10 @@ def _reputation_lookup(container: ServiceContainer, sha256: str) -> Any:
             truncation_ledger=container.get_truncation_ledger(),
         )
         if not tools:
-            why = "; ".join(reasons) or f"{server} offered no tool named {tool_name}"
+            # No call was made, and the run was to have one: the entry says both.
+            why = NO_TOOL_TO_CALL.format(
+                why="; ".join(reasons) or f"{server} offered no tool named {tool_name}"
+            )
             return recorder.record(
                 tool=tool_name,
                 args=args,
@@ -1811,6 +1818,11 @@ def _reputation_lookup(container: ServiceContainer, sha256: str) -> Any:
             declared_name=tool_name,
             output=output,
             beside=answered.beside,
+            cut=answered.cut,
+            not_shown=answered.not_shown,
+            whole=answered.whole,
+            # The counts are the answer's, not those of what the guardrail left.
+            record_from=(answered.whole or "", output),
             started_at=wall_clock,
             duration_ms=int((time.monotonic() - started) * 1000),
         )
@@ -2182,7 +2194,10 @@ def _server_step_call(container: ServiceContainer, artefacts: Any = None) -> Any
         )
         if not tools:
             return answer(
-                "; ".join(reasons) or f"{server} offered no tool named {tool_name}", ok=False
+                NO_TOOL_TO_CALL.format(
+                    why="; ".join(reasons) or f"{server} offered no tool named {tool_name}"
+                ),
+                ok=False,
             )
         staged, staging_reasons = _stage(container, tools[:1], container.job_key())
         staged = _mounted(container, tools[:1], staged)
@@ -2249,7 +2264,8 @@ def tool_failures(
     Keyed by tool and message so a call that failed the same way five times
     is one row with a count of five; the report header and the console read
     this rather than walking the ledger. A step the pack's budget stopped is
-    not a failure and is left out, as the run-state block leaves it out.
+    not a failure and is left out, as the run-state block leaves it out; one
+    whose server gave no tool to call is an operator's to fix and is listed.
 
     Nothing is cut here unless the caller asks: ``limit`` is how many distinct
     failures are listed (the rest said as "and N more"), ``message_chars`` how
@@ -2271,7 +2287,7 @@ def tool_failures(
         if str(getattr(entry, "error", "") or "").startswith(REFUSAL_PREFIX):
             continue
         message = str(getattr(entry, "error", "") or getattr(entry, "output", "") or "").strip()
-        if message.startswith(NOT_RUN_PREFIX):
+        if message.startswith(NOT_RUN_PREFIX) and not lost_unmade(entry):
             continue
         if message_chars is not None:
             message = trim_output(message, message_chars)
@@ -7464,6 +7480,24 @@ def _verdict_ceiling_reasons(
     return [str(v.message) for v in violations if v.code == VERDICT_AGENT_CEILING_CODE]
 
 
+def _standing_server_reasons(container: Any, ledger: Any) -> list[str]:
+    """The reasons of the servers this job could not attach, less those the run made good.
+
+    ``triage_pack.standing_reasons`` over the ledger's readable rows, with how
+    often each server failed to attach where the container counted it.
+    """
+    reasons = [str(reason) for reason in container.server_degradation_reasons()]
+    if not reasons:
+        return reasons
+    rows: list[LedgerEntry] = []
+    for row in ledger or ():
+        with suppress(ValidationError):
+            rows.append(row if isinstance(row, LedgerEntry) else LedgerEntry.model_validate(row))
+    count = getattr(container, "server_attach_failures", None)
+    failures = count() if callable(count) else None
+    return standing_reasons(reasons, rows, failures if isinstance(failures, dict) else None)
+
+
 def run_coverage(
     state: Mapping[str, Any],
     container: Any,
@@ -7486,7 +7520,9 @@ def run_coverage(
     server_reasons: list[str] = []
     shortened: list[str] = []
     with suppress(Exception):
-        server_reasons = [str(r) for r in container.server_degradation_reasons()]
+        server_reasons = _standing_server_reasons(
+            container, ledger if ledger is not None else state.get("evidence_ledger")
+        )
     with suppress(Exception):
         shortened = [str(r) for r in container.get_truncation_ledger().input_shortened]
     rests = held.get("server_rests")
@@ -7902,7 +7938,7 @@ def make_judge_node(
             # threat-intel lookups.
             _degradation_reasons.extend(
                 reason
-                for reason in container.server_degradation_reasons()
+                for reason in _standing_server_reasons(container, _ledger)
                 if reason_applies_to_format(reason, str(state.get("file_type") or ""))
             )
             # The operator's spend ceiling, when it ended tool phases: the

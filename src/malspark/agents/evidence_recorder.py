@@ -500,6 +500,7 @@ class EvidenceRecorder:
         structured_content: dict[str, Any] | None = None,
         whole: str | None = None,
         whole_structure: dict[str, Any] | None = None,
+        record_from: Sequence[str] = (),
         hints: Any = None,
         failure_note: Callable[[], str] | None = None,
         beside: Beside = NOTHING_BESIDE,
@@ -535,7 +536,9 @@ class EvidenceRecorder:
         (``schemas.evidence_spill``): the answer when the guardrail cut it or
         the conversation had no room for it, the structure when the entry
         keeps none although it adds something to the text. A repeat keeps
-        neither; the entry it names holds the answer. ``hints`` are the MCP
+        neither; the entry it names holds the answer. ``record_from`` are the
+        texts a reputation lookup's record is read from where the guardrail
+        cut its answer (``schemas.evidence.build_entry``). ``hints`` are the MCP
         hints the tool's own server gave it when it was attached, kept on the
         entry's facts record beside the declaration.
 
@@ -597,6 +600,7 @@ class EvidenceRecorder:
             hints=hints,
             documents=beside.documents,
             documents_dropped=beside.dropped,
+            record_from=record_from,
         )
         if failure_note is not None and not entry.ok and not repeated_of:
             note = failure_note()

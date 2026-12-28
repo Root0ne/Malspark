@@ -3,8 +3,8 @@
 The step's reason leaves the run's degradation reasons, the judge is not told
 to weigh its confidence for it, and the run summary keeps the failed call among
 the redone ones. A failure nothing redid, one redone only in part and one whose
-later answer asked another question, came from another server or said nothing
-stay what they were.
+later answer asked another question, came from another server's tool of no
+declared kind or said nothing stay what they were.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ import pytest
 
 from malspark.agents.judge_agent import JudgeVerdict
 from malspark.pipeline.nodes import evidence_summary, make_judge_node
-from malspark.pipeline.triage_pack import NOT_RUN_PREFIX, standing_reasons
+from malspark.pipeline.triage_pack import NOT_RUN_PREFIX, STOPPED_BY_BUDGET, standing_reasons
 from malspark.schemas.evidence import EvidenceCounter, LedgerEntry
 from tests.stated_bundle import stated_bundle
 from tests.unit.pipeline.test_degraded_mode_at_the_judge_node import _Container, _state
@@ -39,6 +39,61 @@ def _lookup(seq: int, *, sha256: str = _HASH, **more: Any) -> LedgerEntry:
     if more.get("agent", "pipeline") == "pipeline":
         more["pack_step"] = {"v": 1, "id": "reputation"}
     return _entry(seq, "ask_the_vendor", args={"hash": sha256}, **{"server": "vendor", **more})
+
+
+def _of_kind(seq: int, kind: str, **more: Any) -> LedgerEntry:
+    """A call of a tool declared of ``kind``; the pack's own is filed under ``pipeline``."""
+    tool = kind if more.get("agent", "pipeline") == "pipeline" else f"their_{kind}"
+    facts = {"v": 1, "kind": kind}
+    return _entry(seq, tool, facts=facts, **{"server": "pipeline", **more})
+
+
+class TestAnAnswerOfTheSameKind:
+    """The kind both tools declare decides, never the server, the name or who asked."""
+
+    REASON = "triage.signature_failed"
+
+    def _stands(self, *later: LedgerEntry, **failed: Any) -> bool:
+        ledger = [_of_kind(10, "signature", ok=False, **failed), *later]
+        return standing_reasons([self.REASON], ledger) == [self.REASON]
+
+    def test_it_makes_the_step_good(self) -> None:
+        assert self._stands()
+        assert not self._stands(_of_kind(11, "signature", agent="static", server="analysis"))
+
+    def test_another_kind_or_an_earlier_answer_does_not(self) -> None:
+        assert self._stands(_of_kind(11, "hashes", agent="static", server="analysis"))
+        assert self._stands(_of_kind(9, "signature", agent="static", server="analysis"))
+
+    @pytest.mark.parametrize(
+        "said",
+        [
+            {"output": "{}"},
+            {"chars_dropped": 50, "truncated": True},
+            {"output": '{"rows": [1], "next_offset": 1}', "structured": {"next_offset": 1}},
+            {"args": {"filter": "a part"}},
+            {"args": {"path": "/elsewhere/dropped.bin"}},
+        ],
+        ids=["empty", "cut", "a page", "a part", "another file"],
+    )
+    def test_an_answer_that_says_less_does_not(self, said: dict[str, Any]) -> None:
+        assert self._stands(_of_kind(11, "signature", agent="static", server="analysis", **said))
+
+    def test_the_sample_under_its_declared_argument_is_the_same_subject(self) -> None:
+        def later(path: str) -> LedgerEntry:
+            entry = _of_kind(11, "signature", agent="static", server="analysis")
+            facts = {"v": 1, "kind": "signature", "arguments": {"path": "file"}}
+            return entry.model_copy(update={"facts": facts, "args": {"file": path}})
+
+        identity = _of_kind(5, "identity", args={"path": "/s/a.exe"})
+        identity.facts["arguments"] = {"path": "path"}  # type: ignore[index]
+        assert not self._stands(identity, later("/mnt/a.exe"))
+        assert self._stands(identity, later("/elsewhere/dropped.bin"))
+
+    def test_a_bound_it_left_out_is_no_other_question(self) -> None:
+        later = _of_kind(11, "signature", agent="static", server="analysis")
+        assert not self._stands(later, args={"limit": 200})
+        assert self._stands(later, args={"member": "first"})
 
 
 class TestTheReasonsThatStand:
@@ -95,6 +150,12 @@ class TestTheReasonsThatStand:
             _entry(12, "unpack", agent="static", args={"depth": 2}),
         ]
         assert standing_reasons(["triage.unpack_failed"], ledger) == ["triage.unpack_failed"]
+
+    def test_a_call_the_budget_stopped_is_made_good_like_one_that_failed(self) -> None:
+        stopped = _of_kind(10, "strings", ok=False, error=f"{STOPPED_BY_BUDGET}5 s was spent")
+        assert standing_reasons(["triage.strings_failed"], [stopped]) == ["triage.strings_failed"]
+        later = _of_kind(11, "strings", agent="static", server="analysis")
+        assert standing_reasons(["triage.strings_failed"], [stopped, later]) == []
 
     def test_every_other_reason_is_kept_as_it_is(self) -> None:
         ledger = [_lookup(10, ok=False), _lookup(11, agent="static")]

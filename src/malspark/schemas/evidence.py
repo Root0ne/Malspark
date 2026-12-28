@@ -806,6 +806,7 @@ def build_entry(
     declared_name: str | None = None,
     documents: str = "",
     documents_dropped: int = 0,
+    record_from: Sequence[str] = (),
 ) -> LedgerEntry:
     """One entry, with the output trimmed and parsed the same way every time.
 
@@ -884,6 +885,11 @@ def build_entry(
     ``embedded_text``, inside the room ``output`` leaves of ``max_chars``, and
     all else the entry says is read from the answer's own text: whether the
     call failed, its structure and its reputation record.
+
+    ``record_from`` are the texts of a reputation lookup's answer that hold more
+    than a cut ``output`` does, the whole one first: the record is read from the
+    first that gives a count, so a cut costs the run none. Without one, a cut
+    answer has no record.
     """
     safe_args = dict(args) if isinstance(args, dict) else {}
     full = str(output or "")
@@ -911,7 +917,8 @@ def build_entry(
             ok, error = False, said
     # The platform cut or replaced the answer: the conversation had no room for
     # it, or the guardrail or a ceiling left a prefix. No reputation record is
-    # read from such an output (``_reputation_at_write``).
+    # read from such an output (``_reputation_at_write``), only from the texts
+    # the caller hands beside it.
     cut = bool(not_shown) or len(text) < len(full) or int(chars_dropped) > 0
     # A failure message is held to the same result budget as the output, and
     # the cut is stated the same way (the closing "…", the entry ``truncated``):
@@ -962,9 +969,9 @@ def build_entry(
         agent_tab=agent_tab or None,
         reputation=_reputation_at_write(
             facts,
-            ok=ok and not repeated_of and not cut,
-            output=full,
-            structured=structured,
+            ok=ok and not repeated_of,
+            texts=[text for text in record_from if text] if cut else [full],
+            structured=None if cut else structured,
             server=server,
             source=source,
         ),
@@ -1011,7 +1018,7 @@ def _reputation_at_write(
     facts: dict[str, Any] | None,
     *,
     ok: bool,
-    output: str,
+    texts: Sequence[str],
     structured: Any,
     server: str | None,
     source: str | None = None,
@@ -1019,15 +1026,22 @@ def _reputation_at_write(
     """A reputation lookup's answer read through its stored facts, to be stored with the entry.
 
     Read from the whole answer, so a later budget that drops the output keeps
-    what the answer said.
+    what the answer said: the first of ``texts`` that gives a count, else the
+    first that could be read.
     """
     if facts is None or not ok:
         return None
     from malspark.core.reputation import record_at_write
 
-    return record_at_write(
-        facts, ok=ok, output=output, structured=structured, server=server, source=source
-    )
+    held: dict[str, Any] | None = None
+    for text in texts:
+        read = record_at_write(
+            facts, ok=ok, output=text, structured=structured, server=server, source=source
+        )
+        if read is not None and read.get("malicious") is not None:
+            return read
+        held = held or read
+    return held
 
 
 def _structured_beside(content: Any, text: str, parsed: Any) -> dict[str, Any] | None:

@@ -845,13 +845,24 @@ The pack states facts and draws no conclusion, and it never fails a job: a tool
 that raises or answers with an error is an entry with `ok=False` and a
 degradation reason `triage.<tool>_failed`, the next tool runs, and a reputation
 lookup that has no enabled server is an entry saying so rather than a silence.
-A failure that a later equal call to the same server made good before the
-verdict, with an answer that is not empty, is no longer such a reason: it
-neither marks the run degraded nor tells the judge to weigh its confidence, and
-it stays on the record among the redone calls (`run_summary.evidence.redone`).
-An answer of a server step, a reputation lookup's aside, that the tool-output
+A server that could not be attached, or that does not offer the step's tool, was
+sent no request: the entry says `not run: the server gave no tool to call` and
+why, and the step still failed. One that could not be attached is asked once
+more after the last step, within the pack's budget; both tries stay in the
+ledger, an answer takes the failure away, and a step that waited on that answer
+runs then.
+A failure that a later answer made good before the verdict is no longer a
+degradation reason: it neither marks the run degraded nor tells the judge to
+weigh its confidence. The answer is of the same call to the same server (it is
+then listed in `run_summary.evidence.redone`), or of any tool of the same
+declared kind, whichever server gave it and whoever asked, where it is whole,
+not empty, about the sample and asked for no less. The reason that a server
+could not be attached goes with it, unless an agent met the failure too and
+went without that server's tools.
+An answer of a server step or of the reputation lookup that the tool-output
 guardrail cut is recorded as cut, and its line says how much was left out
-before it states what is there.
+before it states what is there. A lookup's counts are read from the whole
+answer.
 The pack's facts — `has_signature`, `reputation_malicious`, `rule_hits` and
 `hits["<key>"]` (the rules that matched in every rule-matching answer recorded
 so far, by kind, by declared corroboration name and by server; the legacy
