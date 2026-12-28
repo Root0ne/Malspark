@@ -2,7 +2,7 @@
 
 The section's writer denied an act whose rows it was not shown, while a finding stated the act
 and cited the entry that records it. The round listed both and tied neither to the other. The
-denial is now held on the entry's rows: rewritten to what was searched, or left out after two
+denial is now held on the entry's rows: rewritten to what the entry shows, or left out after two
 refusals. A claim whose entry's rows do not match sets no denial aside, and the judge's word on
 a technique is not touched. Every name, value and id here is made up.
 """
@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from malspark.reporting.denied_acts import Denial, Statement, denials_of, tied_denials
+from malspark.reporting.denied_acts import Statement, denials_of, tied_denials
 from malspark.reporting.section_agreement import DROPPED_CODE, FACT, Passage, passages_of
 from malspark.schemas.evidence import LedgerEntry
 from tests.linear_cost import assert_scales_grown
@@ -31,10 +31,6 @@ from tests.unit.reporting.test_a_rewrite_never_denies_what_the_cited_entry_holds
 LITERAL = "The routine stores the text 'Add-IndexSkip -SkipFolder' [ev_0002]."
 DENIED = "No execution of a skip change appears in the records read."
 BODY = f"{LITERAL} {DENIED}"
-SEARCHED = (
-    "The strings alone were searched for this section, and no skip change was found by that "
-    "search [ev_0001]."
-)
 
 
 def _rows(command: str, in_tree: bool = True) -> dict[str, Any]:
@@ -72,7 +68,9 @@ def test_the_denial_is_shown_the_rows_the_other_part_cites() -> None:
     assert fact.id.startswith("entry.") and fact.speaks_to == (DENIED,)
     assert f"{ON} denies" in fact.text and "execution_flow.1 states it on ev_0001" in fact.text
     assert "Add-IndexSkip -SkipFolder D:" in fact.text
-    assert "Rewrite the denial to what was searched" in fact.text
+    assert "Rewrite the denial to what this entry shows, citing it" in fact.text
+    # No sentence a model could copy as a finding.
+    assert "No named API" not in fact.text and "no named API" not in fact.text
 
 
 @pytest.mark.parametrize(
@@ -123,57 +121,91 @@ def test_a_denial_kept_twice_is_left_out_and_the_rest_stands() -> None:
     assert done.tally.by_code.get(DROPPED_CODE) == 1
 
 
-def test_a_denial_narrowed_to_what_was_searched_stands_so() -> None:
-    row = _row(ON, DENIED, SEARCHED, "entry.1")
-    body, _done = _answered(_with_the_rest(row), _with_the_rest(row))
-    assert body == f"{LITERAL} {SEARCHED}"
-
-
-NOTE = Statement(
-    "attack_note.T1622",
-    "The routine FUN_4010a0 compares the port at 0x4010c4.",
-    frozenset({"ev_0005"}),
-    ("T1622", "Debugger Evasion"),
+@pytest.mark.parametrize(
+    "rewrite",
+    [
+        "A process of the sample ran Add-IndexSkip -SkipFolder on a folder [ev_0001].",
+        "The process rows show the skip change run by a process of the sample [ev_0001].",
+        "The strings alone were read for this section; the run records Add-IndexSkip executed "
+        "by the sample [ev_0001].",
+        "The records read show the execution of a skip change [ev_0001].",
+        "A skip change was executed: the sample ran Add-IndexSkip [ev_0001].",
+    ],
 )
+def test_a_denial_rewritten_to_what_the_entry_shows_stands_so(rewrite: str) -> None:
+    row = _row(ON, DENIED, rewrite, "entry.1")
+    body, _done = _answered(_with_the_rest(row), _with_the_rest(row))
+    assert body == f"{LITERAL} {rewrite}"
 
 
 @pytest.mark.parametrize(
-    ("sentence", "tied"),
+    ("body", "step", "fields"),
     [
-        ("No anti-analysis check was identified.", True),
-        ("T1622 was not observed as run by the code.", False),
-        ("The code did not use T1622.", True),
-        ("The file was not seen to use debugger evasion.", False),
-        ("The code did not use a key file.", False),
+        (
+            "No deletion of relaydrv.sys was recorded in the run.",
+            "The sample creates relaydrv.sys in its folder [ev_0001].",
+            {"command_line": "copy relaydrv.sys"},
+        ),
+        (
+            "No write into RelayHostSvc by the sample was recorded.",
+            "The sample starts the service RelayHostSvc [ev_0001].",
+            {"command_line": "net start RelayHostSvc"},
+        ),
+        (
+            "No execution of Add-IndexSkip was recorded.",
+            "The command line of the sample names Add-IndexSkip as a help topic [ev_0001].",
+            {"command_line": "sample.exe --help Add-IndexSkip"},
+        ),
+        (
+            "No change of HKLM\\SOFTWARE\\Relay\\Host was recorded.",
+            "The sample opens HKLM\\SOFTWARE\\Relay\\Host and reads its version [ev_0001].",
+            {"operation": "RegQueryValue", "path": "HKLM\\SOFTWARE\\Relay\\Host"},
+        ),
+        (
+            "No write by the sample into 4880 was recorded.",
+            "The sample starts a shell as its child 4880 [ev_0001].",
+            {"guest_pid": "4880", "command_line": "shell /c echo"},
+        ),
+        (
+            "No start of RelayHostSvc was recorded.",
+            "The sample starts RelayHostSvc [ev_0001].",
+            {"command_line": "net start RelayHostSvc", "result": "error 1058"},
+        ),
     ],
 )
-def test_a_technique_ties_by_its_id_its_name_or_its_kind(sentence: str, tied: bool) -> None:
-    """A denial set in what a run saw needs a row of the sample's own tree, a listing is none."""
-    entries = {"ev_0005": _entry(5, {"code": "if (FUN_4010a0(0x4010c4)) return -1;"})}
-    found = tied_denials([Denial(sentence, ())], [NOTE], entries, lambda _value: False)
-    assert bool(found) is tied
-    if tied:
-        assert (found[0].place, found[0].entry) == ("attack_note.T1622", "ev_0005")
-    # A note whose entry holds none of its values ties nothing.
-    other = {"ev_0005": _entry(5, {"code": "return 0;"})}
-    assert not tied_denials([Denial(sentence, ())], [NOTE], other, lambda _value: False)
+def test_a_statement_or_a_row_of_another_act_ties_no_denial(
+    body: str, step: str, fields: dict[str, Any]
+) -> None:
+    report = _with(body)
+    report.technical_analysis.execution_flow[0].action = step
+    rows = {"items": [{**fields, "sample_process_tree": True}]}
+    facts = passages_of(report, entries=[_entry(1, rows), *_ledger()[1:]])
+    assert not [p for p in facts if p.kind == FACT and "denied act" in p.label]
 
 
-def test_a_check_denied_by_its_kind_is_a_denial_and_an_open_one_is_none() -> None:
-    (found,) = denials_of("No anti-debug check was identified in the code read.")
-    assert found.values == ()
-    assert not denials_of("Whether an anti-debug check is not present is left open.")
-    assert not denials_of("The code holds an anti-debug check, and no key file.")
-    # The check is named and what follows from it denied.
-    assert not denials_of("The debugger and timing imports do not show a gate in the code read.")
-    assert not denials_of("None of these branches changes the flow on a debugger result.")
+def test_the_reason_a_technique_is_not_published_states_no_act() -> None:
+    fields = ({"command_line": "shell Add-IndexSkip", "sample_process_tree": True},)
+    entries = {"ev_0001": _entry(1, {"items": list(fields)})}
+    denials = denials_of("No execution of Add-IndexSkip was recorded.")
+    said = "The sample ran Add-IndexSkip [ev_0001]."
+    tied = tied_denials(denials, [Statement("claim.1", said)], entries, lambda _value: False)
+    assert [t.place for t in tied] == ["claim.1"]
+    reason = Passage(
+        id="attack_note.T1622", label="the reason T1622 is not published", text=said, kind="other"
+    )
+    section = Passage(id=ON, label=ON, text=denials[0].sentence, kind="section 5")
+    from malspark.reporting.section_agreement import _denied_act_passages
+
+    assert not _denied_act_passages([section], [reason], entries, frozenset(), 0)
+    reason.label = "a claim"
+    assert len(_denied_act_passages([section], [reason], entries, frozenset(), 0)) == 1
 
 
 def test_a_value_is_the_denied_act_s_by_more_than_a_word_of_any_act() -> None:
     body = "It calls WriteRelayMemory at 0x4010a0. {}"
-    write = denials_of(body.format("No registry write was recorded."))
-    both = denials_of(body.format("No write into relay memory was recorded."))
-    assert write[0].values == () and both[0].values == ("WriteRelayMemory",)
+    assert denials_of(body.format("No registry write was recorded.")) == []
+    (both,) = denials_of(body.format("No write into relay memory was recorded."))
+    assert both.values == ("WriteRelayMemory",)
 
 
 def test_the_readers_cost_what_their_text_is_long() -> None:

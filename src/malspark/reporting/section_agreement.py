@@ -615,6 +615,10 @@ class Passage:
     # and answered in the model's words, never with the fact's clause appended
     # beside the denial it contradicts (T-568).
     on_fact: tuple[str, ...] = ()
+    # The sentences of a section 5 passage that deny an act another part of the report states
+    # on an entry whose rows show it (:func:`_denied_act_passages`): each is answered in the
+    # model's words, the fact having no clause of the platform's to add.
+    act_denied: tuple[str, ...] = ()
     # The ledger's count of failed calls, which a sentence or a rewrite giving
     # failed calls a number is held to; ``None`` where the ledger holds none.
     counts: FailureCounts | None = None
@@ -1380,7 +1384,6 @@ def passages_of(
             _denied_act_passages(
                 [p for p in coded if _writable(p)],
                 [*coded, *uncoded, *verbatim],
-                decided,
                 {str(_field(e, "id") or "").lower(): e for e in held},
                 _given_names(report),
                 sum(1 for fact in facts if fact.id.startswith("entry.")),
@@ -1462,35 +1465,28 @@ def _entry_field_passages(passages: Sequence[Passage], entries: dict[str, Any]) 
 # The rows such a fact shows, and the characters of one.
 _ACT_ROWS = 2
 _ACT_ROW_CHARS = 400
-_NOTE_ID = re.compile(r"^(?:attack_note|judge\.technique)\.(T\d{4}(?:\.\d{3})?)$")
+# What the label of a technique's reason says where the technique is not published: the reason
+# states no act.
+_NOT_PUBLISHED = "not publish"
 
 
 def _denied_act_passages(
     coded: Sequence[Passage],
     passages: Sequence[Passage],
-    decided: Sequence[Passage],
     entries: dict[str, Any],
     given: frozenset[str],
     after: int,
 ) -> list[Passage]:
-    """One ``entry.N`` fact per section 5 sentence that denies an act a claim, an ATT&CK note
-    or another passage states on an entry whose rows match (:func:`denied_acts.tied_denials`),
+    """One ``entry.N`` fact per section 5 sentence that denies an act a claim or another
+    passage states on an entry whose rows show it (:func:`denied_acts.tied_denials`),
     numbered ``after`` the facts of the same form. The sentence is held on it as one is held
-    on what a ``ledger.N`` fact shows: rewritten on the rows, kept on its words, or left out.
-    The fact is about the sentence alone: it brings back no technique the judge dropped."""
-    from malspark.memory.attck_loader import technique_entry
-
-    def _statement(passage: Passage) -> Statement:
-        note = _NOTE_ID.match(passage.id)
-        entry = technique_entry(note[1]) if note is not None else None
-        return Statement(
-            place=passage.id,
-            text=passage.text,
-            cites=passage.cites,
-            technique=(note[1], entry.name if entry is not None else "") if note else ("", ""),
-        )
-
-    stated = [_statement(p) for p in (*passages, *decided)]
+    on what a ``ledger.N`` fact shows, and rewritten in the model's own words
+    (``Passage.act_denied``), kept on its words, or left out."""
+    stated = [
+        Statement(place=p.id, text=p.text, cites=p.cites)
+        for p in passages
+        if _NOT_PUBLISHED not in p.label
+    ]
     out: list[Passage] = []
     for passage in coded:
         denials = denials_of(passage.text)
@@ -1507,8 +1503,8 @@ def _denied_act_passages(
                         f"{passage.id} denies {quoted_value(tied.denial)}; {tied.place} states "
                         f"it on {tied.entry}: {' '.join(rows)}"
                         + (f"; and {more} more {'row' if more == 1 else 'rows'}" if more else "")
-                        + '. Rewrite the denial to what was searched ("no named API was found '
-                        'by the scans"), or leave it out'
+                        + ". Rewrite the denial to what this entry shows, citing it, or leave it "
+                        "out"
                     ),
                     kind=FACT,
                     cites=_ids([tied.entry]),
@@ -1521,6 +1517,7 @@ def _denied_act_passages(
             named[tied.denial] = (*named.get(tied.denial, ()), fid)
             passage.ledger_named = tuple(named.items())
             passage.absences = tuple(dict.fromkeys([*passage.absences, tied.denial]))
+            passage.act_denied = tuple(dict.fromkeys([*passage.act_denied, tied.denial]))
             passage.held = tuple(dict.fromkeys([*passage.held, tied.denial]))
     return out
 
@@ -5019,7 +5016,7 @@ def _row_violations(
     in_words = span is not None and (
         _whole_code_sentence(passage, span[2])
         or (passage.kind == SECTION_5 and bool(_decisive_unread(passage, span[2])))
-        or (passage.kind == SECTION_5 and span[2] in passage.on_fact)
+        or (passage.kind == SECTION_5 and span[2] in (*passage.on_fact, *passage.act_denied))
     )
     # A held absence of the body kept on a passage that states the same absence: any
     # passage but its own, since a keep changes no word of it (T-580).
@@ -7087,9 +7084,10 @@ def _in_own_words(passage: Passage, sentence: str, sources: Sequence[Passage | N
     """
     if passage.kind == SECTION_5 and _decisive_unread(passage, sentence):
         return True
-    if passage.kind == SECTION_5 and sentence in passage.on_fact:
+    if passage.kind == SECTION_5 and sentence in (*passage.on_fact, *passage.act_denied):
         # A denial a bound value's fact contradicts: the fact's clause beside it
-        # would state both (haiku12's mutex sentences, T-568).
+        # would state both (haiku12's mutex sentences, T-568). One of an act an entry's
+        # rows show has no such clause.
         return True
     listings = dict(passage.branch_sense).get(sentence, ())
     if (
