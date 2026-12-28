@@ -28,6 +28,7 @@ from malspark.providers.sandbox.triage import (
     TriageSandboxProvider,
     fetch_budget,
 )
+from malspark.providers.submission import SECOND_SUBMISSION_NOTE
 
 POSTED = datetime(2026, 9, 7, 15, 15, 0, tzinfo=UTC)
 BYTES = b"MZ" + b"\0" * 64
@@ -85,6 +86,7 @@ class TestAGatewayError:
         assert service.provider.submit(_sample(tmp_path)) == f"taken-behind-{status}"
         assert service.asked == ["POST", "GET"]
         assert service.slept == [2.0]
+        assert service.provider.submission_note(f"taken-behind-{status}") == ""
 
     def test_a_sample_listed_a_little_late_is_found(self, tmp_path: Path) -> None:
         service = _Triage([502], [NONE_LISTED])
@@ -103,6 +105,9 @@ class TestAGatewayError:
         assert service.provider.submit(_sample(tmp_path)) == f"second-after-{status}"
         assert service.asked == ["POST", "GET", "POST"]
         assert service.slept == [2.0]
+        # The first may still be listed later.
+        noted = service.provider.submission_note(f"second-after-{status}")
+        assert noted == SECOND_SUBMISSION_NOTE
 
     def test_twice_ends_the_submission(self, tmp_path: Path) -> None:
         service = _Triage([502, 504], [NONE_LISTED])
@@ -116,6 +121,8 @@ class TestAGatewayError:
         service = _Triage([502], [NONE_LISTED, _listed("taken-the-second-time")])
         assert service.provider.submit(_sample(tmp_path)) == "taken-the-second-time"
         assert service.asked == ["POST", "GET", "POST", "GET"]
+        noted = service.provider.submission_note("taken-the-second-time")
+        assert noted == SECOND_SUBMISSION_NOTE
 
     @pytest.mark.parametrize(("asked", "waited"), [("7", 7.0), ("0", 2.0), ("86400", 60.0)])
     def test_the_wait_it_asks_for_is_kept(self, tmp_path: Path, asked: str, waited: float) -> None:
@@ -185,21 +192,24 @@ REFUSED = [httpx.ConnectError("refused"), httpx.ConnectTimeout("no route")]
 
 @pytest.mark.parametrize("refused", REFUSED, ids=["refused", "timeout"])
 class TestAConnectionNeverMade:
-    """The file was not sent, so a lookup that fails as well leaves nothing unknown."""
+    """The file was not sent, so no sample is its: nothing is looked up, and it is posted again."""
 
-    def test_the_file_is_posted_once_more(self, tmp_path: Path, refused: Exception) -> None:
+    def test_a_sample_of_the_same_file_is_not_taken_for_it(
+        self, tmp_path: Path, refused: Exception
+    ) -> None:
         name = f"reached-the-second-time-{type(refused).__name__}"
-        service = _Triage([refused, {"id": name}], [refused])
+        service = _Triage([refused, {"id": name}], [_listed("another-process-s")])
         assert service.provider.submit(_sample(tmp_path)) == name
-        assert service.asked == ["POST", *["GET"] * ARTEFACT_FETCH_ATTEMPTS, "POST"]
+        assert service.asked == ["POST", "POST"]
+        assert service.provider.submission_note(name) == ""
 
-    def test_twice_says_the_service_was_not_reached(
+    def test_never_says_the_service_was_not_reached(
         self, tmp_path: Path, refused: Exception
     ) -> None:
         service = _Triage([refused], [refused])
         with pytest.raises(ProviderError) as failed:
             service.provider.submit(_sample(tmp_path))
-        assert service.asked.count("POST") == 2
+        assert service.asked == ["POST"] * ARTEFACT_FETCH_ATTEMPTS
         assert "the service could not be reached" in str(failed.value)
         assert "unknown" not in str(failed.value)
 
@@ -211,7 +221,7 @@ class TestAConnectionNeverMade:
             service.provider.submit(_sample(tmp_path))
         assert service.asked.count("POST") == 2
 
-    def test_a_cancel_in_the_lookup_posts_nothing(self, tmp_path: Path, refused: Exception) -> None:
+    def test_a_cancel_in_the_wait_posts_nothing(self, tmp_path: Path, refused: Exception) -> None:
         service = _Triage([refused], [refused])
         slept: list[float] = []
         budget = FetchBudget(
@@ -219,7 +229,7 @@ class TestAConnectionNeverMade:
         )
         with fetch_budget(budget), pytest.raises(ProviderError, match="the job was cancelled"):
             service.provider.submit(_sample(tmp_path))
-        assert service.asked == ["POST", "GET"]
+        assert service.asked == ["POST", "POST"]
 
 
 class TestACancel:

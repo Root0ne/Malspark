@@ -2078,7 +2078,7 @@ class _Analyst:
     def _commands_started(self) -> list[str]:
         # Only the sample's own processes, by the export's lineage rule; the ones
         # left out are said under a table that has rows.
-        commands, others = started_by_the_sample(self.report)
+        commands, _others = started_by_the_sample(self.report)
         if not commands:
             return []
         lines = ["Commands the sample started _(observed)_:", "", _row("PID", "Command line")]
@@ -2086,7 +2086,7 @@ class _Analyst:
         for node in commands[:20]:
             lines.append(_row(node.pid, _code_span(_whole(self.ctx.plain(node.command_line)))))
         lines.extend(_left_out(len(commands), 20, "commands"))
-        lines.extend(not_started_by_the_sample_line(others, _BUNDLE_TREE))
+        lines.extend(not_started_by_the_sample_line(self.report, _BUNDLE_TREE))
         return [*lines, ""]
 
     def _payloads(self) -> list[str]:

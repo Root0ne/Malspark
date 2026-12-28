@@ -2387,6 +2387,7 @@
         "time": 155.53010296821594
       }
     ],
+    "times_unit": "unit not stated by the sandbox: first_seen, time",
     "udp": [
       {
         "dport": 53,
@@ -3741,7 +3742,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:07,117",
         "name": "8b2c21c13d38bbf20fd6.exe",
-        "pid": null,
+        "pid": 3584,
         "ppid": 2508,
         "sample_process_tree": true
       }
@@ -3749,6 +3750,9 @@
     "total": 1
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "3584": 284
+    },
     "registry": [
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\.NETFramework\\Policy\\",
@@ -4178,12 +4182,18 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Tracing\\EnableConsoleTracing",
         "operation": "modify",
+        "pids": [
+          "3584"
+        ],
         "value": "0",
         "value_name": "EnableConsoleTracing"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Tracing\\8b2c21c13d38bbf20fd6_RASAPI32",
         "operation": "create",
+        "pids": [
+          "3584"
+        ],
         "value": null
       },
       {
@@ -4204,48 +4214,72 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Tracing\\8b2c21c13d38bbf20fd6_RASAPI32\\EnableFileTracing",
         "operation": "modify",
+        "pids": [
+          "3584"
+        ],
         "value": "0",
         "value_name": "EnableFileTracing"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Tracing\\8b2c21c13d38bbf20fd6_RASAPI32\\EnableAutoFileTracing",
         "operation": "modify",
+        "pids": [
+          "3584"
+        ],
         "value": "0",
         "value_name": "EnableAutoFileTracing"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Tracing\\8b2c21c13d38bbf20fd6_RASAPI32\\EnableConsoleTracing",
         "operation": "modify",
+        "pids": [
+          "3584"
+        ],
         "value": "0",
         "value_name": "EnableConsoleTracing"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Tracing\\8b2c21c13d38bbf20fd6_RASAPI32\\FileTracingMask",
         "operation": "modify",
+        "pids": [
+          "3584"
+        ],
         "value": "18446744073709486080",
         "value_name": "FileTracingMask"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Tracing\\8b2c21c13d38bbf20fd6_RASAPI32\\ConsoleTracingMask",
         "operation": "modify",
+        "pids": [
+          "3584"
+        ],
         "value": "18446744073709486080",
         "value_name": "ConsoleTracingMask"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Tracing\\8b2c21c13d38bbf20fd6_RASAPI32\\MaxFileSize",
         "operation": "modify",
+        "pids": [
+          "3584"
+        ],
         "value": "1048576",
         "value_name": "MaxFileSize"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Tracing\\8b2c21c13d38bbf20fd6_RASAPI32\\FileDirectory",
         "operation": "modify",
+        "pids": [
+          "3584"
+        ],
         "value": "%windir%\\tracing",
         "value_name": "FileDirectory"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Tracing\\8b2c21c13d38bbf20fd6_RASMANCS",
         "operation": "create",
+        "pids": [
+          "3584"
+        ],
         "value": null
       },
       {
@@ -4256,42 +4290,63 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Tracing\\8b2c21c13d38bbf20fd6_RASMANCS\\EnableFileTracing",
         "operation": "modify",
+        "pids": [
+          "3584"
+        ],
         "value": "0",
         "value_name": "EnableFileTracing"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Tracing\\8b2c21c13d38bbf20fd6_RASMANCS\\EnableAutoFileTracing",
         "operation": "modify",
+        "pids": [
+          "3584"
+        ],
         "value": "0",
         "value_name": "EnableAutoFileTracing"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Tracing\\8b2c21c13d38bbf20fd6_RASMANCS\\EnableConsoleTracing",
         "operation": "modify",
+        "pids": [
+          "3584"
+        ],
         "value": "0",
         "value_name": "EnableConsoleTracing"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Tracing\\8b2c21c13d38bbf20fd6_RASMANCS\\FileTracingMask",
         "operation": "modify",
+        "pids": [
+          "3584"
+        ],
         "value": "18446744073709486080",
         "value_name": "FileTracingMask"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Tracing\\8b2c21c13d38bbf20fd6_RASMANCS\\ConsoleTracingMask",
         "operation": "modify",
+        "pids": [
+          "3584"
+        ],
         "value": "18446744073709486080",
         "value_name": "ConsoleTracingMask"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Tracing\\8b2c21c13d38bbf20fd6_RASMANCS\\MaxFileSize",
         "operation": "modify",
+        "pids": [
+          "3584"
+        ],
         "value": "1048576",
         "value_name": "MaxFileSize"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Tracing\\8b2c21c13d38bbf20fd6_RASMANCS\\FileDirectory",
         "operation": "modify",
+        "pids": [
+          "3584"
+        ],
         "value": "%windir%\\tracing",
         "value_name": "FileDirectory"
       },
@@ -5271,6 +5326,7 @@
         "value": null
       }
     ],
+    "rows_read_only": 284,
     "total": 301
   },
   "sandbox_services_and_tasks": {

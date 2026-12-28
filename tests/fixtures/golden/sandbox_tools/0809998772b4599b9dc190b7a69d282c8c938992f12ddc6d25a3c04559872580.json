@@ -1894,6 +1894,7 @@
         "time": 239.4030818939209
       }
     ],
+    "times_unit": "unit not stated by the sandbox: first_seen, time",
     "udp": [
       {
         "dport": 53,
@@ -3168,7 +3169,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 20:48:03,539",
         "name": "0809998772b4599b9dc1.exe",
-        "pid": null,
+        "pid": 2988,
         "ppid": 2508,
         "sample_process_tree": true
       }
@@ -3176,6 +3177,9 @@
     "total": 1
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "2988": 28
+    },
     "registry": [
       {
         "key": "HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Control\\Lsa\\FipsAlgorithmPolicy",
@@ -3318,6 +3322,7 @@
         "value": null
       }
     ],
+    "rows_read_only": 28,
     "total": 28
   },
   "sandbox_services_and_tasks": {

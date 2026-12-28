@@ -1376,6 +1376,7 @@
         "time": 154.54638409614563
       }
     ],
+    "times_unit": "unit not stated by the sandbox: first_seen, time",
     "udp": [
       {
         "dport": 53,
@@ -2154,7 +2155,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 20:08:27,020",
         "name": "000ac83fe38ca68495fc.exe",
-        "pid": null,
+        "pid": 4616,
         "ppid": 2508,
         "sample_process_tree": true
       }
@@ -2162,6 +2163,9 @@
     "total": 1
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "4616": 31
+    },
     "registry": [
       {
         "key": "HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Control\\Nls\\Codepage",
@@ -2319,6 +2323,7 @@
         "value": null
       }
     ],
+    "rows_read_only": 31,
     "total": 31
   },
   "sandbox_services_and_tasks": {

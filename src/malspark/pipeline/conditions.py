@@ -118,7 +118,8 @@ class TriageFacts:
     condition that means "looked up and found malicious" says
     ``reputation_malicious != None and reputation_malicious > 0``.
     ``has_signature`` is ``None`` when the signing check gave no answer or
-    could not read the file: a condition then takes it for neither "signed"
+    could not read the file, and while no pack has answered (switched off, or
+    not run yet: ``pipeline.nodes``): a condition then takes it for neither "signed"
     nor "not signed" (:data:`_NOT_KNOWN`).
 
     ``rule_hits`` is how many rules matched the sample in every answer of a

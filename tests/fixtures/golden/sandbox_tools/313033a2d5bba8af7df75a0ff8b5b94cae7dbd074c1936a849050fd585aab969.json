@@ -1373,6 +1373,7 @@
         "time": 330.3923079967499
       }
     ],
+    "times_unit": "unit not stated by the sandbox: first_seen, time",
     "udp": [
       {
         "dport": 53,
@@ -2575,7 +2576,7 @@
         "command_line": "",
         "first_seen": "2026-08-11 00:10:28,983",
         "name": "rundll32.exe",
-        "pid": null,
+        "pid": 4632,
         "ppid": 2508
       }
     ],

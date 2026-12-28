@@ -667,8 +667,16 @@ def _place_calls(
 
 
 def _read_in_part(stat: ChannelStats) -> bool:
-    """Whether a channel gave rows and others of its rows could not be read."""
-    return bool(stat.kept and stat.refused)
+    """Whether a channel gave rows and others were not read: unreadable, or past its path's cut."""
+    return bool(stat.kept and (stat.refused or stat.truncated))
+
+
+def _path_cut(what: str, matched: int) -> str:
+    """What a path cut at the report's size left unread (``ChannelStats.truncated``)."""
+    return (
+        f"{what} read in part: its mapping path matches more than the report holds, so its matches "
+        f"repeat or nest, and those after the first {matched} were not read"
+    )
 
 
 def _unread_records(stats: dict[str, ChannelStats], unplaced: int) -> list[dict[str, str]]:
@@ -690,16 +698,28 @@ def _unread_records(stats: dict[str, ChannelStats], unplaced: int) -> list[dict[
                 f"{'row' if stat.refused == 1 else 'rows'} and none holds the fields the "
                 "channel needs"
             )
-        elif _read_in_part(stat):
+        elif stat.refused:
             said = (
                 f"sandbox channel {channel} read in part: {stat.refused} of {stat.matched} rows "
                 "were not read, as they do not hold the fields the channel needs"
             )
+        elif stat.truncated:
+            said = _path_cut(f"sandbox channel {channel}", stat.matched)
         else:
             continue
+        if stat.truncated and stat.refused:
+            said = f"{said}; {_path_cut('it was', stat.matched)}"
         records.append(
             {"artefact": f"sandbox channel {channel}", "reason": said, "statement": said}
         )
+    # An operator's own channel (``channels.<name>``) and a place
+    # (``places.<name>``) are cut at the same limit.
+    for label, stat in stats.items():
+        kind, _, name = label.partition(".")
+        if stat.truncated and name and kind in ("channels", "places"):
+            what = f"sandbox {kind.removesuffix('s')} {name}"
+            said = _path_cut(what, stat.matched)
+            records.append({"artefact": what, "reason": said, "statement": said})
     return records
 
 
@@ -846,7 +866,11 @@ def apply_mapping(
     if unplaced or stats["calls"].truncated or stats["calls"].refused:
         # A count of the calls read is then a floor, and says so where it is shown.
         report.extras[CALLS_NOT_COUNTED_KEY] = True
-    in_part = {c: [stats[c].refused, stats[c].matched] for c in CHANNELS if _read_in_part(stats[c])}
+    in_part: dict[str, list[int | bool]] = {
+        c: [stats[c].refused, stats[c].matched, *([True] if stats[c].truncated else [])]
+        for c in CHANNELS
+        if _read_in_part(stats[c])
+    }
     if in_part:
         report.extras[CHANNELS_READ_IN_PART_KEY] = in_part
     return MappingResult(report=report, stats=stats)

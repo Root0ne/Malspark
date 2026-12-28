@@ -81,6 +81,18 @@ describe("the pids other fields tie to a behaviour", () => {
     expect(tied.get(1180)).toEqual(["wrote to the registry"]);
     expect(tied.size).toBe(2);
   });
+
+  it("does not say of a process that only read a key that it wrote", () => {
+    const mr = {
+      dynamic: {
+        registry_mods: [
+          { operation: "query", pids: ["1180", "2040"] },
+          { operation: "delete", pids: ["2040"] },
+        ],
+      },
+    } as unknown as MalwareReport;
+    expect([...behaviourPids(mr)]).toEqual([[2040, ["wrote to the registry"]]]);
+  });
 });
 
 describe("a process stored without its lists", () => {

@@ -235,6 +235,21 @@ def not_honoured_reason(record: Any) -> str | None:
     return f"launch arguments requested, not honoured by {provider}" + (f": {note}" if note else "")
 
 
+# What a job's record says of a submission posted a second time after one that was
+# sent: no task was known to be the first's, and one may still be listed later.
+SECOND_SUBMISSION_NOTE = (
+    "the submission was sent and not answered, and it is not known whether the sandbox had "
+    "taken the sample, so it was submitted once more: a second task of it may exist, not read"
+)
+
+# What it says of a task taken for the submission's by its form alone: another
+# worker may have sent the same file in the same way.
+TASK_BY_FORM_NOTE = (
+    "the submission was sent and not answered, and the task read is the only one added since "
+    "whose stated form agrees with it: it may be another submission's, and a second task of "
+    "the sample may exist, not read"
+)
+
 _ARGUMENTS_MASK = "[the launch arguments, withheld]"
 _LAUNCHER_MASK = "[the launcher text, withheld]"
 # The shortest value the masking looks for: a shorter one (``1``, ``-v``) is

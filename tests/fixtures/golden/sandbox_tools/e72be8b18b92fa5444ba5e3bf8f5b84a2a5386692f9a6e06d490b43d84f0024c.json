@@ -1539,6 +1539,7 @@
         "time": 119.82488489151001
       }
     ],
+    "times_unit": "unit not stated by the sandbox: first_seen, time",
     "udp": [
       {
         "dport": 53,
@@ -2389,7 +2390,7 @@
         "command_line": "",
         "first_seen": "2026-08-13 22:39:03,953",
         "name": "e72be8b18b92fa5444ba.exe",
-        "pid": null,
+        "pid": 4280,
         "ppid": 2508,
         "sample_process_tree": true
       }
@@ -2397,6 +2398,9 @@
     "total": 1
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "4280": 4
+    },
     "registry": [
       {
         "key": "HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Control\\Nls\\CustomLocale",
@@ -2419,6 +2423,7 @@
         "value": null
       }
     ],
+    "rows_read_only": 4,
     "total": 4
   },
   "sandbox_services_and_tasks": {

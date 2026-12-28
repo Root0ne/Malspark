@@ -69,14 +69,29 @@ SANDBOX_FAMILY_LAUNCHER_NOTE = (
 )
 
 
+# Which of the sandbox's tasks the family comes from, where it ran several: a
+# static task names one too, and then no run of the sample does.
+SANDBOX_FAMILY_TASKS_NOTE = "from the sandbox's task {tasks}"
+SANDBOX_FAMILY_NO_TASK_NOTE = "the sandbox does not say which of its tasks it comes from"
+
+
 def _sandbox_family_note(sandbox_report: dict[str, Any] | None) -> str | None:
-    """The note the sandbox's family carries, from what its ``cti`` says it analysed."""
+    """The note the sandbox's family carries: what its ``cti`` says it analysed, in which tasks."""
     from malspark.schemas.sandbox_document import place
-    from malspark.schemas.sandbox_report import CTI_ANALYSED_KEY
+    from malspark.schemas.sandbox_report import CTI_ANALYSED_KEY, CTI_TASKS_KEY
 
     cti = place(sandbox_report, "cti") or {}
-    analysed = cti.get(CTI_ANALYSED_KEY) if isinstance(cti, dict) else None
-    return SANDBOX_FAMILY_LAUNCHER_NOTE if isinstance(analysed, str) and analysed else None
+    if not isinstance(cti, dict):
+        return None
+    analysed, tasks = cti.get(CTI_ANALYSED_KEY), cti.get(CTI_TASKS_KEY)
+    notes = [SANDBOX_FAMILY_LAUNCHER_NOTE] if isinstance(analysed, str) and analysed else []
+    named = tasks.get("family") if isinstance(tasks, dict) else None
+    if isinstance(named, list):
+        names = ", ".join(str(name) for name in named)
+        notes.append(
+            SANDBOX_FAMILY_TASKS_NOTE.format(tasks=names) if names else SANDBOX_FAMILY_NO_TASK_NOTE
+        )
+    return "; ".join(notes) or None
 
 
 def build_family_attribution(
@@ -88,9 +103,10 @@ def build_family_attribution(
 
     The judge's ``family`` wins when it named one, because the judge read the
     evidence and this function did not. The sandbox's ``cti.family[]`` is the
-    fallback for a run where the judge abstained — a real detonation naming a
+    fallback for a run where the judge abstained — the sandbox naming a
     family is a fact, and the behavioural *category* is not a family and is
-    never echoed here.
+    never echoed here. Where the sandbox ran several tasks, the note says
+    which of them it comes from (``cti.from_tasks``): it may be a static one's.
 
     In a run whose arguments a generated launcher carried, the sandbox judged
     the archive run from its picked script (``cti.analysed``): its family then

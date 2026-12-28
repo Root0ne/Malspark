@@ -378,6 +378,7 @@ def platform_reads(container: Any, record: DetonationRecord, step: str) -> list[
     from malspark.analysis.sandbox_sections import SECTIONS_TOOL, section_index
     from malspark.pipeline.triage_pack import _SANDBOX_VIEWS, PACK_SOURCE, PIPELINE
     from malspark.providers.sandbox_tools import read_view
+    from malspark.schemas.sandbox_document import ENTRY_READER_KEY
 
     report = record.report
     if not isinstance(report, dict):
@@ -413,6 +414,8 @@ def platform_reads(container: Any, record: DetonationRecord, step: str) -> list[
         except Exception as exc:  # noqa: BLE001 — a failed read is an entry, never a crash
             value = {"error": f"{type(exc).__name__}: {exc}"}
         answer = {**stated, **value} if isinstance(value, dict) else value
+        if tool == "sandbox_network" and record.normalised_by and isinstance(value, dict):
+            answer[ENTRY_READER_KEY] = list(record.normalised_by)
         error = answer.get("error") if isinstance(answer, dict) else None
         recorder.record(
             tool=tool,

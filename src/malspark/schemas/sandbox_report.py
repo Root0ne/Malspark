@@ -48,6 +48,7 @@ from malspark.schemas.sandbox_document import (
     LAUNCHER_SIGNATURES_CHANNEL,
     LINEAGE_KEY,
     MEMBER_FACT_KEY,
+    PROCESS_PARENT_KEYS,
     UNATTRIBUTED_SIGNATURES_KEY,
     UNPLACED_MEMBER_FILES_KEY,
     UNSETTLED_LAUNCHER_FILES_KEY,
@@ -55,6 +56,7 @@ from malspark.schemas.sandbox_document import (
     kept_source,
     pid_of,
     signature_pids,
+    stated_id,
 )
 from malspark.schemas.sandbox_document import (
     SUMMARY_KEYS as _DOCUMENT_SUMMARY_KEYS,
@@ -797,7 +799,7 @@ def reading_of_run(normalised_by: Sequence[str] | None) -> Reading | None:
     job's record holds it (``DetonationRecord.normalised_by``, the
     container's ``sandbox_normalised``).
     """
-    if not normalised_by or len(normalised_by) not in (2, 3):
+    if not isinstance(normalised_by, (list, tuple)) or len(normalised_by) not in (2, 3):
         return None
     provider, source_format, *rest = (str(part or "").strip() for part in normalised_by)
     return normaliser_reading(source_format, provider, rest[0] if rest else "")
@@ -940,8 +942,8 @@ def cape_report_to_sandbox_report(
 
     processes = [
         SandboxProcess(
-            pid=_int(p.get("pid")),
-            ppid=_int(p.get("ppid")),
+            pid=_int(stated_id(p)),
+            ppid=_int(stated_id(p, PROCESS_PARENT_KEYS)),
             name=str(p.get("process_name") or p.get("name") or ""),
             command_line=str(p.get("command_line") or p.get("cmd") or ""),
             first_seen=str(p.get("first_seen") or ""),
@@ -1232,13 +1234,20 @@ class _Placed:
     by_file: frozenset[int] = frozenset()
     parents: tuple[int | None, ...] = ()
     # The processes outside the tree whose parent chain stops at a pid several
-    # listed processes carry, one of them of the tree: the sample's or not,
-    # the listing does not say.
+    # listed processes carry, one of them of the tree, and those of a listing
+    # that knows the sample by a copy alone: the sample's or not, the listing
+    # does not say.
     unsure: frozenset[int] = frozenset()
 
 
-def _placed(roots: list[Any], file_name: str, sha256: str) -> _Placed:
-    """Each listed process placed by the sample's lineage rule (:func:`sample_process_tree`)."""
+def _placed(roots: list[Any], file_name: str, sha256: str, whole: bool = False) -> _Placed:
+    """Each listed process placed by the sample's lineage rule (:func:`sample_process_tree`).
+
+    ``whole``: the rows that state a process is the sample's name the submitted
+    file's own process, so a row that states nothing is another's. Where they
+    do not, and no process runs the file by its name or digest, such a row was
+    left open: the sample is known there by a copy of it alone.
+    """
     # (node, pid, parent pid, index of the process it is listed under, name,
     #  runs the submitted file, what the row states of its place)
     nodes: list[tuple[Any, str, str, int | None, str, bool, Any]] = []
@@ -1305,6 +1314,8 @@ def _placed(roots: list[Any], file_name: str, sha256: str) -> _Placed:
     tree = (stated or by_file) - said_outside
     reused = {pid for pid, held in by_pid.items() if len(held) > 1 and tree.intersection(held)}
     unsure = _reach({i for i, row in enumerate(nodes) if row[2] in reused}) if reused else set()
+    if stated and not (by_file or whole):
+        unsure |= {i for i, row in enumerate(nodes) if row[6] is None}
     return _Placed(
         nodes=[(row[0], row[1], row[4]) for row in nodes],
         tree=tree,
@@ -1316,7 +1327,9 @@ def _placed(roots: list[Any], file_name: str, sha256: str) -> _Placed:
     )
 
 
-def sample_process_tree(roots: list[Any], file_name: str = "", sha256: str = "") -> SampleTree:
+def sample_process_tree(
+    roots: list[Any], file_name: str = "", sha256: str = "", *, whole: bool = False
+) -> SampleTree:
     """The sample's process tree among the listed processes, read from the submitted file.
 
     The processes that run the submitted file (its name or its digest,
@@ -1326,7 +1339,10 @@ def sample_process_tree(roots: list[Any], file_name: str = "", sha256: str = "")
     placed by that statement. A sandbox's own flag on a process is no lineage
     and is not read. Any other listed process is not the sample's, nor is
     anything under it, whatever the listing calls a root; where no process
-    runs the file, nothing is stated of any.
+    runs the file, nothing is stated of any. Where the rows know the sample by
+    a copy of it alone (no process runs the file by its name or digest, and
+    not ``whole``, :func:`_placed`), a process they state nothing of is
+    unsettled: the sample's own may be among them.
     A parent pid more than one listed process carries is no link: the chain
     stops there, and where one of them is of the tree the process is unsettled,
     neither the sample's nor another's. A process that records no parent pid, listed under one that
@@ -1334,7 +1350,7 @@ def sample_process_tree(roots: list[Any], file_name: str = "", sha256: str = "")
     One rule for every surface that attributes a process: the export's host
     values and the report's table of the commands the sample started.
     """
-    placed = _placed(roots, file_name, sha256)
+    placed = _placed(roots, file_name, sha256, whole)
     nodes, tree = placed.nodes, placed.tree
     by_pid: dict[str, list[int]] = {}
     for index, (_node, pid, _name) in enumerate(nodes):
@@ -1464,7 +1480,8 @@ PLACED_UNSTATED = ""
 # same image as that process, or none: another reading of that process, so not
 # placed. A reading that names another image is another process, outside.
 # Nor is one whose parent chain stops at a pid two listed processes carry, one
-# of them of the tree.
+# of them of the tree, nor one that states nothing where the sample is known by
+# a copy of it alone.
 PLACED_UNSETTLED = "unsettled"
 
 _QUOTED = re.compile(r'"([^"]*)"')
@@ -1485,7 +1502,7 @@ def _image_of(name: str) -> str:
 
 
 def process_placement(
-    roots: list[Any], file_name: str = "", sha256: str = ""
+    roots: list[Any], file_name: str = "", sha256: str = "", *, whole: bool = False
 ) -> list[tuple[Any, str]]:
     """Each listed process, in listing order, with where the sample's lineage rule places it.
 
@@ -1498,9 +1515,11 @@ def process_placement(
     tree carries, naming the same image as that process or none, is a reading
     of it (``PLACED_UNSETTLED``); one naming another image is another process.
     Unsettled too is a process whose parent chain stops at a pid several
-    listed processes carry, one of them of the tree.
+    listed processes carry, one of them of the tree, and one whose row states
+    nothing where the rows know the sample by a copy of it alone (``whole``,
+    :func:`_placed`).
     """
-    placed = _placed(roots, file_name, sha256)
+    placed = _placed(roots, file_name, sha256, whole)
     tree_images: dict[str, set[str]] = {}
     for i in placed.tree:
         if placed.nodes[i][1]:
@@ -1525,14 +1544,58 @@ def process_placement(
     return out
 
 
-def tree_statements(nodes: list[Any], file_name: str = "", sha256: str = "") -> list[bool | None]:
+def tree_statements(
+    nodes: list[Any], file_name: str = "", sha256: str = "", *, whole: bool = False
+) -> list[bool | None]:
     """What each row of one task's flat listing states under :data:`SAMPLE_TREE_KEY`.
 
     :func:`process_placement`'s answer in the key's words: ``True`` in the
     sample's tree, ``False`` outside it, ``None`` where the listing does not say.
     """
     said = {PLACED_IN_TREE: True, PLACED_OUTSIDE: False}
-    return [said.get(where) for _node, where in process_placement(nodes, file_name, sha256)]
+    placed = process_placement(nodes, file_name, sha256, whole=whole)
+    return [said.get(where) for _node, where in placed]
+
+
+def process_sides(
+    roots: Iterable[Any], file_name: str = "", sha256: str = "", *, whole: bool = False
+) -> dict[int, bool]:
+    """The side of each listed process the rule settles, by the ``id`` of its node.
+
+    :func:`tree_statements` over a listing with what is listed under each
+    root, each task's processes on their own, since a pid is the task's.
+    """
+    tasks: dict[str, list[Any]] = {}
+    for root in roots:
+        tasks.setdefault(str(_node_field(root, "task") or ""), []).append(root)
+    said = {PLACED_IN_TREE: True, PLACED_OUTSIDE: False}
+    return {
+        id(node): said[where]
+        for held in tasks.values()
+        for node, where in process_placement(held, file_name, sha256, whole=whole)
+        if where in said
+    }
+
+
+def sides_by_lineage(rows: Sequence[Mapping[str, Any]], lineages: Sequence[str]) -> list[Any]:
+    """What each row of a launched run's listing states of its side by its launch lineage alone.
+
+    For a listing kept before its rows stated a side: ``rows`` give each
+    process's ``pid``, ``ppid``, ``name`` and ``task``, ``lineages`` what the
+    launch record gave it (:data:`LINEAGE_KEY`), ``""`` for nothing. The record
+    marked every process of the sample's, so an unmarked one is another's where
+    the listing settles it; one marked otherwise states nothing.
+    """
+    said = {LINEAGE_SAMPLE: True, LINEAGE_LAUNCHER: False}
+    nodes = [
+        {**row, SAMPLE_TREE_KEY: said.get(lineage)}
+        for row, lineage in zip(rows, lineages, strict=True)
+    ]
+    sides = process_sides(nodes, whole=True)
+    return [
+        said.get(lineage) if lineage else sides.get(id(node))
+        for node, lineage in zip(nodes, lineages, strict=True)
+    ]
 
 
 # The field a process row is marked by where its image is the submitted file
@@ -1688,7 +1751,6 @@ def process_lineage(processes: list[Any]) -> list[dict[str, Any]]:
         PROCESS_ID_KEYS,
         PROCESS_IMAGE_PATH_KEYS,
         PROCESS_NAME_KEYS,
-        PROCESS_PARENT_KEYS,
     )
 
     out: list[dict[str, Any]] = []
@@ -1772,6 +1834,47 @@ def written_during_the_run(document: Any, reading: Reading | None) -> list[str] 
             elif isinstance(row, str) and row.strip():
                 out.append(row)
     return out if held else None
+
+
+def copies_of_the_submitted(
+    rows: Iterable[Any], digests: Iterable[str], reading: Reading | None = None
+) -> frozenset[str]:
+    """The guest paths, as :func:`_whole_path` writes them, of the dropped files among ``rows``
+    that are the submitted file.
+
+    By a SHA-256 the row states that is one of ``digests``, and by a whole
+    path: a file name alone names no file, since a copy called like a system
+    process would claim every one of them. A process whose image is one of
+    these paths runs the submitted file, whoever started it.
+    """
+    wanted = {str(one).strip().lower() for one in digests} - {""}
+    guest = reading.guest_path_fields if reading is not None else ()
+    out: set[str] = set()
+    for row in rows if wanted else ():
+        if (
+            not isinstance(row, Mapping)
+            or str(row.get("sha256") or "").strip().lower() not in wanted
+            or is_memory_region(row, reading)
+        ):
+            continue
+        stated = [*_dropped_paths(row), *(str(row[f]) for f in guest if row.get(f))]
+        out.update(_whole_path(one) for one in stated if _GUEST_PATH_RE.match(one.strip()))
+    return frozenset(out)
+
+
+def runs_a_copy(image: str, copies: Collection[str]) -> bool:
+    """Whether a process whose image is ``image`` runs one of :func:`copies_of_the_submitted`."""
+    return bool(copies) and _whole_path(image) in copies
+
+
+def _whole_path(text: str) -> str:
+    """A path as two of them are compared whole: lower case, backslashes, unquoted.
+
+    Nothing of it is taken for a listing's note: ``Program Files (x86)`` is
+    part of a path.
+    """
+    quoted = _QUOTED.match(text.strip())
+    return (quoted.group(1) if quoted else text).strip().replace("/", "\\").lower()
 
 
 def _image_path(name: str) -> str:
@@ -1999,9 +2102,15 @@ def _sample_process_tree(task: dict[str, Any], sample: dict[str, Any]) -> _Linea
     chain (``procid_parent``) reaches one, by :func:`sample_process_tree`'s
     rule. ``orig``, the flag the report gives a process, is not read: the
     desktop's own processes carry it and the submitted program's first
-    process does not. Where no process runs the file, nothing is stated.
+    process does not. A process whose image is a file the task dumped with the
+    submitted digest runs it too (:func:`copies_of_the_submitted`), started by
+    whomever. Where such copies alone are known, the sample's own process is
+    listed under a name the reading does not know, so only they and what they
+    started are stated. Where no process runs the file, nothing is stated.
     """
     submitted = _submitted_as(task, sample)
+    copies = copies_of_the_submitted(_rows(task.get("dumped")), [one[1] for one in submitted])
+    own_process = False
     nodes: list[dict[str, Any]] = []
     for proc in _rows(task.get("processes")):
         # Each process by its id in one text form (``pid_of``): an id of a
@@ -2015,10 +2124,13 @@ def _sample_process_tree(task: dict[str, Any], sample: dict[str, Any]) -> _Linea
             "ppid": pid_of(proc.get("procid_parent" if own else "ppid")),
             "name": name,
         }
-        if any(runs_the_submitted_file(name, command_line, *one) for one in submitted):
+        runs = any(runs_the_submitted_file(name, command_line, *one) for one in submitted)
+        own_process = own_process or runs
+        if runs or runs_a_copy(name, copies):
             node[SAMPLE_TREE_KEY] = True
         nodes.append(node)
-    tree, stated = sample_process_tree(nodes), tree_statements(nodes)
+    tree = sample_process_tree(nodes, whole=own_process)
+    stated = tree_statements(nodes, whole=own_process)
     # As the report writes them, for a reader: the case is the file's own.
     images = {node["pid"]: flow_image(node["name"]) for node in nodes if node["pid"]}
     outside = set(images) - tree.pids - tree.unsettled if True in stated else set()
@@ -2149,6 +2261,15 @@ TASK_SIGNATURES_CHANNEL = "task.signatures"
 # archive run from the launcher, which was seen to start the sample, or which
 # was not.
 CTI_ANALYSED_KEY = "analysed"
+# On a signature's row of the view that tags techniques and names no process, by
+# its marks or its indicators: the sandbox watches the whole guest, so whose act
+# the tag describes is not stated.
+WHOSE_ACT_KEY = "act_of"
+WHOSE_ACT_NOT_STATED = "not stated: it names no process"
+# Which of the sandbox's tasks its score and its family come from, where the
+# report holds several: ``{"score": [...], "family": [...]}``, each task by its
+# name and its kind, an empty list where the report names none.
+CTI_TASKS_KEY = "from_tasks"
 CTI_ANALYSED_LAUNCHER = (
     "the submitted archive, run from its picked launcher script, which started the sample: "
     "the launcher's own behaviour is part of what the sandbox scored"
@@ -2356,6 +2477,11 @@ _REGION_FIELDS: tuple[str, ...] = ("addr", "address", "base_address", "region_si
 _DIGEST_FIELDS: tuple[str, ...] = ("sha256", "sha1", "md5", "sha512")
 _PATH_FIELDS: tuple[str, ...] = ("path", "filepath", "guest_paths")
 _WHOLE_PATH_RE = re.compile(r"[A-Za-z]:[\\/]|[\\/%]")
+
+
+# A path from the root of a drive or of the system: never a bare file name, nor
+# a path below a folder the row does not name.
+_GUEST_PATH_RE = re.compile(r"""["']?(?:[A-Za-z]:[\\/]|[\\/])""")
 
 
 def is_memory_region(row: Mapping[str, Any], reading: Reading | None) -> bool:
@@ -2619,6 +2745,47 @@ def _the_member(name: str, sha256: str, files: set[str], digest: str, folder_kno
     return named and (same or not sha256 or not digest)
 
 
+def _by_task(rows: Iterable[Any]) -> dict[str, list[dict[str, Any]]]:
+    """``rows`` by the task each states (:data:`PROCESS_TASK_KEY`), ``""`` for none."""
+    out: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        if isinstance(row, dict):
+            out.setdefault(str(row.get(PROCESS_TASK_KEY) or ""), []).append(row)
+    return out
+
+
+def hosts_not_established(roots: Iterable[Any], launcher: Any) -> set[int]:
+    """The listed script hosts whose attribution to ``launcher`` is not established.
+
+    By the ``id`` of each one's node, for a stored listing whose nodes keep no
+    lineage: :func:`attribute_the_launcher`'s own reading of the listing
+    (:data:`LINEAGE_LAUNCHER_UNSETTLED`). Empty for a launch record that does
+    not name the launcher and its hosts.
+    """
+    listed: list[tuple[Any, SandboxProcess]] = []
+    # (a node, the task of the root it is listed under)
+    pending = [(root, str(_node_field(root, "task") or "")) for root in roots]
+    while pending:
+        node, task = pending.pop()
+        proc = SandboxProcess.model_construct(
+            pid=_node_field(node, "pid"),
+            ppid=_node_field(node, "ppid"),
+            name=str(_node_field(node, "name") or ""),
+            command_line=str(_node_field(node, "command_line") or ""),
+            extra={PROCESS_TASK_KEY: task},
+        )
+        listed.append((node, proc))
+        pending.extend((child, task) for child in _node_field(node, "children") or [])
+    report = SandboxReport(provider="stored", source_format="stored")
+    report.processes = [proc for _node, proc in listed]
+    attribute_the_launcher(report, launcher)
+    return {
+        id(node)
+        for node, proc in listed
+        if proc.extra.get(LINEAGE_KEY) == LINEAGE_LAUNCHER_UNSETTLED
+    }
+
+
 def attribute_the_launcher(report: SandboxReport, launcher: Any) -> None:
     """Mark, in place, what in ``report`` is the generated launcher's and what the sample's.
 
@@ -2629,9 +2796,11 @@ def attribute_the_launcher(report: SandboxReport, launcher: Any) -> None:
     its task (:data:`PROCESS_TASK_KEY`) and its id:
 
     * the sample's tree is rooted at each process whose image's file name is
-      the sample member, and holds everything those started
+      the sample member, or whose image is a dropped file with its digest
+      (:func:`copies_of_the_submitted`), and holds everything those started
       (``lineage: "sample"``), a script host the sample itself started
-      included;
+      included; a task where such copies alone run is read below as one where
+      the tree is not rooted, since the member's own process is not known;
     * a process whose image is one of the record's script host images and
       whose command line names the launcher member, and that the sample did
       not start, is the launcher's (``lineage: "launcher"``), where the task
@@ -2687,20 +2856,39 @@ def attribute_the_launcher(report: SandboxReport, launcher: Any) -> None:
       stated to be its analysis of the archive run from the launcher
       (:data:`CTI_ANALYSED_KEY`).
 
+    An id several processes of a task carry names none of them: each is read by
+    its own row, and where one is the sample's or the launcher's, what a
+    process under that id started, and its flows, state nothing.
+
     Run again on the same report, it gives the same report. A record that
     names no launcher leaves the report as it came.
     """
     names = _launcher_names(launcher)
     if names is None:
         return
+    # Which fields name a written file's writer, as the report's reader declares.
+    provider, source_format, read_from = reader_of(report)
+    reading = normaliser_reading(source_format, provider, read_from)
     parent: dict[_Node, _Node | None] = {}
     images: dict[_Node, str] = {}
     by_pid: dict[str, set[_Node]] = {}
     roots: set[_Node] = set()
+    # Of the roots, those that run the member under its own name.
+    named: set[_Node] = set()
     hosts: set[_Node] = set()
+    # Each row's own parent and whether it runs the sample, and the ids that
+    # several rows of a task carry: such an id names no one process, so no
+    # chain is followed through it, as in the listing's own rule
+    # (:func:`process_placement`).
+    rows: dict[int, tuple[_Node | None, bool]] = {}
+    several: set[_Node] = set()
     # The folders the archive was unpacked into, as the launcher's and the
     # sample's processes show them (:func:`_archive_root`).
     folders: set[str] = set()
+    copies = {
+        task: copies_of_the_submitted(held, [names.sample_sha256], reading)
+        for task, held in _by_task(report.dropped_files).items()
+    }
     for proc in report.processes:
         proc.extra.pop(LINEAGE_KEY, None)
         proc.extra.pop(SAMPLE_TREE_KEY, None)
@@ -2709,18 +2897,29 @@ def attribute_the_launcher(report: SandboxReport, launcher: Any) -> None:
             continue
         task = str(proc.extra.get(PROCESS_TASK_KEY) or "")
         node = (task, pid)
-        if node in parent:
-            continue
         ppid = pid_text(proc.ppid)
-        parent[node] = (task, ppid) if ppid else None
-        by_pid.setdefault(pid, set()).add(node)
+        above = (task, ppid) if ppid else None
         image = _image_of(proc.name)
-        images[node] = flow_image(proc.name)
+        if node in parent:
+            several.add(node)
+            parent[node] = None
+            if images[node] != flow_image(proc.name):
+                images[node] = ""
+        else:
+            parent[node] = above
+            images[node] = flow_image(proc.name)
+        by_pid.setdefault(pid, set()).add(node)
+        runs_it = image == names.sample or runs_a_copy(proc.name, copies.get(task, ()))
+        rows[id(proc)] = (above, runs_it)
         if image == names.sample:
             roots.add(node)
+            named.add(node)
             quoted = _QUOTED.search(proc.name)
             folder = _folder(quoted.group(1) if quoted else proc.name.split("(", 1)[0])
             folders.add(_archive_root(folder, names.sample_path))
+        elif runs_it:
+            # The sample's copy of itself, under another name.
+            roots.add(node)
         elif image in names.hosts:
             # A quoted path keeps its spaces; an unquoted one is a word.
             scripts = [
@@ -2736,8 +2935,22 @@ def attribute_the_launcher(report: SandboxReport, launcher: Any) -> None:
                 hosts.add(node)
                 folders.update(_archive_root(_folder(t), names.script_path) for t in scripts)
     folders.discard("")
-    rooted = {node[0] for node in roots}
+    rooted = {node[0] for node in named}
+    shared_hosts = hosts & several
+    roots, hosts = roots - several, hosts - several
     sample_tree = _reach(parent, roots)
+    # An id several rows carry, one of them the sample's or the launcher's:
+    # what it started is not settled, and neither is what is said under it.
+    shared = (
+        shared_hosts
+        | {
+            (str(proc.extra.get(PROCESS_TASK_KEY) or ""), pid_text(proc.pid))
+            for proc in report.processes
+            if (own := rows.get(id(proc))) and (own[1] or own[0] in sample_tree)
+        }
+        & several
+    )
+    open_nodes = _reach(parent, shared) - sample_tree
     # Where a task states the parent of a process running the sample as a
     # process it lists, the launcher's process is also an ancestor of a
     # process of the sample's tree: a script host the sample started outside
@@ -2747,7 +2960,7 @@ def attribute_the_launcher(report: SandboxReport, launcher: Any) -> None:
     # the hosts outside the sample's tree are marked with the launcher's
     # lineage as not established, nothing of theirs leaves the sample's
     # view, and the report says the attribution was not established there.
-    parented = {root[0] for root in roots if parent.get(root) in parent}
+    parented = {root[0] for root in named - several if parent.get(root) in parent}
     ancestors = _ancestors(parent, sample_tree)
     chained = {h[0] for h in hosts if h in ancestors}
     unconfirmed = {
@@ -2756,11 +2969,24 @@ def attribute_the_launcher(report: SandboxReport, launcher: Any) -> None:
     hosts = {h for h in hosts if h[0] not in rooted & parented or h in ancestors}
     reached = _reach(parent, hosts - sample_tree) - sample_tree
     launcher_nodes = {n for n in reached if n[0] in rooted} | {
-        n for n in hosts if n[0] not in rooted
+        n for n in hosts - sample_tree if n[0] not in rooted
     }
     for proc in report.processes:
         node = (str(proc.extra.get(PROCESS_TASK_KEY) or ""), pid_text(proc.pid))
-        if node in sample_tree:
+        if node in several:
+            # Each of them by its own row.
+            above, runs_it = rows[id(proc)]
+            if runs_it or above in sample_tree:
+                proc.extra[LINEAGE_KEY] = LINEAGE_SAMPLE
+                proc.extra[SAMPLE_TREE_KEY] = True
+            elif above in launcher_nodes:
+                proc.extra[LINEAGE_KEY] = LINEAGE_LAUNCHER
+                proc.extra[SAMPLE_TREE_KEY] = False
+            elif node[0] in rooted and above not in open_nodes and node not in shared_hosts:
+                proc.extra[SAMPLE_TREE_KEY] = False
+        elif node in open_nodes:
+            continue
+        elif node in sample_tree:
             proc.extra[LINEAGE_KEY] = LINEAGE_SAMPLE
             proc.extra[SAMPLE_TREE_KEY] = True
         elif node in launcher_nodes:
@@ -2800,6 +3026,10 @@ def attribute_the_launcher(report: SandboxReport, launcher: Any) -> None:
             continue
         if node in sample_tree:
             row[SAMPLE_TREE_KEY] = True
+            row.pop(FLOW_PROCESS_KEY, None)
+            continue
+        if node in open_nodes:
+            # Its id, or one above it, names several processes.
             row.pop(FLOW_PROCESS_KEY, None)
             continue
         if node in unconfirmed:
@@ -2878,9 +3108,6 @@ def attribute_the_launcher(report: SandboxReport, launcher: Any) -> None:
     reached = _reached_launcher_tasks(report, by_pid, launcher_nodes)
     tasked = any(node[0] for node in parent)
     places = _member_places(names, folders)
-    # Which fields name a written file's writer, as the report's reader declares.
-    provider, source_format, read_from = reader_of(report)
-    reading = normaliser_reading(source_format, provider, read_from)
     unplaced = credited = unsettled = 0
     for index, dropped in enumerate(report.dropped_files):
         if not isinstance(dropped, dict):
@@ -2942,6 +3169,10 @@ def attribute_the_launcher(report: SandboxReport, launcher: Any) -> None:
             "process running "
             + f"{names.sample} in task "
             + ", ".join(sorted({node[0] for node in unconfirmed}))
+        )
+    elif shared:
+        said = attribution_not_established(
+            "several processes, one of them the sample's or the launcher's, carry one id"
         )
     else:
         said = ATTRIBUTION_ESTABLISHED
@@ -3331,6 +3562,46 @@ def name_unavailable(report: SandboxReport, fields: Iterable[str]) -> None:
     report.unavailable = [*report.unavailable, *new]
 
 
+# On a host row: the sandbox lists the address as contacted, and no flow it
+# states reaches it, so neither the process nor whose traffic it was is known.
+HOST_WITHOUT_FLOW_KEY = "listed_without_flow"
+HOSTS_WITHOUT_FLOW_STATEMENT = (
+    f"a host marked {HOST_WITHOUT_FLOW_KEY} is one the sandbox lists as contacted while no flow "
+    "it states reaches it: which process did is not stated, so it is not shown to be the "
+    "sample's traffic"
+)
+# The tasks whose list names such a host.
+HOST_TASKS_KEY = "tasks"
+
+
+def _host_listed(row: dict[str, Any], facts: Any, task: str) -> None:
+    """Add to a host's ``row`` that ``task`` lists it as contacted.
+
+    With the AS and the country the list states (``facts``); one a flow to the
+    address states already is kept. The AS number is kept without its ``AS``,
+    as every reader of a host row writes it before it.
+    """
+    stated = facts if isinstance(facts, dict) else {}
+    for key, name in (("asn", "asn"), ("cc", "country_name")):
+        if _scalar_id(stated.get(key)):
+            row.setdefault(name, re.sub(r"^AS(?=\d)", "", str(stated[key]).strip()))
+    row.setdefault(HOST_TASKS_KEY, []).append(task)
+
+
+def _hosts_marked(hosts: dict[str, dict[str, Any]], reached: set[str]) -> list[dict[str, Any]]:
+    """The rows of ``hosts``, those of an address no flow reaches with their mark and tasks.
+
+    ``hosts`` by address, ``reached`` the address of every flow the sandbox
+    states, whatever its protocol; the mark is :data:`HOST_WITHOUT_FLOW_KEY`.
+    """
+    return [
+        {k: v for k, v in row.items() if k != HOST_TASKS_KEY}
+        if address in reached
+        else {**row, HOST_WITHOUT_FLOW_KEY: True}
+        for address, row in hosts.items()
+    ]
+
+
 def triage_overview_to_sandbox_report(
     overview: dict[str, Any],
     *,
@@ -3356,7 +3627,9 @@ def triage_overview_to_sandbox_report(
     fixture shape confirmed against Triage's "Dynamic Report" docs page on
     2026-09-04: each task's ``network.flows`` (tcp/udp, split by ``proto``,
     plus a synthesised ``network.hosts`` row per destination carrying that
-    flow's ASN/country) and ``network.requests`` (DNS and HTTP exchanges,
+    flow's ASN/country, and one per address the task lists as contacted
+    (``network.ips``), marked :data:`HOST_WITHOUT_FLOW_KEY` where no flow
+    reaches it) and ``network.requests`` (DNS and HTTP exchanges,
     each part read under every name the task report writes it under,
     :data:`_TRIAGE_REQUEST_PARTS`; a row with no part read is kept whole in a
     channel of its kind, :data:`TRIAGE_UNREAD_REQUESTS_CHANNEL`, and so is an
@@ -3377,6 +3650,7 @@ def triage_overview_to_sandbox_report(
     first.
     """
     from malspark.providers.sandbox.triage import TriageSandboxProvider, task_report_name
+    from malspark.reporting.ledger_projection import address_key
 
     sample_field, analysis_field = overview.get("sample"), overview.get("analysis")
     sample = sample_field if isinstance(sample_field, dict) else {}
@@ -3384,7 +3658,9 @@ def triage_overview_to_sandbox_report(
     processes: list[SandboxProcess] = []
     dropped_files: list[dict[str, Any]] = []
     network = SandboxNetwork()
+    # Each host by its address in one spelling, and the addresses a flow reaches.
     hosts_by_ip: dict[str, dict[str, Any]] = {}
+    reached: set[str] = set()
     # Whether any behavioural task report was read: without one, the report is
     # the overview's alone, and says so (``read_from``).
     tasks_read = 0
@@ -3453,6 +3729,9 @@ def triage_overview_to_sandbox_report(
             if block not in ("flows", "requests"):
                 _keep_task_block(channels, f"task.network.{block}", str(task_name), value)
 
+        ips = net.get("ips")
+        listed = ips if isinstance(ips, dict) else {}
+
         # Each flow's process facts by its id, which an HTTP request riding on
         # it takes; every flow of an id the task lists twice is kept. What an
         # id's flows give a request is worked out once per id (``id_made``),
@@ -3482,12 +3761,20 @@ def triage_overview_to_sandbox_report(
                 network.tcp.append(row)
             elif proto == "udp":
                 network.udp.append(row)
-            host_row = hosts_by_ip.setdefault(dst_host, {"ip": dst_host})
+            host = address_key(dst_host)
+            reached.add(host)
+            host_row = hosts_by_ip.setdefault(host, {"ip": dst_host})
             as_num, as_org = flow.get("as_num"), flow.get("as_org")
             if as_num or as_org:
                 host_row["asn"] = " ".join(str(x) for x in (as_num, as_org) if x)
             if flow.get("country"):
                 host_row["country_name"] = str(flow["country"])
+
+        for address, facts in listed.items():
+            if _names_an_address(str(address)):
+                written = _split_host_port(str(address))[0]
+                host_row = hosts_by_ip.setdefault(address_key(written), {"ip": written})
+                _host_listed(host_row, facts, str(task_name))
 
         exchanges, unread = _triage_exchanges(_rows(net.get("requests")))
         unread_kinds: dict[str, list[dict[str, Any]]] = {}
@@ -3605,7 +3892,7 @@ def triage_overview_to_sandbox_report(
                     http_row["extra"] = http_extra
                 network.http.append(http_row)
         _keep_task_block(channels, TRIAGE_UNREAD_URLS_CHANNEL, str(task_name), unread_urls)
-    network.hosts = list(hosts_by_ip.values())
+    network.hosts = _hosts_marked(hosts_by_ip, reached)
 
     report = SandboxReport(
         provider=provider,
@@ -3649,7 +3936,11 @@ def triage_overview_to_sandbox_report(
         dropped_files=dropped_files,
         registry=[],
         screenshots=[],
-        cti={"family": _as_str_list(analysis.get("family")), "score": analysis.get("score")},
+        cti={
+            "family": _as_str_list(analysis.get("family")),
+            "score": analysis.get("score"),
+            **_triage_judged_by(overview, task_reports or {}),
+        },
         unavailable=list(TriageSandboxProvider.UNAVAILABLE),
         run_limit_seconds=_triage_run_limit(overview),
         read_from=READ_FROM_TASKS if tasks_read else READ_FROM_OVERVIEW,
@@ -3658,6 +3949,55 @@ def triage_overview_to_sandbox_report(
     )
     name_unavailable(report, unread_fields)
     return report
+
+
+def _triage_judged_by(
+    overview: dict[str, Any], task_reports: Mapping[str, Any]
+) -> dict[str, dict[str, list[str]]]:
+    """Which tasks the overview's score and family come from (:data:`CTI_TASKS_KEY`).
+
+    The score's are the tasks stating that same score. The family's are those
+    that state the family themselves, whose report does, or that an item
+    extracted with it names. ``{}`` where the overview states neither, or
+    lists no task.
+    """
+    analysis = overview.get("analysis")
+    analysis = analysis if isinstance(analysis, dict) else {}
+    listed = overview.get("tasks")
+    rows = (
+        [{"name": name, **row} for name, row in listed.items() if isinstance(row, dict)]
+        if isinstance(listed, dict)
+        else _rows(listed)
+    )
+    kinds = {str(row.get("name") or ""): str(row.get("kind") or "") for row in rows}
+    kinds.pop("", None)
+    if not kinds:
+        return {}
+    out: dict[str, list[str]] = {}
+
+    def _named(names: Iterable[str]) -> list[str]:
+        held = set(names)
+        return [f"{n} ({kind})" if kind else n for n, kind in kinds.items() if n in held]
+
+    score = analysis.get("score")
+    if _scalar_id(score) or isinstance(score, float):
+        out["score"] = _named(str(row.get("name")) for row in rows if row.get("score") == score)
+    families = {name.lower() for name in _as_str_list(analysis.get("family"))}
+    if families:
+
+        def _names_it(row: Any) -> bool:
+            stated = row.get("family") if isinstance(row, dict) else None
+            return any(name.lower() in families for name in _as_str_list(stated))
+
+        makers = [str(row.get("name")) for row in rows if _names_it(row)]
+        for name, task in task_reports.items():
+            if isinstance(task, dict) and _names_it(task.get("analysis")):
+                makers.append(str(name))
+        for item in _rows(overview.get("extracted")):
+            if _names_it(item.get("config")) or _names_it(item):
+                makers.extend(_as_str_list(item.get("tasks")))
+        out["family"] = _named(makers)
+    return {CTI_TASKS_KEY: out} if out else {}
 
 
 def _triage_indicator_pids(indicators: Any) -> list[str]:

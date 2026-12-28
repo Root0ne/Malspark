@@ -751,6 +751,11 @@
     "mutexes": [
       "%MTX%"
     ],
+    "pids": {
+      "%MTX%": [
+        "5036"
+      ]
+    },
     "total": 1
   },
   "sandbox_network": {
@@ -2230,6 +2235,7 @@
         "time": 400.16860008239746
       }
     ],
+    "times_unit": "unit not stated by the sandbox: first_seen, time",
     "udp": [
       {
         "dport": 53,
@@ -3840,7 +3846,7 @@
         "command_line": "",
         "first_seen": "2026-07-25 17:53:46,662",
         "name": "8f6502f9cc4e6916a648.exe",
-        "pid": null,
+        "pid": 5036,
         "ppid": 2508,
         "sample_process_tree": true
       }
@@ -3848,6 +3854,9 @@
     "total": 1
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "5036": 50
+    },
     "registry": [
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\.NETFramework\\policy\\v4.0",
@@ -4100,6 +4109,7 @@
         "value": null
       }
     ],
+    "rows_read_only": 50,
     "total": 50
   },
   "sandbox_services_and_tasks": {

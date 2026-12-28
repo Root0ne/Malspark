@@ -336,6 +336,10 @@ class CAPE2SandboxProvider(SandboxProvider):
         except Exception as exc:  # noqa: BLE001 — re-raised, masked where it holds the arguments
             reraise_masked(exc, options)
 
+    def submission_note(self, task_id: str) -> str:
+        """The client's word on a sample it posted a second time (``submission_note``)."""
+        return str(self._get_client().submission_note(str(task_id)))
+
     def _options_with_arguments(self, arguments: str) -> tuple[str, str]:
         """CAPE's option string carrying ``arguments``, and the deployment's arguments it replaced.
 

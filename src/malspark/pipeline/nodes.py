@@ -3060,7 +3060,7 @@ def make_triage_node(
             apply_budget(budgeted_entries(entries), inputs.evidence_budget_bytes)
             update: dict[str, Any] = {
                 "triage_facts": {
-                    **TriageFacts().to_dict(),
+                    **TriageFacts(has_signature=None).to_dict(),
                     "entries": len(entries),
                     "failed": 1,
                     "duration_ms": _elapsed_ms(),
@@ -3441,6 +3441,10 @@ def stage_context(state: AnalysisState) -> StageContext:
         for key, value in (state.get("stage_results") or {}).items()
         if isinstance(value, dict)
     }
+    # Without the pack (switched off, or not run yet) nothing checked the
+    # file's signing: unknown, never "not signed".
+    facts = state.get("triage_facts")
+    triage = TriageFacts.from_dict(facts) if facts else TriageFacts(has_signature=None)
     return StageContext(
         file_type=str(state.get("file_type") or ""),
         platform=str(state.get("platform") or ""),
@@ -3453,9 +3457,7 @@ def stage_context(state: AnalysisState) -> StageContext:
         stages=results,
         # The rule matches every answer recorded so far holds, the pack's and
         # earlier stages' alike, whichever server answered.
-        triage=TriageFacts.from_dict(state.get("triage_facts") or {}).with_hits(
-            *rule_match_hits(state.get("evidence_ledger") or [])
-        ),
+        triage=triage.with_hits(*rule_match_hits(state.get("evidence_ledger") or [])),
     )
 
 

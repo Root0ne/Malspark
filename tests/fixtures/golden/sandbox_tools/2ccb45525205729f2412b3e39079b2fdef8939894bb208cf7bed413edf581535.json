@@ -1669,6 +1669,7 @@
         "time": 124.48912000656128
       }
     ],
+    "times_unit": "unit not stated by the sandbox: first_seen, time",
     "udp": [
       {
         "dport": 53,
@@ -2479,7 +2480,7 @@
         "command_line": "",
         "first_seen": "2026-08-10 20:41:06,243",
         "name": "2ccb45525205729f2412.exe",
-        "pid": null,
+        "pid": 3616,
         "ppid": 2508,
         "sample_process_tree": true,
         "staged_by_sandbox": true
@@ -2489,6 +2490,9 @@
     "total": 1
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "3616": 13
+    },
     "registry": [
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Svchost",
@@ -2498,6 +2502,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows NT\\CurrentVersion\\Svchost\\netsvcs",
         "operation": "modify",
+        "pids": [
+          "3616"
+        ],
         "value": "\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00",
         "value_name": "netsvcs"
       },
@@ -2549,17 +2556,26 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\ControlSet001\\Services\\Windows_upnphostWindows\\Description",
         "operation": "modify",
+        "pids": [
+          "3616"
+        ],
         "value": "\\xffcf\\xffd4\\xffca\\xffbe\\xffc9\\xffe8\\xffb1\\xffb8\\xffbc\\xffe0\\xffb2\\xffe2\\xffba\\xffcd\\xffbc\\xffe0\\xffca\\xffd3\\xffd0\\xffc2\\xffd3\\xffb2\\xffbc\\xfffe\\xffc9\\xffe8\\xffb1\\xffb8\\xffb2\\xffa2\\xffd7\\xffd4\\xffb6\\xffaf\\xffb8\\xfffc\\xffd0\\xffc2\\xffc9\\xffe8\\xffb1\\xffb8\\xffc7\\xfffd\\xffb6\\xffaf",
         "value_name": "Description"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\Windows_upnphostWindows\\Parameters",
         "operation": "create",
+        "pids": [
+          "3616"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\ControlSet001\\Services\\Windows_upnphostWindows\\Parameters\\ServiceDll",
         "operation": "modify",
+        "pids": [
+          "3616"
+        ],
         "value": "C:\\Program Files (x86)\\Darksart.dll",
         "value_name": "ServiceDll"
       },
@@ -2579,6 +2595,7 @@
         "value": null
       }
     ],
+    "rows_read_only": 13,
     "total": 17
   },
   "sandbox_services_and_tasks": {

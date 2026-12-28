@@ -25,7 +25,10 @@ from tests.unit._elf_image import INTERP, LIBRARY, dynamic_elf
 UNKNOWN = "whether there was any is not known"
 VIEWS = {
     "sandbox_processes": ("processes", "0 processes"),
-    "sandbox_network": ("network", "no network activity recorded"),
+    "sandbox_network": (
+        "network",
+        "no network activity recorded (the sandbox's lists need not hold every contact there was)",
+    ),
     "sandbox_signatures": ("signatures", "0 signatures"),
     "sandbox_dropped_files": ("dropped_files", "0 files"),
 }

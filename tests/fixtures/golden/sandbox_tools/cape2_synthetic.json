@@ -154,6 +154,11 @@
     "mutexes": [
       "Global\\SyntheticMutex"
     ],
+    "pids": {
+      "Global\\SyntheticMutex": [
+        "1000"
+      ]
+    },
     "total": 1
   },
   "sandbox_network": {
@@ -264,6 +269,7 @@
         "time": 2.6
       }
     ],
+    "times_unit": "unit not stated by the sandbox: first_seen, time",
     "tls": [
       {
         "dstip": "198.51.100.20",
@@ -301,7 +307,7 @@
         "command_line": "",
         "first_seen": "2000-01-01 00:00:00,000",
         "name": "synthetic.exe",
-        "pid": null,
+        "pid": 1000,
         "ppid": 900,
         "sample_process_tree": true,
         "staged_by_sandbox": true
@@ -311,7 +317,7 @@
         "command_line": "",
         "first_seen": "2000-01-01 00:00:02,000",
         "name": "second.exe",
-        "pid": null,
+        "pid": 1004,
         "ppid": 1000,
         "sample_process_tree": true
       }
@@ -320,10 +326,17 @@
     "total": 2
   },
   "sandbox_registry_ops": {
+    "read_by": {
+      "1000": 8,
+      "1004": 1
+    },
     "registry": [
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Synthetic\\Settings",
         "operation": "query",
+        "pids": [
+          "1000"
+        ],
         "value": null
       },
       {
@@ -334,82 +347,128 @@
       {
         "key": "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\Updater",
         "operation": "modify",
+        "pids": [
+          "1000"
+        ],
         "value": "C:\\Users\\guest\\AppData\\Roaming\\second.exe",
         "value_name": "Updater"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Synthetic\\Settings\\InstallPath",
         "operation": "query",
+        "pids": [
+          "1000"
+        ],
         "value": "C:\\Program Files\\Synthetic"
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Synthetic",
         "operation": "create",
+        "pids": [
+          "1000"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Synthetic\\Trace",
         "operation": "delete",
+        "pids": [
+          "1000"
+        ],
         "value": null,
         "value_name": "Trace"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Synthetic\\Policies",
         "operation": "query",
+        "pids": [
+          "1000"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Synthetic\\Cache",
         "operation": "create",
+        "pids": [
+          "1000"
+        ],
         "value": null
       },
       {
         "key": "Software\\Synthetic\\NoFullName",
         "operation": "create",
+        "pids": [
+          "1000"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Synthetic\\Settings\\Version",
         "operation": "query",
+        "pids": [
+          "1000"
+        ],
         "value": "2.0"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Synthetic\\Settings\\Locale",
         "operation": "query",
+        "pids": [
+          "1000"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Synthetic\\Existing",
         "operation": "query",
+        "pids": [
+          "1000"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Synthetic\\NativeExisting",
         "operation": "query",
+        "pids": [
+          "1000"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Synthetic\\NativeNew",
         "operation": "create",
+        "pids": [
+          "1000"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\Missing",
         "operation": "access",
+        "pids": [
+          "1000"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Synthetic\\Interval",
         "operation": "modify",
+        "pids": [
+          "1004"
+        ],
         "value": "300",
         "value_name": "Interval"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Synthetic",
         "operation": "query",
+        "pids": [
+          "1004"
+        ],
         "value": null
       }
     ],
+    "rows_read_only": 10,
     "total": 17
   },
   "sandbox_services_and_tasks": {

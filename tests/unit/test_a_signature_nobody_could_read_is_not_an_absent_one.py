@@ -8,6 +8,7 @@ import pytest
 
 from malspark.pipeline import triage_pack
 from malspark.pipeline.conditions import StageContext, TriageFacts, evaluate
+from malspark.pipeline.nodes import stage_context
 from malspark.reporting.ledger_projection import _signing_from_ledger
 from malspark.reporting.models import SignatureInfo
 from malspark.reporting.renderers.markdown import signed_words
@@ -116,3 +117,14 @@ class TestACondition:
 
         assert TriageFacts.from_dict(facts.to_dict()).has_signature is None
         assert TriageFacts.from_dict({}).has_signature is False
+
+    @pytest.mark.parametrize("state", [{}, {"triage_facts": {}}, {"triage_facts": None}])
+    def test_without_the_pack_nothing_checked_the_signing(self, state: dict) -> None:
+        ctx = stage_context(state)
+
+        assert ctx.triage.has_signature is None
+        assert evaluate("not triage.has_signature", ctx) is False
+        assert evaluate("triage.has_signature != True", ctx) is True
+
+    def test_facts_a_stored_run_holds_read_as_they_did(self) -> None:
+        assert stage_context({"triage_facts": {"entries": 3}}).triage.has_signature is False

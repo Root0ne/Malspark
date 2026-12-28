@@ -309,6 +309,31 @@ def test_a_stored_process_row_s_flag_is_not_read_and_its_launch_lineage_is() -> 
     assert [node.sample_process_tree for node in dynamic.process_tree] == [None, True, False, False]
 
 
+def test_rows_kept_before_they_stated_a_side_are_read_by_the_launch_lineage_together() -> None:
+    from malspark.providers.sandbox_tools import sandbox_processes
+    from malspark.reporting.ledger_projection import _process_nodes
+
+    # The launch record marked every process of the sample's: what it left is another's.
+    rows = [
+        (4, 0, "explorer.exe", ""),
+        (5, 4, "powershell.exe", "launcher"),
+        (6, 5, "sample.exe", "sample"),
+        (7, 4, "pwsh.exe", "launcher, not established"),
+    ]
+    sides = [False, False, True, None]
+    held = [
+        {"pid": pid, "ppid": ppid, "name": name, **({"platform_lineage": said} if said else {})}
+        for pid, ppid, name, said in rows
+    ]
+    assert [node.sample_process_tree for node in _process_nodes({"processes": held})] == sides
+    kept = [
+        {"pid": pid, "ppid": ppid, "name": name, "extra": {"platform_lineage": said}}
+        for pid, ppid, name, said in rows
+    ]
+    view = sandbox_processes({"behavior": {"processes": kept}})["processes"]
+    assert [row.get("sample_process_tree") for row in view] == sides
+
+
 def test_a_node_stored_with_the_sandbox_s_flag_reads_without_it() -> None:
     from malspark.reporting.models import ProcessNode
 

@@ -145,3 +145,28 @@ class TestTheTablesSayWhatTheyLeaveOut:
         assert "commands the sample started" in markdown
         assert "| 101 | `cmd.exe /c ipconfig /all` |" in markdown
         assert "Not listed: 1 command line not attributed to the sample (pid 95)" in markdown
+
+    def test_a_child_the_listing_does_not_settle_is_said_as_such(self) -> None:
+        # Two processes carry the parent's id, one of them the sample's.
+        other = ProcessNode(
+            pid=84,
+            ppid=4,
+            name="C:\\Windows\\system32\\svchost.exe",
+            command_line="svchost.exe",
+            children=[_child(85, 84, "cmd.exe /c ver")],
+        )
+        member = ProcessNode(
+            pid=90,
+            ppid=56,
+            name=f"C:\\Users\\a\\{_SHA}.exe",
+            command_line=f"{_SHA}.exe",
+            children=[_child(101, 90, "cmd.exe /c ipconfig /all")],
+        )
+        markdown = MarkdownRenderer(layout=ANALYST).render(
+            _report(member, _sample(84), other, _desktop())
+        )
+        assert (
+            "_Not listed: 1 command line not attributed to the sample (pid 95); 1 command line "
+            "not settled, since the listing does not say whether the process is the sample's "
+            "(pid 85); the evidence bundle's process tree lists every process._"
+        ) in markdown

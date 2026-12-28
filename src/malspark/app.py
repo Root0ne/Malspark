@@ -696,6 +696,9 @@ class MalsparkApp:
             stage = "submitting the sample"
             task_id = await asyncio.to_thread(self._submit_sample, provider, str(path), options)
             record.submit_returned = True
+            ask = getattr(provider, "submission_note", None)
+            note = ask(str(task_id)) if callable(ask) else ""
+            record.submission_note = note if isinstance(note, str) else ""
             # A launcher's built archive (about the sample's size) is let go
             # once it is sent; the record keeps its digests and text.
             options = None
