@@ -61,6 +61,7 @@ from malspark.agents.claim_headings import (
     disputes_section,
     writes_claim_fields,
 )
+from malspark.agents.listing_notes import ProgramMapReader
 from malspark.agents.own_question import OWN_QUESTION_CALL
 from malspark.agents.prompt_fragments import (
     CLAIM_FORMAT_FRAGMENT,
@@ -6320,6 +6321,8 @@ class BaseAnalyst(BudgetMeter, ABC):
         self.pack_function_artefacts: Any = None
         # The pack's own entries, which a claim may cite beside the agent's.
         self.pack_entries: list[Any] = []
+        # The map of the pack's function index (``analysis.program_map``).
+        self._program_map = ProgramMapReader()
         # Bytes of tool output this agent has already kept. The budget is the
         # agent's, not the loop's: a chunked analysis re-enters the loop once
         # per chunk and would otherwise be handed the whole budget again on
@@ -7527,10 +7530,22 @@ class BaseAnalyst(BudgetMeter, ABC):
         )
         from malspark.agents.image_range import ImageRangeReader
         from malspark.agents.import_names import ImportTableReader
+        from malspark.agents.listing_notes import ListingNotes
 
         # Read again only when the run's entries grew (``ImageRangeReader``).
         image_range = ImageRangeReader()
         import_table = ImportTableReader()
+        # What the pack's function index states at the addresses a code listing
+        # names: the map is read once for the job, what was said once per loop.
+        listings = ListingNotes(
+            lambda: self._program_map(self._job_key(), list(self.pack_entries or ())),
+            lambda: [
+                *(self.pack_entries or ()),
+                *(getattr(self, "_evidence_entries", None) or ()),
+                *recorder.entries,
+            ],
+            lambda: clearing.cleared if clearing is not None else 0,
+        )
 
         # An agent built outside a container has no counter attached, and one
         # per loop would issue ``ev_0001`` twice to the same buffer. It keeps
@@ -7668,6 +7683,7 @@ class BaseAnalyst(BudgetMeter, ABC):
                 entry,
                 text,
             ),
+            listings=listings,
         )
         # Sent with every request of this loop, so counted with its conversation.
         self._tool_definition_chars = tool_definition_chars(recorded)
@@ -7702,6 +7718,7 @@ class BaseAnalyst(BudgetMeter, ABC):
             repairs,
             self._context_budget(),
             on_question=self._count_question,
+            listings=listings,
         )[0]
         graph: dict[str, Any] = {}
         # The meter's last tick, one for the loop however often its graph is built.
