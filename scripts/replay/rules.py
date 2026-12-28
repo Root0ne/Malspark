@@ -504,6 +504,7 @@ class _Own:
     listed: list[Any]
     facts: Any
     facts_failed: str
+    issued: int | None
     technique_rows: Any
 
 
@@ -564,11 +565,8 @@ def _own(run: _Run, agent: str, before: datetime | None) -> _Own:
         listed=listed,
         facts=facts,
         facts_failed=failed,
-        technique_rows=TechniqueRows(
-            entry
-            for entry in run.ledger
-            if until is None or entry.started_at is None or float(entry.started_at) <= until
-        ),
+        issued=_issued(run, until),
+        technique_rows=TechniqueRows(_ledger_until(run, until)),
     )
 
 
@@ -598,20 +596,33 @@ def _parse_answer(run: _Run, agent: str, domain: str, text: str, revision_round:
     return analyst._drain_findings(isr)
 
 
-def _issued(run: _Run) -> int | None:
-    """How many entry ids the job's counter issued, read off the run's whole ledger.
+def _ledger_until(run: _Run, until: float | None) -> list[Any]:
+    """The entries of every agent started by ``until`` (all of them when ``None``); one with
+    no recorded start is kept."""
+    return [
+        entry
+        for entry in run.ledger
+        if until is None or entry.started_at is None or float(entry.started_at) <= until
+    ]
+
+
+def _issued(run: _Run, until: float | None = None) -> int | None:
+    """How many entry ids the job's counter had issued by ``until``, read off the run's ledger.
 
     The counter issues ``ev_0001`` up to its count and the ledger keeps every
-    entry, so the highest id the ledger holds is the count; ``None`` for a run
-    that stored no ledger, of which nothing can be said.
+    entry, so the highest id the ledger holds by then is the count: none before
+    the first entry. ``None`` for a run that stored no ledger, of which nothing
+    can be said.
     """
     from malspark.schemas.evidence import ENTRY_ID_RE
 
     numbers = [
         int(text[3:])
-        for text in (str(entry.id).strip() for entry in run.ledger)
+        for text in (str(entry.id).strip() for entry in _ledger_until(run, until))
         if ENTRY_ID_RE.fullmatch(text)
     ]
+    if not numbers and until is not None and _issued(run) is not None:
+        return 0
     return max(numbers) if numbers else None
 
 
@@ -673,7 +684,7 @@ def _analyst_checks(
         alignment=None,
         alignment_threshold=float(_setting("validation.alignment_threshold")),
         alignment_margin=float(_setting("validation.alignment_margin")),
-        issued=_issued(run),
+        issued=own.issued,
         technique_rows=own.technique_rows,
     )
     callees = None
