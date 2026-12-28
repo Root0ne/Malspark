@@ -494,9 +494,13 @@ def sandbox_processes(
 
 # What a process page says before its rows of the whole list's command lines:
 # at most this many characters of them, and at most a quarter of the answer.
-COMMAND_KINDS_CHARS = 8_000
+COMMAND_KINDS_CHARS = 10_000
 # A longer command line is cut in the list of kinds, and its row holds it whole.
 COMMAND_EXAMPLE_CHARS = 1_000
+# A value at a place where the lines of one kind differ is cut here.
+COMMAND_VALUE_CHARS = 80
+# The places shown at which the lines of one kind differ; the rest are counted.
+_PLACES_SHOWN = 8
 # The programs named among the kinds left out for room.
 _PROGRAMS_LEFT_OUT = 12
 # The room kept for the view's own words beside its rows: the counts, the
@@ -507,7 +511,10 @@ COMMAND_KINDS_KEY = "command_line_kinds"
 COMMAND_KINDS_NOTE = (
     "every kind of command line in the whole process list{whose}, not in this page alone. Lines "
     "that differ only in a number, or in a name or path at a place where more than {few} "
-    "different ones stand, are one kind, shown by its first line; different_lines counts them. "
+    "different ones stand, are one kind, shown by its first line; different_lines counts them, "
+    "and differs_in gives, for the first such places, how many different values the kind has "
+    "there and the first of them, as far as they fit (they may be different commands); "
+    "places_not_shown counts its other such places. "
     "rows: how many processes ran it; first_row: the offset of the first; rows_on_this_page: 0 "
     "where this answer shows none of them"
 )
@@ -551,7 +558,8 @@ def _command_kinds(
 
     Where not every kind fits, those of the programs with the fewest rows are
     listed first: what ran once is what a page of repeats hides. The rest are
-    counted, with their programs.
+    counted, with their programs. What a kind's lines differ in takes the room
+    the kinds leave (:func:`_say_what_differs`) and leaves no kind out.
     """
     ran: Counter[str] = Counter()
     for kind in kinds:
@@ -572,6 +580,7 @@ def _command_kinds(
             continue
         room -= cost
         listed.append((kind, item))
+    _say_what_differs(listed, room)
     listed.sort(key=lambda one: one[0].rows[0])
     unplaced = any(row is not None and SAMPLE_TREE_KEY not in row for row in built)
     whose = _KINDS_NOT_ALL_PLACED if unplaced else _KINDS_OF_THE_TREE
@@ -595,6 +604,48 @@ def _command_kinds(
         if len(programs) > _PROGRAMS_LEFT_OUT:
             said["kinds_left_out"]["programs_not_named"] = len(programs) - _PROGRAMS_LEFT_OUT
     return {COMMAND_KINDS_KEY: said}
+
+
+def _say_what_differs(listed: Sequence[tuple[CommandKind, dict[str, Any]]], room: int) -> None:
+    """Give each listed kind the places its lines differ in, within ``room`` characters.
+
+    At most :data:`_PLACES_SHOWN` places of a kind, each with the number of its
+    values and the first of them; the other places are counted. The first place
+    of every kind comes before the second of any, and so do the values. A kind
+    for which no room is left says ``different_lines`` alone.
+    """
+    told: list[tuple[CommandKind, dict[str, Any]]] = []
+    for kind, item in listed:
+        frame = {"differs_in": [], "places_not_shown": len(kind.differs_in)}
+        if kind.differs_in and (cost := _size(frame)) <= room:
+            room -= cost
+            item.update(frame)
+            told.append((kind, item))
+    places: list[tuple[tuple[str, ...], list[str]]] = []
+    for at in range(_PLACES_SHOWN):
+        for kind, item in told:
+            if at < len(kind.differs_in) and len(item["differs_in"]) == at:
+                differing = kind.differs_in[at]
+                held: list[str] = []
+                place = {"different": differing.different, "first_values": held}
+                cost = _size(place)
+                if cost <= room:
+                    room -= cost
+                    item["differs_in"].append(place)
+                    item["places_not_shown"] -= 1
+                    places.append((differing.values, held))
+    for at in range(FEW_VALUES):
+        for values, held in places:
+            if at < len(values) and len(held) == at:
+                shown = marked_cut(values[at], COMMAND_VALUE_CHARS)
+                cost = _size(shown)
+                if cost <= room:
+                    room -= cost
+                    held.append(shown)
+    for _kind, item in told:
+        for key in ("differs_in", "places_not_shown"):
+            if not item[key]:
+                del item[key]
 
 
 def started_positions(

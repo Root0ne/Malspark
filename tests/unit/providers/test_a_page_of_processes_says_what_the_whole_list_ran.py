@@ -21,6 +21,7 @@ from malspark.providers.sandbox_tools import (
     COMMAND_EXAMPLE_CHARS,
     COMMAND_KINDS_CHARS,
     COMMAND_KINDS_KEY,
+    COMMAND_VALUE_CHARS,
     sandbox_processes,
 )
 from malspark.schemas.answer_completeness import read_answer
@@ -97,6 +98,47 @@ class TestTheKinds:
         assert len(_forms(*lines)) == len(lines)
 
     @pytest.mark.parametrize(
+        "line",
+        [
+            'cmd.exe /c "C:\\Windows\\System32\\{}.exe /q"',
+            'sh -c "/usr/bin/{} -rf /x"',
+            'cmd /c "{} x"',
+        ],
+    )
+    def test_the_inner_program_is_told_by_its_name_under_any_folder(self, line: str) -> None:
+        names = [f"tool{chr(97 + at)}" for at in range(FEW_VALUES + 2)]
+        assert len(_forms(*map(line.format, names))) == len(names)
+
+    def test_the_folder_of_an_inner_program_is_a_place_like_any_other(self) -> None:
+        lines = [f'cmd /c "C:\\d{at}\\tool.exe /q"' for at in range(FEW_VALUES + 1)]
+        ((_example, rows, different),) = _forms(*lines)
+        assert (rows, different) == (len(lines), len(lines))
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "cmd.exe /c {}",
+            'cmd /c "{}"',
+            "sudo {} foo",
+            "net {} foo",
+            "shell -Command {} foo",
+            "reg add {} /v x /d y",
+        ],
+    )
+    def test_a_kind_of_many_commands_says_the_first_of_them_and_how_many(self, line: str) -> None:
+        verbs = [f"Verb{chr(97 + at)}" for at in range(FEW_VALUES + 2)]
+        (kind,) = command_kinds(enumerate(map(line.format, [*verbs, "VERBA"])))
+        (place,) = kind.differs_in
+        assert place.values == tuple(verbs[:FEW_VALUES])
+        assert place.different == len(verbs)
+
+    def test_each_place_the_lines_differ_in_is_said_and_no_other(self) -> None:
+        lines = [f"copy a{at}.txt b.txt c{at}.txt" for at in range(FEW_VALUES + 1)]
+        (kind,) = command_kinds(enumerate(lines))
+        assert [place.values[0] for place in kind.differs_in] == ["a0.txt", "c0.txt"]
+        assert command_kinds([(0, "copy a b"), (1, "copy a b")])[0].differs_in == ()
+
+    @pytest.mark.parametrize(
         "line", ['"', '""', '\\"', '"a', "/", "-", "--=", "\\", "=", "\0", 'a "  "']
     )
     def test_a_line_of_any_shape_is_one_kind(self, line: str) -> None:
@@ -137,6 +179,9 @@ class TestTheAnswer:
             "example": "stopper stop service0",
             "rows": 300,
             "different_lines": 300,
+            "differs_in": [
+                {"different": 300, "first_values": [f"service{at}" for at in range(FEW_VALUES)]}
+            ],
             "first_row": 2,
             "rows_on_this_page": 48,
         }
@@ -198,6 +243,40 @@ class TestTheAnswer:
         assert rest["programs"] == [{"program": "shell", "kinds": rest["count"]}]
         first = [kind["first_row"] for kind in said["kinds"]]
         assert first == sorted(first)
+
+    def test_the_differing_values_share_the_room_the_kinds_leave(self) -> None:
+        wide = [f"tool{at // 9} run {'v' * 70}{at}" for at in range(9 * 20)]
+        said = sandbox_processes(_report(wide), limit=5)[COMMAND_KINDS_KEY]
+        assert len(json.dumps(said["kinds"])) <= COMMAND_KINDS_CHARS
+        assert "kinds_left_out" not in said
+        places = [kind["differs_in"][0] for kind in said["kinds"][1:]]
+        assert {place["different"] for place in places} == {9}
+        held = [len(place["first_values"]) for place in places]
+        assert max(held) - min(held) <= 1 and max(held) < FEW_VALUES
+
+    @pytest.mark.parametrize("room", [16_000, 60_000, None])
+    @pytest.mark.parametrize("names", [80, 260])
+    def test_a_kind_that_differs_in_many_places_stays_listed(
+        self, names: int, room: int | None
+    ) -> None:
+        lines = [
+            "zip a " + " ".join(f"n{at}x{name}" for name in range(names))
+            for at in range(FEW_VALUES + 1)
+        ]
+        said = sandbox_processes(_report(lines), limit=1, room=room)[COMMAND_KINDS_KEY]
+        assert "kinds_left_out" not in said
+        kind = said["kinds"][1]
+        assert (kind["rows"], kind["different_lines"]) == (9, 9)
+        assert [place["different"] for place in kind["differs_in"]] == [9] * 8
+        assert kind["differs_in"][0]["first_values"][0] == "n0x0"
+        assert kind["places_not_shown"] == names - 8
+        assert len(json.dumps(said["kinds"])) <= (COMMAND_KINDS_CHARS if room != 16_000 else 4_000)
+
+    def test_a_long_differing_value_is_cut_and_marked(self) -> None:
+        lines = [f"tool {at}{'a' * 200}" for at in range(FEW_VALUES + 1)]
+        said = sandbox_processes(_report(lines), limit=1)[COMMAND_KINDS_KEY]
+        value = said["kinds"][1]["differs_in"][0]["first_values"][0]
+        assert len(value) == COMMAND_VALUE_CHARS and value.endswith("…")
 
     def test_a_very_long_line_is_cut_and_marked(self) -> None:
         said = sandbox_processes(_report(["tool " + "a" * 5_000, "b c"]), limit=1)
