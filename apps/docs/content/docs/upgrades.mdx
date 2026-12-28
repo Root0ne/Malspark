@@ -120,7 +120,8 @@ The stack now runs `redis:8-alpine`. It starts on the same `redis_data` volume
 and reads what Redis 7 wrote: queued jobs, kept results, event streams and
 counters stay, with the time each has left. This goes one way: once Redis 8 has
 rewritten its files, Redis 7 no longer starts on them. Going back needs a copy
-of the volume from before the upgrade, or an empty volume.
+of the volume from before the upgrade, or an empty volume, which loses queued
+jobs, live events and counters. Reports are in PostgreSQL and stay.
 
 ## From an environment-file deployment
 
