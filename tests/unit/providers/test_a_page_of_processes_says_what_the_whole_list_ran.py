@@ -244,14 +244,33 @@ class TestTheAnswer:
         first = [kind["first_row"] for kind in said["kinds"]]
         assert first == sorted(first)
 
-    def test_the_differing_values_take_no_room_from_the_kinds_and_are_always_counted(self) -> None:
-        wide = [f"tool{at // 9} run {'v' * 70}{at}" for at in range(9 * 60)]
+    def test_the_differing_values_share_the_room_the_kinds_leave(self) -> None:
+        wide = [f"tool{at // 9} run {'v' * 70}{at}" for at in range(9 * 20)]
         said = sandbox_processes(_report(wide), limit=5)[COMMAND_KINDS_KEY]
         assert len(json.dumps(said["kinds"])) <= COMMAND_KINDS_CHARS
-        places = [kind["differs_in"][0] for kind in said["kinds"] if "differs_in" in kind]
+        assert "kinds_left_out" not in said
+        places = [kind["differs_in"][0] for kind in said["kinds"][1:]]
         assert {place["different"] for place in places} == {9}
         held = [len(place["first_values"]) for place in places]
         assert max(held) - min(held) <= 1 and max(held) < FEW_VALUES
+
+    @pytest.mark.parametrize("room", [16_000, 60_000, None])
+    @pytest.mark.parametrize("names", [80, 260])
+    def test_a_kind_that_differs_in_many_places_stays_listed(
+        self, names: int, room: int | None
+    ) -> None:
+        lines = [
+            "zip a " + " ".join(f"n{at}x{name}" for name in range(names))
+            for at in range(FEW_VALUES + 1)
+        ]
+        said = sandbox_processes(_report(lines), limit=1, room=room)[COMMAND_KINDS_KEY]
+        assert "kinds_left_out" not in said
+        kind = said["kinds"][1]
+        assert (kind["rows"], kind["different_lines"]) == (9, 9)
+        assert [place["different"] for place in kind["differs_in"]] == [9] * 8
+        assert kind["differs_in"][0]["first_values"][0] == "n0x0"
+        assert kind["places_not_shown"] == names - 8
+        assert len(json.dumps(said["kinds"])) <= (COMMAND_KINDS_CHARS if room != 16_000 else 4_000)
 
     def test_a_long_differing_value_is_cut_and_marked(self) -> None:
         lines = [f"tool {at}{'a' * 200}" for at in range(FEW_VALUES + 1)]
