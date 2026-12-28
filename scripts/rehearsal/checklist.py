@@ -72,7 +72,7 @@ COMPOSED: tuple[str, ...] = tuple(SECTION_PLACES)
 
 # What the rehearsal sample's report holds, measured on the default profile:
 # the sections it writes with content, the two the stub leaves empty because
-# the sample holds nothing for them, and the five the product's own opening rule
+# the sample holds nothing for them, and the four the product's own opening rule
 # finds nothing to say in. A section may be excused only from its own list,
 # and in a run with no fault every section of the first list is written.
 WRITTEN_SECTIONS = frozenset(
@@ -92,7 +92,6 @@ EMPTY_ON_PURPOSE = frozenset({"encryption_scheme", "ransom_note"})
 EVIDENCE_EMPTY = frozenset(
     {
         "packing_obfuscation",
-        "string_resolution",
         "discovery",
         "persistence_detail",
         "evasion_antiforensics",
@@ -263,9 +262,12 @@ def _measured_empty(record: RunRecord, section: str) -> bool:
     words (the substring rule, wider than the product's word rule, so a
     claim the product's matcher misses is never excused). The payload section
     is so where the report holds no written or carved file and no claim speaks
-    of one by the same rule. Any other section is read by :data:`EVIDENCE_EMPTY`
-    alone.
+    of one by the same rule, and the string resolution section where no answer
+    recovered a text or a name and no claim speaks of one. Any other section is
+    read by :data:`EVIDENCE_EMPTY` alone.
     """
+    if section == "string_resolution":
+        return not _recovered_a_text(record.malware_report) and not _spoken_of(record, section)
     if section == "payloads":
         return not _holds_a_file(record.malware_report) and not _spoken_of(record, section)
     if section != "encryption_scheme":
@@ -300,6 +302,37 @@ def _spoken_of(record: RunRecord, section: str) -> bool:
         for claims in record.claims_in_force.values()
         for claim in claims
         for keyword in keywords
+    )
+
+
+def _recovered_a_text(report: dict[str, Any]) -> bool:
+    """Whether the stored report holds a text or an API name a tool recovered from hidden form.
+
+    Read from the record of recovered values, the count of names resolved at run time and the
+    rows a recovering kind's answers gave the report; an answer's block of counts is no text.
+    """
+    from malspark.reporting.models import EvidenceIndexRow
+    from malspark.reporting.tool_kinds import kind_of
+
+    if (report.get("emulated_strings") or {}).get("values"):
+        return True
+    if (report.get("static") or {}).get("api_capabilities_resolved"):
+        return True
+    recovering = set()
+    for raw in report.get("evidence_index") or []:
+        try:
+            row = EvidenceIndexRow.model_validate(raw)
+        except ValueError:
+            # A row the report model cannot read is not known to hold nothing.
+            return True
+        if row.ok and kind_of(row) in ("emulated_strings", "decoded_strings"):
+            recovering.add(row.id)
+    return any(
+        section.get("kind") != "kv"
+        and bool(section.get("rows") or section.get("items"))
+        and bool(section.get("evidence_ids"))
+        and recovering.issuperset(section["evidence_ids"])
+        for section in report.get("sections") or []
     )
 
 

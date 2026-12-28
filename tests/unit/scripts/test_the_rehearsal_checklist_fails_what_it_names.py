@@ -359,6 +359,44 @@ class TestTheHolesAGreenRunCouldHide:
         record.claims_in_force = {"static": ["It injects a payload into another process."]}
         assert section_statuses(record)["payloads"].startswith("LOST: excused as evidence-empty")
 
+    def test_string_resolution_is_excused_only_without_a_recovered_text_and_a_claim(self) -> None:
+        record = _record()
+        record.malware_report["technical_analysis"].pop("string_resolution")
+        record.stub_log = [e for e in record.stub_log if e.get("section") != "string_resolution"]
+        record.empty_evidence_sections = ["string_resolution"]
+        entry = {
+            "id": "ev_0021",
+            "tool": "any_string_decoder",
+            "ok": True,
+            "source": "pack",
+            "facts": {"v": 1, "kind": "decoded_strings"},
+        }
+        counts = {
+            "key": "tool_any_string_decoder",
+            "title": "Counts",
+            "kind": "kv",
+            "rows": [["results", "0"]],
+            "evidence_ids": ["ev_0021"],
+        }
+        texts = {**counts, "kind": "table", "rows": [["0x10", "a text"]]}
+        record.malware_report.update(evidence_index=[entry], sections=[counts])
+        assert section_statuses(record)["string_resolution"].startswith("not asked")
+        record.malware_report["sections"] = [counts, texts]
+        assert section_statuses(record)["string_resolution"].startswith("LOST: excused")
+        entry["facts"] = {"v": 1, "kind": "strings"}
+        assert section_statuses(record)["string_resolution"].startswith("not asked")
+        for held in (
+            {"static": {"api_capabilities_resolved": {"network": 2}}},
+            {"emulated_strings": {"values": {"a.example": "ev_0021"}}},
+        ):
+            record.malware_report.update(held)
+            assert section_statuses(record)["string_resolution"].startswith("LOST: excused")
+            for block in held:
+                record.malware_report.pop(block)
+        said = "It resolves its APIs by an export-name hash through the PEB."
+        record.claims_in_force = {"static": [said]}
+        assert section_statuses(record)["string_resolution"].startswith("LOST: excused")
+
     def test_a_degradation_marks_a_section_not_written(self) -> None:
         record = _record()
         record.malware_report["technical_analysis"].pop("payloads")
